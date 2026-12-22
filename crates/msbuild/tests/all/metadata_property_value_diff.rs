@@ -97,17 +97,10 @@ fn property_values_never_make_the_grammar_throw() {
                 _ => Expect::AnyVerdict,
             };
             let mut wrong = graded.failures(expect);
-            // A decline of the order alone would still publish the rest of a
-            // project MSBuild rejects: where it rejects, the walk withdraws
-            // the project; where it accepts, it claims no certain rejection.
+            // Where MSBuild accepts the project, the walk claims no certain
+            // rejection.
             for (version, code, ours) in msbuild_rejects(&fixture) {
-                let rejects = code.is_some();
-                if rejects && ours.is_none() {
-                    wrong.push(format!(
-                        "SDK {version}: MSBuild rejects it, and the walk does not withdraw the project"
-                    ));
-                }
-                if !rejects && ours == Some(RejectionCertainty::Certain) {
+                if code.is_none() && ours == Some(RejectionCertainty::Certain) {
                     wrong.push(format!(
                         "SDK {version}: MSBuild accepts it, and the walk claims it rejects it"
                     ));

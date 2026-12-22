@@ -396,8 +396,9 @@ fn evaluate_both_after(
     (xml, parsed, theirs)
 }
 
-/// Where we commit, MSBuild evaluates and agrees; where MSBuild fails, we
-/// decline. With `must_commit` (an input inside the modelled domain), we must
+/// Where we commit and MSBuild evaluates, it agrees; where its answer moves with
+/// its working directory, we decline; where it rejects the project, nothing is
+/// graded. With `must_commit` (an input inside the modelled domain), we must
 /// also commit wherever MSBuild evaluates. Returns whether MSBuild evaluated.
 fn assert_certain_implies_exact(
     label: &str,
@@ -419,9 +420,11 @@ fn assert_certain_implies_exact(
             true
         }
         Err(output) => {
+            // MSBuild evaluates the project from some directory, which the
+            // walk does not know, so there is an answer to get wrong.
             assert!(
-                !parsed.diagnostics.is_empty(),
-                "{label}: MSBuild fails but we committed {:?}:\n{xml}\n{output}",
+                !output.contains(MOVES) || !parsed.diagnostics.is_empty(),
+                "{label}: we committed {:?}:\n{xml}\n{output}",
                 parsed.properties.get("Seen")
             );
             false
@@ -558,11 +561,6 @@ fn every_short_tail_on_a_file_resolves_as_msbuild_does() {
             if assert_certain_implies_exact(&label, &xml, &parsed, theirs, true) {
                 imported += 1;
             } else {
-                assert!(
-                    parsed.rejection.is_some(),
-                    "{label}: MSBuild fails, but the walk withdrew nothing:\n{xml}\n{:#?}",
-                    parsed.diagnostics
-                );
                 failed += 1;
             }
         }
@@ -646,7 +644,7 @@ const MOVES: &str = "MSBuild's answer moves with its working directory";
 /// MSBuild's `Seen` for the plain project in `layout`'s SDK directory, given
 /// `from_project_dir` (its answer run from there), run again from directories
 /// holding none and all of the generator's first segments. Answers that
-/// differ are an `Err`, which the walk must decline as it declines a failure.
+/// differ are an `Err` marked [`MOVES`], which the walk must decline.
 fn msbuild_seen_from_every_cwd(
     layout: &Layout,
     from_project_dir: Result<String, String>,

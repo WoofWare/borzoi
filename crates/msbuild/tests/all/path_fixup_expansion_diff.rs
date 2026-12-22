@@ -1134,7 +1134,6 @@ fn a_claim_is_shared_with_the_baseline_only_where_the_baseline_was_wrong() {
     let answers = [
         ("cwd-empty", Some(vec!["seg\\".to_owned()])),
         ("cwd-full", Some(vec!["seg/".to_owned()])),
-        ("cwd-obj", None),
     ];
     let both = ["cwd-empty", "cwd-full"];
     // The baseline's `seg\` is right from `cwd-empty`, wrong from `cwd-full`.
@@ -1143,15 +1142,16 @@ fn a_claim_is_shared_with_the_baseline_only_where_the_baseline_was_wrong() {
     // A baseline wrong at both shares both; one that declined shares none.
     assert!(newly_wrong("=|x", &both, &answers).is_empty());
     assert_eq!(newly_wrong("-", &both, &answers), both);
-    // A commit where MSBuild rejects is wrong.
-    assert!(newly_wrong("=|x", &["cwd-obj"], &answers).is_empty());
 }
 
 /// Whether the claim `encoded` ([`encode_claim`]) is one MSBuild contradicts
-/// from a start whose answer is in `answers`: it commits where MSBuild
-/// rejects, or a value MSBuild does not hold.
+/// from a start whose answer is in `answers`: it commits a value MSBuild does
+/// not hold. Where MSBuild rejects the document it contradicts nothing.
 fn contradicted(encoded: &str, answers: &[&Option<Vec<String>>]) -> bool {
-    encoded != "-" && answers.iter().any(|answer| encode_claim(answer) != encoded)
+    encoded != "-"
+        && answers
+            .iter()
+            .any(|answer| answer.is_some() && encode_claim(answer) != encoded)
 }
 
 /// Evaluate `point` on both sides, and say which claims MSBuild contradicts.
@@ -1198,10 +1198,8 @@ fn grade(world: &mut World, point: &Point) -> Seen {
             }
             let label = world.starts[start].label;
             let text = match answer {
-                None => format!(
-                    "MSBuild rejects the document from {label}, but we commit {ours:?}\n{}",
-                    context(mode)
-                ),
+                // Out of domain: MSBuild rejects the document from there.
+                None => continue,
                 Some(answer) if answer != ours => format!(
                     "certain-implies-exact violated against MSBuild started in {label}: ours \
                      {ours:?}, MSBuild's {answer:?}; MSBuild's answers from {:?}: {theirs:?}\n{}",

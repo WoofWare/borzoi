@@ -302,27 +302,20 @@ fn a_supplied_startup_directory_reads_as_msbuild_reads_it() {
     for (label, dir) in &tree.working_dirs {
         for (name, project) in &tree.projects {
             let walk = ours(project, Some(dir));
-            match &answers[&(*name, label.clone())] {
-                // Every read commits: the name is a fact of the process, and
-                // nothing the projects do with it is beyond the walk.
-                Some(msbuild) => {
-                    assert_eq!(
-                        walk.properties, msbuild.properties,
-                        "{name} started in {label}: our properties (left) are not MSBuild's (right)"
-                    );
-                    assert_eq!(
-                        walk.items, msbuild.items,
-                        "{name} started in {label}: our items (left) are not MSBuild's (right)"
-                    );
-                }
-                None => assert!(
-                    walk.properties.is_empty() && walk.items.is_empty(),
-                    "{name} started in {label}: MSBuild rejects the project, and we commit \
-                     {:?} and {:?}",
-                    walk.properties,
-                    walk.items
-                ),
-            }
+            // Out of domain where MSBuild rejects the project.
+            let Some(msbuild) = &answers[&(*name, label.clone())] else {
+                continue;
+            };
+            // Every read commits: the name is a fact of the process, and
+            // nothing the projects do with it is beyond the walk.
+            assert_eq!(
+                walk.properties, msbuild.properties,
+                "{name} started in {label}: our properties (left) are not MSBuild's (right)"
+            );
+            assert_eq!(
+                walk.items, msbuild.items,
+                "{name} started in {label}: our items (left) are not MSBuild's (right)"
+            );
         }
     }
     // Not vacuous: the working directory moves what MSBuild reads, in each way
@@ -414,13 +407,7 @@ fn without_a_startup_directory_nothing_that_moves_with_it_is_committed() {
         );
         for (label, _) in &tree.working_dirs {
             let Some(msbuild) = &answers[&(*name, label.clone())] else {
-                assert!(
-                    walk.properties.is_empty() && walk.items.is_empty(),
-                    "{name}: MSBuild started in {label} rejects the project, and we commit \
-                     {:?} and {:?} with no startup directory",
-                    walk.properties,
-                    walk.items
-                );
+                // Out of domain: MSBuild rejects the project.
                 continue;
             };
             for (property, value) in &walk.properties {

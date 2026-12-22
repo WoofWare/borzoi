@@ -21,8 +21,10 @@
 //!   MSBuild must evaluate the same document to the byte-identical value.
 //! - We **dropped** it (an unmodellable body, an unevaluable expansion) ⟹ no
 //!   claim. Partiality is the fail-safe superset.
-//! - MSBuild **rejects** the document ⟹ we must not have committed anything
-//!   for it.
+//! - MSBuild **rejects** the document, as a build evaluates it ⟹ it is out of
+//!   domain: MSBuild has no value for anything in it, so nothing we say of it
+//!   is graded. One only design-time evaluation rejects has a build's values,
+//!   and is graded.
 //!
 //! Inputs are deterministic (a fixed-seed SplitMix64 over an adversarial body
 //! alphabet, plus the hand corner list), so a failure reproduces exactly.
@@ -219,11 +221,7 @@ fn check_names_at_project(
         .collect();
 
     let Some(theirs) = oracle.project(xml, names, at, &[]) else {
-        assert!(
-            ours.is_empty(),
-            "certain-implies-exact violated: MSBuild rejects this project, but we \
-             committed {ours:?}\n--- xml ---\n{xml}"
-        );
+        // Out of domain: MSBuild has no value for any name.
         return Vec::new();
     };
     assert_ne!(
@@ -507,12 +505,7 @@ fn check_imports_at_project(
         })
         .collect();
     let Some(theirs) = oracle.project(xml, names, Some(at), &[]) else {
-        assert!(
-            ours.is_empty(),
-            "certain-implies-exact violated at {}: MSBuild rejects this project, but we \
-             committed {ours:?}\n--- xml ---\n{xml}",
-            at.display()
-        );
+        // Out of domain: MSBuild has no value for any name.
         return Vec::new();
     };
     if let Some(parsed) = &parsed {
@@ -1494,11 +1487,6 @@ fn gen_spaced_condition(rng: &mut SplitMix64) -> String {
     condition
 }
 
-/// How many documents [`conditions_with_raw_whitespace_are_exact_or_declined`]
-/// generates that MSBuild rejects for a condition the walk reads as
-/// unmodelled rather than illegal, and does not show may throw (#783, #1009).
-const RAW_WHITESPACE_REJECTED_UNMODELLED: usize = 100;
-
 /// The whitespace axis at the XML layer (#750): conditions, generated and
 /// built around quoted strings holding spaces, with their spaces respelt as
 /// raw tabs, line feeds, carriage returns and CRLFs (and, now and then,
@@ -1519,7 +1507,6 @@ fn conditions_with_raw_whitespace_are_exact_or_declined() {
     let mut decided = 0usize;
     let mut decided_inside_quote = 0usize;
     let mut rejected = 0usize;
-    let mut rejected_unmodelled = 0usize;
     for _ in 0..CASES {
         let mut props = gen_props(&mut rng);
         props.push(("Spaced".to_string(), rng.pick(SPACED_VALUES).to_string()));
@@ -1541,25 +1528,9 @@ fn conditions_with_raw_whitespace_are_exact_or_declined() {
         let site = rng.below(CONDITION_SITES);
         let xml = conditioned_document(&props, &attribute, site);
         // A condition MSBuild finds illegal (whitespace inserted inside a bare
-        // token makes many) rejects the whole project. One the walk finds
-        // illegal withdraws everything, which is graded as for every document;
-        // one it calls unmodelled keeps the writes around it, and grades
-        // nothing here. Those are counted, and the count pinned: it moves only
-        // when the evaluator classifies more of MSBuild's rejections (#783).
+        // token makes many) rejects the whole project, which grades nothing.
         if oracle.project(&xml, &names, None, &[]).is_none() {
             rejected += 1;
-            let parsed = parse_fsproj(
-                &borzoi_msbuild::ProjectFile::buffer(Path::new("/repo/proj/Demo.fsproj"), &xml)
-                    .expect("a project path spelt as its full path"),
-                &HashMap::new(),
-                &common::oracle_environment(),
-            )
-            .expect("well-formed");
-            if parsed.rejection.is_some() {
-                check_names_at_path(&mut oracle, &xml, &names, None);
-            } else {
-                rejected_unmodelled += 1;
-            }
             continue;
         }
         if check_names_at_path(&mut oracle, &xml, &names, None).contains(&names[0]) {
@@ -1569,13 +1540,7 @@ fn conditions_with_raw_whitespace_are_exact_or_declined() {
     }
     eprintln!(
         "raw-whitespace conditions: {decided} of {CASES} decided, \
-         {decided_inside_quote} with a break inside a quote, {rejected} rejected by MSBuild, \
-         {rejected_unmodelled} of them read as unmodelled"
-    );
-    assert_eq!(
-        rejected_unmodelled, RAW_WHITESPACE_REJECTED_UNMODELLED,
-        "the rejected documents whose condition the walk reads as unmodelled moved: \
-         pin the new count if the evaluator now classifies more of them as illegal"
+         {decided_inside_quote} with a break inside a quote, {rejected} rejected by MSBuild"
     );
     assert!(decided >= 500, "only {decided} of {CASES} decided");
     assert!(
@@ -1819,10 +1784,7 @@ fn check_cdata_document(oracle: &mut Oracle, body: &str, condition: &str, tally:
     .expect("the generated document parses");
     let read = &reads.items["Helper"];
     let Some(theirs) = oracle.items_meta(&xml, &path, "Helper", &["Attr", "Content"]) else {
-        assert!(
-            !read.exact,
-            "MSBuild rejects the project, and we read its items\n{xml}"
-        );
+        // Out of domain: MSBuild has no items.
         return;
     };
     if !read.exact {
@@ -2031,12 +1993,12 @@ fn an_undecided_choose_hides_only_the_names_its_branches_write() {
 /// a dangling link, malformed XML, an empty path, and a path the walk cannot
 /// compute, each under a gate the walk decides either way, cannot decide, or
 /// that requires the file. MSBuild rejects the whole project when it attempts
-/// one (MSB4019, MSB4025, MSB4020/MSB4035), so the writes before and after it
-/// are graded too: a project MSBuild rejects must commit nothing, and one it
-/// evaluates must commit only its values. The cross product is the sweep, so
+/// one (MSB4019, MSB4025, MSB4020/MSB4035), and such a project grades nothing;
+/// one it evaluates must commit only its values, the writes before and after
+/// the import included. The cross product is the sweep, so
 /// the undecided gates meet every target.
 #[test]
-fn import_failures_commit_nothing_for_a_project_msbuild_rejects() {
+fn imports_that_may_fail_commit_only_what_msbuild_evaluates() {
     const UNDECIDED_TRUE: &str = "'É' == 'é'";
     const UNDECIDED_FALSE: &str = "'É' == 'Ê'";
     // `{p}` is the import's own `Project` text.
@@ -2151,11 +2113,6 @@ fn import_failures_commit_nothing_for_a_project_msbuild_rejects() {
             certain += usize::from(claims_rejection);
             let Some(theirs) = oracle.project(&xml, &names, Some(&project_path), &[]) else {
                 rejected += 1;
-                assert!(
-                    ours.is_empty(),
-                    "certain-implies-exact violated: MSBuild rejects this project, but we \
-                     committed {ours:?}\n--- xml ---\n{xml}"
-                );
                 continue;
             };
             assert!(
@@ -2550,7 +2507,8 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
             }
             let both = oracle.project_both(&xml, &names, Some(&project_path), &[]);
             design_time_only += usize::from(both.design_time_only_rejects());
-            let Some(theirs) = both.design_time else {
+            let evaluates_at_design_time = both.design_time.is_some();
+            if !evaluates_at_design_time {
                 rejected += 1;
                 if not_yet_judged.contains(condition) {
                     // Today's verdict (#1009): no site, so the walk commits.
@@ -2564,23 +2522,20 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
                         );
                         not_yet_judged_pinned += 1;
                     }
-                    continue;
                 }
-                assert!(
-                    ours.is_empty(),
-                    "certain-implies-exact violated: MSBuild rejects this project, but we \
-                     committed {ours:?}\n{}",
-                    describe()
-                );
-                continue;
-            };
-            assert_ne!(
-                parsed.rejection.as_ref().map(|r| r.certainty),
-                Some(RejectionCertainty::Certain),
+            }
+            assert!(
+                !evaluates_at_design_time
+                    || parsed.rejection.as_ref().map(|r| r.certainty)
+                        != Some(RejectionCertainty::Certain),
                 "certain-implies-exact violated: we claim MSBuild rejects this project, and \
                  it evaluates it\n{}",
                 describe()
             );
+            // Out of domain where a build rejects the project.
+            let Some(theirs) = both.build else {
+                continue;
+            };
             for (name, value) in &ours {
                 committed += 1;
                 assert_eq!(
@@ -2596,7 +2551,7 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
                 && !condition.contains("Maybe")
                 && !condition.contains("Shaky")
                 && !condition.contains('É');
-            if never && decided {
+            if never && decided && evaluates_at_design_time {
                 assert_eq!(
                     parsed.rejection,
                     None,
@@ -2607,7 +2562,8 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
             // An operand MSBuild never reaches is no cause to withdraw: where
             // nothing else the walk cannot decide is in play, the condition
             // cannot throw.
-            if stops_before_uncertain.contains(condition)
+            if evaluates_at_design_time
+                && stops_before_uncertain.contains(condition)
                 && context != Context::AfterHiddenContent
                 && !template.contains("UNDECIDED")
             {
@@ -2644,9 +2600,9 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
 /// Property functions MSBuild throws on (MSB4184) in text it evaluates: a
 /// property body, an item's `Include`, Exclude and metadata, a condition, on
 /// the values the walk is certain of (#1009). Each row pins the walk's verdict
-/// (`None` for no rejection) and is graded against design-time evaluation:
-/// where MSBuild rejects, the walk commits nothing; where it evaluates, every
-/// value the walk commits is MSBuild's, and it claims no rejection.
+/// (`None` for no rejection), which claims none design-time evaluation does
+/// not make; where a build evaluates the project, every value the walk commits
+/// is the build's.
 ///
 /// The first two rows are #993's first route on `main`'s single world: a
 /// write that throws (`Len` holds no `8`, so the indexer is out of range), and
@@ -2774,23 +2730,19 @@ fn property_functions_msbuild_throws_on_reject_where_it_evaluates_them() {
             })
             .collect();
         let both = oracle.project_both(&xml, &names, Some(&project_path), &[]);
-        match both.design_time {
-            None => assert!(
-                ours.is_empty(),
-                "MSBuild rejects this project, and the walk committed {ours:?}\n{}",
+        assert!(
+            both.design_time.is_none() || *expected != Some(Certain),
+            "the walk claims MSBuild rejects this project, and it evaluates it\n{}",
+            describe()
+        );
+        // Out of domain where a build rejects the project.
+        for (name, value) in both.build.iter().flat_map(|_| &ours) {
+            assert_eq!(
+                Some(value),
+                both.build.as_ref().and_then(|theirs| theirs.get(*name)),
+                "{name}\n{}",
                 describe()
-            ),
-            Some(theirs) => {
-                assert_ne!(
-                    *expected,
-                    Some(Certain),
-                    "the walk claims MSBuild rejects this project, and it evaluates it\n{}",
-                    describe()
-                );
-                for (name, value) in &ours {
-                    assert_eq!(Some(value), theirs.get(*name), "{name}\n{}", describe());
-                }
-            }
+            );
         }
     }
     // The same function in a body is a refused write, and no site yet:
@@ -3024,12 +2976,6 @@ fn load_time_errors_reject_exactly_where_msbuild_loads_them() {
             certain += usize::from(claimed);
             let Some(theirs) = oracle.project(&xml, &names, Some(&project_path), &[]) else {
                 rejected += 1;
-                assert!(
-                    ours.is_empty(),
-                    "certain-implies-exact violated: MSBuild rejects this project, but we \
-                     committed {ours:?}\n{}",
-                    describe()
-                );
                 continue;
             };
             evaluated += 1;
@@ -3433,15 +3379,18 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
         );
         let both = oracle.project_both(&xml, &names, Some(&project_path), &[]);
         design_time_only += usize::from(both.design_time_only_rejects());
-        let Some(theirs) = both.design_time else {
+        if both.design_time.is_none() {
             rejected += 1;
-            if !ours.is_empty() {
-                failures.push(format!("MSBuild rejects, we committed {ours:?}: {site}"));
-            }
+        } else {
+            evaluated += 1;
+        }
+        // Out of domain where a build rejects the project.
+        let Some(theirs) = both.build else {
             continue;
         };
-        evaluated += 1;
-        if claimed {
+        if both.design_time.is_none() {
+            // The walk's rejections are design-time evaluation's.
+        } else if claimed {
             failures.push(format!("MSBuild evaluates, we claim {verdict}: {site}"));
         } else if let Some(rejection) = &parsed.rejection {
             if matches!(rejection.cause, RejectionCause::UnjudgedMetadata { .. }) {

@@ -254,14 +254,9 @@ fn file_above_intrinsics_are_exact_or_declined() {
                         (Some(ours), Some(theirs)) => divergences.push(format!(
                             "{label}: committed {ours:?}, MSBuild says {theirs:?}"
                         )),
-                        (Some(ours), None) => divergences.push(format!(
-                            "{label}: committed {ours:?}, MSBuild rejects the document"
-                        )),
                         (None, Some(_)) => declined += 1,
-                        (None, None) => {
-                            declined += 1;
-                            msbuild_rejected += 1;
-                        }
+                        // Out of domain, whatever we say of it.
+                        (_, None) => msbuild_rejected += 1,
                     }
                 }
             }

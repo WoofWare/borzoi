@@ -178,6 +178,20 @@ prerelease is graded too). `workload_locator_diff` holds the feature band,
 the band order and both locators' answers on generated dotnet layouts to it,
 for every SDK of `BORZOI_DOTNET_ROOT_SDK11`.
 
+## What is out of domain
+
+Two kinds of input have no answer to match, so a differential counts them and
+grades nothing borzoi says of them, and a review finding about one needs no
+fix (the maintainer's rulings, #1779):
+
+- **A project MSBuild rejects**, as a build evaluates it (`ProjectInstance`,
+  which `dotnet build` and `dotnet restore` use). A project only design-time
+  evaluation rejects has a build's values, and is graded against them. An
+  answer that moves with MSBuild's working directory is no rejection either.
+- **A workload file .NET never finishes reading**, such as a flat
+  `WorkloadManifest.json` with a comment longer than the segments the SDK reads
+  by.
+
 ## Working here
 
 Iterate with `nix develop -c cargo test -p borzoi-msbuild`; the repository's root `AGENTS.md` has the pre-push gate.
