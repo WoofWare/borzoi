@@ -8,8 +8,10 @@
 //! `System.Version` does (two to four components; a missing build or revision
 //! is -1, below 0). Only when the cores are equal does it compare the rest
 //! of each name, the `-` included, as the prerelease of a `ReleaseVersion`
-//! (`1.1.1-…`, or none), so the first identifier always carries the `-` and
-//! is never numeric: `1.0.0-10` sorts below `1.0.0-9`.
+//! (`1.1.1-…`, or none). SDK 10's provider keeps the `-` as part of the first
+//! identifier, which is then never numeric (`1.0.0-10` sorts below
+//! `1.0.0-9`); SDK 8's does not (`1.0.0-10` sorts above, and it throws on
+//! `1.0.0-`). The two agree on a first identifier that starts with a letter.
 //!
 //! `ReleaseVersion`'s precedence: a version without a prerelease is above one
 //! with; identifiers compare left to right, two all-digit ones by length and
@@ -18,7 +20,8 @@
 //!
 //! [`ManifestVersion::parse`] certifies a subset of what both parsers take:
 //! a core of two to four components of one to nine ASCII digits, and a rest
-//! of dot-separated identifiers of ASCII letters, digits and `-`, none empty.
+//! of dot-separated identifiers of ASCII letters, digits and `-`, none empty,
+//! the first starting with a letter, where every SDK's provider orders alike.
 //! Outside it the reference may throw (a `System.Version` it cannot parse, a
 //! prerelease `ReleaseVersion` refuses), so the provider's comparison is not
 //! certainly ours; a name it never compares (the only candidate) needs no
@@ -57,12 +60,13 @@ impl<'a> ManifestVersion<'a> {
             *field = component.parse().ok()?;
         }
         if let Some(prerelease) = prerelease
-            && !prerelease.split('.').all(|identifier| {
-                !identifier.is_empty()
-                    && identifier
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            })
+            && !(prerelease[1..].starts_with(|c: char| c.is_ascii_alphabetic())
+                && prerelease.split('.').all(|identifier| {
+                    !identifier.is_empty()
+                        && identifier
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                }))
         {
             return None;
         }
@@ -131,7 +135,6 @@ mod tests {
         assert_eq!(cmp("1.0.0-rc.1", "1.0.0-rc.01"), Ordering::Less);
         assert_eq!(cmp("1.0.0-rc.2", "1.0.0-rc.01"), Ordering::Less);
         assert_eq!(cmp("1.0.0-rc.10", "1.0.0-rc.01"), Ordering::Greater);
-        assert_eq!(cmp("1.0.0-10", "1.0.0-9"), Ordering::Less);
         assert_eq!(cmp("1.0.0-rc.1", "1.0.0-rc.a"), Ordering::Less);
         assert_eq!(cmp("1.0.0-a", "1.0.0-A"), Ordering::Greater);
         assert_eq!(cmp("1.0.0-rc.1", "1.0.0-rc.1.2"), Ordering::Less);
@@ -153,6 +156,10 @@ mod tests {
             " 1.0.0",
             "1234567890.0.0",
             "1.0.0-é",
+            "1.0.0-",
+            "1.0.0--1",
+            "1.0.0-10",
+            "1.0.0-0a",
         ] {
             assert!(ManifestVersion::parse(name).is_none(), "{name}");
         }
@@ -219,7 +226,7 @@ mod tests {
     /// The certified subset as the module documents it: up to the first `-`,
     /// two to four dot-separated runs of one to nine ASCII digits; from it,
     /// the `-` included, dot-separated identifiers of ASCII letters, digits
-    /// and `-`, none empty.
+    /// and `-`, none empty, with a letter straight after that `-`.
     fn certified(name: &str) -> bool {
         let (core, prerelease) = match name.split_once('-') {
             Some((core, rest)) => (core, Some(format!("-{rest}"))),
@@ -231,9 +238,11 @@ mod tests {
                 !run.is_empty() && run.len() <= 9 && run.chars().all(|c| c.is_ascii_digit())
             })
             && prerelease.is_none_or(|prerelease| {
-                prerelease.split('.').all(|id| {
-                    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                })
+                let after_dash = prerelease.chars().nth(1);
+                after_dash.is_some_and(|c| c.is_ascii_alphabetic())
+                    && prerelease.split('.').all(|id| {
+                        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    })
             })
     }
 
@@ -257,18 +266,17 @@ mod tests {
         "10.0.0",
     ];
 
-    /// Prereleases at each boundary of `CompareIdentifiers`: none; a lone
-    /// `-`, and `-` inside and as a whole identifier; a first identifier
-    /// that is all digits but for its `-`; all-digit identifiers of one
+    /// Prereleases at each boundary of `CompareIdentifiers`: none; a `-`
+    /// inside and as a whole identifier; all-digit identifiers of one
     /// length differing first and last (`10`, `11`, `19`), of different
     /// lengths, and with a leading zero; letters that are hexadecimal digits
     /// and that are not, in either case; identifiers of digits and letters
     /// that start with either; lists that are prefixes of each other, and
     /// lists whose first difference and length disagree.
     const PRERELEASES: &[&str] = &[
-        "", "-", "--", "--1", "-1", "-9", "-10", "-a", "-rc", "-rc-1", "-rc-2", "-rc.1", "-rc.01",
-        "-rc.2", "-rc.10", "-rc.11", "-rc.19", "-rc.a", "-rc.A", "-rc.f", "-rc.g", "-rc.G",
-        "-rc.0a", "-rc.a1", "-rc.-", "-rc.1.2", "-rc.1.a", "-rc.10.a", "-a.2.0", "-b.1",
+        "", "-a", "-rc", "-rc-1", "-rc-2", "-rc.1", "-rc.01", "-rc.2", "-rc.10", "-rc.11",
+        "-rc.19", "-rc.a", "-rc.A", "-rc.f", "-rc.g", "-rc.G", "-rc.0a", "-rc.a1", "-rc.-",
+        "-rc.1.2", "-rc.1.a", "-rc.10.a", "-a.2.0", "-b.1",
     ];
 
     /// Every ordered pair of [`CORES`] × [`PRERELEASES`], the same name
@@ -318,14 +326,14 @@ mod tests {
     ];
 
     /// Endings at each boundary of the prerelease's grammar: none, a lone
-    /// `-`, identifiers with and without an inner `-` (`-.rc` is the
-    /// identifier `-` then `rc`: the first identifier holds the `-`, so it
-    /// is never empty); an empty identifier between and last; a character
+    /// `-`, identifiers with and without an inner `-`; a first identifier
+    /// that starts with a `-`, a digit or nothing; an empty identifier
+    /// between and last; a character
     /// outside the alphabet (`_`, `+`, a space, a non-ASCII letter); and a
     /// `+` or `.` with no `-`, which lands in the core.
     const ENDINGS: &[&str] = &[
-        "", "-", "-rc", "-rc.1", "-rc-1", "-rc.", "-.rc", "-rc..1", "-rc_1", "-rc+x", "-rc 1",
-        "-rc.é", "+x", ".",
+        "", "-", "-rc", "-rc.1", "-rc-1", "-rc.", "-.rc", "--rc", "-1", "-1rc", "-rc..1", "-rc_1",
+        "-rc+x", "-rc 1", "-rc.é", "+x", ".",
     ];
 
     /// For each count of one to five core components, each position and each

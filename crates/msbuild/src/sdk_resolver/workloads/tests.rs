@@ -340,7 +340,8 @@ fn baseline_workload_set_does_not_change_the_answer() {
         "8.0.100",
         "9.0.203.1",
         &[
-            ("a.workloadset.json", "{\"x\": \"1.2.3\"}"),
+            // SDK 8's own baseline set ends in a comma (#1134).
+            ("a.workloadset.json", "{\"x\": \"1.2.3\",\n}"),
             ("b.WorkloadSet.json", "{\"y\": \"1.2.3\"}"),
         ],
     );
@@ -397,7 +398,11 @@ fn baseline_workload_set_that_may_not_load_degrades() {
             "10.0.400",
             &[("s.workloadset.json", "{\"w\": \"1.0.0+build\"}")],
         ),
-        ("10.0.400", &[("s.workloadset.json", "{\"w\": \"1.0.0\",}")]),
+        ("10.0.400", &[("s.workloadset.json", "{,}")]),
+        (
+            "10.0.400",
+            &[("s.workloadset.json", "{\"w\": \"1.0.0\",,}")],
+        ),
         // Comments are refused outright: System.Text.Json ends a `//`
         // comment at a lone `\r`, so this one throws on `not-json` there.
         ("10.0.400", &[("s.workloadset.json", "{}//c\rnot-json")]),

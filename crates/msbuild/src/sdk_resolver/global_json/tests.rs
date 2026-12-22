@@ -1534,16 +1534,17 @@ fn json_edge_document() -> impl Strategy<Value = String> {
     let ws = proptest::sample::select(&["", " ", "\n", "\r\n", "\t", "\r"][..]);
     let object = (
         proptest::collection::vec((entry, ws.clone(), ws.clone()), 0..4),
+        proptest::sample::select(&["", ","][..]),
         ws.clone(),
         proptest::option::of(fragment),
         0usize..64,
     )
-        .prop_map(|(entries, tail, splice, at)| {
+        .prop_map(|(entries, comma, tail, splice, at)| {
             let body: Vec<String> = entries
                 .into_iter()
                 .map(|((key, value), before, after)| format!("{before}{key}{after}:{value}"))
                 .collect();
-            let mut doc = format!("{{{}{tail}}}", body.join(","));
+            let mut doc = format!("{{{}{comma}{tail}}}", body.join(","));
             if let Some(splice) = splice {
                 let mut at = at.min(doc.len());
                 while !doc.is_char_boundary(at) {
@@ -1556,9 +1557,39 @@ fn json_edge_document() -> impl Strategy<Value = String> {
     prop_oneof![soup, object]
 }
 
+/// `doc` without the trailing commas `System.Text.Json` allows: each comma
+/// outside a string that follows a member or an element, with only JSON
+/// whitespace between it and a closing `}` or `]`.
+fn without_trailing_commas(doc: &str) -> String {
+    let space = |c: &char| matches!(c, ' ' | '\t' | '\n' | '\r');
+    let chars: Vec<char> = doc.chars().collect();
+    let mut out = String::new();
+    let (mut in_string, mut escaped) = (false, false);
+    for (i, &c) in chars.iter().enumerate() {
+        if !in_string && c == ',' {
+            let before = chars[..i].iter().rev().find(|c| !space(c));
+            let after = chars[i + 1..].iter().find(|c| !space(c));
+            if matches!(after, Some('}' | ']'))
+                && !matches!(before, None | Some('{' | '[' | ',' | ':'))
+            {
+                continue;
+            }
+        }
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Whatever `parse_json_string_map` certifies, a strict RFC 8259 parser
-/// (`serde_json`) reads identically. `System.Text.Json` with comments
-/// skipped and trailing commas allowed accepts a superset of RFC 8259, so
+/// (`serde_json`) reads identically once [`without_trailing_commas`] has
+/// removed them. `System.Text.Json` with comments
+/// skipped and trailing commas allowed accepts a superset of that, so
 /// this holds the certified set inside what the reference loads — the
 /// direction a workload-set check relies on, since a certified file the
 /// reference rejects is a resolution MSBuild fails. `File.ReadAllText`
@@ -1567,6 +1598,7 @@ fn json_edge_document() -> impl Strategy<Value = String> {
 #[test]
 fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
     let accepted = Cell::new(0u32);
+    let accepted_with_comma = Cell::new(0u32);
     let mut runner = TestRunner::new(PtConfig {
         cases: 4096,
         ..PtConfig::default()
@@ -1578,7 +1610,11 @@ fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
             };
             accepted.set(accepted.get() + 1);
             let text = doc.strip_prefix('\u{feff}').unwrap_or(&doc);
-            let strict: serde_json::Value = serde_json::from_str(text).map_err(|err| {
+            let without = without_trailing_commas(text);
+            if without != text {
+                accepted_with_comma.set(accepted_with_comma.get() + 1);
+            }
+            let strict: serde_json::Value = serde_json::from_str(&without).map_err(|err| {
                 TestCaseError::fail(format!("certified {doc:?}, strict JSON rejects: {err}"))
             })?;
             let object = strict
@@ -1608,5 +1644,10 @@ fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
         accepted.get() >= 200,
         "only {} of 4096 documents were certified; the property is near-vacuous",
         accepted.get()
+    );
+    assert!(
+        accepted_with_comma.get() >= 50,
+        "only {} certified documents held a trailing comma",
+        accepted_with_comma.get()
     );
 }

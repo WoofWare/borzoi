@@ -18,6 +18,13 @@
 //!    `global.json`'s `workloads-update-mode` or the install state's
 //!    `useWorkloadSets` opts out.
 //!
+//! That is the rule of SDKs 10 and 11. Others differ (SDK 8 applies the third
+//! way only where the install state opts in, and reads its install state from
+//! another root), so for them we answer only where nothing says to use a set:
+//! no `global.json` setting and no install state. SDK 8 then selects none,
+//! whatever sets are there. For an SDK whose resolver we do not grade, a set
+//! of the host band declines too.
+//!
 //! A version named by the first two is looked up among the host band's
 //! sets, then among the sets of the band the version spells, then among the
 //! baseline sets; one found nowhere fails the resolution. The install
@@ -83,6 +90,28 @@ pub(super) struct Selection {
 /// order the provider's dictionary holds them.
 type Sets = Vec<(String, Vec<SetEntry>)>;
 
+/// How an SDK's provider selects a workload set nothing names.
+enum DefaultSelection {
+    /// The highest set of the host band, unless something opts out.
+    Highest,
+    /// None, unless something opts in.
+    OptIn,
+    /// No installed resolver of this major is graded.
+    Ungraded,
+}
+
+impl DefaultSelection {
+    /// By the host band, each row held to that SDK's resolver by
+    /// `workload_locator_diff`.
+    fn of(band: &FeatureBand) -> DefaultSelection {
+        match band.major() {
+            8 => DefaultSelection::OptIn,
+            10 | 11 => DefaultSelection::Highest,
+            _ => DefaultSelection::Ungraded,
+        }
+    }
+}
+
 /// `RefreshWorkloadManifests`, or the decline where the reference may throw
 /// or select by what we do not model. `architecture` is the build process's
 /// (`RuntimeInformation.ProcessArchitecture`); `None` reads no install
@@ -98,6 +127,28 @@ pub(super) fn select(
     let baseline_band =
         FeatureBand::parse(BASELINE_WORKLOAD_SET_BAND).expect("the baseline band parses");
     let baseline_sets = load_sets(&baseline_band, roots, observer)?;
+    let default_selection = DefaultSelection::of(band);
+    if !matches!(default_selection, DefaultSelection::Highest) {
+        // Where `architecture` is `None` the caller has checked that no root
+        // holds an install state.
+        let install_state = architecture.is_some_and(|architecture| {
+            roots.all().any(|root| {
+                dotnet_io::file_exists(observer, &install_state_path(root, band, architecture))
+            })
+        });
+        if *global_json != GlobalJsonWorkloads::Silent
+            || install_state
+            || (matches!(default_selection, DefaultSelection::Ungraded) && !host_sets.is_empty())
+        {
+            return Err(unsupported(format!(
+                "how the SDKs of band {band} select a workload set is not modelled"
+            )));
+        }
+        return Ok(Selection {
+            set: None,
+            install_state: None,
+        });
+    }
     let find = |version: &str| -> Result<Vec<SetEntry>, SdkResolveError> {
         find_set(version, band, &host_sets, &baseline_sets, roots, observer)
     };
@@ -402,6 +453,21 @@ struct InstallState {
     workload_version: Option<String>,
 }
 
+/// The install state for `band` and `architecture` under `root`
+/// (`WorkloadInstallType.GetInstallStateFolder`).
+fn install_state_path(
+    root: &Path,
+    band: &FeatureBand,
+    architecture: ProcessArchitecture,
+) -> PathBuf {
+    root.join("metadata")
+        .join("workloads")
+        .join(architecture.name())
+        .join(band.to_string())
+        .join("InstallState")
+        .join("default.json")
+}
+
 /// `InstallStateContents.FromPath` of the install state for `band` and
 /// `architecture`: the default contents where CLR `File.Exists` finds no
 /// file, else the file deserialised as `System.Text.Json` deserialises it
@@ -416,13 +482,7 @@ fn read_install_state(
     observer: &Observer,
 ) -> Result<InstallState, SdkResolveError> {
     let root = roots.manifest_roots().next().expect("a manifest root");
-    let path = root
-        .join("metadata")
-        .join("workloads")
-        .join(architecture.name())
-        .join(band.to_string())
-        .join("InstallState")
-        .join("default.json");
+    let path = install_state_path(root, band, architecture);
     if !dotnet_io::file_exists(observer, &path) {
         return Ok(InstallState::default());
     }

@@ -291,14 +291,10 @@ pub fn parse_global_json(text: &str) -> Result<GlobalJson, GlobalJsonError> {
 ///
 /// A `None` claims nothing, so the parser may be stricter than the reference
 /// (which skips comments and allows trailing commas) but never more lenient.
-/// So it refuses trailing commas; it refuses comments outright rather than
-/// pass them through [`strip_jsonc_comments`], whose comment boundaries are
-/// not the reference's (a `//` comment ends at a lone `\r` in
-/// `System.Text.Json`, not here); and it refuses a form feed anywhere, which
-/// the parser would otherwise skip as whitespace while `System.Text.Json`
-/// throws on it.
+/// It takes a trailing comma, which SDK 8's own workload set file holds
+/// (#1134), and refuses comments and a form feed ([`parse_strict_json`]).
 pub(super) fn parse_json_string_map(text: &str) -> Option<Vec<(String, String)>> {
-    let JsonValue::Object(entries) = parse_strict_json(text, false)? else {
+    let JsonValue::Object(entries) = parse_strict_json(text, true)? else {
         return None;
     };
     entries
@@ -332,6 +328,36 @@ pub(super) fn parse_strict_json(text: &str, trailing_commas: bool) -> Option<Jso
         return None;
     }
     Some(value)
+}
+
+/// [`parse_strict_json`] with trailing commas, of a document that may hold
+/// comments, as `System.Text.Json` reads it when it skips them.
+///
+/// [`strip_jsonc_comments`] is more lenient than that reader, so a document
+/// that holds a comment is `None` where the two may differ:
+///
+/// - it holds a lone `\r`, which ends a `//` comment there and not here;
+/// - it holds a U+2028 or U+2029, which that reader throws on in a `//`
+///   comment;
+/// - a comment stands between a property's name and its `:`, where that reader
+///   throws.
+///
+/// `workload_locator_diff` puts comments at every place in a manifest and in a
+/// `global.json` to each SDK's resolver.
+pub(super) fn parse_strict_json_with_comments(text: &str) -> Option<JsonValue> {
+    let (stripped, comments) = strip_jsonc_comments_noting_places(text).ok()?;
+    let lone_cr = text.replace("\r\n", "\n").contains('\r');
+    let before_colon = |place: &usize| {
+        stripped[*place..]
+            .trim_start_matches([' ', '\t', '\n', '\r'])
+            .starts_with(':')
+    };
+    if !comments.is_empty()
+        && (lone_cr || text.contains(['\u{2028}', '\u{2029}']) || comments.iter().any(before_colon))
+    {
+        return None;
+    }
+    parse_strict_json(&stripped, true)
 }
 
 /// What MSBuild's workload manifest provider reads of a `global.json`
@@ -375,16 +401,7 @@ pub enum GlobalJsonWorkloads {
 /// `sdk` block) and walks every top-level `sdk` occurrence in order, a later
 /// value replacing an earlier one.
 fn read_workload_settings(text: &str) -> GlobalJsonWorkloads {
-    let lone_cr = text
-        .char_indices()
-        .any(|(i, c)| c == '\r' && !text[i + 1..].starts_with('\n'));
-    if lone_cr && (text.contains("//") || text.contains("/*")) {
-        return GlobalJsonWorkloads::Unmodelled;
-    }
-    let Some(JsonValue::Object(top)) = strip_jsonc_comments(text)
-        .ok()
-        .and_then(|stripped| parse_strict_json(&stripped, true))
-    else {
+    let Some(JsonValue::Object(top)) = parse_strict_json_with_comments(text) else {
         return GlobalJsonWorkloads::Unmodelled;
     };
     let mut workload_version = None;
@@ -1238,8 +1255,17 @@ impl<'s> Parser<'s> {
 /// swallowed and the broken file would be accepted as valid, hiding
 /// an obvious config typo. .NET's JSONC consumer rejects this too.
 fn strip_jsonc_comments(input: &str) -> Result<String, GlobalJsonError> {
+    strip_jsonc_comments_noting_places(input).map(|(stripped, _)| stripped)
+}
+
+/// [`strip_jsonc_comments`], with the place in the output where each comment
+/// stood.
+fn strip_jsonc_comments_noting_places(
+    input: &str,
+) -> Result<(String, Vec<usize>), GlobalJsonError> {
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut places = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
@@ -1264,6 +1290,7 @@ fn strip_jsonc_comments(input: &str) -> Result<String, GlobalJsonError> {
         } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
             // Line comment: skip to (but keep) the newline. Preserving
             // line breaks keeps the position-hint useful.
+            places.push(out.len());
             i += 2;
             while i < bytes.len() && bytes[i] != b'\n' {
                 i += 1;
@@ -1274,6 +1301,7 @@ fn strip_jsonc_comments(input: &str) -> Result<String, GlobalJsonError> {
             // and a malformed file silently parse as valid — the
             // comment must still act as a token delimiter.
             let start = i;
+            places.push(out.len());
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
@@ -1293,7 +1321,8 @@ fn strip_jsonc_comments(input: &str) -> Result<String, GlobalJsonError> {
         }
     }
     // Safe: we only ever copy whole input bytes or omit ASCII ranges.
-    Ok(String::from_utf8(out).expect("strip preserves UTF-8 validity"))
+    let stripped = String::from_utf8(out).expect("strip preserves UTF-8 validity");
+    Ok((stripped, places))
 }
 
 #[cfg(test)]

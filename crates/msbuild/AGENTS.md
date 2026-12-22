@@ -176,7 +176,7 @@ test-only oracle, `tools/workload-oracle`, which loads each installed SDK's
 workload resolver by reflection (on that SDK's runtime, so SDK 11's
 prerelease is graded too). `workload_locator_diff` holds the feature band,
 the band order and both locators' answers on generated dotnet layouts to it,
-for every SDK of `BORZOI_DOTNET_ROOT_SDK11`.
+for every SDK of `BORZOI_DOTNET_ROOT_SDK11` and `BORZOI_DOTNET_ROOT_SDK8`.
 
 ## Working here
 

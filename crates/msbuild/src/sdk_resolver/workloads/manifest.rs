@@ -11,9 +11,9 @@
 //! answer is exact only where none can happen.
 //!
 //! [`load_manifests`] certifies a strict subset of what loads, and
-//! declines everything else: a document the strict JSON reader refuses (so
-//! comments, which the reference skips, decline too; trailing commas, which
-//! real manifests carry, are read as the reference reads them), an
+//! declines everything else: a document the strict JSON reader refuses
+//! (trailing commas and comments, which real manifests carry, are read as the
+//! reference reads them), an
 //! integer `version`, an id outside plain ASCII path components, a version
 //! outside the plain spellings, a kind outside the named ones. Within the
 //! subset each rule is the reference's, transcribed from dotnet/sdk
@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::global_json::{JsonValue, parse_strict_json};
+use super::super::global_json::{JsonValue, parse_strict_json, parse_strict_json_with_comments};
 use super::{is_plain_release_version, unsupported};
 use crate::SdkResolveError;
 use crate::dotnet_io;
@@ -440,7 +440,8 @@ fn string_map(
 /// `WorkloadManifestReader.ReadWorkloadManifest` over `text`, within the
 /// certified subset.
 fn read_manifest(text: &str) -> Result<Facts, &'static str> {
-    let document = parse_strict_json(text, true).ok_or("not JSON the strict reader accepts")?;
+    let document =
+        parse_strict_json_with_comments(text).ok_or("not JSON the strict reader accepts")?;
     let top = fields(
         &document,
         &[
@@ -662,7 +663,8 @@ mod tests {
         assert!(!loads(r#"{"version": "1.0.0", "other": 1}"#));
         assert!(!loads(r#"{"version": "1.0.0", "VERSION": "1.0.0"}"#));
         assert!(!loads(r#"{"version": 1}"#));
-        assert!(!loads(r#"{"version": "1.0.0" /* c */}"#));
+        assert!(loads(r#"{"version": "1.0.0" /* c */}"#));
+        assert!(!loads(r#"{"version" /* c */: "1.0.0"}"#));
         assert!(!loads(
             r#"{"version": "1.0.0", "packs": {"p": {"version": "1"}}}"#
         ));

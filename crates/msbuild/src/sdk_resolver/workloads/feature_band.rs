@@ -139,6 +139,11 @@ impl FeatureBand {
         })
     }
 
+    /// The major version of the SDKs in this band.
+    pub(crate) fn major(&self) -> u32 {
+        self.major
+    }
+
     /// The release band this one belongs to (`ToStringWithoutPrerelease`).
     pub(crate) fn without_prerelease(&self) -> FeatureBand {
         FeatureBand {
