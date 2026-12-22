@@ -8737,8 +8737,10 @@ fn helper_item_exclude_updates_captured_package_list() {
     assert!(!p.package_references_uncertain);
 }
 
+/// An `Update` of a helper list changes the metadata of the items it matches,
+/// and a package list copying the helper takes the updated value.
 #[test]
-fn helper_item_update_invalidates_captured_package_list() {
+fn helper_item_update_writes_the_captured_package_list() {
     let src = r#"<Project>
   <ItemGroup>
     <MIBCPackage Include="Alpha" Version="1.0" />
@@ -8749,11 +8751,33 @@ fn helper_item_update_invalidates_captured_package_list() {
   </ItemGroup>
 </Project>"#;
     let p = parse(src);
-    assert!(
-        p.package_references.is_empty(),
-        "do not expand stale helper metadata after an unsupported Update"
+    let versions: Vec<(&str, Option<&str>)> = p
+        .package_references
+        .iter()
+        .map(|pr| (pr.id.as_str(), pr.version.as_deref()))
+        .collect();
+    assert_eq!(versions, [("Alpha", Some("2.0"))]);
+    assert!(!p.package_references_uncertain);
+}
+
+/// An `Update` of a helper list leaves its identities exact, so a `Remove`
+/// naming the list removes what MSBuild removes: `b.fsproj` alone stays.
+#[test]
+fn helper_item_update_keeps_a_remove_through_the_list_exact() {
+    let src = r#"<Project>
+  <ItemGroup>
+    <H Include="a.fsproj" />
+    <H Update="a.fsproj" X="1" />
+    <ProjectReference Include="a.fsproj;b.fsproj" />
+    <ProjectReference Remove="@(H)" />
+  </ItemGroup>
+</Project>"#;
+    let p = parse(src);
+    assert!(!p.project_references_uncertain);
+    assert_eq!(
+        paths(&p.project_references),
+        [item_path("/repo/proj/b.fsproj").as_path()]
     );
-    assert!(p.package_references_uncertain);
 }
 
 #[test]

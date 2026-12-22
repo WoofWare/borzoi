@@ -1700,8 +1700,12 @@ The item side is the gap the census was built to size:
   NuGet's package metadata names, so **none of their metadata** survives
   (0 of 2 to 12 names per type). `ProcessFrameworkReferences` reads exactly
   that metadata.
-- **`KnownWebAssemblySdkPack`** is tainted on four of the five cones that
-  read it.
+- **`KnownWebAssemblySdkPack`** reads exactly on every cone that reads it,
+  identities and the two names its metadata agrees on. A workload manifest
+  writes it with an ungated `Update`, which changes metadata and never which
+  items a list holds; the generic tables apply such an `Update` where its
+  gate, spec and match are decided, and otherwise leave every name it may
+  write unknown, the identities exact.
 - **`PackageDownload`** is tainted on the two multi-targeting outer builds,
   where MSBuild's list is empty.
 - **`PackageReference`, `ProjectReference`, `FrameworkReference` and

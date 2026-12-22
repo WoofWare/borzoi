@@ -1402,8 +1402,14 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
     // Update is not an item-list uncertainty; MSBuild ignores it entirely.
     let (gate, condition_tainted) = evaluate_item_condition_silent_with_sdk_taint(node, state);
     if condition_tainted {
-        if has_update || remove.is_some() {
+        if remove.is_some() {
             state.invalidate_item_list(item_type);
+            return;
+        }
+        // An `Update` that may run changes no identity: what it may write
+        // becomes unknown.
+        if has_update {
+            mark_update_names_unknown(node, item_type, state);
             return;
         }
         state.taint_item_list(item_type);
@@ -1421,7 +1427,7 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
         return;
     }
     if has_update {
-        state.invalidate_item_list(item_type);
+        apply_generic_item_update(node, item_type, state);
         return;
     }
     let include = attribute(node, "Include");
@@ -1524,6 +1530,139 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
     if overflowed {
         state.taint_item_list(item_type);
     }
+}
+
+/// Apply `node`, an `Update` of the generic list `item_type` whose own gate is
+/// decided true, to the items already in the list.
+///
+/// MSBuild's `Update` changes the metadata of the items it matches and never
+/// which items a list holds. The walk applies it where it knows what it
+/// matches and when it applies: its spec is read exactly
+/// ([`resolve_item_spec`]); it cannot strand in MSBuild's batch of `Update`s
+/// ([`update_may_strand`], which also refuses a spec reading a name that is
+/// not certain on every trust channel, an SDK-tainted one among them), so it
+/// applies where document order puts it; and
+/// every comparison of an item with a fragment is decided
+/// ([`update_names_item`]). Each matched item then takes the element's
+/// metadata as a copy does ([`EvaluatedItem::with_metadata_applied`]), where a
+/// metadatum under a gate the walk does not decide is uncertain
+/// ([`read_generic_item_metadata`]). Any other
+/// `Update` leaves every name it may write unknown on the whole list
+/// ([`mark_update_names_unknown`]).
+fn apply_generic_item_update(node: Node<'_, '_>, item_type: &str, state: &mut State<'_>) {
+    let update = attribute(node, "Update").unwrap_or_default().to_string();
+    let spec = resolve_item_spec(&update, state);
+    let Some(spec) = spec.filter(|_| !update_may_strand(node, state)) else {
+        mark_update_names_unknown(node, item_type, state);
+        return;
+    };
+    let key = item_key(item_type);
+    let project_dir = state.entry_project_dir.clone();
+    let items = state
+        .evaluated_items
+        .get(&key)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let matched: Option<Vec<bool>> = items
+        .iter()
+        .map(|item| {
+            spec.identities.iter().try_fold(false, |found, fragment| {
+                Some(found | update_names_item(fragment, &item.identity, &project_dir)?)
+            })
+        })
+        .collect();
+    let Some(matched) = matched else {
+        mark_update_names_unknown(node, item_type, state);
+        return;
+    };
+    if !matched.contains(&true) {
+        return;
+    }
+    let metadata = read_generic_item_metadata(node, state);
+    if let Some(items) = state.evaluated_items.get_mut(&key) {
+        for (item, matched) in items.iter_mut().zip(matched) {
+            if matched {
+                *item = item.clone().with_metadata_applied(&metadata);
+            }
+        }
+    }
+}
+
+/// Whether MSBuild's `Update` fragment `fragment` names the item `identity`,
+/// both decoded, when the walk decides it: two package-id-shaped identities
+/// compare as ASCII ignoring case, whatever the project directory; two
+/// others in [`item_spec::comparison_key`]'s domain compare by key, unless
+/// either is spelt so that MSBuild's versions key it apart
+/// ([`item_spec::key_is_version_dependent`]) or compares it as written
+/// ([`crate::glob::compares_unnormalised`]). `None` otherwise.
+fn update_names_item(fragment: &str, identity: &str, project_dir: &Path) -> Option<bool> {
+    if is_package_id_shape(fragment) && is_package_id_shape(identity) {
+        return Some(fragment.eq_ignore_ascii_case(identity));
+    }
+    let decidable = |id: &str| {
+        !item_spec::key_is_version_dependent(id) && !crate::glob::compares_unnormalised(id)
+    };
+    if !decidable(fragment) || !decidable(identity) {
+        return None;
+    }
+    Some(
+        item_spec::comparison_key(fragment, project_dir)?
+            == item_spec::comparison_key(identity, project_dir)?,
+    )
+}
+
+/// Leave every metadata name `node`, an `Update` of `item_type` that may run,
+/// may write unknown on every row of the type, present and later: the
+/// metadata attributes and child elements it declares, whatever their gates.
+/// The list's identities stay as exact as they were.
+fn mark_update_names_unknown(node: Node<'_, '_>, item_type: &str, state: &mut State<'_>) {
+    let names = node
+        .attributes()
+        .map(|attr| attr.name())
+        .filter(|name| is_item_metadata_attribute(name))
+        .chain(
+            node.children()
+                .filter(Node::is_element)
+                .map(|child| child.tag_name().name()),
+        )
+        .map(item_key);
+    state
+        .item_unknown_names
+        .entry(item_key(item_type))
+        .or_default()
+        .extend(names);
+}
+
+/// The rows of the item table `key` (an [`item_key`]) as a reader of it takes
+/// them: each item with every name an `Update` left unknown
+/// ([`State::item_unknown_names`]) removed and marked uncertain, and the
+/// type's item-definition defaults it does not hold marked uncertain
+/// ([`helper_item_definition_default_uncertainties`]).
+pub(super) fn table_rows(key: &str, state: &State<'_>) -> Vec<EvaluatedItem> {
+    let unknown = state.item_unknown_names.get(key);
+    state
+        .evaluated_items
+        .get(key)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|item| {
+            let mut item = item.clone();
+            for name in unknown.into_iter().flatten() {
+                item.metadata.remove(name);
+                #[cfg(any(test, feature = "test-support"))]
+                item.exact_metadata.remove(name);
+                // Marked whatever marked the name before: a definition's
+                // default is a mark a reader drops from a row holding its
+                // definitions.
+                item.metadata_uncertainties
+                    .push(HelperMetadataUncertainty::new(name, "an Update"));
+            }
+            let defaults = helper_item_definition_default_uncertainties(key, &item, state);
+            item.metadata_uncertainties.extend(defaults);
+            item
+        })
+        .collect()
 }
 
 /// The most items one helper list holds. `@(H)` appends a copy of `H`, so a
@@ -1753,24 +1892,7 @@ pub(super) fn item_list_view(item_type: &str, state: &State<'_>) -> Option<Vec<E
     if state.tainted_item_lists.contains(&key) || state.untracked_item_lists.contains(&key) {
         return None;
     }
-    let items = state
-        .evaluated_items
-        .get(&key)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    Some(
-        items
-            .iter()
-            .map(|item| {
-                // The source type's item-definition defaults are metadata the
-                // copied item carries.
-                let mut item = item.clone();
-                let defaults = helper_item_definition_default_uncertainties(&key, &item, state);
-                item.metadata_uncertainties.extend(defaults);
-                item
-            })
-            .collect(),
-    )
+    Some(table_rows(&key, state))
 }
 
 fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
@@ -3657,8 +3779,7 @@ fn resolve_dependency_identity_sources(
                     node.range(),
                 );
             }
-            let items = state.evaluated_items.get(&key).cloned().unwrap_or_default();
-            for item in items {
+            for item in table_rows(&key, state) {
                 note_identity_outside_package_id_shape(&item.identity, node, state);
                 let metadata = PackageMetadata::from_item(&item);
                 let mut metadata_uncertainties = item.metadata_uncertainties.clone();
@@ -3677,9 +3798,6 @@ fn resolve_dependency_identity_sources(
                         .into_iter()
                         .map(|name| HelperMetadataUncertainty::new(name, "")),
                 );
-                metadata_uncertainties.extend(helper_item_definition_default_uncertainties(
-                    &key, &item, state,
-                ));
                 #[cfg(any(test, feature = "test-support"))]
                 let mut row = item.clone();
                 #[cfg(any(test, feature = "test-support"))]

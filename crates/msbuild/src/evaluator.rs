@@ -1036,6 +1036,11 @@ struct State<'r> {
     /// capture can consume safe lists like `@(MIBCPackage)` without changing
     /// Compile item semantics or surfacing arbitrary item diagnostics.
     evaluated_items: HashMap<String, Vec<EvaluatedItem>>,
+    /// Per item type (by [`item_key`]), the metadata names an `Update` of the
+    /// type wrote where the walk could not apply it exactly: unknown on every
+    /// row of the type, whenever the row was added ([`item_pass::table_rows`]).
+    /// An `Update` changes no identity, so the list stays as exact as it was.
+    item_unknown_names: HashMap<String, BTreeSet<String>>,
     /// Item types whose static declarations could not be fully evaluated.
     /// Consumers that reference one of these lists should keep whatever clean
     /// entries were captured, but mark their own result uncertain.
@@ -1919,6 +1924,7 @@ impl<'r> State<'r> {
             global_package_references: Vec::new(),
             framework_references: Vec::new(),
             evaluated_items: HashMap::new(),
+            item_unknown_names: HashMap::new(),
             tainted_item_lists: HashSet::new(),
             untracked_item_lists: HashSet::new(),
             helper_item_definition_defaults: HashMap::new(),
@@ -2413,6 +2419,7 @@ impl<'r> State<'r> {
             global_package_references,
             framework_references,
             evaluated_items: _,
+            item_unknown_names: _,
             tainted_item_lists: _,
             untracked_item_lists: _,
             helper_item_definition_defaults: _,
