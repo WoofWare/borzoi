@@ -75,6 +75,20 @@ disallowed-methods = [
     # `#[expect(clippy::disallowed_methods, reason = "…")]` saying so.
     { path = "borzoi::vfs::Vfs::get", reason = "the buffer under this exact URI need not be the text a fold read; take Vfs::request_text — see crates/lsp/clippy.toml" },
     { path = "borzoi::vfs::Vfs::document_text", reason = "the buffer under this exact URI need not be the text a fold read; take Vfs::request_text — see crates/lsp/clippy.toml" },
+    # `tracing` caches each callsite's interest and a maximum level for the
+    # whole process, so a test that installs a subscriber of its own can
+    # leave a callsite `never` for another test's. A test installs one
+    # through `with_subscriber` (`tests/all/common/subscriber.rs`, which the
+    # library's unit tests include too), which puts a global subscriber in
+    # place first. These are the install functions of `tracing::subscriber`
+    # and `tracing::dispatcher`; a process of its own (an example) that calls
+    # one carries `#[expect(clippy::disallowed_methods, reason = "…")]`.
+    { path = "tracing::subscriber::with_default", reason = "install a test subscriber through with_subscriber — see crates/lsp/clippy.toml" },
+    { path = "tracing::subscriber::set_default", reason = "install a test subscriber through with_subscriber — see crates/lsp/clippy.toml" },
+    { path = "tracing::subscriber::set_global_default", reason = "install a test subscriber through with_subscriber — see crates/lsp/clippy.toml" },
+    { path = "tracing::dispatcher::with_default", reason = "install a test subscriber through with_subscriber — see crates/lsp/clippy.toml" },
+    { path = "tracing::dispatcher::set_default", reason = "install a test subscriber through with_subscriber — see crates/lsp/clippy.toml" },
+    { path = "tracing::dispatcher::set_global_default", reason = "install a test subscriber through with_subscriber — see crates/lsp/clippy.toml" },
 ]
 
 # `lsp_types::Uri` wraps a `fluent_uri::Uri`, which caches its parsed
