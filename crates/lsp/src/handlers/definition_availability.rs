@@ -45,16 +45,16 @@ pub enum UnavailableReason {
     /// first needs the receiver's inferred type or a module / assembly
     /// environment we don't have here.
     QualifiedAccess,
-    /// A type-position name where a shadow is *possible* but unpinnable — an
-    /// opaque `open` could supply a type of this name
-    /// ([`DeferredReason::ShadowableType`]) — so we decline rather than guess.
+    /// A type-position name sema declined to pin to one type
+    /// ([`DeferredReason::ShadowableType`]), so we decline rather than guess.
+    /// Sema records it for many causes, which the explanation does not tell
+    /// apart; most are a competitor it cannot rule out (an opaque `open`, a
+    /// referenced assembly that may declare a type in the same namespace,
+    /// another declaration of the file or project), and some are a way of
+    /// writing the name it does not model (a qualified attribute path, an
+    /// abbreviation it cannot follow). So its sentence names every one of
+    /// those, hedged, and blames none alone.
     ShadowableType,
-    /// [`Self::ShadowableType`] in a project whose references were not
-    /// resolved ([`ReferenceShortfall::Declined`]): any of them may declare a
-    /// type of this name, and an `open` still may, so neither alone is named
-    /// as the cause. [`classify`] never gives it;
-    /// [`DefinitionUnavailable::in_env`] does.
-    ShadowableByUnresolvedReferences,
     /// The name *did* resolve into a referenced assembly, but one of the
     /// project's referenced DLLs could not be read at all
     /// ([`DeferredReason::IncompleteAssemblies`]), so nothing read out of the
@@ -115,16 +115,13 @@ impl DefinitionUnavailable {
     /// ([`UnavailableReason::ReferencesNotBuilt`]); a file of a project whose
     /// references were not resolved at all says why, whatever the reason
     /// ([`Analysis::WithoutReferences`]), as any of its declines may be one a
-    /// reference would answer, and its shadowable type names a reference
-    /// beside an `open` ([`UnavailableReason::ShadowableByUnresolvedReferences`]);
-    /// and every other explanation stands.
+    /// reference would answer; and every other explanation stands. A
+    /// [`UnavailableReason::ShadowableType`] already names a reference among
+    /// its possible sources, so no shortfall changes it.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
         let reason = match (self.reason, shortfall) {
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
-            }
-            (UnavailableReason::ShadowableType, Some(ReferenceShortfall::Declined(_))) => {
-                UnavailableReason::ShadowableByUnresolvedReferences
             }
             (reason, _) => reason,
         };
@@ -225,13 +222,11 @@ impl UnavailableReason {
                  yet."
             }
             UnavailableReason::ShadowableType => {
-                "This type name could be shadowed by an `open` the analyzer can't see through, so \
-                 it declines to guess which type it refers to."
-            }
-            UnavailableReason::ShadowableByUnresolvedReferences => {
-                "This type name could also name a type one of the project's references declares, \
-                 or one an opened module brings into scope, so the analyzer declines to guess \
-                 which type it refers to."
+                "The analyzer can't tell which type this name refers to, if any, so it declines to \
+                 guess. Another type of this name may be in scope here (one a referenced assembly \
+                 declares, one an opened module or namespace brings into scope, or another \
+                 declaration in this file or its project), or the name may be written in a way \
+                 the analyzer doesn't model."
             }
             UnavailableReason::IncompleteAssemblies => {
                 "One of this project's referenced assemblies couldn't be read, so any name that \
@@ -606,12 +601,11 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 8] = {
+    const REASONS: [UnavailableReason; 7] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
-            UnavailableReason::ShadowableByUnresolvedReferences,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::Unresolved,
@@ -621,7 +615,6 @@ mod tests {
             UnavailableReason::UnboundName
             | UnavailableReason::QualifiedAccess
             | UnavailableReason::ShadowableType
-            | UnavailableReason::ShadowableByUnresolvedReferences
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
             | UnavailableReason::Unresolved
@@ -641,8 +634,7 @@ mod tests {
     /// The env's shortfall changes these explanations and no other: an
     /// incomplete env that lacks only unbuilt project references says so,
     /// and a file of a project whose references were not resolved says why,
-    /// whatever the reason, and names a reference beside an `open` where a
-    /// type name may be shadowed.
+    /// whatever the reason.
     #[test]
     fn only_an_incomplete_env_short_of_a_build_is_explained_as_unbuilt() {
         let analyses = [Analysis::Project, Analysis::SingleFile, Analysis::Signature]
@@ -665,10 +657,6 @@ mod tests {
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => UnavailableReason::ReferencesNotBuilt,
-                        (
-                            UnavailableReason::ShadowableType,
-                            Some(ReferenceShortfall::Declined(_)),
-                        ) => UnavailableReason::ShadowableByUnresolvedReferences,
                         _ => reason,
                     };
                     let want_analysis = match (analysis, shortfall) {
@@ -799,6 +787,45 @@ mod tests {
         assert!(!unbuilt.contains("couldn't be read"), "{unbuilt}");
         let unread = UnavailableReason::IncompleteAssemblies.sentence();
         assert!(unread.contains("couldn't be read"), "{unread}");
+    }
+
+    /// A shadowable type's decline names every source a competing type may
+    /// come from, and a way of writing the name the analyzer does not model,
+    /// whatever the env is short of and however the file was analysed: sema
+    /// records it for all of those, and neither the env's shortfall nor the
+    /// analysis tells them apart.
+    #[test]
+    fn a_shadowable_type_names_every_possible_source_under_every_shortfall() {
+        for shortfall in [
+            None,
+            Some(ReferenceShortfall::Unread),
+            Some(ReferenceShortfall::NotBuilt),
+            Some(ReferenceShortfall::UnreadAndNotBuilt),
+        ]
+        .into_iter()
+        .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
+        {
+            for analysis in [Analysis::Project, Analysis::SingleFile, Analysis::Signature] {
+                let body = DefinitionUnavailable {
+                    reason: UnavailableReason::ShadowableType,
+                    analysis,
+                }
+                .in_env(shortfall)
+                .explain();
+                for source in [
+                    "a referenced assembly",
+                    "an opened module or namespace",
+                    "another declaration in this file or its project",
+                    "written in a way the analyzer doesn't model",
+                ] {
+                    assert!(body.contains(source), "{shortfall:?} {analysis:?}: {body}");
+                }
+                assert!(
+                    !body.contains("could be shadowed by an `open`"),
+                    "{shortfall:?} {analysis:?}: {body}"
+                );
+            }
+        }
     }
 
     #[test]
