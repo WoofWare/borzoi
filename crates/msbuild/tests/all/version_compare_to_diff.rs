@@ -226,15 +226,19 @@ fn version_compare_to_sweep() {
                 let claim = grade(&mut oracle, call, &props, reference, &mut violations);
                 census.reached(&BTreeSet::new(), claim);
             }
-            let judged = match evaluate(COVERAGE_CONDITION, &table(&props)).outcome {
-                Outcome::True => Some(true),
-                Outcome::False => Some(false),
-                _ => None,
-            };
             let theirs = oracle.eval(COVERAGE_CONDITION, &props);
-            if judged != reference.map(|_| true) || (judged.is_some() && judged != theirs) {
+            let outcome = evaluate(COVERAGE_CONDITION, &table(&props)).outcome;
+            // An answer and a claim that MSBuild rejects the condition are both
+            // held to it; only a decline claims nothing.
+            let agrees = match outcome {
+                Outcome::True => theirs == Some(true),
+                Outcome::False => theirs == Some(false),
+                Outcome::Illegal => theirs.is_none(),
+                Outcome::Unsupported => true,
+            };
+            if !agrees || (reference.is_some() && outcome != Outcome::True) {
                 violations.push(format!(
-                    "the coverage packages' condition under {props:?}: we give {judged:?}, MSBuild \
+                    "the coverage packages' condition under {props:?}: we say {outcome:?}, MSBuild \
                      {theirs:?}"
                 ));
             }
