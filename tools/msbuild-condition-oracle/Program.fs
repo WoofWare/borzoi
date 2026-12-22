@@ -48,7 +48,8 @@
 ///     inner XML, `Utilities.GetXmlNodeInnerContents`), in document order,
 ///     for the rejection judgement's reading of them to be held to.
 ///
-///   {"op":"itemsMeta","xml":s,"path":s,"itemType":s,"metadata":[name, ..]}
+///   {"op":"itemsMeta","xml":s,"path":s,"itemType":s,"metadata":[name, ..],
+///    "designTime":true?}
 ///     -> {"ok":true,"items":[{"identity":s,"escaped":s,"metadata":{name:value, ..}}, ..]}
 ///      | {"ok":false}                           // MSBuild rejects the project
 ///     The `items` op enriched for the *dependency* set, where `FullPath` is
@@ -58,6 +59,8 @@
 ///     back as ""). This is what lets a generative sweep diff a
 ///     `<PackageReference>` `Include`+`Update` collapse — identity matching and
 ///     per-key metadata merge — against the real evaluator, resident.
+///     `"designTime":true` asks for the design-time evaluation, as on
+///     `project`; its `escaped` is null, as `ProjectItem` does not expose it.
 ///
 ///   {"op":"project","xml":s,"names":[..],"globals":{name:value, ..}?,
 ///    "designTime":true?}
@@ -590,6 +593,7 @@ let private respondItems (root: JsonElement) : string =
 /// metadata's evaluated values, in evaluation order. `None` when MSBuild
 /// rejects the project.
 let private evalItemsMeta
+    (evaluation: Evaluation)
     (path: string)
     (xml: string)
     (itemType: string)
@@ -597,22 +601,38 @@ let private evalItemsMeta
     : (string * string * Map<string, string>) list option =
     use collection = new ProjectCollection()
 
+    let read (identity: string) (escaped: string) (value: string -> string) =
+        let values =
+            metadata |> List.map (fun name -> (name, value name)) |> Map.ofList
+
+        (identity, escaped, values)
+
     try
         writeProject path xml
 
-        let instance =
-            ProjectInstance(path, Collections.Generic.Dictionary<string, string>(), null, collection)
+        match evaluation with
+        | Build ->
+            let instance =
+                ProjectInstance(path, Collections.Generic.Dictionary<string, string>(), null, collection)
 
-        instance.GetItems itemType
-        |> Seq.map (fun item ->
-            let values =
-                metadata
-                |> List.map (fun name -> (name, item.GetMetadataValue name))
-                |> Map.ofList
+            instance.GetItems itemType
+            |> Seq.map (fun item ->
+                read
+                    item.EvaluatedInclude
+                    (item :> Microsoft.Build.Framework.ITaskItem2).EvaluatedIncludeEscaped
+                    item.GetMetadataValue)
+            |> List.ofSeq
+            |> Some
+        | DesignTime ->
+            let project =
+                Project(path, Collections.Generic.Dictionary<string, string>(), null, collection)
 
-            (item.EvaluatedInclude, (item :> Microsoft.Build.Framework.ITaskItem2).EvaluatedIncludeEscaped, values))
-        |> List.ofSeq
-        |> Some
+            // A design-time `ProjectItem` keeps its escaped spelling to
+            // itself, so it comes back as null.
+            project.GetItems itemType
+            |> Seq.map (fun item -> read item.EvaluatedInclude null item.GetMetadataValue)
+            |> List.ofSeq
+            |> Some
     with :? InvalidProjectFileException ->
         None
 
@@ -626,7 +646,12 @@ let private respondItemsMeta (root: JsonElement) : string =
         |> Seq.map (fun n -> n.GetString())
         |> List.ofSeq
 
-    match evalItemsMeta path xml itemType metadata with
+    let evaluation =
+        match root.TryGetProperty "designTime" with
+        | true, d when d.ValueKind = JsonValueKind.True -> DesignTime
+        | _ -> Build
+
+    match evalItemsMeta evaluation path xml itemType metadata with
     | Some items ->
         JsonSerializer.Serialize
             {| ok = true
