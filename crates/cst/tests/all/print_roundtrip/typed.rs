@@ -4362,6 +4362,45 @@ fn signature(name: &LongIdent, ty: &Ty) -> Option<Option<Signature>> {
     })
 }
 
+/// Whether F# takes `leaf`, a constant, `null` or a type test, as a pattern
+/// of `ty`. A constant is one of the four kinds the generator draws, of its
+/// own type. `null` is of a type .NET defines as a class, an interface or an
+/// array: `string`, `obj`, `exn`, `IDisposable`, an array, a `seq` and a
+/// `Lazy`, and of none F# defines. A type test is of one of the four types
+/// the generator tests (`int`, `string`, `R`, `System.ArgumentException`)
+/// and of a type with a value of it: `obj` for each, and an exception or an
+/// interface for the class `System.ArgumentException`, which the other three,
+/// each sealed, are not. Every other constant and tested type is of no type.
+fn leaf_is_of<V: Version>(leaf: &Pat<V>, ty: &Ty) -> bool {
+    match leaf {
+        Pat::Const(c) => matches!(
+            (c, ty),
+            (Const::Int32(_), Ty::Int)
+                | (Const::Bool(_), Ty::Bool)
+                | (Const::Unit, Ty::Unit)
+                | (Const::String(_), Ty::Str)
+        ),
+        Pat::Null => matches!(
+            ty,
+            Ty::Str | Ty::Obj | Ty::Exn | Ty::Disposable | Ty::Array(_) | Ty::Seq(_) | Ty::Lazy(_)
+        ),
+        Pat::IsInst(tested) => {
+            let Type::Name(tested) = tested else {
+                return false;
+            };
+            let names: Vec<&str> = tested.segments().iter().map(|s| s.as_str()).collect();
+            match names.as_slice() {
+                ["int"] | ["string"] | ["R"] => *ty == Ty::Obj,
+                ["System", "ArgumentException"] => {
+                    matches!(ty, Ty::Obj | Ty::Exn | Ty::Disposable | Ty::Seq(_))
+                }
+                _ => false,
+            }
+        }
+        _ => unreachable!("{leaf:?} is no constant, `null` or type test"),
+    }
+}
+
 /// The names `p` binds matching values of `ty` in scope `sc`, each with the
 /// type F# binds it at, read off the pattern alone: a name at the type of
 /// its place, and an alias after a type test at the type tested
@@ -4375,10 +4414,10 @@ fn signature(name: &LongIdent, ty: &Ty) -> Option<Option<Signature>> {
 /// a partial one giving `unit` may leave out. `Err` too where F# reads a
 /// last argument as an expression and the tree reads a binder in it (#1449).
 ///
-/// It reads no type off a pattern that has no part and binds nothing: a
-/// constant, `null` and a type test are patterns of every type to it, and it
-/// reads through an annotation (`the_reference_reads_no_type_off_a_leaf`,
-/// #1688). The checker grades those in every typed file.
+/// A leaf is read off its type as F# reads it ([`leaf_is_of`]), and an
+/// annotation must be the type's as the generator writes types
+/// ([`type_of`]), on the closed set `the_reference_reads_each_leaf_as_fcs_does`
+/// holds to FCS.
 fn binds_at<V: Version>(
     p: &Pat<V>,
     ty: &Ty,
@@ -4407,7 +4446,14 @@ fn binds_at<V: Version>(
             }
             _ => BTreeMap::new(),
         }),
-        (Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_), _) => Ok(BTreeMap::new()),
+        (Pat::Wildcard, _) => Ok(BTreeMap::new()),
+        (Pat::Const(_) | Pat::Null | Pat::IsInst(_), _) => {
+            if leaf_is_of(p, ty) {
+                Ok(BTreeMap::new())
+            } else {
+                Err(format!("{p:?} is no pattern of {ty:?}"))
+            }
+        }
         (Pat::Ctor { name, exprs, last }, _) => match signature(name, ty) {
             Some(None) => Err(format!("{p:?} is no pattern of {ty:?}")),
             Some(Some(Signature {
@@ -4451,7 +4497,19 @@ fn binds_at<V: Version>(
             all(ps.iter().map(|p| (p, &**t)), sc, used)
         }
         (Pat::Cons { head, tail }, Ty::List(t)) => all([(&**head, &**t), (&**tail, ty)], sc, used),
-        (Pat::Typed { pat, .. }, _) => binds_at(pat, ty, sc, used),
+        (
+            Pat::Typed {
+                pat,
+                ty: annotation,
+            },
+            _,
+        ) => {
+            if *annotation == type_of(ty) {
+                binds_at(pat, ty, sc, used)
+            } else {
+                Err(format!("{p:?} is annotated otherwise than {ty:?}"))
+            }
+        }
         (Pat::As { pat, alias }, _) => {
             let at =
                 narrowed(pat, ty).ok_or("an alias after a type test at no type of the scope")?;
@@ -4819,65 +4877,119 @@ fn match_of<V: Version>(subject: &Ty, pat: Pat<V>) -> ImplFile<V> {
     })]))
 }
 
-/// What the reference does not grade (#1688): a constant, `null` and a type
-/// test are patterns of every type to [`binds_at`], and so is whatever an
-/// annotation is on. FCS's checker refuses each row here at every version,
-/// and the reference reads each as a pattern that binds nothing, so the
-/// checker alone holds the generator's draws of these.
+/// The types of a value matched that the reference's tables hold it to FCS
+/// at: each type the generator draws that is no other's part, and one of
+/// each way it makes a type of others.
+fn subjects() -> [Ty; 15] {
+    let int = || Box::new(Ty::Int);
+    [
+        Ty::Int,
+        Ty::Bool,
+        Ty::Str,
+        Ty::Unit,
+        Ty::Obj,
+        Ty::Record,
+        Ty::Exn,
+        Ty::Disposable,
+        Ty::List(int()),
+        Ty::Array(int()),
+        Ty::Seq(int()),
+        Ty::Option(int()),
+        Ty::Lazy(int()),
+        Ty::Tuple(vec![Ty::Int, Ty::Str]),
+        Ty::Fun(int(), int()),
+    ]
+}
+
+/// The reference ([`binds_at`]) reads a type off each leaf the generator
+/// draws as FCS does, at every version: each kind of constant it draws
+/// (`int`, `bool`, `unit`, `string`), `null`, each type test it draws
+/// (`int`, `string`, `R`, `System.ArgumentException`) and `(_ : T)` for each
+/// of [`subjects`], matched against a value of each of [`subjects`]. The
+/// reference takes a row exactly where FCS checks it with no error. Two rows
+/// that nest a leaf under an active pattern are held too, both refused.
 #[test]
-fn the_reference_reads_no_type_off_a_leaf() {
+fn the_reference_reads_each_leaf_as_fcs_does() {
     use borzoi_print::version::{Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0};
 
     use super::check::check_errors;
 
     /// Each pattern, and the type of the value it is matched against.
-    fn leaves<V: Version>() -> Vec<(Pat<V>, Ty)> {
+    fn rows<V: Version>() -> Vec<(Pat<V>, Ty)> {
         let annotated = |ty: &Ty| Pat::Typed {
             pat: Box::new(Pat::Wildcard),
             ty: type_of(ty),
         };
-        vec![
-            (Pat::Const(Const::Int32(3)), Ty::Str),
-            (Pat::Null, Ty::Int),
-            (Pat::IsInst(type_of(&Ty::Str)), Ty::Int),
-            (annotated(&Ty::Int), Ty::Str),
-            (
-                // `DivBy 3 (_ : int)`: what `DivBy` gives is a `unit`.
-                Pat::Ctor {
-                    name: path("DivBy"),
-                    exprs: vec![expr_arg(Pat::Const(Const::Int32(3)))],
-                    last: Box::new(annotated(&Ty::Int)),
-                },
-                Ty::Int,
-            ),
-            (
-                // `Keep true 3` of a `string`, which is what `Keep` gives.
-                Pat::Ctor {
-                    name: path("Keep"),
-                    exprs: vec![expr_arg(Pat::Const(Const::Bool(true)))],
-                    last: Box::new(Pat::Const(Const::Int32(3))),
-                },
-                Ty::Str,
-            ),
-        ]
+        let mut leaves = vec![
+            Pat::Const(Const::Int32(3)),
+            Pat::Const(Const::Bool(true)),
+            Pat::Const(Const::Unit),
+            Pat::Const(Const::String("s".into())),
+            Pat::Null,
+        ];
+        for tested in ["int", "string", "R", "System.ArgumentException"] {
+            leaves.push(Pat::IsInst(named(tested)));
+        }
+        leaves.extend(subjects().iter().map(annotated));
+        let mut rows: Vec<(Pat<V>, Ty)> = subjects()
+            .into_iter()
+            .flat_map(|subject| {
+                leaves
+                    .iter()
+                    .map(move |leaf| (leaf.clone(), subject.clone()))
+            })
+            .collect();
+        rows.push((
+            // `DivBy 3 (_ : int)`: what `DivBy` gives is a `unit`.
+            Pat::Ctor {
+                name: path("DivBy"),
+                exprs: vec![expr_arg(Pat::Const(Const::Int32(3)))],
+                last: Box::new(annotated(&Ty::Int)),
+            },
+            Ty::Int,
+        ));
+        rows.push((
+            // `Keep true 3` of a `string`, which is what `Keep` gives.
+            Pat::Ctor {
+                name: path("Keep"),
+                exprs: vec![expr_arg(Pat::Const(Const::Bool(true)))],
+                last: Box::new(Pat::Const(Const::Int32(3))),
+            },
+            Ty::Str,
+        ));
+        rows
     }
 
     fn failures<V: Version>() -> Vec<String> {
         let scope = argument_scope();
-        let rows = leaves::<V>();
+        let rows = rows::<V>();
+        // 15 subjects by 4 constants, `null`, 4 type tests and 15
+        // annotations, and the two nested rows.
+        assert_eq!(rows.len(), 15 * 24 + 2);
         let files: Vec<ImplFile<V>> = rows.iter().map(|(p, ty)| match_of(ty, p.clone())).collect();
-        rows.iter()
-            .zip(check_errors(&files, V::LANGUAGE))
+        let checked = check_errors(&files, V::LANGUAGE);
+        let mut failures: Vec<String> = rows
+            .iter()
+            .zip(&checked)
             .filter_map(|((p, ty), errors)| {
                 let read = binds_at(p, ty, &scope, &mut BTreeSet::new());
-                (read != Ok(BTreeMap::new()) || errors.is_empty()).then(|| {
+                (read.is_ok() != errors.is_empty()).then(|| {
                     format!(
                         "at {}, {p:?} of a {ty:?}: the reference reads {read:?}, FCS {errors:?}",
                         V::LANGUAGE
                     )
                 })
             })
-            .collect()
+            .collect();
+        for ((p, ty), errors) in rows.iter().zip(&checked).rev().take(2) {
+            if errors.is_empty() {
+                failures.push(format!(
+                    "at {}, {p:?} of a {ty:?} is pinned as refused, and FCS accepts it",
+                    V::LANGUAGE
+                ));
+            }
+        }
+        failures
     }
 
     let checks: [fn() -> Vec<String>; 10] = [
@@ -4949,26 +5061,7 @@ fn the_reference_reads_each_active_pattern_as_fcs_does() {
 
     /// Each file, what it is, and whether FCS accepts it.
     fn rows<V: Version>() -> Vec<(String, ImplFile<V>, bool)> {
-        // Each type the generator draws that is no other's part, and each
-        // way it makes a type of others.
-        let int = || Box::new(Ty::Int);
-        let subjects = [
-            Ty::Int,
-            Ty::Bool,
-            Ty::Str,
-            Ty::Unit,
-            Ty::Obj,
-            Ty::Record,
-            Ty::Exn,
-            Ty::Disposable,
-            Ty::List(int()),
-            Ty::Array(int()),
-            Ty::Seq(int()),
-            Ty::Option(int()),
-            Ty::Lazy(int()),
-            Ty::Tuple(vec![Ty::Int, Ty::Str]),
-            Ty::Fun(int(), int()),
-        ];
+        let subjects = subjects();
         // The prelude's active patterns, each with a type it matches values of.
         let patterns = [("DivBy", Ty::Int), ("Keep", Ty::Obj), ("Given", Ty::Str)];
         let mut rows = Vec::new();
