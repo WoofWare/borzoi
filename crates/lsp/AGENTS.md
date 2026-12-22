@@ -12,7 +12,9 @@ MSBuild targets). One native call needs no opt-in: `sdk_host` asks the
 install root SDK discovery found which SDK its own `libhostfxr` resolves,
 loading that library in a helper child (or in a resident one,
 `__hostfxr-serve`, which `sdk_host::ResidentHostfxr` keeps one of, asking a
-fresh helper wherever it does not answer). The resident one forks for each
+fresh helper wherever it does not answer, within one 10 s budget for the
+whole ask's waits, so a server that spends it gets no fallback and gives no
+answer). The resident one forks for each
 call, except for a hostfxr version on `sdk_host/verified_hostfxr.txt`, which
 it calls in its own process: a version reaches that list only by being
 graded against fresh helpers (`tests/all/sdk_host_verified.rs`), and the

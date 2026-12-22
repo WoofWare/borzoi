@@ -857,7 +857,8 @@ fn running(pid: i32) -> bool {
 
 /// A call in the server that does not return is ended by the server's own
 /// timer, before the ask's deadline: the server is gone, the fresh helper
-/// answers, and the next ask gets a new server.
+/// answers in what is left of the ask's budget, and the next ask gets a new
+/// server.
 #[test]
 fn a_call_in_the_server_that_does_not_return_is_ended_by_its_timer() {
     let (_dir, dir) = scratch();
@@ -944,8 +945,8 @@ fn an_idle_server_outlives_its_calls_timer() {
 
 /// A server that does not respond at all is abandoned at the ask's
 /// deadline, whatever its library: here a helper script that, as a server,
-/// reads nothing and sleeps. The ask falls back to the fresh helper (the
-/// script, which as a helper fails at once).
+/// reads nothing and sleeps. That spends the ask's whole budget, so no fresh
+/// helper is asked and there is no answer.
 #[test]
 fn a_server_that_does_not_respond_is_abandoned_at_the_deadline() {
     use std::os::unix::fs::PermissionsExt;
@@ -966,7 +967,11 @@ fn a_server_that_does_not_respond_is_abandoned_at_the_deadline() {
         took >= SERVER_ASK && took < SERVER_ASK + std::time::Duration::from_secs(20),
         "{took:?}"
     );
-    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 1));
+    assert!(
+        matches!(&asked, Err(why) if why.contains("budget")),
+        "{asked:?}"
+    );
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
 }
 
 /// A call in the server that aborts ends the server: the fresh helper
