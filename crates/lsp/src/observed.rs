@@ -44,8 +44,9 @@ use crate::vfs::{Disk, Nanos, Stamp};
 /// `v_canonicalizations`), its [`Generation::ownership`] (`o_listings`,
 /// `o_stats`), its parses (`parsed`, `parses_reused`), its
 /// [`EnvCounts`] (`envs_built`, and the validation's `av_opens`,
-/// `av_stats`, `av_listings` and `av_canonicalizations`), and its
-/// [`Generation::folds`] (`folded`).
+/// `av_stats`, `av_listings` and `av_canonicalizations`), its
+/// [`Generation::folds`] (`folded`), and its [`Generation::hostfxr`]
+/// (`hostfxr_asks`, `hostfxr_in_server`).
 ///
 /// A test reads [`crate::vfs::Vfs::log_generations`] instead. `tracing`
 /// caches each callsite's interest for the whole process, and while one
@@ -148,6 +149,21 @@ pub struct Generation {
     /// (`crate::semantic::SemanticState::resolved_prefix_and_env_for`): a
     /// request the cached fold answers computes none.
     pub folds: u64,
+    /// The hostfxr asks SDK discovery's cross-check made.
+    pub hostfxr: HostfxrCounts,
+}
+
+/// The hostfxr asks one generation made through the asker its workspace
+/// names ([`crate::sdk_host::HostfxrAsker`], counted by its own counters):
+/// how many, and how many of those the resident server answered in its own
+/// process rather than in a fork ([`crate::sdk_host::answered_in_server`]).
+/// What the server process itself executes is not counted here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostfxrCounts {
+    /// Asks put to hostfxr ([`crate::sdk_host::HostfxrAsker::asks`]).
+    pub asks: u64,
+    /// Of those, the asks the resident server answered in its own process.
+    pub answered_in_server: u64,
 }
 
 /// What reading assembly envs cost one generation: the envs it built, and
