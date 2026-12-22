@@ -14,6 +14,15 @@ fn canonical_sdk(
     tmp: &Path,
     version: &str,
 ) -> impl Fn(&str) -> Result<SdkResolution, SdkResolveError> + use<> {
+    canonical_sdk_with_targets(tmp, version, "<Project/>")
+}
+
+/// [`canonical_sdk`] whose `Sdk.targets` is `targets`.
+fn canonical_sdk_with_targets(
+    tmp: &Path,
+    version: &str,
+    targets: &str,
+) -> impl Fn(&str) -> Result<SdkResolution, SdkResolveError> + use<> {
     let root = tmp
         .join("dotnet")
         .join("sdk")
@@ -22,7 +31,7 @@ fn canonical_sdk(
         .join("MySdk")
         .join("Sdk");
     let props = write_at(&root, "Sdk.props", "<Project/>");
-    let targets = write_at(&root, "Sdk.targets", "<Project/>");
+    let targets = write_at(&root, "Sdk.targets", targets);
     move |name: &str| {
         if name == "MySdk" {
             Ok(SdkResolution::from(SdkPaths {
@@ -36,17 +45,17 @@ fn canonical_sdk(
     }
 }
 
-/// A toolset seed filling a slot a refused write emptied is no rewrite: the
-/// project's `String.Copy('1.0')` to `MSBuildExtensionsPath32` is refused,
-/// the SDK then seeds its own path there, and the second walk, which sets a
-/// rewrite's refusal aside, must not read the seed as the build's value. The
+/// A slot a refused write emptied is no rewrite: the project's
+/// `String.Copy('1.0')` to `MSBuildExtensionsPath32` is refused, the SDK
+/// seeds nothing there, and the second walk, which sets a rewrite's refusal
+/// aside, must not read the slot as the build's value. The
 /// build holds `1.0`, so the metadatum's gate holds, and its `$(P[9])` on
 /// `P`'s final `z` rejects the project (MSB4184; #1153).
 #[test]
-fn a_seed_in_a_refused_slot_is_no_rewrite() {
-    // The seed as it stands, and the seed copied into its own slot after the
-    // SDK, which reads the refused name.
-    // The seeded name gating a metadatum, and as the operand before the throw
+fn a_refused_slot_is_no_rewrite() {
+    // The slot as the SDK leaves it, and the name copied into its own slot
+    // after the SDK, which reads the refused name.
+    // The name gating a metadatum, and as the operand before the throw
     // in one condition, which MSBuild reaches on its `1.0`.
     let items = [
         "<I Include=\"x\"><M Condition=\"'$(MSBuildExtensionsPath32)' == '1.0'\">$(P[9])</M></I>",
@@ -84,16 +93,16 @@ fn a_seed_in_a_refused_slot_is_no_rewrite() {
     }
 }
 
-/// Nor does another name's rewrite make the seed the build's value: the
+/// Nor does another name's rewrite make the slot's value the build's: the
 /// project rewrites `P` after a refusal, so the second walk runs (`K`'s text,
 /// whose throws the two walks name apart, adopts `$(P[9])`), but it holds
-/// `MSBuildExtensionsPath32`, whose refused slot the SDK seeded, as doubtful
+/// `MSBuildExtensionsPath32`, whose slot a refused write emptied, as doubtful
 /// as the first does. So in `I`'s text it names the certain `$(S[9])`, as
-/// the first walk does, never `VersionEquals` on the seed's directory, where
-/// the build compares its `1.0` and evaluates true (#1153).
+/// the first walk does, never `VersionEquals` on another value than the
+/// build's, which compares its `1.0` and evaluates true (#1153).
 #[test]
-fn another_names_rewrite_leaves_a_seed_doubted() {
-    // The seed as it stands, and copied into its own slot after the SDK.
+fn another_names_rewrite_leaves_a_refused_slot_doubted() {
+    // The slot as the SDK leaves it, and copied into its own slot after it.
     for copy in [
         "",
         "<PropertyGroup><MSBuildExtensionsPath32>$(MSBuildExtensionsPath32)</MSBuildExtensionsPath32></PropertyGroup>",
@@ -125,14 +134,15 @@ fn another_names_rewrite_leaves_a_seed_doubted() {
     }
 }
 
-/// A rewrite that held is undone by a later write that copies a seed: `P`
-/// is refused, rewritten to `z`, then given the seeded
-/// `MSBuildExtensionsPath32`, and the second walk holds it as doubtful as the
-/// first does. So in `I`'s text each walk names the certain `$(S[9])`, never
-/// `VersionEquals('$(P)', '1.0')` on the seed's directory, which the build,
-/// holding the project's `1.0` there, evaluates true (#1153).
+/// A rewrite that held is undone by a later write that copies a refused
+/// slot: `P` is refused, rewritten to `z`, then given the
+/// `MSBuildExtensionsPath32` a refused write emptied, and the second walk
+/// holds it as doubtful as the first does. So in `I`'s text each walk names
+/// the certain `$(S[9])`, never `VersionEquals('$(P)', '1.0')` on another
+/// value than the build's, which holds the project's `1.0` there and
+/// evaluates true (#1153).
 #[test]
-fn a_seed_copied_over_a_rewrite_undoes_it() {
+fn a_refused_slot_copied_over_a_rewrite_undoes_it() {
     let tmp = TempDir::new().unwrap();
     let resolver = canonical_sdk(tmp.path(), "10.0.100");
     let project_path = write_at(
@@ -152,6 +162,90 @@ fn a_seed_copied_over_a_rewrite_undoes_it() {
         "{:#?}",
         result.diagnostics
     );
+}
+
+/// An overridable toolset name the project may have written before the SDK
+/// resolved, by a write the walk refused or one under a gate it could not
+/// decide, is no slot for the toolset's seed: MSBuild holds the project's
+/// value there (#1049, measured on SDK 10.0.401), so the slot stays unbound,
+/// and a read of it, or of a name copied from it, declines.
+#[test]
+fn a_seed_never_fills_a_slot_the_project_may_have_written() {
+    for name in [
+        "MSBuildExtensionsPath32",
+        "MSBuildSDKsPath",
+        "MSBuildExtensionsPath",
+    ] {
+        for (write, refused) in [
+            (
+                format!("<{name}>$([System.String]::Copy('1.0'))</{name}>"),
+                true,
+            ),
+            (
+                format!("<{name} Condition=\"'É' == 'é'\">1.0</{name}>"),
+                false,
+            ),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let resolver = canonical_sdk(tmp.path(), "10.0.100");
+            let project_path = write_at(
+                tmp.path(),
+                "Demo.fsproj",
+                &format!(
+                    "<Project><PropertyGroup>{write}</PropertyGroup>\
+                     <Import Project=\"Sdk.props\" Sdk=\"MySdk\" />\
+                     <PropertyGroup><A>$({name})</A></PropertyGroup></Project>"
+                ),
+            );
+            let result =
+                parse_file_with_sdk_env(&project_path, resolver, HashMap::new(), HashMap::new());
+            assert!(
+                !result.property(name).is_exact(),
+                "{write}: {name} reads {:?}",
+                result.property(name)
+            );
+            if refused {
+                assert_eq!(
+                    result.property(name),
+                    PropertyRead::UnsetInexact(crate::InexactUnset::Refused),
+                    "{write}"
+                );
+            }
+            assert!(
+                result.property("A").untrusted_cause().is_some(),
+                "{write}: A reads {:?}",
+                result.property("A")
+            );
+        }
+        // The project's own `Sdk`, the refused write in its body and the read
+        // in `Sdk.targets`, whose resolution seeds again.
+        let tmp = TempDir::new().unwrap();
+        let resolver = canonical_sdk_with_targets(
+            tmp.path(),
+            "10.0.100",
+            &format!("<Project><PropertyGroup><A>$({name})</A></PropertyGroup></Project>"),
+        );
+        let project_path = write_at(
+            tmp.path(),
+            "Demo.fsproj",
+            &format!(
+                "<Project Sdk=\"MySdk\"><PropertyGroup>\
+                 <{name}>$([System.String]::Copy('1.0'))</{name}></PropertyGroup></Project>"
+            ),
+        );
+        let result =
+            parse_file_with_sdk_env(&project_path, resolver, HashMap::new(), HashMap::new());
+        assert_eq!(
+            result.property(name),
+            PropertyRead::UnsetInexact(crate::InexactUnset::Refused),
+            "the body's write, read in Sdk.targets"
+        );
+        assert!(
+            result.property("A").untrusted_cause().is_some(),
+            "the body's write: A reads {:?}",
+            result.property("A")
+        );
+    }
 }
 
 /// The expression each rejection site `result` notes throws on, in order.

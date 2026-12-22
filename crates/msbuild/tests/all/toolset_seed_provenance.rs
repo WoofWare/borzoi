@@ -12,13 +12,13 @@
 //!   outright, so any value or taint the walk accumulated describes something
 //!   no real evaluation ever sees.
 //! - **Overridable** (`MSBuildSDKsPath`, `MSBuildExtensionsPath32`,
-//!   `MSBuildExtensionsPath`) — seeded only into an empty slot, and their
-//!   provenance is **left alone**. Real MSBuild honours a project write here,
-//!   so a write the walker *refused* may really have set the property in the
-//!   real build. The seed is then a fallback rather than the answer, and the
-//!   mark saying so is correct. A write the walker never *saw* (behind an
-//!   import it could not follow or decide) leaves no mark at all, so there the
-//!   seed is withheld outright.
+//!   `MSBuildExtensionsPath`) — seeded only into an empty slot whose trust is
+//!   certain. Real MSBuild honours a project write here, so a write the walker
+//!   *refused*, or made under a gate it could not decide, may really have set
+//!   the property in the real build: the slot stays empty, and its reads
+//!   decline (#1049). A write the walker never *saw* (behind an import it
+//!   could not follow or decide) leaves no mark at all, so there the seed is
+//!   withheld outright.
 //!
 //! Ground truth (dotnet 10.0.301, probed 2026-08-02, plain `<Project>` writing
 //! each name and reading it back with `-getProperty`):
@@ -105,6 +105,7 @@ fn refused_write_before_the_sdk(name: &str) -> String {
     <{name} Condition="'$(X)É' == '$(X)é'">/SPOOFED</{name}>
   </PropertyGroup>
   <Import Sdk="Microsoft.NET.Sdk" Project="Sdk.props" />
+  <Import Sdk="Microsoft.NET.Sdk" Project="Sdk.targets" />
 </Project>"#
     )
 }
@@ -112,14 +113,21 @@ fn refused_write_before_the_sdk(name: &str) -> String {
 #[test]
 fn an_overridable_toolset_seed_keeps_a_refused_writes_uncertainty() {
     // MSBuild would have taken `/SPOOFED`. We could not decide the condition,
-    // so we hold our own computed path — which is only a guess. The seed must
-    // not launder it into a certainty.
+    // so the toolset seeds nothing there, and the read declines.
     for name in ["MSBuildSDKsPath", "MSBuildExtensionsPath32"] {
         let parsed = parse_with_real_sdk(&refused_write_before_the_sdk(name));
         assert!(
-            parsed.property(name).untrusted_cause().is_some(),
-            "{name} takes a project write in the real build, so a refused write \
-             to it must leave the toolset seed untrusted",
+            !parsed.property(name).is_exact(),
+            "{name} takes a project write in the real build, so an undecided \
+             write to it must leave the name inexact: {:?}",
+            parsed.property(name)
+        );
+        // MSBuild evaluates the project, so no rejection is claimed for it.
+        assert_ne!(
+            parsed.rejection.as_ref().map(|r| r.certainty),
+            Some(RejectionCertainty::Certain),
+            "{name}: {:#?}",
+            parsed.rejection
         );
     }
 }

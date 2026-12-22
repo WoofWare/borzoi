@@ -1379,12 +1379,13 @@ struct State<'r> {
     /// The names (lower-cased) a clean write stored a value to after their
     /// last refused one, of a value reading no name whose refusal no such
     /// write discharged: whose bound value is the project's own, though the
-    /// mark stays for the import points. A toolset seed filling the slot a
-    /// refusal emptied is none, nor a copy of one
+    /// mark stays for the import points. No toolset seed fills the slot a
+    /// refusal emptied (`seed_toolset_properties`), so a name bound after its
+    /// refusal is bound by a write
     /// ([`directory_build::is_certain_setting_aside_refusal`]). A value
-    /// resting on a seed through another assignment, or written under a gate
-    /// that read one, is held all the same, and a throw on it is a decline
-    /// (#1183).
+    /// resting on a refused name through another assignment, or written under
+    /// a gate that read one, is held all the same, and a throw on it is a
+    /// decline (#1183).
     rewritten_after_refusal: HashSet<String>,
     /// Whether the first walk's judgement would name another of a text's
     /// throws holding a refused-then-rebound name certain
@@ -2284,9 +2285,12 @@ impl<'r> State<'r> {
             // both toolsets probed honour the environment for these two (see
             // `toolset_honours_env_extensions_path`), so it is one of the
             // environment's values, not the toolset's path. The slot stays
-            // empty and reads decline.
+            // empty and reads decline. So does a slot a write the walk refused
+            // or could not decide may have filled: the build holds the
+            // project's value there (#1049).
             if !self.lookup.is_bound(name)
                 && !self.env_property_names.contains(&name.to_ascii_lowercase())
+                && self.trust_of(name).is_certain()
             {
                 // Same provenance as the reserved seeds above: our own paths.
                 self.lookup.insert_computed(name, value);
@@ -2301,8 +2305,12 @@ impl<'r> State<'r> {
         // The *environment* is the special case, and the only one in the whole
         // environment model whose answer depends on the toolset version: see
         // `toolset_honours_env_extensions_path`. Now that an SDK has named the
-        // toolset, the value parked in `State::new` can be adjudicated.
-        if !self.lookup.is_bound("MSBuildExtensionsPath") {
+        // toolset, the value parked in `State::new` can be adjudicated. A slot
+        // a refused or undecided write may have filled is left empty, as for
+        // the two names above.
+        if !self.lookup.is_bound("MSBuildExtensionsPath")
+            && self.trust_of("MSBuildExtensionsPath").is_certain()
+        {
             let toolset_value = format!("{dir}/");
             match (
                 &self.env_extensions_path,
@@ -4280,6 +4288,15 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                 CondGate::Skip => {
                     state.import_gate_context = prev_gate;
                     state.package_import_gate_context = prev_pkg_gate;
+                    // The skipped import needs no mark of its own beyond these. A gate that
+                    // raised doubt has latched the walk opaque already, and a stale one
+                    // latches it here where an import in the group may run. A gate decided from certain inputs is decided as the
+                    // build decides it, and two quiet cases decide one with no diagnostic
+                    // raised. One reads a name a refused write emptied and a later write
+                    // bound cleanly: that value is exact, since no toolset seed fills a slot
+                    // a refused write may have filled (`seed_toolset_properties`). The other
+                    // is a gate whose only doubt is the SDK-package taint, which raises no
+                    // diagnostic.
                     // As for a bare `<Import>` (#820).
                     if gate_raised_doubt || !route_decided {
                         rejection::judge_imports(node, current_file_dir, false, state);
@@ -5185,8 +5202,7 @@ fn walk_property_child_inner(
     };
     // A rewrite of a refused name whose value is the project's own
     // (`State::rewritten_after_refusal`): clean, and reading no name whose
-    // refusal no such rewrite discharged (a toolset seed in a refused slot,
-    // the name itself before this write).
+    // refusal no such rewrite discharged (the name itself before this write).
     let rewrites_a_refusal = state.lookup.trust(&name).refused()
         && !provenance.is_doubtful()
         && !properties::property_references(&raw).any(|read| {
@@ -5198,7 +5214,7 @@ fn walk_property_child_inner(
     let (value, carried) = expansion.value.into_parts();
     state.write_property(&name, value, provenance);
     // The mark describes the name's binding now: a later write that does not
-    // qualify (a copy of a seed over the rewrite) takes it away.
+    // qualify (a copy of a refused name over the rewrite) takes it away.
     if rewrites_a_refusal {
         state.rewritten_after_refusal.insert(lower.clone());
     } else {
@@ -6240,6 +6256,15 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
     match gate {
         CondGate::Run => {}
         CondGate::Skip => {
+            // The skipped import needs no mark of its own beyond these. A gate that
+            // raised doubt has latched the walk opaque already, and a stale one
+            // latches it here. A gate decided from certain inputs is decided as the
+            // build decides it, and two quiet cases decide one with no diagnostic
+            // raised. One reads a name a refused write emptied and a later write
+            // bound cleanly: that value is exact, since no toolset seed fills a slot
+            // a refused write may have filled (`seed_toolset_properties`). The other
+            // is a gate whose only doubt is the SDK-package taint, which raises no
+            // diagnostic.
             // A gate the walk did not decide from certain inputs may hold in
             // the build, which then makes the import (#820).
             if gate_raised_doubt || !route_decided {
