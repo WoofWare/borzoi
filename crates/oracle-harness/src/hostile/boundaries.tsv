@@ -277,6 +277,7 @@ crates/msbuild/tests/all/metadata_property_value_diff.rs	draws	compile_order_pro
 crates/msbuild/tests/all/path_fixup_diff.rs	pending	2
 crates/msbuild/tests/all/path_fixup_expansion_diff.rs	pending	2
 crates/msbuild/tests/all/path_spelling_generative_diff.rs	pending	2
+crates/msbuild/tests/all/path_split_diff.rs	draws	path_split=value+name
 crates/msbuild/tests/all/property_expr_diff.rs	pending	2
 crates/msbuild/tests/all/property_reference_scan.rs	pending	2
 crates/msbuild/tests/all/rejection_generative_diff.rs	draws	arm_history=value;judge_operands=value;refused_history=value;rejection_projects=value
@@ -288,6 +289,7 @@ crates/msbuild/tests/all/startup_directory_diff.rs	pending	2
 crates/msbuild/tests/all/taint_closure_metamorphic.rs	pending	2
 crates/msbuild/tests/all/toolset_seed_provenance.rs	pending	2
 crates/msbuild/tests/all/using_task_registration_diff.rs	draws	using_task_registration=value
+crates/msbuild/tests/all/value_or_default_diff.rs	draws	value_or_default=value
 crates/msbuild/tests/all/version_compare_to_diff.rs	draws	version_compare_to=value
 crates/msbuild/tests/all/version_to_string_diff.rs	draws	version_to_string=value
 crates/msbuild/tests/all/workload_locator_diff.rs	pending	2

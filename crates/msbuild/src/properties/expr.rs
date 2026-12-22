@@ -622,7 +622,10 @@ pub(super) fn evaluate(
     // — and this used to be a wholesale decline of any escape-bearing expression.
     let expr = parse(inner).ok_or(Unsupported)?;
     let mut issues = Vec::new();
-    let value = eval(&expr, props, fs_observer, &mut issues, 0)?;
+    let value = match PathCall::of(&expr) {
+        Some(call) => call.evaluate(props)?,
+        None => eval(&expr, props, fs_observer, &mut issues, 0)?,
+    };
     // A `Char` (from a string indexer) is the one result MSBuild hands back
     // *raw*; every other result is already escaped (a re-escaped function return,
     // a spliced property value, or an escape-neutral number/version render), so
@@ -882,8 +885,10 @@ fn eval_string_member(
         // Unicode whitespace instead (`'  abc'.TrimStart('')` → `'abc'`), whose
         // exact set (.NET `Char.IsWhiteSpace`) we don't commit to reproducing —
         // decline rather than trim nothing (which over-commits). Non-empty
-        // char sets trim exactly those characters.
-        if chars.is_empty() {
+        // char sets trim exactly those characters, as UTF-16 units: a
+        // character of two in the set trims half of another that shares one,
+        // so such a set declines.
+        if chars.is_empty() || chars.chars().any(|c| c > '\u{ffff}') {
             return Err(Unsupported);
         }
         return Ok(str_result(recv.trim_start_matches(|c| chars.contains(c))));
@@ -1300,6 +1305,17 @@ fn eval_msbuild_static(
         })?;
         return Ok(Value::Bool(op(ordering)));
     }
+    if member_name.eq_ignore_ascii_case("ValueOrDefault") {
+        // `IntrinsicFunctions.ValueOrDefault`: the first argument unless it is
+        // empty, else the second. MSBuild evaluates both first, whichever it
+        // returns. `tests/all/value_or_default_diff.rs` holds this to it.
+        let [value, default] = args else {
+            return Err(Unsupported);
+        };
+        let value = eval_string_arg(value, props, issues, depth)?;
+        let default = eval_string_arg(default, props, issues, depth)?;
+        return Ok(str_result(if value.is_empty() { &default } else { &value }));
+    }
     if member_name.eq_ignore_ascii_case("EnsureTrailingSlash") {
         let [arg] = args else { return Err(Unsupported) };
         let s = eval_string_arg(arg, props, issues, depth)?;
@@ -1473,6 +1489,111 @@ fn compare_versions(a: &[i64], b: &[i64]) -> std::cmp::Ordering {
         .map(|i| component(a, i).cmp(&component(b, i)))
         .find(|order| order.is_ne())
         .unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// `[System.IO.Path]::GetDirectoryName` or `GetFileName`.
+#[derive(Clone, Copy)]
+enum PathPart {
+    Directory,
+    File,
+}
+
+/// A whole `$(…)` that takes a part of a property's path: `outer` of `$(name)`,
+/// or of `inner` of it. The one shape the two functions are evaluated in, which
+/// is the one the packages write. Nothing is chained on the result and no
+/// other function takes or gives it, so no gap of another function's reaches
+/// a value these two commit, nor one of theirs another's.
+struct PathCall<'a> {
+    outer: PathPart,
+    inner: Option<PathPart>,
+    name: &'a str,
+}
+
+impl<'a> PathCall<'a> {
+    fn of(expr: &Expr<'a>) -> Option<PathCall<'a>> {
+        let (outer, operand) = PathCall::part(expr)?;
+        let (inner, property) = match PathCall::part(&operand) {
+            Some((inner, property)) => (Some(inner), property),
+            None => (None, operand),
+        };
+        match property {
+            Expr {
+                root: Root::Property(name),
+                links,
+            } if links.is_empty() => Some(PathCall { outer, inner, name }),
+            _ => None,
+        }
+    }
+
+    /// The function `expr` calls and the one `$(…)` it is given, where `expr`
+    /// is a call of either and no more.
+    fn part(expr: &Expr<'a>) -> Option<(PathPart, Expr<'a>)> {
+        let Root::Static { type_name, member } = &expr.root else {
+            return None;
+        };
+        let part = if member.name.eq_ignore_ascii_case("GetDirectoryName") {
+            PathPart::Directory
+        } else if member.name.eq_ignore_ascii_case("GetFileName") {
+            PathPart::File
+        } else {
+            return None;
+        };
+        let Some([operand]) = member.args.as_deref() else {
+            return None;
+        };
+        let after = operand.trim().strip_prefix("$(")?;
+        let close = find_close(after)?;
+        if !type_name.eq_ignore_ascii_case("System.IO.Path")
+            || !expr.links.is_empty()
+            || !after[close + 1..].is_empty()
+        {
+            return None;
+        }
+        Some((part, parse(&after[..close])?))
+    }
+
+    fn evaluate(&self, props: &Reads<'_>) -> Result<Value, Failure> {
+        // An undefined property is empty, which is outside the domain.
+        let path = props.get(self.name).ok_or(Unsupported)?.unescape();
+        let mut path: &str = &path;
+        for part in self.inner.into_iter().chain([self.outer]) {
+            let (directory, name) = split_absolute_path(path).ok_or(Unsupported)?;
+            path = match part {
+                PathPart::Directory => directory,
+                PathPart::File => name,
+            };
+        }
+        Ok(str_result(path))
+    }
+}
+
+/// `[System.IO.Path]::GetDirectoryName` and `GetFileName` of an absolute,
+/// normalised path below the root, as `MSBuildThisFileDirectory` holds: what
+/// comes before its last slash (the root's own slash kept) and after it, so a
+/// path with a trailing slash names its folder and the empty file.
+///
+/// `None` outside a closed domain: on a Windows host, and for the root, a
+/// relative path, one with an empty, `.` or `..` component, or one holding a
+/// `\` or a control character, where .NET's splitting, its normalising of
+/// slash runs and MSBuild's path fixup would each need modelling. A path
+/// holding a character above U+FFFF declines too: .NET holds it as two UTF-16
+/// units, which a string member chained on the result may tell apart (#1127).
+/// `tests/all/path_split_diff.rs` holds it to MSBuild: the
+/// `Microsoft.Testing.*` packages import the file of their own framework
+/// folder by `GetFileName(GetDirectoryName($(MSBuildThisFileDirectory)))`.
+fn split_absolute_path(path: &str) -> Option<(&str, &str)> {
+    let below_root = path.strip_prefix('/')?;
+    let components = below_root.strip_suffix('/').unwrap_or(below_root);
+    if cfg!(windows)
+        || components
+            .split('/')
+            .any(|component| matches!(component, "" | "." | ".."))
+        || path.contains(|c: char| c == '\\' || c.is_control() || c > '\u{ffff}')
+    {
+        return None;
+    }
+    let last = path.rfind('/')?;
+    Some((&path[..last.max(1)], &path[last + 1..]))
 }
 
 /// `[System.IO.Path]::GetFileNameWithoutExtension(s)` for a separator-free
@@ -1727,9 +1848,15 @@ fn eval_string_arg_inner(
 /// expansions, each required to reduce to a [`Value::Str`]. A literal chunk
 /// containing the delimiter that opened the string is rejected (in MSBuild
 /// that quote would terminate the string literal, leaving a malformed
-/// argument — the *other* two delimiter characters are ordinary text); an
-/// unbalanced `$(` is ordinary literal text (`'$('`), consistent with the
-/// scanner.
+/// argument — the *other* two delimiter characters are ordinary text). A `$(`
+/// nothing closes ends the expansion: MSBuild copies it and all that follows as
+/// they stand, a later `$(…)` included (`'$($(V)'` is `$($(V)`).
+///
+/// On Unix MSBuild adjusts each piece of a body that holds a `$(`, literal text
+/// and results alike (`docs/msbuild-unix-path-fixup-plan.md`), so a `\` written
+/// in the text declines, as does one that a result decodes to.
+/// `allow_boundary_backslash` leaves both to a caller that handles the
+/// ambiguity itself (`IsPathRooted`).
 ///
 /// `render_typed`: a typed result spliced among other text (`$(P.Length).0`)
 /// is rendered as text, as MSBuild renders it when it composes a string
@@ -1751,57 +1878,47 @@ fn eval_str_template(
         .and_then(find_close)
         .is_some_and(|close| close + 3 == body.len());
     let render_typed = render_typed && !lone;
+    let adjusted = body.contains("$(") && !allow_boundary_backslash;
+    let declines =
+        |literal: &str| literal.contains(delim) || (adjusted && has_unix_backslash(literal));
     let mut out = String::new();
     let mut rest = body;
     while let Some(idx) = rest.find("$(") {
+        let after = &rest[idx + 2..];
+        let Some(close) = find_close(after) else {
+            break;
+        };
         let literal = &rest[..idx];
-        if literal.contains(delim) {
+        if declines(literal) {
             return Err(Unsupported);
         }
         out.push_str(literal);
-        let after = &rest[idx + 2..];
-        match find_close(after) {
-            Some(close) => {
-                let inner = &after[..close];
-                let expr = parse(inner).ok_or(Unsupported)?;
-                // No filesystem access from a string argument; the fs
-                // capability rides with the outer call only where the pinned
-                // function needs it.
-                // A nested throw claims nothing ([`Failure::Throws`]).
-                match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
-                    // A backslash in this nested `$()` result meets the unix path
-                    // fixup before binding (a literal backslash in the arg *text*
-                    // does not — the path normalisers handle it, so it is not
-                    // guarded here). Declined unless the caller opted to handle
-                    // the boundary backslash itself (`IsPathRooted`).
-                    Value::Str(s)
-                        if !allow_boundary_backslash
-                            && has_unix_backslash(&super::escaping::unescape(&s)) =>
-                    {
-                        return Err(Unsupported);
-                    }
-                    // Already escaped at its leaf — spliced verbatim.
-                    Value::Str(s) => out.push_str(&s),
-                    // Digits, dots and letters, which need no escape; a
-                    // character only where it is one of them.
-                    typed @ (Value::Int(_) | Value::Version(_) | Value::Bool(_))
-                        if render_typed =>
-                    {
-                        out.push_str(&typed.render()?);
-                    }
-                    Value::Char(c) if render_typed && c.is_ascii_alphanumeric() => out.push(c),
-                    _ => return Err(Unsupported),
-                }
-                rest = &after[close + 1..];
+        let inner = &after[..close];
+        let expr = parse(inner).ok_or(Unsupported)?;
+        // No filesystem access from a string argument; the fs
+        // capability rides with the outer call only where the pinned
+        // function needs it.
+        // A nested throw claims nothing ([`Failure::Throws`]).
+        match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
+            Value::Str(s)
+                if !allow_boundary_backslash
+                    && has_unix_backslash(&super::escaping::unescape(&s)) =>
+            {
+                return Err(Unsupported);
             }
-            None => {
-                // Unbalanced `$(`: literal text; keep scanning past it.
-                out.push_str("$(");
-                rest = after;
+            // Already escaped at its leaf — spliced verbatim.
+            Value::Str(s) => out.push_str(&s),
+            // Digits, dots and letters, which need no escape; a
+            // character only where it is one of them.
+            typed @ (Value::Int(_) | Value::Version(_) | Value::Bool(_)) if render_typed => {
+                out.push_str(&typed.render()?);
             }
+            Value::Char(c) if render_typed && c.is_ascii_alphanumeric() => out.push(c),
+            _ => return Err(Unsupported),
         }
+        rest = &after[close + 1..];
     }
-    if rest.contains(delim) {
+    if declines(rest) {
         return Err(Unsupported);
     }
     out.push_str(rest);
@@ -2287,6 +2404,30 @@ mod tests {
             "[MSBuild]::VersionEquals('1.x','1.0')",
             "[MSBuild]::VersionEquals('1.2.3.4.5','1.2.3.4.5')",
             "[MSBuild]::VersionGreaterThanOrEquals('10.0','bad')",
+        ] {
+            assert_eq!(ev(expr, &p), None, "expr {expr} must decline");
+        }
+    }
+
+    // --- ValueOrDefault ---------------------------------------------------
+
+    #[test]
+    fn value_or_default_is_the_first_argument_unless_it_is_empty() {
+        let p = map(&[("V", "v"), ("Empty", ""), ("Slash", "a%5cb")]);
+        for (expr, expected) in [
+            ("[MSBuild]::ValueOrDefault('$(V)', 'd')", "v"),
+            ("[MSBuild]::ValueOrDefault('$(Empty)', 'd')", "d"),
+            ("[MSBuild]::ValueOrDefault('$(Empty)', '$(Empty)')", ""),
+            ("[MSBuild]::ValueOrDefault(' ', 'd')", " "),
+        ] {
+            assert_eq!(ev(expr, &p), Some((expected.into(), vec![])), "expr {expr}");
+        }
+        // Both arguments are read, so one we do not read declines the call
+        // whichever it returns.
+        for expr in [
+            "[MSBuild]::ValueOrDefault('v', '$(Slash)')",
+            "[MSBuild]::ValueOrDefault('v', '$(V.Length)')",
+            "[MSBuild]::ValueOrDefault('v')",
         ] {
             assert_eq!(ev(expr, &p), None, "expr {expr} must decline");
         }

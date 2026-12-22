@@ -1570,6 +1570,9 @@ jobs:
       - name: Gate on whole-project source docs
         run: bash tools/ci/project-corpus-gate.sh xml-doc-source
 
+      - name: Gate on which test projects load
+        run: bash tools/ci/project-corpus-gate.sh project-load
+
       - name: Report the slowest tests
         if: ${{ !cancelled() }}
         run: bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"

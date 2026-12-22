@@ -393,6 +393,115 @@ let t = (sprintf \"%d %d\" 1) 2
         verdict: "differ exprs",
     },
     Pair {
+        name: "application heads as the printer writes them",
+        original: "\
+let r : int = failwith \"Used\" \"Ignored\"
+let s = sprintf \"%d %d\" 1 2
+let t = Seq.append [ 1 ] [| 2 |]
+let u = (fun x y -> x + y) 1 2
+let v = System.String('a', 2).Substring 1
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    // An operator that is only ever prefix binds tighter than the application
+    // it heads. Applied to a byref-like value, it must be applied to all its
+    // arguments at once.
+    Pair {
+        name: "a prefix operator's application as a head, in parentheses",
+        original: "\
+let (!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let r (f: int) (a: System.ReadOnlySpan<int>) = !f a
+",
+        printing: Printing::Text(
+            "\
+let (!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let r (f: int) (a: System.ReadOnlySpan<int>) = (!f) a
+",
+        ),
+        verdict: "printing-errors FS0418",
+    },
+    Pair {
+        name: "every kind of head that takes a byref-like argument, as the printer writes it",
+        original: "\
+let (!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let (~~) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let (+!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let g (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let h (x: int, z: int) (y: System.ReadOnlySpan<int>) = x + z + y.Length
+let r (f: int) (a: System.ReadOnlySpan<int>) = !f a
+let s (f: int) (a: System.ReadOnlySpan<int>) = ~~f a
+let t (f: int) (a: System.ReadOnlySpan<int>) = (+!) f a
+let u (f: int) (a: System.ReadOnlySpan<int>) = g f a
+let v (f: int) (a: System.ReadOnlySpan<int>) = h (f, 1) a
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    // The heads F# takes only in parentheses, as the printer writes them.
+    Pair {
+        name: "heads that need their parentheses, as the printer writes them",
+        original: "\
+let (~-) (x: int) (y: int) = x + y
+let (++) (x: int) (y: int) (z: int) = x + y + z
+let r (f: int) = (-f) 1
+let s (f: int) = (f ++ f) 1
+let t = (async { return 1 }) |> ignore
+let u (b: bool) (f: int -> int) (g: int -> int) = (if b then f else g) 1
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "a prefix operator's application as a head, as the printer writes it",
+        original: "\
+let (~~) (f: 'a) : 'a = f
+let add x y = x + y
+let r = ref add
+let s = !r 1 2
+let t = ~~add 1 2
+let u = ~~(fun (x: obj) -> x) 1
+let v : int = !(ref failwith) \"Used\"
+let w = ~~sprintf \"%d %d\" 1 2
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "a custom operation's application head in parentheses",
+        original: "let q = query { for x in [ 1; 2 ] do groupValBy x x }\n",
+        printing: Printing::Text("let q = query { for x in [ 1; 2 ] do (groupValBy x) x }\n"),
+        verdict: "printing-errors FS3095 FS3145",
+    },
+    Pair {
+        name: "a custom operation as the printer writes it",
+        original: "let q = query { for x in [ 1; 2 ] do groupValBy x x }\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "a custom operation's into read as an argument",
+        original: "\
+let q =
+    query {
+        for x in [ 1; 2 ] do
+        groupBy x into g
+        select g
+    }
+",
+        printing: Printing::Text(
+            "\
+let q =
+    query {
+        for x in [ 1; 2 ] do
+        groupBy x (into) (g)
+        select g
+    }
+",
+        ),
+        verdict: "printing-errors FS0001 FS3099",
+    },
+    Pair {
         name: "a prefix operator read as the operator's function, its result discarded",
         original: "+ -86\n",
         printing: Printing::Text("(+) -86\n"),
@@ -441,6 +550,18 @@ let r = T.M (fun x -> (fun y -> y.Length))
 ",
         ),
         verdict: "printing-errors FS0072",
+    },
+    Pair {
+        name: "lambdas whose bodies are functions, given to overloaded methods, \
+               as the printer writes them",
+        original: "\
+open System.Linq
+let r = Enumerable.Select ([ \"a\" ], fun x -> fun i -> x.Length + i)
+let s = Enumerable.Select ([ \"a\" ], fun x -> function 0 -> x.Length | i -> i)
+let t = Enumerable.Aggregate ([ \"a\" ], 0, fun n -> _.Length)
+",
+        printing: Printing::Printer,
+        verdict: "same",
     },
     Pair {
         name: "a unit argument in parentheses, given to an overloaded method",
@@ -838,6 +959,115 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Which spellings of an application lower. The printer writes a head that is
+/// a name, a member access or an application bare (a prefix operator's too, if
+/// it is only ever prefix), and FCS's checker can tell
+/// one in parentheses from it, so the lowering must decline the second or the
+/// tree would be printed as another program; and `e into p` as a statement of
+/// a builder's braces is no application at all.
+#[test]
+fn the_lowering_declines_a_head_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = f a b\n", true),
+        ("let x = f (a) (b)\n", true),
+        ("let x = (f a) b\n", false),
+        ("let x = ((f a)) b\n", false),
+        ("let x = (f a b) c\n", false),
+        ("let x = (f a) b c\n", false),
+        ("let x = f (a, b) c\n", true),
+        ("let x = (f (a, b)) c\n", false),
+        ("let x = (f a) (b, c)\n", false),
+        ("let x = (f ()) a\n", false),
+        ("let x = (f) a\n", false),
+        ("let x = ((f)) a\n", false),
+        ("let x = (y.F) a\n", false),
+        ("let x = ((f a).F) b\n", false),
+        ("let x = (f a).F b\n", true),
+        ("let x = !f a\n", true),
+        ("let x = (!f) a\n", false),
+        ("let x = (~~~f) a\n", false),
+        // An operator that is also infix negates the whole of `f a`.
+        ("let x = -f a\n", true),
+        ("let x = (-f) a\n", true),
+        ("let x = (!f a) b\n", false),
+        // Heads that the printer writes in parentheses.
+        ("let x = (a + b) c\n", true),
+        ("let x = (+) a b\n", true),
+        ("let x = (fun y -> y) a b\n", true),
+        ("let x = (async { return f }) a b\n", true),
+        ("let x = (if a then f else g) b\n", true),
+        ("let x = query { for y in ys do groupBy y into g }\n", false),
+        (
+            "let x = query { for y in ys do groupBy y (into) (g) }\n",
+            true,
+        ),
+        ("let x = query { for y in ys do op into g }\n", false),
+        ("let x = query { for y in ys do op y z into g }\n", false),
+        ("let x = query { for y in ys do op y into (g) }\n", false),
+        ("let x = query { for y in ys do op y into (g, h) }\n", false),
+        // A custom operation may be a prefix operator's function.
+        ("let x = picker { !1 into g }\n", false),
+        ("let x = picker { !into g }\n", false),
+        // F# binds nothing here, by what `max` is or by what follows `into`,
+        // neither of which the lowering reads.
+        ("let x = seq { max into g }\n", false),
+        ("let x = seq { max into 2 }\n", false),
+        ("let x = seq { Operators.max into g }\n", false),
+        // Nothing is applied to `into` and then to another.
+        ("let x = seq { f into }\n", true),
+        ("let x = seq { max g.into g }\n", true),
+        ("let x = seq { max (into) g }\n", true),
+        (
+            "let x = query { for y in ys do groupJoin z in zs on (y = z) into g }\n",
+            false,
+        ),
+        // Anywhere else `into` is a name.
+        ("let x = f into g\n", true),
+        ("let x = async { return f into g }\n", true),
+        // A list has no custom operations.
+        ("let x = [ for y in ys do max into y ]\n", true),
+        ("let x = [| for y in ys do max into y |]\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// Which spellings of a lambda whose body is a function lower: the printer
+/// writes that body bare, and FCS's checker can tell one in parentheses from
+/// it.
+#[test]
+fn the_lowering_declines_a_lambda_body_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = fun a -> fun b -> b\n", true),
+        ("let x = fun a -> (fun b -> b)\n", false),
+        ("let x = fun a -> ((fun b -> b))\n", false),
+        ("let x = fun a -> function b -> b\n", true),
+        ("let x = fun a -> (function b -> b)\n", false),
+        ("let x = fun a -> _.B\n", true),
+        ("let x = fun a -> (_.B)\n", false),
+        // Under the match F# makes of a parameter that is a pattern.
+        ("let x = fun (Some a) -> fun b -> b\n", true),
+        ("let x = fun (Some a) -> (fun b -> b)\n", false),
+        // A body that is no function, whose parentheses say nothing.
+        ("let x = fun a -> (a)\n", true),
+        ("let x = fun a -> (f a)\n", true),
+        ("let x = fun a -> ((fun b -> b) : int -> int)\n", true),
+        // A function that is no lambda's body.
+        ("let x = f (fun b -> b)\n", true),
+        ("let x = function a -> (fun b -> b)\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
 }
 
 /// No currency holds a line: each pair's original, written three lines

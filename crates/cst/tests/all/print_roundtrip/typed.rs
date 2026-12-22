@@ -1768,6 +1768,9 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             alts.push(rule(2, ty, sc, d, |_, sc, d| method_call::<V>(sc, d)));
+            alts.push(rule(5, ty, sc, d, |_, sc, d| {
+                overloaded_by_arity::<V>(sc, d)
+            }));
             alts.push(rule(1, ty, sc, d, |_, sc, d| {
                 prop_oneof![
                     expr::<V>(&Ty::Record, sc, d).prop_map(|r| (r, Ty::Record, "A")),
@@ -1965,6 +1968,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             alts.push(rule(3, ty, sc, d, |_, sc, d| computation::<V>(sc, d)));
+            alts.push(rule(3, ty, sc, d, |_, sc, d| custom_operations::<V>(sc, d)));
         }
         Ty::Record => {
             alts.push(rule(2, ty, sc, d, |_, sc, d| {
@@ -2285,6 +2289,85 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
     .boxed()
 }
 
+/// `Meth.L (fun x -> …)`, whose argument's body takes a second argument: a
+/// lambda, a `function`, or `_.Length`. `Meth.L` is overloaded, and only the
+/// overload taking a function of two arguments gives the second a type, which
+/// F# reads off how many arguments the lambdas are written with. The second is
+/// not annotated and its length is the first thing read, so F# must have found
+/// its type by then.
+fn overloaded_by_arity<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
+    // A variable's name in lower case, which no pattern reads as a constant's
+    // or a union case's.
+    let variable = || {
+        binder().prop_filter("a name in upper case", |x| {
+            x.as_str().starts_with(|c: char| c.is_lowercase())
+        })
+    };
+    let outer = sc.clone();
+    (prop::option::of(variable()), variable())
+        .prop_flat_map(move |(x, y)| {
+            let first = match &x {
+                Some(x) => Pat::Name(LongIdent::single(x.clone())),
+                None => Pat::Wildcard,
+            };
+            let outer = Rc::new(outer.with(x.map(|x| local(&x, Ty::Str))));
+            let second = Pat::Name(LongIdent::single(y.clone()));
+            let inner = Rc::new(outer.with([local(&y, Ty::Str)]));
+            let length = Expr::Name(LongIdent(Vec1::new(y, vec![ident("Length")])));
+            let body = expr::<V>(&Ty::Int, &inner, d).prop_map(move |e| Expr::Infix {
+                op: infix("+"),
+                lhs: bx(length.clone()),
+                rhs: bx(e),
+            });
+            let clause = |pat: Pat<V>, result| MatchClause {
+                pat: super::linear_pat(pat),
+                guard: None,
+                result,
+            };
+            let q = second.clone();
+            let mut bodies = vec![
+                (
+                    2,
+                    body.clone()
+                        .prop_map(move |body| Expr::Lambda {
+                            params: admitted_params(vec![second.clone()]),
+                            body: bx(body),
+                        })
+                        .boxed(),
+                ),
+                (
+                    3,
+                    (prop::option::of(expr::<V>(&Ty::Int, &outer, d)), body)
+                        .prop_map(move |(null, body)| {
+                            let mut clauses: Vec<_> =
+                                null.into_iter().map(|e| clause(Pat::Null, e)).collect();
+                            clauses.push(clause(q.clone(), body));
+                            Expr::Function(Vec1::from_vec(clauses).expect("non-empty"))
+                        })
+                        .boxed(),
+                ),
+            ];
+            if let Some(gate) = V::AccessorFunctionShorthand::WITNESS {
+                bodies.push((
+                    2,
+                    Just(Expr::DotLambda {
+                        gate,
+                        path: path("Length"),
+                    })
+                    .boxed(),
+                ));
+            }
+            weighted(bodies).prop_map(move |body| Expr::App {
+                func: bx(name("Meth.L")),
+                arg: bx(Expr::Lambda {
+                    params: admitted_params(vec![first.clone()]),
+                    body: bx(body),
+                }),
+            })
+        })
+        .boxed()
+}
+
 /// A `for … in` source, and the type of what it yields.
 fn for_source<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<(ForSource<V>, Ty)> {
     let s = sc.clone();
@@ -2347,6 +2430,34 @@ fn computation<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
         .prop_map(|(builder, body)| Expr::Computation {
             builder: bx(builder),
             body: Box::new(body),
+        })
+        .boxed()
+}
+
+/// `picker { pick e w … }`: one or two uses of the prelude's custom operation
+/// of two arguments, which F# reads off the statement's application. Nothing
+/// else stands in the body, as a custom operation takes few statements beside
+/// it.
+fn custom_operations<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
+    let pick = || {
+        (expr::<V>(&Ty::Int, sc, d), expr::<V>(&Ty::Str, sc, d)).prop_map(|(x, y)| {
+            let e = Expr::App {
+                func: bx(Expr::App {
+                    func: bx(name("pick")),
+                    arg: bx(x),
+                }),
+                arg: bx(y),
+            };
+            Stmt::Expr(StmtExpr::new(e).expect("an application needs no parentheses"))
+        })
+    };
+    (prop::option::of(pick()), pick())
+        .prop_map(|(first, last)| Expr::Computation {
+            builder: bx(name("picker")),
+            body: Box::new(Comp::<V, InBuilder> {
+                init: first.into_iter().map(CompItem::Stmt).collect(),
+                last,
+            }),
         })
         .boxed()
 }

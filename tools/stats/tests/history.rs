@@ -540,6 +540,13 @@ fn the_checked_in_project_corpus_is_valid() {
     );
 }
 
+/// `tools/ci/project-load.sh`'s corpus, which the same reader plans.
+#[test]
+fn the_checked_in_project_load_corpus_is_valid() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nix/project-load-corpus.json");
+    read_project_corpus(&path).expect("nix/project-load-corpus.json is a valid corpus");
+}
+
 /// Which metrics a generator emits is a property of its code, and the code may
 /// change it: a metric that stops being emitted is labelled retired on the
 /// dashboard (see `the_dashboard_reads_liveness_off_the_newest_observation`),

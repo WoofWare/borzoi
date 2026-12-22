@@ -135,7 +135,7 @@ src/Compiler/Checking/MethodCalls.fs	kept=75 dropped=17
 src/Compiler/Checking/MethodCalls.fsi	signature file
 src/Compiler/Checking/MethodOverrides.fs	kept=50 dropped=4
 src/Compiler/Checking/MethodOverrides.fsi	signature file
-src/Compiler/Checking/NameResolution.fs	kept=244 dropped=55
+src/Compiler/Checking/NameResolution.fs	kept=243 dropped=56
 src/Compiler/Checking/NameResolution.fsi	signature file
 src/Compiler/Checking/NicePrint.fs	kept=207 dropped=10
 src/Compiler/Checking/NicePrint.fsi	signature file
@@ -272,7 +272,7 @@ src/Compiler/Optimize/LowerAsyncSeq.fs	kept=22 dropped=1
 src/Compiler/Optimize/LowerAsyncSeq.fsi	signature file
 src/Compiler/Optimize/LowerCalls.fs	kept=5 dropped=0
 src/Compiler/Optimize/LowerCalls.fsi	signature file
-src/Compiler/Optimize/LowerComputedCollections.fs	kept=29 dropped=12
+src/Compiler/Optimize/LowerComputedCollections.fs	kept=28 dropped=13
 src/Compiler/Optimize/LowerComputedCollections.fsi	signature file
 src/Compiler/Optimize/LowerLocalMutables.fs	kept=18 dropped=3
 src/Compiler/Optimize/LowerLocalMutables.fsi	signature file
@@ -580,7 +580,7 @@ tests/AheadOfTime/Equality/Program.fs	kept=29 dropped=13
 tests/AheadOfTime/NativeAOT/Array2DProgram.fs	kept=3 dropped=2
 tests/AheadOfTime/NativeAOT/Program.fs	kept=2 dropped=2
 tests/AheadOfTime/NetPackage/VerifyNetPackage.fsx	kept=13 dropped=7
-tests/AheadOfTime/Trimming/Program.fs	kept=173 dropped=26
+tests/AheadOfTime/Trimming/Program.fs	kept=172 dropped=27
 tests/EndToEndBuildTests/BasicProvider/BasicProvider.DesignTime/BasicProvider.Provider.fs	kept=5 dropped=2
 tests/EndToEndBuildTests/BasicProvider/BasicProvider.Tests/BasicProvider.Tests.fs	kept=7 dropped=2
 tests/EndToEndBuildTests/BasicProvider/BasicProvider.Tests/Program.fs	kept=1 dropped=0
@@ -1051,7 +1051,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBinding
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/Pathological02.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/Pathological04.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/RecursiveBindingGroup.fs	kept=3 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/SanityCheck.fs	kept=13 dropped=0
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/SanityCheck.fs	kept=12 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit01.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit02.fsx	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/nestedLetBindings.fs	kept=1 dropped=1
@@ -1373,7 +1373,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressi
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/AmbigLetBinding.fs	kept=9 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/BindingExpressions.fs	kept=20 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/MutableLocals01.fs	kept=50 dropped=6
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/UpperBindingPattern.fs	kept=25 dropped=7
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/UpperBindingPattern.fs	kept=23 dropped=9
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/W_TypeInferforGenericType.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in01.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in01.fsx	kept=2 dropped=0
@@ -1514,19 +1514,19 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/Que
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/E_WhitespaceErrors01.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/E_WhitespaceErrors02.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/E_WhitespaceErrors03.fs	kept=2 dropped=2
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/E_Zip01.fs	kept=4 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/E_Zip01.fs	kept=3 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/ForWhereJoin01.fs	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionAsTopLevelLet01.fs	kept=7 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionWithinTopLevelLet01.fs	kept=16 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionsDefinedOutsideQuery01.fs	kept=16 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs	kept=24 dropped=6
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Aggregates01.fs	kept=32 dropped=8
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Aggregates01.fs	kept=26 dropped=14
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101ElementOperators01.fs	kept=14 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Grouping01.fs	kept=12 dropped=8
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Grouping01.fs	kept=9 dropped=11
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Joins01.fs	non-utf8
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Ordering01.fs	non-utf8
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Partitioning01.fs	kept=16 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Quantifiers01.fs	kept=12 dropped=4
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Quantifiers01.fs	kept=10 dropped=6
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Select01.fs	kept=26 dropped=10
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101SetOperators01.fs	kept=16 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/Linq101Where01.fs	kept=16 dropped=4
@@ -2655,7 +2655,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/Extension
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/InlineExtensionOperatorGenericReturnSRTP.fs	kept=4 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/IssueRegressions.fs	kept=7 dropped=6
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/MiniFSharpPlusExtensionSRTP.fs	kept=67 dropped=101
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/NestedTraverseSequenceSRTP.fs	kept=14 dropped=19
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/NestedTraverseSequenceSRTP.fs	kept=13 dropped=20
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpExplicitOptionalExtension.fs	kept=7 dropped=5
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpExplicitReturnType.fs	kept=3 dropped=4
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/ExtensionConstraints/testFiles/OpenTypeOperatorCompiledName.fs	kept=2 dropped=5
@@ -3168,13 +3168,13 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Platform/PlatformedDll.fs	kept=1 
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Platform/PlatformedExe.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Platform/SimpleFsProgram.fs	kept=0 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/PrintFunction.fs	kept=8 dropped=0
-tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Aggregates01.fs	kept=23 dropped=0
+tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Aggregates01.fs	kept=17 dropped=6
 tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101ElementOperators01.fs	kept=10 dropped=1
-tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Grouping01.fs	kept=11 dropped=1
+tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Grouping01.fs	kept=8 dropped=4
 tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Joins01.fs	kept=5 dropped=4
 tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Ordering01.fs	kept=12 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Partitioning01.fs	kept=11 dropped=0
-tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Quantifiers01.fs	kept=10 dropped=0
+tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Quantifiers01.fs	kept=8 dropped=2
 tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Select01.fs	kept=20 dropped=5
 tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101SetOperators01.fs	kept=8 dropped=2
 tests/FSharp.Compiler.ComponentTests/EmittedIL/QueryExpressionStepping/Linq101Where01.fs	kept=11 dropped=1
@@ -3611,7 +3611,7 @@ tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/inline-member.fsx	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/innerpoly.fsx	kept=67 dropped=26
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/intersection_constraints.fsx	kept=2 dropped=5
-tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/libtest.fsx	kept=2690 dropped=228
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/libtest.fsx	kept=2682 dropped=236
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/measures.fsx	kept=51 dropped=401
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/member-constrains-type-extension.fsx	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/members_basics.fs	kept=624 dropped=352
@@ -4688,7 +4688,7 @@ tests/fsharp/conformance/wellformedness/E_Clashing_Values_in_AbstractClass04.fsx
 tests/fsharp/core/access/test.fsx	kept=27 dropped=29
 tests/fsharp/core/anon/lib.fs	kept=50 dropped=81
 tests/fsharp/core/anon/test.fsx	kept=17 dropped=11
-tests/fsharp/core/apporder/test.fsx	kept=197 dropped=18
+tests/fsharp/core/apporder/test.fsx	kept=167 dropped=48
 tests/fsharp/core/array-no-dot-warnings/test-langversion-8.0.fsx	kept=9 dropped=4
 tests/fsharp/core/array-no-dot-warnings/test-langversion-default.fsx	kept=9 dropped=4
 tests/fsharp/core/array-no-dot/test.fsx	kept=24 dropped=100
@@ -4756,7 +4756,7 @@ tests/fsharp/core/lazy/test.fsx	kept=23 dropped=1
 tests/fsharp/core/letrec-mutrec/test.fs	kept=54 dropped=10
 tests/fsharp/core/letrec-mutrec2/test.fs	kept=76 dropped=23
 tests/fsharp/core/letrec/test.fsx	kept=145 dropped=35
-tests/fsharp/core/libtest/test.fsx	kept=2686 dropped=228
+tests/fsharp/core/libtest/test.fsx	kept=2678 dropped=236
 tests/fsharp/core/lift/test.fsx	kept=15 dropped=0
 tests/fsharp/core/load-script/1.fsx	kept=1 dropped=0
 tests/fsharp/core/load-script/2.fsx	kept=1 dropped=1
@@ -4807,8 +4807,8 @@ tests/fsharp/core/namespaces/test2.fsi	signature file
 tests/fsharp/core/nested/test.fsx	kept=22 dropped=0
 tests/fsharp/core/patterns/test.fsx	kept=498 dropped=43
 tests/fsharp/core/pinvoke/test.fsx	kept=16 dropped=10
-tests/fsharp/core/printf-interpolated/test.fsx	kept=36 dropped=113
-tests/fsharp/core/printf/test.fsx	kept=279 dropped=30
+tests/fsharp/core/printf-interpolated/test.fsx	kept=35 dropped=114
+tests/fsharp/core/printf/test.fsx	kept=278 dropped=31
 tests/fsharp/core/printing/preludePrintSize1000.fsx	kept=1 dropped=0
 tests/fsharp/core/printing/preludePrintSize200.fsx	kept=1 dropped=0
 tests/fsharp/core/printing/preludeShowDeclarationValuesFalse.fsx	kept=1 dropped=0
@@ -4819,8 +4819,8 @@ tests/fsharp/core/queriesCustomQueryOps/negativetest.fsx	kept=8 dropped=1
 tests/fsharp/core/queriesCustomQueryOps/test.fsx	kept=51 dropped=28
 tests/fsharp/core/queriesLeafExpressionConvert/test.fsx	kept=120 dropped=540
 tests/fsharp/core/queriesNullableOperators/test.fsx	kept=33 dropped=175
-tests/fsharp/core/queriesOverIEnumerable/test.fsx	kept=204 dropped=30
-tests/fsharp/core/queriesOverIQueryable/test.fsx	kept=495 dropped=77
+tests/fsharp/core/queriesOverIEnumerable/test.fsx	kept=203 dropped=31
+tests/fsharp/core/queriesOverIQueryable/test.fsx	kept=487 dropped=85
 tests/fsharp/core/quotes/test.fsx	parse errors
 tests/fsharp/core/quotesDebugInfo/test.fsx	kept=16 dropped=22
 tests/fsharp/core/quotesInMultipleModules/module1.fsx	kept=1 dropped=2
@@ -5076,7 +5076,7 @@ tests/fsharp/regression/struct-tuple-bug-1/test.fsx	kept=4 dropped=1
 tests/fsharp/single-test.fs	kept=18 dropped=8
 tests/fsharp/test.fsx	kept=0 dropped=1
 tests/fsharp/tests.fs	kept=195 dropped=5
-tests/fsharp/tools/eval/test.fsx	kept=237 dropped=809
+tests/fsharp/tools/eval/test.fsx	kept=235 dropped=811
 tests/fsharp/typeProviders/diamondAssembly/test1.fsx	kept=4 dropped=8
 tests/fsharp/typeProviders/diamondAssembly/test2a.fsx	kept=5 dropped=8
 tests/fsharp/typeProviders/diamondAssembly/test2b.fsx	kept=5 dropped=9

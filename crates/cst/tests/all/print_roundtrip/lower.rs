@@ -6,12 +6,15 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but two places: the tree has none, and
+//! Parentheses are dropped everywhere but four places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
-//! `f ((a, b))` to one tuple ([`application`]). The other is a unit
-//! parameter: `let f () = …` has no parameter and `let f (()) = …` has one
-//! ([`param`]).
+//! `f ((a, b))` to one tuple ([`application`]). Another is an application's
+//! head, which the checker also reads them round: `(f a) b` is declined, as
+//! the printer writes that head bare ([`written_bare`]). So is a lambda's body
+//! that is a function, `fun x -> (fun y -> y)`, for the same reason
+//! ([`lambda`]). The fourth is a unit parameter: `let f () = …` has no
+//! parameter and `let f (()) = …` has one ([`param`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
@@ -837,10 +840,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             }
             acc
         }
-        N::Lambda { args, body } => Expr::Lambda {
-            params: params(vec1(args, param)?)?,
-            body: Box::new(expr(lambda_body(args, body)?)?),
-        },
+        N::Lambda { args, body } => lambda(args, body)?,
         N::Match { scrutinee, clauses } => Expr::Match {
             scrutinee: b(scrutinee)?,
             clauses: vec1(clauses, match_clause)?,
@@ -982,26 +982,22 @@ fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<E
 /// named argument; anything else, however many parentheses it is in, is one
 /// argument passed whole.
 ///
-/// A name or member access in parentheses is refused as the head: the
-/// printer writes one bare, as F#'s checker makes a parenthesised method a
-/// function value first, and the parse is all the oracle sees of that.
+/// A head in parentheses is refused where it is [`written_bare`]: the
+/// checker tells `(f a) b` from the `f a b` the tree would print, and the
+/// parse is all the oracle sees of that.
 fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Expr<V>> {
-    if let NormalisedExpr::Paren(inner) = func
-        && match &**inner {
-            NormalisedExpr::Ident(_) | NormalisedExpr::DotGet { .. } => true,
-            // `( + )` is a path too, an operator's, which is never bare.
-            NormalisedExpr::LongIdent(path) => path.iter().all(|s| Ident::new(s).is_ok()),
-            _ => false,
-        }
+    let head = expr(func)?;
+    if matches!(func, NormalisedExpr::Paren(_))
+        && let Some(why) = written_bare(&head)
     {
-        return decline("expr: application of a parenthesised name");
+        return Err(why);
     }
     if is_parenthesised_unit(arg) {
         // `f ()` and `f (())` call a method with no argument and with `()`;
         // the tree's unit argument is the first.
         return decline("expr: a parenthesised unit argument");
     }
-    let func = Box::new(expr(func)?);
+    let func = Box::new(head);
     Ok(match argument_list(arg) {
         Some(elements) => Expr::MethodApp {
             func,
@@ -1012,6 +1008,23 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
             arg: Box::new(expr(arg)?),
         },
     })
+}
+
+/// Why `head` is declined as an application's head in parentheses, if the
+/// printer writes it there without any.
+fn written_bare<V: Version>(head: &Expr<V>) -> Option<Decline> {
+    match head {
+        Expr::Name(_) | Expr::FieldGet { .. } => {
+            Some(Decline("expr: application of a parenthesised name"))
+        }
+        Expr::App { .. }
+        | Expr::MethodApp { .. }
+        | Expr::Prefix {
+            op: PrefixOperator::PrefixOnly(_),
+            ..
+        } => Some(Decline("expr: application of a parenthesised application")),
+        _ => None,
+    }
 }
 
 /// Whether `arg` is `(())`, `((()))`, ….
@@ -1357,11 +1370,38 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
         N::LetOrUse { .. } | N::Sequential(_) => {
             return decline("comp: block where a statement belongs");
         }
+        other if K::BRACED && binds_into(other) => return decline("comp: into"),
         other => Stmt::Expr(
             StmtExpr::new(expr(other)?)
                 .map_err(|_| Decline("comp: statement-shaped expression in parentheses"))?,
         ),
     })
+}
+
+/// Whether `e` applies something to a bare `into` and the result to one thing
+/// more, however each application is spelled. As a statement of a builder's
+/// braces, F# may read that as `op … into p`, which binds `p` to what the
+/// custom operation `op` makes; the printer writes an argument in parentheses,
+/// where F# reads `into` as any other name.
+///
+/// Every `into` F# binds after has this shape, as FCS looks for it nowhere
+/// else (`IntoSuffix` in its `CheckComputationExpressions.fs`). Which of the
+/// others it binds nothing in depends on what `op` is and on what follows
+/// `into`, and none of that is read here: `seq { max into 2 }`, which applies
+/// a function to a value named `into`, is declined too.
+fn binds_into(e: &NormalisedExpr) -> bool {
+    use NormalisedExpr as N;
+    let N::App { func, .. } = e else {
+        return false;
+    };
+    let (N::App { arg, .. } | N::PrefixApp { arg, .. }) = &**func else {
+        return false;
+    };
+    match &**arg {
+        N::Ident(name) => name == "into",
+        N::LongIdent(path) => matches!(path.as_slice(), [name] if name == "into"),
+        _ => false,
+    }
 }
 
 fn for_source<V: Version>(e: &NormalisedExpr) -> L<ForSource<V>> {
@@ -1404,6 +1444,30 @@ fn comp_clause<V: Version, K: Context>(cl: &NormalisedMatchClause) -> L<CompClau
         pat: linear(&cl.pat)?,
         guard: cl.when.as_deref().map(expr).transpose()?,
         body: comp(&cl.result)?,
+    })
+}
+
+/// `fun args -> body`.
+///
+/// A body in parentheses is refused where it is a function, which the printer
+/// writes bare: F#'s checker counts the arguments of `fun x -> fun y -> y` and
+/// not those of `fun x -> (fun y -> y)`, and the parse is all the oracle sees
+/// of that.
+fn lambda<V: Version>(args: &[NormalisedPat], body: &NormalisedExpr) -> L<Expr<V>> {
+    let params = params(vec1(args, param)?)?;
+    let written = lambda_body(args, body)?;
+    let body = expr(written)?;
+    if matches!(written, NormalisedExpr::Paren(_))
+        && matches!(
+            body,
+            Expr::Lambda { .. } | Expr::Function(_) | Expr::DotLambda { .. }
+        )
+    {
+        return decline("expr: a lambda's body that is a parenthesised function");
+    }
+    Ok(Expr::Lambda {
+        params,
+        body: Box::new(body),
     })
 }
 
