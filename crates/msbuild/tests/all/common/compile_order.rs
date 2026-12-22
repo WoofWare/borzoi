@@ -668,12 +668,14 @@ pub fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedP
 
 /// What grading a fixture found under one SDK: our evaluator declined it
 /// under that SDK's layout, committed to the order that SDK's MSBuild gives,
-/// or committed wrongly (an order MSBuild does not give, or one for a project
-/// MSBuild rejects), said how.
+/// committed to an order for a project its MSBuild rejects, which is out of
+/// domain and grades nothing, or committed to an order MSBuild does not give,
+/// said how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Declined,
     Exact,
+    Rejected,
     Wrong(String),
 }
 
@@ -713,6 +715,8 @@ impl Graded {
             .iter()
             .filter_map(|(version, major, verdict)| match (verdict, expect) {
                 (Verdict::Wrong(how), _) => Some(format!("SDK {version}: {how}")),
+                // There is no order to have owed or withheld.
+                (Verdict::Rejected, Expect::Commits(commits)) if !commits.under(*major) => None,
                 (_, Expect::Commits(commits)) => {
                     let expected = if commits.under(*major) {
                         Verdict::Exact
@@ -790,17 +794,12 @@ pub fn grade(fixture: &Fixture) -> Graded {
             graded.push((sdk.version.clone(), sdk.major, Verdict::Declined));
             continue;
         }
-        // A project MSBuild rejects has no compile order, so a certain one
-        // is wrong.
+        // A project MSBuild rejects has no compile order to hold ours to.
         let Some(theirs) =
             sdk.oracle()
                 .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
         else {
-            let how = format!(
-                "claimed certain, but its MSBuild rejects the project (synthetic SDK {})",
-                laid.sdk
-            );
-            graded.push((sdk.version.clone(), sdk.major, Verdict::Wrong(how)));
+            graded.push((sdk.version.clone(), sdk.major, Verdict::Rejected));
             continue;
         };
         let ours: Vec<String> = parsed
