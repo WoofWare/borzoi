@@ -20,6 +20,7 @@ pub mod ext_scope;
 pub mod fold_matrix;
 pub mod fsharp_member_corpus;
 pub mod generator;
+pub mod head_corpus;
 pub mod measure_corpus;
 pub mod measure_fn_corpus;
 pub mod member_hiding_corpus;
@@ -3299,6 +3300,47 @@ pub fn ensure_tier_corpus_built() -> (&'static Path, &'static Path) {
         (
             dll(&contributor, tier_corpus::CONTRIBUTOR_ASM),
             dll(&decoy, tier_corpus::DECOY_ASM),
+        )
+    });
+    (contributor.as_path(), decoy.as_path())
+}
+
+/// Build the **dotted-head** corpus (`tests/fixtures/head_order_env` and
+/// `tests/fixtures/head_order_decoy_env`) once per test binary and return both
+/// `.dll` paths, contributor first. Two assemblies for the reason
+/// [`ensure_tier_corpus_built`] gives: the root providers must be able to move
+/// in the reference order. Both `Generated.fs` are emitted from
+/// `head_corpus::Provider` here, under the shared [`BUILD_LOCK`].
+pub fn ensure_head_corpus_built() -> (&'static Path, &'static Path) {
+    static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    let (contributor, decoy) = BUILT.get_or_init(|| {
+        let cells = head_corpus::cells();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let contributor = root.join("tests/fixtures/head_order_env");
+        let decoy = root.join("tests/fixtures/head_order_decoy_env");
+        let mut builds = lock_fixture_builds();
+        std::fs::write(
+            contributor.join("Generated.fs"),
+            head_corpus::contributor_source(&cells),
+        )
+        .expect("write head contributor Generated.fs");
+        std::fs::write(
+            decoy.join("Generated.fs"),
+            head_corpus::decoy_source(&cells),
+        )
+        .expect("write head decoy Generated.fs");
+        builds.dotnet_build(&contributor, "dotnet build head contributor fixture");
+        builds.dotnet_build(&decoy, "dotnet build head decoy fixture");
+        let dll = |project: &Path, name: &str| {
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join(format!("{name}.dll"))
+        };
+        (
+            dll(&contributor, head_corpus::CONTRIBUTOR_ASM),
+            dll(&decoy, head_corpus::DECOY_ASM),
         )
     });
     (contributor.as_path(), decoy.as_path())
