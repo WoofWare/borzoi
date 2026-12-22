@@ -29,8 +29,9 @@
 //! therefore name no host : the canonicalised wrapper sits in a
 //! directory with no `sdk/` sibling, and nothing on disk says where it
 //! forwards to. Users of such layouts must set `$DOTNET_ROOT`. A
-//! `global.json` whose `sdk.paths` lists only relative entries needs no
-//! host root at all.
+//! `global.json` that lists `sdk.paths` does not fail for want of a host
+//! root, but a pick is committed only where one is named (the cross-check
+//! asks its hostfxr), whether or not the list names it as `$host$`.
 //!
 //! ## The host cross-check
 //!
@@ -546,10 +547,10 @@ impl SdkDiscoveryEnv {
 pub struct SdkDiscovery {
     roots: Vec<PathBuf>,
     /// The host's .NET install root ([`resolve_dotnet_root`]), whose `dotnet`
-    /// muxer is the one a build is started with, when discovery named it: a
-    /// `global.json` `sdk.paths` that does not list `$host$` leaves it
-    /// unnamed. [`Self::resolve`] reads the build process's architecture off
-    /// that muxer.
+    /// muxer is the one a build is started with, whatever a `global.json`'s
+    /// `sdk.paths` lists: `None` only where `$DOTNET_ROOT` is unset and no
+    /// `dotnet` on `$PATH` sits beside an `sdk/`. [`Self::resolve`] reads
+    /// the build process's architecture off that muxer.
     host_root: Option<PathBuf>,
     /// The global packages folder NuGet's SDK resolver reads versioned SDK
     /// references from, or why it cannot be said (see the module docs).
@@ -940,9 +941,10 @@ impl SdkDiscovery {
 
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
     /// discovery picked in `root`, for the project's directory: `Ok` where
-    /// `root` is the host root ([`is_the_host_root`]), the host root's
-    /// launcher runs from it ([`launcher_runs_from`]) and hostfxr's answer is
-    /// a success naming exactly `realpath(root/sdk)/<picked's name>` or
+    /// `root` names one directory however its `..` is read
+    /// ([`dotdot_reads_alike`]), `root` is the host root
+    /// ([`is_the_host_root`]), the host root's launcher runs from it
+    /// ([`launcher_runs_from`]) and hostfxr's answer is a success naming exactly `realpath(root/sdk)/<picked's name>` or
     /// `R/sdk/<picked's name>`, R the host root as discovery names it, once;
     /// otherwise `UnsupportedLayout`, logged with the reason. The answer is
     /// asked through `observer`, which records it with the question, as are
@@ -969,6 +971,25 @@ impl SdkDiscovery {
                 picked.display()
             );
         };
+        // The import walk opens the SDK's files at `root` with `..` collapsed
+        // as text, while the kernel, and so hostfxr and every check below,
+        // reads `..` as the parent of what the segment before it links to.
+        // Where the two name different directories, what is confirmed is not
+        // what would be opened.
+        if let Err(why) = dotdot_reads_alike(root, observer) {
+            crate::log_warn!(
+                "SDK discovery declines its pick: its root is read apart by the kernel and the import walk",
+                picked = picked.display(),
+                reason = why
+            );
+            return Err(SdkResolveError::UnsupportedLayout {
+                reason: format!(
+                    "the SDK {} would be opened at another directory than the .NET host \
+                     resolves: {why}",
+                    picked.display()
+                ),
+            });
+        }
         // A build of the pick is started with the launcher of the root it lies
         // in, or the `PATH` one where that root has none: hostfxr's answer
         // about R is known to be the build's only where that root is R
@@ -1084,8 +1105,7 @@ impl SdkDiscovery {
         observer: &Observer,
     ) -> Result<Option<borzoi_msbuild::observed::HostfxrResolved>, String> {
         use borzoi_msbuild::observed;
-        // A `global.json` whose `sdk.paths` does not list `$host$` leaves the
-        // host root unnamed, and its pick declines here (#1509).
+        // With no host root named, there is no hostfxr to ask.
         let root = self
             .host_root
             .as_deref()
@@ -1190,12 +1210,13 @@ const DOTNET_BIN: &str = "dotnet";
 /// behaviour for workspaces with no `paths` field.
 ///
 /// `paths == Some(entries)` is the .NET-10 opt-in: each entry projects
-/// independently and the host root becomes optional. `Host` entries
-/// expand to the host root [`resolve_dotnet_root`] finds on disk, else
-/// are *skipped* (with a log line) so a `paths: ["$host$", "./alt"]`
-/// setup on a machine with no `$DOTNET_ROOT` and no install on `$PATH`
-/// (a shim-only `$PATH` included) still resolves via `./alt`. A list of
-/// only `Relative` entries never consults the host at all. `Relative`
+/// independently and the host root becomes optional. The host root is
+/// [`resolve_dotnet_root`]'s answer whatever the list names, and `None`
+/// only where that finds none. `Host` entries expand to it, else are
+/// *skipped* (with a log line) so a `paths: ["$host$", "./alt"]` setup on
+/// a machine with no `$DOTNET_ROOT` and no install on `$PATH` (a
+/// shim-only `$PATH` included) still discovers, with `./alt` as its root;
+/// its pick then declines for want of a hostfxr to ask. `Relative`
 /// entries are joined against `global_json_path`'s parent directory —
 /// not the project's or the process's cwd — matching the .NET host's
 /// reading of the field. No canonicalisation and no existence check:
@@ -1223,15 +1244,11 @@ fn expand_sdk_paths(
     let global_json_dir = global_json_path
         .parent()
         .expect("find_global_json returns a file path with a parent");
-    // Resolve the host once, up front — entries can reference `$host$`
-    // multiple times (unusual but legal) and we want a single decision
-    // about whether the host is available. Only a list that names
-    // `$host$` probes for it.
-    let host_root = entries
-        .iter()
-        .any(|entry| matches!(entry, SdkPathEntry::Host))
-        .then(|| resolve_dotnet_root(env, observer))
-        .flatten();
+    // Resolve the host once, up front, whatever the list names: it is the
+    // install whose launcher a build starts and whose hostfxr the
+    // cross-check asks, and entries can reference `$host$` more than once
+    // (unusual but legal), all expanding to it.
+    let host_root = resolve_dotnet_root(env, observer);
     let roots = entries
         .into_iter()
         .filter_map(|entry| match entry {
@@ -1279,6 +1296,41 @@ fn resolve_dotnet_root(env: &SdkDiscoveryEnv, observer: &Observer) -> Option<Pat
         let parent = resolved.parent()?;
         observed::is_dir(observer, &parent.join("sdk")).then(|| parent.to_path_buf())
     })
+}
+
+/// `Ok` where `root` names one directory however its `..` is read: it holds
+/// none, or `root` with `..` collapsed as text (as the import walk opens it)
+/// has the real path the kernel gives `root` itself, read through
+/// `observer`. Otherwise why not, or why that cannot be said: a `..` after a
+/// segment that links elsewhere (a symlinked project directory whose
+/// `global.json` lists `../R`) pops the link's target to the kernel and the
+/// link to the walk.
+fn dotdot_reads_alike(root: &Path, observer: &Observer) -> Result<(), String> {
+    use borzoi_msbuild::observed;
+    if !root.components().any(|c| c == Component::ParentDir) {
+        return Ok(());
+    }
+    let collapsed = normalise_lexically(root);
+    let real = |path: &Path| {
+        observed::canonicalize(observer, path).map_err(|failure| {
+            format!(
+                "the real path of {} cannot be read: {failure}",
+                path.display()
+            )
+        })
+    };
+    let (real_root, real_collapsed) = (real(root)?, real(&collapsed)?);
+    if real_root == real_collapsed {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is {} to the kernel, but collapses to {}, which is {}",
+            root.display(),
+            real_root.display(),
+            collapsed.display(),
+            real_collapsed.display()
+        ))
+    }
 }
 
 /// `Ok` where `root`, an `sdk.paths` root discovery picked an SDK in, is the
