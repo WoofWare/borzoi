@@ -40,8 +40,10 @@
 //! library name, `<v>` the highest canonical version name among
 //! `R/host/fxr`'s entries ([`crate::sdk_host::choose_hostfxr`]). Asked
 //! `hostfxr_resolve_sdk2(R, W, 0)` in the environment's helper
-//! ([`HostfxrHelper`]), L must return success naming
-//! `realpath(<root>/sdk)/<picked entry>`, once. Anything else declines
+//! ([`HostfxrHelper`]), L must return success naming the picked entry once,
+//! spelt `realpath(<root>/sdk)/<picked entry>` (as hostfxr 10 and later
+//! spell it) or `R/sdk/<picked entry>` (as hostfxr 8 and 9 do): the pick
+//! lies in R, so both name its directory. Anything else declines
 //! (`UnsupportedLayout`, logged with the reason): another directory, a
 //! failure, no answer (L no regular file among them), no host root named,
 //! or no canonical version in `R/host/fxr`.
@@ -927,7 +929,8 @@ impl SdkDiscovery {
     /// discovery picked in `root`, for the project's directory: `Ok` where
     /// `root` is the host root ([`is_the_host_root`]), the host root's
     /// launcher runs from it ([`launcher_runs_from`]) and hostfxr's answer is
-    /// a success naming exactly `realpath(root/sdk)/<picked's name>`, once;
+    /// a success naming exactly `realpath(root/sdk)/<picked's name>` or
+    /// `R/sdk/<picked's name>`, R the host root as discovery names it, once;
     /// otherwise `UnsupportedLayout`, logged with the reason. The answer is
     /// asked through `observer`, which records it with the question, as are
     /// the reads that choose the question, those that compare the roots and
@@ -1016,18 +1019,27 @@ impl SdkDiscovery {
             Ok(None) => return decline("hostfxr gave no answer".to_owned()),
             Err(why) => return decline(why),
         };
-        let expected = match (
+        let (resolved, name) = match (
             borzoi_msbuild::observed::canonicalize(observer, &root.join("sdk")),
             picked.file_name(),
         ) {
-            (Ok(sdk), Some(name)) => sdk.join(name),
+            (Ok(sdk), Some(name)) => (sdk.join(name), name),
             _ => return decline(format!("{}/sdk does not resolve", root.display())),
         };
-        // hostfxr 10 spells the directory through `realpath(root/sdk)`; an
-        // older one that spells a linked `sdk` unresolved names the same
-        // entry, and declines here (#1447).
+        // The pick's directory, under the two spellings hostfxr gives it:
+        // through `realpath(root/sdk)` (hostfxr 10 and later), and as
+        // `R/sdk/<entry>`, R spelt as hostfxr was handed it (hostfxr 8 and
+        // 9). `root` is R here, so both name the pick's directory whatever
+        // version answers. Any other spelling declines.
+        let mut spellings = vec![resolved];
+        if let Some(host) = self.host_root.as_deref() {
+            spellings.push(host.join("sdk").join(name));
+        }
         if answer.returned == 0
-            && answer.resolved_sdk_dirs == [expected.as_os_str().as_encoded_bytes()]
+            && let [only] = answer.resolved_sdk_dirs.as_slice()
+            && spellings
+                .iter()
+                .any(|spelling| spelling.as_os_str().as_encoded_bytes() == only.as_slice())
         {
             return Ok(());
         }
@@ -1039,7 +1051,11 @@ impl SdkDiscovery {
                 .map(|value| String::from_utf8_lossy(value))
                 .collect::<Vec<_>>(),
             answer.returned,
-            expected.display()
+            spellings
+                .iter()
+                .map(|spelling| spelling.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" or ")
         ))
     }
 

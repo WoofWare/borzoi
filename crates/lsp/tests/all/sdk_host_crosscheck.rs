@@ -944,7 +944,8 @@ fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
 /// [`must_commit`] ones and the [`must_decline`] ones, every SDK discovery
 /// commits to is the directory hostfxr, asked afresh about the project
 /// directory's real path, resolves: a success naming that directory alone,
-/// spelt through the real path of its root's `sdk`; and it is the directory
+/// spelt through the real path of its root's `sdk`, as the devshell's
+/// hostfxr (10 or later) spells it; and it is the directory
 /// the install's launcher resolves when run there
 /// ([`the_launcher_resolves`]). Every [`must_commit`] layout commits and
 /// every [`must_decline`] one declines with its pinned verdict, so the
@@ -1111,17 +1112,24 @@ fn forged_bytes(values: &[&[u8]], returned: i32) -> Vec<u8> {
     recorder.finish(returned).unwrap()
 }
 
-/// What the stand-in answers in [`stand_in_answers`]: the picked directory
-/// alone with success (the one answer that commits), and answers that each
-/// decline.
+/// What the stand-in answers in [`only_a_success_naming_exactly_the_pick_commits`]:
+/// the picked directory alone with success, under either spelling hostfxr
+/// gives it (the answers that commit), and answers that each decline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Forged {
+    /// The pick, spelt through the real path of the install's `sdk`, as
+    /// hostfxr 10 and later spell it.
     Picked,
+    /// The pick, spelt through the host root as the environment names it (a
+    /// link to the install), as hostfxr 8 and 9 spell it.
+    PickedThroughHost,
     PickedFailing,
     PickedTwice,
     /// The pick, spelt with a trailing separator: the same directory to
     /// the file system, and not the spelling hostfxr gives.
     PickedSpeltApart,
+    /// [`Self::PickedThroughHost`], with a trailing separator.
+    PickedThroughHostSpeltApart,
     Other,
     NoDirectory,
     /// The stand-in fails: no answer.
@@ -1130,21 +1138,34 @@ enum Forged {
     Garbage,
 }
 
-const FORGED: [Forged; 8] = [
+const FORGED: [Forged; 10] = [
     Forged::Picked,
+    Forged::PickedThroughHost,
     Forged::PickedFailing,
     Forged::PickedTwice,
     Forged::PickedSpeltApart,
+    Forged::PickedThroughHostSpeltApart,
     Forged::Other,
     Forged::NoDirectory,
     Forged::Nothing,
     Forged::Garbage,
 ];
 
+impl Forged {
+    /// Whether discovery commits its pick on this answer.
+    fn commits(self) -> bool {
+        matches!(self, Forged::Picked | Forged::PickedThroughHost)
+    }
+}
+
 /// An install at `scratch/install` holding 10.0.100 and 10.0.200, hosted,
-/// whose stand-in answer file says `forged`; and the project in `scratch/app`.
+/// whose stand-in answer file says `forged`; a link to it at
+/// `scratch/install-link`; and the project in `scratch/app`.
 struct StandIn {
     root: PathBuf,
+    /// A link to [`Self::root`], for an environment that names the install
+    /// through it.
+    link: PathBuf,
     project: PathBuf,
 }
 
@@ -1158,13 +1179,21 @@ impl StandIn {
         std::fs::create_dir_all(&app).unwrap();
         let project = app.join("App.fsproj");
         std::fs::write(&project, r#"<Project Sdk="Microsoft.NET.Sdk" />"#).unwrap();
-        StandIn { root, project }
+        let link = scratch.join("install-link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        StandIn {
+            root,
+            link,
+            project,
+        }
     }
 
     /// Make the stand-in answer `forged` about the pick, 10.0.200.
     fn answer(&self, forged: Forged) {
         let picked = self.root.join("sdk/10.0.200");
         let picked = picked.as_os_str().as_encoded_bytes();
+        let through_host = self.link.join("sdk/10.0.200");
+        let through_host = through_host.as_os_str().as_encoded_bytes();
         let other = self.root.join("sdk/10.0.100");
         let other = other.as_os_str().as_encoded_bytes();
         let path = answer_file(&self.root);
@@ -1173,7 +1202,11 @@ impl StandIn {
             Forged::Picked => forged_bytes(&[picked], 0),
             Forged::PickedFailing => forged_bytes(&[picked], 1),
             Forged::PickedTwice => forged_bytes(&[picked, picked], 0),
+            Forged::PickedThroughHost => forged_bytes(&[through_host], 0),
             Forged::PickedSpeltApart => forged_bytes(&[&[picked, b"/"].concat()], 0),
+            Forged::PickedThroughHostSpeltApart => {
+                forged_bytes(&[&[through_host, b"/"].concat()], 0)
+            }
             Forged::Other => forged_bytes(&[other], 0),
             Forged::NoDirectory => forged_bytes(&[], 0),
             Forged::Nothing => return,
@@ -1184,26 +1217,40 @@ impl StandIn {
 }
 
 /// A pick is committed only for an answer that is a success naming exactly
-/// its directory, once: over a stand-in helper handing back answers no
-/// genuine hostfxr gives (the directory with a failing return code, the
-/// directory twice, another directory, none), or no answer at all, each
-/// declines, where the directory alone with success commits.
+/// its directory, once, under one of the two spellings hostfxr gives it:
+/// with the environment naming the install through a link, over a stand-in
+/// helper handing back answers no genuine hostfxr gives (the directory with a
+/// failing return code, the directory twice, either spelling with a trailing
+/// separator, another directory, none), or no answer at all, each declines,
+/// where the directory alone with success commits, spelt through the real
+/// path of `sdk` or through the link. Named by its real path instead, the
+/// install's link spelling declines.
 #[test]
 fn only_a_success_naming_exactly_the_pick_commits() {
     let (_dir, scratch) = scratch();
     let stand_in = stand_in(&scratch);
     let install = StandIn::build(&scratch);
-    let env = env(&install.root, &HostfxrAsker::new(stand_in));
-    for forged in FORGED {
-        install.answer(forged);
-        let resolved = resolve(&install.project, &env);
-        assert_eq!(
-            resolved.is_ok(),
-            forged == Forged::Picked,
-            "{forged:?}: {resolved:?}"
-        );
-        if forged != Forged::Picked {
-            assert!(verdict(&resolved).starts_with("declined: "), "{resolved:?}");
+    let asker = HostfxrAsker::new(stand_in);
+    // Named by its real path, the host root's spelling is the real one, so
+    // the link's spelling is another directory's name to discovery.
+    for (host, through_link) in [(&install.link, true), (&install.root, false)] {
+        let env = env(host, &asker);
+        for forged in FORGED {
+            install.answer(forged);
+            let resolved = resolve(&install.project, &env);
+            let commits = match forged {
+                Forged::PickedThroughHost => through_link,
+                other => other.commits(),
+            };
+            assert_eq!(
+                resolved.is_ok(),
+                commits,
+                "{forged:?} with the host root {}: {resolved:?}",
+                host.display()
+            );
+            if !commits {
+                assert!(verdict(&resolved).starts_with("declined: "), "{resolved:?}");
+            }
         }
     }
 }
@@ -1496,9 +1543,9 @@ fn incremental_equals_fresh_where_only_hostfxr_s_answer_moves() {
     let (_dir, scratch) = scratch();
     let stand_in = stand_in(&scratch);
     let install = StandIn::build(&scratch);
-    let env = env(&install.root, &HostfxrAsker::new(stand_in));
+    let env = env(&install.link, &HostfxrAsker::new(stand_in));
     let mut long_lived = crate::common::workspace(env.clone());
-    let picked = Some(install.root.join("sdk/10.0.200"));
+    let picked = Some(install.link.join("sdk/10.0.200"));
     // Every answer after every other, and each back again.
     let mut steps = vec![Forged::Picked];
     for from in FORGED {
@@ -1514,11 +1561,7 @@ fn incremental_equals_fresh_where_only_hostfxr_s_answer_moves() {
             fresh_pick(&env, &install.project),
             "the stand-in answers {forged:?}"
         );
-        assert_eq!(
-            now == picked,
-            forged == Forged::Picked,
-            "{forged:?}: {now:?}"
-        );
+        assert_eq!(now == picked, forged.commits(), "{forged:?}: {now:?}");
     }
 }
 
