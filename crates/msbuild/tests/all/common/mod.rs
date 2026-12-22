@@ -774,6 +774,60 @@ impl Oracle {
         )
     }
 
+    /// [`Self::items_meta`] in the evaluation a design-time host loads (the
+    /// op's `designTime`), which evaluates every item group's items whatever
+    /// its gate, and so may reject what a build accepts.
+    pub fn items_meta_design_time(
+        &mut self,
+        xml: &str,
+        path: &Path,
+        item_type: &str,
+        metadata: &[&str],
+    ) -> Option<Vec<(String, HashMap<String, String>)>> {
+        let resp = self.request(&serde_json::json!({
+            "op": "itemsMeta",
+            "xml": xml,
+            "path": path.to_string_lossy().into_owned(),
+            "itemType": item_type,
+            "metadata": metadata,
+            "designTime": true,
+        }));
+        if resp["ok"].as_bool() != Some(true) {
+            return None;
+        }
+        Some(
+            resp["items"]
+                .as_array()
+                .expect("oracle ok response carries an items array")
+                .iter()
+                .map(|item| {
+                    // Only the design-time evaluation leaves it out, so this
+                    // shows the oracle took the flag.
+                    assert!(
+                        item["escaped"].is_null(),
+                        "a design-time item reports an escaped spelling: {item}"
+                    );
+                    let identity = item["identity"]
+                        .as_str()
+                        .expect("each item carries a string identity")
+                        .to_string();
+                    let metadata = item["metadata"]
+                        .as_object()
+                        .expect("each item carries a metadata object")
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                k.clone(),
+                                v.as_str().expect("metadata value is a string").to_string(),
+                            )
+                        })
+                        .collect();
+                    (identity, metadata)
+                })
+                .collect(),
+        )
+    }
+
     /// The names the oracle's MSBuild reserves (the `reservedNames` op), as
     /// MSBuild spells them, after checking that the op's three readings of
     /// `ReservedPropertyNames` agree with one another.
