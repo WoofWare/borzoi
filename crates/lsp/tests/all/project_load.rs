@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use borzoi::project_deferral::{Causes, deferrals};
+use borzoi::project_deferral::{Causes, DeferredCapability, deferrals};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{ProjectId, SemanticState};
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
@@ -46,9 +46,12 @@ fn verdict(project: &Path, root: &Path, folders: &[(&str, &Path)]) -> String {
     let id = ProjectId::new(project);
     let outcome = sema.fold_outcome(&id, workspace.evaluation_id(&id));
     let declined = deferrals(workspace.project_evaluation(project), outcome);
-    assert!(
-        folded || !declined.is_empty(),
-        "{}: the fold refused and no capability says so",
+    assert_eq!(
+        folded,
+        !declined
+            .iter()
+            .any(|deferral| deferral.capability() == DeferredCapability::ProjectFold),
+        "{}: whether it folded and whether the server says so differ: {declined:?}",
         project.display()
     );
     if declined.is_empty() {
@@ -91,6 +94,7 @@ fn pinned_projects_load_as_recorded() {
         "every pinned project is graded"
     );
     let packages = PathBuf::from(variable("BORZOI_PROJECT_LOAD_PACKAGES"));
+    let checkouts = PathBuf::from(variable("BORZOI_PROJECT_LOAD_CHECKOUTS"));
     let mut rows = Vec::new();
     for project in &projects {
         let assets = project.parent().unwrap().join("obj/project.assets.json");
@@ -107,6 +111,8 @@ fn pinned_projects_load_as_recorded() {
                 &[
                     ("<dotnet>", root.as_path()),
                     ("<packages>", packages.as_path()),
+                    // Each run's checkouts are in a directory of their own.
+                    ("<checkouts>", checkouts.as_path()),
                 ],
             );
             let key = format!("{} {name}", checkout_key(project));

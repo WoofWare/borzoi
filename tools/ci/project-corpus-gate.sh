@@ -39,7 +39,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$repo"
 
-steps=(resolution corpus-diff-tests assembly-projection existence-index restore-graph restore-cone xml-doc-source)
+steps=(resolution corpus-diff-tests assembly-projection existence-index restore-graph restore-cone xml-doc-source project-load)
 
 # Each step is a single command, so its status is the step's.
 run_step() { # name
@@ -162,6 +162,14 @@ run_step() { # name
         BORZOI_PROJECT_LIST="$BORZOI_PROJECT_LIST" \
         cargo test -p borzoi --test all xml_doc_source_diff::project::pinned \
         -- --ignored --nocapture
+      ;;
+    project-load)
+      # Whether the server loads the pinned repositories' test projects at
+      # all, against SDK 10 and against SDK 10 beside SDK 8, pinned in
+      # `crates/lsp/tests/manifests/project_load.txt`. It has a corpus of its
+      # own (`nix/project-load-corpus.json`), checked out and restored by the
+      # script, so the steps above keep their population.
+      bash tools/ci/project-load.sh
       ;;
     *)
       echo "project-corpus-gate: run_step has no case for listed step $1" >&2

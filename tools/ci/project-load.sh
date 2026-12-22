@@ -13,7 +13,8 @@
 #
 # Each run checks the projects out afresh, in a directory of its own that it
 # deletes, so runs share nothing but the packages folder, which NuGet itself
-# locks. Run it outside `nix develop`: it enters the devshell itself.
+# locks. CI runs it as `project-corpus-gate.sh project-load`. Run it outside
+# `nix develop`: it enters the devshell itself.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -43,4 +44,5 @@ nix develop --command env \
   BORZOI_PROJECT_LOAD_LIST="$list" \
   BORZOI_PROJECT_LOAD_PINNED="$pinned" \
   BORZOI_PROJECT_LOAD_PACKAGES="$packages" \
+  BORZOI_PROJECT_LOAD_CHECKOUTS="$real/project-corpus" \
   cargo test -p borzoi --test all project_load::pinned_projects -- --ignored --nocapture
