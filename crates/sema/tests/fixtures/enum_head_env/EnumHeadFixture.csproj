@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The referenced assembly behind enum_pattern_head_grid
+       (tests/all/enum_pattern_head_grid.rs): enums and classes with literal
+       fields in an explicitly opened namespace, an enclosing namespace, an
+       implicitly opened namespace and the root, some carrying an error-level
+       [Obsolete].
+
+       C#, because an F# class cannot declare a literal field.
+       `Generated.cs` is NOT checked in: it is emitted from the grid before
+       this project is built, so the fixture and the probes written against
+       it cannot drift apart. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>EnumHeadFixture</AssemblyName>
+    <RootNamespace>EnumHeadFixture</RootNamespace>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+</Project>

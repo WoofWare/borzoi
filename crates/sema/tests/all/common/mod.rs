@@ -2730,6 +2730,29 @@ pub fn ensure_case_attr_fixture_built(fsharp: &str) -> &'static Path {
         .as_path()
 }
 
+/// Build the **enum pattern head** fixture (`tests/fixtures/enum_head_env`,
+/// `EnumHeadFixture.dll`) once per test binary from `csharp`, which becomes
+/// its `Generated.cs`, and return its `.dll` path. Its source is
+/// `enum_pattern_head_grid`'s, so the fixture and the probes written against
+/// it cannot drift apart.
+pub fn ensure_enum_head_fixture_built(csharp: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/enum_head_env");
+            let mut builds = lock_fixture_builds();
+            std::fs::write(project.join("Generated.cs"), csharp).expect("write Generated.cs");
+            builds.dotnet_build(&project, "dotnet build enum pattern head fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("EnumHeadFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **member-hiding** corpus (`tests/fixtures/member_hiding`) once per
 /// test binary and return its `.dll` path, writing `csharp` as its `Generated.cs`
 /// first.
