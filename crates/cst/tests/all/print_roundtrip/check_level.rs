@@ -908,7 +908,7 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
 /// a name, a member access or an application bare, and FCS's checker can tell
 /// one in parentheses from it, so the lowering must decline the second or the
 /// tree would be printed as another program; and `e into p` as a statement of
-/// a computation expression is no application at all.
+/// a builder's braces is no application at all.
 #[test]
 fn the_lowering_declines_a_head_the_printer_would_not_write() {
     const TEXTS: &[(&str, bool)] = &[
@@ -947,6 +947,9 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
         // Anywhere else `into` is a name.
         ("let x = f into g\n", true),
         ("let x = async { return f into g }\n", true),
+        // A list has no custom operations.
+        ("let x = [ for y in ys do max into y ]\n", true),
+        ("let x = [| for y in ys do max into y |]\n", true),
     ];
     let wrong: Vec<&str> = TEXTS
         .iter()

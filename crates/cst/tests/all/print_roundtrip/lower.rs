@@ -1369,7 +1369,7 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
         N::LetOrUse { .. } | N::Sequential(_) => {
             return decline("comp: block where a statement belongs");
         }
-        other if binds_into(other) => return decline("comp: into"),
+        other if K::BRACED && binds_into(other) => return decline("comp: into"),
         other => Stmt::Expr(
             StmtExpr::new(expr(other)?)
                 .map_err(|_| Decline("comp: statement-shaped expression in parentheses"))?,
@@ -1377,8 +1377,8 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
     })
 }
 
-/// Whether `e` is `op into p`, which as a statement of a computation
-/// expression binds `p` to what the custom operation `op` makes. The parse
+/// Whether `e` is `op into p`, which as a statement of a builder's braces
+/// binds `p` to what the custom operation `op` makes. The parse
 /// has it as `op` applied to a bare `into` and to `p`, and the printer writes
 /// an argument in parentheses, where F# reads `into` as any other name.
 fn binds_into(e: &NormalisedExpr) -> bool {
