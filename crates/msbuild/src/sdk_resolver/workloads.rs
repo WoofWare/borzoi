@@ -1062,12 +1062,23 @@ fn resolve_manifest_directory(
     let flat = id_dir.join("WorkloadManifest.json");
     if dotnet_io::file_exists(observer, &flat) {
         // `ResolveManifestDirectory` then opens a flat manifest for its
-        // version, and keeps the directory whatever the open throws. An open
-        // of a FIFO never returns, so a special file is declined rather than
-        // told apart.
+        // version, and keeps the directory whatever that throws. An open of a
+        // FIFO never returns, nor does a read of a token that fills the
+        // reader's buffer, so a special file, a text that may hold such a
+        // token and one we cannot read are declined rather than told apart.
         if observed::kind(observer, &flat) == Ok(EntryKind::Other) {
             return Err(unsupported(format!(
                 "a flat workload manifest is a special file: {}",
+                flat.display()
+            )));
+        }
+        // A link that dangles is a file to `File.Exists`, and its open throws.
+        if observed::is_file(observer, &flat)
+            && !observed::read_to_string(observer, &flat)
+                .is_ok_and(|text| super::global_json::spans_fit_the_stream(&text))
+        {
+            return Err(unsupported(format!(
+                "a flat workload manifest the resolver may not read to its end: {}",
                 flat.display()
             )));
         }

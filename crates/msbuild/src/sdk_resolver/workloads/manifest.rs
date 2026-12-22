@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::global_json::{JsonValue, parse_strict_json};
+use super::super::global_json::{JsonValue, parse_strict_json, spans_fit_the_stream};
 use super::{is_plain_release_version, unsupported};
 use crate::SdkResolveError;
 use crate::dotnet_io;
@@ -204,7 +204,11 @@ fn localization_catalogs(
 
 /// `ReadLocalizationCatalog` over `text`: an object of strings, read with
 /// trailing commas allowed, as the manifest is.
+/// ([`spans_fit_the_stream`] included).
 fn read_catalog(text: &str) -> Option<Vec<(String, String)>> {
+    if !spans_fit_the_stream(text) {
+        return None;
+    }
     let JsonValue::Object(entries) = parse_strict_json(text, true)? else {
         return None;
     };
@@ -440,6 +444,9 @@ fn string_map(
 /// `WorkloadManifestReader.ReadWorkloadManifest` over `text`, within the
 /// certified subset.
 fn read_manifest(text: &str) -> Result<Facts, &'static str> {
+    if !spans_fit_the_stream(text) {
+        return Err("a token the reader's buffer may not hold");
+    }
     let document = parse_strict_json(text, true).ok_or("not JSON the strict reader accepts")?;
     let top = fields(
         &document,

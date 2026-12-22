@@ -1271,6 +1271,229 @@ fn workload_manifests_load_as_the_resolver_reads_them() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// The members of [`COMMENTS`] that no reader takes for a comment. The resolver
+/// stops at a document's last `}`, so after it one of them loads; we read the
+/// whole text, and decline.
+const UNFINISHED: [&str; 3] = ["/* c", "/*/", "/"];
+
+/// Comments, and texts that only look like one: closed and unclosed, empty,
+/// holding a quote or the start of another, ended by each line break and by
+/// none, and holding characters outside ASCII (U+2028 ends the reference's
+/// line comment by a throw).
+const COMMENTS: &[&str] = &[
+    "/* c */",
+    "/**/",
+    "/***/",
+    "/* \" */",
+    "/* // */",
+    "/* \n */",
+    "// c\n",
+    "//\n",
+    "// \"\n",
+    "// /*\n",
+    "// c\r\n",
+    "// c\r",
+    "// c",
+    UNFINISHED[0],
+    UNFINISHED[1],
+    UNFINISHED[2],
+    "/* \r */",
+    "/* é */",
+    "// é\n",
+    "// \u{2028}\n",
+];
+
+/// The tokens of a `global.json` that says nothing to the workload reader.
+const GLOBAL_JSON_TOKENS: &[&str] = &[
+    "{", "\"sdk\"", ":", "{", "\"x\"", ":", "[", "1", ",", "true", "]", "}", "}",
+];
+
+/// One document the resolver streams, in a layout of one manifest, with what the
+/// host reads of the `global.json`: whether we answer the auto-import and the
+/// targets locator, and what the resolver answers each.
+fn stream(oracle: &mut Oracle, document: Streamed, text: &str) -> [(bool, serde_json::Value); 2] {
+    let dir = tempfile::TempDir::new().unwrap();
+    let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
+    let sdk_dir = dotnet_root.join("sdk/10.0.100");
+    std::fs::create_dir_all(&sdk_dir).unwrap();
+    let id = dotnet_root.join("sdk-manifests/10.0.100/contoso.one");
+    let plain = r#"{"version": "1.0.0"}"#;
+    let (manifest, global) = match document {
+        Streamed::Manifest => (text, "{}"),
+        Streamed::FlatManifest => (text, "{}"),
+        Streamed::GlobalJson => (plain, text),
+    };
+    let folder = match document {
+        Streamed::FlatManifest => id,
+        Streamed::Manifest | Streamed::GlobalJson => id.join("1.0.0"),
+    };
+    write(&folder.join("WorkloadManifest.json"), manifest);
+    write(&folder.join("WorkloadManifest.targets"), "<Project />");
+    let global_json = dotnet_root.with_file_name("global.json");
+    write(&global_json, global);
+    // A `global.json` the host refuses ends the evaluation before any locator is
+    // asked.
+    let read = borzoi_msbuild::parse_global_json(global)
+        .ok()
+        .map(|global| global.workloads);
+    [
+        WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
+        WORKLOAD_MANIFEST_TARGETS_LOCATOR,
+    ]
+    .map(|locator| {
+        let ours = read.clone().is_some_and(|global_json| {
+            let env = WorkloadEnvironment {
+                user_dotnet_root: None,
+                overrides_present: false,
+                global_json,
+                process_architecture: None,
+            };
+            resolve_workload_locator(locator, &dotnet_root, &sdk_dir, &env, &Observer::new())
+                .is_ok()
+        });
+        let theirs = oracle.request(&json!({
+            "op": "resolve",
+            "sdk": locator,
+            "dotnetRoot": dotnet_root.to_string_lossy(),
+            "sdkVersion": "10.0.100",
+            "userProfileDir": null,
+            "globalJsonPath": global_json.to_string_lossy(),
+        }));
+        (ours, theirs)
+    })
+}
+
+/// A document the resolver reads through its stream reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Streamed {
+    /// A manifest in a version folder, opened to compose the answer.
+    Manifest,
+    /// A manifest beside no version folder, which the provider opens for its
+    /// version as it finds it, for the targets locator too.
+    FlatManifest,
+    GlobalJson,
+}
+
+/// Each of [`COMMENTS`] in each gap of [`GLOBAL_JSON_TOKENS`]: we answer only
+/// where the resolver reads the `global.json`, and must answer there when the
+/// comment is finished and holds no lone `\r` and no U+2028.
+#[test]
+fn a_global_json_s_comments_are_read_as_the_resolver_reads_them() {
+    let mut failures = Vec::new();
+    for sdk in graded_sdks() {
+        let mut oracle = Oracle::spawn_on(&sdk);
+        let (mut committed, mut threw) = (0, 0);
+        for comment in COMMENTS {
+            for gap in 0..=GLOBAL_JSON_TOKENS.len() {
+                let (before, after) = GLOBAL_JSON_TOKENS.split_at(gap);
+                let text = format!("{}{comment}{}", before.concat(), after.concat());
+                let certified = !UNFINISHED.contains(comment)
+                    && !text.contains('\u{2028}')
+                    && !text.replace("\r\n", "").contains('\r');
+                for (ours, theirs) in stream(&mut oracle, Streamed::GlobalJson, &text) {
+                    let reads = theirs["ok"] == json!(true);
+                    committed += usize::from(ours);
+                    threw += usize::from(!reads);
+                    if (ours && !reads) || (reads && certified && !ours) {
+                        failures.push(format!(
+                            "{}: {text:?}: we answer: {ours}, the resolver: {theirs}",
+                            sdk.display()
+                        ));
+                    }
+                }
+            }
+        }
+        println!("{}: committed {committed}, threw {threw}", sdk.display());
+        assert!(
+            committed >= 200 && threw >= 40,
+            "{}: the grid grades one side only ({committed}, {threw})",
+            sdk.display()
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures[..failures.len().min(20)].join("\n")
+    );
+}
+
+/// The longest span from one token's end to the next that we take of a streamed
+/// document, in bytes.
+const LONGEST_SPAN: usize = 1024;
+
+/// `length` bytes of whitespace, and of comments where `comments`, in parts of
+/// random kinds.
+fn filler(rng: &mut SplitMix64, length: usize, comments: bool) -> String {
+    let mut out = String::new();
+    while out.len() < length {
+        let part = (length - out.len()).min(*rng.pick(&[4, 60, 500, LONGEST_SPAN]));
+        out.push_str(&match rng.below(3) {
+            0 if comments && part >= 4 => format!("/*{}*/", "c".repeat(part - 4)),
+            1 if comments && part >= 3 => format!("//{}\n", "c".repeat(part - 3)),
+            _ => " ".repeat(part),
+        });
+    }
+    out
+}
+
+/// A document several of the resolver's read buffers long, whose spans from one
+/// token's end to the next are up to `longest`, filled before a value, a name or
+/// a comma, or by a long string, wherever a buffer happens to end. `last`, a
+/// member the resolver needs or none, ends it.
+fn long_span_document(rng: &mut SplitMix64, longest: usize, comments: bool, last: &str) -> String {
+    let mut text = r#"{"data":["#.to_owned();
+    // The bytes since the last token's end.
+    let mut since = 0usize;
+    while text.len() < 20_000 {
+        let span = *rng.pick(&[40, 700, longest - 1, longest]);
+        let element = match rng.below(4) {
+            0 => filler(rng, span.saturating_sub(since + 4), comments) + "true,",
+            1 => format!("{{{}\"n\":1}},", filler(rng, span - 3, comments)),
+            2 => format!("1{},", filler(rng, span - 10, comments)),
+            _ => format!("\"{}\",", "d".repeat(span.saturating_sub(since + 2))),
+        };
+        since = if element.starts_with('1') {
+            element.len() - 1
+        } else {
+            1
+        };
+        text.push_str(&element);
+    }
+    format!("{text}0]{last}}}")
+}
+
+/// The resolver returns from every document whose spans keep to the bound, and
+/// we answer each; past it we decline, whichever document it is. A document
+/// whose spans fill its buffer hangs the resolver, which the oracle's deadline
+/// would turn into a failure here, so none past the bound is put to it.
+#[test]
+fn streamed_documents_within_the_bound_are_read_to_their_ends() {
+    let documents = [
+        // The `version`, without which the resolver throws, comes last, so one
+        // not read to its end fails.
+        (Streamed::Manifest, false, ",\"version\":\"1.0.0\""),
+        (Streamed::FlatManifest, false, ",\"version\":\"1.0.0\""),
+        (Streamed::GlobalJson, true, ""),
+    ];
+    for sdk in graded_sdks() {
+        let mut oracle = Oracle::spawn_on(&sdk);
+        let mut rng = SplitMix64(0x0040_9600);
+        for (document, comments, last) in documents {
+            for case in 0..60 {
+                let text = long_span_document(&mut rng, LONGEST_SPAN, comments, last);
+                for (ours, theirs) in stream(&mut oracle, document, &text) {
+                    assert!(
+                        ours && theirs["ok"] == json!(true),
+                        "{} {document:?} case {case}: we answer: {ours}, the resolver: {theirs}, \
+                         for {text}",
+                        sdk.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A known list's spelling, which `File.ReadAllLines` reads line by line,
 /// keeping every non-empty line untrimmed.
 #[derive(Clone, Copy, Debug)]

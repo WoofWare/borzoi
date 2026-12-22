@@ -310,6 +310,66 @@ fn write_set(root: &Path, band: &str, set: &str, files: &[(&str, &str)]) -> Path
     dir
 }
 
+/// The resolver's reader never returns from a token that fills its buffer. A
+/// manifest beside no version folder is opened for its version as it is found,
+/// for either locator, so one that may hold such a token declines for both; one
+/// in a version folder is opened only to compose the auto-imports; and a
+/// localization catalog, for them too. A `global.json` is read whatever it says.
+#[test]
+fn a_streamed_document_that_may_fill_the_reader_s_buffer_declines() {
+    let long = "d".repeat(5000);
+    let manifests = [
+        format!(r#"{{"description": "{long}", "version": "1.0.0"}}"#),
+        format!(r#"{{{}"version": "1.0.0"}}"#, " ".repeat(5000)),
+        format!(r#"/*{long}*/{{"version": "1.0.0"}}"#),
+        format!("/*{long}"),
+    ];
+    for text in &manifests {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, "10.0.401", &["w.workload"]);
+        let auto =
+            || resolve_workload_locator(AUTO, root, &version_dir, &no_user_env(), &Observer::new());
+        let id = root.join("sdk-manifests/10.0.400/w.workload");
+        write(&id.join("WorkloadManifest.json"), text);
+        write(&id.join("WorkloadManifest.targets"), "<Project />");
+        assert!(
+            resolve_targets(root, &version_dir, &no_user_env()).is_err(),
+            "{text:.40}"
+        );
+        assert!(auto().is_err(), "{text:.40}");
+
+        let folder = manifest(root, "10.0.400", "w.workload", "1.0.0");
+        assert!(auto().is_ok());
+        write(&folder.join("WorkloadManifest.json"), text);
+        assert!(resolve_targets(root, &version_dir, &no_user_env()).is_ok());
+        assert!(auto().is_err(), "{text:.40}");
+
+        write(
+            &folder.join("WorkloadManifest.json"),
+            r#"{"version": "1.0.0"}"#,
+        );
+        write(
+            &folder.join("localize/WorkloadManifest.ja.json"),
+            &format!(r#"{{"k": "{long}"}}"#),
+        );
+        assert!(auto().is_err(), "a catalog");
+    }
+    for text in [
+        format!(r#"{{"x": "{long}"}}"#),
+        format!(r#"/*{long}*/{{"sdk": {{}}}}"#),
+        r#"{"sdk" /* c */: {}}"#.to_owned(),
+    ] {
+        if let Ok(read) = crate::parse_global_json(&text) {
+            assert_eq!(
+                read.workloads,
+                GlobalJsonWorkloads::Unmodelled,
+                "{text:.40}"
+            );
+        }
+    }
+}
+
 /// The baseline set a current SDK installer drops under 8.0.100 is selected
 /// only through a `global.json` or install-state version, so with neither the
 /// answer is the one the bare layout gives (#549, #499).
