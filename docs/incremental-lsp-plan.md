@@ -4144,12 +4144,15 @@ The oracle, as built:
   not from a `tracing` subscriber at the end of the first generation, which
   under parallel tests could miss that event (Codex saw it fail once in
   three runs). Every test that installs a `tracing` subscriber does so
-  through `common::with_subscriber`, which holds one lock across the scope:
-  `tracing` recomputes its process-wide interest and maximum level as
-  dispatchers come and go, and two recomputations racing can leave a live
-  subscriber seeing nothing (the reason the observed counts are read from a
-  log, not from events). Five consecutive runs of the three groups that
-  install one pass.
+  through `common::with_subscriber`. `tracing` recomputes its process-wide
+  interest and maximum level as dispatchers are registered, and a
+  recomputation from a stale snapshot can leave a live subscriber seeing
+  nothing (the reason the observed counts are read from a log, not from
+  events). The helper first installs a global subscriber that answers every
+  callsite `sometimes` and hints `TRACE`, so no recomputation can answer
+  `never` or `OFF`, and its lock covers only installing a scope, not the
+  scope: sessions with subscribers overlap, and none waits out another's
+  script (#1154, `subscriber_scopes`).
 
 Planted, each caught, then removed (each run against the `inbox` and
 `batch` unit tests, `dispatch_coalescing`, `workspace_diagnostic_sweep`,

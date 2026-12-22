@@ -27,41 +27,45 @@ use borzoi_spawn::BoundedCommand;
 use host_fs::HostPath as _;
 use serde::Deserialize;
 
-/// `f` with `subscriber` as this thread's default, alone among this binary's
-/// scoped subscribers.
+/// `f` with `subscriber` as this thread's default.
 ///
 /// `tracing` keeps, for the whole process, each callsite's interest and a
-/// maximum level, and recomputes both from the live dispatchers whenever one
-/// is registered or dropped. Two of those recomputations racing (one test's
-/// subscriber dropped while another's is registered) can leave the result of
-/// the stale one in place, with the maximum level `OFF` while a subscriber is
-/// live: it then sees nothing. Holding every scope that installs a subscriber
-/// under one lock keeps registrations and drops from overlapping, and the
-/// rebuild inside makes this scope's interest current.
+/// maximum level. It recomputes both from the live dispatchers when one is
+/// registered, when a callsite is first used (from whatever thread hits it,
+/// with the dispatchers live when it looks) and on an explicit rebuild, never
+/// when one is dropped. Before the first scope a global [`Abstain`] is
+/// installed, which answers every callsite `sometimes` and hints the maximum
+/// level `TRACE`. It takes part in every later recomputation, so whatever
+/// snapshot of the dispatchers one sees, and in whatever order two of them
+/// store their results, no callsite is `never` and the maximum level is never
+/// below `TRACE`: each event asks the thread's own subscriber.
 ///
-/// A callsite's first use registers it, from whatever thread hits it, with
-/// an interest computed from the dispatchers live when it looks; one that
-/// looks before this scope's subscriber is registered and stores its result
-/// after the rebuild leaves the callsite `never` for the whole scope (seen as
-/// a checkpoint no subscriber was told of, under load). So before the first
-/// scope a global [`Abstain`] is installed, which answers every callsite
-/// `sometimes`: no interest computed from any snapshot is then `never`, and
-/// each event asks the thread's own subscriber.
+/// So scopes on different threads overlap freely. The lock covers only the
+/// installation: the global [`Abstain`], this scope's registration, and the
+/// rebuild that makes this scope's interest current. `f` runs outside it, so
+/// a scope never waits for another thread's to end
+/// (`subscriber_scopes::a_scope_does_not_wait_for_another_threads_scope_to_end`,
+/// `incremental_state_machine::a_hooked_session_answers_inside_another_subscriber_scope`),
+/// and each still sees its own thread's events
+/// (`subscriber_scopes::a_callsite_first_used_outside_any_scope_reaches_a_live_scope`,
+/// `subscriber_scopes::overlapping_scopes_each_see_all_their_own_events`).
 pub fn with_subscriber<S, T>(subscriber: S, f: impl FnOnce() -> T) -> T
 where
     S: tracing::Subscriber + Send + Sync + 'static,
 {
     static SUBSCRIBERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
     static ABSTAIN: std::sync::Once = std::sync::Once::new();
-    let _alone = SUBSCRIBERS.lock().unwrap_or_else(|e| e.into_inner());
-    ABSTAIN.call_once(|| {
-        tracing::subscriber::set_global_default(Abstain)
-            .expect("no global subscriber is installed in the test binary");
-    });
-    tracing::subscriber::with_default(subscriber, || {
+    let _scope = {
+        let _installing = SUBSCRIBERS.lock().unwrap_or_else(|e| e.into_inner());
+        ABSTAIN.call_once(|| {
+            tracing::subscriber::set_global_default(Abstain)
+                .expect("no global subscriber is installed in the test binary");
+        });
+        let scope = tracing::subscriber::set_default(subscriber);
         tracing::callsite::rebuild_interest_cache();
-        f()
-    })
+        scope
+    };
+    f()
 }
 
 /// The global subscriber of the test binary ([`with_subscriber`]): enables
