@@ -102,7 +102,11 @@ reason `ModuleDecls` gives, pinning per scope the cells it refuses that the
 checker accepts, where the binding is not recursive or the mark not
 `CompiledName`, #1658), and
 from every corpus file lowered with the unmodelled declarations
-dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
+dropped (`print_roundtrip::corpus`, pinned per file; a `.fs` or `.fsx` file
+with a conditional-compilation directive is lowered twice, with no symbol
+defined and under the symbols FCS's check defines, each with its own line:
+359 files, of which 16 lower to another tree the second time, as only
+`INTERACTIVE` of the symbols the corpus reads is defined there). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
 cannot be built; CI runs the printer's tests under the `cst` change filter.
 

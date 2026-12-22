@@ -15,7 +15,13 @@
 //!   (a signature file, a parse error) or no grade (`fcs-error`: fcs-dump
 //!   cannot serialise the parse of a stress test this deep). Modelling more of F# moves lines, and
 //!   the regenerated manifest shows which files gained; losing coverage moves
-//!   them back, visibly.
+//!   them back, visibly. A `.fs` or `.fsx` file with a conditional-compilation
+//!   directive is read twice, each reading round-tripped and given its line:
+//!   with no symbol defined, under the file's key, and as FCS's check reads it
+//!   ([`super::symbols`]), under the key with ` (as checked)` after it
+//!   ([`AS_CHECKED`]), so that a branch only a defined symbol reads is printed
+//!   too. Where the two readings lower to one tree, the second line reuses the
+//!   first's outcome.
 //! * **The check-level manifest: how each file's printing checks against the
 //!   file.** The population is every `.fs` and `.fsx` file that lowers whole
 //!   ([`lower_whole`]: no declaration dropped and at least one kept) and that
@@ -56,6 +62,7 @@ use crate::common::{
     catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source,
 };
 
+#[derive(Clone)]
 enum Outcome {
     /// Why the file has no tree at all.
     Skipped(&'static str),
@@ -108,24 +115,65 @@ fn whole_tree(parse: &Parse) -> Option<ImplFile<DefaultVersion>> {
     (tally.kept > 0 && tally.dropped.is_empty()).then_some(tree)
 }
 
-fn sweep_file(path: &std::path::Path) -> Outcome {
-    let src = match read_corpus_source(path) {
-        Ok(src) => src,
-        Err(err) if err.is_non_utf8() => return Outcome::Skipped("non-utf8"),
-        Err(err) => panic!("{err}"),
-    };
-    if path.extension().and_then(|e| e.to_str()) == Some("fsi") {
-        return Outcome::Skipped("signature file");
+impl Outcome {
+    /// The outcome's manifest value, or why the tree did not round-trip.
+    fn line(&self) -> Result<String, &str> {
+        match self {
+            Outcome::Skipped(why) => Ok((*why).to_owned()),
+            Outcome::RoundTripped { kept, dropped } => {
+                Ok(format!("kept={kept} dropped={}", dropped.len()))
+            }
+            Outcome::Failed(why) => Err(why),
+        }
     }
-    let (tree, tally) = match lower_source(&src) {
+}
+
+/// The suffix of the manifest key of a file's line for its reading as FCS's
+/// check reads it.
+const AS_CHECKED: &str = " (as checked)";
+
+/// What the round trip finds of one corpus file.
+struct Swept {
+    /// Its outcome read with no symbol defined, under the file's own key.
+    plain: Outcome,
+    /// For a `.fs` or `.fsx` file in UTF-8 that holds a conditional-compilation
+    /// directive, its outcome read as FCS's check reads it, under the key
+    /// with [`AS_CHECKED`] after it.
+    as_checked: Option<AsChecked>,
+}
+
+/// A file's outcome read as FCS's check reads it ([`read_as_checked`]).
+struct AsChecked {
+    outcome: Outcome,
+    /// Whether that reading lowers to another tree or tally than the plain
+    /// one. Where it does not, the plain reading's outcome is the outcome,
+    /// and FCS is not asked again: the round trip reads nothing but the tree.
+    own_tree: bool,
+}
+
+impl Swept {
+    /// Each outcome with its manifest key, `key` being the file's.
+    fn keyed(self, key: &str) -> Vec<(String, Outcome)> {
+        let mut keyed = vec![(key.to_owned(), self.plain)];
+        if let Some(AsChecked { outcome, .. }) = self.as_checked {
+            keyed.push((format!("{key}{AS_CHECKED}"), outcome));
+        }
+        keyed
+    }
+}
+
+/// A lowering's outcome under the round trip: the tree printed and held to
+/// the property ([`check_printed`]).
+fn round_trip(lowered: &Result<(ImplFile<DefaultVersion>, Tally), &'static str>) -> Outcome {
+    let (tree, tally) = match lowered {
         Ok(lowered) => lowered,
         Err(why) => return Outcome::Skipped(why),
     };
-    let printed = print_impl_file(&tree);
-    match catch_unwind_silent(|| check_printed(&printed, &tree)) {
+    let printed = print_impl_file(tree);
+    match catch_unwind_silent(|| check_printed(&printed, tree)) {
         Ok(Ok(())) => Outcome::RoundTripped {
             kept: tally.kept,
-            dropped: tally.dropped,
+            dropped: tally.dropped.clone(),
         },
         // fcs-dump could not grade the text; `parser_corpus_diff` buckets the
         // same files' sources the same way.
@@ -134,6 +182,53 @@ fn sweep_file(path: &std::path::Path) -> Outcome {
         Err(payload) => {
             Outcome::Failed(format!("the check panicked: {}", panic_message(&*payload)))
         }
+    }
+}
+
+/// The round trip's findings of the corpus file at `path`: the file read with
+/// no symbol defined, and a `.fs` or `.fsx` file with a conditional-compilation
+/// directive read as FCS's check reads it as well.
+fn sweep_file(path: &std::path::Path) -> Swept {
+    let skipped = |why| Swept {
+        plain: Outcome::Skipped(why),
+        as_checked: None,
+    };
+    let src = match read_corpus_source(path) {
+        Ok(src) => src,
+        Err(err) if err.is_non_utf8() => return skipped("non-utf8"),
+        Err(err) => panic!("{err}"),
+    };
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    let kind = match extension.as_deref() {
+        Some("fsi") => return skipped("signature file"),
+        Some("fs") => Some(SourceKind::File),
+        Some("fsx") => Some(SourceKind::Script),
+        _ => None,
+    };
+    let plain = lower_source(&src);
+    let plain_outcome = round_trip(&plain);
+    let as_checked = kind.and_then(|kind| {
+        let reading = read_as_checked(&src, kind);
+        if !holds_a_conditional_directive(&reading.parse) {
+            return None;
+        }
+        let lowered = lower_parse(&reading.parse);
+        let own_tree = lowered != plain;
+        Some(AsChecked {
+            outcome: if own_tree {
+                round_trip(&lowered)
+            } else {
+                plain_outcome.clone()
+            },
+            own_tree,
+        })
+    });
+    Swept {
+        plain: plain_outcome,
+        as_checked,
     }
 }
 
@@ -146,36 +241,39 @@ fn every_corpus_tree_round_trips() {
     assert!(!files.is_empty(), "no F# files under {root:?}");
     sort_by_corpus_key(&root, &mut files);
 
-    let outcomes = par_map(files.len(), |i| sweep_file(&files[i]));
+    let swept = par_map(files.len(), |i| sweep_file(&files[i]));
 
+    let conditional = swept.iter().filter(|s| s.as_checked.is_some()).count();
+    let own_tree = swept
+        .iter()
+        .filter(|s| s.as_checked.as_ref().is_some_and(|a| a.own_tree))
+        .count();
     let mut entries = Vec::new();
     let mut failures = Vec::new();
     let mut census: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut kept_total, mut dropped_total) = (0, 0);
-    for (path, outcome) in files.iter().zip(outcomes) {
-        let key = corpus_relative(&root, path);
-        let verdict = match outcome {
-            Outcome::Skipped(why) => why.to_owned(),
-            Outcome::RoundTripped { kept, dropped } => {
+    for (path, swept) in files.iter().zip(swept) {
+        for (key, outcome) in swept.keyed(&corpus_relative(&root, path)) {
+            if let Outcome::RoundTripped { kept, dropped } = &outcome {
                 kept_total += kept;
                 dropped_total += dropped.len();
-                for Decline(why) in &dropped {
+                for Decline(why) in dropped {
                     *census.entry(why).or_default() += 1;
                 }
-                format!("kept={kept} dropped={}", dropped.len())
             }
-            Outcome::Failed(why) => {
-                failures.push(format!("{key}: {why}"));
-                continue;
+            match outcome.line() {
+                Ok(verdict) => entries.push((key, verdict)),
+                Err(why) => failures.push(format!("{key}: {why}")),
             }
-        };
-        entries.push((key, verdict));
+        }
     }
 
     let mut ranked: Vec<_> = census.into_iter().collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     eprintln!(
-        "{} files | {kept_total} declarations printed and round-tripped | {dropped_total} dropped",
+        "{} files | {conditional} of them .fs or .fsx files with a conditional directive, \
+         read as FCS's check reads them as well, {own_tree} of those to another tree | \
+         {kept_total} declarations printed and round-tripped | {dropped_total} dropped",
         files.len()
     );
     eprintln!("dropped declarations by reason:");
@@ -200,6 +298,79 @@ fn every_corpus_tree_round_trips() {
         &manifest,
         &regenerate_ignored("print_roundtrip::corpus"),
     );
+}
+
+/// A `.fs` or `.fsx` file with a conditional-compilation directive is round
+/// tripped on two readings, each with its own line: with no symbol defined,
+/// and as FCS's check reads it, which defines `INTERACTIVE` for both kinds
+/// ([`ORACLE_DEFINED`]). A file with no directive has one line.
+#[test]
+fn a_file_with_a_conditional_directive_is_round_tripped_on_both_readings() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    // Each line, and whether the second reading lowered to a tree or tally
+    // of its own.
+    let lines = |name: &str, text: &str| -> (Vec<(String, String)>, Option<bool>) {
+        let path = directory.path().join(name);
+        std::fs::write(&path, text).expect("write the file");
+        let swept = sweep_file(&path);
+        let own_tree = swept.as_checked.as_ref().map(|a| a.own_tree);
+        let lines = swept
+            .keyed(name)
+            .into_iter()
+            .map(|(key, outcome)| {
+                let line = outcome
+                    .line()
+                    .unwrap_or_else(|why| panic!("{key} did not round-trip: {why}"));
+                (key, line)
+            })
+            .collect();
+        (lines, own_tree)
+    };
+    let line = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+    assert_eq!(
+        lines("Plain.fs", "let x = 1\n"),
+        (vec![line("Plain.fs", "kept=1 dropped=0")], None)
+    );
+    for name in ["Conditional.fs", "Conditional.fsx"] {
+        assert_eq!(
+            lines(name, "#if INTERACTIVE\nlet x = 1\n#endif\n"),
+            (
+                vec![
+                    line(name, "kept=0 dropped=0"),
+                    line(&format!("{name}{AS_CHECKED}"), "kept=1 dropped=0"),
+                ],
+                Some(true)
+            ),
+            "{name}"
+        );
+        // Another tree with the same tally: round-tripped again, not reused.
+        assert_eq!(
+            lines(
+                name,
+                "#if INTERACTIVE\nlet x = 1\n#else\nlet x = \"a\"\n#endif\n"
+            ),
+            (
+                vec![
+                    line(name, "kept=1 dropped=0"),
+                    line(&format!("{name}{AS_CHECKED}"), "kept=1 dropped=0"),
+                ],
+                Some(true)
+            ),
+            "{name}"
+        );
+        // Read alike either way: one tree, and the outcome reused.
+        assert_eq!(
+            lines(name, "#if UNDEFINED\nlet y = 2\n#endif\nlet x = 1\n"),
+            (
+                vec![
+                    line(name, "kept=1 dropped=0"),
+                    line(&format!("{name}{AS_CHECKED}"), "kept=1 dropped=0"),
+                ],
+                Some(false)
+            ),
+            "{name}"
+        );
+    }
 }
 
 /// What the check-level sweep finds of one `.fs` or `.fsx` file.
