@@ -1308,27 +1308,38 @@ const GLOBAL_JSON_TOKENS: &[&str] = &[
     "{", "\"sdk\"", ":", "{", "\"x\"", ":", "[", "1", ",", "true", "]", "}", "}",
 ];
 
-/// One document the resolver streams, in a layout of one manifest, with what the
-/// host reads of the `global.json`: whether we answer the auto-import and the
-/// targets locator, and what the resolver answers each.
-fn stream(oracle: &mut Oracle, document: Streamed, text: &str) -> [(bool, serde_json::Value); 2] {
+/// One document the resolver streams, in a layout of one manifest: the folders we
+/// answer for the auto-import and the targets locator, and those the resolver
+/// does, each `None` for no answer.
+///
+/// Beside a `global.json` the manifest has two versions and a workload set that
+/// pins the older, which the provider uses unless the file's
+/// `workloads-update-mode` is `manifests`.
+fn stream(oracle: &mut Oracle, document: Streamed, text: &str) -> [[Option<Vec<String>>; 2]; 2] {
     let dir = tempfile::TempDir::new().unwrap();
     let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
     let sdk_dir = dotnet_root.join("sdk/10.0.100");
     std::fs::create_dir_all(&sdk_dir).unwrap();
-    let id = dotnet_root.join("sdk-manifests/10.0.100/contoso.one");
+    let band = dotnet_root.join("sdk-manifests/10.0.100");
+    let id = band.join("contoso.one");
     let plain = r#"{"version": "1.0.0"}"#;
-    let (manifest, global) = match document {
-        Streamed::Manifest => (text, "{}"),
-        Streamed::FlatManifest => (text, "{}"),
-        Streamed::GlobalJson => (plain, text),
+    let mut global = "{}";
+    let manifests = match document {
+        Streamed::Manifest => vec![(id.join("1.0.0"), text)],
+        Streamed::FlatManifest => vec![(id, text)],
+        Streamed::GlobalJson => {
+            global = text;
+            write(
+                &band.join("workloadsets/10.0.100/x.workloadset.json"),
+                r#"{"contoso.one": "1.0.0"}"#,
+            );
+            vec![(id.join("1.0.0"), plain), (id.join("2.0.0"), plain)]
+        }
     };
-    let folder = match document {
-        Streamed::FlatManifest => id,
-        Streamed::Manifest | Streamed::GlobalJson => id.join("1.0.0"),
-    };
-    write(&folder.join("WorkloadManifest.json"), manifest);
-    write(&folder.join("WorkloadManifest.targets"), "<Project />");
+    for (folder, manifest) in manifests {
+        write(&folder.join("WorkloadManifest.json"), manifest);
+        write(&folder.join("WorkloadManifest.targets"), "<Project />");
+    }
     let global_json = dotnet_root.with_file_name("global.json");
     write(&global_json, global);
     // A `global.json` the host refuses ends the evaluation before any locator is
@@ -1341,17 +1352,26 @@ fn stream(oracle: &mut Oracle, document: Streamed, text: &str) -> [(bool, serde_
         WORKLOAD_MANIFEST_TARGETS_LOCATOR,
     ]
     .map(|locator| {
-        let ours = read.clone().is_some_and(|global_json| {
+        let ours = read.clone().and_then(|global_json| {
             let env = WorkloadEnvironment {
                 user_dotnet_root: None,
                 overrides_present: false,
                 global_json,
                 process_architecture: None,
             };
-            resolve_workload_locator(locator, &dotnet_root, &sdk_dir, &env, &Observer::new())
-                .is_ok()
+            match resolve_workload_locator(locator, &dotnet_root, &sdk_dir, &env, &Observer::new())
+            {
+                Ok(SdkResolution::Roots(roots)) => Some(
+                    roots
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect(),
+                ),
+                Ok(other) => panic!("a locator resolves to roots, not {other:?}"),
+                Err(_) => None,
+            }
         });
-        let theirs = oracle.request(&json!({
+        let response = oracle.request(&json!({
             "op": "resolve",
             "sdk": locator,
             "dotnetRoot": dotnet_root.to_string_lossy(),
@@ -1359,7 +1379,15 @@ fn stream(oracle: &mut Oracle, document: Streamed, text: &str) -> [(bool, serde_
             "userProfileDir": null,
             "globalJsonPath": global_json.to_string_lossy(),
         }));
-        (ours, theirs)
+        let theirs = (response["ok"] == json!(true)).then(|| {
+            response["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_str().unwrap().to_owned())
+                .collect()
+        });
+        [ours, theirs]
     })
 }
 
@@ -1390,13 +1418,12 @@ fn a_global_json_s_comments_are_read_as_the_resolver_reads_them() {
                 let certified = !UNFINISHED.contains(comment)
                     && !text.contains('\u{2028}')
                     && !text.replace("\r\n", "").contains('\r');
-                for (ours, theirs) in stream(&mut oracle, Streamed::GlobalJson, &text) {
-                    let reads = theirs["ok"] == json!(true);
-                    committed += usize::from(ours);
-                    threw += usize::from(!reads);
-                    if (ours && !reads) || (reads && certified && !ours) {
+                for [ours, theirs] in stream(&mut oracle, Streamed::GlobalJson, &text) {
+                    committed += usize::from(ours.is_some());
+                    threw += usize::from(theirs.is_none());
+                    if ours != theirs && (ours.is_some() || certified) {
                         failures.push(format!(
-                            "{}: {text:?}: we answer: {ours}, the resolver: {theirs}",
+                            "{}: {text:?}: we answer {ours:?}, the resolver {theirs:?}",
                             sdk.display()
                         ));
                     }
@@ -1473,7 +1500,11 @@ fn streamed_documents_within_the_bound_are_read_to_their_ends() {
         // not read to its end fails.
         (Streamed::Manifest, false, ",\"version\":\"1.0.0\""),
         (Streamed::FlatManifest, false, ",\"version\":\"1.0.0\""),
-        (Streamed::GlobalJson, true, ""),
+        (
+            Streamed::GlobalJson,
+            true,
+            ",\"sdk\":{\"workloads-update-mode\":\"manifests\"}",
+        ),
     ];
     for sdk in graded_sdks() {
         let mut oracle = Oracle::spawn_on(&sdk);
@@ -1481,14 +1512,24 @@ fn streamed_documents_within_the_bound_are_read_to_their_ends() {
         for (document, comments, last) in documents {
             for case in 0..60 {
                 let text = long_span_document(&mut rng, LONGEST_SPAN, comments, last);
-                for (ours, theirs) in stream(&mut oracle, document, &text) {
+                let answers = stream(&mut oracle, document, &text);
+                for [ours, theirs] in &answers {
                     assert!(
-                        ours && theirs["ok"] == json!(true),
-                        "{} {document:?} case {case}: we answer: {ours}, the resolver: {theirs}, \
+                        ours.is_some() && ours == theirs,
+                        "{} {document:?} case {case}: we answer {ours:?}, the resolver {theirs:?}, \
                          for {text}",
                         sdk.display()
                     );
                 }
+                // The setting that ends the `global.json` is what the newer
+                // manifest's folder shows was read.
+                let targets = answers[1][1].as_ref().unwrap();
+                assert!(
+                    document != Streamed::GlobalJson
+                        || matches!(targets.as_slice(), [one] if one.ends_with("/2.0.0")),
+                    "{} case {case}: {targets:?}",
+                    sdk.display()
+                );
             }
         }
     }
