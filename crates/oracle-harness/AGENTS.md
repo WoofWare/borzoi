@@ -158,7 +158,10 @@ one that does and a census dropped without `finish`. Only a refusal that shows
 the platform makes no value of a dimension excuses it
 (`Unmakeable::excuses`). What each census owes, and what it excludes with the
 reason, is pinned in `crates/<crate>/tests/manifests/hostile/<census>.txt`, the
-same on every platform.
+same on every platform. Every census manifest is keyed, so the root
+`.gitattributes` names each by its literal path with `merge=borzoi-manifest`;
+`hostile::coverage`'s `every_census_manifest_goes_to_the_merge_driver` fails,
+naming the line to add, on a declared census whose manifest it does not name.
 
 `src/hostile/boundaries.tsv` lists the generative differentials and
 perturbation sweeps under `crates/` with the kinds each draws or the reason
