@@ -619,7 +619,10 @@ pub(super) fn evaluate(
     // — and this used to be a wholesale decline of any escape-bearing expression.
     let expr = parse(inner).ok_or(Unsupported)?;
     let mut issues = Vec::new();
-    let value = eval(&expr, props, fs_observer, &mut issues, 0)?;
+    let value = match PathCall::of(&expr) {
+        Some(call) => call.evaluate(props)?,
+        None => eval(&expr, props, fs_observer, &mut issues, 0)?,
+    };
     // A `Char` (from a string indexer) is the one result MSBuild hands back
     // *raw*; every other result is already escaped (a re-escaped function return,
     // a spliced property value, or an escape-neutral number/version render), so
@@ -1440,6 +1443,111 @@ fn version_lt(a: &[i64], b: &[i64]) -> bool {
         }
     }
     false
+}
+
+/// `[System.IO.Path]::GetDirectoryName` or `GetFileName`.
+#[derive(Clone, Copy)]
+enum PathPart {
+    Directory,
+    File,
+}
+
+/// A whole `$(…)` that takes a part of a property's path: `outer` of `$(name)`,
+/// or of `inner` of it. The one shape the two functions are evaluated in, which
+/// is the one the packages write. Nothing is chained on the result and no
+/// other function takes or gives it, so no gap of another function's reaches
+/// a value these two commit, nor one of theirs another's.
+struct PathCall<'a> {
+    outer: PathPart,
+    inner: Option<PathPart>,
+    name: &'a str,
+}
+
+impl<'a> PathCall<'a> {
+    fn of(expr: &Expr<'a>) -> Option<PathCall<'a>> {
+        let (outer, operand) = PathCall::part(expr)?;
+        let (inner, property) = match PathCall::part(&operand) {
+            Some((inner, property)) => (Some(inner), property),
+            None => (None, operand),
+        };
+        match property {
+            Expr {
+                root: Root::Property(name),
+                links,
+            } if links.is_empty() => Some(PathCall { outer, inner, name }),
+            _ => None,
+        }
+    }
+
+    /// The function `expr` calls and the one `$(…)` it is given, where `expr`
+    /// is a call of either and no more.
+    fn part(expr: &Expr<'a>) -> Option<(PathPart, Expr<'a>)> {
+        let Root::Static { type_name, member } = &expr.root else {
+            return None;
+        };
+        let part = if member.name.eq_ignore_ascii_case("GetDirectoryName") {
+            PathPart::Directory
+        } else if member.name.eq_ignore_ascii_case("GetFileName") {
+            PathPart::File
+        } else {
+            return None;
+        };
+        let Some([operand]) = member.args.as_deref() else {
+            return None;
+        };
+        let after = operand.trim().strip_prefix("$(")?;
+        let close = find_close(after)?;
+        if !type_name.eq_ignore_ascii_case("System.IO.Path")
+            || !expr.links.is_empty()
+            || !after[close + 1..].is_empty()
+        {
+            return None;
+        }
+        Some((part, parse(&after[..close])?))
+    }
+
+    fn evaluate(&self, props: &Reads<'_>) -> Result<Value, Failure> {
+        // An undefined property is empty, which is outside the domain.
+        let path = props.get(self.name).ok_or(Unsupported)?.unescape();
+        let mut path: &str = &path;
+        for part in self.inner.into_iter().chain([self.outer]) {
+            let (directory, name) = split_absolute_path(path).ok_or(Unsupported)?;
+            path = match part {
+                PathPart::Directory => directory,
+                PathPart::File => name,
+            };
+        }
+        Ok(str_result(path))
+    }
+}
+
+/// `[System.IO.Path]::GetDirectoryName` and `GetFileName` of an absolute,
+/// normalised path below the root, as `MSBuildThisFileDirectory` holds: what
+/// comes before its last slash (the root's own slash kept) and after it, so a
+/// path with a trailing slash names its folder and the empty file.
+///
+/// `None` outside a closed domain: on a Windows host, and for the root, a
+/// relative path, one with an empty, `.` or `..` component, or one holding a
+/// `\` or a control character, where .NET's splitting, its normalising of
+/// slash runs and MSBuild's path fixup would each need modelling. A path
+/// holding a character above U+FFFF declines too: .NET holds it as two UTF-16
+/// units, which a string member chained on the result may tell apart (#1127).
+/// `tests/all/path_split_diff.rs` holds it to MSBuild: the
+/// `Microsoft.Testing.*` packages import the file of their own framework
+/// folder by `GetFileName(GetDirectoryName($(MSBuildThisFileDirectory)))`.
+fn split_absolute_path(path: &str) -> Option<(&str, &str)> {
+    let below_root = path.strip_prefix('/')?;
+    let components = below_root.strip_suffix('/').unwrap_or(below_root);
+    if cfg!(windows)
+        || components
+            .split('/')
+            .any(|component| matches!(component, "" | "." | ".."))
+        || path.contains(|c: char| c == '\\' || c.is_control() || c > '\u{ffff}')
+    {
+        return None;
+    }
+    let last = path.rfind('/')?;
+    Some((&path[..last.max(1)], &path[last + 1..]))
 }
 
 /// `[System.IO.Path]::GetFileNameWithoutExtension(s)` for a separator-free
