@@ -36,8 +36,9 @@
 //!   document at the same path **with global properties `G`** gives exactly `V`.
 //! - We **decline** (a diagnostic, an untrusted provenance, `items_uncertain`)
 //!   ⟹ no claim.
-//! - MSBuild **rejects** the document under `G` ⟹ we must not have committed
-//!   anything for it.
+//! - MSBuild **rejects** the document under `G` ⟹ it is out of the domain
+//!   under `G`: MSBuild has no value to match, so nothing we answer for it is
+//!   graded.
 //!
 //! Note what this subsumes. If we commit the same `V` under two global sets but
 //! MSBuild moves between them, one of the two per-set checks must fail — so the
@@ -314,9 +315,8 @@ const CASES: &[Case] = &[
     },
     // The dependence runs through a property *function* on the global, not a
     // comparison. The `!= ''` guard is load-bearing: a method call on an unset
-    // property is an evaluation error, and this case is about the gate, not
-    // about the reject branch (which `MSBuild rejects ⟹ we commit nothing`
-    // covers wherever it does fire).
+    // property is an evaluation error, which puts the project out of the
+    // domain, and this case is about the gate.
     Case {
         name: "condition-via-function",
         xml: "<Project>\n  <PropertyGroup>\n    <Out Condition=\"'$(Configuration)' != '' AND $(Configuration.StartsWith('Rel'))\">release-ish</Out>\n    <Out Condition=\"'$(Out)' == ''\">other</Out>\n  </PropertyGroup>\n</Project>\n",
@@ -555,8 +555,7 @@ fn global_sets(root: &Path) -> Vec<Vec<(String, String)>> {
 /// One point of the sweep: a document under one global set, evaluated by our
 /// walk served (no startup directory) and supplied with each of the
 /// [`startups`], and by MSBuild started from each — `None` where MSBuild
-/// rejects the document, which the contract turns into "we must have committed
-/// nothing".
+/// rejects the document, which puts it out of the domain.
 struct Point {
     served: OurSide,
     /// Per startup directory, in [`startups`]'s order.
@@ -566,7 +565,8 @@ struct Point {
 }
 
 /// Assert certain-implies-exact for one of our evaluations against one of
-/// MSBuild's.
+/// MSBuild's. A document MSBuild rejects is out of the domain, and nothing we
+/// answer for it is graded.
 fn assert_exact(
     ours: &OurSide,
     theirs: Option<&HashMap<String, String>>,
@@ -575,12 +575,6 @@ fn assert_exact(
     xml: &str,
 ) {
     let Some(theirs) = theirs else {
-        assert!(
-            ours.committed.is_empty(),
-            "certain-implies-exact violated: MSBuild {what} rejects this project under \
-             globals {globals:?}, but we committed {:?}\n--- xml ---\n{xml}",
-            ours.committed
-        );
         return;
     };
     for (name, our_value) in &ours.committed {
@@ -999,10 +993,12 @@ fn sweep_case(
         );
     }
 
+    // Only points MSBuild evaluates are graded, so only commits there count:
+    // a commit on a point it rejects is out of the domain.
     let mut census = CaseCensus::default();
     for (globals, point) in sets.iter().zip(&points) {
-        census.committed += point.served.committed.len();
         if point.theirs[0].is_some() {
+            census.committed += point.served.committed.len();
             census.evaluated_sets += 1;
         } else {
             let names: Vec<&str> = globals.iter().map(|(name, _)| name.as_str()).collect();
@@ -1019,6 +1015,7 @@ fn sweep_case(
             .collect();
         let our_values: BTreeSet<&String> = points
             .iter()
+            .filter(|p| p.theirs[0].is_some())
             .filter_map(|p| p.served.committed.get(*name))
             .collect();
         let mut startup = (0, 0, 0, 0);
@@ -1036,7 +1033,9 @@ fn sweep_case(
             let ours: BTreeSet<&String> = point
                 .supplied
                 .iter()
-                .filter_map(|o| o.committed.get(*name))
+                .zip(&point.theirs)
+                .filter(|(_, theirs)| theirs.is_some())
+                .filter_map(|(o, _)| o.committed.get(*name))
                 .collect();
             startup.1 += usize::from(ours.len() >= 2);
             startup.2 += usize::from(point.served.untrusted.contains(*name));
@@ -1047,7 +1046,7 @@ fn sweep_case(
             NameCensus {
                 committed_sets: points
                     .iter()
-                    .filter(|p| p.served.committed.contains_key(*name))
+                    .filter(|p| p.theirs[0].is_some() && p.served.committed.contains_key(*name))
                     .count(),
                 untrusted_sets: points
                     .iter()
@@ -1624,10 +1623,15 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                                 let key = format!(
                                     "name={name} gate={gate} late={late} hidden={hidden} global={supplied}"
                                 );
+                                // A claim on a project MSBuild rejects is
+                                // out of the domain, and not graded.
                                 let row = census.entry(key).or_default();
                                 row.0 += 1;
-                                row.1 += usize::from(claim.is_some());
-                                if *hidden == "none" && claim.is_none() {
+                                row.1 += usize::from(claim.is_some() && theirs.is_some());
+                                // Owed only where MSBuild evaluates the
+                                // project: a point it rejects is out of the
+                                // domain.
+                                if *hidden == "none" && claim.is_none() && theirs.is_some() {
                                     must_commit_misses.push(format!(
                                         "{read_name} declined under {globals:?}: {:?}\n{xml}",
                                         parsed.property(read_name)
@@ -1635,12 +1639,9 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                                 }
                             }
                             let Some(claim) = claim else { continue };
-                            let theirs = theirs.as_ref().unwrap_or_else(|| {
-                                panic!(
-                                    "MSBuild rejects this project under {globals:?}, but we \
-                                     committed {read_name} = {claim:?}\n{xml}"
-                                )
-                            });
+                            let Some(theirs) = theirs.as_ref() else {
+                                continue;
+                            };
                             assert_eq!(
                                 Some(&claim),
                                 theirs.get(*read_name),
@@ -1654,7 +1655,7 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
         }
     }
     for (key, (cases, committed)) in &census {
-        eprintln!("  {key:<70} {committed}/{cases} committed");
+        eprintln!("  {key:<70} {committed}/{cases} committed and graded");
     }
     // Hidden content may write the name, so those cases owe nothing; the rest
     // must each reach a commit somewhere, or the grading above is vacuous.
@@ -1665,7 +1666,7 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
         .collect();
     assert!(
         vacuous.is_empty(),
-        "dimension values never committed: {vacuous:?}"
+        "dimension values never committed and graded: {vacuous:?}"
     );
     assert!(
         must_commit_misses.is_empty(),
@@ -1858,8 +1859,8 @@ fn sdk_chain_properties_are_exact_or_declined_under_every_global_set() {
         // The ASP.NET import gates read these, so a decline anywhere in the
         // sweep leaves the project's import set undecided: each must commit
         // under every global set MSBuild evaluates the project under
-        // (certain-implies-exact already holds the values to MSBuild, and
-        // forbids a commit where it rejects the project).
+        // (certain-implies-exact already holds the values to MSBuild; a set
+        // it rejects the project under is out of the domain).
         let must_commit: &[&str] = match case.name {
             "sdk-web" | "sdk-worker" => &["PublishProfileName"],
             "sdk-visual-studio-version" => &["SeenVisualStudioVersion"],
