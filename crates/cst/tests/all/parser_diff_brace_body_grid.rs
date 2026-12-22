@@ -190,8 +190,8 @@ fn cross<'a>(templates: &'a [&str], shapes: &'a [&str]) -> impl Iterator<Item = 
 }
 
 /// Brace bodies, with and without a builder in front: a bare long identifier
-/// (the shape whose classification looks past the `}`), dotted and
-/// `global`-rooted, a sequence, an application, a record and a copy-and-update
+/// (the shape whose classification looks past the `}`), dotted,
+/// `global`-rooted, and named by an operator or rooted at `base`, a sequence, an application, a record and a copy-and-update
 /// (whose own `=`/`with` sit inside the brace), each with a trailing separator,
 /// and the empty record and copy-and-update, whose field list is empty because
 /// the `}` comes first.
@@ -210,6 +210,9 @@ const BRACE_SHAPES: &[&str] = &[
     "builder { }",
     "builder { r with }",
     "seq { a }",
+    "builder { (+) }",
+    "builder { M.(+) }",
+    "{ base.X }",
     "{ a }",
     "{ a.b }",
     "{ A = 1 }",
@@ -263,10 +266,12 @@ fn diff_brace_body_followed_by_a_classifying_token() {
 
 /// A brace body's first expression, the hole of each of [`FIRST_CONTEXTS`]:
 /// `appExpr`s that are not long identifiers (FS0609 before an `=`), of every
-/// form that can head a body; long identifiers, which make a record; and, as
-/// controls, expressions that are not `appExpr`s, so the `=` after them is an
-/// equality. Heads FCS reads past the brace body (`if a then c`, `fun x -> x`,
-/// `lazy a`) are left out: their recovery diverges for WoofWare/borzoi#1058.
+/// form that can head a body, a bare `( * )` among them (in an expression it
+/// is a wildcard, not an operator name); long identifiers, which make a
+/// record; and, as controls, expressions that are not `appExpr`s, so the `=`
+/// after them is an equality. Heads FCS reads past the brace body
+/// (`if a then c`, `fun x -> x`, `lazy a`) are left out: their recovery
+/// diverges for WoofWare/borzoi#1058.
 const FIRST_EXPRS: &[&str] = &[
     "f x",
     "f (x)",
@@ -298,22 +303,22 @@ const FIRST_EXPRS: &[&str] = &[
     "-a",
     "a + c",
     "( * )",
+    "base",
 ];
 
-/// Long identifiers our record parser does not read as field names
-/// (WoofWare/borzoi#1055): FCS makes the brace a record, and we parse an
-/// equality in a computation expression. Every cell they head is a known
-/// divergence where a complete value follows the `=` (`@ = b`). A bare
-/// `( * )` is no name: in an expression it is a wildcard, so it heads FS0609
-/// like any other `appExpr`.
-const UNMODELLED_FIELD_NAMES: &[&str] = &[
-    "(+)", "(*)", "(|A|_|)", "M.( * )", "M.(+)", "a.(+)", "base.X",
+/// Long identifiers with an operator or active-pattern segment, or rooted at
+/// `base`, which a record's first field may be named by
+/// (WoofWare/borzoi#1055); later fields take a plain path.
+const OPERATOR_FIELD_NAMES: &[&str] = &[
+    "(+)", "(*)", "(|A|_|)", "M.(+)", "a.(+)", "M.( * )", "base.X",
 ];
 
 /// Brace bodies whose first expression is followed by `=`: bare and under a
 /// builder, alone, before another binding or a statement, laid out offside,
 /// and with an incomplete value, where FCS reports only the value's error;
-/// and, as controls, followed by `with`, by nothing, and by a statement.
+/// as controls, followed by `with`, by nothing, and by a statement; and as a
+/// later field of a record and of a copy-and-update, where only a plain path
+/// names a field.
 const FIRST_CONTEXTS: &[&str] = &[
     "let x = { @ = b }\n",
     "let x = seq { @ = b }\n",
@@ -321,27 +326,32 @@ const FIRST_CONTEXTS: &[&str] = &[
     "let x = seq { @ = b; C = 1 }\n",
     "let x =\n    seq {\n        @ = b\n    }\n",
     "let x =\n    {\n        @ = b\n        C = 1\n    }\n",
-    INCOMPLETE_VALUE,
+    "let x = seq { @ = let y }\n",
     "let x = { @ with A = 1 }\n",
     "let x = seq { @ }\n",
     "let x = seq { @; c }\n",
+    "let x = { A = 1; @ = b }\n",
+    "let x = { r with @ = b }\n",
 ];
 
-/// The context of [`FIRST_CONTEXTS`] whose value is incomplete: both
-/// parsers reject it.
-const INCOMPLETE_VALUE: &str = "let x = seq { @ = let y }\n";
+/// A later binding named by a bare `base`: both reject, but the record's
+/// bindings tail stops at the `base` where FCS's recovery keeps more, so the
+/// recovered trees differ. The tail predates the first-field name parsing
+/// this grid is about.
+const LATER_BASE_BINDING: &str = "let x = { A = 1; base = b }\n";
 
 /// Every first expression in every context, for FS0609
-/// (WoofWare/borzoi#1054).
+/// (WoofWare/borzoi#1054) and the field names of WoofWare/borzoi#1055.
 #[test]
 fn diff_brace_body_first_app_expr_before_equals() {
-    let complete: Vec<&str> = FIRST_CONTEXTS
+    let heads: Vec<&str> = FIRST_EXPRS
         .iter()
+        .chain(OPERATOR_FIELD_NAMES)
         .copied()
-        .filter(|c| c.contains("@ = b"))
         .collect();
-    let known: Vec<String> = cross(&complete, UNMODELLED_FIELD_NAMES).collect();
-    let heads = FIRST_EXPRS.iter().chain(UNMODELLED_FIELD_NAMES);
-    let heads: Vec<&str> = heads.copied().collect();
-    sweep("first-app-expr", cross(FIRST_CONTEXTS, &heads), &known);
+    sweep(
+        "first-app-expr",
+        cross(FIRST_CONTEXTS, &heads),
+        &[LATER_BASE_BINDING.to_owned()],
+    );
 }
