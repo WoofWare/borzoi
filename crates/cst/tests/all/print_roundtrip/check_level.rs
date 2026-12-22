@@ -35,6 +35,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::corpus::lower_whole;
+use super::panic_message;
 use crate::common::{catch_unwind_silent, fcs_check_currencies, par_map};
 
 /// A currency of a check that reports no error, other than its warnings: a
@@ -136,6 +137,25 @@ pub enum Check {
     Rejected(BTreeSet<i64>),
     /// It reports none.
     Clean(Clean),
+    /// The oracle gives no check: the text declares a member FCS cannot
+    /// convert a use of, an instance member that compiles as a static method
+    /// and has two or more parameters in one group, so the oracle does not
+    /// read its typed tree (`super::check_refusal`). This holds the oracle's
+    /// error, which starts [`UNANSWERED`] and names the members.
+    Unanswered(String),
+}
+
+/// The words that start the one error of `check-currencies` that [`check`]
+/// answers as [`Check::Unanswered`], before the members it names.
+pub const UNANSWERED: &str = "check-currencies: the text declares a member FCS cannot convert a use \
+                              of (an instance member that compiles as a static method and has two \
+                              or more parameters in one group), so its typed tree is not read: ";
+
+/// The oracle's answer when a `file-batch` kind fails: its error alone.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+pub(super) struct Failure {
+    pub(super) batch_error: String,
 }
 
 /// A `check-currencies` record of a text with errors.
@@ -188,9 +208,9 @@ thread_local! {
 ///
 /// # Panics
 ///
-/// Panics if the oracle has no answer for the text, as it has none for a file
-/// holding a directive that is a script's (`#time`): its failure is not a
-/// verdict.
+/// Panics if the oracle has no answer for the text other than the refusal
+/// [`Check::Unanswered`] holds, as it has none for a file holding a
+/// directive that is a script's (`#time`): its failure is not a verdict.
 pub fn check(text: &str, kind: SourceKind) -> Check {
     let json = CHECK_DIRECTORY.with(|directory| {
         let path = directory.path().join(match kind {
@@ -200,6 +220,11 @@ pub fn check(text: &str, kind: SourceKind) -> Check {
         std::fs::write(&path, text).expect("write the text to check");
         fcs_check_currencies(&path)
     });
+    if let Ok(Failure { batch_error }) = serde_json::from_str(&json)
+        && batch_error.starts_with(UNANSWERED)
+    {
+        return Check::Unanswered(batch_error);
+    }
     let record: Record = serde_json::from_str(&json).unwrap_or_else(|e| {
         let shown: String = json.chars().take(400).collect();
         panic!("no check-currencies record ({e}): {shown}")
@@ -227,6 +252,8 @@ pub enum Verdict {
     /// The printing has errors, with these codes. Nothing else is compared:
     /// what FCS's recovery makes of such a text is not its meaning.
     PrintingRejected(BTreeSet<i64>),
+    /// The oracle gives the printing no check ([`Check::Unanswered`]).
+    PrintingUnanswered,
     /// The printing has none. All three empty is `same`: no record of any
     /// currency differs, which is less than that the two checks agree.
     Compared {
@@ -250,6 +277,7 @@ impl fmt::Display for Verdict {
                 f.write_str("printing-errors")?;
                 codes.iter().try_for_each(|code| write!(f, " FS{code:04}"))
             }
+            Verdict::PrintingUnanswered => f.write_str("printing-unanswered"),
             Verdict::Compared {
                 lost,
                 gained,
@@ -287,6 +315,7 @@ fn more_of(a: &Multiset<i64>, b: &Multiset<i64>) -> BTreeSet<i64> {
 pub fn compare(original: &Clean, printing: &Check) -> Verdict {
     let printing = match printing {
         Check::Rejected(codes) => return Verdict::PrintingRejected(codes.clone()),
+        Check::Unanswered(_) => return Verdict::PrintingUnanswered,
         Check::Clean(printing) => printing,
     };
     Verdict::Compared {
@@ -1122,16 +1151,54 @@ fn a_script_is_checked_as_a_script() {
 }
 
 /// The oracle refuses a file that holds a script's directive, and a refusal
-/// is no check.
+/// other than [`Check::Unanswered`]'s is no check.
 #[test]
 fn a_text_the_oracle_refuses_has_no_check() {
     let text = "#time \"on\"\nlet x = 1\n";
-    assert!(catch_unwind_silent(|| check(text, SourceKind::File)).is_err());
+    let panic = catch_unwind_silent(|| check(text, SourceKind::File))
+        .expect_err("the oracle's failure is no check");
+    assert!(
+        panic_message(&*panic).starts_with("no check-currencies record"),
+        "{}",
+        panic_message(&*panic)
+    );
     assert!(matches!(check(text, SourceKind::Script), Check::Clean(_)));
 }
 
+/// A printing the oracle gives no check compares as `printing-unanswered`.
+#[test]
+fn a_printing_the_oracle_refuses_compares_as_unanswered() {
+    let Check::Clean(original) = check("let x = 1\n", SourceKind::File) else {
+        panic!("the checker refuses `let x = 1`")
+    };
+    let printing = Check::Unanswered(format!("{UNANSWERED}M:Checked.U.Equals"));
+    assert_eq!(
+        compare(&original, &printing).to_string(),
+        "printing-unanswered"
+    );
+}
+
+/// A union with a null case and equality the compiler makes declares the
+/// generated `Equals(T, IEqualityComparer)`, an instance member compiled as
+/// a static method with a group of two parameters, so the oracle refuses it
+/// with the one error [`check`] answers as [`Check::Unanswered`] (#1435).
+#[test]
+fn a_text_declaring_a_member_fcs_cannot_convert_a_use_of_is_unanswered() {
+    let text = "[<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue)>]\n\
+                type U =\n    | A\n    | B of string\n";
+    let Check::Unanswered(error) = check(text, SourceKind::File) else {
+        panic!("the oracle answers a check of:\n{text}")
+    };
+    assert_eq!(
+        error,
+        format!("{UNANSWERED}M:Checked.U.Equals(Checked.U,System.Collections.IEqualityComparer)")
+    );
+}
+
 /// Every part of a verdict is one some pair's verdict has, so each currency
-/// tells some pair apart and each spelling of [`Verdict`] is one FCS grades.
+/// tells some pair apart and each spelling of [`Verdict`] but
+/// `printing-unanswered` is one FCS grades; that one, which no pair has, is
+/// held by [`a_printing_the_oracle_refuses_compares_as_unanswered`].
 #[test]
 fn every_part_of_a_verdict_is_in_some_pair() {
     let parts: BTreeSet<&str> = PAIRS

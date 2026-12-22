@@ -133,8 +133,10 @@ refusal of its own wording (`print_roundtrip::check_refusal` holds which
 texts; #1702 and #1703 are what the refusal leaves, #1703's texts getting
 no answer from the oracle, and neither does a text in which FCS translates a
 use of a static member of the second class to a quotation, in a quotation or
-a `[<ReflectedDefinition>]` body); a refused file fails the sweep, and no file the lowering keeps whole is
-one. It pins the differences that stand, so a printer or
+a `[<ReflectedDefinition>]` body). `print_roundtrip::check_level::check`
+answers the first class's refusal, and no other oracle failure, as
+`Check::Unanswered`, and the sweep gives a file it refuses a line of its own
+(`unanswered: …`) where a verdict would be. It pins the differences that stand, so a printer or
 lowering change that moves a file's line shows there: a line that becomes
 `same` is a fix, any other movement is to be explained. Two differences
 stand for good, since the printer writes correct code, not pretty code, and
