@@ -80,7 +80,7 @@ pub(super) fn satisfies(env: &AssemblyEnv, tys: &TyTable, ty: Ty, needs: Needs) 
             let Some((name, namespace)) = path.split_last() else {
                 return Verdict::Undecided;
             };
-            match env.lookup_type_if_certain(namespace, name, 0) {
+            match env.lookup_type_if_certain(namespace, name) {
                 Some(handle) => {
                     let entity = env.entity(handle);
                     if entity.member_measures == MemberMeasures::NotFSharp

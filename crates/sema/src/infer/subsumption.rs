@@ -66,11 +66,11 @@ pub(super) fn is_sealed(env: &AssemblyEnv, tys: &TyTable, ty: Ty) -> bool {
             let Some((name, namespace)) = path.split_last() else {
                 return false;
             };
-            // A generic application names its type by its compiled path, which
-            // the source-name index does not hold for a renamed one
-            // (`FSharpList`).
+            // A generic application names its type by its compiled path
+            // (`FSharpList`), which a renamed type is read back by; the
+            // non-generic lookup reads back no renamed type.
             let handle = if args.is_empty() {
-                env.lookup_type_if_certain(namespace, name, 0)
+                env.lookup_type_if_certain(namespace, name)
             } else {
                 env.generic_type_at_compiled_path(namespace, name, args.len())
             };
