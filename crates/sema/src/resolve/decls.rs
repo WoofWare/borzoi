@@ -15,6 +15,7 @@ use super::model::{
     CaseAttributes, CaseKind, DeclaredType, ExportDeclKind, ExportedItem, ItemId, OpenTrace,
     PlacedDecl, Resolution, SlotClass, TypeSlot,
 };
+use super::name_order::Entered;
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
 use super::path_set::PathSet;
@@ -1387,7 +1388,12 @@ impl<'a> Resolver<'a> {
                         })
                         .collect();
                     if !readings.is_empty() {
-                        self.scope.imports.push(OpenGroup { readings });
+                        self.scope.imports.push(OpenGroup {
+                            entered: Entered::Open {
+                                pos: li.syntax().text_range().start().into(),
+                            },
+                            readings,
+                        });
                     }
 
                     // **Project-opaque** fallback: an anonymous-root project module

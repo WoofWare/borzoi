@@ -20,9 +20,10 @@ use super::indexes::Indexes;
 use super::labels::LabelTable;
 use super::lexical::Lexical;
 use super::model::{
-    DeclineCause, DeclineSite, DeclineTier, DeferredReason, ItemId, ProjectItems, Resolution,
+    ContributorKind, DeclineCause, DeclineSite, DeferredReason, ItemId, ProjectItems, Resolution,
     SlotClass,
 };
+use super::name_order::Entered;
 use super::open_scope::{InternedPrefix, OpenScope};
 use super::output::Output;
 use super::prescan::Prescan;
@@ -671,7 +672,7 @@ pub(super) enum CaseTier {
     /// an `open`: an `open` out-ranks the lower two outright, and two `open`
     /// tiers cannot be ordered against each other here — the project
     /// (`OpenScope::open_shortening_prefixes`) and assembly
-    /// (`Resolver::open_reading_prefixes`) prefix lists are built from the same
+    /// (`Resolver::contributors_in_order`) prefix lists are built from the same
     /// opens but are neither shared nor index-aligned.
     Namespace,
 }
@@ -731,9 +732,9 @@ pub(super) enum TieredResolution<R> {
     /// `tier` is where in the ladder that reading came from. A caller that
     /// post-filters a resolved reading into a decline — a module leaf is not a
     /// type — needs it: the decline happened at a *specific* tier, and
-    /// recording [`DeclineTier::WholeWalk`] there would hide the winner moving
+    /// recording [`ContributorKind::WholeWalk`] there would hide the winner moving
     /// between tiers, which is the one thing the census exists to see.
-    Resolved { payload: R, tier: DeclineTier },
+    Resolved { payload: R, tier: ContributorKind },
     /// Some reading at winning priority is project-shadowed: a project entity
     /// owns the name there and may satisfy the whole path invisibly (sema does
     /// not model project types / nested-module members), so no assembly reading
@@ -763,11 +764,14 @@ pub(super) enum TieredResolution<R> {
 /// Constructed only from [`Resolver::open_interpretations`]' readings (explicit
 /// opens) and [`implicit_open_groups`] (the auto-opens), so the ordering
 /// invariant lives there; consumed only through
-/// [`Resolver::open_reading_prefixes`], which fixes the walk order
+/// [`Resolver::contributors_in_order`], which fixes the walk order
 /// (latest-open-first, then within an open readings as ordered here) for every
 /// consumer.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct OpenGroup {
+    /// Where the `open` entered the name environment: an implicit open at
+    /// import, or an explicit one at its source position.
+    pub(super) entered: Entered,
     /// The readings, highest-priority first.
     pub(super) readings: Vec<InternedPrefix>,
 }
@@ -1344,9 +1348,11 @@ pub(super) fn implicit_shortening_prefixes(assemblies: &AssemblyEnv) -> Vec<Shor
 }
 
 pub(super) fn implicit_open_groups(assemblies: &AssemblyEnv) -> Vec<OpenGroup> {
-    implicit_open_namespaces(assemblies)
+    assemblies
+        .effective_implicit_opens()
         .into_iter()
-        .map(|ns| OpenGroup {
+        .map(|(ns, assembly)| OpenGroup {
+            entered: Entered::ImplicitOpen { assembly },
             readings: vec![InternedPrefix::new(assemblies.names(), ns)],
         })
         .collect()

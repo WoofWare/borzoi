@@ -23,8 +23,8 @@ use super::contributors::RequireQualifiedAccess;
 use super::decls::CaseExport;
 use super::id_text;
 use super::model::{
-    CaseAttributes, CaseKind, DeclineCause, DeclineSite, DeclineTier, DeferredReason, EarlierType,
-    ExportDeclKind, ExportedItem, ItemId, Resolution, SlotClass,
+    CaseAttributes, CaseKind, ContributorKind, DeclineCause, DeclineSite, DeferredReason,
+    EarlierType, ExportDeclKind, ExportedItem, ItemId, Resolution, SlotClass,
 };
 use super::open_scope::PrefixRef;
 use super::rooting::{BareMarker, Rooting, relative_single, split_root};
@@ -89,7 +89,7 @@ pub(super) enum TypePathResolution {
         /// recomputed per post-filter, so a post-filter added later cannot drop
         /// it — the class of misattribution this closes was found twice by
         /// review, one site at a time.
-        tier: DeclineTier,
+        tier: ContributorKind,
     },
     /// Resolution deferred — a shadow is possible but unpinnable (an opaque /
     /// unmodelled `open`, a project shadow, an in-scope auto-open type, a
@@ -2261,7 +2261,7 @@ impl<'a> Resolver<'a> {
         // committing (codex round 7). A module as a dotted QUALIFIER is
         // untouched — only the whole path's leaf is checked.
         let commit =
-            |reading: super::state::TypePathReading, tier: DeclineTier| -> TypePathResolution {
+            |reading: super::state::TypePathReading, tier: ContributorKind| -> TypePathResolution {
                 if reading.leaf.is_some_and(|leaf| {
                     self.assemblies.entity_class(leaf) == Some(crate::SemanticClass::Module)
                 }) {
@@ -2343,7 +2343,7 @@ impl<'a> Resolver<'a> {
                 }
                 TieredResolution::NoMatch => TypePathResolution::Deferred(DeclineSite {
                     cause: DeclineCause::ManifestSurfaceContest,
-                    tier: DeclineTier::WholeWalk,
+                    tier: ContributorKind::WholeWalk,
                 }),
             };
         }
@@ -2403,7 +2403,7 @@ impl<'a> Resolver<'a> {
                 // would be the wrong signal.
                 TieredResolution::NoMatch => TypePathResolution::Deferred(DeclineSite {
                     cause: DeclineCause::ManifestSurfaceArityFallback,
-                    tier: DeclineTier::WholeWalk,
+                    tier: ContributorKind::WholeWalk,
                 }),
             };
         }
@@ -2425,7 +2425,7 @@ impl<'a> Resolver<'a> {
             TieredResolution::NoMatch if self.name_occupies_another_arity(names) => {
                 TypePathResolution::Deferred(DeclineSite {
                     cause: DeclineCause::WrongArityOccupant,
-                    tier: DeclineTier::WholeWalk,
+                    tier: ContributorKind::WholeWalk,
                 })
             }
             // Genuine no-match: nothing in our model resolves *or shadows* this
@@ -2448,7 +2448,7 @@ impl<'a> Resolver<'a> {
             return false;
         };
         let only = NameKey::of(self.assemblies.names(), only);
-        self.assembly_prefixes_by_priority().any(|(_, prefix)| {
+        self.every_contributor().any(|prefix| {
             self.assemblies
                 .declares_type_at_any_arity_at(prefix.key(), only)
         })
@@ -2819,7 +2819,7 @@ impl<'a> Resolver<'a> {
         if self.dropped_type_could_root_this_path(names) {
             return true;
         }
-        self.assembly_prefixes_by_priority().any(|(_, prefix)| {
+        self.every_contributor().any(|prefix| {
             let mut full = prefix.path.to_vec();
             full.extend(names.iter().cloned());
             (prefix.path.len()..full.len()).any(|k| {
@@ -2902,7 +2902,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// Whether `prefix` — an opened, enclosing-namespace, or root reading, in
-    /// [`Self::assembly_prefixes_by_priority`] order — holds a **project**
+    /// [`Self::contributors_in_order`] order — holds a **project**
     /// `[<AutoOpen>]` module that could own the written path `names`.
     ///
     /// Sema does not enumerate such a module's contents, so *what* it holds is
@@ -3139,7 +3139,7 @@ impl<'a> Resolver<'a> {
     ///   per-tier verdict once it holds a partial fallback, but a *complete*
     ///   reading at a lower tier out-ranks a partial at a higher one — so a
     ///   dropped type below a held fallback is exactly the reading FCS would
-    ///   prefer. Scanning all of [`Self::assembly_prefixes_by_priority`] up
+    ///   prefer. Scanning all of [`Self::contributors_in_order`] up
     ///   front is immune to that ordering, and to the truncated prefix
     ///   sequences [`Self::resolve_assembly_path_over`] is given elsewhere.
     /// - **Any path length.** A dotted path roots its head in the reading too;
@@ -3160,7 +3160,7 @@ impl<'a> Resolver<'a> {
     /// cache) the projector drops **one** type, so the deferrals this can cause
     /// are vanishingly rare in practice.
     pub(super) fn dropped_type_could_root_this_path(&self, names: &[String]) -> bool {
-        self.assembly_prefixes_by_priority().any(|(_, prefix)| {
+        self.every_contributor().any(|prefix| {
             self.assemblies
                 .any_split_under_has_a_dropped_type(prefix.key(), names)
         })
@@ -3278,7 +3278,9 @@ impl<'a> Resolver<'a> {
         let names = [name.to_string()];
         let source = Segments::new(self.assemblies.names(), names.to_vec());
         match self.resolve_assembly_path_over(
-            self.explicit_open_reading_prefixes(),
+            self.contributors_in_order()
+                .take_while(|c| c.kind() == ContributorKind::ExplicitOpen)
+                .map(|c| (c.kind(), c.prefix)),
             |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity),
             false,
             |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &names),
@@ -3506,7 +3508,7 @@ impl<'a> Resolver<'a> {
                 .assemblies
                 .contested_auto_open_surface_declares(head, ManifestSurfacePosition::TypeAnyArity)
             || self.dropped_type_could_root_this_path(&names)
-            || self.assembly_prefixes_by_priority().any(|(_, prefix)| {
+            || self.every_contributor().any(|prefix| {
                 self.assemblies
                     .type_arities_named(prefix.path, head)
                     .next()
@@ -3605,7 +3607,7 @@ impl<'a> Resolver<'a> {
                 ManifestSurfacePosition::TypeAnyArity,
             )
             && !self.dropped_type_could_root_this_path(&names)
-            && self.assembly_prefixes_by_priority().all(|(_, prefix)| {
+            && self.every_contributor().all(|prefix| {
                 self.assemblies
                     .entities_named(prefix.path, type_name)
                     .into_iter()
@@ -3775,7 +3777,7 @@ impl<'a> Resolver<'a> {
                 .assemblies
                 .contested_auto_open_surface_declares(name, ManifestSurfacePosition::TypeAnyArity)
             || self.dropped_type_could_root_this_path(&names)
-            || self.assembly_prefixes_by_priority().any(|(_, prefix)| {
+            || self.every_contributor().any(|prefix| {
                 self.assemblies
                     .declares_type_below_arity(prefix.path, name, arity)
             });

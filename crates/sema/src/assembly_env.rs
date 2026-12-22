@@ -257,7 +257,7 @@ pub(crate) const SLOT_ATTRIBUTE_NAMES: &[&str] =
 /// referenced DLL an interned entity came from, so a resolved member can name
 /// the file to read its portable PDB from (go-to-definition).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct AssemblyId(u32);
+pub(crate) struct AssemblyId(u32);
 
 /// Which loaded DLL an interned entity belongs to, for same-assembly
 /// comparison. Prefers per-DLL provenance ([`AssemblyId`]) — the true
@@ -1144,6 +1144,9 @@ pub struct AssemblyEnv {
     /// [`Self::record_assembly_auto_opens`]: module/type-shaped and
     /// nonexistent paths never land here.
     implicit_open_namespace_paths: Vec<Vec<String>>,
+    /// The reference whose manifest named each of
+    /// [`Self::implicit_open_namespace_paths`], index for index.
+    implicit_open_contributors: Vec<AssemblyId>,
     /// Handles of the **module/type-shaped** assembly-level auto-opens that
     /// [`Self::record_assembly_auto_opens`] drops from
     /// [`Self::implicit_open_namespace_paths`] (they are opened *like a module*,
@@ -2301,8 +2304,10 @@ impl AssemblyEnv {
                     .position(|p| p == &segments)
                 {
                     self.implicit_open_namespace_paths.remove(existing);
+                    self.implicit_open_contributors.remove(existing);
                 }
                 self.implicit_open_namespace_paths.push(segments);
+                self.implicit_open_contributors.push(contributor);
             }
         }
     }
@@ -2708,11 +2713,27 @@ impl AssemblyEnv {
     /// The per-call cost is negligible now that the hot per-namespace queries hit
     /// the `types_by_namespace` index rather than scanning all types.
     pub fn effective_implicit_open_namespace_paths(&self) -> Vec<Vec<String>> {
-        let mut out = self.implicit_open_namespace_paths.clone();
+        self.effective_implicit_opens()
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// [`Self::effective_implicit_open_namespace_paths`], each with the
+    /// reference whose manifest named it: `None` for a
+    /// `FSHARP_CORE_IMPLICIT_OPEN_FALLBACK` path no manifest named, which FCS
+    /// opens without asking any reference.
+    pub(crate) fn effective_implicit_opens(&self) -> Vec<(Vec<String>, Option<AssemblyId>)> {
+        let mut out: Vec<(Vec<String>, Option<AssemblyId>)> = self
+            .implicit_open_namespace_paths
+            .iter()
+            .cloned()
+            .zip(self.implicit_open_contributors.iter().copied().map(Some))
+            .collect();
         for ns in Self::FSHARP_CORE_IMPLICIT_OPEN_FALLBACK {
             let segments: Vec<String> = ns.split('.').map(str::to_string).collect();
-            if !out.contains(&segments) {
-                out.push(segments);
+            if !out.iter().any(|(path, _)| path == &segments) {
+                out.push((segments, None));
             }
         }
         out

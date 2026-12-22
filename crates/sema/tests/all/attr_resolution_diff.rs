@@ -1329,20 +1329,20 @@ enum Recorded {
 #[test]
 fn attribute_candidates_compose_suffixed_then_written() {
     use CandidateState::{Absent, Found, Unknown};
-    use borzoi_sema::{DeclineCause, DeclineSite, DeclineTier};
+    use borzoi_sema::{ContributorKind, DeclineCause, DeclineSite};
 
     // An exception occupies the type namespace, and the in-file type table
     // does not index it: the walk's project-type shadow guard declines at the
     // root tier.
     let suffixed_unknown = DeclineSite {
         cause: DeclineCause::ProjectTypePathShadow,
-        tier: DeclineTier::Root,
+        tier: ContributorKind::Root,
     };
     // A generic in-file type at arity 0: FCS's attribute lookup is arity-0 and
     // would look past it, which the walk declines to model.
     let written_unknown = DeclineSite {
         cause: DeclineCause::InFileArityMismatch,
-        tier: DeclineTier::PreWalk,
+        tier: ContributorKind::PreWalk,
     };
 
     let suffixed_fragment = |s: CandidateState| match s {

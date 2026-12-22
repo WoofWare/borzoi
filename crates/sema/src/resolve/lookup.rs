@@ -16,9 +16,9 @@ use crate::names::{NameKey, PathId, PathKey, Segments};
 use super::contributors::{Contribution, contribution_marks};
 use super::id_text;
 use super::model::{
-    CaseKind, DeclOrder, DeclineCause, DeclineSite, DeclineTier, DeferredReason, DirectChildren,
-    ItemId, MemberDeclarations, OpenOpacity, OpenTrace, QualifiedMember, Resolution, SlotClass,
-    TypeSlot,
+    CaseKind, ContributorKind, DeclOrder, DeclineCause, DeclineSite, DeferredReason,
+    DirectChildren, ItemId, MemberDeclarations, OpenOpacity, OpenTrace, QualifiedMember,
+    Resolution, SlotClass, TypeSlot,
 };
 use super::open_scope::{OpacityLevels, PrefixRef};
 use super::rooting::{Rooting, split_root};
@@ -516,13 +516,12 @@ impl<'a> Resolver<'a> {
     /// wrong target.
     pub(super) fn assembly_case_slot_contested(&self, name: &str) -> bool {
         let name_key = NameKey::of(self.assemblies.names(), name);
-        self.open_reading_prefixes()
-            .map(|(_, prefix)| prefix)
-            .chain(std::iter::once(self.enclosing_namespace_prefix()))
-            .any(|prefix| {
-                self.assemblies
-                    .namespace_could_supply_slot_type(prefix.key(), name_key)
-            })
+        let could_supply = |prefix: PrefixRef<'_>| {
+            self.assemblies
+                .namespace_could_supply_slot_type(prefix.key(), name_key)
+        };
+        self.every_contributor().opens().any(could_supply)
+            || could_supply(self.enclosing_namespace_prefix())
             || self
                 .assemblies
                 .implicit_surface_could_supply_slot_type(name)
@@ -4262,7 +4261,7 @@ impl<'a> Resolver<'a> {
             // the open's unmodelled contents could shadow them. The **root /
             // as-written** reading is safe only when it is the absolute winner:
             // every higher-precedence reading — the shared
-            // [`Self::assembly_prefixes_by_priority`] walk, so a tier added there
+            // [`Self::contributors_in_order`] walk, so a tier added there
             // is seen here too — must be absent or read the path identically. If
             // one resolves it to a *different* target, or a **project entity
             // captures it** (`Occupied` — it would win in F# exactly like a
@@ -4308,27 +4307,25 @@ impl<'a> Resolver<'a> {
                         // census that flattened it could not see the
                         // conflicting reading move between tiers.
                         let higher_reading_differs =
-                            self.assembly_prefixes_by_priority()
-                                .find_map(|(tier, prefix)| {
-                                    let differs = match self.assembly_path_records(
-                                        prefix.key(),
-                                        segments,
-                                        &source,
-                                    ) {
-                                        AssemblyPath::Resolved { payload, .. } => {
-                                            payload != root_recs
-                                        }
-                                        // A higher abbreviation-defer / self-module /
-                                        // contested-rooting reading is uncertain, so the
-                                        // root binding is unsafe.
-                                        AssemblyPath::Occupied(_)
-                                        | AssemblyPath::SelfModuleShadowed
-                                        | AssemblyPath::AbbreviationOpaque
-                                        | AssemblyPath::ContestedRooting => true,
-                                        AssemblyPath::NoMatch => false,
-                                    };
-                                    differs.then_some(tier)
-                                });
+                            self.contributors_in_order().find_map(|contributor| {
+                                let prefix = contributor.prefix;
+                                let differs = match self.assembly_path_records(
+                                    prefix.key(),
+                                    segments,
+                                    &source,
+                                ) {
+                                    AssemblyPath::Resolved { payload, .. } => payload != root_recs,
+                                    // A higher abbreviation-defer / self-module /
+                                    // contested-rooting reading is uncertain, so the
+                                    // root binding is unsafe.
+                                    AssemblyPath::Occupied(_)
+                                    | AssemblyPath::SelfModuleShadowed
+                                    | AssemblyPath::AbbreviationOpaque
+                                    | AssemblyPath::ContestedRooting => true,
+                                    AssemblyPath::NoMatch => false,
+                                };
+                                differs.then_some(contributor.kind())
+                            });
                         if let Some(tier) = higher_reading_differs {
                             // a higher-precedence reading would win, but is unsafe → defer
                             declined_at = Some(DeclineSite {
@@ -4353,7 +4350,7 @@ impl<'a> Resolver<'a> {
                     | AssemblyPath::ContestedRooting) => {
                         declined_at = declining.decline_cause().map(|cause| DeclineSite {
                             cause,
-                            tier: DeclineTier::Root,
+                            tier: ContributorKind::Root,
                         });
                         None
                     }
@@ -4698,7 +4695,7 @@ impl<'a> Resolver<'a> {
     /// Stage-1 signature screen, **project side**
     /// (`docs/fsi-signature-restriction-plan.md`): whether some
     /// precedence-ordered reading of the written path — each open /
-    /// enclosing-namespace prefix of [`Self::assembly_prefixes_by_priority`],
+    /// enclosing-namespace prefix of [`Self::contributors_in_order`],
     /// the root included — lands on a path a paired signature may expose. A
     /// screened reading outranks or equals every candidate the qualified
     /// project lookups could commit, and FCS binds the *signature* there
@@ -4749,7 +4746,7 @@ impl<'a> Resolver<'a> {
             }
         };
         screened(written)
-            || self.assembly_prefixes_by_priority().any(|(_, prefix)| {
+            || self.every_contributor().any(|prefix| {
                 let full: Vec<String> = prefix
                     .path
                     .iter()
@@ -6093,7 +6090,7 @@ impl<'a> Resolver<'a> {
                         // helper walks the explicit opens alone.
                         pattern_decline = Some(DeclineSite {
                             cause: DeclineCause::AssemblyCaseHeadContends,
-                            tier: DeclineTier::ExplicitOpen,
+                            tier: ContributorKind::ExplicitOpen,
                         });
                         None
                     }
@@ -6154,9 +6151,8 @@ impl<'a> Resolver<'a> {
     /// [`Self::assembly_case_pattern_reading`]) but "could FCS bind the head
     /// here", and an entity we decline to resolve through still answers yes.
     ///
-    /// Just as deliberately **explicit-only** —
-    /// [`Self::explicit_open_reading_prefixes`], not
-    /// [`Self::open_reading_prefixes`]. The two surfaces this excludes both
+    /// Just as deliberately **explicit-only** — the explicit opens of
+    /// [`Self::every_contributor`], not every open. The two surfaces this excludes both
     /// sit *below* the enclosing namespace, so a project case reading beats them
     /// and vetoing on them would lose resolutions we already had:
     ///
@@ -6180,7 +6176,7 @@ impl<'a> Resolver<'a> {
     /// completeness gaps, the same status the type path gives them.
     fn assembly_case_head_contends_at_an_open(&self, type_name: &str) -> bool {
         let type_key = NameKey::of(self.assemblies.names(), type_name);
-        self.explicit_open_reading_prefixes().any(|(_, prefix)| {
+        self.every_contributor().explicit_opens().any(|prefix| {
             !self
                 .assemblies
                 .public_entities_named_at(prefix.key(), type_key)
@@ -6334,18 +6330,12 @@ impl<'a> Resolver<'a> {
             || self
                 .assemblies
                 .retained_auto_open_could_supply_entity_named(head)
-            || self.explicit_open_reading_prefixes().any(|(_, prefix)| {
+            || self.every_contributor().explicit_opens().any(|prefix| {
                 self.assemblies
                     .unknowable_abbreviations_in_namespace(prefix.path)
             })
-            || self
-                .open_reading_prefixes()
-                .map(|(_, prefix)| prefix)
-                .chain((0..=self.lexical.container_path.len()).map(|k| PrefixRef {
-                    id: self.lexical.container_path.prefix_id(k),
-                    path: &self.lexical.container_path[..k],
-                }))
-                .any(|prefix| {
+            || {
+                let may_name_it = |prefix: PrefixRef<'_>| {
                     let mut below = prefix.path.to_vec();
                     below.push(head.to_string());
                     self.assemblies.has_namespace(&below)
@@ -6363,7 +6353,15 @@ impl<'a> Resolver<'a> {
                             .assemblies
                             .namespace_value_surface(prefix.path)
                             .could_supply(head)
-                });
+                };
+                self.every_contributor().opens().any(may_name_it)
+                    || (0..=self.lexical.container_path.len())
+                        .map(|k| PrefixRef {
+                            id: self.lexical.container_path.prefix_id(k),
+                            path: &self.lexical.container_path[..k],
+                        })
+                        .any(may_name_it)
+            };
         !this_file_names_it && !earlier_files_name_it_otherwise && !assemblies_may_name_it
     }
 
@@ -6535,15 +6533,13 @@ impl<'a> Resolver<'a> {
                 .get(type_name)
                 .is_none_or(|decls| decls.len() != 1)
             || self.assemblies.identities_incomplete()
-            || self
-                .assembly_prefixes_by_priority()
-                .filter(|(_, prefix)| !prefix.path.is_empty())
-                .any(|(_, prefix)| {
-                    !self
+            || self.every_contributor().any(|prefix| {
+                !prefix.path.is_empty()
+                    && !self
                         .assemblies
                         .public_entities_named_at(prefix.key(), key)
                         .is_empty()
-                })
+            })
     }
 
     /// [`Self::earlier_case_type`] for a case the type-qualified case table
@@ -6692,15 +6688,14 @@ impl<'a> Resolver<'a> {
             || self.assembly_case_head_contends_at_an_open(head)
             || self.assembly_namespace_named_in_scope(head)
             || self
-                .assembly_prefixes_by_priority()
-                .filter(|(tier, prefix)| {
-                    !matches!(tier, DeclineTier::ImplicitOpen) && !prefix.path.is_empty()
-                })
-                .any(|(_, prefix)| {
-                    !self
-                        .assemblies
-                        .public_entities_named_at(prefix.key(), key)
-                        .is_empty()
+                .every_contributor()
+                .only(|c| !matches!(c.kind(), ContributorKind::ImplicitOpen))
+                .any(|prefix| {
+                    !prefix.path.is_empty()
+                        && !self
+                            .assemblies
+                            .public_entities_named_at(prefix.key(), key)
+                            .is_empty()
                 })
     }
 
@@ -6709,13 +6704,13 @@ impl<'a> Resolver<'a> {
     /// `System.Text.Json` as `Json`), which FCS tries before a project
     /// module of the name.
     fn assembly_namespace_named_in_scope(&self, head: &str) -> bool {
-        self.assembly_prefixes_by_priority()
-            .filter(|(_, prefix)| !prefix.path.is_empty())
-            .any(|(_, prefix)| {
+        self.every_contributor().any(|prefix| {
+            !prefix.path.is_empty() && {
                 let mut path = prefix.path.to_vec();
                 path.push(head.to_string());
                 self.assemblies.has_namespace(&path)
-            })
+            }
+        })
     }
 
     /// Record each of a dotted path's `qualifiers`: the module `modules`
@@ -6852,7 +6847,7 @@ impl<'a> Resolver<'a> {
                     None,
                     Some(DeclineSite {
                         cause: DeclineCause::ManifestSurfaceContest,
-                        tier: DeclineTier::WholeWalk,
+                        tier: ContributorKind::WholeWalk,
                     }),
                 ),
             };
