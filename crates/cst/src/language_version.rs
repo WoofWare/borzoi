@@ -373,6 +373,14 @@ mod proptests {
     use super::LanguageVersion;
     use proptest::prelude::*;
 
+    /// An ASCII-case perturbation of `text` cannot change what it resolves to.
+    fn check_ascii_case_insensitive(text: &str) -> Result<(), TestCaseError> {
+        let lower = LanguageVersion::from_lang_version_text(&text.to_ascii_lowercase());
+        let upper = LanguageVersion::from_lang_version_text(&text.to_ascii_uppercase());
+        prop_assert_eq!(lower, upper);
+        Ok(())
+    }
+
     proptest! {
         /// Resolution never panics on arbitrary input — it either recognises a
         /// version or returns `None`. (The `0m` sentinel in FCS is total; so are we.)
@@ -385,9 +393,69 @@ mod proptests {
         /// `ToUpperInvariant`: an ASCII-case perturbation cannot change the result.
         #[test]
         fn ascii_case_insensitive(text in "[A-Za-z0-9.?-]{0,12}") {
-            let lower = LanguageVersion::from_lang_version_text(&text.to_ascii_lowercase());
-            let upper = LanguageVersion::from_lang_version_text(&text.to_ascii_uppercase());
-            prop_assert_eq!(lower, upper);
+            check_ascii_case_insensitive(&text)?;
         }
+    }
+
+    /// How many values of the properties' own generator the hostile pass
+    /// draws: enough that the values mixed in reach every dimension.
+    const GENERATED_CASES: usize = 1024;
+
+    /// Both properties over hostile `<LangVersion>` values
+    /// (`hostile::value`, the `lang_version_values` census): every value of
+    /// the alphabet around each of a few plain values (a number, an alias and
+    /// none), then [`GENERATED_CASES`] values of `ascii_case_insensitive`'s
+    /// generator, a hostile value rendered around one in `hostile::RATE`.
+    /// The subject reads the one text an evaluation leaves, so each value's
+    /// text is handed to it whatever write it stood for.
+    #[test]
+    fn resolution_holds_over_hostile_values() {
+        use borzoi_oracle_harness::hostile::{coverage, value};
+        use proptest::strategy::{Strategy as _, ValueTree as _};
+        use proptest::test_runner::TestRunner;
+        use std::collections::BTreeSet;
+        let census = coverage::open(file!(), "lang_version_values", &[]);
+        let check = |hostile: BTreeSet<_>, text: &str| {
+            let _ = LanguageVersion::from_lang_version_text(text);
+            if let Err(e) = check_ascii_case_insensitive(text) {
+                panic!("{hostile:?}, {text:?}: {e}");
+            }
+            census.reached(&hostile, "case-insensitive");
+        };
+        for plain in ["8.0", "preview", ""] {
+            check(BTreeSet::new(), plain);
+            for entry in value::alphabet().entries() {
+                check(
+                    BTreeSet::from([entry.dimension]),
+                    &entry.value.render(plain),
+                );
+            }
+        }
+        let generated = "[A-Za-z0-9.?-]{0,12}";
+        let mut runner = TestRunner::deterministic();
+        let mut mixed = BTreeSet::new();
+        for _ in 0..GENERATED_CASES {
+            let plain = generated.new_tree(&mut runner).expect("a value").current();
+            let entropy = runner.rng().next_u64();
+            match value::alphabet().sample(entropy) {
+                Some(entry) => {
+                    check(
+                        BTreeSet::from([entry.dimension]),
+                        &entry.value.render(&plain),
+                    );
+                    mixed.insert(entry.dimension);
+                }
+                None => check(BTreeSet::new(), &plain),
+            }
+        }
+        assert_eq!(
+            mixed,
+            census.owed(),
+            "the generated pass reached these dimensions"
+        );
+        census.finish(
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+             language_version::proptests::resolution_holds_over_hostile_values",
+        );
     }
 }

@@ -2696,167 +2696,327 @@ mod tests {
         prop::collection::hash_set(arb_ident(), 0..5)
     }
 
-    proptest! {
-        #[test]
-        fn driver_is_total(s in arb_program(), symbols in arb_symbols()) {
-            // Just consume the iterator and make sure it terminates.
-            let _: Vec<_> = lex_with_symbols(&s, &symbols).collect();
-        }
+    fn check_driver_is_total(s: &str, symbols: &HashSet<String>) -> Result<(), TestCaseError> {
+        // Just consume the iterator and make sure it terminates.
+        let _: Vec<_> = lex_with_symbols(s, symbols).collect();
+        Ok(())
+    }
 
-        /// Full-trivia mode never panics either.
-        #[test]
-        fn full_trivia_is_total(s in arb_program(), symbols in arb_symbols()) {
-            let _: Vec<_> = lex_with_symbols_full_trivia(&s, &symbols).collect();
-        }
+    /// Full-trivia mode never panics either.
+    fn check_full_trivia_is_total(s: &str, symbols: &HashSet<String>) -> Result<(), TestCaseError> {
+        let _: Vec<_> = lex_with_symbols_full_trivia(s, symbols).collect();
+        Ok(())
+    }
 
-        /// Additive-equivalence: full-trivia mode only *inserts* directive
-        /// trivia. Dropping the `HashLine` / `WarnDirective` markers and
-        /// unwrapping `Lexed` recovers the swallow-mode stream exactly —
-        /// token-for-token, span-for-span, error-for-error.
-        #[test]
-        fn full_trivia_minus_directives_equals_swallow(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let full: Vec<_> = lex_with_symbols_full_trivia(&s, &symbols)
-                .filter_map(|(res, span)| match res {
-                    Ok(TriviaToken::Lexed(t)) => Some((Ok(t), span)),
-                    // Every non-`Lexed` marker is pure trivia — drop it.
-                    Ok(_) => None,
-                    Err(e) => Some((Err(e), span)),
-                })
-                .collect();
-            let swallow: Vec<_> = lex_with_symbols(&s, &symbols).collect();
-            prop_assert_eq!(full, swallow);
-        }
+    /// Additive-equivalence: full-trivia mode only *inserts* directive
+    /// trivia. Dropping the `HashLine` / `WarnDirective` markers and
+    /// unwrapping `Lexed` recovers the swallow-mode stream exactly —
+    /// token-for-token, span-for-span, error-for-error.
+    fn check_full_trivia_minus_directives_equals_swallow(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let full: Vec<_> = lex_with_symbols_full_trivia(s, symbols)
+            .filter_map(|(res, span)| match res {
+                Ok(TriviaToken::Lexed(t)) => Some((Ok(t), span)),
+                // Every non-`Lexed` marker is pure trivia — drop it.
+                Ok(_) => None,
+                Err(e) => Some((Err(e), span)),
+            })
+            .collect();
+        let swallow: Vec<_> = lex_with_symbols(s, symbols).collect();
+        prop_assert_eq!(full, swallow);
+        Ok(())
+    }
 
-        /// The emitted *directive* trivia tokens (kind + span), in order,
-        /// equal an independent reference walk over the visible directives
-        /// (active-branch `#line` / `#nowarn` / `#warnon` and parent-active
-        /// `#if` / `#else` / `#elif` / `#endif`). `INACTIVECODE` is excluded
-        /// here — the dead-region partition is covered by
-        /// `full_trivia_tokens_partition_source` /
-        /// `inactive_code_covers_only_dead_bytes`.
-        #[test]
-        fn full_trivia_directive_spans_match_reference(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let fast: Vec<(SyntaxKind, Range<usize>)> =
-                lex_with_symbols_full_trivia(&s, &symbols)
-                    .filter_map(|(res, span)| match res {
-                        Ok(tt) => match tt.trivia_syntax_kind() {
-                            Some(SyntaxKind::INACTIVECODE) | None => None,
-                            Some(k) => Some((k, span)),
-                        },
-                        Err(_) => None,
-                    })
-                    .collect();
-            let reference = reference::collect_trivia_directives_reference(&s, &symbols);
-            prop_assert_eq!(fast, reference);
-        }
+    /// The emitted *directive* trivia tokens (kind + span), in order,
+    /// equal an independent reference walk over the visible directives
+    /// (active-branch `#line` / `#nowarn` / `#warnon` and parent-active
+    /// `#if` / `#else` / `#elif` / `#endif`). `INACTIVECODE` is excluded
+    /// here — the dead-region partition is covered by
+    /// `full_trivia_tokens_partition_source` /
+    /// `inactive_code_covers_only_dead_bytes`.
+    fn check_full_trivia_directive_spans_match_reference(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let fast: Vec<(SyntaxKind, Range<usize>)> = lex_with_symbols_full_trivia(s, symbols)
+            .filter_map(|(res, span)| match res {
+                Ok(tt) => match tt.trivia_syntax_kind() {
+                    Some(SyntaxKind::INACTIVECODE) | None => None,
+                    Some(k) => Some((k, span)),
+                },
+                Err(_) => None,
+            })
+            .collect();
+        let reference = reference::collect_trivia_directives_reference(s, symbols);
+        prop_assert_eq!(fast, reference);
+        Ok(())
+    }
 
-        /// Byte-completeness: in full-trivia mode the emitted token spans
-        /// tile `[0, source.len())` with no gaps or overlaps, and their texts
-        /// concatenate back to the source. Balanced sources produce no `Err`
-        /// items (see `no_errors_on_balanced_sources`), so the `Ok` spans are
-        /// the whole partition.
-        #[test]
-        fn full_trivia_tokens_partition_source(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let spans: Vec<Range<usize>> = lex_with_symbols_full_trivia(&s, &symbols)
-                .filter_map(|(res, span)| res.is_ok().then_some(span))
-                .collect();
-            let mut end = 0usize;
-            for span in &spans {
-                prop_assert_eq!(span.start, end, "gap/overlap before {:?}", span);
-                end = span.end;
-            }
-            prop_assert_eq!(end, s.len(), "tokens do not reach EOF");
-            let concat: String = spans.iter().map(|sp| &s[sp.clone()]).collect();
-            prop_assert_eq!(concat, s);
+    /// Byte-completeness: in full-trivia mode the emitted token spans
+    /// tile `[0, source.len())` with no gaps or overlaps, and their texts
+    /// concatenate back to the source. Balanced sources produce no `Err`
+    /// items (see `no_errors_on_balanced_sources`), so the `Ok` spans are
+    /// the whole partition.
+    fn check_full_trivia_tokens_partition_source(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let spans: Vec<Range<usize>> = lex_with_symbols_full_trivia(s, symbols)
+            .filter_map(|(res, span)| res.is_ok().then_some(span))
+            .collect();
+        let mut end = 0usize;
+        for span in &spans {
+            prop_assert_eq!(span.start, end, "gap/overlap before {:?}", span);
+            end = span.end;
         }
+        prop_assert_eq!(end, s.len(), "tokens do not reach EOF");
+        let concat: String = spans.iter().map(|sp| &s[sp.clone()]).collect();
+        prop_assert_eq!(concat, s);
+        Ok(())
+    }
 
-        /// Every `INACTIVECODE` token covers only inactive (dead-branch)
-        /// bytes — it never overlaps active code (which must lex) or a
-        /// visible directive line.
-        #[test]
-        fn inactive_code_covers_only_dead_bytes(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let active = reference::active_mask(&s, &symbols);
-            for (res, span) in lex_with_symbols_full_trivia(&s, &symbols) {
-                if matches!(res, Ok(TriviaToken::InactiveCode)) {
-                    for i in span.clone() {
-                        prop_assert!(!active[i], "INACTIVECODE over active byte {} in {:?}", i, span);
-                    }
+    /// Every `INACTIVECODE` token covers only inactive (dead-branch)
+    /// bytes — it never overlaps active code (which must lex) or a
+    /// visible directive line.
+    fn check_inactive_code_covers_only_dead_bytes(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let active = reference::active_mask(s, symbols);
+        for (res, span) in lex_with_symbols_full_trivia(s, symbols) {
+            if matches!(res, Ok(TriviaToken::InactiveCode)) {
+                for i in span.clone() {
+                    prop_assert!(
+                        !active[i],
+                        "INACTIVECODE over active byte {} in {:?}",
+                        i,
+                        span
+                    );
                 }
             }
         }
+        Ok(())
+    }
 
-        #[test]
-        fn fast_matches_reference_on_balanced_sources(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let fast = ok_tokens(lex_with_symbols(&s, &symbols));
-            let reference = ref_tokens(reference::reference_lex(&s, &symbols).into_iter());
-            prop_assert_eq!(fast, reference);
-        }
+    fn check_fast_matches_reference_on_balanced_sources(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let fast = ok_tokens(lex_with_symbols(s, symbols));
+        let reference = ref_tokens(reference::reference_lex(s, symbols).into_iter());
+        prop_assert_eq!(fast, reference);
+        Ok(())
+    }
 
-        /// The only errors on balanced sources are FS3874s, one over each
-        /// visible warn directive with other text before it on its line.
-        #[test]
-        fn no_errors_on_balanced_sources(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let errs: Vec<_> = lex_with_symbols(&s, &symbols)
-                .filter_map(|(t, span)| t.err().map(|e| (e, span)))
-                .collect();
-            let expected: Vec<_> = reference::collect_trivia_directives_reference(&s, &symbols)
-                .into_iter()
-                .filter(|(kind, range)| {
-                    *kind == SyntaxKind::WARN_DIRECTIVE
-                        && s[..range.start]
-                            .rsplit(['\n', '\r'])
-                            .next()
-                            .is_some_and(|line| !line.trim().is_empty())
+    /// The only errors on balanced sources are FS3874s, one over each
+    /// visible warn directive with other text before it on its line.
+    fn check_no_errors_on_balanced_sources(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let errs: Vec<_> = lex_with_symbols(s, symbols)
+            .filter_map(|(t, span)| t.err().map(|e| (e, span)))
+            .collect();
+        let expected: Vec<_> = reference::collect_trivia_directives_reference(s, symbols)
+            .into_iter()
+            .filter(|(kind, range)| {
+                *kind == SyntaxKind::WARN_DIRECTIVE
+                    && s[..range.start]
+                        .rsplit(['\n', '\r'])
+                        .next()
+                        .is_some_and(|line| !line.trim().is_empty())
+            })
+            .map(|(_, range)| {
+                (
+                    PreprocError::WarnDirectiveNotFirst {
+                        range: range.clone(),
+                    },
+                    range,
+                )
+            })
+            .collect();
+        prop_assert_eq!(errs, expected, "errors on balanced source {:?}", s);
+        Ok(())
+    }
+
+    /// The driver's captured `#line` store matches the independent
+    /// reference collector on balanced sources.
+    fn check_line_directives_match_reference(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let fast = collect_store(s, symbols);
+        let reference = reference::collect_line_directives_reference(s, symbols);
+        prop_assert_eq!(fast, reference);
+        Ok(())
+    }
+
+    /// Captured directives are ascending by `generated_line` — the
+    /// ordering invariant the future remap query depends on.
+    fn check_captured_generated_lines_are_ascending(
+        s: &str,
+        symbols: &HashSet<String>,
+    ) -> Result<(), TestCaseError> {
+        let store = collect_store(s, symbols);
+        let lines: Vec<u32> = store
+            .directives()
+            .iter()
+            .map(|d| d.generated_line)
+            .collect();
+        let mut sorted = lines.clone();
+        sorted.sort_unstable();
+        prop_assert_eq!(lines, sorted);
+        Ok(())
+    }
+
+    /// The symbol sets the hostile pass preprocesses each text under: none,
+    /// the generator's, and the ones the hostile alphabet's directives test.
+    fn hostile_symbol_sets() -> [HashSet<String>; 3] {
+        let set = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect();
+        [
+            set(&[]),
+            set(&["A", "B", "C", "D"]),
+            set(&["EDITING", "COMPILED", "INTERACTIVE"]),
+        ]
+    }
+
+    /// Whether the reference reads `text` as the generator writes its
+    /// programs: the reference finds a directive at any line start, so a
+    /// string or a block comment that spans lines (one the generator never
+    /// writes) is out of its domain. Conservatively, a text is in it when no
+    /// line holds a `"""`, each closes every `(*` it opens, and each holds
+    /// an even number of `"` that no backslash escapes.
+    fn reference_reads(text: &str) -> bool {
+        text.split(['\n', '\r']).all(|line| {
+            let quotes = line
+                .match_indices('"')
+                .filter(|(i, _)| !line[..*i].ends_with('\\'));
+            !line.contains("\"\"\"")
+                && line.matches("(*").count() == line.matches("*)").count()
+                && quotes.count() % 2 == 0
+        })
+    }
+
+    /// Every property of the driver above, over hostile source text
+    /// (`hostile::source`, the `driver_source` census): a few fixed programs
+    /// under every mutation, then [`arb_program`]'s, a mutation mixed into
+    /// one in `hostile::RATE`; each under every one of
+    /// [`hostile_symbol_sets`]. The mutations keep a program's conditionals
+    /// balanced, so the properties stated of balanced sources are owed, of
+    /// the texts the reference reads ([`reference_reads`]); the driver's own
+    /// properties are owed of every text.
+    #[test]
+    fn every_property_holds_over_hostile_source() {
+        use borzoi_oracle_harness::hostile::{coverage, source};
+        let census = coverage::open(file!(), "driver_source", &[]);
+        let fixed = [
+            "",
+            "a = 1\n",
+            "#if A\nx\n#else\ny\n#endif\n#line 3 \"foo.fsl\"\nb\n",
+            "a #nowarn \"40\"\n#warnon \"40\"\n# 7\n",
+        ];
+        type Property = fn(&str, &HashSet<String>) -> Result<(), TestCaseError>;
+        // Properties of the driver alone, owed of every text.
+        let total: [Property; 5] = [
+            check_driver_is_total,
+            check_full_trivia_is_total,
+            check_full_trivia_minus_directives_equals_swallow,
+            check_full_trivia_tokens_partition_source,
+            check_captured_generated_lines_are_ascending,
+        ];
+        // Properties against the line-based reference, owed of the texts it
+        // reads as the generator writes them (`reference_reads`).
+        let against_reference: [Property; 5] = [
+            check_full_trivia_directive_spans_match_reference,
+            check_inactive_code_covers_only_dead_bytes,
+            check_fast_matches_reference_on_balanced_sources,
+            check_no_errors_on_balanced_sources,
+            check_line_directives_match_reference,
+        ];
+        source::sweep(
+            census,
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+             directives::driver::tests::every_property_holds_over_hostile_source",
+            &fixed,
+            arb_program(),
+            |text| {
+                let read = reference_reads(text);
+                let owed = total
+                    .iter()
+                    .chain(read.then_some(&against_reference).into_iter().flatten());
+                for symbols in hostile_symbol_sets() {
+                    for property in owed.clone() {
+                        property(text, &symbols).map_err(|e| format!("under {symbols:?}: {e}"))?;
+                    }
+                }
+                Ok(if read {
+                    "all hold"
+                } else {
+                    "the driver's own hold"
                 })
-                .map(|(_, range)| {
-                    (PreprocError::WarnDirectiveNotFirst { range: range.clone() }, range)
-                })
-                .collect();
-            prop_assert_eq!(errs, expected, "errors on balanced source {:?}", s);
+            },
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn driver_is_total(s in arb_program(), symbols in arb_symbols()) {
+            check_driver_is_total(&s, &symbols)?;
         }
 
-        /// The driver's captured `#line` store matches the independent
-        /// reference collector on balanced sources.
         #[test]
-        fn line_directives_match_reference(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let fast = collect_store(&s, &symbols);
-            let reference = reference::collect_line_directives_reference(&s, &symbols);
-            prop_assert_eq!(fast, reference);
+        fn full_trivia_is_total(s in arb_program(), symbols in arb_symbols()) {
+            check_full_trivia_is_total(&s, &symbols)?;
         }
 
-        /// Captured directives are ascending by `generated_line` — the
-        /// ordering invariant the future remap query depends on.
         #[test]
-        fn captured_generated_lines_are_ascending(
-            s in arb_program(),
-            symbols in arb_symbols(),
-        ) {
-            let store = collect_store(&s, &symbols);
-            let lines: Vec<u32> = store.directives().iter().map(|d| d.generated_line).collect();
-            let mut sorted = lines.clone();
-            sorted.sort_unstable();
-            prop_assert_eq!(lines, sorted);
+        fn full_trivia_minus_directives_equals_swallow(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_full_trivia_minus_directives_equals_swallow(&s, &symbols)?;
+        }
+
+        #[test]
+        fn full_trivia_directive_spans_match_reference(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_full_trivia_directive_spans_match_reference(&s, &symbols)?;
+        }
+
+        #[test]
+        fn full_trivia_tokens_partition_source(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_full_trivia_tokens_partition_source(&s, &symbols)?;
+        }
+
+        #[test]
+        fn inactive_code_covers_only_dead_bytes(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_inactive_code_covers_only_dead_bytes(&s, &symbols)?;
+        }
+
+        #[test]
+        fn fast_matches_reference_on_balanced_sources(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_fast_matches_reference_on_balanced_sources(&s, &symbols)?;
+        }
+
+        #[test]
+        fn no_errors_on_balanced_sources(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_no_errors_on_balanced_sources(&s, &symbols)?;
+        }
+
+        #[test]
+        fn line_directives_match_reference(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_line_directives_match_reference(&s, &symbols)?;
+        }
+
+        #[test]
+        fn captured_generated_lines_are_ascending(s in arb_program(),
+            symbols in arb_symbols(),) {
+            check_captured_generated_lines_are_ascending(&s, &symbols)?;
         }
     }
 

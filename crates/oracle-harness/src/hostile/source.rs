@@ -214,6 +214,92 @@ pub fn alphabet() -> &'static Alphabet<Mutation> {
     })
 }
 
+/// How many texts of a harness's own generator [`sweep`] draws.
+pub const GENERATED_TEXTS: usize = 256;
+
+/// `mutation` applied to `base`, when it changes it and leaves UTF-8 text: a
+/// mutation that changes nothing is no draw of its dimension, and a subject
+/// that takes a `&str` cannot be handed bytes that are not text (the
+/// not-text dimension reaches it through its NUL).
+pub fn mutated(mutation: &Mutation, base: &str) -> Option<String> {
+    if !mutation.varies(base) {
+        return None;
+    }
+    String::from_utf8(mutation.apply(base)).ok()
+}
+
+/// Hold `check` over hostile source text, for a harness whose subject reads
+/// one text: each of `fixed` as it is and under every mutation of the
+/// alphabet that [`mutated`] makes of it, then [`GENERATED_TEXTS`] texts of
+/// the harness's own `generated`, a mutation applied to one in
+/// [`RATE`](super::RATE). Each text that holds is recorded in `census`,
+/// under the mutation's dimension or as the harness's own, with the outcome
+/// `check` names (which properties held, say), and
+/// the census is finished against its manifest (`regenerate` names the
+/// command that rewrites it). The census must exclude nothing: a harness
+/// whose subject cannot take a dimension draws by hand, so that a value of
+/// the dimension reaching the subject still fails its census.
+///
+/// # Panics
+///
+/// If the census excludes a dimension; on the first text `check` refuses,
+/// naming it, its dimension and why; if
+/// the generated pass, not only the fixed texts, did not reach every owed
+/// dimension; and as [`Census::finish`](super::census::Census::finish) does.
+pub fn sweep(
+    census: super::census::Census,
+    regenerate: &str,
+    fixed: &[&str],
+    generated: impl proptest::strategy::Strategy<Value = String>,
+    mut check: impl FnMut(&str) -> Result<&'static str, String>,
+) {
+    use proptest::prelude::Rng as _;
+    use proptest::strategy::ValueTree as _;
+    use std::collections::BTreeSet;
+    let owed = census.owed();
+    assert_eq!(
+        owed,
+        Kind::SourceText.dimensions().collect::<BTreeSet<_>>(),
+        "sweep draws every source dimension, so its census excludes none"
+    );
+    let entries = alphabet().entries();
+    let mut run = |hostile: BTreeSet<Dimension>, text: &str| match check(text) {
+        Ok(outcome) => census.reached(&hostile, outcome),
+        Err(why) => panic!("{hostile:?}, {text:?}: {why}"),
+    };
+    for base in fixed {
+        run(BTreeSet::new(), base);
+        for entry in entries {
+            if let Some(text) = mutated(&entry.value, base) {
+                run(BTreeSet::from([entry.dimension]), &text);
+            }
+        }
+    }
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let mut mixed = BTreeSet::new();
+    for _ in 0..GENERATED_TEXTS {
+        let base = generated
+            .new_tree(&mut runner)
+            .expect("a generated text")
+            .current();
+        let entropy = runner.rng().next_u64();
+        let drawn = super::sample(entries, entropy)
+            .and_then(|entry| Some((entry.dimension, mutated(&entry.value, &base)?)));
+        match drawn {
+            Some((dimension, text)) => {
+                run(BTreeSet::from([dimension]), &text);
+                mixed.insert(dimension);
+            }
+            None => run(BTreeSet::new(), &base),
+        }
+    }
+    assert_eq!(
+        mixed, owed,
+        "the generated pass reached these of the owed source dimensions"
+    );
+    census.finish(regenerate);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

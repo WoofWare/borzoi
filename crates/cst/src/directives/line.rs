@@ -1558,6 +1558,87 @@ mod tests {
         .prop_map(|cs| cs.into_iter().collect())
     }
 
+    /// Totality: the recogniser never panics on arbitrary input or offset.
+    fn check_recogniser_is_total(s: &str, offset: usize) -> Result<(), TestCaseError> {
+        let _ = recognise_directive(s, offset);
+        Ok(())
+    }
+
+    /// When the recogniser returns `Some(_)`, the reported range stays
+    /// within the source and does not cross a line terminator. This is
+    /// the structural guarantee Stage 4's driver relies on: it can resume
+    /// tokenisation at `range.end` without having stepped over a line
+    /// boundary, regardless of which line ending the source uses.
+    fn check_range_is_within_line(s: &str, offset: usize) -> Result<(), TestCaseError> {
+        if let Some(r) = recognise_directive(s, offset) {
+            let range = match &r {
+                Ok(ok) => ok.range.clone(),
+                Err(err) => err.range.clone(),
+            };
+            prop_assert_eq!(range.start, offset);
+            prop_assert!(range.end <= s.len());
+            prop_assert!(range.start <= range.end);
+            prop_assert!(!s[range.start..range.end].contains('\n'));
+            prop_assert!(!s[range.start..range.end].contains('\r'));
+        }
+        Ok(())
+    }
+
+    /// Line-anchored: an offset that is neither 0 nor immediately after
+    /// a line terminator (`\n` or `\r`) is mid-line, so the recogniser
+    /// must return `None`.
+    fn check_non_line_anchored_returns_none(s: &str, offset: usize) -> Result<(), TestCaseError> {
+        if offset > s.len() || offset == 0 {
+            return Ok(());
+        }
+        let prev = s.as_bytes().get(offset - 1).copied();
+        if prev == Some(b'\n') || prev == Some(b'\r') {
+            return Ok(());
+        }
+        prop_assert!(recognise_directive(s, offset).is_none());
+        Ok(())
+    }
+
+    /// The three properties over [`arb_source`]'s texts, over hostile
+    /// source text (`hostile::source`, the `line_source` census): a few
+    /// fixed texts under every mutation, then [`arb_source`]'s, a mutation
+    /// mixed into one in `hostile::RATE`; each at every offset that is a
+    /// character boundary of the text, and one past its end. A hostile text
+    /// may hold characters of several bytes, and the recogniser is handed
+    /// only offsets the driver can hand it, which are boundaries.
+    #[test]
+    fn the_recogniser_holds_over_hostile_source() {
+        use borzoi_oracle_harness::hostile::{coverage, source};
+        let census = coverage::open(file!(), "line_source", &[]);
+        let fixed = [
+            "",
+            "#if a\n#else\n#endif\n",
+            "#line 3 \"a.fs\"\r\n# 4\r#nowarn 40 // x\n",
+        ];
+        source::sweep(
+            census,
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+             directives::line::tests::the_recogniser_holds_over_hostile_source",
+            &fixed,
+            arb_source(),
+            |text| {
+                let offsets = (0..=text.len())
+                    .filter(|&i| text.is_char_boundary(i))
+                    .chain([text.len() + 1]);
+                for offset in offsets {
+                    for property in [
+                        check_recogniser_is_total,
+                        check_range_is_within_line,
+                        check_non_line_anchored_returns_none,
+                    ] {
+                        property(text, offset).map_err(|e| format!("at {offset}: {e}"))?;
+                    }
+                }
+                Ok("holds at every boundary")
+            },
+        );
+    }
+
     /// Same identifier universe as the expression-eval tests.
     fn arb_small_expr() -> impl Strategy<Value = Expr> {
         let leaf = prop_oneof![
@@ -1579,42 +1660,21 @@ mod tests {
         /// Totality: the recogniser never panics on arbitrary input or offset.
         #[test]
         fn recogniser_is_total(s in arb_source(), offset in 0usize..80) {
-            let _ = recognise_directive(&s, offset);
+            check_recogniser_is_total(&s, offset)?;
         }
 
         /// When the recogniser returns `Some(_)`, the reported range stays
-        /// within the source and does not cross a line terminator. This is
-        /// the structural guarantee Stage 4's driver relies on: it can resume
-        /// tokenisation at `range.end` without having stepped over a line
-        /// boundary, regardless of which line ending the source uses.
+        /// within the source and does not cross a line terminator.
         #[test]
         fn range_is_within_line(s in arb_source(), offset in 0usize..80) {
-            if let Some(r) = recognise_directive(&s, offset) {
-                let range = match &r {
-                    Ok(ok) => ok.range.clone(),
-                    Err(err) => err.range.clone(),
-                };
-                prop_assert_eq!(range.start, offset);
-                prop_assert!(range.end <= s.len());
-                prop_assert!(range.start <= range.end);
-                prop_assert!(!s[range.start..range.end].contains('\n'));
-                prop_assert!(!s[range.start..range.end].contains('\r'));
-            }
+            check_range_is_within_line(&s, offset)?;
         }
 
-        /// Line-anchored: an offset that is neither 0 nor immediately after
-        /// a line terminator (`\n` or `\r`) is mid-line, so the recogniser
-        /// must return `None`.
+        /// An offset that is neither 0 nor immediately after a line
+        /// terminator is mid-line, so the recogniser returns `None`.
         #[test]
         fn non_line_anchored_returns_none(s in arb_source(), offset in 0usize..80) {
-            if offset > s.len() || offset == 0 {
-                return Ok(());
-            }
-            let prev = s.as_bytes().get(offset - 1).copied();
-            if prev == Some(b'\n') || prev == Some(b'\r') {
-                return Ok(());
-            }
-            prop_assert!(recognise_directive(&s, offset).is_none());
+            check_non_line_anchored_returns_none(&s, offset)?;
         }
 
         /// Round-trip: any well-formed `#if <expr>` line parses back to the
