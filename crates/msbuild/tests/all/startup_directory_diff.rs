@@ -14,7 +14,7 @@
 //!   escapes where it splices this name raw; `HasTrailingSlash`; `Exists`), a
 //!   `<Choose>` arm, an `<Import>` path built from it (and the self-default
 //!   idiom over the name the imported file writes), and a gated `Compile`
-//!   item. Where MSBuild rejects a project, the walk must commit nothing.
+//!   item. Where MSBuild rejects a project, nothing is graded.
 //! - **Without it**, as every evaluation the LSP serves runs, nothing the walk
 //!   commits may move between two of MSBuild's working directories: a value
 //!   that depends on the startup directory is a guess there, never a fact.

@@ -1080,18 +1080,6 @@ pub fn reference_claim(parsed: &ParsedProject) -> (ReferenceClaim, &[ResolvedIte
     }
 }
 
-/// Hold a failed `dotnet msbuild`'s `output` to be MSBuild rejecting
-/// `project`: an error of its evaluation (MSB4xxx). Its command line's and its
-/// host's errors (MSB1xxx, an unknown switch or a crash) are no verdict on the
-/// project, and must not pass for one.
-pub fn assert_project_rejected(output: &str, project: &Path) {
-    assert!(
-        output.contains("error MSB4") && !output.contains("error MSB1"),
-        "dotnet msbuild failed on {} without rejecting it:\n{output}",
-        project.display()
-    );
-}
-
 /// Holds the walk's list (`ours`, in whatever currency the caller grades) to
 /// MSBuild's (`theirs`, in the same currency) under `claim`: equal for
 /// [`ReferenceClaim::Exact`], a subsequence for [`ReferenceClaim::Within`],

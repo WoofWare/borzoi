@@ -180,17 +180,22 @@ for every SDK of `BORZOI_DOTNET_ROOT_SDK11`.
 
 ## What is out of domain
 
-Two kinds of input have no answer to match, so a differential counts them and
-grades nothing borzoi says of them, and a review finding about one needs no
-fix (the maintainer's rulings, #1779):
+Two kinds of input have no answer to match, so nothing borzoi says of one is
+wrong, and a review finding about one needs no fix (the maintainer's rulings,
+#1779):
 
 - **A project MSBuild rejects**, as a build evaluates it (`ProjectInstance`,
-  which `dotnet build` and `dotnet restore` use). A project only design-time
-  evaluation rejects has a build's values, and is graded against them. An
-  answer that moves with MSBuild's working directory is no rejection either.
+  which `dotnet build` and `dotnet restore` use). The unit is one evaluation:
+  a document, its globals, its environment and the directory MSBuild runs from.
+  Where MSBuild rejects from one directory and evaluates from another, the
+  second is graded. A project only design-time evaluation rejects has a build's
+  values, and is graded against them.
 - **A workload file .NET never finishes reading**, such as a flat
   `WorkloadManifest.json` with a comment longer than the segments the SDK reads
   by.
+
+Some differentials still ask that the walk commit nothing for a project MSBuild
+rejects, which is more than this asks. Relax one when a change needs it.
 
 ## Working here
 

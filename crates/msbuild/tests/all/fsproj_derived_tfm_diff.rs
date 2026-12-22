@@ -471,11 +471,16 @@ fn check_point(
     census: &mut Census,
     divergences: &mut Vec<Divergence>,
 ) {
-    let (_, ours, theirs) = evaluate_both(oracle, dir, point, globals);
+    let (xml, ours, theirs) = evaluate_both(oracle, dir, point, globals);
     let case = point.label();
 
     let Some(theirs) = theirs else {
-        // Out of domain: MSBuild has no value to hold ours to.
+        assert!(
+            ours.committed.is_empty(),
+            "certain-implies-exact violated for {case}: MSBuild rejects this \
+             project, but we committed {:?}\n--- xml ---\n{xml}",
+            ours.committed
+        );
         census.msbuild_rejected += 1;
         return;
     };

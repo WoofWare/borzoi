@@ -965,8 +965,9 @@ fn msbuild(start: &mut Start, point: &Point) -> Option<Vec<String>> {
     }
 }
 
-/// Over the points MSBuild evaluates from some start: one it rejects from all
-/// is out of domain, and counts for nothing here.
+/// The points generated, and of them those the walk committed where MSBuild
+/// evaluates: one it rejects from every start counts as uncommitted, so a
+/// generator drifting into rejected documents falls below the floors.
 #[derive(Default)]
 struct Census {
     points: usize,
@@ -991,8 +992,6 @@ struct Violation {
 
 /// What [`grade`] saw at one point.
 struct Seen {
-    /// Whether MSBuild evaluates the document from any of the point's starts.
-    evaluated: bool,
     /// Whether the served with-imports evaluation committed, and MSBuild
     /// evaluates the document from some start.
     served: bool,
@@ -1191,7 +1190,10 @@ fn grade(world: &mut World, point: &Point) -> Seen {
     let with_imports = parse_fsproj_with_imports(&file, &extra, &env, None, globs).ok();
     let served_reads = parse_fsproj_reads(&file, &extra, &env, None, globs, None, &probe).ok();
     let pure = parse_fsproj(&file, &extra, &env).ok();
-    let moved = theirs.iter().any(|answer| answer != &theirs[0]);
+    // Each start is an evaluation of its own, and one that rejects the document
+    // has no answer to differ.
+    let answers: Vec<&Vec<String>> = theirs.iter().flatten().collect();
+    let moved = answers.iter().any(|answer| *answer != answers[0]);
     let own_backslash = point.xml.contains('\\');
     // The message against the first start whose answer contradicts `ours`,
     // and every such start's label.
@@ -1233,7 +1235,7 @@ fn grade(world: &mut World, point: &Point) -> Seen {
     }
     // A claim on a document MSBuild rejects grades nothing, so it covers
     // nothing.
-    let evaluated = theirs.iter().any(Option::is_some);
+    let evaluated = !answers.is_empty();
     let mut served = false;
     let mut violations = Vec::new();
     let mut seed_guesses = Vec::new();
@@ -1317,7 +1319,6 @@ fn grade(world: &mut World, point: &Point) -> Seen {
         }
     }
     Seen {
-        evaluated,
         served,
         moved,
         supplied,
@@ -1658,7 +1659,7 @@ fn expansions_hold_msbuilds_path_fixup() {
         let (source, site) = (point.source, point.site);
         let seen = check_all_absent(&mut world, point);
         let entry = census.entry((source, site)).or_default();
-        entry.points += usize::from(seen.evaluated);
+        entry.points += 1;
         entry.served += usize::from(seen.served);
         entry.moved += usize::from(seen.moved);
         entry.supplied += seen.supplied;
@@ -2008,7 +2009,7 @@ fn fixed_seed_sweep_regresses_nothing_main_answers() {
         let seen = grade(&mut world, point);
         globs.count(point, &seen);
         let entry = census.entry((source, site)).or_default();
-        entry.points += usize::from(seen.evaluated);
+        entry.points += 1;
         entry.served += usize::from(seen.served);
         entry.moved += usize::from(seen.moved);
         violations += seen.violations.len();

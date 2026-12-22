@@ -111,8 +111,6 @@ fn property_values_never_make_the_grammar_throw() {
             }
             outcomes.push(if graded.0.iter().all(|(_, _, v)| *v == Verdict::Exact) {
                 "commits"
-            } else if graded.0.iter().all(|(_, _, v)| *v == Verdict::Rejected) {
-                "rejected"
             } else {
                 "declines"
             });

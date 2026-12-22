@@ -449,6 +449,9 @@ fn the_directory_build_props_gate_vocabulary_is_exact_or_declined() {
     for (name, value) in GATE_VALUES {
         let (ours, theirs) = evaluate_gate(&mut oracle, &dir, value);
         match (&ours, &theirs) {
+            (Some(ours), None) => divergences.push(format!(
+                "  {name} ({value:?}): MSBuild rejects the project, we committed {ours:?}"
+            )),
             (Some(ours), Some(theirs)) if ours != theirs => {
                 committed += 1;
                 divergences.push(format!(
@@ -461,8 +464,7 @@ fn the_directory_build_props_gate_vocabulary_is_exact_or_declined() {
                     imported += 1;
                 }
             }
-            // MSBuild rejects the project (out of domain), or we decline it.
-            (_, None) | (None, _) => {}
+            (None, _) => {}
         }
     }
     eprintln!("directory-build props gate: {committed} committed, {imported} of them imported");
@@ -622,14 +624,15 @@ fn the_directory_build_targets_import_is_exact_or_declined() {
     let dir = tmp.path().join("proj");
     let mut committed = 0usize;
     let mut declined = 0usize;
-    let mut rejected = 0usize;
     let mut divergences = Vec::new();
 
     for case in cases() {
         let (ours, theirs, path) = evaluate(&mut oracle, &dir, &case);
         match (&ours, &theirs) {
-            // Out of domain: MSBuild rejects the project.
-            (_, None) => rejected += 1,
+            (Some(ours), None) => divergences.push(format!(
+                "  {}: MSBuild rejects the project, we committed {ours:?}",
+                case.name
+            )),
             (Some(ours), Some(theirs)) if ours != theirs => {
                 committed += 1;
                 divergences.push(format!(
@@ -641,10 +644,7 @@ fn the_directory_build_targets_import_is_exact_or_declined() {
             (None, _) => declined += 1,
         }
     }
-    eprintln!(
-        "directory-build import: {committed} committed, {declined} declined, {rejected} rejected \
-         by MSBuild"
-    );
+    eprintln!("directory-build import: {committed} committed, {declined} declined");
 
     assert!(
         divergences.is_empty(),

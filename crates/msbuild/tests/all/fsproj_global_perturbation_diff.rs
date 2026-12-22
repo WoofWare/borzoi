@@ -555,7 +555,8 @@ fn global_sets(root: &Path) -> Vec<Vec<(String, String)>> {
 /// One point of the sweep: a document under one global set, evaluated by our
 /// walk served (no startup directory) and supplied with each of the
 /// [`startups`], and by MSBuild started from each — `None` where MSBuild
-/// rejects the document, which grades nothing.
+/// rejects the document, which the contract turns into "we must have committed
+/// nothing".
 struct Point {
     served: OurSide,
     /// Per startup directory, in [`startups`]'s order.
@@ -574,7 +575,12 @@ fn assert_exact(
     xml: &str,
 ) {
     let Some(theirs) = theirs else {
-        // Out of domain: MSBuild rejects the project.
+        assert!(
+            ours.committed.is_empty(),
+            "certain-implies-exact violated: MSBuild {what} rejects this project under \
+             globals {globals:?}, but we committed {:?}\n--- xml ---\n{xml}",
+            ours.committed
+        );
         return;
     };
     for (name, our_value) in &ours.committed {
@@ -729,8 +735,7 @@ struct OurSide {
 /// exactness assertion in [`evaluate_both`] fires on the second set first.
 #[derive(Default)]
 struct CaseCensus {
-    /// `(name, globals index)` pairs we committed a value for, served, under a
-    /// set MSBuild evaluates the document under.
+    /// `(name, globals index)` pairs we committed a value for, served.
     committed: usize,
     /// Global sets under which MSBuild, started in the first startup
     /// directory, evaluates the document rather than rejecting it.
@@ -748,8 +753,7 @@ struct CaseCensus {
 /// in the first startup directory; the `startup_` fields hold the global set
 /// fixed and vary the startup directory.
 struct NameCensus {
-    /// Global sets we committed a value under, of those MSBuild evaluates the
-    /// document under, as are the two counts below.
+    /// Global sets we committed a value under, of [`global_sets`]'s length.
     committed_sets: usize,
     /// Global sets where the name was in our table but its provenance was
     /// untrusted — a modelled decline.
@@ -996,12 +1000,9 @@ fn sweep_case(
     }
 
     let mut census = CaseCensus::default();
-    // The sets MSBuild evaluates the document under: a commit under any other
-    // grades nothing, so it covers nothing either.
-    let graded: Vec<&Point> = points.iter().filter(|p| p.theirs[0].is_some()).collect();
     for (globals, point) in sets.iter().zip(&points) {
+        census.committed += point.served.committed.len();
         if point.theirs[0].is_some() {
-            census.committed += point.served.committed.len();
             census.evaluated_sets += 1;
         } else {
             let names: Vec<&str> = globals.iter().map(|(name, _)| name.as_str()).collect();
@@ -1016,7 +1017,7 @@ fn sweep_case(
             .filter_map(|p| p.theirs[0].as_ref())
             .filter_map(|t| t.get(*name))
             .collect();
-        let our_values: BTreeSet<&String> = graded
+        let our_values: BTreeSet<&String> = points
             .iter()
             .filter_map(|p| p.served.committed.get(*name))
             .collect();
@@ -1035,9 +1036,7 @@ fn sweep_case(
             let ours: BTreeSet<&String> = point
                 .supplied
                 .iter()
-                .zip(&point.theirs)
-                .filter(|(_, theirs)| theirs.is_some())
-                .filter_map(|(o, _)| o.committed.get(*name))
+                .filter_map(|o| o.committed.get(*name))
                 .collect();
             startup.1 += usize::from(ours.len() >= 2);
             startup.2 += usize::from(point.served.untrusted.contains(*name));
@@ -1046,15 +1045,15 @@ fn sweep_case(
         census.by_name.insert(
             (*name).to_string(),
             NameCensus {
-                committed_sets: graded
+                committed_sets: points
                     .iter()
                     .filter(|p| p.served.committed.contains_key(*name))
                     .count(),
-                untrusted_sets: graded
+                untrusted_sets: points
                     .iter()
                     .filter(|p| p.served.untrusted.contains(*name))
                     .count(),
-                absent_sets: graded
+                absent_sets: points
                     .iter()
                     .filter(|p| p.served.absent.contains(*name))
                     .count(),
@@ -1615,17 +1614,6 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                         let names: Vec<String> = READ.iter().map(|n| (*n).to_string()).collect();
                         let theirs = oracle.project(&xml, &names, Some(&project_path), globals);
                         let supplied = globals.iter().any(|(k, _)| k == name);
-                        // Entered even for a project MSBuild rejects, which is
-                        // out of domain and counts for nothing: a dimension it
-                        // always rejects shows below as never committed.
-                        let row = census
-                            .entry(format!(
-                                "name={name} gate={gate} late={late} hidden={hidden} global={supplied}"
-                            ))
-                            .or_default();
-                        let Some(theirs) = theirs.as_ref() else {
-                            continue;
-                        };
                         for read_name in READ {
                             let claim = match parsed.property(read_name) {
                                 PropertyRead::Value(v) => Some(v),
@@ -1633,6 +1621,10 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                                 _ => None,
                             };
                             if *read_name == "Out" {
+                                let key = format!(
+                                    "name={name} gate={gate} late={late} hidden={hidden} global={supplied}"
+                                );
+                                let row = census.entry(key).or_default();
                                 row.0 += 1;
                                 row.1 += usize::from(claim.is_some());
                                 if *hidden == "none" && claim.is_none() {
@@ -1643,6 +1635,12 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                                 }
                             }
                             let Some(claim) = claim else { continue };
+                            let theirs = theirs.as_ref().unwrap_or_else(|| {
+                                panic!(
+                                    "MSBuild rejects this project under {globals:?}, but we \
+                                     committed {read_name} = {claim:?}\n{xml}"
+                                )
+                            });
                             assert_eq!(
                                 Some(&claim),
                                 theirs.get(*read_name),

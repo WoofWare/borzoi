@@ -2178,8 +2178,8 @@ fn imports_that_may_fail_commit_only_what_msbuild_evaluates() {
 /// where MSBuild evaluates it, where it never does, and where only a gate the
 /// walk cannot decide says which; each position also after content the walk
 /// did not see, and inside an imported file. MSBuild rejects the whole project
-/// when it evaluates one, so a project it rejects must commit nothing, one it
-/// evaluates must commit only its values, and a rejection the walk claims
+/// when it evaluates one, which grades nothing. One a build evaluates must
+/// commit only its values, and a rejection the walk claims
 /// ([`RejectionCertainty::Certain`]) must be MSBuild's. Where nothing the walk
 /// cannot decide stands between the condition and a position MSBuild never
 /// evaluates, the walk must not withdraw either.
@@ -2188,8 +2188,7 @@ fn imports_that_may_fail_commit_only_what_msbuild_evaluates() {
 /// rejection model is: it evaluates an item's condition under a false
 /// `<ItemGroup>`, and an `Include` item's metadata's under a false item, which
 /// a build never reads. Every project a build rejects, design-time evaluation
-/// rejects too, so withdrawing what it rejects commits nothing a build
-/// rejects; the count of projects only design-time evaluation rejects is
+/// rejects too; the count of projects only design-time evaluation rejects is
 /// printed.
 #[test]
 fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
