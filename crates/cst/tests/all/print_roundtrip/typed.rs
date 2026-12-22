@@ -1965,6 +1965,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             alts.push(rule(3, ty, sc, d, |_, sc, d| computation::<V>(sc, d)));
+            alts.push(rule(1, ty, sc, d, |_, sc, d| custom_operations::<V>(sc, d)));
         }
         Ty::Record => {
             alts.push(rule(2, ty, sc, d, |_, sc, d| {
@@ -2347,6 +2348,34 @@ fn computation<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
         .prop_map(|(builder, body)| Expr::Computation {
             builder: bx(builder),
             body: Box::new(body),
+        })
+        .boxed()
+}
+
+/// `picker { pick e w … }`: one or two uses of the prelude's custom operation
+/// of two arguments, which F# reads off the statement's application. Nothing
+/// else stands in the body, as a custom operation takes few statements beside
+/// it.
+fn custom_operations<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
+    let pick = || {
+        (expr::<V>(&Ty::Int, sc, d), expr::<V>(&Ty::Str, sc, d)).prop_map(|(x, y)| {
+            let e = Expr::App {
+                func: bx(Expr::App {
+                    func: bx(name("pick")),
+                    arg: bx(x),
+                }),
+                arg: bx(y),
+            };
+            Stmt::Expr(StmtExpr::new(e).expect("an application needs no parentheses"))
+        })
+    };
+    (prop::option::of(pick()), pick())
+        .prop_map(|(first, last)| Expr::Computation {
+            builder: bx(name("picker")),
+            body: Box::new(Comp::<V, InBuilder> {
+                init: first.into_iter().map(CompItem::Stmt).collect(),
+                last,
+            }),
         })
         .boxed()
 }

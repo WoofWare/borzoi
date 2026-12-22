@@ -30,7 +30,7 @@
 //! Elsewhere layout matters only between declarations: each starts its own
 //! line, and a nested module's declarations are indented two columns past it.
 
-use crate::names::{EntityPath, Ident, LongIdent, Operator, TyparName, ValueName};
+use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
     Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings, ListBody,
@@ -559,10 +559,18 @@ impl Printer {
         }
     }
 
-    /// What an application applies. A name or member access is bare: in
-    /// parentheses, F#'s checker makes a method a function value before
-    /// applying it, which loses its named and optional arguments and its
-    /// overloads. Each is atomic, so it needs no parentheses to stay the head.
+    /// What an application applies. A name, a member access or another
+    /// application is bare: in parentheses, F#'s checker makes a method a
+    /// function value before applying it, which loses its named and optional
+    /// arguments and its overloads, and checks an application without the
+    /// arguments that follow it, so that a custom operation (`pick (1) (2)`)
+    /// is none and a function's arity is not met. Each stays the head without
+    /// parentheses: the first two are atomic, and application associates to
+    /// the left. An operator that is only ever prefix is another application,
+    /// and binds tighter than the one it heads (`!(f) (a)`); one that is also
+    /// infix binds looser (`-(f) (a)` negates `f a`), so F# takes it as a head
+    /// only in parentheses, as it does what is left but an operator's value,
+    /// which it reads alike either way.
     fn head<V: Version>(&mut self, func: &Expr<V>) {
         match func {
             Expr::Name(name) => self.long_ident(name),
@@ -571,6 +579,12 @@ impl Printer {
                 self.out.push('.');
                 self.ident(field);
             }
+            Expr::App { .. }
+            | Expr::MethodApp { .. }
+            | Expr::Prefix {
+                op: PrefixOperator::PrefixOnly(_),
+                ..
+            } => self.expr_bare(func),
             _ => self.expr(func),
         }
     }
@@ -1535,6 +1549,41 @@ mod tests {
             arg: Box::new(name("b")),
         };
         assert_eq!(let_x(call), "let x = ((1).A (b))\n");
+    }
+
+    #[test]
+    fn an_application_that_heads_an_application_is_bare() {
+        let app = |func, arg| Expr::App {
+            func: Box::new(func),
+            arg: Box::new(arg),
+        };
+        let list = |func| Expr::MethodApp {
+            func: Box::new(func),
+            args: Args::Positional(Vec2::new(name("a"), name("b"), Vec::new())),
+        };
+        let unit = || Expr::Const(Const::Unit);
+        for (e, printed) in [
+            (app(app(name("f"), name("a")), name("b")), "f (a) (b)"),
+            (
+                app(app(app(name("f"), name("a")), unit()), name("b")),
+                "f (a) () (b)",
+            ),
+            (app(list(name("f")), name("c")), "f ((a), (b)) (c)"),
+            (list(app(name("f"), name("c"))), "f (c) ((a), (b))"),
+            // An argument keeps its parentheses, and so does a head that is
+            // no application.
+            (app(name("f"), app(name("g"), name("a"))), "f (g (a))"),
+            (
+                app(app(Expr::Lazy(Box::new(name("f"))), name("a")), name("b")),
+                "(lazy (f)) (a) (b)",
+            ),
+            (
+                app(app(computation(ret("f")), name("a")), name("b")),
+                "(async { return (f) }) (a) (b)",
+            ),
+        ] {
+            assert_eq!(let_x(e), format!("let x = ({printed})\n"));
+        }
     }
 
     #[test]

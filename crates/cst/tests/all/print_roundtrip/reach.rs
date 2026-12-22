@@ -2,16 +2,16 @@
 //! only F#'s checker reads.
 //!
 //! The printer parenthesises every expression and pattern, with exceptions.
-//! Six of them are spellings whose parentheses F#'s parser reads as nothing
+//! Seven of them are spellings whose parentheses F#'s parser reads as nothing
 //! and its checker as a difference, so a printer that wrote the parentheses
 //! would print a file that parses back to the tree it was given and means
-//! something else. Five differ in what type-checks ([`Site`]), and are this
-//! module's. The sixth is a unit parameter, whose two spellings both check
+//! something else. Six differ in what type-checks ([`Site`]), and are this
+//! module's. The seventh is a unit parameter, whose two spellings both check
 //! and differ in what is compiled, so no error shows it and no generated
 //! file grades it: [`super::unit_parameter`] holds a closed table of it to
 //! FCS's typed tree. [`super::lower`] refuses each parenthesised spelling,
 //! which shows the round trip a printer that writes one; but that refusal is
-//! this oracle's own transcription of the checker's rule, and the six are all
+//! this oracle's own transcription of the checker's rule, and the seven are all
 //! of its refusals of a spelling in parentheses but a computation
 //! expression's statement, which [`super::statements`] grades exhaustively.
 //!
@@ -43,9 +43,10 @@
 //! ([`Reading::CountedAlike`]). That the checker rejects every other file
 //! holding a counted shape, once the site is in parentheses, rests on what
 //! the errors are: each is one the site's own text draws wherever it stands,
-//! a rule of syntax (FS3350, FS3521) or the arity, the overloads or the type
-//! of the prelude's `B` and `Meth` and of F#'s `ToString`, which no name the
-//! generator binds hides (`no_drawn_name_hides_a_shape`).
+//! a rule of syntax (FS3350, FS3521), the arity, the overloads or the type
+//! of the prelude's `B` and `Meth` and of F#'s `ToString`, or the prelude's
+//! custom operation `pick`, which no name the generator binds hides
+//! (`no_drawn_name_hides_a_shape`).
 //!
 //! The default run is held to a second reach here, by the same census: an
 //! active pattern's arguments that F# reads as expressions ([`Argument`]),
@@ -56,13 +57,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use borzoi_print::names::{EntityName, Ident, LongIdent, VarName};
+use borzoi_print::names::{EntityName, Ident, LongIdent, Operator, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, LetBindings,
-    ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NestedModule,
-    Pat, Range, RecDecls, Stmt, Type,
+    CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
+    LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
+    NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -90,6 +91,10 @@ pub enum Site {
     /// name. `(Meth.F) (…)` makes the method a function value first, which
     /// has no optional or named parameter (FS0001).
     Callee,
+    /// `pick e w`: a custom operation applied to two arguments. F# reads the
+    /// operation off the application's head, and `(pick e) w` has none there,
+    /// so it is no use of the operation (FS3095 before another, else FS0708).
+    ApplicationHead,
     /// `:? t as x` in a clause whose guard or result holds `(x : t)`, the
     /// alias annotated with the type tested, outside every construct that
     /// binds names; and `:? t as c`, the alias a constant. `(:? t) as x`
@@ -105,9 +110,10 @@ pub enum Site {
 }
 
 impl Site {
-    const ALL: [Site; 5] = [
+    const ALL: [Site; 6] = [
         Site::UnitArgument,
         Site::Callee,
+        Site::ApplicationHead,
         Site::TypeTestAlias,
         Site::VariableAlias,
         Site::RecursiveWildcard,
@@ -117,9 +123,11 @@ impl Site {
     fn applies<V: Version>(self) -> bool {
         match self {
             Site::VariableAlias => V::NonVariablePatternsToRightOfAsPatterns::WITNESS.is_none(),
-            Site::UnitArgument | Site::Callee | Site::TypeTestAlias | Site::RecursiveWildcard => {
-                true
-            }
+            Site::UnitArgument
+            | Site::Callee
+            | Site::ApplicationHead
+            | Site::TypeTestAlias
+            | Site::RecursiveWildcard => true,
         }
     }
 }
@@ -607,8 +615,8 @@ fn annotates_a_type_tests_alias<V: Version>(c: &MatchClause<V>) -> bool {
 }
 
 /// The sites `file` holds, each in a shape of its own ([`Site`]). The shapes
-/// are read as [`typed`](super::typed) draws them: `B` and `Meth` are the
-/// prelude's. A type test's alias is counted whatever the type of the test's
+/// are read as [`typed`](super::typed) draws them: `B`, `Meth` and `pick` are
+/// the prelude's. A type test's alias is counted whatever the type of the test's
 /// subject.
 pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
     let mut out = BTreeSet::new();
@@ -623,6 +631,10 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
                 }
                 _ => {}
             }
+        }
+        Node::Expr(Expr::App { func, .. }) if matches!(&**func, Expr::App { func, .. } if names(func, "pick")) =>
+        {
+            out.insert(Site::ApplicationHead);
         }
         Node::Expr(Expr::MethodApp { func, args }) if names(func, "Meth.F") => {
             let third = match args {
@@ -877,6 +889,22 @@ fn var<V: Version>(x: &str) -> AsAlias<V> {
     AsAlias::Var(VarName::new(ident(x)).expect("a variable's name"))
 }
 
+/// `picker { pick x w … }`, a use of the custom operation for each of `xs`.
+fn picks<V: Version>(xs: &[&str]) -> ImplFile<V> {
+    let pick = |x: &&str| {
+        let e = apply(apply(name("pick"), name(x)), name("w"));
+        Stmt::Expr(StmtExpr::new(e).expect("an application needs no parentheses"))
+    };
+    let (last, init) = xs.split_last().expect("a use");
+    expr_file(ignore(Expr::Computation {
+        builder: Box::new(name("picker")),
+        body: Box::new(Comp::<V, InBuilder> {
+            init: init.iter().map(|x| CompItem::Stmt(pick(x))).collect(),
+            last: pick(last),
+        }),
+    }))
+}
+
 /// One row for each shape [`sites`] counts, and rows for shapes of each site
 /// that it does not count.
 fn rows<V: Version>() -> Vec<Row<V>> {
@@ -1024,6 +1052,43 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             ))),
             "Meth.F",
             "(Meth.F)",
+        ),
+        row(
+            Site::ApplicationHead,
+            Counted(&[708]),
+            picks(&["a"]),
+            "pick (a)",
+            "(pick (a))",
+        ),
+        // Beside another use: before it, what is no use has a use after it;
+        // after it, F# reads what is no use as the body of a loop.
+        row(
+            Site::ApplicationHead,
+            Counted(&[3095]),
+            picks(&["a", "b"]),
+            "pick (a)",
+            "(pick (a))",
+        ),
+        row(
+            Site::ApplicationHead,
+            Counted(&[708]),
+            picks(&["a", "b"]),
+            "pick (b)",
+            "(pick (b))",
+        ),
+        // A function's application is the same either way.
+        row(
+            Site::ApplicationHead,
+            Alike,
+            expr_file(ignore(apply(
+                apply(
+                    Expr::OpValue(Operator::new("+").expect("an operator")),
+                    name("a"),
+                ),
+                name("b"),
+            ))),
+            "(( + )) (a)",
+            "((( + )) (a))",
         ),
         type_test_row(Counted(&[1]), var("x"), None, ignore(typed_int(name("x")))),
         // In the guard.
@@ -1582,6 +1647,11 @@ mod default_run {
     }
 
     #[test]
+    fn application_head() {
+        assert_reach(Site::ApplicationHead);
+    }
+
+    #[test]
     fn type_test_alias() {
         assert_reach(Site::TypeTestAlias);
     }
@@ -1725,7 +1795,7 @@ fn an_unrejected_type_test_is_reported() {
 /// value's or in the type namespace.
 #[test]
 fn no_drawn_name_hides_a_shape() {
-    for name in ["B", "Meth", "ToString"] {
+    for name in ["B", "Meth", "ToString", "pick", "picker"] {
         assert!(!BINDERS.contains(&name), "{name} is a binder");
         assert!(!TYPE_NAMES.contains(&name), "{name} is a type's name");
     }
