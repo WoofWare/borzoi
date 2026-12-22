@@ -80,6 +80,7 @@ mod sdk_resolution_override_classification;
 mod served_precedence_abutting_grid;
 mod served_precedence_table;
 mod served_reference_grid;
+mod subscriber_scopes;
 mod syntactic_diagnostics_diff;
 mod unbuilt_reference_answers;
 mod walk_stack_bound;
