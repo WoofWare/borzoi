@@ -25,6 +25,11 @@ accessor-trace = []
 # the rowan reference differential (`tests/all/flat_tree_reference.rs`).
 # Test-only, on for this crate's own tests through the self-reference below.
 rowan-reference = ["dep:rowan"]
+# FCS's own parser tables (`parser::fsyacc`), checked in from the
+# FSharp.Compiler.Service package the differentials run against, to grade our
+# parser's recovery by. Test-only, on for this crate's own tests through the
+# self-reference below.
+fsyacc-reference = []
 # Asserts on every lex that the raw token table rebuilds exactly the stream of
 # the full-trivia driver iterator, which runs the same preprocessor through a
 # queue (`docs/token-pipeline-soa-plan.md`, D7).
@@ -79,6 +84,7 @@ unstable-preview = []
 [dev-dependencies]
 borzoi-cst = { path = ".", features = [
     "accessor-trace",
+    "fsyacc-reference",
     "rowan-reference",
     "token-reference",
     "walk-reference",
