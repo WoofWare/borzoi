@@ -294,9 +294,10 @@ impl Observer {
         let mut counts = self.counts.get();
         match &observation {
             Observation::Text(_) | Observation::Prefix { .. } => counts.opens += 1,
-            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Stamp(_) => {
+            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Identity(_) => {
                 counts.stats += 1;
             }
+            Observation::Stamp(_) => counts.opens += 1,
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
             // No file-system call: its asker counts its asks.
@@ -423,23 +424,30 @@ impl Read {
     /// Whether the query, asked of the host's file system now, gets the
     /// answer recorded.
     ///
-    /// A racy stamp ([`FileStamp::racy`]) holds only while the file's bytes
-    /// are the ones the read that took it saw, which it carries a digest of
-    /// when a whole-file read took it; otherwise it never holds: the file
-    /// may have changed since within the same timestamp tick. The stamp of
-    /// a file a whole-file read could not read ([`FileStamp::unreadable`])
-    /// is asked again as that read ([`read_stamped_now`]): asked as a
-    /// `stat`, it would succeed, and never hold. A hostfxr answer
-    /// ([`Observation::Hostfxr`]) is no file-system query, so it never holds
-    /// here: only the caller that asked hostfxr can ask it again.
+    /// A whole-file read's stamp ([`Observation::Stamp`]) holds while the
+    /// file, the same device and inode, holds the bytes the read saw, read
+    /// again: with no record of the watch events since the read, nothing
+    /// lets a stamp speak for the bytes, since a change may leave it where
+    /// it was (within the same timestamp tick, or on a volume whose stamps
+    /// do not move). A caller that knows the events confirms through its
+    /// own checker instead. The stamp of a file a whole-file read could not read
+    /// ([`StampedRead::Unreadable`]) is asked again as that read
+    /// ([`read_stamped_now`]): asked as a `stat`, it would succeed, and never
+    /// hold. A hostfxr answer ([`Observation::Hostfxr`]) is no file-system
+    /// query, so it never holds here: only the caller that asked hostfxr can
+    /// ask it again.
     pub fn still_holds(&self) -> bool {
         match &self.observation {
-            Observation::Stamp(Ok(stamp)) if stamp.unreadable => {
-                same_unreadable(stamp, &read_stamped_now(&self.path))
-            }
-            Observation::Stamp(Ok(stamp)) if stamp.racy => stamp
-                .digest
-                .is_some_and(|digest| racy_content_now(&self.path, digest).0),
+            Observation::Stamp(Ok(recorded)) => match recorded.read {
+                StampedRead::Unreadable => {
+                    same_unreadable(&recorded.stamp, &read_stamped_now(&self.path))
+                }
+                StampedRead::Bytes(digest) => match racy_content_now(&self.path, digest) {
+                    (true, Ok(now)) => now.id() == recorded.stamp.id(),
+                    _ => false,
+                },
+            },
+            Observation::Stamp(Err(failure)) => stamp_of(&self.path).as_ref() == Err(failure),
             _ => answer_now(&self.path, &self.observation).as_ref() == Some(&self.observation),
         }
     }
@@ -485,11 +493,16 @@ pub enum Observation {
     Listing(Result<Vec<Listed>, Failure>),
     /// The path with every symlink resolved (`realpath`).
     Canonical(Result<PathBuf, Failure>),
-    /// The file's identity and when it last changed (`stat`), for a reader
-    /// that keeps neither its bytes nor their digest: one that reads a large
-    /// binary file ([`read_stamped`]), or reads it through a cache keyed by
-    /// its stamp ([`stamp`]).
-    Stamp(Result<FileStamp, Failure>),
+    /// A whole-file read, for a reader of a large binary file that keeps
+    /// neither its bytes nor its text ([`read_stamped`]), or that reads it
+    /// through a cache of what such a read computed ([`record_cached_read`]):
+    /// the stamp the open file had before it was read, and the digest of the
+    /// bytes read, or that they could not be read.
+    Stamp(Result<ReadStamp, Failure>),
+    /// The device and inode of the file the path leads to, following
+    /// symlinks (`stat`), for a reader that keeps nothing else of the file
+    /// ([`identity`]).
+    Identity(Result<FileId, Failure>),
     /// The file's first `limit` bytes, or all of them when it is shorter
     /// ([`read_prefix`]), for a reader of a binary header: what it learns is
     /// those bytes, so the answer is their digest. A file written again with
@@ -526,7 +539,7 @@ impl Observation {
     /// Whether this is a stamp taken within [`STAMP_RACY_WINDOW`] of the
     /// file's last change, which no later observation can confirm.
     pub fn is_racy_stamp(&self) -> bool {
-        matches!(self, Observation::Stamp(Ok(stamp)) if stamp.racy)
+        matches!(self, Observation::Stamp(Ok(recorded)) if recorded.stamp.racy)
     }
 }
 
@@ -543,7 +556,8 @@ pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
         Observation::LinkKind(_) => Observation::LinkKind(link_kind_of(path)),
         Observation::Listing(_) => Observation::Listing(listed(&listing_of(path))),
         Observation::Canonical(_) => Observation::Canonical(canonical_of(path)),
-        Observation::Stamp(_) => Observation::Stamp(stamp_of(path)),
+        Observation::Stamp(_) => read_stamped_now(path),
+        Observation::Identity(_) => Observation::Identity(stamp_of(path).map(|stamp| stamp.id())),
         Observation::Prefix { limit, .. } => Observation::Prefix {
             limit: *limit,
             answer: bytes_answer(&prefix_of(path, *limit)),
@@ -612,11 +626,14 @@ pub const STAMP_RACY_WINDOW: std::time::Duration = std::time::Duration::from_sec
 /// Two writes of the same size within one timestamp tick leave every field
 /// the same, so a stamp taken within [`STAMP_RACY_WINDOW`] of the file's
 /// last change, or on a host with no change time, is `racy`: it speaks for
-/// the file only at the moment it was taken. A racy stamp a whole-file read
-/// took ([`read_stamped`]) carries a digest of the bytes the read saw, and
-/// holds again exactly while the file's bytes are those (git's rule for a
-/// racy index entry: compare the contents); any other racy stamp never
-/// holds again ([`Read::still_holds`]).
+/// the file only at the moment it was taken. A whole-file read's stamp
+/// ([`ReadStamp`]) carries a digest of the bytes the read saw, and a racy
+/// one holds again exactly while the file's bytes are those (git's rule for
+/// a racy index entry: compare the contents). [`Read::still_holds`], which
+/// knows no watch events, confirms every whole-file read so.
+///
+/// Off Unix, `std` exposes no device, inode or change time: every stamp
+/// there is `(0, 0)` and racy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FileStamp {
     pub dev: u64,
@@ -625,16 +642,43 @@ pub struct FileStamp {
     pub mtime_ns: i128,
     pub ctime_ns: Option<i128>,
     pub racy: bool,
-    /// A 128-bit hash of the bytes the read that took this stamp saw
-    /// ([`bytes_digest`]), recorded only for a racy stamp a whole-file read
-    /// took.
-    pub digest: Option<u128>,
-    /// The whole-file read this stamp was taken for failed: the file could be
-    /// `stat`ed and not opened or read ([`read_stamped`]). Such a read
+}
+
+/// The device and inode of a file ([`Observation::Identity`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FileId {
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// What a whole-file read records ([`Observation::Stamp`]): the stamp the
+/// open file had before it was read, and what the read found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ReadStamp {
+    pub stamp: FileStamp,
+    pub read: StampedRead,
+}
+
+/// What a whole-file read under a [`ReadStamp`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum StampedRead {
+    /// The bytes it read, as their digest ([`bytes_digest`]).
+    Bytes(u128),
+    /// The file could be `stat`ed and not opened or read. Such a read
     /// depends on the file staying unreadable, which only that read can say:
     /// a permission is no stamp field, and an I/O error can clear with none
     /// moving.
-    pub unreadable: bool,
+    Unreadable,
+}
+
+impl FileStamp {
+    /// The file's device and inode.
+    pub fn id(&self) -> FileId {
+        FileId {
+            dev: self.dev,
+            ino: self.ino,
+        }
+    }
 }
 
 impl FileStamp {
@@ -651,8 +695,6 @@ impl FileStamp {
             mtime_ns,
             ctime_ns,
             racy: racy(mtime_ns, ctime_ns),
-            digest: None,
-            unreadable: false,
         }
     }
 
@@ -670,14 +712,12 @@ impl FileStamp {
             mtime_ns,
             ctime_ns: None,
             racy: true,
-            digest: None,
-            unreadable: false,
         }
     }
 }
 
-/// A 128-bit hash of `bytes`, as [`TextDigest`] hashes a text: what a racy
-/// stamp's read saw ([`FileStamp::digest`]).
+/// A 128-bit hash of `bytes`, as [`TextDigest`] hashes a text: what a
+/// whole-file read saw ([`StampedRead::Bytes`]).
 pub fn bytes_digest(bytes: &[u8]) -> u128 {
     let half = |salt: u8| {
         let mut hasher = std::hash::DefaultHasher::new();
@@ -689,11 +729,11 @@ pub fn bytes_digest(bytes: &[u8]) -> u128 {
 }
 
 /// What [`read_stamped`] would record for `path` now, without recording it:
-/// the stamp the open file had before it was read, the read's failure if it
-/// failed after that, and for a racy stamp a digest of the bytes.
+/// the stamp the open file had before it was read, and a digest of the
+/// bytes, or that the read failed after that.
 pub fn read_stamped_now(path: &Path) -> Observation {
     let (stamp, bytes) = stamped_bytes(path);
-    Observation::Stamp(recorded_stamp(path, stamp, &bytes))
+    Observation::Stamp(recorded_stamp(path, stamp, bytes.as_deref()).0)
 }
 
 /// Whether `now`, a whole-file read's record ([`read_stamped_now`]), is the
@@ -702,44 +742,53 @@ pub fn read_stamped_now(path: &Path) -> Observation {
 /// digest is for a readable racy one, so a stamp racy then or now holds
 /// while the read keeps failing.
 pub fn same_unreadable(recorded: &FileStamp, now: &Observation) -> bool {
-    let Observation::Stamp(Ok(now)) = now else {
+    let Observation::Stamp(Ok(ReadStamp {
+        stamp: now,
+        read: StampedRead::Unreadable,
+    })) = now
+    else {
         return false;
     };
-    now.unreadable
-        && FileStamp {
-            racy: recorded.racy,
-            ..*now
-        } == *recorded
+    FileStamp {
+        racy: recorded.racy,
+        ..*now
+    } == *recorded
 }
 
-/// The stamp a whole-file read of `path` records ([`read_stamped`]): the
-/// open file's stamp, with a digest of the bytes read when it is racy; and
-/// when the file could not be opened or read, its stamp marked
-/// [`FileStamp::unreadable`] (taken by a `stat`, when it could not be
-/// opened), or the `stat`'s failure, as [`stamp`] would record it.
+/// What a whole-file read of `path` records ([`read_stamped`]), and the
+/// digest of the bytes it read: the open file's stamp, with that digest;
+/// and when the file could not be opened or read, its stamp marked
+/// [`StampedRead::Unreadable`] (taken by a `stat`, when it could not be
+/// opened), or the `stat`'s failure.
 fn recorded_stamp(
     path: &Path,
     stamp: Result<FileStamp, Failure>,
-    bytes: &Result<Vec<u8>, Failure>,
-) -> Result<FileStamp, Failure> {
-    let unreadable = |stamp: FileStamp| FileStamp {
-        unreadable: true,
-        ..stamp
+    bytes: Result<&[u8], &Failure>,
+) -> (Result<ReadStamp, Failure>, Option<u128>) {
+    let unreadable = |stamp: FileStamp| ReadStamp {
+        stamp,
+        read: StampedRead::Unreadable,
     };
     match (stamp, bytes) {
-        (Ok(stamp), Ok(bytes)) if stamp.racy => Ok(FileStamp {
-            digest: Some(bytes_digest(bytes)),
-            ..stamp
-        }),
-        (Ok(stamp), Ok(_)) => Ok(stamp),
-        (Ok(stamp), Err(_)) => Ok(unreadable(stamp)),
-        (Err(_), _) => stamp_of(path).map(unreadable),
+        (Ok(stamp), Ok(bytes)) => {
+            let digest = bytes_digest(bytes);
+            (
+                Ok(ReadStamp {
+                    stamp,
+                    read: StampedRead::Bytes(digest),
+                }),
+                Some(digest),
+            )
+        }
+        (Ok(stamp), Err(_)) => (Ok(unreadable(stamp)), None),
+        (Err(_), _) => (stamp_of(path).map(unreadable), None),
     }
 }
 
-/// Whether the file at `path`, read whole now, holds the bytes a racy stamp
-/// recorded as `digest` ([`FileStamp::digest`]), and the stamp the open file
-/// had before it was read: what a racy whole-file read is confirmed by.
+/// Whether the file at `path`, read whole now, holds the bytes a
+/// whole-file read recorded as `digest` ([`StampedRead::Bytes`]), and the
+/// stamp the open file had before it was read: what such a read is
+/// confirmed by when its stamp cannot speak for it.
 pub fn racy_content_now(path: &Path, digest: u128) -> (bool, Result<FileStamp, Failure>) {
     let (stamp, bytes) = stamped_bytes(path);
     let same = bytes.is_ok_and(|bytes| bytes_digest(&bytes) == digest);
@@ -1225,25 +1274,67 @@ pub fn canonicalize(observer: &Observer, path: &Path) -> Result<PathBuf, Failure
     result
 }
 
-/// The file's [`FileStamp`]: [`std::fs::metadata`].
-pub fn stamp(observer: &Observer, path: &Path) -> Result<FileStamp, Failure> {
-    let result = stamp_of(path);
-    observer.record(path, Observation::Stamp(result.clone()));
+/// The device and inode of the file at `path` ([`std::fs::metadata`]), for
+/// a reader that keeps nothing else of it.
+pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
+    let result = stamp_of(path).map(|stamp| stamp.id());
+    observer.record(path, Observation::Identity(result.clone()));
     result
 }
 
+/// The file's [`FileStamp`] ([`std::fs::metadata`]), counted as a `stat`
+/// and recorded as nothing: for a reader that records what it then depends
+/// on under the stamp itself ([`record_cached_read`]), or that no read set
+/// observes, which keys a cache of its own by the stamp.
+pub fn stat(observer: &Observer, path: &Path) -> Result<FileStamp, Failure> {
+    let mut counts = observer.counts.get();
+    counts.stats += 1;
+    observer.counts.set(counts);
+    stamp_of(path)
+}
+
+/// Record that a whole-file read of `path`, which `stat` found at `stamp`
+/// ([`stat`]), read bytes whose digest is `digest`, as [`read_stamped`]
+/// would: for a reader that serves what such a read computed from a cache
+/// keyed by the stamp, which kept the digest of the bytes it was computed
+/// from. The stamp speaks for those bytes only where the file is trusted
+/// to keep its bytes while its stamp stands; the read recorded holds only
+/// while the file holds them ([`Read::still_holds`]). Nothing is counted:
+/// the `stat` was.
+pub fn record_cached_read(observer: &Observer, path: &Path, stamp: FileStamp, digest: u128) {
+    observer.push(
+        path,
+        Observation::Stamp(Ok(ReadStamp {
+            stamp,
+            read: StampedRead::Bytes(digest),
+        })),
+    );
+}
+
 /// [`std::fs::read`], recorded as the stamp the open file had before it was
-/// read rather than as a digest of the bytes: for a large binary file that a
-/// caller reads whole and need not hash. A write that lands after the stamp
-/// moves it, so the stamp never speaks for bytes the read did not see. A
-/// racy stamp, which cannot speak for them, carries a digest of the bytes
-/// instead ([`FileStamp::digest`]). A read that fails after the stamp is
-/// recorded with its failure.
+/// read and a digest of the bytes ([`ReadStamp`]): for a large binary file
+/// that a caller reads whole and does not keep. A write that lands after the
+/// stamp moves it, so the stamp never speaks for bytes the read did not
+/// see. A read that fails after the stamp is recorded with its failure.
 pub fn read_stamped(observer: &Observer, path: &Path) -> Result<Vec<u8>, Failure> {
+    read_stamped_digest(observer, path).map(|(bytes, _)| bytes)
+}
+
+/// [`read_stamped`], with the digest of the bytes it recorded.
+pub fn read_stamped_digest(observer: &Observer, path: &Path) -> Result<(Vec<u8>, u128), Failure> {
     let (stamp, bytes) = stamped_bytes(path);
-    let recorded = recorded_stamp(path, stamp, &bytes);
+    let (recorded, digest) = recorded_stamp(path, stamp, bytes.as_deref());
     observer.record_open(path, Observation::Stamp(recorded));
-    bytes
+    let bytes = bytes?;
+    let digest = digest.expect("a whole-file read that succeeded records its bytes' digest");
+    Ok((bytes, digest))
+}
+
+/// The file's [`FileStamp`] now ([`std::fs::metadata`]), without recording
+/// or counting it: what a caller that counts its own queries asks a
+/// whole-file read's stamp again with.
+pub fn stamp_now(path: &Path) -> Result<FileStamp, Failure> {
+    stamp_of(path)
 }
 
 /// The first `limit` bytes of the file at `path`, or all of them when it is
@@ -1412,34 +1503,61 @@ mod tests {
     use super::host_fs::HostPath as _;
     use super::*;
 
-    /// A stamped read records the stamp the file had when it was read, which
-    /// [`stamp`] reads alike, as one query. A file changed within
-    /// [`STAMP_RACY_WINDOW`] of the stamp gives a racy one, which never
-    /// holds, unchanged or not; past the window the stamp holds until a
-    /// rewrite, at the same size, moves it. An absent file is recorded absent
-    /// by both.
+    /// A stamped read records the stamp the file had when it was read, with
+    /// a digest of its bytes, as one query, and an identity read records the
+    /// file's device and inode. A file changed within [`STAMP_RACY_WINDOW`]
+    /// of the stamp gives a racy one; past the window the stamp holds until
+    /// a rewrite, at the same size, moves it. An absent file is recorded
+    /// absent by both.
     #[test]
     fn a_stamped_read_records_a_stamp_a_rewrite_moves() {
         let tmp = tempfile::TempDir::new().unwrap();
         let path = tmp.path().join("A.dll");
         std::fs::write(&path, b"abcd").unwrap();
-        let racy = Observer::new();
-        assert!(stamp(&racy, &path).unwrap().racy);
-        assert!(racy.finish().0.first_stale().is_some(), "a racy stamp held");
+        assert!(stat(&Observer::new(), &path).unwrap().racy);
 
         std::thread::sleep(STAMP_RACY_WINDOW + std::time::Duration::from_millis(200));
         let observer = Observer::new();
         assert_eq!(read_stamped(&observer, &path).unwrap(), b"abcd");
-        assert!(!stamp(&observer, &path).unwrap().racy);
+        assert!(!stat(&observer, &path).unwrap().racy);
+        identity(&observer, &path).unwrap();
         let missing = tmp.path().join("B.dll");
         assert!(read_stamped(&observer, &missing).unwrap_err().is_absent());
-        assert!(stamp(&observer, &missing).unwrap_err().is_absent());
+        assert!(identity(&observer, &missing).unwrap_err().is_absent());
         let (reads, counts) = observer.finish();
-        assert_eq!(reads.len(), 2, "{reads:?}");
-        assert_eq!((counts.opens, counts.stats), (2, 2));
+        assert_eq!(reads.len(), 4, "{reads:?}");
+        assert_eq!((counts.opens, counts.stats), (2, 3));
         assert_eq!(reads.first_stale(), None);
         std::fs::write(&path, b"wxyz").unwrap();
         assert!(reads.first_stale().is_some_and(|read| read.path == path));
+    }
+
+    /// A whole-file read's stamp, settled or not, holds only while the file
+    /// holds the bytes the read saw: [`Read::still_holds`] knows nothing of
+    /// the watch events since the read, so a stamp cannot speak for them.
+    /// Forged here as a settled stamp the file has now over bytes it does not
+    /// hold: the shape a change the stamp cannot see leaves.
+    #[test]
+    fn a_settled_whole_file_read_holds_only_while_its_bytes_do() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("A.dll");
+        std::fs::write(&path, b"abcd").unwrap();
+        std::thread::sleep(STAMP_RACY_WINDOW + std::time::Duration::from_millis(200));
+        let observer = Observer::new();
+        let stamp = stat(&observer, &path).unwrap();
+        assert!(!stamp.racy, "precondition: the stamp is settled");
+        let read = |bytes: &[u8]| Read {
+            path: path.clone(),
+            observation: Observation::Stamp(Ok(ReadStamp {
+                stamp,
+                read: StampedRead::Bytes(bytes_digest(bytes)),
+            })),
+        };
+        assert!(read(b"abcd").still_holds(), "unchanged bytes were stale");
+        assert!(
+            !read(b"wxyz").still_holds(),
+            "a stamp the file has now held over bytes it does not hold"
+        );
     }
 
     /// A racy stamp a whole-file read took carries a digest of the bytes it
@@ -1457,11 +1575,11 @@ mod tests {
         let [read] = reads.reads() else {
             panic!("{reads:?}")
         };
-        let Observation::Stamp(Ok(stamp)) = read.observation else {
+        let Observation::Stamp(Ok(recorded)) = read.observation else {
             panic!("{read:?}")
         };
-        assert!(stamp.racy, "precondition: the stamp is racy");
-        assert_eq!(stamp.digest, Some(bytes_digest(b"abcd")));
+        assert!(recorded.stamp.racy, "precondition: the stamp is racy");
+        assert_eq!(recorded.read, StampedRead::Bytes(bytes_digest(b"abcd")));
         assert!(
             read.still_holds(),
             "a racy read of unchanged bytes was stale"
@@ -1685,9 +1803,9 @@ mod tests {
         assert_eq!(back.document().root_element().tag_name().name(), "A");
     }
 
-    /// A query function an evaluation calls. [`stamp`] and [`read_stamped`]
-    /// are not among them: they serve the caller's caches and binary reads,
-    /// and remember nothing.
+    /// A query function an evaluation calls. [`identity`], [`stat`] and
+    /// [`read_stamped`] are not among them: they serve the caller's caches,
+    /// identities and binary reads, and remember nothing.
     #[derive(Clone, Copy, Debug)]
     enum Query {
         Text,
@@ -2021,7 +2139,9 @@ mod tests {
                             answer: Err(failure),
                             ..
                         } => assert_eq!(*failure, text),
-                        Observation::Stamp(Ok(stamp)) => assert!(stamp.unreadable),
+                        Observation::Stamp(Ok(recorded)) => {
+                            assert_eq!(recorded.read, StampedRead::Unreadable);
+                        }
                         other => panic!("{}: {other:?}", path.display()),
                     }
                     assert!(read.still_holds(), "{read:?}");

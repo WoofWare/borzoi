@@ -45,7 +45,7 @@
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::observed::EvaluationCounts;
-use crate::read_checks::{Check, ReadChecks, a_fact};
+use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
 use crate::vfs::Nanos;
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
@@ -632,7 +632,8 @@ impl Evaluation {
     /// The confirming half of [`Self::checks_and_exempt`].
     #[cfg(test)]
     fn checks(&self, checker: &ReadChecks, committed: impl Fn(&Path) -> bool) -> Vec<Check> {
-        self.checks_and_exempt(checker, committed).0
+        self.checks_and_exempt(checker, checker.epoch(), committed)
+            .0
     }
 
     /// The reads a cached copy must confirm: every read, except those
@@ -649,15 +650,19 @@ impl Evaluation {
     /// complete before the evaluation began ([`nuget_committed_before`]).
     ///
     /// Beside them, the reads it trusts instead, which a structural watch
-    /// event makes the next confirmation cover too. Each is `checker`'s
-    /// check of the read ([`ReadChecks::check`]), so a read some held check
-    /// shares starts with its witness.
+    /// event makes the next confirmation cover too: a whole-file read's
+    /// stamp among them is checked on [`Basis::Installed`], since the axiom
+    /// trusts the bytes it stands for. Each is `checker`'s check of the read
+    /// ([`ReadChecks::check`]) as of `epoch`, the checker's count of watch
+    /// events before the reads began, so a read some held check shares
+    /// starts with its witness.
     fn checks_and_exempt(
         &self,
         checker: &ReadChecks,
+        epoch: Epoch,
         committed: impl Fn(&Path) -> bool,
     ) -> (Vec<Check>, Vec<Check>) {
-        partition_reads(self.reads.reads(), &self.immutable, committed).checks(checker)
+        partition_reads(self.reads.reads(), &self.immutable, committed).checks(checker, epoch)
     }
 }
 
@@ -675,16 +680,21 @@ struct Partition<'r> {
 
 impl Partition<'_> {
     /// The confirmed reads with the version directories', and the exempt
-    /// reads, each as `checker`'s check of it.
-    fn checks(&self, checker: &ReadChecks) -> (Vec<Check>, Vec<Check>) {
+    /// reads, each as `checker`'s check of it as of `epoch` (the confirmed
+    /// ones on [`Basis::Content`], the exempt ones on [`Basis::Installed`]).
+    fn checks(&self, checker: &ReadChecks, epoch: Epoch) -> (Vec<Check>, Vec<Check>) {
         let confirmed = self
             .confirmed
             .iter()
             .copied()
             .chain(&self.versions)
-            .map(|read| checker.check(read))
+            .map(|read| checker.check(read, epoch, Basis::Content))
             .collect();
-        let exempt = self.exempt.iter().map(|read| checker.check(read)).collect();
+        let exempt = self
+            .exempt
+            .iter()
+            .map(|read| checker.check(read, epoch, Basis::Installed))
+            .collect();
         (confirmed, exempt)
     }
 }
@@ -748,6 +758,34 @@ fn partition_reads<'r>(
     }
 }
 
+/// A watch event that has reached the workspace's checkers
+/// ([`Workspace::watch_event`]), under which the paths it names are hinted
+/// ([`Workspace::hint`]).
+#[derive(Debug)]
+#[must_use = "an event names its paths through `Workspace::hint`"]
+pub struct WatchEvent {
+    checker: crate::read_checks::Event,
+    listings: crate::read_checks::Event,
+}
+
+/// When a computation's reads began ([`Workspace::reads_begin`]): the open
+/// generation's time, or `None` between generations, by which a package it
+/// read is trusted only if it was complete before then; and how many watch
+/// events had reached the workspace's checker, after which an event puts
+/// each whole-file read's stamp in doubt.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadsBegan {
+    time: Option<Nanos>,
+    epoch: Epoch,
+}
+
+impl ReadsBegan {
+    /// How many watch events had reached the workspace when the reads began.
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+}
+
 /// What a cached assembly env confirms before it is served again
 /// ([`Workspace::env_checks`], [`Workspace::confirm_env`]), and what a
 /// watch event must name to drop it at once ([`EnvChecks::named_by`]).
@@ -768,6 +806,12 @@ pub struct EnvChecks {
 }
 
 impl EnvChecks {
+    /// The paths of the reads the env trusts rather than confirms.
+    #[cfg(test)]
+    pub(crate) fn exempt_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.exempt.iter().map(|check| check.read().path.clone())
+    }
+
     /// The reads confirmed before the env is served again.
     pub fn reads(&self) -> impl Iterator<Item = &Read> {
         self.checks.iter().map(Check::read)
@@ -775,19 +819,85 @@ impl EnvChecks {
 
     /// Whether a watch event naming `path`, as spelt, names a file whose
     /// stamp the env's resolution read: a DLL. What drops the env at once,
-    /// inside a generation or out of one; it is the cover for a file system
-    /// whose stamps do not move (D1's "not covered"), for which it can only
-    /// match the spelling the reads used. A stamp is the one observation an
-    /// event cannot have asked again: confirming it is a `stat`, which on
-    /// such a file system answers as before. Every other read an event names
-    /// is asked again in the next confirmation ([`Workspace::hint`]): a file
-    /// is read again and compared, and a path's kind, canonical spelling and
-    /// directory listing are asked again. Correctness elsewhere rests on
-    /// confirmation, which an event widens to the installed contents
-    /// ([`Workspace::confirm_env`]), whatever path it names.
+    /// inside a generation or out of one, rather than at its next
+    /// confirmation. Correctness rests on that confirmation, not on this
+    /// match of spellings: an event, whatever path it names, puts every
+    /// whole-file read's stamp outside the installed contents in doubt, and
+    /// the next confirmation reads its file ([`ReadChecks`]); every other
+    /// read an event names is asked again ([`Workspace::hint`]); and an event
+    /// widens the confirmation to the installed contents
+    /// ([`Workspace::confirm_env`]).
     pub fn named_by(&self, path: &Path) -> bool {
         self.stamped.contains(&path_key(path))
     }
+}
+
+/// What a value cached from reads of referenced assemblies' files (a PDB
+/// image) confirms before it is served again ([`Workspace::cache_checks`],
+/// [`Workspace::confirm_cache`]): every read, on [`Basis::Content`], so a
+/// whole-file read's stamp speaks for its bytes only until a watch event,
+/// after which its file is read again. It trusts no installed contents.
+#[derive(Debug)]
+pub struct CacheChecks {
+    /// The [`ReadChecks`] the checks belong to.
+    checker: u64,
+    checks: Vec<Check>,
+}
+
+/// The DLLs an env build may serve from the assembly cache
+/// ([`Workspace::installed_dlls`]): those inside an installed version under
+/// the dotnet root, whose contents the env's checks trust (D3's axiom)
+/// whenever a read shows the version, with no verdict to take. A package
+/// version's DLLs are never among them: NuGet extracts it in place, and its
+/// contents are trusted only once its commit marker shows the extraction
+/// was complete, which the checks decide after the reads
+/// ([`Workspace::contents_checks`]), too late for a hit the build already
+/// served.
+#[derive(Debug)]
+pub struct InstalledDlls {
+    dlls: HashSet<PathBuf>,
+}
+
+impl InstalledDlls {
+    /// The DLLs the build may serve from the assembly cache.
+    pub fn dlls(&self) -> &HashSet<PathBuf> {
+        &self.dlls
+    }
+}
+
+/// [`Workspace::installed_dlls`]' rule over `roots`.
+fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
+    if !roots.all_absolute {
+        return HashSet::new();
+    }
+    let immutable = &roots.immutable;
+    let folders: Vec<crate::paths::PathKey> = immutable
+        .nuget
+        .iter()
+        .map(|folder| path_key(folder))
+        .collect();
+    let versions = immutable.versions(std::iter::empty());
+    dlls.iter()
+        .filter(|dll| {
+            let in_pack = matches!(versions.placing(dll), Some((_, Some(Layout::Pack))));
+            let eligible = in_pack && {
+                let key = path_key(dll);
+                !folders
+                    .iter()
+                    .any(|folder| key.as_path().starts_with(folder.as_path()))
+            };
+            debug_assert!(
+                !eligible
+                    || versions.containing(dll).is_some_and(|version| {
+                        !immutable.nuget.iter().any(|root| version.starts_with(root))
+                    }),
+                "a cache-eligible DLL lies in a package version: {}",
+                dll.display()
+            );
+            eligible
+        })
+        .cloned()
+        .collect()
 }
 
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
@@ -837,6 +947,7 @@ fn answered(observation: &Observation) -> bool {
         Observation::Listing(answer) => answer.is_ok(),
         Observation::Canonical(answer) => answer.is_ok(),
         Observation::Stamp(answer) => answer.is_ok(),
+        Observation::Identity(answer) => answer.is_ok(),
         Observation::Hostfxr { .. } => false,
     }
 }
@@ -896,6 +1007,75 @@ struct BufferChecks {
     event_since: bool,
 }
 
+/// The installed roots an env trusts ([`Workspace::env_roots`]).
+#[derive(Clone, Debug)]
+struct EnvRoots {
+    immutable: ImmutableRoots,
+    /// Whether every dotnet root and package folder given was absolute, those
+    /// `immutable` leaves out included. Where one was not, which DLLs a
+    /// package folder holds cannot be said from the paths, so none may be
+    /// served from the assembly cache.
+    all_absolute: bool,
+}
+
+impl EnvRoots {
+    /// `evaluation`'s roots and folder as it spelt them, then the env's own
+    /// `dotnet_root` and `package_folders`, lexically normal. A package
+    /// folder that is not absolute is left out.
+    fn new(
+        evaluation: ImmutableRoots,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+    ) -> Self {
+        let all_absolute = evaluation
+            .dotnet
+            .iter()
+            .chain(&evaluation.nuget)
+            .chain(package_folders)
+            .map(PathBuf::as_path)
+            .chain(dotnet_root)
+            .all(Path::is_absolute);
+        let mut immutable = evaluation;
+        immutable
+            .dotnet
+            .extend(dotnet_root.map(lexically_normalize));
+        immutable.nuget.extend(
+            package_folders
+                .iter()
+                .filter(|folder| folder.is_absolute())
+                .map(|folder| lexically_normalize(folder)),
+        );
+        Self {
+            immutable,
+            all_absolute,
+        }
+    }
+}
+
+/// Which layout a version directory lies in ([`ImmutableRoots::version_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    /// `<dotnet>/sdk/<version>`.
+    Sdk,
+    /// `<dotnet>/packs/<pack>/<version>`.
+    Pack,
+    /// `<dotnet>/sdk-manifests/<band>/<manifest>/<version>`.
+    Manifest,
+    /// `<nuget>/<id>/<version>`.
+    Package,
+}
+
+impl Layout {
+    /// How many names below its root the version directory takes.
+    fn depth(self) -> usize {
+        match self {
+            Layout::Sdk | Layout::Package => 2,
+            Layout::Pack => 3,
+            Layout::Manifest => 4,
+        }
+    }
+}
+
 impl ImmutableRoots {
     /// The installs an evaluation through `disc` trusts: its dotnet roots,
     /// the user-local one, and the NuGet folder.
@@ -915,18 +1095,18 @@ impl ImmutableRoots {
         }
     }
 
-    /// The version directory `path` lies in or names, and how many
-    /// components of `path` lie below it. The version directories are
+    /// The version directory `path` lies in or names, its layout, and how
+    /// many components of `path` lie below it. The version directories are
     /// `<dotnet>/sdk/<version>`, `<dotnet>/packs/<pack>/<version>` and
     /// `<dotnet>/sdk-manifests/<band>/<manifest>/<version>` under a .NET
     /// install root, and `<id>/<version>` under the NuGet global packages
     /// folder; a version starts with an ASCII digit. `path` is taken
     /// lexically normal ([`lexically_normalize`]).
-    fn version_of(&self, path: &Path) -> Option<(PathBuf, usize)> {
+    fn version_of(&self, path: &Path) -> Option<(PathBuf, Layout, usize)> {
         // The names of `path` below `root`: the first four, and how many in
         // all; `None` unless `path` lies under `root` and every component
         // below it is a name.
-        let (root, names, depth, below) = self.version_layout(|root| {
+        let (root, names, layout, below) = self.version_layout(|root| {
             let mut names = [std::ffi::OsStr::new(""); 4];
             let mut count = 0;
             for component in path.strip_prefix(root).ok()?.components() {
@@ -940,10 +1120,10 @@ impl ImmutableRoots {
             }
             Some((names, count))
         })?;
-        let dir = names[..depth]
+        let dir = names[..layout.depth()]
             .iter()
             .fold(root.to_path_buf(), |dir, name| dir.join(name));
-        Some((dir, below))
+        Some((dir, layout, below))
     }
 
     /// [`Self::version_of`] for a path spelt as its components
@@ -951,8 +1131,8 @@ impl ImmutableRoots {
     /// found by comparing bytes, with no component parsed. The version
     /// directory is then a leading part of `path`, which is returned as the
     /// length of its spelling.
-    fn version_of_spelt(&self, path: &[u8]) -> Option<(usize, usize)> {
-        let (root, names, depth, below) = self.version_layout(|root| {
+    fn version_of_spelt(&self, path: &[u8]) -> Option<(usize, Layout, usize)> {
+        let (root, names, layout, below) = self.version_layout(|root| {
             let rest = below_spelt(path, root.as_os_str().as_encoded_bytes())?;
             let mut names = [std::ffi::OsStr::new(""); 4];
             let mut count = 0;
@@ -969,19 +1149,23 @@ impl ImmutableRoots {
         })?;
         let root = root.as_os_str().len();
         // Each name with the separator before it; the root `/` ends in one.
-        let names: usize = names[..depth].iter().map(|name| name.len() + 1).sum();
-        Some((if root == 1 { names } else { root + names }, below))
+        let names: usize = names[..layout.depth()]
+            .iter()
+            .map(|name| name.len() + 1)
+            .sum();
+        Some((if root == 1 { names } else { root + names }, layout, below))
     }
 
     /// The version directory a path lies in or names, given `below`, which
     /// says for a root the first four names of the path below it and how
     /// many there are ([`Self::version_of`]): the root it lies under, the
-    /// names below the root, how many of them the version directory takes,
-    /// and how many of the path's lie below it.
+    /// names below the root, the layout, and how many of the path's names lie
+    /// below the version directory. The first root to match wins, the dotnet
+    /// roots before the NuGet folders.
     fn version_layout<'p>(
         &self,
         below: impl Fn(&Path) -> Option<([&'p std::ffi::OsStr; 4], usize)>,
-    ) -> Option<(&Path, [&'p std::ffi::OsStr; 4], usize, usize)> {
+    ) -> Option<(&Path, [&'p std::ffi::OsStr; 4], Layout, usize)> {
         let version = |name: &std::ffi::OsStr| {
             name.as_encoded_bytes()
                 .first()
@@ -991,24 +1175,25 @@ impl ImmutableRoots {
             let Some((names, count)) = below(root) else {
                 continue;
             };
-            let depth = match names {
-                [sdk, v, ..] if count >= 2 && sdk == "sdk" && version(v) => 2,
-                [packs, _, v, _] if count >= 3 && packs == "packs" && version(v) => 3,
+            let layout = match names {
+                [sdk, v, ..] if count >= 2 && sdk == "sdk" && version(v) => Layout::Sdk,
+                [packs, _, v, _] if count >= 3 && packs == "packs" && version(v) => Layout::Pack,
                 [manifests, _, _, v]
                     if count >= 4 && manifests == "sdk-manifests" && version(v) =>
                 {
-                    4
+                    Layout::Manifest
                 }
                 _ => continue,
             };
-            return Some((root, names, depth, count - depth));
+            return Some((root, names, layout, count - layout.depth()));
         }
         for root in &self.nuget {
             let Some((names, count)) = below(root) else {
                 continue;
             };
             if count >= 2 && version(names[1]) {
-                return Some((root, names, 2, count - 2));
+                let layout = Layout::Package;
+                return Some((root, names, layout, count - layout.depth()));
             }
         }
         None
@@ -1037,9 +1222,9 @@ impl ImmutableRoots {
                     return None;
                 };
                 let bytes = read.path.as_os_str().as_encoded_bytes();
-                let (dir, below) = if roots_spelt && spelt_as_components(bytes) {
-                    let (len, below) = self.version_of_spelt(bytes)?;
-                    (PathBuf::from(name_of(&bytes[..len])), below)
+                let (dir, _, below) = if roots_spelt && spelt_as_components(bytes) {
+                    let (len, layout, below) = self.version_of_spelt(bytes)?;
+                    (PathBuf::from(name_of(&bytes[..len])), layout, below)
                 } else {
                     self.version_of(&lexically_normalize(&read.path))?
                 };
@@ -1082,16 +1267,28 @@ impl VersionDirs<'_> {
     /// directories of `sdk-manifests`, which a workload update writes into,
     /// and a version directory's canonical spelling, which an alias rests on.
     fn containing<'p>(&'p self, path: &'p Path) -> Option<std::borrow::Cow<'p, Path>> {
+        self.placing(path).map(|(version, _)| version)
+    }
+
+    /// [`Self::containing`]'s version directory with the layout it lies in;
+    /// `None` for one named by an alias, which lies in no root's layout.
+    fn placing<'p>(
+        &'p self,
+        path: &'p Path,
+    ) -> Option<(std::borrow::Cow<'p, Path>, Option<Layout>)> {
         use std::borrow::Cow;
         // Most reads are spelt as their components, and placing those by
         // their bytes saves parsing every root's and alias's components for
         // each; the version directory is then a leading part of the path.
         let bytes = path.as_os_str().as_encoded_bytes();
         if self.bytes && spelt_as_components(bytes) {
-            if let Some((len, below)) = self.roots.version_of_spelt(bytes)
+            if let Some((len, layout, below)) = self.roots.version_of_spelt(bytes)
                 && below > 0
             {
-                return Some(Cow::Borrowed(Path::new(name_of(&bytes[..len]))));
+                return Some((
+                    Cow::Borrowed(Path::new(name_of(&bytes[..len]))),
+                    Some(layout),
+                ));
             }
             return self
                 .aliases
@@ -1100,7 +1297,7 @@ impl VersionDirs<'_> {
                     below_spelt(bytes, alias.as_os_str().as_encoded_bytes())
                         .is_some_and(|rest| !rest.is_empty())
                 })
-                .map(|alias| Cow::Borrowed(alias.as_path()));
+                .map(|alias| (Cow::Borrowed(alias.as_path()), None));
         }
         // Without a `..`, a path compares by its components as its lexically
         // normal spelling does, so only a path with one is spelt again.
@@ -1111,15 +1308,15 @@ impl VersionDirs<'_> {
         } else {
             path
         };
-        if let Some((version, below)) = self.roots.version_of(path)
+        if let Some((version, layout, below)) = self.roots.version_of(path)
             && below > 0
         {
-            return Some(Cow::Owned(version));
+            return Some((Cow::Owned(version), Some(layout)));
         }
         self.aliases
             .iter()
             .find(|alias| path.starts_with(alias) && path != alias.as_path())
-            .map(|alias| Cow::Borrowed(alias.as_path()))
+            .map(|alias| (Cow::Borrowed(alias.as_path()), None))
     }
 }
 
@@ -1370,20 +1567,25 @@ impl Workspace {
         self.projects_generation.0 += 1;
     }
 
-    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`),
-    /// evaluated through `discovery`, to carry with them to the client: every
+    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`,
+    /// since `began`, [`Self::reads_begin`]), evaluated through `discovery`,
+    /// to carry with them to the client: every
     /// read but the installed contents the discovery's roots hold, by the
     /// rule a cached evaluation follows (`Evaluation::checks_and_exempt`), is
     /// confirmed in each generation once the client shows them
     /// ([`Self::show_buffer_diagnostics`], [`Self::moved_buffer_diagnostics`]).
-    pub fn buffer_reads(&self, reads: &ReadSet, discovery: Option<&SdkDiscovery>) -> BufferReads {
+    pub fn buffer_reads(
+        &self,
+        reads: &ReadSet,
+        discovery: Option<&SdkDiscovery>,
+        began: ReadsBegan,
+    ) -> BufferReads {
         let immutable = discovery.map_or_else(ImmutableRoots::default, ImmutableRoots::of);
         let checker = &self.checker;
-        let started = checker.now();
         let partition = partition_reads(reads.reads(), &immutable, |version| {
-            nuget_committed_before(checker, version, started)
+            nuget_committed_before(checker, version, began.time)
         });
-        let (checks, exempt) = partition.checks(checker);
+        let (checks, exempt) = partition.checks(checker, began.epoch);
         BufferReads {
             checks,
             exempt,
@@ -1459,14 +1661,37 @@ impl Workspace {
         moved
     }
 
-    /// Watch events named `paths`: ask what the evaluations, the envs and the
-    /// ownership walks read at each again, whatever the stamps say
-    /// ([`ReadChecks::hint`]). That covers, for the paths an event names, a
-    /// file system whose stamps do not move.
-    pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
+    /// A watch event has arrived, whatever it names: every stamp of a
+    /// whole-file read the workspace's checkers confirm, outside the
+    /// installed contents, is in doubt until the file's bytes are read
+    /// again ([`ReadChecks::event`]), and every env's next confirmation
+    /// covers the installed contents it trusts
+    /// ([`Self::epoch`], [`Self::confirm_env`]). What it names is hinted
+    /// under the event returned ([`Self::hint`]).
+    pub fn watch_event(&self) -> WatchEvent {
+        WatchEvent {
+            checker: self.checker.event(),
+            listings: self.dir_listings.checks.event(),
+        }
+    }
+
+    /// How many watch events have reached the workspace
+    /// ([`Self::watch_event`]): a value confirmed at one epoch has seen an
+    /// event since when the workspace's is later.
+    pub fn epoch(&self) -> Epoch {
+        self.checker.epoch()
+    }
+
+    /// The watch event `event` named `paths`: ask what the evaluations, the
+    /// envs and the ownership walks read at each again, whatever the stamps
+    /// say ([`ReadChecks::hint`]). That covers, for the paths an event
+    /// names, a file system whose stamps do not move.
+    pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) {
         let paths: Vec<&Path> = paths.into_iter().collect();
-        self.checker.hint(paths.iter().copied());
-        self.dir_listings.checks.hint(paths.iter().copied());
+        self.checker.hint(&event.checker, paths.iter().copied());
+        self.dir_listings
+            .checks
+            .hint(&event.listings, paths.iter().copied());
     }
 
     /// The identity of the evaluation of `project` the workspace serves now,
@@ -1535,17 +1760,18 @@ impl Workspace {
         self.checker.generation()
     }
 
-    /// The open generation's time, or `None` between generations. Read
-    /// before a computation whose reads [`Self::env_checks`] will turn into
-    /// checks: a package it read is trusted only if it was complete before
-    /// then.
-    pub fn generation_time(&self) -> Option<Nanos> {
-        self.checker.now()
+    /// When reads begin, taken before a computation whose reads
+    /// [`Self::env_checks`] or [`Self::buffer_reads`] will turn into checks.
+    pub fn reads_begin(&self) -> ReadsBegan {
+        ReadsBegan {
+            time: self.checker.now(),
+            epoch: self.checker.epoch(),
+        }
     }
 
     /// What an assembly env resolved for `project` must confirm before it is
-    /// served again, given what resolving it read (`reads`) from the
-    /// generation time `started` ([`Self::generation_time`]): every read
+    /// served again, given what resolving it read (`reads`) since `began`
+    /// ([`Self::reads_begin`]): every read
     /// except the contents of the installed versions it trusts, by the rule
     /// a cached evaluation follows (`Evaluation::checks_and_exempt`). The installed
     /// versions are those under the dotnet root the env was resolved
@@ -1560,35 +1786,24 @@ impl Workspace {
         dotnet_root: Option<&Path>,
         package_folders: &[PathBuf],
         reads: &ReadSet,
-        started: Option<Nanos>,
+        began: ReadsBegan,
     ) -> EnvChecks {
-        let mut immutable = self
-            .projects
-            .get(project)
-            .map(|cached| cached.immutable.clone())
-            .unwrap_or_default();
-        immutable
-            .dotnet
-            .extend(dotnet_root.map(lexically_normalize));
-        immutable.nuget.extend(
-            package_folders
-                .iter()
-                .filter(|folder| folder.is_absolute())
-                .map(|folder| lexically_normalize(folder)),
-        );
+        let immutable = self
+            .env_roots(project, dotnet_root, package_folders)
+            .immutable;
         let checker = &self.checker;
         let reads = reads.reads();
         // The commit markers' stamps are the env's to pay for, not the
         // evaluations'.
         let before = checker.counts_so_far();
         let partition = partition_reads(reads, &immutable, |version| {
-            nuget_committed_before(checker, version, started)
+            nuget_committed_before(checker, version, began.time)
         });
         if checker.generation().is_some() {
             let spent = minus(checker.counts_so_far(), before);
             self.env_counts.set(self.env_counts.get() + spent);
         }
-        let (checks, exempt) = partition.checks(checker);
+        let (checks, exempt) = partition.checks(checker, began.epoch);
         EnvChecks {
             checker: checker.id(),
             exempt,
@@ -1599,6 +1814,90 @@ impl Workspace {
                 .map(|read| path_key(&read.path))
                 .collect(),
         }
+    }
+
+    /// The DLLs of `dlls`, to be read to build an env for `project` against
+    /// `dotnet_root` and `package_folders`, that the env build may serve
+    /// from the assembly cache ([`InstalledDlls`]): each judged by its own
+    /// path, which the partition of the build's reads must place strictly
+    /// inside a `packs/<pack>/<version>` of a dotnet root, and which must not
+    /// lie under any package folder, matched with the platform's case folded.
+    /// Reference packs are the only installed contents an env reads
+    /// (`project_assets::framework`), so no other layout is eligible. Where
+    /// any dotnet root or package folder is not absolute, no DLL is.
+    ///
+    /// Why the checks then trust every cached read without asking for a
+    /// package verdict ([`Self::contents_checks`]' assert): the version is
+    /// the one the partition itself finds (`VersionDirs::placing`), whichever
+    /// root it chose among several that hold the DLL, so the read lies in a
+    /// version as far as the partition goes; and since the DLL lies under no
+    /// package folder, nor does that version, an ancestor of it, so it is no
+    /// package and is trusted wherever a read shows it.
+    pub fn installed_dlls(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+        dlls: &[PathBuf],
+    ) -> InstalledDlls {
+        let roots = self.env_roots(project, dotnet_root, package_folders);
+        InstalledDlls {
+            dlls: cache_eligible(&roots, dlls),
+        }
+    }
+
+    /// [`Self::env_checks`] of what building an env from `installed`'s
+    /// DLLs read (`reads`). A settled read of one of `installed`'s DLLs
+    /// must be trusted, since the build may have served it from the
+    /// assembly cache, which no check by content can stand for; a version
+    /// under the dotnet root needs no verdict to be, so it is.
+    pub fn contents_checks(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+        reads: &ReadSet,
+        began: ReadsBegan,
+        installed: &InstalledDlls,
+    ) -> EnvChecks {
+        let checks = self.env_checks(project, dotnet_root, package_folders, reads, began);
+        // What a hit records: a settled stamp the read answered. A DLL the
+        // build could not read shows nothing of its version, as it does in
+        // the partition. Asserted in every build: a DLL the cache served
+        // and the checks confirm by its bytes is a hit that outlives a
+        // rewrite.
+        let exempt: HashSet<&Path> = checks
+            .exempt
+            .iter()
+            .map(|check| check.read().path.as_path())
+            .collect();
+        for read in reads.reads() {
+            let served = answered(&read.observation) && a_fact(&read.observation);
+            assert!(
+                !(installed.dlls.contains(&read.path) && served)
+                    || exempt.contains(read.path.as_path()),
+                "a DLL the env build trusted is confirmed by its bytes: {read:?}"
+            );
+        }
+        checks
+    }
+
+    /// The installed roots an env for `project` trusts: the dotnet root it
+    /// was resolved against, every package folder its assets file names,
+    /// and every root and the NuGet folder `project`'s cached evaluation
+    /// names, if there is one.
+    fn env_roots(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+    ) -> EnvRoots {
+        let evaluation = self
+            .projects
+            .get(project)
+            .map(|cached| cached.immutable.clone())
+            .unwrap_or_default();
+        EnvRoots::new(evaluation, dotnet_root, package_folders)
     }
 
     /// Whether every read `checks` names still gets its recorded answer, as
@@ -1626,6 +1925,38 @@ impl Workspace {
             && (!after_event || checks.exempt.iter().all(|check| self.checker.holds(check)));
         let spent = minus(self.checker.counts_so_far(), before);
         self.env_counts.set(self.env_counts.get() + spent);
+        holds
+    }
+
+    /// What a value computed from `reads`, read since `began`
+    /// ([`Self::reads_begin`]), confirms before it is served again
+    /// ([`Self::confirm_cache`]).
+    pub fn cache_checks(&self, reads: &ReadSet, began: ReadsBegan) -> CacheChecks {
+        CacheChecks {
+            checker: self.checker.id(),
+            checks: reads
+                .reads()
+                .iter()
+                .map(|read| self.checker.check(read, began.epoch, Basis::Content))
+                .collect(),
+        }
+    }
+
+    /// Whether every read `checks` names still gets its recorded answer,
+    /// confirmed through the checker the evaluations' reads are, inside a
+    /// generation or out of one. Checks this workspace did not make never
+    /// hold. What confirming them costs a generation counts as confirming
+    /// envs.
+    pub fn confirm_cache(&self, checks: &CacheChecks) -> bool {
+        if checks.checker != self.checker.id() {
+            return false;
+        }
+        let before = self.checker.counts_so_far();
+        let holds = checks.checks.iter().all(|check| self.checker.holds(check));
+        if self.checker.generation().is_some() {
+            let spent = minus(self.checker.counts_so_far(), before);
+            self.env_counts.set(self.env_counts.get() + spent);
+        }
         holds
     }
 
@@ -2425,8 +2756,10 @@ impl Workspace {
         let evaluated = &self.evaluated;
         let documents = &self.documents;
         let generation = self.checker.generation();
-        // Read before the evaluation starts, as the generation's time is.
+        // Read before the evaluation starts, as the generation's time and
+        // the count of watch events are.
         let started = self.checker.now();
+        let epoch = self.checker.epoch();
         let checker = &self.checker;
         let next_evaluation = &self.next_evaluation;
         let retired = &mut self.retired;
@@ -2445,7 +2778,7 @@ impl Workspace {
                 // The dropped evaluation's checks are held until the new
                 // one's are made, so that the reads the two share keep
                 // their witnesses.
-                let (checks, exempt) = evaluation.checks_and_exempt(checker, |version| {
+                let (checks, exempt) = evaluation.checks_and_exempt(checker, epoch, |version| {
                     nuget_committed_before(checker, version, started)
                 });
                 retired.remove(project);
@@ -3860,6 +4193,9 @@ fn project_contains(items: &[ResolvedItem], file: &Path) -> bool {
         .iter()
         .any(|item| paths_equal(&lexically_normalize(&item.include), &target))
 }
+
+#[cfg(test)]
+mod installed_dlls_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5636,17 +5972,188 @@ mod tests {
         write_file(&dll, "not an assembly");
         write_file(&props, "<Project />");
         let observer = Observer::new();
-        msbuild_observed::stamp(&observer, &dll).unwrap();
+        msbuild_observed::read_stamped(&observer, &dll).unwrap();
         msbuild_observed::read_to_string(&observer, &props).unwrap();
         msbuild_observed::read_dir(&observer, tmp.path()).unwrap();
         let (reads, _) = observer.finish();
         let ws = Workspace::default();
-        let checks = ws.env_checks(&ProjectId::new(&props), None, &[], &reads, None);
+        let checks = ws.env_checks(&ProjectId::new(&props), None, &[], &reads, ws.reads_begin());
         assert!(checks.named_by(&dll), "a DLL whose stamp the env read");
         assert!(!checks.named_by(&props), "a file the env read whole");
         assert!(
             !checks.named_by(&tmp.path().join("New.dll")),
             "an entry of a directory the env listed"
+        );
+    }
+
+    /// `read`, a whole-file read's stamp, recorded as if the read had seen
+    /// bytes other than those the file holds: the file rewritten after the
+    /// read where no stamp moves (D1's "not covered").
+    fn rewritten_unstamped(read: &Read) -> Read {
+        let Observation::Stamp(Ok(recorded)) = &read.observation else {
+            panic!("not a whole-file read's stamp: {read:?}");
+        };
+        let msbuild_observed::StampedRead::Bytes(digest) = recorded.read else {
+            panic!("not a read of bytes: {read:?}");
+        };
+        Read {
+            path: read.path.clone(),
+            observation: Observation::Stamp(Ok(msbuild_observed::ReadStamp {
+                stamp: recorded.stamp,
+                read: msbuild_observed::StampedRead::Bytes(!digest),
+            })),
+        }
+    }
+
+    /// The env checks of `reads` resolved against the dotnet root `root`.
+    fn env_checks_of(ws: &Workspace, project: &Path, root: &Path, reads: &[Read]) -> EnvChecks {
+        let reads: ReadSet = reads.iter().cloned().collect();
+        ws.env_checks(
+            &ProjectId::new(project),
+            Some(root),
+            &[],
+            &reads,
+            ws.reads_begin(),
+        )
+    }
+
+    /// A watch event between a read and the checks made of it puts the
+    /// read's stamp in doubt: the checks are dated by when the reads began
+    /// ([`Workspace::reads_begin`]), not by when they were made, so their
+    /// first confirmation reads the file's bytes.
+    #[test]
+    fn an_event_between_reads_and_their_checks_puts_the_stamps_in_doubt() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("dotnet");
+        let built = tmp.path().join("Lib/bin/Debug/net10.0/Lib.dll");
+        let project = ProjectId::new(&tmp.path().join("App/App.fsproj"));
+        write_file(&built, "built");
+        // Settled, so that the stamp is not racy.
+        std::thread::sleep(
+            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let mut ws = Workspace::default();
+        let began = ws.reads_begin();
+        let observer = Observer::new();
+        msbuild_observed::read_stamped(&observer, &built).unwrap();
+        let (reads, _) = observer.finish();
+        assert!(
+            !reads.reads()[0].observation.is_racy_stamp(),
+            "precondition: the read's stamp has settled"
+        );
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        let env = ws.env_checks(&project, Some(&root), &[], &reads, began);
+        let now = Nanos(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as i128,
+        );
+        ws.begin_generation(now);
+        let env_held = ws.confirm_env(&env, false);
+        let env_cost = ws.end_generation().envs;
+        assert!(
+            env_held && env_cost.opens == 1,
+            "an env's check of a read before an event was not confirmed by its bytes: \
+             held {env_held}, at {env_cost:?}"
+        );
+        // Another workspace: a check of the same read through the same
+        // checker would share the stamp the env's confirmation stood.
+        let mut ws = Workspace::default();
+        let began = ws.reads_begin();
+        let observer = Observer::new();
+        msbuild_observed::read_stamped(&observer, &built).unwrap();
+        let (reads, _) = observer.finish();
+        assert!(
+            !reads.reads()[0].observation.is_racy_stamp(),
+            "precondition: the read's stamp has settled"
+        );
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        let cache = ws.cache_checks(&reads, began);
+        ws.begin_generation(now);
+        let cache_held = ws.confirm_cache(&cache);
+        let cache_cost = ws.end_generation().envs;
+        assert!(
+            cache_held && cache_cost.opens == 1,
+            "a cache's check of a read before an event was not confirmed by its bytes: \
+             held {cache_held}, at {cache_cost:?}"
+        );
+    }
+
+    /// The stamp of a DLL no installed version holds (a project reference's
+    /// output) rests on the bytes its read saw: once any watch event has
+    /// arrived, whatever it names, it is confirmed by them, so a rewrite
+    /// that moved no stamp is seen. The stamp of an installed DLL rests on
+    /// D3's axiom, which trusts an installed version's contents: an event
+    /// confirms it by a `stat`, opening nothing.
+    #[test]
+    fn an_event_confirms_a_built_dll_by_its_bytes_and_an_installed_one_by_its_stamp() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("dotnet");
+        let installed =
+            root.join("packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0/System.Runtime.dll");
+        let built = tmp.path().join("Lib/bin/Debug/net10.0/Lib.dll");
+        let project = tmp.path().join("App/App.fsproj");
+        write_file(&installed, "installed");
+        write_file(&built, "built");
+        // Settled, so that neither stamp is racy.
+        std::thread::sleep(
+            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let observer = Observer::new();
+        msbuild_observed::read_stamped(&observer, &installed).unwrap();
+        msbuild_observed::read_stamped(&observer, &built).unwrap();
+        let (reads, _) = observer.finish();
+        assert!(
+            reads
+                .reads()
+                .iter()
+                .all(|read| !read.observation.is_racy_stamp()),
+            "precondition: both stamps have settled"
+        );
+        let [installed_read, built_read] = [&installed, &built].map(|path| {
+            rewritten_unstamped(
+                reads
+                    .reads()
+                    .iter()
+                    .find(|read| read.path == *path)
+                    .unwrap(),
+            )
+        });
+        let mut ws = Workspace::default();
+        let installed_checks = env_checks_of(&ws, &project, &root, &[installed_read]);
+        let built_checks = env_checks_of(&ws, &project, &root, &[built_read]);
+        assert_eq!(
+            (installed_checks.exempt.len(), built_checks.exempt.len()),
+            (1, 0),
+            "precondition: the installed DLL's read is exempt, the built one's is not"
+        );
+        let now = || {
+            Nanos(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos() as i128,
+            )
+        };
+        ws.begin_generation(now());
+        assert!(ws.confirm_env(&built_checks, false), "no event yet");
+        assert!(ws.confirm_env(&installed_checks, false), "no event yet");
+        ws.end_generation();
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        ws.begin_generation(now());
+        let installed_held = ws.confirm_env(&installed_checks, true);
+        let installed_cost = ws.end_generation().envs;
+        ws.begin_generation(now());
+        let built_held = ws.confirm_env(&built_checks, true);
+        let built_cost = ws.end_generation().envs;
+        assert!(
+            installed_held && installed_cost.opens == 0,
+            "the installed DLL: held {installed_held}, at {installed_cost:?}"
+        );
+        assert!(
+            !built_held && built_cost.opens == 1,
+            "the built DLL's stamp held ({built_held}) over other bytes, at {built_cost:?}"
         );
     }
 
@@ -5684,13 +6191,16 @@ mod tests {
         assert_eq!(settled.ownership.listings, 0, "{settled:?}");
         assert_eq!(settled.evaluations.validation.opens, 0, "{settled:?}");
 
-        ws.hint([dir.join("sub").join("New.fs").as_path()]);
+        ws.hint(
+            &ws.watch_event(),
+            [dir.join("sub").join("New.fs").as_path()],
+        );
         let hinted = generation(&mut ws);
         assert_eq!(hinted.ownership.listings, 1, "{hinted:?}");
         assert_eq!(hinted.evaluations.validation.opens, 0, "{hinted:?}");
         assert_eq!(generation(&mut ws).ownership.listings, 0);
 
-        ws.hint([root.as_path()]);
+        ws.hint(&ws.watch_event(), [root.as_path()]);
         let hinted = generation(&mut ws);
         assert_eq!(hinted.ownership.listings, 1, "{hinted:?}");
         assert_eq!(hinted.evaluations.validation.opens, 1, "{hinted:?}");
@@ -8847,7 +9357,9 @@ mod tests {
                 },
                 extra,
                 &|read| match read.observation {
-                    Observation::Hostfxr { .. } => checker.holds(&checker.check(read)),
+                    Observation::Hostfxr { .. } => {
+                        checker.holds(&checker.check(read, checker.epoch(), Basis::Content))
+                    }
                     _ => read.still_holds(),
                 },
             )

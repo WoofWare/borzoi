@@ -5053,6 +5053,232 @@ tests):
 | a `.` or `..` held only while wide | `a_directory_a_dot_is_looked_up_in_is_witnessed` |
 | a hint matching only the path it names, not those below | `the_generator_reaches_witnessed_and_moved_checks` |
 
+### Follow-up: a whole-file read's stamp rests on its bytes after any event
+
+**Dependencies**: Stage 6b's digest rule.
+
+A whole-file read (a DLL's bytes) is recorded as the file's stamp, and was
+confirmed by a `stat` once the stamp was no longer racy: a check held while
+the stamp did. On a file system whose stamps do not move (D1's "not
+covered") a same-size rewrite keeps the stamp, so the check held over bytes
+the read never saw. Such a file is covered by its watch event, but the
+event names whatever path the watcher saw, not necessarily the one the read
+was spelt as (a symlink, a hard link, a directory renamed away and back),
+so matching the event's path to the stamp cannot cover it.
+
+**The rule.** Every whole-file read records a digest of the bytes it read
+(`StampedRead::Bytes`); one that could not read the file records that
+(`StampedRead::Unreadable`). A check of it is handed out with an *epoch*,
+the count of watch events that had reached the checker before the read
+began, and holds in a generation only if:
+
+- the file its path leads to has the recorded device and inode, and
+- either no watch event has reached the checker since the epoch and its
+  stamp is the one recorded, or its bytes hash to the recorded digest.
+
+A stamp *in doubt* (any event since its epoch, or racy) is confirmed by
+reading the file; a confirmed digest stands for the stamp then taken, at the
+checker's current count, shared by every check of the read that checker
+confirms. So a generation with no event since a stamp's last confirmation
+opens nothing for it. A checker knows nothing of another's events, so a
+stamp another checker confirmed is in doubt to it. An
+event, whatever path it names, puts every such stamp in doubt. No path is
+matched and no walk is held: the device and inode are the only identity
+rule, and an event is the only trigger.
+
+**An event is any watched-files notification.** Every
+`workspace/didChangeWatchedFiles` notification the server receives reaches
+the workspace's checkers (`Workspace::watch_event`, `ReadChecks::event`)
+before its params are read: one that names no file, names only non-`file`
+URIs, or does not deserialise at all (lsp-types rejects the whole batch for
+one URI its parser refuses, or one malformed event) is still an event. The
+paths a readable one names are then hinted under it (`Workspace::hint`),
+which is all a path does. An assembly env's "event since its last
+confirmation" is the same count (`EnvEntry::confirmed_at` against
+`Workspace::epoch`), so there is one record that an event arrived. The
+watcher globs include `*.pdb`, so a PDB written beside an unchanged DLL has
+an event of its own.
+
+**Installed contents are excepted.** A stamp of a file inside a trusted
+version directory (`Evaluation::checks_and_exempt`, D3's install-content
+axiom) is checked on `Basis::Installed`: an event puts it in no doubt, and
+it is confirmed by a `stat` after any event, as before. Only a racy one is
+read. On the WoofWare.Incremental measurement every one of the 157 DLL
+stamps is installed, so the rule costs that project nothing.
+
+**An identity is not a stamp.** SDK discovery records the identity of the
+`dotnet` host it resolves (`observed::identity`), which has no bytes to
+confirm it by. It is its own observation (`Observation::Identity`), held
+while a `stat` finds that device and inode, across any event. A bytes-stamp
+cannot be recorded without its digest.
+
+**The assembly cache serves only the dotnet root's installed contents.**
+An entry is found by the DLL's size and modification time, so it speaks
+for the bytes only where the stamp does: inside the installed contents,
+under D3's axiom. An env build asks the workspace which of its DLLs it may
+serve from the cache (`Workspace::installed_dlls`), which judges each by
+its own path: the version directory the partition of the build's reads
+places it in must be a `packs/<pack>/<version>` of a dotnet root, and it must
+lie under no package folder, matched with the platform's case folded. Where
+any dotnet root or package folder is given as a relative path, no DLL is
+eligible: which DLLs such a folder holds cannot be said from the paths. Reference packs are the only installed
+contents an env reads. It serves only those from the cache, as before: a
+hit opens nothing, and records the read the entry was computed from, its
+digest kept in the entry (schema 4). The checks of what the build read
+(`Workspace::contents_checks`) assert that every settled read of such a
+DLL is exempt, which needs no verdict: eligibility reads the version the
+partition itself chose, even where dotnet roots overlap, and that version
+lies under no package folder since the DLL does not, so it is trusted
+wherever a read shows it. Which version directory
+the partition places any other read in is its own question: a package
+folder nested in the dotnet root's layouts is taken for SDK contents
+there, as on main (#1771). A package version is trusted only
+once its commit marker shows its extraction complete, a verdict the checks
+take after the reads, too late for a hit already served; so a package's
+DLL, like a project-reference output, neither asks nor writes the cache,
+and is read, parsed and projected on every build. Caching it needs the
+marker checked before and after the reads (#1770).
+
+**Every confirmer goes through a checker.** Besides `ReadChecks`, two
+things confirm a recorded whole-file read. The PDB-image cache that
+go-to-definition and hover read (`SemanticState::pdb_image`) confirms its
+DLL and sidecar reads through the workspace's checker
+(`Workspace::cache_checks`, `confirm_cache`), all on `Basis::Content`.
+`Read::still_holds` (and `ReadSet::first_stale`), which knows no watch
+events, confirms every whole-file read by its bytes; it is left to tests
+and the MSBuild crate's soundness sweep. The XML-doc file cache keys by its
+own `stat`, recording no read, and is out of this rule's scope.
+
+**The epoch is taken before the reads.** `Workspace::reads_begin` returns the
+generation's time and the count of events together, read before an
+evaluation, an env's resolution or a `.fsproj` buffer's diagnostics begin;
+`ReadChecks::check` asserts that the epoch it is given is no later than
+the current count. An event after it puts the read's check in doubt at
+once, whether it arrived during the read or after. Nothing ties the epoch
+to the reads it dates, so an epoch taken after the reads would go
+unnoticed; dispatch is single-threaded and applies events between
+handlers, so no event can fall between a handler's reads and its epoch
+either way. #1768 makes the date part of the read set's type.
+
+**Cost.** The first generation after an event reads each whole-file read
+outside the installed contents once (a project-reference output DLL, say),
+where it `stat`ed it; the generations after it, with no event, `stat` it
+as before. An installed one costs what it did.
+
+**The guarantee.** A check of a whole-file read outside the installed
+contents holds only if its path leads to the file read, and that file holds
+the bytes read or no watch event has reached the checker since the stamp
+was last confirmed against them. Installed contents keep D3's axiom.
+
+Oracle:
+
+- `read_checks::content_tests::a_stamp_check_is_sound_exact_and_cheap`: a
+  model file system and an adversary that may rewrite a file keeping its
+  stamp, owing only some watch event, on any path, possibly late. Between a
+  read and its check, and between generations: renames, symlinks made and
+  retargeted, hard links, removals and files made again (an inode number
+  reused), directories made unsearchable; relative and non-UTF-8 paths; a
+  volume that reports no identity. Graded: a check that holds is right
+  (soundness), a check fails only where something it recorded moved (no
+  rebuild loop), graded in each generation that meets the adversary's
+  contract (every stealthy change has had its event); and cost, counted at
+  the model disk and graded in every generation: a generation opens
+  nothing when nothing was changed, read or announced since its checker's
+  last generation and no stamp, then or now, is racy, and a check of
+  installed contents whose read and whose file now are not racy opens
+  nothing, whatever the events. The oracle models nothing of what checks
+  share: exactness asks only that a check whose path led, after every
+  change since its read, to what it led to then holds (for an identity,
+  to the same inode, whatever its bytes and stamp), and the reach counters
+  read the model's own record of events. Two checkers confirm the checks,
+  one with more events than the other. The axiom, as accepted, is the
+  adversary's constraint: a version directory holds what it shipped, so
+  no op may leave a path a check of installed contents was read through
+  showing a stamp it has shown before over other bytes (the model undoes
+  any that would). A file away from such a path may be changed by
+  stealth, and may not come back; writes that move the stamp are the
+  adversary's to make.
+  `the_generator_reaches_every_dimension` asks for each dimension, counted
+  on the graded check's own file, among them a stealthy change caught from
+  a settled read after events none of which named the file or the path
+  read (the model records each event's path and, at delivery, which files
+  it named), an identity graded after its
+  file was touched or rewritten and an installed check graded after an
+  event with its file's stamp moved.
+- The review's repros, as unit tests: a stealthy change after an unrelated
+  event, a racy stamp through a link retargeted to the same bytes, a link
+  gone and back, a link moved before the check, a directory away while new
+  bytes were named, an event between a read and its check, the cost of a
+  confirmed stamp, an installed stamp after an event, an identity across
+  events. Each asserts, through the model's `assert_state`, the state its
+  scenario needs at the moment it needs it (a path absent while its event
+  is delivered, a link leading to the file it must, a rewrite that kept the
+  stamp), so a scenario the model did not play out fails rather than
+  passes.
+- `workspace::tests::an_event_confirms_a_built_dll_by_its_bytes_and_an_installed_one_by_its_stamp`:
+  a project-reference output DLL and a reference-pack DLL read through the
+  workspace's partition; after an unrelated event, the installed one holds
+  opening nothing and the built one, its recorded digest forged, fails on
+  its one read.
+- `assembly_cache_project_e2e`: a warm build of installed DLLs served from
+  the cache opens nothing and records the same reads as a cold one; and,
+  as a measurement over one restored project inside a generation
+  (`MEASURE_FSPROJ`), which must have no project references and a reference
+  set unification leaves whole (the test asserts both, and claims nothing
+  of another shape), the cold build writes an entry for every DLL under
+  the dotnet root, and the warm one opens only the packages' DLLs and
+  rewrites no entry. On WoofWare.Incremental (net5.0, whose reference pack
+  is a NuGet package) no DLL is under the dotnet root, so nothing is cached
+  and a warm build costs what a cold one does until #1770.
+- `semantic::tests::the_assembly_cache_serves_installed_dlls_only`: a DLL
+  not installed is projected afresh after a rewrite that keeps its size and
+  modification time, though the cache holds an entry that stamp matches,
+  and no entry is written for it.
+- `workspace::installed_dlls_tests`: `installed_dlls` equals a naive
+  reference over path components, crossed over where a package folder lies
+  (a sibling of the dotnet root, the root, an ancestor, inside the root
+  outside a version, `packs`, `packs/<pack>`, inside each version layout at
+  depth one to three, a root inside a package version), how the folder and
+  the DLL are spelt (`..`, a trailing slash, another case) and where the
+  DLL lies; every cached DLL's read is exempt with a package verdict that
+  panics if asked; beside a sibling folder every pack DLL is cached; and on
+  a real directory, symlinks leave the verdict lexical. The reference has one
+  dotnet root. Where two overlap (one inside each of the other's layouts, in
+  either order, or one root spelt twice), the test
+  asks only that the cache and the partition agree: every cached DLL's read is
+  exempt with no verdict asked, inside a pack version the partition chose.
+  With any of the evaluation's and the env's roots and folders relative,
+  crossed with where the folder lies, nothing is cached; that is graded
+  through `EnvRoots::new`, which leaves a relative package folder out of the
+  roots the partition trusts.
+- `env_read_set_soundness::only_pack_dlls_touch_the_assembly_cache`:
+  through the workspace's wiring, over a fixture resolving a pack's, a
+  committed package's and a sibling's DLL, in a generation and out of one:
+  a cold build writes one entry, the pack's, and a warm build opens exactly
+  the other DLLs and leaves the entry the same file with the same
+  modification time; probed one DLL at a time, only the pack's is a hit.
+- `semantic::commit_marker_tests`: an env build's seam on the host file
+  system, two package versions, each marker removed, rewritten, put back
+  with its old modification time, or appearing with an old one, before,
+  between or after the reads: no package DLL may be served from the cache,
+  a read is exempt only if its version's marker stood across the span, and
+  every present DLL of a version whose marker stood is exempt. The marker
+  put back with its old modification time after the reads is a test of its
+  own: its change time moved, so it is not trusted.
+- `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
+  and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
+  the two other confirmers.
+- `server::tests::every_watched_files_notification_puts_a_settled_content_stamp_in_doubt`:
+  a watched-files notification with generated params (none, an empty
+  batch, `file` and other-scheme URIs, URIs and change types the parser
+  rejects, events missing a field) is delivered through the notification
+  handler, and the next confirmation of a settled stamp outside the
+  installed contents reads the file.
+- `workspace::tests::an_event_between_reads_and_their_checks_puts_the_stamps_in_doubt`:
+  an env's and a cache's checks made after an event, of reads taken before
+  it, read the file on their first confirmation.
+
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.

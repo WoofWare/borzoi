@@ -66,6 +66,7 @@ use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
 use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
 use crate::server::{State, path_extension};
+use crate::workspace::Workspace;
 use crate::xml_doc::inherit::Outcome;
 use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::markdown::to_markdown;
@@ -311,7 +312,11 @@ fn unavailable_hover(
 /// so we can resolve cross-file `Item`s and assembly entities too.
 fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize) -> Option<Hover> {
     let FilePrefix { located, inference } = prefix;
-    let semantic = &mut state.semantic;
+    let State {
+        semantic,
+        workspace,
+        ..
+    } = state;
     let resolved = inference.resolution().project();
     let env = inference.env();
     let file = inference.resolution().file();
@@ -345,7 +350,7 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
             res,
             Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. }
         ) {
-            hover_body(semantic, resolved, file, res, env, None)
+            hover_body(semantic, workspace, resolved, file, res, env, None)
         } else {
             // An in-file binder's type is this file's; a preceding file's
             // top-level value's is what that file published for it.
@@ -358,7 +363,7 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
                     }
                     _ => None,
                 });
-            hover_body(semantic, resolved, file, res, env, ty).map(|mut body| {
+            hover_body(semantic, workspace, resolved, file, res, env, ty).map(|mut body| {
                 body.documentation = source_documentation(
                     located.parses().files(),
                     resolved,
@@ -456,8 +461,10 @@ fn single_file_hover(
 /// it, and the binder arms read the definition's spelling from its name
 /// table. The two referenced-assembly arms also carry the symbol's XML
 /// documentation, where the `.xml` beside its DLL has an entry for it.
+#[allow(clippy::too_many_arguments)]
 fn hover_body(
     semantic: &mut SemanticState,
+    workspace: &Workspace,
     resolved: &ResolvedProject,
     file: &ResolvedFile,
     res: Resolution,
@@ -475,7 +482,10 @@ fn hover_body(
         }
         Resolution::Entity(handle) => {
             let mut body = entity_hover_label(env, handle);
-            append_defined_in(&mut body, entity_definition_document(semantic, env, handle));
+            append_defined_in(
+                &mut body,
+                entity_definition_document(semantic, workspace, env, handle),
+            );
             Some(HoverBody {
                 signature: body,
                 documentation: documentation(semantic, env, DocTarget::Entity(handle)),
@@ -485,7 +495,7 @@ fn hover_body(
             let mut body = member_hover_label(env, parent, idx);
             append_defined_in(
                 &mut body,
-                member_definition_document(semantic, env, parent, idx),
+                member_definition_document(semantic, workspace, env, parent, idx),
             );
             Some(HoverBody {
                 signature: body,

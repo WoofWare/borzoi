@@ -1,7 +1,25 @@
-//! End-to-end: two independent `SemanticState`s (a cold start, then a simulated
-//! warm restart) sharing one on-disk cache directory. The second build must read
-//! the cache instead of re-parsing every DLL, so its env build is faster while
-//! producing the same-sized env.
+//! End-to-end, a measurement over one restored project of a fixed shape: two
+//! independent `SemanticState`s (a cold start, then a simulated warm restart)
+//! sharing one on-disk cache directory. Each builds inside a generation, as
+//! the server does.
+//!
+//! The project must have no project references, whose built output is never
+//! installed contents and is read by every build, and a reference set that
+//! unification leaves whole (no same-named assembly dropped for a higher
+//! version), so that every DLL the env keeps is one its resolution named
+//! from an installed version. The test asserts both and fails on a project
+//! outside that shape. It also asks that no package folder its assets file
+//! names lies in the dotnet root or holds it. The DLLs the cache may serve
+//! are then found on disk: every `.dll` under a `packs/<pack>/<version>` of
+//! the dotnet root, met with the reference set. Over such a project the
+//! cold build writes one entry per such DLL and opens every DLL; the warm
+//! build opens exactly the others and rewrites no entry, and produces the
+//! same-sized env, faster where it served any; and probed one DLL at a
+//! time, the entries serve exactly those. A project whose reference pack is
+//! a NuGet package, as one targeting a framework the installed SDK does not
+//! ship, has none: the test asserts that nothing is cached and every build
+//! opens every DLL, and claims no speed-up. It claims nothing of a project
+//! of another shape.
 //!
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
@@ -14,9 +32,10 @@
 //! each DLL alone, a build into an empty cache directory opens one file per
 //! DLL and writes one entry per DLL. A second build that shares only that
 //! directory then opens no file through its observer, rewrites no entry, and
-//! keeps the DLLs and builds the entities and implicit opens that a cacheless
-//! build does. "Opens" counts what the build's observer sees, which is every
-//! read of a DLL's bytes; the cache's own `stat` of each DLL is outside it.
+//! keeps the DLLs, builds the entities and implicit opens, and records the
+//! reads that a cacheless build does. "Opens" counts what the build's
+//! observer sees, which is every read of a DLL's bytes; the cache's own
+//! `stat` of each DLL is outside it.
 //! This is not "a warm build reads no DLL": a DLL with a racy stamp, or one
 //! that does not project, is read whatever the cache holds, and the test has
 //! neither. With two or more cores `build_env_from_dll_paths` projects the
@@ -29,28 +48,58 @@
 // reads the cache aren't run against a disabled cache on a non-POSIX host.
 #![cfg(unix)]
 
+use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 use borzoi::assembly_cache::AssemblyCache;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
-use borzoi::semantic::{SemanticState, build_env_from_dll_paths};
+use borzoi::semantic::{DllCache, SemanticState, build_env_from_dll_paths};
 use borzoi_assembly::Entity;
-use borzoi_msbuild::observed::{Observer, STAMP_RACY_WINDOW};
+use borzoi_msbuild::observed::{Observer, ReadSet, STAMP_RACY_WINDOW};
 use borzoi_sema::AssemblyEnv;
 
-fn build_env_len(project: &std::path::Path, cache_dir: &std::path::Path) -> (usize, f64) {
+/// One env build for `project` through a cache over `cache_dir`, by a fresh
+/// state and workspace, inside a generation, as the server builds one: the
+/// env's size, how long the build took, how many files reading its DLLs
+/// opened, the DLLs the env kept, and the dotnet root they were resolved
+/// against.
+///
+/// Asserts the shape the measurement claims for: the project has no project
+/// references, and the env kept every DLL its references resolved to.
+fn build_env_len(
+    project: &Path,
+    cache_dir: &Path,
+) -> (usize, f64, u64, Vec<PathBuf>, Option<PathBuf>) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
     let mut sema = SemanticState::new();
     sema.set_assembly_cache(AssemblyCache::at(cache_dir.to_path_buf()));
-    // Prime the parses cache so the timing isolates the assembly-env build.
     let docs = borzoi::vfs::Vfs::new();
     let mut workspace2 = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
+    let now = borzoi::vfs::Nanos(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as i128,
+    );
+    workspace2.begin_generation(now);
+    assert!(
+        matches!(
+            workspace2.project_evaluation(project),
+            borzoi::project_deferral::ProjectEvaluation::Evaluated {
+                references: borzoi_verdict::Verdict::Certain(refs),
+                ..
+            } if refs.is_empty()
+        ),
+        "precondition: {} has no project references",
+        project.display()
+    );
+    // Prime the parses cache so the timing isolates the assembly-env build.
     let _ = sema.parses_for_project(project, &mut workspace2, &docs);
-
     let target_framework = workspace2.served_tfm_for_project(project);
+    sema.begin_generation();
     let t = Instant::now();
     let env = sema.assembly_env_for_project(
         project,
@@ -59,12 +108,33 @@ fn build_env_len(project: &std::path::Path, cache_dir: &std::path::Path) -> (usi
         &workspace2,
     );
     let ms = t.elapsed().as_secs_f64() * 1e3;
-    (env.len(), ms)
+    let counts = sema.end_generation();
+    let (dlls, _) = sema.env_reference_dlls_for_project(
+        project,
+        dotnet_root.as_deref(),
+        &target_framework,
+        &workspace2,
+    );
+    let (resolved, _) = sema.reference_resolution_for_project(
+        project,
+        dotnet_root.as_deref(),
+        &target_framework,
+        &workspace2,
+    );
+    workspace2.end_generation();
+    assert_eq!(
+        dlls,
+        resolved,
+        "precondition: unification dropped or replaced none of the DLLs {} resolved",
+        project.display()
+    );
+    assert_eq!(counts.envs_built, 1, "one env built");
+    (env.len(), ms, counts.env_contents_opens, dlls, dotnet_root)
 }
 
 #[test]
 #[ignore = "needs a restored .fsproj via MEASURE_FSPROJ; run --ignored --nocapture"]
-fn warm_restart_reads_cache_and_is_faster() {
+fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     let Some(fsproj) = std::env::var_os("MEASURE_FSPROJ") else {
         eprintln!("MEASURE_FSPROJ unset; skipping.");
         return;
@@ -74,21 +144,170 @@ fn warm_restart_reads_cache_and_is_faster() {
     let cache_dir = tmp.path().join("entities");
 
     // Cold: empty cache → parses+projects every DLL, populating the cache.
-    let (len_cold, cold_ms) = build_env_len(&project, &cache_dir);
+    let (len_cold, cold_ms, cold_opens, dlls, dotnet_root) = build_env_len(&project, &cache_dir);
+    let written = entries(&cache_dir);
     // Warm restart: fresh SemanticState, same cache dir → reads the cache.
-    let (len_warm, warm_ms) = build_env_len(&project, &cache_dir);
+    assert_no_racy_stamp(&dlls);
+    let (len_warm, warm_ms, warm_opens, _, _) = build_env_len(&project, &cache_dir);
+    let dotnet_root = dotnet_root.expect("precondition: the project resolved a dotnet root");
+    assert_no_package_folder_overlaps(&project, &dotnet_root);
+    // The DLLs the cache may serve, found on disk: the reference packs'.
+    let on_disk = pack_dlls(&dotnet_root);
+    let expected: HashSet<&PathBuf> = dlls.iter().filter(|dll| on_disk.contains(*dll)).collect();
+    let packs = expected.len();
 
     println!(
-        "{}: env types cold={len_cold} warm={len_warm} | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
+        "{}: env types cold={len_cold} warm={len_warm} | DLLs {} opened cold={cold_opens} \
+         warm={warm_opens} | entries {} | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
         project.display(),
+        dlls.len(),
+        written.len(),
         cold_ms / warm_ms.max(0.001),
     );
     assert_eq!(len_cold, len_warm, "warm env differs in size from cold");
     assert!(len_cold > 0, "empty env — project not restored?");
-    assert!(
-        warm_ms < cold_ms,
-        "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
+    // Every DLL of the reference set in a reference pack under the dotnet
+    // root is installed contents, so each has an entry, and the warm build
+    // serves each from it, rewriting nothing; any other DLL has none, and is
+    // opened by every build. A project whose reference pack is a package (a
+    // target framework the SDK does not ship) reads no DLL under the dotnet
+    // root, so nothing is cached and the warm build is no faster.
+    assert_eq!(
+        written.len(),
+        packs,
+        "the cold build wrote an entry for other than every pack DLL: {dlls:#?}"
     );
+    assert_eq!(
+        cold_opens,
+        dlls.len() as u64,
+        "a cold build opens every DLL"
+    );
+    assert_eq!(
+        warm_opens,
+        (dlls.len() - packs) as u64,
+        "a warm build opens exactly the DLLs outside the reference packs"
+    );
+    assert_eq!(
+        entries(&cache_dir),
+        written,
+        "a warm build rewrote an entry"
+    );
+    // Which DLLs the entries serve, one at a time: each expected one is a
+    // hit, opening nothing, and every other a miss. The misses come last, as
+    // each writes an entry.
+    let probe = AssemblyCache::at(cache_dir.clone());
+    let served: HashSet<&PathBuf> = dlls
+        .iter()
+        .filter(|dll| expected.contains(dll))
+        .chain(dlls.iter().filter(|dll| !expected.contains(dll)))
+        .filter(|dll| {
+            let installed = HashSet::from([(*dll).clone()]);
+            let observer = Observer::new();
+            build_env_from_dll_paths(
+                std::iter::once(dll.as_path()),
+                DllCache::Installed {
+                    cache: &probe,
+                    installed: &installed,
+                },
+                &observer,
+            );
+            observer.finish().1.opens == 0
+        })
+        .collect();
+    assert_eq!(
+        served, expected,
+        "the entries serve other DLLs than the reference packs'"
+    );
+    if packs > 0 {
+        assert!(
+            warm_ms < cold_ms,
+            "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
+        );
+    }
+}
+
+/// Every `.dll` under a `packs/<pack>/<version>` directory of
+/// `dotnet_root`, a version being a name that starts with a digit,
+/// following directory links as the reference resolution does. Any error
+/// listing or inspecting an entry fails the test, rather than leaving a DLL
+/// out; so does a walk deeper than a pack's layout goes (a link loop).
+fn pack_dlls(dotnet_root: &Path) -> HashSet<PathBuf> {
+    use crate::common::host_fs;
+    fn listing(dir: &Path) -> Vec<PathBuf> {
+        host_fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("listing {}: {e}", dir.display()))
+            .map(|entry| {
+                entry
+                    .unwrap_or_else(|e| panic!("listing {}: {e}", dir.display()))
+                    .path()
+            })
+            .collect()
+    }
+    fn is_dir(path: &Path) -> bool {
+        host_fs::metadata(path)
+            .unwrap_or_else(|e| panic!("inspecting {}: {e}", path.display()))
+            .is_dir()
+    }
+    fn walk(dir: &Path, depth: usize, out: &mut HashSet<PathBuf>) {
+        assert!(
+            depth < 16,
+            "a pack's layout nests deeper than 16 at {}",
+            dir.display()
+        );
+        for path in listing(dir) {
+            if is_dir(&path) {
+                walk(&path, depth + 1, out);
+            } else if path.extension().is_some_and(|ext| ext == "dll") {
+                out.insert(path);
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    let packs = dotnet_root.join("packs");
+    if host_fs::metadata(&packs).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return out;
+    }
+    for pack in listing(&packs).into_iter().filter(|pack| is_dir(pack)) {
+        for version in listing(&pack) {
+            let numbered = version.file_name().is_some_and(|name| {
+                name.as_encoded_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_digit)
+            });
+            if numbered && is_dir(&version) {
+                walk(&version, 0, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// The measurement's precondition on the package folders `project`'s
+/// assets file names: none lies inside the dotnet root or holds it, so the
+/// packs found on disk are the DLLs the cache may serve.
+fn assert_no_package_folder_overlaps(project: &Path, dotnet_root: &Path) {
+    let assets = project.parent().unwrap().join("obj/project.assets.json");
+    let text = crate::common::host_fs::read_to_string(&assets)
+        .unwrap_or_else(|e| panic!("precondition: {} is readable: {e}", assets.display()));
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let folders = json["packageFolders"]
+        .as_object()
+        .expect("precondition: the assets file names its package folders");
+    let key = |path: &Path| {
+        borzoi::paths::path_dedup_key(&borzoi::paths::lexically_normalize(path))
+            .as_path()
+            .to_path_buf()
+    };
+    let root = key(dotnet_root);
+    for folder in folders.keys() {
+        let folder = key(Path::new(folder));
+        assert!(
+            !folder.starts_with(&root) && !root.starts_with(&folder),
+            "precondition: the package folder {} overlaps the dotnet root {}",
+            folder.display(),
+            root.display()
+        );
+    }
 }
 
 /// The cache's entry files under `dir`, each with its inode and mtime: a
@@ -123,7 +342,7 @@ fn contents(env: &AssemblyEnv) -> (Vec<&Entity>, &[Vec<String>]) {
 /// the stamp). A racy DLL is read whatever the cache holds.
 fn assert_no_racy_stamp(dlls: &[PathBuf]) {
     for dll in dlls {
-        let stamp = borzoi_msbuild::observed::stamp(&Observer::new(), dll).unwrap();
+        let stamp = borzoi_msbuild::observed::stat(&Observer::new(), dll).unwrap();
         assert!(
             !stamp.racy,
             "precondition: {} changed within {STAMP_RACY_WINDOW:?}, where the cache is bypassed; rerun later",
@@ -132,14 +351,23 @@ fn assert_no_racy_stamp(dlls: &[PathBuf]) {
     }
 }
 
-/// One env build over `dlls` through `cache`: the env, the DLLs it kept, and
-/// how many files the build opened through its observer, which every read of
-/// a DLL's bytes goes through. (The cache's staleness check `stat`s each DLL
-/// outside it.)
-fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64) {
+/// One env build over `dlls`, every one installed, through `cache`: the
+/// env, the DLLs it kept, how many files the build opened through its
+/// observer, which every read of a DLL's bytes goes through, and what it
+/// recorded. (The cache's staleness check `stat`s each DLL outside it.)
+fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
     let observer = Observer::new();
-    let (env, kept) = build_env_from_dll_paths(dlls.iter().map(PathBuf::as_path), cache, &observer);
-    (env, kept, observer.finish().1.opens)
+    let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
+    let (env, kept) = build_env_from_dll_paths(
+        dlls.iter().map(PathBuf::as_path),
+        DllCache::Installed {
+            cache,
+            installed: &installed,
+        },
+        &observer,
+    );
+    let (reads, counts) = observer.finish();
+    (env, kept, counts.opens, reads)
 }
 
 /// For the pair of fixture DLLs and for each alone: a build into an empty
@@ -213,6 +441,13 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
         assert!(
             contents(&warm.0) == contents(&reference.0),
             "a warm build of {set:?} built other entities or implicit opens"
+        );
+        // A hit stands for the bytes the cold build read, so it records the
+        // read a cacheless build records: their stamp, and what was read.
+        assert_eq!(
+            warm.3.reads(),
+            reference.3.reads(),
+            "a warm build of {set:?} recorded other reads"
         );
         assert_eq!(
             entries(&dir),

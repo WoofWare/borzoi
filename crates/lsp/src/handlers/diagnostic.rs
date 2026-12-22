@@ -450,10 +450,13 @@ mod tests {
         // resolve re-evaluates the project and sees BAR instead of FOO.
         std::fs::write(&proj, fsproj_define("BAR")).unwrap();
         state.begin_generation();
-        state.apply_watched_changes(&[FileEvent {
-            uri: Uri::from_file_path(&proj).unwrap(),
-            typ: FileChangeType::CHANGED,
-        }]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[FileEvent {
+                uri: Uri::from_file_path(&proj).unwrap(),
+                typ: FileChangeType::CHANGED,
+            }],
+        );
         state.end_generation();
 
         let after = in_generation(&mut state, params_with(uri, Some(id)));

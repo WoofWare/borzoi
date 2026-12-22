@@ -59,6 +59,7 @@ use crate::handlers::{
 use crate::position::position_to_offset;
 use crate::semantic::{FileResolution, LocatedFile, SemanticState};
 use crate::server::State;
+use crate::workspace::Workspace;
 
 /// A go-to-definition either resolved to a response now, or deferred because it
 /// needs a SourceLink fetch the dispatch shell must perform off the request
@@ -326,16 +327,18 @@ fn fold_definition(
     // portable PDB (`located` and `resolution` borrow nothing of the state, so
     // `semantic` is free to borrow again here).
     if let Resolution::Member { parent, idx } = res {
-        return Ok(assembly_member_location(semantic, &env, parent, idx));
+        return Ok(assembly_member_location(
+            semantic, workspace, &env, parent, idx,
+        ));
     }
     if let Resolution::Entity(handle) = res {
-        return Ok(assembly_entity_location(semantic, &env, handle));
+        return Ok(assembly_entity_location(semantic, workspace, &env, handle));
     }
     // A union case has no source position of its own in the projection — the
     // pickle's ranges are the union's — so it navigates to its union, the
     // declaration the case is written in.
     if let Resolution::UnionCase { union, .. } = res {
-        return Ok(assembly_entity_location(semantic, &env, union));
+        return Ok(assembly_entity_location(semantic, workspace, &env, union));
     }
     Ok(location_for_resolution(located, resolution, res, uri, docs).map(Located::Ready))
 }
@@ -352,6 +355,7 @@ fn fold_definition(
 /// they index into; `semantic` serves only the PDB-image cache.
 fn assembly_member_location(
     semantic: &mut SemanticState,
+    workspace: &Workspace,
     env: &AssemblyEnv,
     parent: EntityHandle,
     idx: MemberIndex,
@@ -364,7 +368,7 @@ fn assembly_member_location(
         _ => return None,
     };
     let dll = env.assembly_path(parent)?;
-    let pdb_image = cached_pdb_image(semantic, dll)?;
+    let pdb_image = cached_pdb_image(semantic, workspace, dll)?;
     let source =
         definition_source_with_range_fallback(&pdb_image, token, range.as_deref()).ok()??;
     locate_source(source)
@@ -402,9 +406,14 @@ pub fn pdb_image_for(
 }
 
 /// The DLL's portable-PDB image ([`pdb_image_for`]), through the semantic
-/// state's cache, which confirms what finding it read before serving it.
-fn cached_pdb_image(semantic: &mut SemanticState, dll: &Path) -> Option<Arc<[u8]>> {
-    semantic.pdb_image(dll, |bytes, observer| {
+/// state's cache, which confirms what finding it read through `workspace`'s
+/// checker before serving it.
+fn cached_pdb_image(
+    semantic: &mut SemanticState,
+    workspace: &Workspace,
+    dll: &Path,
+) -> Option<Arc<[u8]>> {
+    semantic.pdb_image(dll, workspace, |bytes, observer| {
         Some(Arc::<[u8]>::from(pdb_image_for(dll, bytes, observer)?))
     })
 }
@@ -421,6 +430,7 @@ fn cached_pdb_image(semantic: &mut SemanticState, dll: &Path) -> Option<Arc<[u8]
 /// would be wasteful; the cache is shared with the go-to-definition path.
 pub fn member_definition_document(
     semantic: &mut SemanticState,
+    workspace: &Workspace,
     env: &AssemblyEnv,
     parent: EntityHandle,
     idx: MemberIndex,
@@ -431,7 +441,7 @@ pub fn member_definition_document(
     };
     let mut from_pdb = || {
         let dll = env.assembly_path(parent)?;
-        let pdb_image = cached_pdb_image(semantic, dll)?;
+        let pdb_image = cached_pdb_image(semantic, workspace, dll)?;
         definition_document_in_pdb(&pdb_image, token).ok()?
     };
     // The sequence point first; a member without one (an F# module value's
@@ -447,6 +457,7 @@ pub fn member_definition_document(
 /// method or any read/PDB failure. Shares the PDB-image cache via `semantic`.
 pub fn entity_definition_document(
     semantic: &mut SemanticState,
+    workspace: &Workspace,
     env: &AssemblyEnv,
     handle: EntityHandle,
 ) -> Option<DefinitionDocument> {
@@ -458,7 +469,7 @@ pub fn entity_definition_document(
             return None;
         }
         let dll = env.assembly_path(handle)?;
-        let pdb_image = cached_pdb_image(semantic, dll)?;
+        let pdb_image = cached_pdb_image(semantic, workspace, dll)?;
         entity_definition_document_in_pdb(&pdb_image, &tokens).ok()?
     };
     // The sequence point first; an entity without one — or with no methods at
@@ -482,6 +493,7 @@ pub fn entity_definition_document(
 /// indexes into; `semantic` serves only the PDB-image cache.
 fn assembly_entity_location(
     semantic: &mut SemanticState,
+    workspace: &Workspace,
     env: &AssemblyEnv,
     handle: EntityHandle,
 ) -> Option<Located> {
@@ -496,7 +508,7 @@ fn assembly_entity_location(
         return None; // Nothing to navigate to — no methods, no pickled range.
     }
     let dll = env.assembly_path(handle)?;
-    let pdb_image = cached_pdb_image(semantic, dll)?;
+    let pdb_image = cached_pdb_image(semantic, workspace, dll)?;
     let source = entity_definition_source_with_range_fallback(&pdb_image, &tokens, range.as_ref())
         .ok()??;
     locate_source(source)

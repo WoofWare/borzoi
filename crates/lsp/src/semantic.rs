@@ -31,7 +31,7 @@ use borzoi_sema::{
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::AssemblyCache;
+use crate::assembly_cache::{AssemblyCache, Served};
 use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
@@ -43,12 +43,16 @@ use crate::restore::{RestoreOutcome, restore_to_scratch_assemblies};
 use crate::sdk_discovery::SdkDiscoveryEnv;
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
-use crate::workspace::{EnvChecks, EvaluationId, ProjectsGeneration, ServedTfm, Workspace};
+use crate::workspace::{
+    CacheChecks, EnvChecks, EvaluationId, ProjectsGeneration, ServedTfm, Workspace,
+};
 use crate::xml_doc::inherit::{Expansion, expand};
 use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::lookup::{DocLookup, DocSources};
 use borzoi_verdict::Verdict;
 
+#[cfg(test)]
+mod commit_marker_tests;
 mod file_folds;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
@@ -577,13 +581,9 @@ pub struct SemanticState {
     ///
     /// Without this, every go-to-definition into a referenced member re-reads
     /// the whole owning DLL (FSharp.Core is ~2.4 MB) and re-extracts its PDB.
-    /// An entry answers only while the DLL's stamp is the one recorded, and
-    /// one recorded within the racy window of the DLL's last change is never
-    /// served ([`Self::pdb_image`]). A sidecar `.pdb` is used only when it
-    /// matches the DLL's debug directory, but its presence is not in the key:
-    /// one added beside an unchanged DLL is seen after a referenced-assembly
-    /// or structural watch event, or a moved evaluation, which clear the map
-    /// ([`Self::invalidate_assembly_state`]).
+    /// An entry answers only while what finding it read still holds,
+    /// confirmed through the workspace's checker ([`Self::pdb_image`]): the
+    /// DLL's bytes, and the sidecar `.pdb` beside it, present or absent.
     pdb_images: HashMap<PathBuf, PdbImage>,
     /// What XML-documentation lookup caches: the parsed sidecar `.xml` files
     /// hover has read, each validated against the file's `(size, mtime)` on
@@ -596,9 +596,9 @@ pub struct SemanticState {
     /// server restart skips the parse+project that dominates a cold env build.
     /// **Disabled by default** (so tests and un-opted consumers stay off-disk);
     /// the server enables it from the environment via
-    /// [`Self::set_assembly_cache`]. Consulted by `build_env_from_dll_paths`;
-    /// orthogonal to the in-memory `assembly_envs` memoisation (which it feeds
-    /// on the first, cold build).
+    /// [`Self::set_assembly_cache`]. Consulted by `build_env_from_dll_paths`
+    /// for installed DLLs only ([`DllCache`]); orthogonal to the in-memory
+    /// `assembly_envs` memoisation (which it feeds on the first, cold build).
     assembly_cache: AssemblyCache,
     /// The single reused C# sidecar process, lazily spawned the first time a
     /// project's assembly env needs a `.csproj` reference's metadata (see
@@ -636,6 +636,8 @@ pub struct SemanticState {
     name_table_cap: NameTableCap,
     /// Envs built in the open generation ([`Self::end_generation`]).
     envs_built: u64,
+    /// What [`SemanticCounts::env_contents_opens`] counts.
+    env_contents_opens: u64,
     /// Cached envs kept in the open generation by resolving their
     /// references again to the inputs they were built from
     /// ([`Self::keep_if_resolved_alike`]).
@@ -661,6 +663,9 @@ pub struct SemanticCounts {
     pub parses: crate::parses::ParseCounts,
     /// Assembly envs built.
     pub envs_built: u64,
+    /// Files opened reading the DLLs of the envs built (a cache hit opens
+    /// none).
+    pub env_contents_opens: u64,
     /// Cached assembly envs kept by resolving their references again to the
     /// inputs they were built from.
     pub envs_resolved_again: u64,
@@ -752,6 +757,7 @@ impl SemanticState {
     pub fn begin_generation(&mut self) {
         self.parses.begin_generation();
         self.envs_built = 0;
+        self.env_contents_opens = 0;
         self.envs_resolved_again = 0;
         self.env_resolutions = 0;
         self.folds = 0;
@@ -763,6 +769,7 @@ impl SemanticState {
         SemanticCounts {
             parses: self.parses.end_generation(),
             envs_built: std::mem::take(&mut self.envs_built),
+            env_contents_opens: std::mem::take(&mut self.env_contents_opens),
             envs_resolved_again: std::mem::take(&mut self.envs_resolved_again),
             env_resolutions: std::mem::take(&mut self.env_resolutions),
             folds: std::mem::take(&mut self.folds),
@@ -848,12 +855,12 @@ impl SemanticState {
     /// every fold against it.
     /// Every other env stands, and its next confirmation inside a generation
     /// covers the installed contents it trusts too, whatever the events
-    /// named: an event is what covers an in-place change to an installed
-    /// version (D3).
+    /// named, as the workspace's epoch has moved past the one it was last
+    /// confirmed at ([`Workspace::watch_event`]): an event is what covers an
+    /// in-place change to an installed version (D3); and that confirmation
+    /// reads every DLL outside them, an event being what covers a rewrite
+    /// its stamp does not show.
     pub fn hint_assembly_paths(&mut self, paths: &[PathBuf]) {
-        for entry in self.assembly_envs.values_mut() {
-            entry.event_since = true;
-        }
         let named: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
             .values()
@@ -905,23 +912,24 @@ impl SemanticState {
     /// through the observer it is handed: the sidecar `.pdb`'s stamp, its
     /// absence included. The result is cached, a `None` too, so a DLL with no
     /// usable PDB isn't re-read on every go-to-definition, and is served again
-    /// only while every read stands
-    /// ([`borzoi_msbuild::observed::ReadSet::first_stale`]): a sidecar that
-    /// appears, changes or disappears beside an unchanged DLL is seen with no
-    /// watch event. An image found while the DLL's or the sidecar's stamp is
-    /// within the racy window of its last change is not cached: confirming it
-    /// would read the whole file again on every lookup. A DLL that cannot be
-    /// read is not cached.
+    /// only while every read holds, confirmed through `workspace`'s checker
+    /// ([`Workspace::confirm_cache`]): a whole-file read's stamp speaks for
+    /// its bytes until a watch event, and the file is read again after one,
+    /// so a sidecar that appears, changes or disappears beside an unchanged
+    /// DLL is seen, and a change the DLL's stamp cannot see is seen after its
+    /// event. A DLL that cannot be read is not cached.
     pub fn pdb_image(
         &mut self,
         dll: &Path,
+        workspace: &Workspace,
         compute: impl FnOnce(&[u8], &Observer) -> Option<Arc<[u8]>>,
     ) -> Option<Arc<[u8]>> {
-        if let Some((reads, image)) = self.pdb_images.get(dll)
-            && reads.first_stale().is_none()
+        if let Some((checks, image)) = self.pdb_images.get(dll)
+            && workspace.confirm_cache(checks)
         {
             return image.clone();
         }
+        let began = workspace.reads_begin();
         let observer = Observer::new();
         let Ok(bytes) = msbuild_observed::read_stamped(&observer, dll) else {
             self.pdb_images.remove(dll);
@@ -929,19 +937,10 @@ impl SemanticState {
         };
         let image = compute(&bytes, &observer);
         let (reads, _) = observer.finish();
-        // A racy stamp is confirmed by reading the whole file again, for as
-        // long as the entry lives; an image found within the window is served
-        // uncached, and cached once a lookup finds every stamp settled.
-        if reads
-            .reads()
-            .iter()
-            .any(|read| read.observation.is_racy_stamp())
-        {
-            self.pdb_images.remove(dll);
-        } else {
-            self.pdb_images
-                .insert(dll.to_path_buf(), (reads, image.clone()));
-        }
+        self.pdb_images.insert(
+            dll.to_path_buf(),
+            (workspace.cache_checks(&reads, began), image.clone()),
+        );
         image
     }
 
@@ -1358,7 +1357,7 @@ impl SemanticState {
         }
         // A package the resolution reads is trusted as installed only if it
         // was complete before the resolution began.
-        let started = workspace.generation_time();
+        let began = workspace.reads_begin();
         let refs = self.resolve_references(
             project,
             dotnet_root,
@@ -1376,7 +1375,7 @@ impl SemanticState {
                 &refs,
                 resolution_reads.clone(),
                 counts,
-                started,
+                began,
                 workspace,
             )
         {
@@ -1392,15 +1391,14 @@ impl SemanticState {
             &refs,
             resolution_reads,
             counts,
-            started,
+            began,
             workspace,
         ))
     }
 
     /// Build the env `refs` describe (resolved under `key`, reading
-    /// `resolution_reads`, from the generation time `started`), and cache
-    /// it under `key` unless a transient C# sidecar failure makes it
-    /// retryable.
+    /// `resolution_reads`, since `began`), and cache it under `key` unless a
+    /// transient C# sidecar failure makes it retryable.
     #[allow(clippy::too_many_arguments)]
     fn build_and_cache(
         &mut self,
@@ -1409,14 +1407,23 @@ impl SemanticState {
         refs: &ReferenceSet,
         resolution_reads: ReadSet,
         counts: msbuild_observed::ReadCounts,
-        started: Option<crate::vfs::Nanos>,
+        began: crate::workspace::ReadsBegan,
         workspace: &Workspace,
     ) -> (CachedAssemblyEnv, bool) {
         let id = key.0.clone();
         let project = id.as_path();
+        let installed = workspace.installed_dlls(
+            &id,
+            dotnet_root,
+            &refs.package_folders,
+            EnvInputs::of(refs).dlls(),
+        );
         let contents = Observer::new();
-        let (env, shortfall, dlls) =
-            build_assembly_env(project, refs, &self.assembly_cache, &contents);
+        let cache = DllCache::Installed {
+            cache: &self.assembly_cache,
+            installed: installed.dlls(),
+        };
+        let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
         let (contents_reads, contents_counts) = contents.finish();
         let reads = EnvReads {
             reads: resolution_reads.clone().union(contents_reads.clone()),
@@ -1424,6 +1431,7 @@ impl SemanticState {
         };
         crate::observed::report_env_resolution(counts + contents_counts, &reads);
         self.envs_built += 1;
+        self.env_contents_opens += contents_counts.opens;
         let cached = CachedAssemblyEnv {
             env: Arc::new(env),
             shortfall,
@@ -1450,14 +1458,15 @@ impl SemanticState {
                 dotnet_root,
                 &refs.package_folders,
                 &resolution_reads,
-                started,
+                began,
             );
-            let contents = workspace.env_checks(
+            let contents = workspace.contents_checks(
                 &id,
                 dotnet_root,
                 &refs.package_folders,
                 &contents_reads,
-                started,
+                began,
+                &installed,
             );
             self.assembly_envs.insert(
                 key,
@@ -1467,9 +1476,10 @@ impl SemanticState {
                     resolution,
                     contents,
                     contents_reads,
-                    // Read in this generation, so confirmed for it.
+                    // Read in this generation, so confirmed for it, as of
+                    // the events that had arrived when its reads began.
                     confirmed_in: workspace.generation(),
-                    event_since: false,
+                    confirmed_at: began.epoch(),
                 },
             );
         }
@@ -1492,7 +1502,7 @@ impl SemanticState {
         refs: &ReferenceSet,
         reads: ReadSet,
         counts: msbuild_observed::ReadCounts,
-        started: Option<crate::vfs::Nanos>,
+        began: crate::workspace::ReadsBegan,
         workspace: &Workspace,
     ) -> Option<CachedAssemblyEnv> {
         let _span =
@@ -1509,7 +1519,7 @@ impl SemanticState {
             return None;
         }
         entry.resolution =
-            workspace.env_checks(&key.0, dotnet_root, &refs.package_folders, &reads, started);
+            workspace.env_checks(&key.0, dotnet_root, &refs.package_folders, &reads, began);
         let reads = EnvReads {
             reads: reads.union(entry.contents_reads.clone()),
             unrecorded: refs.unrecorded.clone(),
@@ -1518,7 +1528,7 @@ impl SemanticState {
         entry.cached.reads = Arc::new(reads);
         if workspace.generation().is_some() {
             entry.confirmed_in = workspace.generation();
-            entry.event_since = false;
+            entry.confirmed_at = workspace.epoch();
         }
         self.envs_resolved_again += 1;
         Some(entry.cached.clone())
@@ -1543,14 +1553,15 @@ impl SemanticState {
         };
         // A generation number is this workspace's: one under another
         // workspace says nothing about these checks.
+        let event_since = workspace.epoch() > entry.confirmed_at;
         let confirmed = generation.is_some()
             && entry.confirmed_in == generation
-            && !entry.event_since
+            && !event_since
             && workspace.owns(&entry.contents);
         if confirmed {
             return EnvLookup::Served(entry.cached.clone());
         }
-        if !workspace.confirm_env(&entry.contents, entry.event_since) {
+        if !workspace.confirm_env(&entry.contents, event_since) {
             let env = Arc::clone(&entry.cached.env);
             tracing::info!(
                 project = %key.0.as_path().display(),
@@ -1559,14 +1570,14 @@ impl SemanticState {
             self.drop_env(&env);
             return EnvLookup::Absent;
         }
-        if !workspace.confirm_env(&entry.resolution, entry.event_since) {
+        if !workspace.confirm_env(&entry.resolution, event_since) {
             return EnvLookup::ResolutionMoved;
         }
         // Outside a generation nothing was confirmed: the record of the
         // last generation that did stands.
         if generation.is_some() {
             entry.confirmed_in = generation;
-            entry.event_since = false;
+            entry.confirmed_at = workspace.epoch();
         }
         EnvLookup::Served(entry.cached.clone())
     }
@@ -1625,7 +1636,7 @@ impl SemanticState {
                         watch.check()?;
                         let workspace: &Workspace = workspace;
                         let restore_env = self.restore_env(workspace);
-                        let started = workspace.generation_time();
+                        let began = workspace.reads_begin();
                         let refs = self.resolve_references(
                             key.0.as_path(),
                             dotnet_root.as_deref(),
@@ -1643,7 +1654,7 @@ impl SemanticState {
                                 &refs,
                                 reads.clone(),
                                 counts,
-                                started,
+                                began,
                                 workspace,
                             )
                             .is_some();
@@ -1667,7 +1678,7 @@ impl SemanticState {
                                 &refs,
                                 reads,
                                 counts,
-                                started,
+                                began,
                                 workspace,
                             );
                             replaced = Some((rebuilt, retryable));
@@ -3099,10 +3110,10 @@ struct CachedAssemblyEnv {
     reads: Arc<EnvReads>,
 }
 
-/// A cached portable-PDB image ([`SemanticState::pdb_images`]): what finding
-/// it read (the DLL's stamp, and the sidecar `.pdb` the DLL names, absent or
-/// not), and the image, or `None` for a DLL with none.
-type PdbImage = (ReadSet, Option<Arc<[u8]>>);
+/// A cached portable-PDB image ([`SemanticState::pdb_images`]): the checks
+/// of what finding it read (the DLL's stamp, and the sidecar `.pdb` the DLL
+/// names, absent or not), and the image, or `None` for a DLL with none.
+type PdbImage = (CacheChecks, Option<Arc<[u8]>>);
 
 /// One cached env and what it depends on
 /// ([`SemanticState::assembly_envs`]): what it was built from, what
@@ -3128,10 +3139,12 @@ struct EnvEntry {
     /// The generation that last confirmed `checks` (or that built the env);
     /// `None` when it was built outside a generation.
     confirmed_in: Option<u64>,
-    /// A watch event arrived since the env was last confirmed inside a
-    /// generation, so the next confirmation covers the installed contents
-    /// it trusts too ([`Workspace::confirm_env`]'s `after_event`).
-    event_since: bool,
+    /// How many watch events had reached the workspace when the env was
+    /// last confirmed inside a generation (or when the reads building it
+    /// began): once the workspace's [`Workspace::epoch`] is later, the next
+    /// confirmation covers the installed contents it trusts too
+    /// ([`Workspace::confirm_env`]'s `after_event`).
+    confirmed_at: crate::read_checks::Epoch,
 }
 
 /// What became of the env a cached fold was folded against
@@ -3268,7 +3281,7 @@ impl EnvInputs {
 fn build_assembly_env(
     project: &Path,
     refs: &ReferenceSet,
-    cache: &AssemblyCache,
+    cache: DllCache<'_>,
     observer: &Observer,
 ) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
     let _span = tracing::info_span!("build_assembly_env", project = %project.display()).entered();
@@ -3401,7 +3414,7 @@ impl ReferencesDeclined {
 /// could be read).
 fn build_env(
     inputs: &EnvInputs,
-    cache: &AssemblyCache,
+    cache: DllCache<'_>,
     observer: &Observer,
 ) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
     let (mut env, kept) =
@@ -4698,7 +4711,7 @@ fn unified_reference_keep_mask(identities: &[Option<AssemblyIdentity>]) -> Vec<b
 /// abbreviation-target chase from that gate until this was shared).
 pub fn build_env_from_dll_paths<'a>(
     dlls: impl Iterator<Item = &'a Path>,
-    cache: &AssemblyCache,
+    cache: DllCache<'_>,
     observer: &Observer,
 ) -> (AssemblyEnv, Vec<PathBuf>) {
     let paths: Vec<&Path> = dlls.collect();
@@ -4906,90 +4919,120 @@ pub fn build_env_from_dll_paths<'a>(
     (env, kept)
 }
 
-/// [`enumerate_dll_type_defs`] through the on-disk cache: a hit returns the
-/// stored projection (skipping the read+parse+project); a miss computes it and
-/// (best-effort) stores the result for the next warm start. A disabled cache
-/// (the default) always misses and never writes, so this is exactly
-/// [`enumerate_dll_type_defs`] plus an off-by-default fast path. The cached value
-/// is identical to a fresh computation, so the env is byte-identical either way.
-/// [`AssemblyCache::get_or_populate`] brackets the read+parse with a `stat` so a
-/// DLL overwritten mid-compute is never persisted with mismatched metadata.
+/// The on-disk assembly cache as one env build may use it
+/// ([`build_env_from_dll_paths`]).
+#[derive(Clone, Copy, Debug)]
+pub enum DllCache<'a> {
+    /// No DLL is served from a cache: each is read, parsed and projected.
+    Unused,
+    /// `cache` serves the DLLs in `installed`, and only those: installed
+    /// contents, whose checks trust their stamps by D3's axiom
+    /// ([`Workspace::installed_dlls`]), so an entry found by the stamp is as
+    /// good as the stamp. Every other DLL is read, parsed and projected, and
+    /// touches no cache: its read is confirmed by its bytes after a watch
+    /// event, and an entry found by the stamp cannot stand for them.
+    Installed {
+        cache: &'a AssemblyCache,
+        installed: &'a HashSet<PathBuf>,
+    },
+}
+
+/// One referenced DLL's projection: through `cache` for an installed DLL
+/// ([`installed_dll_type_defs`]), and otherwise read, parsed and projected
+/// ([`enumerate_dll_type_defs`]).
+fn enumerate_dll_type_defs_cached(
+    cache: DllCache<'_>,
+    path: &Path,
+    observer: &Observer,
+) -> Result<ReferencedAssemblyProjection, SkipCause> {
+    match cache {
+        DllCache::Installed { cache, installed } if installed.contains(path) => {
+            installed_dll_type_defs(cache, path, observer)
+        }
+        DllCache::Installed { .. } | DllCache::Unused => {
+            enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection)
+        }
+    }
+}
+
+/// [`enumerate_dll_type_defs`] of an installed DLL through the on-disk
+/// cache: a hit returns the stored projection (skipping the
+/// read+parse+project); a miss computes it and (best-effort) stores the
+/// result for the next warm start. A disabled cache always misses and never
+/// writes. The cached value is identical to a fresh computation, so the env
+/// is byte-identical either way. [`AssemblyCache::get_or_populate`]
+/// brackets the read+parse with a `stat` so a DLL overwritten mid-compute is
+/// never persisted with mismatched metadata.
 ///
 /// Only a *projection* is cached, so a cache hit is always a success and the
 /// [`SkipCause`] is only ever produced by a live computation.
-fn enumerate_dll_type_defs_cached(
+fn installed_dll_type_defs(
     cache: &AssemblyCache,
     path: &Path,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    // A cache hit depends on the DLL as of this stamp, taken before the cache
-    // is asked: the hit is the projection of the DLL at the stamp the cache
-    // checks, and a write after this one moves the stamp recorded here. A miss
-    // reads the DLL, and depends on the bytes that read saw, which it records
-    // with its own stamp (and, for a racy one, their digest); the stamp taken
-    // here would only add a racy stamp no digest confirms.
-    let before = Observer::new();
-    let stamp = msbuild_observed::stamp(&before, path);
-    // A racy stamp speaks for the DLL only when it was taken, so a cache
-    // answer resting on it could never be confirmed again: read the DLL,
-    // whose racy stamp carries a digest of what was read.
-    if stamp.is_ok_and(|stamp| stamp.racy) {
-        observer.absorb((std::iter::empty().collect(), before.finish().1));
-        return enumerate_dll_type_defs(path, observer);
-    }
+    // A cache hit stands for the bytes the read that computed it saw, as of
+    // this stamp, taken before the cache is asked: the hit is the projection
+    // of the DLL at the stamp the cache checks, and a write after this one
+    // moves the stamp recorded. It is recorded as that read, with the digest
+    // the entry kept. A miss reads the DLL, and records its own stamp and
+    // digest; the stamp taken here was a `stat` all the same.
+    let stamp = match msbuild_observed::stat(observer, path) {
+        Ok(stamp) if !stamp.racy => stamp,
+        // A racy stamp speaks for the DLL only when it was taken, so the
+        // cache's check, by size and modification time, cannot rest on it:
+        // read the DLL.
+        _ => return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection),
+    };
     let mut cause = None;
-    let mut read = false;
-    let hit = cache.get_or_populate(path, || {
-        read = true;
-        match enumerate_dll_type_defs(path, observer) {
-            Ok(projection) => Some(projection),
-            Err(why) => {
-                cause = Some(why);
-                None
-            }
+    let served = cache.get_or_populate(path, || match enumerate_dll_type_defs(path, observer) {
+        Ok(computed) => Some(computed),
+        Err(why) => {
+            cause = Some(why);
+            None
         }
     });
-    let (stamped, counts) = before.finish();
-    if read {
-        // The `stat` was made all the same.
-        observer.absorb((std::iter::empty().collect(), counts));
-    } else {
-        observer.absorb((stamped, counts));
-    }
-    match hit {
-        Some(projection) => Ok(projection),
+    match served {
+        Some(Served::Cached { value, digest }) => {
+            msbuild_observed::record_cached_read(observer, path, stamp, digest);
+            Ok(value)
+        }
+        Some(Served::Computed(value)) => Ok(value),
         // A miss runs the closure, which sets `cause` on every failing path; a
         // hit returns `Some`. So `None` here implies the closure ran and failed.
         None => Err(cause.expect("a cache miss runs the computation")),
     }
 }
 
-/// Read, parse, and enumerate the type definitions of one referenced DLL.
-/// Errs — with a logged warning — on *any* failure (unreadable file,
-/// unparseable PE, an `enumerate_type_defs` error, or a reader panic at either
-/// stage) so the caller skips just this DLL and keeps the others. Never
-/// propagates an error or a panic into the env build.
-///
-/// The [`SkipCause`] separates the one refusal that is a fact about the *input*
-/// — the file is not a managed assembly — from every refusal that is a fact
-/// about *this reader*. Only the latter leaves anything unknown.
+/// Read, parse, and enumerate the type definitions of one referenced DLL
+/// ([`read_dll`], which records the read, and [`project_dll`]), with the
+/// digest of the bytes read.
 fn enumerate_dll_type_defs(
     path: &Path,
     observer: &Observer,
-) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    let bytes = match msbuild_observed::read_stamped(observer, path) {
-        Ok(b) => b,
-        Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
-            return Err(SkipCause::UnknownIdentity);
-        }
-    };
+) -> Result<(ReferencedAssemblyProjection, u128), SkipCause> {
+    let (bytes, digest) = read_dll(path, observer)?;
+    Ok((project_dll(path, &bytes)?, digest))
+}
+
+/// The bytes of the DLL at `path`, and their digest, read through
+/// `observer`, which records the read.
+fn read_dll(path: &Path, observer: &Observer) -> Result<(Vec<u8>, u128), SkipCause> {
+    msbuild_observed::read_stamped_digest(observer, path).map_err(|err| {
+        tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
+        SkipCause::UnknownIdentity
+    })
+}
+
+/// Parse and enumerate the type definitions of the DLL at `path`, whose
+/// bytes are `bytes`.
+fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection, SkipCause> {
     // `parse` drives the owned ECMA-335 reader over arbitrary
     // external bytes; a malformed-enough DLL (corrupt package cache, native
     // image, truncated download) can make it panic on an out-of-range table
     // index rather than return `Err`, so it runs panic-safely — the same
     // policy the CST parser path uses (see [`crate::cst_panic_safe`]).
-    let parsed = catch_reader_panic(path, "parse", || Ecma335Assembly::parse(&bytes))
+    let parsed = catch_reader_panic(path, "parse", || Ecma335Assembly::parse(bytes))
         .ok_or(SkipCause::UnknownIdentity)?;
     match parsed {
         Ok(view) => enumerate_view_catching(path, &view).ok_or(SkipCause::UnknownIdentity),
@@ -5439,7 +5482,7 @@ mod tests {
 
         let (_, kept) = build_env_from_dll_paths(
             [unreadable.as_path(), native.as_path()].into_iter(),
-            &AssemblyCache::disabled(),
+            DllCache::Unused,
             &borzoi_msbuild::observed::Observer::new(),
         );
         assert!(
@@ -8153,7 +8196,7 @@ mod tests {
             };
             let (env, got, kept) = build_env(
                 &inputs,
-                &AssemblyCache::disabled(),
+                DllCache::Unused,
                 &borzoi_msbuild::observed::Observer::new(),
             );
             assert_eq!(got, shortfall, "{inputs:?}");
@@ -8193,8 +8236,7 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
         });
-        let (env, shortfall, _) =
-            build_env(&reached_nothing, &AssemblyCache::disabled(), &observer);
+        let (env, shortfall, _) = build_env(&reached_nothing, DllCache::Unused, &observer);
         assert!(
             shortfall.is_none() && !env.identities_incomplete(),
             "a resolution that reached its references and found none is complete"
@@ -8246,8 +8288,7 @@ mod tests {
                         EnvInputs::of(&ReferenceSet::declined(other, &targets))
                     );
                 }
-                let (env, shortfall, kept) =
-                    build_env(&inputs, &AssemblyCache::disabled(), &observer);
+                let (env, shortfall, kept) = build_env(&inputs, DllCache::Unused, &observer);
                 assert_eq!(
                     shortfall,
                     Some(ReferenceShortfall::Declined(DeclinedReferences {
@@ -8323,11 +8364,8 @@ mod tests {
                 ReferencesDeclined::RestoreIncomplete => continue,
             };
             assert_eq!(set.declined, Some(why));
-            let (env, shortfall, _) = build_env(
-                &EnvInputs::of(&set),
-                &AssemblyCache::disabled(),
-                &Observer::new(),
-            );
+            let (env, shortfall, _) =
+                build_env(&EnvInputs::of(&set), DllCache::Unused, &Observer::new());
             assert!(env.identities_incomplete(), "{why:?}");
             assert_eq!(
                 shortfall,
@@ -9631,7 +9669,7 @@ mod tests {
 
         let (env, _) = build_env_from_dll_paths(
             [native.as_path()].into_iter(),
-            &AssemblyCache::disabled(),
+            DllCache::Unused,
             &borzoi_msbuild::observed::Observer::new(),
         );
         assert!(
@@ -9645,7 +9683,7 @@ mod tests {
         std::fs::write(&unreadable, b"MZ but nothing else").unwrap();
         let (env, _) = build_env_from_dll_paths(
             [native.as_path(), unreadable.as_path()].into_iter(),
-            &AssemblyCache::disabled(),
+            DllCache::Unused,
             &borzoi_msbuild::observed::Observer::new(),
         );
         assert!(
@@ -10112,6 +10150,147 @@ mod tests {
         assert!(
             !same_env,
             "past the cap after an inference the env is rebuilt"
+        );
+    }
+
+    /// The assembly cache serves installed DLLs only. An installed DLL's
+    /// warm hit opens nothing. A DLL not installed is read, parsed and
+    /// projected with the cache neither asked nor written: rewritten with
+    /// other bytes of the same size, its modification time put back (as an
+    /// extraction that keeps an archive's times does), and read once its
+    /// stamp has settled, it is projected afresh, though the cache holds an
+    /// entry its stamp still matches.
+    #[test]
+    fn the_assembly_cache_serves_installed_dlls_only() {
+        let Some(installed) = std::env::var_os("DOTNET_ROOT").map(PathBuf::from) else {
+            panic!("DOTNET_ROOT unset: run under `nix develop`");
+        };
+        let packs = installed.join("packs/Microsoft.NETCore.App.Ref");
+        let runtime = crate::observed::host_fs::read_dir(&packs)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("ref/net10.0/System.Runtime.dll"))
+            .find(|dll| dll.host_exists())
+            .expect("a net10.0 System.Runtime.dll in an installed ref pack");
+        let bytes = crate::observed::host_fs::read(&runtime).unwrap();
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("Lib.dll");
+        fs::write(&dll, &bytes).unwrap();
+        let cache = AssemblyCache::at(tmp.path().join("cache"));
+        let settle = || {
+            std::thread::sleep(
+                borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+            );
+        };
+        let names = |projection: &ReferencedAssemblyProjection| {
+            projection
+                .entities
+                .iter()
+                .map(|entity| format!("{entity:?}"))
+                .collect::<Vec<_>>()
+        };
+        let entries = || {
+            let mut entries: Vec<(PathBuf, Vec<u8>)> =
+                crate::observed::host_fs::read_dir(tmp.path().join("cache"))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .map(|entry| {
+                        let path = entry.path();
+                        let bytes = crate::observed::host_fs::read(&path).unwrap();
+                        (path, bytes)
+                    })
+                    .collect();
+            entries.sort();
+            entries
+        };
+        let all = HashSet::from([dll.clone()]);
+        let none = HashSet::new();
+        let through = |installed| DllCache::Installed {
+            cache: &cache,
+            installed,
+        };
+        settle();
+        let cold = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
+        let observer = Observer::new();
+        let warm = enumerate_dll_type_defs_cached(through(&all), &dll, &observer).unwrap();
+        assert_eq!(names(&warm), names(&cold));
+        assert_eq!(
+            observer.finish().1.opens,
+            0,
+            "an installed DLL's warm hit opened it"
+        );
+        let cached = entries();
+        assert_eq!(
+            cached.len(),
+            1,
+            "precondition: the cold build wrote one entry"
+        );
+
+        // `IDisposable` renamed `JDisposable`, in place.
+        let at = bytes
+            .windows(13)
+            .position(|window| window == b"\0IDisposable\0")
+            .expect("System.Runtime names IDisposable")
+            + 1;
+        let mut renamed = bytes.clone();
+        renamed[at] = b'J';
+        let mtime = crate::observed::host_fs::metadata(&dll)
+            .unwrap()
+            .modified()
+            .unwrap();
+        fs::write(&dll, &renamed).unwrap();
+        crate::observed::host_fs::open_with(fs::File::options().write(true), &dll)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        settle();
+        let meta = crate::observed::host_fs::metadata(&dll).unwrap();
+        assert_eq!(
+            (meta.len(), meta.modified().unwrap()),
+            (bytes.len() as u64, mtime),
+            "precondition: the rewrite kept the size and modification time"
+        );
+        let (fresh, digest) = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
+        assert_ne!(
+            names(&fresh),
+            names(&cold),
+            "precondition: the rewrite changed the projection"
+        );
+        // The entry still matches the DLL's stamp: asked as installed, the
+        // cache serves the projection of the bytes it was written from.
+        let stale = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
+        assert_eq!(
+            names(&stale),
+            names(&cold),
+            "precondition: the cache holds an entry the rewritten DLL's stamp matches"
+        );
+
+        let observer = Observer::new();
+        let served = enumerate_dll_type_defs_cached(through(&none), &dll, &observer).unwrap();
+        assert_eq!(
+            names(&served),
+            names(&fresh),
+            "a DLL not installed was served from the cache"
+        );
+        assert_eq!(
+            entries(),
+            cached,
+            "a DLL not installed was written to the cache"
+        );
+        let (reads, _) = observer.finish();
+        let digests: Vec<_> = reads
+            .reads()
+            .iter()
+            .filter_map(|read| match &read.observation {
+                borzoi_msbuild::observed::Observation::Stamp(Ok(recorded)) => Some(recorded.read),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            digests,
+            [borzoi_msbuild::observed::StampedRead::Bytes(digest)],
+            "the read records the bytes now there"
         );
     }
 
@@ -10651,9 +10830,10 @@ mod tests {
     }
 
     /// The PDB image cache computes once for what the DLL holds and caches a
-    /// negative result; recomputes once the DLL is rewritten; caches nothing
-    /// while the DLL's stamp is racy, nor for a DLL it cannot read; and needs
-    /// no watch event, so one leaves the cache as it was.
+    /// negative result; recomputes once the DLL is rewritten; serves an
+    /// entry found while the DLL's stamp is racy for as long as its bytes
+    /// are the ones read; computes nothing for a DLL it cannot read, nor
+    /// caches it; and needs no watch event to see a rewrite its stamp shows.
     #[test]
     fn pdb_image_cache_computes_once_per_content_and_caches_the_negative() {
         let tmp = TempDir::new().unwrap();
@@ -10661,55 +10841,109 @@ mod tests {
         let other = tmp.path().join("B.dll");
         write(&dll, "a");
         write(&other, "b");
+        let ws = Workspace::default();
         let mut s = SemanticState::default();
         let calls = std::cell::Cell::new(0);
         let img: Arc<[u8]> = Arc::from(vec![1u8, 2, 3]);
         let count = |s: &mut SemanticState, dll: &Path, image: Option<Arc<[u8]>>| {
-            s.pdb_image(dll, |_, _| {
+            s.pdb_image(dll, &ws, |_, _| {
                 calls.set(calls.get() + 1);
                 image
             })
         };
 
-        // Freshly written, the stamp is racy: nothing is cached.
-        count(&mut s, &dll, Some(img.clone()));
-        count(&mut s, &dll, Some(img.clone()));
-        assert_eq!(calls.get(), 2, "a racy stamp was cached under");
-
-        std::thread::sleep(
-            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        // Freshly written, the stamp is racy: the entry is confirmed by the
+        // DLL's bytes.
+        assert!(
+            msbuild_observed::stat(&Observer::new(), &dll).unwrap().racy,
+            "precondition: the DLL's stamp is racy"
         );
-        let first = count(&mut s, &dll, Some(img.clone()));
-        assert_eq!(first.as_deref(), Some(&[1u8, 2, 3][..]));
-        // A second lookup is served from the cache — `compute` must not run.
-        let second = s.pdb_image(&dll, |_, _| panic!("cache hit should not recompute"));
+        count(&mut s, &dll, Some(img.clone()));
+        let second = s.pdb_image(&dll, &ws, |_, _| panic!("cache hit should not recompute"));
         assert_eq!(second.as_deref(), Some(&[1u8, 2, 3][..]));
-        assert_eq!(calls.get(), 3);
+        assert_eq!(calls.get(), 1);
 
         // A DLL with no PDB caches the `None` so it isn't re-read each time.
         assert!(count(&mut s, &other, None).is_none());
         assert!(
-            s.pdb_image(&other, |_, _| panic!("negative result should be cached"))
-                .is_none()
+            s.pdb_image(&other, &ws, |_, _| panic!(
+                "negative result should be cached"
+            ))
+            .is_none()
         );
-        assert_eq!(calls.get(), 4);
+        assert_eq!(calls.get(), 2);
 
         // A rewritten DLL is computed again.
+        let before = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
         write(&dll, "a rebuilt dll");
+        assert_ne!(
+            msbuild_observed::stat(&Observer::new(), &dll).unwrap().len,
+            before.len,
+            "precondition: the rewrite moved the stamp"
+        );
         count(&mut s, &dll, None);
-        assert_eq!(calls.get(), 5, "a rewritten DLL was served its old image");
+        assert_eq!(calls.get(), 3, "a rewritten DLL was served its old image");
 
         // A DLL that cannot be read is never computed for, nor cached.
         let missing = tmp.path().join("missing.dll");
         assert!(count(&mut s, &missing, Some(img.clone())).is_none());
-        assert_eq!(calls.get(), 5);
+        assert_eq!(calls.get(), 3);
         write(&missing, "m");
         assert!(count(&mut s, &missing, Some(img.clone())).is_some());
-        assert_eq!(calls.get(), 6, "a DLL that appeared was served its absence");
+        assert_eq!(calls.get(), 4, "a DLL that appeared was served its absence");
 
         // A referenced-assembly watch event changes nothing the cache rests
         // on, which it confirms itself.
         s.invalidate_assembly_state();
-        assert!(s.pdb_image(&other, |_, _| panic!("still cached")).is_none());
+        assert!(
+            s.pdb_image(&other, &ws, |_, _| panic!("still cached"))
+                .is_none()
+        );
+    }
+
+    /// The PDB image cache confirms what finding an image read through the
+    /// workspace's checker: a hit opens nothing while no watch event has
+    /// arrived since the DLL's bytes were last known, and reads the DLL once
+    /// one has, whatever path it names, since a change the stamp cannot see
+    /// is covered only by its event.
+    #[test]
+    fn pdb_image_cache_reads_the_dll_again_only_after_an_event() {
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("A.dll");
+        write(&dll, "a");
+        std::thread::sleep(
+            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let mut ws = Workspace::default();
+        let mut s = SemanticState::default();
+        let img: Arc<[u8]> = Arc::from(vec![1u8]);
+        let mut at = i128::MAX / 2;
+        let mut lookup = |ws: &mut Workspace, s: &mut SemanticState, miss: bool| {
+            at += 1;
+            ws.begin_generation(crate::vfs::Nanos(at));
+            let image = s.pdb_image(&dll, ws, |_, _| {
+                assert!(miss, "a hit recomputed");
+                Some(img.clone())
+            });
+            assert!(image.is_some());
+            ws.end_generation().envs.opens
+        };
+        lookup(&mut ws, &mut s, true);
+        assert_eq!(
+            lookup(&mut ws, &mut s, false),
+            0,
+            "a hit with no event since opened the DLL"
+        );
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        assert_eq!(
+            lookup(&mut ws, &mut s, false),
+            1,
+            "a hit after an event did not read the DLL"
+        );
+        assert_eq!(
+            lookup(&mut ws, &mut s, false),
+            0,
+            "a hit confirmed by the DLL's bytes read it again"
+        );
     }
 }
