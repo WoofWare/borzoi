@@ -13,7 +13,7 @@ Measured on 22 December 2026 in one session, from `main` at `e9e1c718`.
 | 6. Build `borzoi-msbuild` tests, then again after an edit | 33.6 s, then 6.8 s | |
 | 7. `cargo test -p borzoi-msbuild`, as written | 91.0 s | stopped by 1 failed unit test (root) |
 | 7. The same, without root's permission override | 1,423.8 s (23 min 44 s) | all passed |
-| 8. `cloud-setup.sh` on a like-new machine | 121.9 s | exit 0; the next `nix develop` took 2.0 s with no network |
+| 8. `cloud-setup.sh`, in a new session's real setup step | 116 s | "ready"; that session's first `nix develop` took 1.7 s |
 
 ## For the other sessions
 
@@ -25,7 +25,7 @@ Measured on 22 December 2026 in one session, from `main` at `e9e1c718`.
    nix develop --command setpriv --bounding-set=-dac_override,-dac_read_search cargo test -p borzoi-msbuild
    ```
 
-4. **Setup script.** Without `cloud-setup.sh`, a session's first `nix develop` takes a bit over two minutes. With it, about two seconds. It is specific to borzoi, so it belongs in an environment of its own rather than in Default, which other repositories share.
+4. **Setup script.** Without `cloud-setup.sh`, a session's first `nix develop` takes a bit over two minutes. With it, about two seconds. It is specific to borzoi, so it is in an environment of its own, `borzoi`, rather than in Default, which other repositories share. That environment allows both hosts too.
 5. **Disk.** Steps 3 to 7 took 14.6 GB: mostly `/nix/store` (6.6 GB) and `target/` (7.8 GB for three crates). `target/` will grow as more crates are built.
 6. **Not here.** `codex` is not installed, so the review `CLAUDE.md` asks for (`tools/ci/codex-review.sh run`) cannot run. There is no `../fsharp` checkout either; the dev shell has the F# compiler source at `$BORZOI_CORPUS`.
 
@@ -146,7 +146,7 @@ Tests change file permissions in 10 files of `crates/lsp`, 5 of `crates/msbuild`
 
 `cloud-setup.sh` is for the environment's "Setup script" box. It runs `nix develop github:WoofWare/borzoi --command true`, stops that after 270 s, always exits 0, and logs to `/var/log/borzoi-setup.log`, whose last line says "ready" or "NOT ready".
 
-It was run for real after step 7, in a private mount namespace: `/nix` held only what the base image ships (111 MB), the home directory was empty, and the environment had only the default PATH and the network settings.
+It was first tried after step 7, in a private mount namespace: `/nix` held only what the base image ships (111 MB), the home directory was empty, and the environment had only the default PATH and the network settings.
 
 | | |
 |---|---|
@@ -156,7 +156,7 @@ It was run for real after step 7, in a private mount namespace: `/nix` held only
 | The script on a machine with no Nix | 0 s, exit 0, "NOT ready: this image has no Nix" |
 | The script when `nix develop` runs out of time | with a 20 s limit: exit 0 after 20.4 s, "NOT ready: nix develop exited 124", and the 701 MB fetched so far was kept |
 
-It has not been run from the real "Setup script" box, before Claude starts.
+It was then run for real, as the setup script of the new `borzoi` environment. The first session there booted at 23:13:47 UTC, and the script finished at 23:15:55, before Claude started. The log ended `[borzoi-setup +116s] ready; 6588 MB in /nix/store`. The session's first `nix develop` took 1.7 s and the second 0.3 s, and neither downloaded or built anything. Whether later sessions reuse that result or run the script again was not checked.
 
 **`nix` on a later session's PATH:** nothing needs doing. The base image links it into `/usr/local/bin`, so it was found in a login shell, in plain `sh` with the default PATH, and in Claude's own shell.
 
