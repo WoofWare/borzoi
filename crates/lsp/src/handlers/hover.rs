@@ -107,11 +107,20 @@ pub fn handle_watched(
         // The project's folds serve this file, so what they say of the cursor
         // is the answer. The single-file analysis reads neither the files
         // before this one nor the project's assemblies, so a name it resolves
-        // where the folds declined is one it resolved by not looking.
-        Some(prefix) if prefix.serves_implementation() => project_hover(state, prefix, &text, byte),
-        // No project serves the file, or it is a signature item, which the
-        // folds leave inert.
-        Some(_) | None => single_file_hover(state, &uri, &text, byte),
+        // where the folds declined is one it resolved by not looking. In a
+        // signature item, where the folds answer little, the single-file
+        // analysis answers where they gave nothing, as go-to-definition's
+        // order has it.
+        Some(prefix) => project_hover(state, prefix, &text, byte).or_else(|| {
+            prefix
+                .located
+                .file()
+                .file
+                .as_sig()
+                .and_then(|_| single_file_hover(state, &uri, &text, byte))
+        }),
+        // No project serves the file.
+        None => single_file_hover(state, &uri, &text, byte),
     };
     if let Some(hover) = described {
         return Ok(Some(hover));
@@ -132,14 +141,6 @@ pub fn handle_watched(
 struct FilePrefix {
     located: LocatedFile,
     inference: FileInference,
-}
-
-impl FilePrefix {
-    /// Whether the located item is an implementation file, which the folds
-    /// resolve and infer. A signature item is inert in them.
-    fn serves_implementation(&self) -> bool {
-        self.located.file().file.as_impl().is_some()
-    }
 }
 
 /// The [`FilePrefix`] of the file at `uri`, or `None` when the file can't be
@@ -320,9 +321,6 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     let resolved = inference.resolution().project();
     let env = inference.env();
     let file = inference.resolution().file();
-    // A `.fsi` Compile slot is inert in Stage 1 (no resolutions, no impl tree
-    // to infer over): the caller answers a signature buffer single-file.
-    let impl_file = located.file().file.as_impl()?;
 
     // Inference is folded over the prefix in Compile order (a use of an earlier
     // file's value takes the type that file published) and cached: it enriches
@@ -331,7 +329,12 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     // fold skips an implementation that repeats an earlier one's identity
     // (`InferredProject::file`): FCS rejects that file whole (FS0239) and
     // checks nothing in it, so hover describes nothing in it either (#1598).
-    let inferred = inference.inferred_file()?;
+    // A signature item has no tree to infer over, so only the resolver's
+    // answer describes a name in it.
+    let inferred = match located.file().file.as_impl() {
+        Some(_) => Some(inference.inferred_file()?),
+        None => None,
+    };
 
     // The name under the cursor is the one the serving precedence serves
     // ([`served_resolution_with_range`]), as go-to-definition and
@@ -341,7 +344,7 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     // `s.Length` shows the member), else the resolver's deferral. Both folds
     // ran against `env`, so it renders either's handles. A served answer with
     // no body (a deferral) falls to the fallback below.
-    if let Some((range, res)) = served_resolution_with_range(file, Some(inferred), byte) {
+    if let Some((range, res)) = served_resolution_with_range(file, inferred, byte) {
         // Entity/member resolutions render against the inference fold's
         // `AssemblyEnv`; a plain local/value renders its inferred type. The
         // prefix is owned, so `semantic` is free to re-borrow here — the same
@@ -356,7 +359,7 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
             // top-level value's is what that file published for it.
             let ty = file
                 .resolved_def_id(res)
-                .and_then(|def| inferred.def_type(def))
+                .and_then(|def| inferred?.def_type(def))
                 .or_else(|| match res {
                     Resolution::Item(id) if !file.owns_item(id) => {
                         inference.inference().item_type(id).ok()
@@ -382,7 +385,8 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
 
     // Fallback: an inferred expression type (a literal or a tuple), where the
     // served name, if any, has no body.
-    let root = impl_file.syntax();
+    let root = located.file().file.as_impl()?.syntax();
+    let inferred = inferred?;
     let (range, ty) = innermost_inferred_type_with_range(inferred, root, byte)?;
     Some(make_hover(
         literal_hover_body(env, text, root, range, ty),
