@@ -2178,7 +2178,7 @@ fn explicit_open_in_anonymous_nested_module_resolves_the_assembly_type() {
 // loses (A5).
 
 /// All types in the sema C# fixture assembly.
-fn fixture_entities() -> Vec<Entity> {
+pub(crate) fn fixture_entities() -> Vec<Entity> {
     let bytes = std::fs::read(ensure_assembly_fixture_built()).expect("read fixture dll");
     Ecma335Assembly::parse(&bytes)
         .expect("parse fixture dll")

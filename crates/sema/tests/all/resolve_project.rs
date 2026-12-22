@@ -8,12 +8,13 @@
 //! direct `resolve_file`. `resolve_project_diff.rs` separately checks these
 //! against FCS.
 
+use borzoi_assembly::EntityKind;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
-    AssemblyEnv, ProjectItems, Resolution, SemanticClass, SyntaxRecovery, resolve_file,
-    resolve_project,
+    AssemblyEnv, EntityHandle, ProjectItems, Resolution, SemanticClass, SyntaxRecovery,
+    resolve_file, resolve_project,
 };
 
 fn impl_file(src: &str) -> ImplFile {
@@ -298,4 +299,228 @@ fn item_ids_are_unique_across_files() {
             "must not mis-route a same-file qualified ref to file1"
         );
     }
+}
+
+/// An env whose only type is `<namespace>.<name><'a, 'b>`, an arity-2 class
+/// from the sema fixture retargeted there. `namespace` is one FSharp.Core's
+/// implicit opens name, so every file reads the type bare.
+fn fsharp_core_class_env(namespace: &[&str], name: &str) -> AssemblyEnv {
+    let mut class = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.kind == EntityKind::Class && e.generic_parameters.len() == 2)
+        .expect("an arity-2 class in the fixture");
+    class.namespace = namespace.iter().map(|s| (*s).to_string()).collect();
+    class.name = name.to_string();
+    class.members = vec![];
+    class.nested_types = vec![];
+    AssemblyEnv::from_entities(vec![class])
+}
+
+/// The entity `fsharp_core_class_env(namespace, name)` holds.
+fn the_class(env: &AssemblyEnv, namespace: &[&str], name: &str) -> EntityHandle {
+    let namespace: Vec<String> = namespace.iter().map(|s| (*s).to_string()).collect();
+    env.lookup_type(&namespace, name, 2)
+        .expect("the env's class")
+}
+
+/// A project module is not a type, so a bare type name whose reading is
+/// exactly that module reads on: `open N` reads `Map` as `N.Map`, the
+/// earlier file's module, and FCS binds FSharp.Core's `Map` (the shape
+/// `project_corpus.txt` pins at WoofWare.Incremental's Skeleton.fs:174).
+#[test]
+fn a_project_module_does_not_occupy_a_bare_type_name() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_class_env(COLLECTIONS, "Map");
+    let src2 = "module Use\nopen N\nlet f (x : Map<int, int>) = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file("namespace N\nmodule internal Map =\n    let mine = 1\n"),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let map = the_class(&env, COLLECTIONS, "Map");
+    let (s, len) = at(src2, "Map");
+    assert_eq!(
+        proj.file(1).resolution_at(span(s, len)),
+        Some(Resolution::Entity(map)),
+        "decline site: {:?}",
+        proj.file(1).decline_site(span(s, len)),
+    );
+}
+
+/// A bare type name inside the namespace of an earlier file's same-named
+/// module commits the assembly's type. WoofWare.PawPrint's Result.fs declares
+/// `namespace N / module internal Result`, and its later files in `N` write
+/// `Result<_, _>`, which FCS binds to FSharp.Core's.
+#[test]
+fn a_project_module_in_the_enclosing_namespace_does_not_occupy_a_bare_type_name() {
+    const CORE: &[&str] = &["Microsoft", "FSharp", "Core"];
+    let env = fsharp_core_class_env(CORE, "Result");
+    let src2 = "namespace N\nmodule M =\n    let f (x : Result<int, string>) = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file("namespace N\nmodule internal Result =\n    let mine = 1\n"),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "Result");
+    assert_eq!(
+        proj.file(1).resolution_at(span(s, len)),
+        Some(Resolution::Entity(the_class(&env, CORE, "Result"))),
+        "decline site: {:?}",
+        proj.file(1).decline_site(span(s, len)),
+    );
+}
+
+/// An earlier file declaring the namespace `N`, so that an `open N` in a
+/// later file's `module N.X` header compiles.
+const DECLARES_N: &str = "namespace N\nmodule Other =\n    let mine = 1\n";
+
+/// A module's own name, used inside it through an `open` of its namespace,
+/// is the module and not a type, so it reads on as well (FCS binds
+/// FSharp.Core's `Map`; checked with `fcs-dump uses-project`).
+#[test]
+fn a_modules_own_name_does_not_occupy_a_bare_type_name_inside_it() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_class_env(COLLECTIONS, "Map");
+    let src = "module N.Map\nopen N\nlet f (x : Map<int, int>) = x\n";
+    let proj = resolve_project(&[impl_file(DECLARES_N), impl_file(src)], &env);
+    let (s, len) = at(src, "Map<");
+    let range = span(s, len - 1);
+    assert_eq!(
+        proj.file(1).resolution_at(range),
+        Some(Resolution::Entity(the_class(&env, COLLECTIONS, "Map"))),
+        "decline site: {:?}",
+        proj.file(1).decline_site(range),
+    );
+}
+
+/// The module reading stops the walk when some project file declares a type
+/// of the name: FCS binds the module's companion type `N.Map` through
+/// `open N`, a project type, so no assembly entity may be committed.
+#[test]
+fn a_project_module_beside_a_type_of_its_name_still_occupies_it() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_class_env(COLLECTIONS, "Map");
+    let src2 = "module Use\nopen N\nlet f (x : Map<int, int>) = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file(
+                "namespace N\ntype Map<'a, 'b> = | Pair of 'a * 'b\nmodule Map =\n    let mine = 1\n",
+            ),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "Map");
+    let got = proj.file(1).resolution_at(span(s, len));
+    assert!(
+        !matches!(got, Some(Resolution::Entity(_))),
+        "an assembly entity: {got:?}"
+    );
+}
+
+/// The same with an abbreviation in place of the companion type, which FCS
+/// binds.
+#[test]
+fn a_project_module_beside_an_abbreviation_of_its_name_still_occupies_it() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_class_env(COLLECTIONS, "Map");
+    let src2 = "module Use\nopen N\nlet f (x : Map<int, int>) = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file(
+                "namespace N\ntype Map<'a, 'b> = ('a * 'b) list\nmodule Map =\n    let mine = 1\n",
+            ),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "Map");
+    let got = proj.file(1).resolution_at(span(s, len));
+    assert!(
+        !matches!(got, Some(Resolution::Entity(_))),
+        "an assembly entity: {got:?}"
+    );
+}
+
+/// A module abbreviation is not a real project module, and its shadow stays.
+#[test]
+fn a_project_module_abbreviation_still_occupies_a_bare_type_name() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_class_env(COLLECTIONS, "Map");
+    let src2 = "module Use\nopen N\nlet f (x : Map<int, int>) = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file("namespace N\nmodule Real =\n    let mine = 1\nmodule Map = Real\n"),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "Map");
+    assert!(
+        matches!(
+            proj.file(1).resolution_at(span(s, len)),
+            Some(Resolution::Deferred(_))
+        ),
+        "decline site: {:?}",
+        proj.file(1).decline_site(span(s, len)),
+    );
+}
+
+/// A reading under an earlier file's top-level module declines: `open
+/// N.Outer` reads `Map` as `N.Outer.Map`, a module nested in the top-level
+/// `module N.Outer`.
+#[test]
+fn a_bare_type_reading_below_a_top_level_project_module_still_declines() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_class_env(COLLECTIONS, "Map");
+    let src2 = "module Use\nopen N.Outer\nlet f (x : Map<int, int>) = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file("module N.Outer\nmodule Map =\n    let mine = 1\n"),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "Map<");
+    let range = span(s, len - 1);
+    assert!(
+        matches!(
+            proj.file(1).resolution_at(range),
+            Some(Resolution::Deferred(_))
+        ),
+        "decline site: {:?}",
+        proj.file(1).decline_site(range),
+    );
+}
+
+/// A reading below a project module declines: `open N.Outer` would read
+/// `Map` as `N.Outer.Map`, under the module `N.Outer`. Opening a project
+/// module whose contents are not enumerated already declines every type
+/// name ahead of the walk, which is the guard that speaks here.
+#[test]
+fn a_bare_type_reading_below_a_project_module_still_declines() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_class_env(COLLECTIONS, "Map");
+    let src2 = "module Use\nopen N.Outer\nlet f (x : Map<int, int>) = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file("namespace N\nmodule Outer =\n    module Map =\n        let mine = 1\n"),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "Map<");
+    let range = span(s, len - 1);
+    assert!(
+        matches!(
+            proj.file(1).resolution_at(range),
+            Some(Resolution::Deferred(_))
+        ),
+        "decline site: {:?}",
+        proj.file(1).decline_site(range),
+    );
 }
