@@ -1940,24 +1940,35 @@ impl DefinitionReaders {
         }
     }
 
-    /// Record what `group`, an `<ItemDefinitionGroup>`, may read: the types whose
-    /// definition holds a `%`, in any attribute or text, that is no reference
-    /// to the item's own name. MSBuild has none to give a definition, so such
-    /// a reference in a value reads no metadatum. In a condition it refuses the
-    /// project (MSB4190), so there every `%` counts; and any other `%` may start one that does,
-    /// however it is spelt, and so may text the walk cannot read (one with a
-    /// CDATA section).
+    /// Record what `group`, an `<ItemDefinitionGroup>`, may read: every type it
+    /// defines but in one plain shape. In that shape a metadatum is an element
+    /// of text, whose every `%` starts a reference to the item's own name;
+    /// MSBuild has none to give a definition, so it reads no metadatum. And
+    /// neither it, its definition nor the group has an attribute but a condition
+    /// holding no `%`: a condition may read a metadatum, or name the item, which
+    /// MSBuild refuses (MSB4190).
     pub(super) fn note_definition_group(&mut self, group: Node<'_, '_>) {
+        let bare = |node: Node<'_, '_>| {
+            namespace_declarations(node).is_empty()
+                && node
+                    .attributes()
+                    .all(|a| a.name() == "Condition" && !a.value().contains('%'))
+        };
+        let plain_metadatum = |metadatum: Node<'_, '_>| {
+            bare(metadatum)
+                && metadatum.children().all(|content| {
+                    document::text(content).is_some_and(|text| !reads_metadata(&text))
+                })
+        };
+        let bare_group = bare(group);
         for definition in group.children().filter(Node::is_element) {
-            let reads = definition.descendants().any(|node| {
-                node.attributes().any(|a| {
-                    reads_metadata(a.value())
-                        || a.name().eq_ignore_ascii_case("Condition") && a.value().contains('%')
-                }) || node.namespaces().any(|ns| reads_metadata(ns.uri()))
-                    || node.is_text()
-                        && document::text(node).is_none_or(|text| reads_metadata(&text))
-            });
-            if reads {
+            let plain = bare_group
+                && bare(definition)
+                && definition
+                    .children()
+                    .filter(Node::is_element)
+                    .all(plain_metadatum);
+            if !plain {
                 self.types
                     .insert(definition.tag_name().name().to_ascii_lowercase());
             }

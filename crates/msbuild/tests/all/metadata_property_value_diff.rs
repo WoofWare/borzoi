@@ -265,16 +265,43 @@ fn a_definition_nothing_reads_never_throws() {
             }
         }
     }
-    // Two the literal cannot stand beside. A condition of the definition's own
-    // that names the item, which MSBuild refuses whatever the metadatum holds
-    // (MSB4190): the walk withdraws the project where the metadatum is one that
-    // is in the grammar only while nothing reads it.
-    let own_condition = "  </ItemGroup>\n  <PropertyGroup><P>v</P></PropertyGroup>\n  <ItemDefinitionGroup><Other><Meta Condition=\"'%(Filename)' != ''\">%(Filename)</Meta></Other></ItemDefinitionGroup>\n  <ItemGroup>\n    <I Include=\"i\" />";
-    for (version, code, ours) in msbuild_rejects(&project_fixture(own_condition)) {
-        if code.is_none() || ours.is_none() {
-            failures.push(format!(
-                "SDK {version}, a condition naming the item: MSBuild {code:?}, the walk {ours:?}"
-            ));
+    // Definitions out of the plain shape the grammar takes: with a condition, on
+    // the group, the definition or the metadatum, that names the item, which
+    // MSBuild refuses whatever the metadatum holds (MSB4190); and with the
+    // metadatum as an attribute, or holding markup, which it takes. The walk
+    // withdraws each, as it would with an item's metadatum.
+    let named = "Condition=\"'%(Filename)' != ''\"";
+    for (definitions, refused) in [
+        (
+            format!("<ItemDefinitionGroup {named}><Other><Meta>%(Filename)</Meta></Other></ItemDefinitionGroup>"),
+            true,
+        ),
+        (
+            format!("<ItemDefinitionGroup><Other {named}><Meta>%(Filename)</Meta></Other></ItemDefinitionGroup>"),
+            true,
+        ),
+        (
+            format!("<ItemDefinitionGroup><Other><Meta {named}>%(Filename)</Meta></Other></ItemDefinitionGroup>"),
+            true,
+        ),
+        (
+            "<ItemDefinitionGroup><Other Meta=\"%(Filename)\" /></ItemDefinitionGroup>".to_owned(),
+            false,
+        ),
+        (
+            "<ItemDefinitionGroup><Other><Meta><x xmlns=\"%(Filename)\"/>%(Filename)</Meta></Other></ItemDefinitionGroup>".to_owned(),
+            false,
+        ),
+    ] {
+        let fixture = project_fixture(&format!(
+            "  </ItemGroup>\n  <PropertyGroup><P>v</P></PropertyGroup>\n  {definitions}\n  <ItemGroup>\n    <I Include=\"i\" />"
+        ));
+        for (version, code, ours) in msbuild_rejects(&fixture) {
+            if code.is_some() != refused || ours.is_none() {
+                failures.push(format!(
+                    "SDK {version}, {definitions}: MSBuild {code:?}, the walk {ours:?}"
+                ));
+            }
         }
     }
     // And a reader in a file the walk does not see into, imported under a
