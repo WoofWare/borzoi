@@ -123,15 +123,17 @@ impl<'a> Resolver<'a> {
         // scoped to this binding's annotations *and* its RHS. Intern them once
         // and activate the frame around the head-pattern / return-type resolution
         // below; `resolve_rhss` re-activates the stored frame around the RHS.
-        let typar_frame = binding
-            .pat()
+        let typar_decls = binding.pat().as_ref().and_then(head_typar_decls);
+        let typar_frame = typar_decls
             .as_ref()
-            .and_then(head_typar_decls)
-            .map(|d| self.intern_typars(&d))
+            .map(|d| self.intern_typars(d))
             .unwrap_or_default();
         let pushed_typars = !typar_frame.is_empty();
         if pushed_typars {
             self.lexical.typar_scopes.push(typar_frame.clone());
+        }
+        if let Some(d) = &typar_decls {
+            self.resolve_typar_constraints(d);
         }
         if let Some(head) = binding.pat() {
             // Type annotations in the head (`let f (x : T) = …`) name types, not
@@ -405,15 +407,17 @@ impl<'a> Resolver<'a> {
             // the module-level `prepare_binding`. Pushing it also *shadows* an
             // enclosing same-named typar to a collision (see `lookup_typar`), so a
             // nested generic `let` never silently binds the outer parameter.
-            let typar_frame = b
-                .pat()
+            let typar_decls = b.pat().as_ref().and_then(head_typar_decls);
+            let typar_frame = typar_decls
                 .as_ref()
-                .and_then(head_typar_decls)
-                .map(|d| self.intern_typars(&d))
+                .map(|d| self.intern_typars(d))
                 .unwrap_or_default();
             let pushed_typars = !typar_frame.is_empty();
             if pushed_typars {
                 self.lexical.typar_scopes.push(typar_frame.clone());
+            }
+            if let Some(d) = &typar_decls {
+                self.resolve_typar_constraints(d);
             }
             if let Some(head) = b.pat() {
                 // Annotations in the head (`let (x : T) = …`) are type uses. The

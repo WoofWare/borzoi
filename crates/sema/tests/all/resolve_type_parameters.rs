@@ -192,6 +192,54 @@ fn nested_generic_let_colliding_typar_defers() {
     assert_typar_unrecorded(src, "'T", 2); // colliding inner use defers
 }
 
+// ---- `when` clauses inside an explicit list ----------------------------------
+
+#[test]
+fn module_let_constraint_subject_resolves_to_its_list() {
+    // FCS declares every `'k` at the first. Occurrences: #0 list, #1 subject,
+    // #2 annotation.
+    let src = "let f<'k when 'k : comparison> (x: 'k) = x\n";
+    assert_typar_use(src, "'k", 1, 0);
+    assert_typar_use(src, "'k", 2, 0);
+}
+
+#[test]
+fn local_let_constraint_subject_resolves_to_its_list() {
+    let src = "let outer () =\n    let f<'k when 'k : equality> (x: 'k) = x\n    ()\n";
+    assert_typar_use(src, "'k", 1, 0);
+}
+
+#[test]
+fn member_constraint_subject_resolves_to_its_list() {
+    let src = "type C() =\n    member _.M<'k when 'k : null> (x: 'k) = x\n";
+    assert_typar_use(src, "'k", 1, 0);
+}
+
+#[test]
+fn type_constraint_subject_and_named_parameter_resolve_to_its_list() {
+    // `'z :> seq<'k>`: the subject is `'z` (#0 of `'z` its declaration), and
+    // the `'k` the constraint names is #1 of `'k`.
+    let src = "type T<'k, 'z when 'z :> seq<'k>> =\n    { F: 'z }\n";
+    assert_typar_use(src, "'z", 1, 0);
+    assert_typar_use(src, "'k", 1, 0);
+}
+
+#[test]
+fn renamed_augmentation_constraint_subject_resolves_to_the_header() {
+    // FCS checks an augmentation's clause against the header's own
+    // parameters: `'b` (#1) resolves to the augmentation's `<'b …>` (#0).
+    let src = "type T<'a when 'a : comparison> =\n    { F: 'a }\n\
+               type T<'b when 'b : comparison> with\n    member x.G = x.F\n";
+    assert_typar_use(src, "'b", 1, 0);
+}
+
+#[test]
+fn constraint_subject_declared_twice_declines() {
+    // `<'a, 'a>` declares `'a` twice in one list: the subject declines.
+    let src = "let f<'k, 'k when 'k : comparison> (x: int) = x\n";
+    assert_typar_unrecorded(src, "'k", 2);
+}
+
 // ---- range precision (leading-trivia regression) ----------------------------
 
 #[test]

@@ -285,8 +285,8 @@ tuple (nested) Long	height 406, resolved at depth 406, inference nested 5
 tuple (nested) TallestClean	height 406, resolved at depth 406, inference nested 5
 tuple Long	height 10, resolved at depth 9, inference nested 5
 tuple TallestClean	height 10, resolved at depth 9, inference nested 5
-type_constraints (nested) Long	height 409, resolved at depth 408, inference nested 5
-type_constraints (nested) TallestClean	height 409, resolved at depth 408, inference nested 5
+type_constraints (nested) Long	height 409, resolved at depth 409, inference nested 5
+type_constraints (nested) TallestClean	height 409, resolved at depth 409, inference nested 5
 type_constraints Long	height 10, resolved at depth 9, inference nested 5
 type_constraints TallestClean	height 10, resolved at depth 9, inference nested 5
 type_fun (nested) Long	height 519 (stopped), resolved at depth 405, inference nested 5

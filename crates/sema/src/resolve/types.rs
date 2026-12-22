@@ -232,7 +232,7 @@ impl<'a> Resolver<'a> {
 
     /// Push the generic parameters of an optional header (`type Foo<'T>`,
     /// `let f<'T>`, `member _.M<'T>`) onto the [`typar scope`](crate::resolve::lexical::Lexical::typar_scopes),
-    /// if any. Returns `true` iff a frame was pushed — pass it to
+    /// if any, and resolve the list's `when` clause against it. Returns `true` iff a frame was pushed — pass it to
     /// [`Self::leave_typars`] for a symmetric pop. A header with no `<…>` pushes
     /// nothing (the common, non-generic case keeps the stack empty).
     pub(super) fn enter_typars(&mut self, decls: Option<TyparDecls>) -> bool {
@@ -240,6 +240,7 @@ impl<'a> Resolver<'a> {
             Some(d) => {
                 let frame = self.intern_typars(&d);
                 self.lexical.typar_scopes.push(frame);
+                self.resolve_typar_constraints(&d);
                 true
             }
             None => false,
@@ -1217,7 +1218,15 @@ impl<'a> Resolver<'a> {
     /// mean the original `'a` by `'a`). A genuine definition's frame is filed
     /// for its later augmentations. Returns whether a frame was pushed.
     pub(super) fn enter_type_typars(&mut self, defn: &TypeDefn, scope: &MemberScope) -> bool {
-        let header = defn.typar_decls().map(|d| self.intern_typars(&d));
+        let decls = defn.typar_decls();
+        let header = decls.as_ref().map(|d| self.intern_typars(d));
+        // The list's `when` clause is checked against the header's own
+        // parameters, an augmentation's included (renamed or not).
+        if let (Some(d), Some(h)) = (&decls, &header) {
+            self.lexical.typar_scopes.push(h.clone());
+            self.resolve_typar_constraints(d);
+            self.lexical.typar_scopes.pop();
+        }
         let frame = match scope {
             MemberScope::Genuine { own } => {
                 if let Some(own) = own {
@@ -1450,11 +1459,7 @@ impl<'a> Resolver<'a> {
     /// past an attribute argument spelling the parameter — so naming one here
     /// would guess.
     fn resolve_member_signature(&mut self, sig: &ValSig) {
-        let explicit = sig.typar_decls();
-        let pushed = self.enter_typars(explicit.clone());
-        if let Some(decls) = &explicit {
-            self.resolve_typar_constraints(decls);
-        }
+        let pushed = self.enter_typars(sig.typar_decls());
         if let Some(ty) = sig.ty() {
             self.resolve_type(&ty);
         }
@@ -1465,7 +1470,7 @@ impl<'a> Resolver<'a> {
     /// I and 'U : equality>`): each constraint's subject type parameter and
     /// the types it names. An SRTP member constraint's signature is left
     /// unrecorded.
-    fn resolve_typar_constraints(&mut self, decls: &TyparDecls) {
+    pub(super) fn resolve_typar_constraints(&mut self, decls: &TyparDecls) {
         let Some(clause) = decls.constraint_clause() else {
             return;
         };
@@ -1822,10 +1827,8 @@ impl<'a> Resolver<'a> {
             Type::Constrained(t) => {
                 // `T when 'a :> A` — both the base type and any subtype-constraint
                 // target (`A`) are genuine type uses, so resolve both for
-                // go-to-def. (A type-definition *header*'s constraints are a
-                // separate path that does not flow through `resolve_type`; its own
-                // non-resolution of constraint targets is a pre-existing gap, not
-                // a model this node copies.)
+                // go-to-def. (The `when` clause of a type-parameter list goes
+                // through `resolve_typar_constraints` instead.)
                 if let Some(base) = t.base() {
                     self.resolve_type(&base);
                 }
