@@ -254,6 +254,13 @@ impl<'r> State<'r> {
         reach_certain: bool,
         judge_only: bool,
     ) {
+        match kind {
+            DeferredGroupKind::ItemGroup => self.definition_readers.note_item_group(node),
+            DeferredGroupKind::ItemDefinitionGroup => {
+                self.definition_readers.note_definition_group(node);
+            }
+            DeferredGroupKind::UsingTask => {}
+        }
         if self.directory_build.fallback.is_some()
             && node.children().any(|child| {
                 child.is_element()

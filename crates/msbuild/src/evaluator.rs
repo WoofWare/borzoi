@@ -1322,6 +1322,8 @@ struct State<'r> {
     /// awaiting the item pass ([`replay_deferred_item_groups`]). Empty
     /// again by [`Self::into_project`].
     deferred_item_groups: Vec<DeferredItemGroup>,
+    /// Which definitions' metadata the deferred groups may read.
+    definition_readers: rejection::DefinitionReaders,
     /// Sources of imported files that own at least one deferred group,
     /// kept so the item pass can re-parse them. Indexed by
     /// [`CurrentFile::Imported::retained`].
@@ -1975,6 +1977,7 @@ impl<'r> State<'r> {
             package_reference_uncertainties: Vec::new(),
             current_file: CurrentFile::Entry,
             deferred_item_groups: Vec::new(),
+            definition_readers: rejection::DefinitionReaders::default(),
             retained_imported_files: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             entry_project_path: project_path.to_path_buf(),
@@ -2464,6 +2467,7 @@ impl<'r> State<'r> {
             package_reference_uncertainties,
             current_file: _,
             deferred_item_groups: _,
+            definition_readers: _,
             retained_imported_files: _,
             #[cfg(any(test, feature = "test-support"))]
                 entry_project_path: _,

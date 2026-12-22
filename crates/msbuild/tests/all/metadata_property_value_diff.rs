@@ -130,3 +130,140 @@ fn property_values_never_make_the_grammar_throw() {
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A definition's metadatum that reads a property, whatever it holds and
+/// however certain the walk is of it, or names its item, makes MSBuild throw
+/// only where something reads it: an item of its type, or another definition of
+/// the type. With none, a project holding one evaluates under every SDK
+/// wherever one with a literal in its place does, and the walk withdraws
+/// neither: over every hostile value of the property, and those that start an
+/// expression or an item list.
+///
+/// With a reader (each of [`READERS`]), the walk withdraws the project, and so
+/// wherever MSBuild rejects it.
+#[test]
+fn a_definition_nothing_reads_never_throws() {
+    /// The definition's metadatum, over `P`.
+    const TEXTS: &[&str] = &[
+        "$(P)",
+        "$(P)(I->Substring(0,5))",
+        "$(P)(P[9])",
+        "$(P)\\%(Filename).ilc.rsp",
+        "$%(Extension)(P[9])",
+        "%(Identity)$(P)",
+    ];
+    /// Groups that may read `Other`'s definition, and whether MSBuild rejects
+    /// the project where the metadatum is `$%(Extension)(P[9])`: with `P=v`, an
+    /// item with no extension completes `$(P[9])`, which a condition that reads
+    /// it throws on.
+    const READERS: &[(&str, bool)] = &[
+        (
+            "<ItemGroup><Other Include=\"C\"><R Condition=\"'%(Meta)' == 'x'\">r</R></Other></ItemGroup>",
+            true,
+        ),
+        (
+            "<ItemGroup><other Include=\"C\"><R Condition=\"'%(meta)' == 'x'\">r</R></other></ItemGroup>",
+            true,
+        ),
+        ("<ItemGroup><Other Include=\"C\" /></ItemGroup>", false),
+        (
+            "<ItemGroup><Other Update=\"C\" M=\"v\" /></ItemGroup>",
+            false,
+        ),
+        (
+            "<ItemGroup Condition=\"false\"><Other Include=\"C\" /></ItemGroup>",
+            false,
+        ),
+        (
+            "<Choose><When Condition=\"'$([System.DateTime]::Now)' == ''\"><ItemGroup><Other Include=\"C\" /></ItemGroup></When></Choose>",
+            false,
+        ),
+        (
+            "<ItemDefinitionGroup><Other><R Condition=\"'%(Meta)' == 'x'\">r</R></Other></ItemDefinitionGroup>",
+            false,
+        ),
+        (
+            "<ItemDefinitionGroup><Other R=\"%(Meta)\" /></ItemDefinitionGroup>",
+            false,
+        ),
+    ];
+    let project = |write: &str, text: &str, reader: &str| {
+        project_fixture(&format!(
+            "  </ItemGroup>\n  <PropertyGroup>{write}</PropertyGroup>\n  <ItemDefinitionGroup><Other><Meta>{text}</Meta></Other></ItemDefinitionGroup>\n  {reader}\n  <ItemGroup>\n    <I Include=\"i\" />"
+        ))
+    };
+    let mut failures = Vec::new();
+
+    let mut values: Vec<String> = hostile::value::alphabet()
+        .entries()
+        .iter()
+        .map(|entry| entry.value.render("v"))
+        .collect();
+    values.extend(
+        [
+            "v",
+            "$",
+            "$(",
+            "@",
+            "@(",
+            "@(I)",
+            "@(I->Substring(0,5))",
+            "@(I->Nope())",
+            "%(",
+            "%(FullPath)",
+        ]
+        .map(str::to_owned),
+    );
+    values.sort();
+    values.dedup();
+    let mut evaluated = 0;
+    for value in &values {
+        let written = xml_escaped(value);
+        for write in [
+            format!("<P>{written}</P>"),
+            format!("<P Condition=\"'$([System.DateTime]::Now)' != ''\">{written}</P>"),
+        ] {
+            let literal = msbuild_rejects(&project(&write, "literal", ""));
+            for text in TEXTS {
+                for ((version, without, plain), (_, with, ours)) in literal
+                    .iter()
+                    .zip(msbuild_rejects(&project(&write, text, "")))
+                {
+                    // A value MSBuild or the walk stops on by itself says
+                    // nothing of the metadatum.
+                    if without.is_some() || plain.is_some() {
+                        continue;
+                    }
+                    evaluated += 1;
+                    if with.is_some() || ours.is_some() {
+                        failures.push(format!(
+                            "SDK {version}, {text:?} with {write}: MSBuild {with:?}, the walk {ours:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    for (reader, throws) in READERS {
+        let text = "$%(Extension)(P[9])";
+        for (version, code, ours) in msbuild_rejects(&project("<P>v</P>", text, reader)) {
+            if ours.is_none() || code.is_some() != *throws {
+                failures.push(format!(
+                    "SDK {version}, read by {reader}: MSBuild {code:?}, the walk {ours:?}"
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "definitions nothing reads: {evaluated} evaluated, {} values",
+        values.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures[..failures.len().min(20)].join("\n")
+    );
+    assert!(evaluated >= 500, "too few values evaluate: {evaluated}");
+}

@@ -1911,6 +1911,67 @@ enum Contents {
 enum MetadataOf {
     Item,
     Definition,
+    /// A definition's that nothing the evaluation reaches reads
+    /// ([`DefinitionReaders`]).
+    UnreadDefinition,
+}
+
+/// Which item types' definitions MSBuild may read the metadata of, over every
+/// group it may evaluate, collected as the property pass meets them and so
+/// complete before the item pass judges a definition.
+///
+/// A definition's metadatum is read through an item of its type, or by another
+/// definition of that type. MSBuild scans what it reads there again: with the
+/// default `<M>$%(Extension)(P[9])</M>`, an item with no extension and a
+/// condition on `'%(M)'` throws.
+#[derive(Default)]
+pub(super) struct DefinitionReaders {
+    /// Types, in ASCII lower case.
+    types: HashSet<String>,
+}
+
+impl DefinitionReaders {
+    /// Record what `group`, an `<ItemGroup>`, may read: every type it names an
+    /// item of, whatever the operation and the conditions.
+    pub(super) fn note_item_group(&mut self, group: Node<'_, '_>) {
+        for item in group.children().filter(Node::is_element) {
+            self.types
+                .insert(item.tag_name().name().to_ascii_lowercase());
+        }
+    }
+
+    /// Record what `group`, an `<ItemDefinitionGroup>`, may read: the types whose
+    /// definition holds a `%`, in any attribute or text, that is no reference
+    /// to the item's own name. MSBuild has none to give a definition, so such
+    /// a reference reads no metadatum; any other `%` may start one that does,
+    /// however it is spelt.
+    pub(super) fn note_definition_group(&mut self, group: Node<'_, '_>) {
+        for definition in group.children().filter(Node::is_element) {
+            let reads = definition.descendants().any(|node| {
+                node.attributes().any(|a| reads_metadata(a.value()))
+                    || node.namespaces().any(|ns| reads_metadata(ns.uri()))
+                    || node.is_text() && node.text().is_some_and(reads_metadata)
+            });
+            if reads {
+                self.types
+                    .insert(definition.tag_name().name().to_ascii_lowercase());
+            }
+        }
+    }
+
+    /// Whether nothing may read `definition`'s metadata. A type outside ASCII
+    /// may be one spelt in another case, which this does not fold.
+    fn none_of(&self, definition: Node<'_, '_>) -> bool {
+        let name = definition.tag_name().name();
+        name.is_ascii() && !self.types.contains(&name.to_ascii_lowercase())
+    }
+}
+
+/// Whether `text` holds a `%` that starts no reference to the item's own name
+/// ([`own_name_reference`]).
+fn reads_metadata(text: &str) -> bool {
+    text.match_indices('%')
+        .any(|(at, _)| own_name_reference(&text[at..]).is_none())
 }
 
 /// Judge the text MSBuild reads of `element` ([`element_inner_contents`]),
@@ -2471,12 +2532,12 @@ fn property_read_forms_no_item_list(state: &State<'_>, name: &str) -> bool {
 /// Whether `text`, a metadatum's value, lies in the closed grammar of
 /// metadata text MSBuild evaluates without throwing: literal text holding no
 /// `@` and no other `%(`, property references `$(Name)` whose read
-/// `property_is_inert` passes, and, in an item's metadatum (`of`), plain
+/// `property_is_inert` passes (any, in a definition nothing reads), and, in an item's metadatum (`of`), plain
 /// item-list references `@(Type)` and `@(Type, 'sep')` (a name of ASCII
 /// letters, digits, `_` and `-`, not starting with a digit or `-`; a
 /// separator of literal text, quoted with `'`, holding no `$`, `%`, `@` or
-/// quote, after a comma and at most one space), and, in an item definition's,
-/// `%(Identity)`, `%(Filename)` and `%(Extension)`, concatenated. Any other
+/// quote, after a comma and at most one space), and, in a definition's nothing
+/// reads, `%(Identity)`, `%(Filename)` and `%(Extension)`, concatenated. Any other
 /// metadata reference, a transform or an item function, a property function, any other
 /// spacing or separator, and a `$(` or `@(` the grammar does not close are
 /// outside it, and so is any item list in an item definition's metadatum,
@@ -2490,17 +2551,19 @@ fn property_read_forms_no_item_list(state: &State<'_>, name: &str) -> bool {
 /// With every `@` the text's own lists', whose names and separators no
 /// expansion touches, the item lists MSBuild expands are those lists.
 ///
-/// A definition has no item to read a name off. MSBuild leaves its
-/// `%(Filename)` as text while it expands the rest, and expands it for each item
-/// that reads the metadatum, nothing after it, so it forms no expression
-/// (`$%(Filename)(P[9])` is text) and the item's name, whatever it is, is never
-/// expanded. The other modifiers computed from a path may throw on one, so stay
-/// outside. A definition's reference to a custom metadatum is expanded there
-/// and then, as an item's is (`<A>$</A><M>%(A)(P[9])</M>` throws).
+/// In a definition's metadatum MSBuild expands no item list, so what a property
+/// holds there is text, however uncertain the walk is of it. Nor is there an
+/// item to read a name off: MSBuild leaves `%(Filename)` as text while it
+/// expands the rest, so it completes no expression (`$%(Filename)(P[9])` is
+/// text). So evaluating the definition throws on neither. What reads the
+/// metadatum later scans the result again and may, so both are in the grammar
+/// only where nothing does ([`DefinitionReaders`]). A definition's reference to
+/// a custom metadatum is expanded there and then, as an item's is
+/// (`<A>$</A><M>%(A)(P[9])</M>` throws).
 /// `the_metadata_grid_declines_exactly_outside_the_no_throw_grammar` grades
 /// every production and every form outside it against each SDK's MSBuild,
-/// `an_item_s_name_never_makes_a_definition_s_metadatum_throw` a definition's
-/// references on items of every hostile name, and
+/// `a_definition_nothing_reads_never_throws` the definition's under every hostile
+/// property value and beside every kind of reader, and
 /// `property_values_never_make_the_grammar_throw` the reads of every hostile
 /// property value.
 fn metadata_cannot_throw(
@@ -2513,9 +2576,9 @@ fn metadata_cannot_throw(
     while let Some(&byte) = bytes.get(at) {
         let opens = bytes.get(at + 1) == Some(&b'(');
         match byte {
-            b'@' if !opens || of == MetadataOf::Definition => return false,
+            b'@' if !opens || of != MetadataOf::Item => return false,
             b'%' if opens => match own_name_reference(&text[at..]) {
-                Some(len) if of == MetadataOf::Definition => at += len,
+                Some(len) if of == MetadataOf::UnreadDefinition => at += len,
                 _ => return false,
             },
             b'$' | b'@' if opens => {
@@ -2531,7 +2594,8 @@ fn metadata_cannot_throw(
                     return false;
                 }
                 let name = &text[at + 2..at + 2 + len];
-                let inert = byte != b'$' || property_is_inert(name);
+                let inert =
+                    byte != b'$' || of == MetadataOf::UnreadDefinition || property_is_inert(name);
                 let close = match (byte, rest.get(len)) {
                     (_, Some(b')')) if inert => len,
                     (b'@', Some(b',')) => match list_separator(&rest[len + 1..]) {
@@ -2751,12 +2815,17 @@ fn judge_item_definition_group(node: Node<'_, '_>, reached: bool, state: &mut St
         else {
             continue;
         };
-        judge_metadata_attributes(definition, metadata_reached, state, MetadataOf::Definition);
+        let of = if state.definition_readers.none_of(definition) {
+            MetadataOf::UnreadDefinition
+        } else {
+            MetadataOf::Definition
+        };
+        judge_metadata_attributes(definition, metadata_reached, state, of);
         for metadata in definition.children().filter(Node::is_element) {
             if let Some(value_reached) =
                 judge_gate(metadata, &entry_dir, metadata_reached, state).inner(metadata_reached)
             {
-                let contents = Contents::Metadata(MetadataOf::Definition);
+                let contents = Contents::Metadata(of);
                 judge_element_contents(state, metadata, value_reached, contents);
             }
         }
