@@ -18,8 +18,8 @@ use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
-    AssemblyEnv, DeclineCause, DeclineSite, DeclineTier, DeferredReason, ProjectItems, Resolution,
-    ResolvedFile, SyntaxRecovery, resolve_file,
+    AssemblyEnv, ContributorKind, DeclineCause, DeclineSite, DeferredReason, ProjectItems,
+    Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
 };
 
 use crate::attr_resolution_diff::fsharp_core_env;
@@ -59,7 +59,7 @@ fn site_at(resolved: &ResolvedFile, src: &str, context: &str, needle: &str) -> O
 /// Every `(cause, tier)` the file recorded, deduplicated and sorted so a case
 /// asserts on the *set* of guards that fired rather than on a range the
 /// recording shell happens to key them by.
-fn declines(src: &str) -> Vec<(DeclineCause, DeclineTier)> {
+fn declines(src: &str) -> Vec<(DeclineCause, ContributorKind)> {
     let resolved = resolve(src);
     let mut seen: Vec<_> = resolved
         .decline_sites()
@@ -75,7 +75,10 @@ fn a_bare_annotation_inside_a_rec_module_declines_as_a_forward_declaration() {
     let src = "module rec DeclineRec\n\nlet value : Widget = failwith \"x\"\n";
     assert_eq!(
         declines(src),
-        vec![(DeclineCause::RecursiveModuleActive, DeclineTier::PreWalk)]
+        vec![(
+            DeclineCause::RecursiveModuleActive,
+            ContributorKind::PreWalk
+        )]
     );
 }
 
@@ -91,7 +94,7 @@ let value : Sub.Calc = failwith \"x\"
 ";
     assert_eq!(
         declines(src),
-        vec![(DeclineCause::RecursiveModuleHead, DeclineTier::PreWalk)]
+        vec![(DeclineCause::RecursiveModuleHead, ContributorKind::PreWalk)]
     );
 }
 
@@ -107,7 +110,10 @@ let value : Sub.Calc = failwith \"x\"
 ";
     assert_eq!(
         declines(src),
-        vec![(DeclineCause::DescendsIntoNestedModule, DeclineTier::PreWalk)]
+        vec![(
+            DeclineCause::DescendsIntoNestedModule,
+            ContributorKind::PreWalk
+        )]
     );
 }
 
@@ -167,7 +173,7 @@ open Sub
 let value = Zed.foo
 ";
     assert!(
-        declines(src).contains(&(DeclineCause::OpaqueValueHead, DeclineTier::PreWalk)),
+        declines(src).contains(&(DeclineCause::OpaqueValueHead, ContributorKind::PreWalk)),
         "expected an opaque-value-head decline, got {:?}",
         declines(src)
     );
@@ -227,7 +233,7 @@ let o = Some 1
         ),
         Some(DeclineSite {
             cause: DeclineCause::ImplicitSurfaceUnfolded,
-            tier: DeclineTier::PreWalk,
+            tier: ContributorKind::PreWalk,
         }),
     );
     assert_eq!(site_at(&resolved, src, "= Some 1", "Some"), None);
@@ -252,7 +258,7 @@ let f (q : Microsoft.FSharp.Quotations.Expr) =
         site_at(&resolved, src, "| Lambda", "Lambda"),
         Some(DeclineSite {
             cause: DeclineCause::AssemblyCaseUntargeted,
-            tier: DeclineTier::PreWalk,
+            tier: ContributorKind::PreWalk,
         })
     );
 }
@@ -276,7 +282,7 @@ let w = failwith \"x\"
     let resolved = resolve_in(src, &fsharp_core_env());
     let opaque = Some(DeclineSite {
         cause: DeclineCause::OpaqueOpen,
-        tier: DeclineTier::PreWalk,
+        tier: ContributorKind::PreWalk,
     });
     assert_eq!(site_at(&resolved, src, "= failwith", "failwith"), opaque);
 }

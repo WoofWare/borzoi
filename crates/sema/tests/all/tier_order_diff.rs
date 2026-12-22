@@ -117,7 +117,7 @@ impl Order {
 /// recorded, so it states something about the compiler rather than rubber-stamps
 /// whatever the suite happened to print.
 const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
-    // `assembly_prefixes_by_priority` ranks ALL opens — the implicit ones
+    // `contributors_in_order` ranks ALL opens — the implicit ones
     // (FSharp.Core's, and namespace-shaped `[<assembly: AutoOpen>]`s) included —
     // above the enclosing namespace. FCS enters the enclosing namespace *after*
     // assembly import, so it shadows every implicit open; only explicit source

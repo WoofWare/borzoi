@@ -17,7 +17,6 @@ use borzoi_cst::syntax::{
 use super::contributors;
 use super::custom_operations::{self, file_custom_operations, may_be_custom_operation};
 use super::model::ProjectItems;
-use super::state::implicit_open_groups;
 use super::{
     abbrev_target_single_ident, attrs_auto_open, dropped_in_namespace,
     exception_named_like_core_attribute, id_text, is_type_augmentation,
@@ -56,13 +55,6 @@ pub(super) struct Prescan {
     /// The ranges of the file's declarations FCS drops unchecked
     /// ([`super::dropped_in_namespace`]), which the walk does not enter.
     pub(super) dropped_decls: HashSet<TextRange>,
-    /// How many *leading* [`OpenScope::imports`](crate::resolve::open_scope::OpenScope::imports) groups are the implicit
-    /// auto-opens ([`implicit_open_groups`]). Constant for the file: every
-    /// reset re-seeds `imports` with exactly that list, and explicit opens
-    /// are only ever appended after it — so `imports[..implicit_import_count]`
-    /// is always the implicit seed and the rest the explicit source opens
-    /// ([`Resolver::explicit_open_reading_prefixes`](crate::resolve::Resolver::explicit_open_reading_prefixes) relies on this split).
-    pub(super) implicit_import_count: usize,
     /// Every project **type**'s simple name declared *anywhere in this file*,
     /// pre-scanned before the walk —
     /// order-independent by design. The attribute resolution's own-file guard
@@ -166,7 +158,6 @@ impl Prescan {
             declares_slot_attribute_alias: false,
             custom_operations: CustomOperationNames::default(),
             dropped_decls: dropped_in_namespace(file),
-            implicit_import_count: implicit_open_groups(assemblies).len(),
             own_type_simple_names: HashSet::default(),
             own_module_simple_names: HashSet::default(),
             own_binder_simple_names: HashSet::default(),

@@ -89,6 +89,7 @@ mod labels;
 mod lexical;
 mod lookup;
 mod model;
+mod name_order;
 mod open_certify;
 mod open_name_screen;
 mod open_scope;
@@ -109,9 +110,9 @@ use model::FoldComparison;
 #[cfg(feature = "test-support")]
 pub use model::FoldField;
 pub use model::{
-    CaseKind, DeclineCause, DeclineSite, DeclineTier, DeferredReason, ExportedItem, ExportedItems,
-    FieldLabel, FileSurface, ItemId, OpaqueRegion, OpenOpacity, OpenTrace, ProjectItems,
-    Resolution, ResolutionTrace, ResolvedFile, ResolvedProject,
+    CaseKind, ContributorKind, DeclineCause, DeclineSite, DeferredReason, ExportedItem,
+    ExportedItems, FieldLabel, FileSurface, ItemId, OpaqueRegion, OpenOpacity, OpenTrace,
+    ProjectItems, Resolution, ResolutionTrace, ResolvedFile, ResolvedProject,
 };
 pub use state::ActivePatternShape;
 pub(crate) use state::ImplicitSeed;
