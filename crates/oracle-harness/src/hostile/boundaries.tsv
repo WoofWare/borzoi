@@ -289,6 +289,7 @@ crates/msbuild/tests/all/startup_directory_diff.rs	pending	2
 crates/msbuild/tests/all/taint_closure_metamorphic.rs	pending	2
 crates/msbuild/tests/all/toolset_seed_provenance.rs	pending	2
 crates/msbuild/tests/all/using_task_registration_diff.rs	draws	using_task_registration=value
+crates/msbuild/tests/all/value_or_default_diff.rs	draws	value_or_default=value
 crates/msbuild/tests/all/version_to_string_diff.rs	draws	version_to_string=value
 crates/msbuild/tests/all/workload_locator_diff.rs	pending	2
 crates/msbuild/tests/all/xml_nesting_pump.rs	pending	2
