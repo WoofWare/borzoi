@@ -1451,7 +1451,11 @@ struct Parser<'src> {
     /// in place ([`Self::push_in_place_recovery_error`]): an unfinished
     /// operator, a guardless `when`, a pattern path ending in a dot. FCS's
     /// parser reduces those without entering an error state, so they leave a
-    /// binding as clean as FCS's for what follows it.
+    /// binding as clean as FCS's for what follows it. One more case is a
+    /// syntax error to FCS and still recovers FCS's own tree: an expression
+    /// `let` whose body follows its binding with no `in` or `ODECLEND`
+    /// (#951; `let_tuple_element_with_a_next_line_body_is_an_error_with_the_same_tree`
+    /// holds the tree).
     in_place_recoveries: usize,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
