@@ -141,11 +141,17 @@ const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
     //     enclosing namespace preempts `Microsoft.FSharp.Collections`. That is
     //     the bulk of PawPrint's 627; restricting the reorder to type position
     //     left 37 when it was measured against a 617-loss tree.
-    //  2. Those last 37 are all a bare `Result` vetoed by
-    //     `auto_open_modules_in_namespace_shadow_type_named` at the enclosing
-    //     prefix — but an assembly `[<AutoOpen>]` module enters scope at
-    //     assembly-import time, *below* the enclosing namespace, so consulting
-    //     it there is the rank/keying conflation in its purest form.
+    //  2. Those last 37 are all a bare `Result`, read from source rather than
+    //     re-measured: WoofWare.PawPrint's Result.fs declares `namespace N /
+    //     module internal Result`, and with the enclosing namespace ranked
+    //     first a later file's bare `Result<_, _>` reads `N.Result`, the
+    //     project module. A project module stops a bare type name only when
+    //     some project file declares a type of the name, so that shape
+    //     commits FSharp.Core's `Result` (`resolve_project`'s
+    //     `a_project_module_in_the_enclosing_namespace_does_not_occupy_a_bare_type_name`
+    //     pins the commit under today's order). Domain's two `[<AutoOpen>]`
+    //     modules hold no `Result` at the revision measured, so the assembly
+    //     auto-open shadow is not the cause.
     //
     // A fourth was the same conflation in the project-`[<AutoOpen>]` channel
     // (`project_shadow_at`), `Preemptive` and blind to which name it was
