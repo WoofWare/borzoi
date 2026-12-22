@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use borzoi::assembly_cache::AssemblyCache;
+use borzoi::assembly_cache::{AssemblyCache, Vouched};
 use borzoi::semantic::{DllCache, build_env_from_dll_paths};
 use borzoi::xml_doc::file::DocEntry;
 use borzoi::xml_doc::inherit::{Outcome, expand};
@@ -94,7 +94,10 @@ pub fn build_env(
     references: &[PathBuf],
     cache: &AssemblyCache,
 ) -> (Arc<AssemblyEnv>, Vec<PathBuf>) {
-    let installed: std::collections::HashSet<PathBuf> = references.iter().cloned().collect();
+    let installed: std::collections::HashMap<PathBuf, Vouched> = references
+        .iter()
+        .map(|dll| (dll.clone(), Vouched::Pack))
+        .collect();
     let (env, kept) = build_env_from_dll_paths(
         references.iter().map(PathBuf::as_path),
         DllCache::Installed {

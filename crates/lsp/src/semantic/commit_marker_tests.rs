@@ -1,21 +1,25 @@
-//! A package version's contents are trusted (exempt from confirmation) only
-//! on its commit marker, the `.nupkg.metadata` NuGet writes last, and none
-//! of its DLLs is served from the assembly cache. Held here at the seam an
-//! env build crosses: [`Workspace::installed_dlls`], then the build's reads
-//! of the DLLs one at a time, then [`Workspace::contents_checks`], which
-//! takes the verdict on each version after the reads.
+//! A package version's contents are trusted (exempt from confirmation, and
+//! served from the assembly cache) only on its commit marker, the
+//! `.nupkg.metadata` NuGet writes last. Held here at the seam an env build
+//! crosses: [`Workspace::installed_dlls`], then the build's reads of the
+//! DLLs one at a time through the cache, then [`Workspace::contents_checks`].
 //!
 //! Over generated cases on the host file system: two package versions, each
 //! with a marker op (none, removed, rewritten, removed and put back with its
 //! old modification time, or appearing with an old modification time) made
-//! at one point of the span (before the reads, between two reads, or after
-//! them, before the checks), and DLLs present or absent. The properties:
+//! at one point of the span (before the DLLs are judged installed, between
+//! that and the reads, between two reads, or after them), and DLLs present
+//! and served from the cache, present and not, or absent. The properties:
 //!
-//! - no DLL of a package version is one the build may serve from the cache;
 //! - a read is exempt only if its version's marker was there, committed,
 //!   and untouched across the whole span;
-//! - every read of a present DLL of a version whose marker was untouched is
-//!   exempt.
+//! - a present DLL of a version whose marker was untouched is exempt, and
+//!   served from the cache where that holds an entry of it;
+//! - a read the cache served (it opened nothing) is exempt, never confirmed
+//!   by content;
+//! - a build whose marker moved is built again with the moved versions held
+//!   uncommitted, and then nothing of them is exempt or served from the
+//!   cache, even where the marker looks committed by then.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -28,11 +32,11 @@ use tempfile::TempDir;
 use super::{DllCache, ProjectId, build_env_from_dll_paths};
 use crate::assembly_cache::AssemblyCache;
 use crate::vfs::Nanos;
-use crate::workspace::Workspace;
+use crate::workspace::{InstalledDlls, Workspace};
 
 /// What the adversary does to a version's marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MarkerOp {
+pub(super) enum MarkerOp {
     None,
     Remove,
     Rewrite,
@@ -42,15 +46,25 @@ enum MarkerOp {
     AppearOldMtime,
 }
 
-/// A version: its marker op, the point of the span it is made at, and
-/// whether each of its DLLs is present.
+/// A DLL's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DllState {
+    /// Present, with an entry in the cache.
+    Hit,
+    /// Present, with none.
+    Miss,
+    Absent,
+}
+
+/// A version: its marker op, the point of the span it is made at, and its
+/// DLLs.
 #[derive(Clone, Debug)]
 struct Version {
     op: MarkerOp,
-    /// `i < READS`: before read `i`; `READS`: after the reads, before the
-    /// checks.
+    /// 0: before `installed_dlls`; 1 + i: before read i; `READS + 1`: after
+    /// the reads.
     at: usize,
-    present: Vec<bool>,
+    dlls: Vec<DllState>,
 }
 
 /// Two versions; three DLLs in all, so a point between two reads of one
@@ -66,22 +80,27 @@ fn version(dlls: usize) -> impl Strategy<Value = Version> {
         1 => Just(MarkerOp::RemoveRestoreOldMtime),
         1 => Just(MarkerOp::AppearOldMtime),
     ];
-    let present = prop_oneof![3 => Just(true), 1 => Just(false)];
-    (op, 0..=READS, prop::collection::vec(present, dlls..=dlls))
-        .prop_map(|(op, at, present)| Version { op, at, present })
+    let state = prop_oneof![
+        2 => Just(DllState::Hit),
+        1 => Just(DllState::Miss),
+        1 => Just(DllState::Absent),
+    ];
+    (op, 0..=READS + 1, prop::collection::vec(state, dlls..=dlls))
+        .prop_map(|(op, at, dlls)| Version { op, at, dlls })
 }
 
-/// The bytes of a real assembly: the reference pack's `System.Runtime.dll`.
-fn system_runtime() -> Vec<u8> {
+/// The bytes of a real assembly, a small one: the reference pack's
+/// `System.Buffers.dll`.
+pub(super) fn small_assembly() -> Vec<u8> {
     use crate::observed::host_fs::HostPath as _;
     let root = std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset: run under `nix develop`");
     let packs = PathBuf::from(root).join("packs/Microsoft.NETCore.App.Ref");
     let dll = crate::observed::host_fs::read_dir(&packs)
         .unwrap()
         .filter_map(Result::ok)
-        .map(|entry| entry.path().join("ref/net10.0/System.Runtime.dll"))
+        .map(|entry| entry.path().join("ref/net10.0/System.Buffers.dll"))
         .find(|dll| dll.host_exists())
-        .expect("a net10.0 System.Runtime.dll in an installed ref pack");
+        .expect("a net10.0 System.Buffers.dll in an installed ref pack");
     crate::observed::host_fs::read(dll).unwrap()
 }
 
@@ -89,9 +108,8 @@ fn system_runtime() -> Vec<u8> {
 struct Fixture {
     nuget: PathBuf,
     versions: [PathBuf; 2],
-    /// Each DLL, in read order, with its version's index and whether it is
-    /// present.
-    dlls: Vec<(PathBuf, usize, bool)>,
+    /// Each DLL, in read order, with its version's index.
+    dlls: Vec<(PathBuf, usize, DllState)>,
 }
 
 fn lay_down(root: &Path, case: &[Version; 2], bytes: &[u8]) -> Fixture {
@@ -104,12 +122,12 @@ fn lay_down(root: &Path, case: &[Version; 2], bytes: &[u8]) -> Fixture {
         if version.op != MarkerOp::AppearOldMtime {
             std::fs::write(versions[v].join(".nupkg.metadata"), "{}").unwrap();
         }
-        for (i, present) in version.present.iter().enumerate() {
+        for (i, state) in version.dlls.iter().enumerate() {
             let dll = lib.join(format!("P{v}D{i}.dll"));
-            if *present {
+            if *state != DllState::Absent {
                 std::fs::write(&dll, bytes).unwrap();
             }
-            dlls.push((dll, v, *present));
+            dlls.push((dll, v, *state));
         }
     }
     Fixture {
@@ -119,7 +137,7 @@ fn lay_down(root: &Path, case: &[Version; 2], bytes: &[u8]) -> Fixture {
     }
 }
 
-fn set_mtime(path: &Path, mtime: std::time::SystemTime) {
+pub(super) fn set_mtime(path: &Path, mtime: std::time::SystemTime) {
     crate::observed::host_fs::open_with(std::fs::File::options().write(true), path)
         .unwrap()
         .set_modified(mtime)
@@ -127,7 +145,7 @@ fn set_mtime(path: &Path, mtime: std::time::SystemTime) {
 }
 
 /// Make `op` to the marker of `version`.
-fn apply(op: MarkerOp, version: &Path) {
+pub(super) fn apply(op: MarkerOp, version: &Path) {
     let marker = version.join(".nupkg.metadata");
     match op {
         MarkerOp::None => {}
@@ -152,7 +170,7 @@ fn apply(op: MarkerOp, version: &Path) {
     }
 }
 
-fn now() -> Nanos {
+pub(super) fn now() -> Nanos {
     Nanos(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -161,14 +179,60 @@ fn now() -> Nanos {
     )
 }
 
+/// What the checks of a build's reads trusted, or the versions whose marker
+/// moved across them.
+type Verdict = Result<HashSet<PathBuf>, Vec<PathBuf>>;
+
+/// The env build's seam, as `SemanticState::build_and_cache` crosses it.
+fn installed(
+    ws: &Workspace,
+    project: &ProjectId,
+    fixture: &Fixture,
+    began: crate::workspace::ReadsBegan,
+    pinned: &HashSet<PathBuf>,
+) -> InstalledDlls {
+    let dlls: Vec<PathBuf> = fixture.dlls.iter().map(|(dll, ..)| dll.clone()).collect();
+    ws.installed_dlls(
+        project,
+        None,
+        std::slice::from_ref(&fixture.nuget),
+        &dlls,
+        began,
+        pinned,
+    )
+}
+
+fn verdict(
+    ws: &Workspace,
+    project: &ProjectId,
+    fixture: &Fixture,
+    reads: &ReadSet,
+    began: crate::workspace::ReadsBegan,
+    installed: InstalledDlls,
+) -> Verdict {
+    ws.contents_checks(
+        project,
+        None,
+        std::slice::from_ref(&fixture.nuget),
+        reads,
+        began,
+        installed,
+    )
+    .map(|checks| checks.exempt_paths().collect())
+    .map_err(|moved| moved.versions().to_vec())
+}
+
 /// How often each dimension was reached.
 #[derive(Debug, Default)]
 struct Reached {
     ops_in_span: [u64; 5],
-    at: [u64; READS + 1],
-    present: u64,
+    at: [u64; READS + 2],
+    /// DLLs with an entry the first build's reads were served.
+    hits: u64,
+    misses: u64,
     absent: u64,
     exempt: u64,
+    moved: u64,
 }
 
 fn op_index(op: MarkerOp) -> usize {
@@ -181,12 +245,38 @@ fn op_index(op: MarkerOp) -> usize {
     }
 }
 
-/// Run one case over its laid-down `fixture`, whose files have settled, as
-/// `SemanticState::build_and_cache` crosses the seam, and assert the
-/// properties; the exempt paths.
-fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<PathBuf> {
+/// Run one case over its laid-down `fixture`, whose files have settled; the
+/// paths the build that stood found exempt.
+fn run(
+    case: &[Version; 2],
+    fixture: &Fixture,
+    cache_dir: &Path,
+    reached: &mut Reached,
+) -> HashSet<PathBuf> {
     let project = ProjectId::new(&fixture.nuget.join("../App/App.fsproj"));
     let cache = AssemblyCache::at(cache_dir.to_path_buf());
+    let mut ws = Workspace::default();
+    // Fill the cache for the DLLs that are to be hits, in a generation of
+    // its own. A version with no marker yet can have no entry.
+    ws.begin_generation(now());
+    let filling = installed(&ws, &project, fixture, ws.reads_begin(), &HashSet::new());
+    let mut entries = HashSet::new();
+    for (dll, _, state) in &fixture.dlls {
+        if *state == DllState::Hit {
+            build_env_from_dll_paths(
+                std::iter::once(dll.as_path()),
+                DllCache::Installed {
+                    cache: &cache,
+                    installed: filling.dlls(),
+                },
+                &Observer::new(),
+            );
+            if cache.has_entry(dll) {
+                entries.insert(dll.clone());
+            }
+        }
+    }
+    ws.end_generation();
     let make_ops_at = |point: usize| {
         for (v, version) in case.iter().enumerate() {
             if version.at == point {
@@ -194,78 +284,153 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
             }
         }
     };
-    let dlls: Vec<PathBuf> = fixture.dlls.iter().map(|(dll, ..)| dll.clone()).collect();
-
-    let mut ws = Workspace::default();
-    ws.begin_generation(now());
-    let began = ws.reads_begin();
-    let installed = ws.installed_dlls(&project, None, std::slice::from_ref(&fixture.nuget), &dlls);
-    assert!(
-        installed.dlls().is_empty(),
-        "a package's DLL may be served from the cache: {:?}; {case:?}",
-        installed.dlls()
-    );
-    let mut reads = ReadSet::default();
-    for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
-        make_ops_at(i);
-        let observer = Observer::new();
-        build_env_from_dll_paths(
-            std::iter::once(dll.as_path()),
-            DllCache::Installed {
-                cache: &cache,
-                installed: installed.dlls(),
-            },
-            &observer,
-        );
-        let (read, counts) = observer.finish();
-        assert!(
-            !*present || counts.opens == 1,
-            "{} was served from the cache; {case:?}",
-            dll.display()
-        );
-        reads = reads.union(read);
-    }
-    make_ops_at(READS);
-    let exempt: HashSet<PathBuf> = ws
-        .contents_checks(
-            &project,
-            None,
-            std::slice::from_ref(&fixture.nuget),
-            &reads,
-            began,
-            &installed,
-        )
-        .exempt_paths()
+    // Untouched across the whole span, and committed before it.
+    let untouched: Vec<bool> = case
+        .iter()
+        .map(|version| version.op == MarkerOp::None)
         .collect();
-    ws.end_generation();
-
-    let untouched = |v: usize| case[v].op == MarkerOp::None;
-    for path in &exempt {
-        let v = fixture
+    let version_of = |path: &Path| {
+        fixture
             .versions
             .iter()
             .position(|version| path.starts_with(version))
-            .unwrap_or_else(|| panic!("{} is in no version; {case:?}", path.display()));
-        assert!(
-            untouched(v),
-            "{} is exempt, though its version's marker moved; {case:?}",
-            path.display()
-        );
+    };
+
+    ws.begin_generation(now());
+    let began = ws.reads_begin();
+    let mut pinned = HashSet::new();
+    let mut first = true;
+    let exempt = loop {
+        if first {
+            make_ops_at(0);
+        }
+        let installed = installed(&ws, &project, fixture, began, &pinned);
+        if first {
+            make_ops_at(1);
+        }
+        let mut reads = ReadSet::default();
+        let mut served = Vec::new();
+        for (i, (dll, v, state)) in fixture.dlls.iter().enumerate() {
+            let observer = Observer::new();
+            build_env_from_dll_paths(
+                std::iter::once(dll.as_path()),
+                DllCache::Installed {
+                    cache: &cache,
+                    installed: installed.dlls(),
+                },
+                &observer,
+            );
+            let (read, counts) = observer.finish();
+            reads = reads.union(read);
+            if *state != DllState::Absent && counts.opens == 0 {
+                served.push((dll.clone(), *v));
+                reached.hits += u64::from(first);
+            }
+            assert!(
+                !(first && untouched[*v] && entries.contains(dll)) || counts.opens == 0,
+                "{} was read, though its version's marker stood; {case:?}",
+                dll.display()
+            );
+            if first {
+                make_ops_at(i + 2);
+            }
+        }
+        let context = |pinned: &HashSet<PathBuf>| format!("{case:?}, pinned {pinned:?}");
+        match verdict(&ws, &project, fixture, &reads, began, installed) {
+            Ok(exempt) => {
+                for path in &exempt {
+                    let Some(v) = version_of(path) else { continue };
+                    assert!(
+                        untouched[v] && !pinned.contains(&fixture.versions[v]),
+                        "{} is exempt, though its version's marker moved; {}",
+                        path.display(),
+                        context(&pinned)
+                    );
+                    reached.exempt += 1;
+                }
+                for (dll, v) in &served {
+                    assert!(
+                        exempt.contains(dll),
+                        "{} was served from the cache, and is confirmed by content; {}",
+                        dll.display(),
+                        context(&pinned)
+                    );
+                    assert!(
+                        untouched[*v] && !pinned.contains(&fixture.versions[*v]),
+                        "{} was served from the cache, though its version's marker moved; {}",
+                        dll.display(),
+                        context(&pinned)
+                    );
+                }
+                for (dll, v, state) in &fixture.dlls {
+                    assert!(
+                        !(untouched[*v] && *state != DllState::Absent) || exempt.contains(dll),
+                        "{} is confirmed by content, though its version's marker stood; {}",
+                        dll.display(),
+                        context(&pinned)
+                    );
+                }
+                break exempt;
+            }
+            Err(moved) => {
+                reached.moved += 1;
+                assert!(!moved.is_empty(), "no version moved; {}", context(&pinned));
+                for version in &moved {
+                    let v = fixture
+                        .versions
+                        .iter()
+                        .position(|at| at == version)
+                        .unwrap_or_else(|| {
+                            panic!("{} is no version; {}", version.display(), context(&pinned))
+                        });
+                    assert!(
+                        !untouched[v],
+                        "{} moved, though untouched; {}",
+                        version.display(),
+                        context(&pinned)
+                    );
+                    assert!(
+                        pinned.insert(version.clone()),
+                        "{} moved again, though held uncommitted; {}",
+                        version.display(),
+                        context(&pinned)
+                    );
+                }
+                assert!(
+                    pinned.len() <= fixture.versions.len(),
+                    "{}",
+                    context(&pinned)
+                );
+                first = false;
+            }
+        }
+    };
+    ws.end_generation();
+    for version in case {
+        if version.op != MarkerOp::None && version.at >= 1 {
+            reached.ops_in_span[op_index(version.op)] += 1;
+            reached.at[version.at] += 1;
+        }
     }
-    for (dll, v, present) in &fixture.dlls {
-        assert!(
-            !(*present && untouched(*v)) || exempt.contains(dll),
-            "{} is confirmed by content, though its version's marker stood; {case:?}",
-            dll.display()
-        );
+    for (_, _, state) in &fixture.dlls {
+        match state {
+            DllState::Hit => {}
+            DllState::Miss => reached.misses += 1,
+            DllState::Absent => reached.absent += 1,
+        }
     }
     exempt
 }
 
-/// Lay down `cases` under `root`, let every file settle, so that a marker's
-/// stamp shows it committed before the reads began, and run each.
-fn run_all(cases: &[[Version; 2]], root: &Path) -> Vec<(HashSet<PathBuf>, Fixture)> {
-    let bytes = system_runtime();
+/// Lay down `cases` under `root`, let every file settle, so that a DLL's
+/// stamp lets the cache serve it and a marker's shows it committed before
+/// the reads began, and run each.
+fn run_all(
+    cases: &[[Version; 2]],
+    root: &Path,
+    reached: &mut Reached,
+) -> Vec<(HashSet<PathBuf>, Fixture)> {
+    let bytes = small_assembly();
     let fixtures: Vec<Fixture> = cases
         .iter()
         .enumerate()
@@ -279,7 +444,7 @@ fn run_all(cases: &[[Version; 2]], root: &Path) -> Vec<(HashSet<PathBuf>, Fixtur
         .zip(fixtures)
         .enumerate()
         .map(|(i, (case, fixture))| {
-            let exempt = run(case, &fixture, &root.join(format!("cache{i}")));
+            let exempt = run(case, &fixture, &root.join(format!("cache{i}")), reached);
             (exempt, fixture)
         })
         .collect()
@@ -305,29 +470,20 @@ fn a_package_version_is_trusted_only_while_its_marker_stands() {
     let tmp = TempDir::new().unwrap();
     let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
     let mut reached = Reached::default();
-    for (case, (exempt, fixture)) in cases.iter().zip(run_all(&cases, &root)) {
-        for version in case {
-            if version.op != MarkerOp::None {
-                reached.ops_in_span[op_index(version.op)] += 1;
-                reached.at[version.at] += 1;
-            }
-        }
-        for (_, _, present) in &fixture.dlls {
-            if *present {
-                reached.present += 1;
-            } else {
-                reached.absent += 1;
-            }
-        }
-        reached.exempt += exempt.len() as u64;
-    }
-    let mut floors = vec![reached.present, reached.absent, reached.exempt];
+    run_all(&cases, &root, &mut reached);
+    let mut floors = vec![
+        reached.hits,
+        reached.misses,
+        reached.absent,
+        reached.exempt,
+        reached.moved,
+    ];
     floors.extend(&reached.ops_in_span[1..]);
-    floors.extend(&reached.at);
+    floors.extend(&reached.at[1..]);
     assert!(floors.iter().all(|&count| count >= 3), "{reached:#?}");
 }
 
-/// Round 7's case: a marker removed and put back with its old modification
+/// A marker removed and put back with its old modification
 /// time after the reads, before the checks. Its version is not trusted,
 /// since the marker's change time moved; the other version's is.
 #[test]
@@ -335,18 +491,20 @@ fn a_marker_put_back_with_its_old_mtime_after_the_reads_is_not_trusted() {
     let case = [
         Version {
             op: MarkerOp::RemoveRestoreOldMtime,
-            at: READS,
-            present: vec![true, true],
+            at: READS + 1,
+            dlls: vec![DllState::Hit, DllState::Miss],
         },
         Version {
             op: MarkerOp::None,
             at: 0,
-            present: vec![true],
+            dlls: vec![DllState::Hit],
         },
     ];
     let tmp = TempDir::new().unwrap();
     let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let (exempt, fixture) = run_all(std::slice::from_ref(&case), &root).pop().unwrap();
+    let (exempt, fixture) = run_all(std::slice::from_ref(&case), &root, &mut Reached::default())
+        .pop()
+        .unwrap();
     let marker = crate::observed::host_fs::metadata(fixture.versions[0].join(".nupkg.metadata"))
         .expect("precondition: the marker is back");
     assert!(

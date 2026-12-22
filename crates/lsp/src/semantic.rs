@@ -31,7 +31,7 @@ use borzoi_sema::{
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::{AssemblyCache, Served};
+use crate::assembly_cache::{AssemblyCache, Served, Vouched};
 use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
@@ -53,6 +53,8 @@ use borzoi_verdict::Verdict;
 
 #[cfg(test)]
 mod commit_marker_tests;
+#[cfg(test)]
+mod env_rebuild_tests;
 mod file_folds;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
@@ -1385,7 +1387,7 @@ impl SemanticState {
         // stops here resolves again; an entry the comparison found moved is
         // already dropped.
         watch.check()?;
-        Ok(self.build_and_cache(
+        self.build_and_cache(
             key,
             dotnet_root,
             &refs,
@@ -1393,12 +1395,12 @@ impl SemanticState {
             counts,
             began,
             workspace,
-        ))
+            watch,
+        )
     }
 
-    /// Build the env `refs` describe (resolved under `key`, reading
-    /// `resolution_reads`, since `began`), and cache it under `key` unless a
-    /// transient C# sidecar failure makes it retryable.
+    /// [`Self::build_and_cache_interleaved`], with nothing acting between a
+    /// build's reads and its checks.
     #[allow(clippy::too_many_arguments)]
     fn build_and_cache(
         &mut self,
@@ -1409,34 +1411,128 @@ impl SemanticState {
         counts: msbuild_observed::ReadCounts,
         began: crate::workspace::ReadsBegan,
         workspace: &Workspace,
-    ) -> (CachedAssemblyEnv, bool) {
+        watch: &Watch,
+    ) -> Result<(CachedAssemblyEnv, bool), Superseded> {
+        self.build_and_cache_interleaved(
+            key,
+            dotnet_root,
+            refs,
+            resolution_reads,
+            counts,
+            began,
+            workspace,
+            watch,
+            || {},
+        )
+    }
+
+    /// Build the env `refs` describe (resolved under `key`, reading
+    /// `resolution_reads`, since `began`), and cache it under `key` unless a
+    /// transient C# sidecar failure makes it retryable. `between` runs after
+    /// each build's reads, before its checks: where a concurrent restore or
+    /// notification lands in a test.
+    ///
+    /// A build across whose reads a package's commit marker moved
+    /// ([`Workspace::contents_checks`]) is made again with that version held
+    /// uncommitted, its entries in the assembly cache removed. Stops, once
+    /// `watch` sees a notification, before building again. The caller checks
+    /// `watch` before the first build.
+    #[allow(clippy::too_many_arguments)]
+    fn build_and_cache_interleaved(
+        &mut self,
+        key: (ProjectId, Option<PathBuf>, ServedTfm),
+        dotnet_root: Option<&Path>,
+        refs: &ReferenceSet,
+        resolution_reads: ReadSet,
+        counts: msbuild_observed::ReadCounts,
+        began: crate::workspace::ReadsBegan,
+        workspace: &Workspace,
+        watch: &Watch,
+        mut between: impl FnMut(),
+    ) -> Result<(CachedAssemblyEnv, bool), Superseded> {
         let id = key.0.clone();
         let project = id.as_path();
-        let installed = workspace.installed_dlls(
-            &id,
-            dotnet_root,
-            &refs.package_folders,
-            EnvInputs::of(refs).dlls(),
-        );
-        let contents = Observer::new();
-        let cache = DllCache::Installed {
-            cache: &self.assembly_cache,
-            installed: installed.dlls(),
-        };
-        let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
-        let (contents_reads, contents_counts) = contents.finish();
-        let reads = EnvReads {
-            reads: resolution_reads.clone().union(contents_reads.clone()),
-            unrecorded: refs.unrecorded.clone(),
-        };
-        crate::observed::report_env_resolution(counts + contents_counts, &reads);
-        self.envs_built += 1;
-        self.env_contents_opens += contents_counts.opens;
-        let cached = CachedAssemblyEnv {
-            env: Arc::new(env),
-            shortfall,
-            dlls: dlls.into(),
-            reads: Arc::new(reads),
+        let inputs = EnvInputs::of(refs);
+        // The package versions whose commit marker moved across an earlier
+        // build's reads, held uncommitted. Each build that finds a marker
+        // moved adds a version not yet held, so the builds end.
+        let mut pinned: HashSet<PathBuf> = HashSet::new();
+        // Every build's reads are paid for, a rejected one's included.
+        let mut counts = counts;
+        let (cached, contents_reads, contents) = loop {
+            let installed = workspace.installed_dlls(
+                &id,
+                dotnet_root,
+                &refs.package_folders,
+                inputs.dlls(),
+                began,
+                &pinned,
+            );
+            let contents = Observer::new();
+            let cache = DllCache::Installed {
+                cache: &self.assembly_cache,
+                installed: installed.dlls(),
+            };
+            let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
+            let (contents_reads, contents_counts) = contents.finish();
+            self.envs_built += 1;
+            self.env_contents_opens += contents_counts.opens;
+            counts = counts + contents_counts;
+            between();
+            // Reported once, with whichever build ends the loop.
+            let report = |contents_reads: &ReadSet| {
+                let reads = EnvReads {
+                    reads: resolution_reads.clone().union(contents_reads.clone()),
+                    unrecorded: refs.unrecorded.clone(),
+                };
+                crate::observed::report_env_resolution(counts, &reads);
+                reads
+            };
+            match workspace.contents_checks(
+                &id,
+                dotnet_root,
+                &refs.package_folders,
+                &contents_reads,
+                began,
+                installed,
+            ) {
+                Ok(checks) => {
+                    let reads = report(&contents_reads);
+                    let cached = CachedAssemblyEnv {
+                        env: Arc::new(env),
+                        shortfall,
+                        dlls: dlls.into(),
+                        reads: Arc::new(reads),
+                    };
+                    break (cached, contents_reads, checks);
+                }
+                Err(moved) => {
+                    tracing::info!(
+                        project = %project.display(),
+                        versions = ?moved.versions(),
+                        "a package version's commit marker moved while its DLLs were read; \
+                         building the assembly env again with it held uncommitted"
+                    );
+                    // What the build stored of them, or an earlier one did,
+                    // may be of bytes the version no longer holds.
+                    for dll in moved.dlls() {
+                        self.assembly_cache.remove(dll);
+                    }
+                    let before = pinned.len();
+                    pinned.extend(moved.versions().iter().cloned());
+                    assert!(
+                        pinned.len() == before + moved.versions().len()
+                            && pinned.len() <= inputs.dlls().len(),
+                        "a held version moved again, or more versions moved than the \
+                         env's DLLs lie in: {pinned:?}"
+                    );
+                    // Building again is a unit, as the first build was.
+                    if let Err(superseded) = watch.check() {
+                        report(&contents_reads);
+                        return Err(superseded);
+                    }
+                }
+            }
         };
         // A *transient* C# sidecar transport failure (`retryable`) is the only
         // reason not to cache: the handle was dropped for respawn, so the next
@@ -1460,19 +1556,11 @@ impl SemanticState {
                 &resolution_reads,
                 began,
             );
-            let contents = workspace.contents_checks(
-                &id,
-                dotnet_root,
-                &refs.package_folders,
-                &contents_reads,
-                began,
-                &installed,
-            );
             self.assembly_envs.insert(
                 key,
                 EnvEntry {
                     cached: cached.clone(),
-                    inputs: EnvInputs::of(refs),
+                    inputs,
                     resolution,
                     contents,
                     contents_reads,
@@ -1483,7 +1571,7 @@ impl SemanticState {
                 },
             );
         }
-        (cached, refs.retryable)
+        Ok((cached, refs.retryable))
     }
 
     /// The cached env under `key`, its resolution's reads having moved, kept
@@ -1672,7 +1760,7 @@ impl SemanticState {
                             // handed to the refold whether or not it is
                             // cached (a transient failure is retried by the
                             // next request, not by this one).
-                            let (rebuilt, retryable) = self.build_and_cache(
+                            match self.build_and_cache(
                                 key.clone(),
                                 dotnet_root.as_deref(),
                                 &refs,
@@ -1680,8 +1768,14 @@ impl SemanticState {
                                 counts,
                                 began,
                                 workspace,
-                            );
-                            replaced = Some((rebuilt, retryable));
+                                watch,
+                            ) {
+                                Ok(rebuilt) => replaced = Some(rebuilt),
+                                Err(superseded) => {
+                                    self.drop_env(env);
+                                    return Err(superseded);
+                                }
+                            }
                         }
                         kept
                     }
@@ -4933,7 +5027,7 @@ pub enum DllCache<'a> {
     /// event, and an entry found by the stamp cannot stand for them.
     Installed {
         cache: &'a AssemblyCache,
-        installed: &'a HashSet<PathBuf>,
+        installed: &'a HashMap<PathBuf, Vouched>,
     },
 }
 
@@ -4946,17 +5040,16 @@ fn enumerate_dll_type_defs_cached(
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
     match cache {
-        DllCache::Installed { cache, installed } if installed.contains(path) => {
-            installed_dll_type_defs(cache, path, observer)
-        }
-        DllCache::Installed { .. } | DllCache::Unused => {
-            enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection)
-        }
+        DllCache::Installed { cache, installed } => installed
+            .get(path)
+            .map(|vouched| installed_dll_type_defs(cache, path, *vouched, observer)),
+        DllCache::Unused => None,
     }
+    .unwrap_or_else(|| enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection))
 }
 
-/// [`enumerate_dll_type_defs`] of an installed DLL through the on-disk
-/// cache: a hit returns the stored projection (skipping the
+/// [`enumerate_dll_type_defs`] of an installed DLL, whose contents `vouched`
+/// vouches for, through the on-disk cache: a hit returns the stored projection (skipping the
 /// read+parse+project); a miss computes it and (best-effort) stores the
 /// result for the next warm start. A disabled cache always misses and never
 /// writes. The cached value is identical to a fresh computation, so the env
@@ -4969,6 +5062,7 @@ fn enumerate_dll_type_defs_cached(
 fn installed_dll_type_defs(
     cache: &AssemblyCache,
     path: &Path,
+    vouched: Vouched,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
     // A cache hit stands for the bytes the read that computed it saw, as of
@@ -4985,11 +5079,13 @@ fn installed_dll_type_defs(
         _ => return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection),
     };
     let mut cause = None;
-    let served = cache.get_or_populate(path, || match enumerate_dll_type_defs(path, observer) {
-        Ok(computed) => Some(computed),
-        Err(why) => {
-            cause = Some(why);
-            None
+    let served = cache.get_or_populate(path, vouched, || {
+        match enumerate_dll_type_defs(path, observer) {
+            Ok(computed) => Some(computed),
+            Err(why) => {
+                cause = Some(why);
+                None
+            }
         }
     });
     match served {
@@ -10204,8 +10300,8 @@ mod tests {
             entries.sort();
             entries
         };
-        let all = HashSet::from([dll.clone()]);
-        let none = HashSet::new();
+        let all = HashMap::from([(dll.clone(), Vouched::Pack)]);
+        let none = HashMap::new();
         let through = |installed| DllCache::Installed {
             cache: &cache,
             installed,

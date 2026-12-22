@@ -1,11 +1,16 @@
 //! Which DLLs an env build may serve from the assembly cache
-//! ([`Workspace::installed_dlls`]), held to a naive reference over path
-//! components: a DLL whose path, `..` resolved, lies strictly inside
-//! `packs/<pack>/<version>` of the dotnet root, matched exactly, and whose
-//! case-folded path lies under no package folder's. Each cached DLL's read
-//! is exempt with no package verdict asked ([`partition_reads`] with a
-//! `committed` that panics), which is what keeps the cache-hit assert of
-//! [`Workspace::contents_checks`] coherent.
+//! ([`cache_eligible`]), and by which version, held to a naive reference
+//! over path components. A DLL whose path, `..` resolved, lies strictly
+//! inside `packs/<pack>/<version>` of the dotnet root, matched exactly, is a
+//! reference pack's if its case-folded path lies under no package folder's.
+//! One in none of the dotnet root's layouts, strictly inside
+//! `<id>/<version>` of a package folder, is that package version's if its
+//! case-folded path lies under no other folder's. Each such DLL's read is
+//! exempt ([`partition_reads`]) with no package verdict asked but its own
+//! version's, which is what keeps the cache-hit assert of
+//! [`Workspace::contents_checks`] coherent. No package marker is on disk
+//! here, so [`Workspace::installed_dlls`] vouches for the packs' alone
+//! (`semantic::commit_marker_tests` holds its verdict on the markers).
 //!
 //! The dimensions, crossed exhaustively: where the package folder lies
 //! relative to the dotnet root (a sibling, the root itself, an ancestor,
@@ -14,27 +19,31 @@
 //! inside a package version); how the folder and the DLL are spelt (as
 //! they are, through `..`, with a trailing slash, in another case); and
 //! where the DLL lies (in a pack version at each depth, in a package
-//! version under the folder, or in neither).
+//! version under the folder, or in neither). Then every ordered pair of
+//! package folders, one inside another's version included, and one folder
+//! spelt twice.
 //!
 //! Where dotnet roots overlap (one inside another's layouts, in either
 //! order, or one root spelt twice), which version a path lies in is
 //! whichever the partition chooses, so there the grader asks only that the
-//! two agree: every cached DLL's read is exempt with no verdict asked, and
-//! lies strictly inside the version the partition chose, a
-//! `packs/<pack>/<version>` of one of the roots.
+//! two agree: every cached DLL's read is exempt with no verdict asked but
+//! its package version's, and lies strictly inside the version the partition
+//! chose, a `packs/<pack>/<version>` of one of the roots or an
+//! `<id>/<version>` of a package folder.
 //!
 //! Where any dotnet root or package folder is not absolute, nothing is
 //! cached: which DLLs a relative folder holds is not said by the paths
 //! alone. That is asked of [`EnvRoots::new`]'s raw inputs, since the roots it
 //! builds leave a relative package folder out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use borzoi_msbuild::observed::{FileStamp, Observation, Read, ReadStamp, StampedRead};
 
 use super::{
-    EnvRoots, ImmutableRoots, Workspace, cache_eligible, lexically_normalize, partition_reads,
+    Eligible, EnvRoots, ImmutableRoots, Workspace, cache_eligible, lexically_normalize,
+    partition_reads,
 };
 use crate::semantic::ProjectId;
 
@@ -142,21 +151,51 @@ fn folded(path: &str) -> Vec<String> {
         .collect()
 }
 
-/// The reference: strictly inside `packs/<pack>/<version>` of `root`,
-/// matched exactly, and under no folder, case folded.
-fn eligible(dll: &str, root: &str, folders: &[String]) -> bool {
-    let dll_components = components(dll);
-    let root = components(root);
-    let in_pack = dll_components.starts_with(&root)
-        && matches!(
-            &dll_components[root.len()..],
-            [packs, _, version, _, ..]
-                if packs == "packs" && version.starts_with(|c: char| c.is_ascii_digit())
-        );
-    in_pack
-        && folders
-            .iter()
-            .all(|folder| !folded(dll).starts_with(&folded(folder)))
+/// The reference ([the module's docs](self)).
+fn eligible(dll: &str, root: Option<&str>, folders: &[String]) -> Option<Eligible> {
+    let path = components(dll);
+    let version = |name: &String| name.starts_with(|c: char| c.is_ascii_digit());
+    let holding: BTreeSet<Vec<String>> = folders
+        .iter()
+        .map(|folder| folded(folder))
+        .filter(|folder| folded(dll).starts_with(folder))
+        .collect();
+    if let Some(below) = root.and_then(|root| path.strip_prefix(components(root).as_slice())) {
+        match below {
+            [packs, _, v, inside @ ..] if packs == "packs" && version(v) => {
+                return (!inside.is_empty() && holding.is_empty()).then_some(Eligible::Pack);
+            }
+            [sdk, v, ..] if sdk == "sdk" && version(v) => return None,
+            [manifests, _, _, v, ..] if manifests == "sdk-manifests" && version(v) => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    if holding.len() != 1 {
+        return None;
+    }
+    folders.iter().find_map(|folder| {
+        let folder = components(folder);
+        match path.strip_prefix(folder.as_slice())? {
+            [_, v, _, ..] if version(v) => {
+                let version = path[..folder.len() + 2].join("/");
+                Some(Eligible::Package(PathBuf::from(format!("/{version}"))))
+            }
+            _ => None,
+        }
+    })
+}
+
+/// What the reference says of `dlls`.
+fn expected<'d>(
+    dlls: impl IntoIterator<Item = &'d str>,
+    root: Option<&str>,
+    folders: &[String],
+) -> BTreeMap<PathBuf, Eligible> {
+    dlls.into_iter()
+        .filter_map(|dll| Some((PathBuf::from(dll), eligible(dll, root, folders)?)))
+        .collect()
 }
 
 /// A settled whole-file read of `path`.
@@ -177,38 +216,48 @@ fn read_of(path: &Path) -> Read {
     }
 }
 
-/// One configuration of one dotnet root: the DLLs `installed_dlls` returns,
-/// held to the reference and to the partition ([`assert_agrees`]).
-fn check(root: &str, folders: &[String], dlls: &[String]) -> BTreeSet<PathBuf> {
+/// One configuration of one dotnet root: the eligible DLLs, held to the
+/// reference and to the partition ([`assert_agrees`]), of which
+/// `installed_dlls` vouches for the packs'.
+fn check(root: &str, folders: &[String], dlls: &[String]) -> BTreeMap<PathBuf, Eligible> {
     let ws = Workspace::default();
     let project = ProjectId::new(Path::new("/w/App/App.fsproj"));
     let folder_paths: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
     let dll_paths: Vec<PathBuf> = dlls.iter().map(PathBuf::from).collect();
-    let installed: BTreeSet<PathBuf> = ws
-        .installed_dlls(&project, Some(Path::new(root)), &folder_paths, &dll_paths)
-        .dlls()
-        .iter()
-        .cloned()
-        .collect();
-    let expected: BTreeSet<PathBuf> = dlls
-        .iter()
-        .filter(|dll| eligible(dll, root, folders))
-        .map(PathBuf::from)
-        .collect();
+    let roots = ws.env_roots(&project, Some(Path::new(root)), &folder_paths);
+    let cached = assert_agrees(&roots, &dll_paths);
     assert_eq!(
-        installed, expected,
+        cached,
+        expected(dlls.iter().map(String::as_str), Some(root), folders),
         "root {root}, folders {folders:?}, DLLs {dlls:#?}"
     );
-    let roots = ws.env_roots(&project, Some(Path::new(root)), &folder_paths);
-    assert_eq!(assert_agrees(&roots, &dll_paths), installed);
-    installed
+    let installed: BTreeSet<PathBuf> = ws
+        .installed_dlls(
+            &project,
+            Some(Path::new(root)),
+            &folder_paths,
+            &dll_paths,
+            ws.reads_begin(),
+            &HashSet::new(),
+        )
+        .dlls()
+        .keys()
+        .cloned()
+        .collect();
+    let packs: BTreeSet<PathBuf> = cached
+        .iter()
+        .filter(|(_, eligible)| **eligible == Eligible::Pack)
+        .map(|(dll, _)| dll.clone())
+        .collect();
+    assert_eq!(installed, packs, "no package's marker is on disk");
+    cached
 }
 
 #[test]
-fn the_cache_takes_exactly_the_dotnet_roots_pack_dlls_under_no_package_folder() {
+fn the_cache_takes_exactly_the_pack_and_package_dlls_one_version_speaks_for() {
     let mut cases = 0;
     let mut cached = 0;
-    let mut sibling_packs = 0;
+    let mut sibling = Vec::new();
     for (root, positions) in [
         (ROOT, folder_positions(ROOT)),
         (NESTED_ROOT, vec![NESTING_FOLDER.to_string()]),
@@ -229,20 +278,63 @@ fn the_cache_takes_exactly_the_dotnet_roots_pack_dlls_under_no_package_folder() 
                         && matches!(folder_spelling, Spelling::Plain)
                         && matches!(dll_spelling, Spelling::Plain)
                     {
-                        sibling_packs = installed.len();
+                        sibling = installed.into_values().collect();
                     }
                 }
             }
         }
     }
-    // Liveness: beside a sibling package folder, every pack DLL is cached.
-    assert_eq!(
-        sibling_packs, 4,
-        "the four pack DLLs beside a sibling folder"
-    );
+    // Liveness: beside a sibling package folder, every pack DLL and the
+    // package's is cached.
+    sibling.sort_by_key(|eligible| *eligible != Eligible::Pack);
+    let package = Eligible::Package(PathBuf::from("/r/nuget/pkg/2.0.0"));
+    let mut all = vec![Eligible::Pack; 4];
+    all.push(package);
+    assert_eq!(sibling, all, "the DLLs beside a sibling folder");
     assert!(
         cases > 250 && cached > 300,
         "{cases} cases, {cached} cached"
+    );
+}
+
+/// Every ordered pair of package folders, where one may hold the other,
+/// inside a package version of it included, or be another spelling of it.
+/// A DLL two folders hold is no package's to the cache: the version the
+/// partition chose, by the folders' order, is not the only one whose marker
+/// could speak for it.
+#[test]
+fn a_dll_two_package_folders_hold_is_not_cached() {
+    let mut folders = folder_positions(ROOT);
+    folders.push("/r/nuget/pkg/2.0.0/inner".to_string());
+    folders.push("/r/nuget/pkg".to_string());
+    folders.push("/r/x/../nuget".to_string());
+    folders.push("/r/NuGet".to_string());
+    let (mut packages, mut held_twice) = (0, 0);
+    for first in &folders {
+        for second in &folders {
+            let pair = vec![first.clone(), second.clone()];
+            let mut dlls = dll_positions(ROOT, first);
+            dlls.push(format!("{second}/pkg/3.0.0/lib/net10.0/J.dll"));
+            let cached = check(ROOT, &pair, &dlls);
+            packages += cached
+                .values()
+                .filter(|eligible| matches!(eligible, Eligible::Package(_)))
+                .count();
+            held_twice += dlls
+                .iter()
+                .filter(|dll| {
+                    let one = |folder: &String| {
+                        let alone = eligible(dll, Some(ROOT), std::slice::from_ref(folder));
+                        matches!(alone, Some(Eligible::Package(_)))
+                    };
+                    one(first) && one(second) && !cached.contains_key(Path::new(dll))
+                })
+                .count();
+        }
+    }
+    assert!(
+        packages > 100 && held_twice >= 4,
+        "{packages} cached, {held_twice} a package's under each folder alone"
     );
 }
 
@@ -280,21 +372,31 @@ fn symlinks_leave_the_verdict_lexical() {
         &[as_str(&folder)],
         &dlls.iter().map(|dll| as_str(dll)).collect::<Vec<_>>(),
     );
-    assert_eq!(installed, BTreeSet::from([dlls[0].clone()]));
+    assert_eq!(
+        installed,
+        BTreeMap::from([(dlls[0].clone(), Eligible::Pack)])
+    );
 }
 
 /// Each cached DLL agrees with the partition: its read is exempt with no
-/// package verdict asked, and the version the partition places it in is a
-/// `packs/<pack>/<version>` of one of the roots that holds it strictly.
-fn assert_agrees(roots: &EnvRoots, dlls: &[PathBuf]) -> BTreeSet<PathBuf> {
-    let cached: BTreeSet<PathBuf> = cache_eligible(roots, dlls).into_iter().collect();
+/// package verdict asked but its own version's, and the version the
+/// partition places it in, which holds it strictly, is a
+/// `packs/<pack>/<version>` of one of the roots or the package version the
+/// DLL is eligible by.
+fn assert_agrees(roots: &EnvRoots, dlls: &[PathBuf]) -> BTreeMap<PathBuf, Eligible> {
+    let cached: BTreeMap<PathBuf, Eligible> = cache_eligible(roots, dlls).into_iter().collect();
     let immutable = &roots.immutable;
-    let reads: Vec<Read> = cached.iter().map(|dll| read_of(dll)).collect();
+    let reads: Vec<Read> = cached.keys().map(|dll| read_of(dll)).collect();
     let partition = partition_reads(&reads, immutable, |version| {
-        panic!(
-            "a package verdict was asked for {}, a cached DLL's version; {immutable:?}",
+        assert!(
+            cached
+                .values()
+                .any(|eligible| *eligible == Eligible::Package(version.to_path_buf())),
+            "a package verdict was asked for {}, which no cached DLL is eligible by; \
+             {immutable:?}",
             version.display()
-        )
+        );
+        true
     });
     assert_eq!(
         partition.exempt.len(),
@@ -303,29 +405,38 @@ fn assert_agrees(roots: &EnvRoots, dlls: &[PathBuf]) -> BTreeSet<PathBuf> {
         partition.confirmed
     );
     let versions = immutable.versions(&reads);
-    let roots: Vec<Vec<String>> = immutable
-        .dotnet
-        .iter()
-        .map(|root| components(root.to_str().unwrap()))
-        .collect();
-    for dll in &cached {
-        let version = versions.containing(dll).unwrap_or_else(|| {
+    let under = |roots: &[PathBuf], path: &[String]| {
+        roots
+            .iter()
+            .any(|root| components(root.to_str().unwrap()) == path)
+    };
+    for (dll, eligible) in &cached {
+        let place = versions.containing(dll).unwrap_or_else(|| {
             panic!(
                 "{} is cached, and the partition places it in no version; {immutable:?}",
                 dll.display()
             )
         });
-        let version = components(version.to_str().unwrap());
+        let version = components(place.to_str().unwrap());
         let dll_components = components(dll.to_str().unwrap());
         let n = version.len();
+        let shaped = match eligible {
+            Eligible::Pack => {
+                n >= 3
+                    && version[n - 3] == "packs"
+                    && under(&immutable.dotnet, &version[..n - 3])
+                    && !immutable.is_package(&place)
+            }
+            Eligible::Package(own) => {
+                n >= 2 && *own == *place && under(&immutable.nuget, &version[..n - 2])
+            }
+        };
         assert!(
-            dll_components.len() > n
+            shaped
+                && dll_components.len() > n
                 && dll_components.starts_with(&version)
-                && n >= 3
-                && version[n - 3] == "packs"
-                && version[n - 1].starts_with(|c: char| c.is_ascii_digit())
-                && roots.iter().any(|root| *root == version[..n - 3]),
-            "{} is cached in {version:?}, which is no pack version of a root holding it; \
+                && version[n - 1].starts_with(|c: char| c.is_ascii_digit()),
+            "{} is cached as {eligible:?} in {version:?}, no such version of a root holding it; \
              {immutable:?}",
             dll.display()
         );
@@ -412,7 +523,7 @@ fn overlapping_relative_roots_cache_nothing() {
             let env = EnvRoots::new(evaluation, None, &[]);
             assert_eq!(
                 assert_agrees(&env, std::slice::from_ref(&dll)),
-                BTreeSet::new(),
+                BTreeMap::new(),
                 "{env:?}"
             );
         }
@@ -477,7 +588,7 @@ fn a_relative_root_or_folder_caches_nothing() {
                             relative += 1;
                             assert_eq!(
                                 installed,
-                                BTreeSet::new(),
+                                BTreeMap::new(),
                                 "cached though an input is relative: folder {folder}, \
                                  [evaluation's root, its folder, env's root, its folder] \
                                  {inputs:?}"
@@ -491,15 +602,11 @@ fn a_relative_root_or_folder_caches_nothing() {
                         } else {
                             vec![]
                         };
-                        let expected: BTreeSet<PathBuf> = dlls
+                        let absolute = dlls
                             .iter()
-                            .filter(|dll| {
-                                rooted
-                                    && dll.is_absolute()
-                                    && eligible(dll.to_str().unwrap(), ROOT, &folders)
-                            })
-                            .cloned()
-                            .collect();
+                            .filter(|dll| dll.is_absolute())
+                            .map(|dll| dll.to_str().unwrap());
+                        let expected = expected(absolute, rooted.then_some(ROOT), &folders);
                         assert_eq!(installed, expected, "folder {folder}, {inputs:?}");
                         cached += installed.len();
                     }
