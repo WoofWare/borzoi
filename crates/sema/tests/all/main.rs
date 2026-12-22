@@ -163,6 +163,7 @@ mod resolve_types;
 mod resolve_union_cases;
 mod root_marker_reads;
 mod sig_namespace_fold_diff;
+mod signature_use_grid;
 mod silent_region_sweep;
 mod tier_order_diff;
 mod typar_site_grid;
