@@ -1929,10 +1929,12 @@ impl<'a> Resolver<'a> {
                     self.resolve_type(&ty);
                 }
             }
-            // A type variable (`'a`/`^a`) resolves to its declaring header's
-            // typar binder, if one is in scope. When none is (implicit
-            // generalisation — `let id (x:'a) = x` with no explicit `<'a>` — or a
-            // constraint-only variable), it stays unrecorded: a sound deferral.
+            // A type variable (`'a`/`^a`) resolves to the binder of its
+            // declaring frame, if one is in scope: an explicit list, or a
+            // module-level `let` head's implicit parameters, which
+            // `prepare_binding` records in the head itself once its
+            // annotations have resolved. When none is in scope, it stays
+            // unrecorded: a sound deferral.
             Type::Var(t) => {
                 if let Some(tok) = t.ident()
                     && let Some((range, _)) = typar_occurrence(t.syntax())

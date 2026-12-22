@@ -1,16 +1,21 @@
 //! `let`-binding processing: interning, scheduling, and RHS resolution.
 
 use crate::FcsRange as _;
-use borzoi_cst::syntax::{AstNode, Binding, Expr, LetDecl, LetOrUseExpr, SyntaxKind};
+use borzoi_assembly::{AbbreviationTarget, EntityKind, FSharpConstraints, MemberMeasures};
+use borzoi_cst::syntax::{
+    AppType, AstNode, Binding, Expr, LetDecl, LetOrUseExpr, Pat, SyntaxKind, TextRange,
+    TupleSegment, Type,
+};
 
+use crate::assembly_env::EntityHandle;
 use crate::binders::{BinderRole, PatternName, pattern_names};
-use crate::def::{DefId, DefKind};
+use crate::def::{Def, DefId, DefKind, id_text};
 use crate::diagnostics::{SemaDiagnostic, SemaDiagnosticKind};
 use crate::hash::HashSet;
 
 use super::model::{CaseAttributes, ExportedItem, ItemId, Resolution};
 use super::state::{AliasTargets, Frame, Resolver, ScopeEntry};
-use super::types::{head_typar_decls, lambda_annotates_typar};
+use super::types::{head_typar_decls, lambda_annotates_typar, typar_occurrence};
 use super::{active_pat_name_of, active_pattern_param_arity};
 
 /// The interned binders of one top-level binding, before they are made visible.
@@ -56,9 +61,13 @@ impl<'a> Resolver<'a> {
     /// group, so the RHSs are resolved first and the items added afterwards.
     /// Either way the items persist in the module frame for later decls.
     pub(super) fn module_let(&mut self, let_decl: &LetDecl) {
-        let prepared: Vec<PreparedBinding> = let_decl
-            .bindings()
-            .map(|b| self.prepare_binding(&b))
+        let bindings: Vec<Binding> = let_decl.bindings().collect();
+        // Implicit type parameters are declared only for a lone, non-`rec`
+        // binding ([`Self::implicit_head_typars`]).
+        let implicit = !let_decl.is_rec() && bindings.len() == 1;
+        let prepared: Vec<PreparedBinding> = bindings
+            .iter()
+            .map(|b| self.prepare_binding(b, implicit))
             .collect();
 
         // A *module-level* active pattern (a binding with case entries) is a
@@ -104,7 +113,7 @@ impl<'a> Resolver<'a> {
     /// become interned items (with their self-resolution recorded), curried
     /// arguments become interned parameter locals (likewise). Nothing is pushed
     /// into a scope yet — the caller controls visibility timing.
-    pub(super) fn prepare_binding(&mut self, binding: &Binding) -> PreparedBinding {
+    pub(super) fn prepare_binding(&mut self, binding: &Binding, implicit: bool) -> PreparedBinding {
         // Attribute *presence* on the binding — `let [<Literal>] x` (leading
         // `ATTRIBUTE_LIST` children of the `BINDING`) or the pre-`let` form
         // `[<Literal>] let x` (leading children of the enclosing `LET_DECL`).
@@ -326,6 +335,17 @@ impl<'a> Resolver<'a> {
         if pushed_typars {
             self.lexical.typar_scopes.pop();
         }
+        // With no explicit list, the head's own type variables, declared once
+        // its annotations have resolved.
+        let typar_frame = if implicit
+            && typar_decls.is_none()
+            && !self.scope.recursive_module_active
+            && self.lexical.typar_scopes.is_empty()
+        {
+            self.implicit_head_typars(binding)
+        } else {
+            typar_frame
+        };
         PreparedBinding {
             item_entries,
             param_entries,
@@ -590,6 +610,337 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// The type parameters a module-level `let`'s head declares implicitly,
+    /// interned and recorded at every occurrence in the head; the caller
+    /// pushes the frame around the body. The caller has established that the
+    /// binding is the only one of a non-`rec` group, has no explicit list, and
+    /// is in no `module rec` or `namespace rec`.
+    ///
+    /// FCS declares an undeclared type variable at its first occurrence,
+    /// checking the arguments left to right and then the return type. That
+    /// order is known only where every occurrence of the name in the head is
+    /// in the return type or in a simple argument
+    /// ([`simple_argument_annotations`]): FCS turns any other argument into a
+    /// later match (`SimplePatsOfPat`). A type name FCS cannot resolve makes
+    /// it drop its annotation, so an annotation counts only if every name in
+    /// it committed ([`Self::annotation_committed`]). A name declines if it
+    /// occurs anywhere else in the head, in an attribute or a `when` clause
+    /// anywhere in the binding (FCS checks an attribute's type variables
+    /// apart from the head's), in an object expression (FCS names the
+    /// parameter at an occurrence in its members) or an inline IL expression
+    /// (FCS declares one afresh there), or with both sigils. Every occurrence
+    /// must be certainly of kind type, not unit of measure ([`type_kinded`]),
+    /// since FCS rejects a name used as both. A name only the return type
+    /// mentions is answered in the head alone. A binding holding a lambda
+    /// that may move a parameter's declaration ([`lambda_annotates_typar`])
+    /// declares none.
+    ///
+    /// Outside the claim: a parameter FCS solves while checking the body
+    /// (`ignore (x : int)` beside `x: 'a`, FS0064), which it then does not
+    /// generalise, so a later declaration's lambda checked against this
+    /// binding's type can move its declaration the same way.
+    fn implicit_head_typars(&mut self, binding: &Binding) -> Vec<(String, DefId)> {
+        let Some(head) = binding.pat() else {
+            return Vec::new();
+        };
+        if lambda_annotates_typar(binding.syntax()) {
+            return Vec::new();
+        }
+        let args: Vec<Pat> = match &head {
+            Pat::LongIdent(p)
+                if p.active_pat_name().is_none()
+                    && p.typar_decls().is_none()
+                    && p.name_pat_pairs().is_none()
+                    && p.head().is_some_and(|h| h.idents().count() == 1) =>
+            {
+                p.args().collect()
+            }
+            Pat::Named(n) if n.ident().is_some() => Vec::new(),
+            _ => return Vec::new(),
+        };
+        let mut annotations: Vec<Type> = Vec::new();
+        for arg in &args {
+            annotations.extend(simple_argument_annotations(arg).unwrap_or_default());
+        }
+        annotations.extend(binding.return_type());
+        let allowed: Vec<TextRange> = annotations
+            .iter()
+            .filter(|ty| self.annotation_committed(ty))
+            .map(|ty| ty.syntax().text_range())
+            .collect();
+        let return_range = binding.return_type().map(|t| t.syntax().text_range());
+        let head_ranges: Vec<TextRange> = std::iter::once(head.syntax().text_range())
+            .chain(return_range)
+            .collect();
+        // The application heads, by spelling and arity, that committed in the
+        // counted annotations to a type none of whose parameters is a unit of
+        // measure. The same spelling means the same type in the body, which
+        // declares no type and opens nothing.
+        let measure_free: Vec<(String, usize)> = annotations
+            .iter()
+            .filter(|ty| allowed.contains(&ty.syntax().text_range()))
+            .flat_map(|ty| ty.syntax().descendants().filter_map(AppType::cast))
+            .filter_map(|app| {
+                let head = app.type_name()?;
+                let arity = app.type_args().len();
+                if !self.measure_free_head(&head, arity) {
+                    return None;
+                }
+                Some((head_spelling(&head)?, arity))
+            })
+            .collect();
+        let root = binding.syntax();
+        let mut by_name: Vec<(String, Vec<TyparOccurrence>)> = Vec::new();
+        for node in root.descendants().filter(|n| {
+            matches!(
+                n.kind(),
+                SyntaxKind::VAR_TYPE | SyntaxKind::TYPAR_EXPR | SyntaxKind::TYPAR_DECL
+            )
+        }) {
+            let Some(name_tok) = node
+                .children_with_tokens()
+                .filter_map(|c| c.into_token())
+                .find(|t| t.kind() == SyntaxKind::IDENT_TOK)
+            else {
+                continue;
+            };
+            let Some((range, text)) = typar_occurrence(&node) else {
+                continue;
+            };
+            let in_head = head_ranges.iter().any(|r| r.contains_range(range));
+            let barred = node.ancestors().take_while(|a| a != root).any(|a| {
+                matches!(
+                    a.kind(),
+                    SyntaxKind::ATTRIBUTE_LIST
+                        | SyntaxKind::TYPAR_CONSTRAINTS
+                        | SyntaxKind::OBJ_EXPR
+                        | SyntaxKind::INLINE_IL_EXPR
+                )
+            });
+            let ok = !barred
+                && type_kinded(&node, &measure_free)
+                && if in_head {
+                    node.kind() == SyntaxKind::VAR_TYPE
+                        && allowed.iter().any(|r| r.contains_range(range))
+                } else {
+                    true
+                };
+            let name = id_text(&name_tok).to_string();
+            let entry = TyparOccurrence {
+                range,
+                text,
+                in_head,
+                ok,
+            };
+            match by_name.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, occurrences)) => occurrences.push(entry),
+                None => by_name.push((name, vec![entry])),
+            }
+        }
+        let mut frame = Vec::new();
+        for (name, occurrences) in by_name {
+            let sigil = |o: &TyparOccurrence| o.text.as_bytes()[0];
+            let sigils_agree = occurrences
+                .iter()
+                .all(|o| sigil(o) == sigil(&occurrences[0]));
+            if !sigils_agree || occurrences.iter().any(|o| !o.ok) {
+                continue;
+            }
+            let mut in_head = occurrences.iter().filter(|o| o.in_head);
+            let Some(first) = in_head.next() else {
+                continue;
+            };
+            let id = self.intern(Def::from_range(
+                self.assemblies.names(),
+                &first.text,
+                first.range,
+                DefKind::TypeParam,
+            ));
+            let mut in_an_argument = false;
+            for o in std::iter::once(first).chain(in_head) {
+                in_an_argument |= !return_range.is_some_and(|r| r.contains_range(o.range));
+                self.out.opaque_binders.remove(&o.range);
+                self.record(o.range, Resolution::Local(id));
+            }
+            // A parameter only the return type names is not in FCS's
+            // environment while the body is checked, so a function the body
+            // binds may generalise it away (`HideUnscopedTypars`), and a
+            // later occurrence declares afresh: such a name stays in the head.
+            if in_an_argument {
+                frame.push((name, id));
+            }
+        }
+        frame
+    }
+
+    /// Whether every type name in an annotation committed, so FCS checks the
+    /// annotation rather than dropping it. FCS drops the whole annotation when
+    /// a type application in it raises (`TcTypeAndRecover`), so an application
+    /// counts only if its head is [`Self::measure_free_head`], and every type
+    /// name in its arguments is [`Self::certainly_not_a_measure`]: no argument
+    /// can then fail a constraint or a kind (a unit of measure where a type is
+    /// expected raises FS0704). Only the forms listed answer yes; any other
+    /// form (a flexible or constrained type, an anonymous record, a measure)
+    /// declines.
+    fn annotation_committed(&self, ty: &Type) -> bool {
+        self.annotation_committed_in(ty, false)
+    }
+
+    /// [`Self::annotation_committed`], where `in_argument` says `ty` is inside
+    /// a type application's arguments.
+    fn annotation_committed_in(&self, ty: &Type, in_argument: bool) -> bool {
+        match ty {
+            Type::Var(_) => true,
+            Type::LongIdent(t) => t
+                .long_ident()
+                .and_then(|li| li.idents().last())
+                .is_some_and(|tok| {
+                    let range = tok.fcs_range();
+                    self.committed_at(range)
+                        && (!in_argument || self.certainly_not_a_measure(range))
+                }),
+            Type::App(t) => {
+                let args = t.type_args();
+                t.type_name().is_some_and(|h| {
+                    self.annotation_committed_in(&h, in_argument)
+                        && self.measure_free_head(&h, args.len())
+                }) && args.iter().all(|a| self.annotation_committed_in(a, true))
+            }
+            Type::Tuple(t) => t.segments().into_iter().all(|seg| match seg {
+                TupleSegment::Type(inner) => self.annotation_committed_in(&inner, in_argument),
+                TupleSegment::Star(_) => true,
+                TupleSegment::Slash(_) => false,
+            }),
+            Type::Fun(t) => {
+                t.arg()
+                    .is_some_and(|a| self.annotation_committed_in(&a, in_argument))
+                    && t.ret()
+                        .is_some_and(|r| self.annotation_committed_in(&r, in_argument))
+            }
+            Type::Array(t) => t
+                .element_type()
+                .is_some_and(|e| self.annotation_committed_in(&e, in_argument)),
+            Type::Paren(t) => t
+                .inner()
+                .is_some_and(|i| self.annotation_committed_in(&i, in_argument)),
+            _ => false,
+        }
+    }
+
+    /// Whether the type name recorded at `range` is certainly not a unit of
+    /// measure: a referenced entity ([`Self::entity_not_a_measure`]). A type
+    /// of this or an earlier file is not known to be measure-free.
+    fn certainly_not_a_measure(&self, range: TextRange) -> bool {
+        match self.out.resolutions.get(&range) {
+            Some(Resolution::Entity(h)) if !self.assemblies.identities_incomplete() => {
+                self.entity_not_a_measure(*h, 8)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a referenced entity is certainly not a unit of measure, and
+    /// carries no attribute FCS checks at a use that could raise
+    /// ([`unflagged`]): one of a non-F# assembly, or one the signature pickle
+    /// described, of a kind other than a measure, or an abbreviation whose
+    /// target tycon is such an entity, chased at most `fuel` times.
+    fn entity_not_a_measure(&self, h: EntityHandle, fuel: u8) -> bool {
+        let e = self.assemblies.entity(h);
+        if !unflagged(e) {
+            return false;
+        }
+        match e.kind {
+            EntityKind::Measure => false,
+            EntityKind::Abbreviation => {
+                fuel > 0
+                    && self
+                        .assemblies
+                        .resolve_abbreviation_tycon(h)
+                        .is_some_and(|t| t != h && self.entity_not_a_measure(t, fuel - 1))
+            }
+            _ => !matches!(e.member_measures, MemberMeasures::Unknowable),
+        }
+    }
+
+    /// Whether an application head committed to a referenced type of `arity`
+    /// parameters, none of which is a unit of measure or carries a
+    /// constraint: one of a non-F# assembly, or one whose signature pickle
+    /// shows no measure among its own parameters, with no IL or F#-only
+    /// constraint on any. An abbreviation resolved to its target fails the
+    /// arity check (`float<'u>` is `System.Double`).
+    fn measure_free_head(&self, head: &Type, arity: usize) -> bool {
+        let Type::LongIdent(t) = head else {
+            return false;
+        };
+        let Some(tok) = t.long_ident().and_then(|li| li.idents().last()) else {
+            return false;
+        };
+        match self.out.resolutions.get(&tok.fcs_range()) {
+            Some(Resolution::Entity(h)) if !self.assemblies.identities_incomplete() => {
+                self.measure_free_entity(*h, arity, 8)
+            }
+            _ => false,
+        }
+    }
+
+    /// [`Self::measure_free_head`] for an entity: one of `arity` unconstrained
+    /// parameters whose pickle shows no measure among them, with no attribute
+    /// FCS checks at a use that could raise ([`unflagged`]), or an abbreviation that only
+    /// renames its parameters onto such an entity's (`'T list = List<'T>`),
+    /// chased at most `fuel` times.
+    fn measure_free_entity(&self, h: EntityHandle, arity: usize, fuel: u8) -> bool {
+        let e = self.assemblies.entity(h);
+        if !unflagged(e) {
+            return false;
+        }
+        let unconstrained = e.generic_parameters.iter().all(|p| {
+            !p.reference_type_constraint
+                && !p.value_type_constraint
+                && !p.default_constructor_constraint
+                && !p.is_unmanaged
+                && p.type_constraints.is_empty()
+                && p.fsharp_constraints == FSharpConstraints::Free
+        });
+        if e.generic_parameters.len() != arity || !unconstrained {
+            return false;
+        }
+        if self.assemblies.is_abbreviation(h) {
+            let Some(AbbreviationTarget::Named { args, .. }) = &e.abbreviation_target else {
+                return false;
+            };
+            let renames = args.len() == arity
+                && args
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| matches!(a, AbbreviationTarget::Var(j) if usize::from(*j) == i));
+            return renames
+                && fuel > 0
+                && self
+                    .assemblies
+                    .resolve_abbreviation_tycon(h)
+                    .is_some_and(|t| t != h && self.measure_free_entity(t, arity, fuel - 1));
+        }
+        matches!(
+            e.member_measures,
+            MemberMeasures::NotFSharp | MemberMeasures::NoDirectMeasure { .. }
+        )
+    }
+
+    /// Whether the walk committed an answer at `range`. An answer into a
+    /// referenced assembly counts only while the assemblies' identities are
+    /// complete, since the walk withdraws it otherwise.
+    fn committed_at(&self, range: TextRange) -> bool {
+        match self.out.resolutions.get(&range) {
+            Some(
+                Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. },
+            ) => true,
+            Some(
+                Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. },
+            ) => !self.assemblies.identities_incomplete(),
+            Some(Resolution::Deferred(_) | Resolution::Unresolved) | None => false,
+        }
+    }
+
     pub(super) fn resolve_rhss(&mut self, prepared: &[PreparedBinding]) {
         for p in prepared {
             // Re-activate this binding's generic parameters (interned in
@@ -620,4 +971,138 @@ impl<'a> Resolver<'a> {
             }
         }
     }
+}
+
+/// The annotations of an argument FCS checks in order, or `None` if it is
+/// not simple: one simple pattern ([`simple_pattern_annotation`]), or a
+/// tuple of them written directly as the argument, bare or in one pair of
+/// parentheses.
+fn simple_argument_annotations(arg: &Pat) -> Option<Vec<Type>> {
+    let inner = match arg {
+        Pat::Paren(p) => p.inner()?,
+        other => other.clone(),
+    };
+    match &inner {
+        Pat::Tuple(t) if !t.is_struct() => t
+            .elements()
+            .map(|e| simple_pattern_annotation(&e))
+            .collect::<Option<Vec<_>>>()
+            .map(|v| v.into_iter().flatten().collect()),
+        other => simple_pattern_annotation(other).map(|a| a.into_iter().collect()),
+    }
+}
+
+/// A simple pattern's annotation: `Some(None)` for a name or wildcard,
+/// `Some(Some(ty))` for one annotated once, and `None` for anything else.
+fn simple_pattern_annotation(pat: &Pat) -> Option<Option<Type>> {
+    match pat {
+        Pat::Named(n) if n.ident().is_some() => Some(None),
+        Pat::Wildcard(_) => Some(None),
+        Pat::Typed(t) => match t.pat()? {
+            Pat::Named(n) if n.ident().is_some() => Some(Some(t.ty()?)),
+            Pat::Wildcard(_) => Some(Some(t.ty()?)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// One occurrence of a type variable in a binding, for
+/// [`Resolver::implicit_head_typars`].
+struct TyparOccurrence {
+    range: TextRange,
+    /// The occurrence with its sigil (`'a`).
+    text: String,
+    /// In the head pattern or the return type, not the body.
+    in_head: bool,
+    /// The name may declare or resolve here.
+    ok: bool,
+}
+
+/// A type application head's dotted spelling, if it is a plain path.
+fn head_spelling(head: &Type) -> Option<String> {
+    let Type::LongIdent(t) = head else {
+        return None;
+    };
+    let idents: Vec<String> = t
+        .long_ident()?
+        .idents()
+        .map(|i| id_text(&i).to_string())
+        .collect();
+    Some(idents.join("."))
+}
+
+/// Whether a type variable's occurrence is certainly of kind type: written
+/// directly as an annotation, a function component, an array element, or as
+/// an argument of an application head that `measure_free` lists, which is
+/// itself in such a position, perhaps inside parentheses and `*` tuples,
+/// which FCS checks at the kind expected of them (a tuple under a measure is
+/// a product, and one holding `/` is declined wherever it is). Anything else
+/// (an expression's type argument, a measure, a constraint) may be a unit of
+/// measure.
+fn type_kinded(node: &borzoi_cst::syntax::SyntaxNode, measure_free: &[(String, usize)]) -> bool {
+    node.kind() == SyntaxKind::VAR_TYPE && in_a_type_position(node, measure_free)
+}
+
+/// Whether the type node `node` is checked at kind type: the positions
+/// [`type_kinded`] lists, climbing out through each application.
+fn in_a_type_position(
+    node: &borzoi_cst::syntax::SyntaxNode,
+    measure_free: &[(String, usize)],
+) -> bool {
+    let mut child = node.clone();
+    loop {
+        let Some(mut parent) = child.parent() else {
+            return false;
+        };
+        while matches!(
+            parent.kind(),
+            SyntaxKind::PAREN_TYPE | SyntaxKind::TUPLE_TYPE
+        ) {
+            if parent.kind() == SyntaxKind::TUPLE_TYPE
+                && parent
+                    .children_with_tokens()
+                    .any(|c| c.kind() == SyntaxKind::SLASH_TOK)
+            {
+                return false;
+            }
+            child = parent.clone();
+            let Some(next) = parent.parent() else {
+                return false;
+            };
+            parent = next;
+        }
+        match parent.kind() {
+            SyntaxKind::FUN_TYPE
+            | SyntaxKind::ARRAY_TYPE
+            | SyntaxKind::TYPED_PAT
+            | SyntaxKind::TYPED_EXPR
+            | SyntaxKind::BINDING_RETURN_INFO => return true,
+            SyntaxKind::APP_TYPE => {
+                let argument_of_a_measure_free_head =
+                    AppType::cast(parent.clone()).is_some_and(|app| {
+                        let args = app.type_args();
+                        args.iter().any(|a| a.syntax() == &child)
+                            && app
+                                .type_name()
+                                .and_then(|h| head_spelling(&h))
+                                .is_some_and(|h| measure_free.contains(&(h, args.len())))
+                    });
+                if !argument_of_a_measure_free_head {
+                    return false;
+                }
+                // The application itself must be in a type position.
+                child = parent;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Whether a referenced entity carries neither `[<Obsolete>]` nor
+/// `[<CompilerMessage>]`, which FCS checks at each use of it
+/// (`CheckEntityAttributes`) and which can raise, dropping the whole
+/// annotation the use is in.
+fn unflagged(e: &borzoi_assembly::Entity) -> bool {
+    e.obsolete.is_none() && e.compiler_message.is_none()
 }

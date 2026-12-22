@@ -544,7 +544,7 @@ const CONSTRUCTS: &[Construct] = &[
         id: "type_parameter_implicit",
         fcs: "SynType.Var first occurrence",
         template: "let f (y: «'a») = (y: ‹'a›)\n",
-        status: Status::Opaque,
+        status: Status::Interned,
     },
     // ---- members (SynMemberDefn / SynBinding) ----
     Construct {
