@@ -248,28 +248,6 @@ fn render_snapshot(project: &ParsedProject, project_dir: &Path) -> String {
         writeln!(out, "  {path}").unwrap();
     }
 
-    writeln!(
-        out,
-        "package_references ({}, uncertain={}):",
-        project.package_references.len(),
-        project.package_references_uncertain
-    )
-    .unwrap();
-    for pr in &project.package_references {
-        let version = pr.version.as_deref().unwrap_or("<none>");
-        writeln!(out, "  {:?} {} version={version}", pr.op, pr.id).unwrap();
-    }
-
-    writeln!(
-        out,
-        "framework_references ({}):",
-        project.framework_references.len()
-    )
-    .unwrap();
-    for fr in &project.framework_references {
-        writeln!(out, "  {}", fr.name).unwrap();
-    }
-
     writeln!(out, "diagnostics ({}):", project.diagnostics.len()).unwrap();
     for diag in &project.diagnostics {
         writeln!(out, "  {:?}", diag.kind).unwrap();

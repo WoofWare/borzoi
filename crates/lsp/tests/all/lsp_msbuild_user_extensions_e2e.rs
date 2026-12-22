@@ -9,8 +9,8 @@
 //!    reports, under the same process environment.
 //! 2. [`plain_net10_reaches_certainty_through_the_server_environment`] — a plain
 //!    `<Project Sdk="Microsoft.NET.Sdk">` evaluated through the production
-//!    environment (`SdkDiscoveryEnv::from_process_env`) yields a *certain*
-//!    PackageReference set. Without the derived seed the SDK-chain walk turns
+//!    environment (`SdkDiscoveryEnv::from_process_env`) yields an *exact*
+//!    PackageReference list, read through the walk's probe. Without the derived seed the SDK-chain walk turns
 //!    opaque at `Microsoft.Common.props`'s user-extension import gate and the
 //!    set degrades to uncertain — which is exactly what would make the in-house
 //!    NuGet resolver decline at step one on every real project.
@@ -31,7 +31,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use borzoi::fsproj_diagnostics::msbuild_user_extensions_path;
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use borzoi_msbuild::glob_resolver;
-use borzoi_msbuild::{GlobResolver, SdkResolver, parse_fsproj_with_imports};
+use borzoi_msbuild::test_support::{ReadProbe, parse_fsproj_reads};
+use borzoi_msbuild::{GlobResolver, SdkResolver};
 use borzoi_spawn::BoundedCommand;
 
 const PLAIN_NET10: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
@@ -128,33 +129,34 @@ fn plain_net10_reaches_certainty_through_the_server_environment() {
         .expect("SDK discovery");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
     let glob: &GlobResolver<'_> = &glob_resolver::resolve;
-    let parsed = parse_fsproj_with_imports(
+    let probe = ReadProbe {
+        item_types: vec!["PackageReference".to_owned()],
+        ..ReadProbe::default()
+    };
+    let (_, reads) = parse_fsproj_reads(
         &borzoi_msbuild::ProjectFile::buffer(&fsproj, PLAIN_NET10)
             .expect("a project path spelt as its full path"),
         &HashMap::new(),
         &env.build_environment,
         Some(resolver),
         Some(glob),
+        None,
+        &probe,
     )
     .expect("parse");
-
+    let packages = &reads.items["PackageReference"];
     assert!(
-        !parsed.package_references_uncertain,
-        "a plain net10.0 SDK project must yield a certain PackageReference set \
-         through the server's derived environment; causes: {:#?}",
-        parsed.package_reference_uncertainties
+        packages.exact,
+        "a plain net10.0 SDK project must yield an exact PackageReference list \
+         through the server's derived environment: {packages:?}"
     );
     assert!(
-        parsed
-            .package_references
+        packages
+            .items
             .iter()
-            .any(|p| p.id.eq_ignore_ascii_case("FSharp.Core")),
-        "expected the implicit FSharp.Core PackageReference; got {:?}",
-        parsed
-            .package_references
-            .iter()
-            .map(|p| &p.id)
-            .collect::<Vec<_>>()
+            .flatten()
+            .any(|row| row.identity.eq_ignore_ascii_case("FSharp.Core")),
+        "expected the implicit FSharp.Core PackageReference; got {packages:?}"
     );
 
     std::fs::remove_dir_all(&root).ok();

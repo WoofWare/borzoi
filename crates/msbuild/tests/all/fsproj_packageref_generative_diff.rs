@@ -3,12 +3,12 @@
 //!
 //! `fsproj_packageref_diff` pins hand-written fixtures; this harness instead
 //! *generates* small random projects plus a synthetic SDK, evaluates each with
-//! our walker, and — whenever we claim `package_references_uncertain == false`
-//! — diffs the captured `PackageReference` / `FrameworkReference` sets
-//! field-for-field against `dotnet msbuild -getItem` resolving the same
-//! synthetic SDK through `MSBuildSDKsPath`. Uncertain evaluations make no
-//! claim, so they are skipped (a separate sanity test bounds how often that
-//! may happen, because a property that always skips silently tests nothing).
+//! our walker, reads the `PackageReference` and `FrameworkReference` lists
+//! through its probe, and holds each exact list to MSBuild's evaluation of the
+//! same synthetic SDK through `MSBuildSDKsPath`: its identities, and every
+//! metadatum a row does not mark unknown. A list that is not exact makes no
+//! claim, so it is skipped (a separate sanity test bounds how often that may
+//! happen, because a property that always skips silently tests nothing).
 //!
 //! This is the mechanical enforcement of the certainty envelope: the flag's
 //! soundness is maintained by many scattered "degrade here" sites, and this
@@ -46,8 +46,9 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::common;
 
-use crate::common::parse_fsproj_with_imports;
-use borzoi_msbuild::{ParsedProject, SdkPaths, SdkResolution, SdkResolveError};
+use crate::common::{assert_rows_match, parse_package_lists};
+use borzoi_msbuild::test_support::EvaluationReads;
+use borzoi_msbuild::{SdkPaths, SdkResolution, SdkResolveError};
 use common::Oracle;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -582,9 +583,9 @@ impl Drop for Laid {
 }
 
 /// Lay the fixture out on disk in the canonical `MSBuildSDKsPath` shape
-/// (`Sdks/<name>/Sdk/Sdk.{props,targets}`) shared by both walkers, and parse
-/// it with our evaluator.
-fn write_and_parse(fixture: &Fixture) -> (Laid, ParsedProject) {
+/// (`Sdks/<name>/Sdk/Sdk.{props,targets}`) shared by both walkers, parse it
+/// with our evaluator, and read the package lists through its probe.
+fn write_and_parse(fixture: &Fixture) -> (Laid, EvaluationReads) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let shared = shared();
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -624,7 +625,7 @@ fn write_and_parse(fixture: &Fixture) -> (Laid, ParsedProject) {
         sdks.to_string_lossy().into_owned(),
     );
     let parse = || {
-        parse_fsproj_with_imports(
+        parse_package_lists(
             &borzoi_msbuild::ProjectFile::buffer(&proj, &project_xml)
                 .expect("a project path spelt as its full path"),
             &HashMap::new(),
@@ -634,13 +635,18 @@ fn write_and_parse(fixture: &Fixture) -> (Laid, ParsedProject) {
         )
         .unwrap_or_else(|e| panic!("our parse: {e}\n{project_xml}"))
     };
-    let parsed = parse();
+    let (parsed, reads) = parse();
     // An evaluation is a function of its inputs: the causes it records, and
     // their order, may not turn on a hash map's iteration order.
+    let (again, reads_again) = parse();
     assert_eq!(
-        parsed,
-        parse(),
+        parsed, again,
         "two evaluations of one project differ\n{project_xml}"
+    );
+    assert_eq!(
+        canonical(&reads),
+        canonical(&reads_again),
+        "two probes of one project differ\n{project_xml}"
     );
     (
         Laid {
@@ -649,8 +655,20 @@ fn write_and_parse(fixture: &Fixture) -> (Laid, ParsedProject) {
             proj,
             project_xml,
         },
-        parsed,
+        reads,
     )
+}
+
+/// `reads` with each row's unknown names in order, which a row lists in a hash
+/// map's.
+fn canonical(reads: &EvaluationReads) -> String {
+    let mut reads = reads.clone();
+    for read in reads.items.values_mut() {
+        for row in read.items.iter_mut().flatten() {
+            row.uncertain_metadata.sort();
+        }
+    }
+    format!("{reads:?}")
 }
 
 /// The dependency metadata the capture models, as the oracle's `itemsMeta`
@@ -662,31 +680,6 @@ const PKG_METADATA: [&str; 5] = [
     "ExcludeAssets",
     "PrivateAssets",
 ];
-
-type PkgFields = (String, Vec<(&'static str, Option<String>)>);
-
-fn msbuild_pkg_fields((identity, metadata): &(String, HashMap<String, String>)) -> PkgFields {
-    (
-        identity.clone(),
-        PKG_METADATA
-            .iter()
-            .map(|&k| (k, metadata.get(k).filter(|v| !v.is_empty()).cloned()))
-            .collect(),
-    )
-}
-
-fn ours_pkg_fields(pr: &borzoi_msbuild::PackageReference) -> PkgFields {
-    (
-        pr.id.clone(),
-        vec![
-            ("Version", pr.version.clone()),
-            ("VersionOverride", pr.version_override.clone()),
-            ("IncludeAssets", pr.include_assets.clone()),
-            ("ExcludeAssets", pr.exclude_assets.clone()),
-            ("PrivateAssets", pr.private_assets.clone()),
-        ],
-    )
-}
 
 /// MSBuild's evaluated `item_type` items, with `metadata`, through the
 /// resident oracle.
@@ -708,47 +701,35 @@ fn msbuild_items(
         })
 }
 
-/// The property body: certain ⇒ both item sets match MSBuild exactly.
-/// Returns whether the case was certain (i.e. the oracle actually ran).
-fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
-    let (laid, parsed) = write_and_parse(fixture);
-    if parsed.package_references_uncertain {
-        return Ok(false);
+/// The property body: each exact list, of `PackageReference` and of
+/// `FrameworkReference`, matches MSBuild's on identities and every name not
+/// marked unknown. Returns how many lists were exact (and so compared).
+fn check_certain_implies_exact(fixture: &Fixture) -> Result<usize, TestCaseError> {
+    let (laid, reads) = write_and_parse(fixture);
+    let mut compared = 0;
+    for (item_type, names) in [
+        ("PackageReference", &PKG_METADATA[..]),
+        ("FrameworkReference", &[][..]),
+    ] {
+        let read = &reads.items[item_type];
+        if !read.exact {
+            continue;
+        }
+        let theirs = msbuild_items(&laid, item_type, names);
+        // A panic fails the case, as a `prop_assert!` would.
+        assert_rows_match(
+            read,
+            &theirs,
+            names,
+            &format!(
+                "an exact {item_type} list.\n--- Sdk.props ---\n{}\n--- project ---\n{}",
+                fixture.sdk_props_xml(),
+                laid.project_xml
+            ),
+        );
+        compared += 1;
     }
-    let ours_pkg: Vec<_> = parsed
-        .package_references
-        .iter()
-        .map(ours_pkg_fields)
-        .collect();
-    let theirs_pkg: Vec<_> = msbuild_items(&laid, "PackageReference", &PKG_METADATA)
-        .iter()
-        .map(msbuild_pkg_fields)
-        .collect();
-    prop_assert_eq!(
-        &ours_pkg,
-        &theirs_pkg,
-        "claimed certain, but PackageReference capture diverges.\n--- Sdk.props ---\n{}\n--- project ---\n{}",
-        fixture.sdk_props_xml(),
-        laid.project_xml
-    );
-
-    let ours_fw: Vec<&str> = parsed
-        .framework_references
-        .iter()
-        .map(|f| f.name.as_str())
-        .collect();
-    let theirs_fw: Vec<String> = msbuild_items(&laid, "FrameworkReference", &[])
-        .into_iter()
-        .map(|(identity, _)| identity)
-        .collect();
-    prop_assert_eq!(
-        &ours_fw,
-        &theirs_fw,
-        "claimed certain, but FrameworkReference capture diverges.\n--- Sdk.props ---\n{}\n--- project ---\n{}",
-        fixture.sdk_props_xml(),
-        laid.project_xml
-    );
-    Ok(true)
+    Ok(compared)
 }
 
 /// Driven through a manual [`TestRunner`] (rather than the `proptest!` macro)
@@ -770,7 +751,7 @@ fn certain_capture_matches_msbuild() {
     let oracle_hits = std::cell::Cell::new(0u32);
     runner
         .run(&fixture_strategy(), |fixture| {
-            if check_certain_implies_exact(&fixture)? {
+            if check_certain_implies_exact(&fixture)? > 0 {
                 oracle_hits.set(oracle_hits.get() + 1);
             }
             Ok(())
@@ -800,8 +781,8 @@ fn most_generated_cases_are_certain() {
             .new_tree(&mut runner)
             .expect("generate fixture")
             .current();
-        let (_laid, parsed) = write_and_parse(&fixture);
-        if !parsed.package_references_uncertain {
+        let (_laid, reads) = write_and_parse(&fixture);
+        if reads.items["PackageReference"].exact && reads.items["FrameworkReference"].exact {
             certain += 1;
         }
     }
@@ -818,8 +799,8 @@ fn most_generated_cases_are_certain() {
 /// also skip. If the plumbing rots (SDK layout, `MSBuildSDKsPath` env,
 /// `-getItem` JSON shape), or the evaluator over-resolves a cleanly-false
 /// item group (the exact mutation this canary was validated against), this
-/// fails without depending on generator luck. `Ok(true)` = the oracle ran
-/// and matched.
+/// fails without depending on generator luck: both lists are exact, so both
+/// reach the oracle, and `Beta`'s `Version` is known, so it is compared.
 #[test]
 fn known_certain_fixture_reaches_oracle_and_matches() {
     let fixture = Fixture {
@@ -849,8 +830,18 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
             },
         ],
     };
-    assert!(
+    assert_eq!(
         check_certain_implies_exact(&fixture).expect("known-certain fixture must match MSBuild"),
-        "known-certain fixture was reported uncertain — the oracle never ran"
+        2,
+        "a list of the known-certain fixture was not exact, so the oracle never compared it"
+    );
+    let (_laid, reads) = write_and_parse(&fixture);
+    let packages = reads.items["PackageReference"].items.as_deref().unwrap();
+    assert!(
+        packages.len() == 1
+            && !packages[0]
+                .uncertain_metadata
+                .contains(&"version".to_owned()),
+        "Beta's Version is not known, so it was not compared: {packages:?}"
     );
 }

@@ -21,8 +21,6 @@ items (11):
   Compile       fslex.fs
 project_references (1):
   ../../src/FSharp.Core/FSharp.Core.fsproj
-package_references (0, uncertain=true):
-framework_references (0):
 diagnostics (10):
   SdkResolverAbsent { name: "Microsoft.NET.Sdk" }
   UndefinedProperty { name: "FSharpNetCoreProductTargetFramework" }

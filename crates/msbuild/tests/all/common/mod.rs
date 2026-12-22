@@ -74,6 +74,89 @@ pub fn parse_fsproj_with_imports(
     .0
 }
 
+/// The package item types, as the probe reads them.
+pub const PACKAGE_ITEM_TYPES: [&str; 4] = [
+    "PackageReference",
+    "FrameworkReference",
+    "PackageVersion",
+    "GlobalPackageReference",
+];
+
+/// [`parse_fsproj_with_imports`], and the walk's probe of the four
+/// [`PACKAGE_ITEM_TYPES`] lists from an evaluation of the same inputs.
+pub fn parse_package_lists(
+    project: &borzoi_msbuild::ProjectFile,
+    extra_properties: &HashMap<String, String>,
+    environment: &HashMap<String, String>,
+    sdk_resolver: Option<&SdkResolver<'_>>,
+    glob_resolver: Option<&GlobResolver<'_>>,
+) -> Result<(ParsedProject, borzoi_msbuild::test_support::EvaluationReads), ParseError> {
+    let parsed = parse_fsproj_with_imports(
+        project,
+        extra_properties,
+        environment,
+        sdk_resolver,
+        glob_resolver,
+    )?;
+    let probe = borzoi_msbuild::test_support::ReadProbe {
+        properties: Vec::new(),
+        item_types: PACKAGE_ITEM_TYPES.iter().map(|t| (*t).to_owned()).collect(),
+        targets: Vec::new(),
+        execute: None,
+    };
+    let (_, reads) = borzoi_msbuild::test_support::parse_fsproj_reads(
+        project,
+        extra_properties,
+        environment,
+        sdk_resolver,
+        glob_resolver,
+        None,
+        &probe,
+    )?;
+    Ok((parsed, reads))
+}
+
+/// Hold the rows of `read` to MSBuild's items `theirs`, each an identity and
+/// the metadata MSBuild reports for it (a name it does not report reads as
+/// `""`): the same identities in order, and each of `names` that a row does
+/// not mark unknown reads as MSBuild's value. Whether the list must be exact
+/// is the caller's to decide.
+pub fn assert_rows_match(
+    read: &borzoi_msbuild::test_support::ItemRead,
+    theirs: &[(String, HashMap<String, String>)],
+    names: &[&str],
+    context: &str,
+) {
+    let rows = read.items.as_deref().unwrap_or_default();
+    let ours: Vec<&str> = rows.iter().map(|row| row.identity.as_str()).collect();
+    let msbuild: Vec<&str> = theirs
+        .iter()
+        .map(|(identity, _)| identity.as_str())
+        .collect();
+    assert_eq!(ours, msbuild, "identities differ: {context}");
+    for (row, (identity, metadata)) in rows.iter().zip(theirs) {
+        for name in names {
+            let lower = name.to_ascii_lowercase();
+            if row.uncertain_metadata.contains(&lower) {
+                continue;
+            }
+            let Some(ours) = row
+                .metadata
+                .get(&lower)
+                .map(String::as_str)
+                .or(row.metadata_complete.then_some(""))
+            else {
+                continue;
+            };
+            let msbuild = metadata
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map_or("", |(_, value)| value.as_str());
+            assert_eq!(ours, msbuild, "{identity}'s %({name}) differs: {context}");
+        }
+    }
+}
+
 /// The verdict a probe's read of one list gives, as a verdict manifest spells
 /// it: `not exact`; or `exact, no list` where the walk captured none; or
 /// `exact, N rows` and, after a colon, each row's marks in order, separated
