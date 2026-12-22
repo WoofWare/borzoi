@@ -2626,9 +2626,10 @@ impl<'r> State<'r> {
             .map(crate::define_constants_from_escaped)
             .unwrap_or_default();
         // Same rule, same reason: split the escaped value, decode each fragment.
-        // The plural is consumed as a declared list whose TFM-invariant
-        // intersection trusts no single branch (the `msbuild-trust-audit`
-        // skill, entry 11), so its trust is not read here.
+        // The list is published without its trust: a consumer asks
+        // `property("TargetFrameworks")` before taking an entry from it (the
+        // LSP's `tfm_policy::plural_untrusted`; the `msbuild-trust-audit`
+        // skill, entry 11, says a doubted plural must not seed an inner build).
         let target_frameworks: Vec<String> = lookup
             .get_ignoring_trust("TargetFrameworks")
             .map(|v| {
