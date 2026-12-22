@@ -803,7 +803,7 @@ fn eval_member(
     }
     match receiver {
         Value::Str(recv) => eval_string_member(&recv, member, props, issues, depth),
-        Value::Version(v) => eval_version_member(&v, member),
+        Value::Version(v) => eval_version_member(&v, member, props, issues, depth),
         Value::StrArray(parts) => eval_array_member(&parts, member),
         Value::Int(_) | Value::Bool(_) | Value::Char(_) => Err(Unsupported),
     }
@@ -912,9 +912,9 @@ fn eval_string_member(
 }
 
 /// `System.Version` instance members: the paren-less `.Major`/`.Minor`/
-/// `.Build` components, and `ToString(fieldCount)`. An absent `Build` (a
-/// 2-component version) is `-1`, matching .NET. `.Revision` and any other
-/// member are declined.
+/// `.Build` components, `ToString(fieldCount)` and `CompareTo(version)`. An
+/// absent `Build` (a 2-component version) is `-1`, matching .NET. `.Revision`
+/// and any other member are declined.
 ///
 /// `ToString(fieldCount)` is the first `fieldCount` components joined with
 /// `.`, for a count spelled as one ASCII digit no larger than the number of
@@ -922,7 +922,35 @@ fn eval_string_member(
 /// declines. `tests/all/version_to_string_diff.rs` holds it to MSBuild (#1219): every
 /// .NET SDK derives `_MSBuildVersionMajorMinor` as
 /// `[System.Version]::Parse('$(MSBuildVersion)').ToString(2)`.
-fn eval_version_member(components: &[i64], member: &Member<'_>) -> Result<Value, Failure> {
+///
+/// `CompareTo(version)` is -1, 0 or 1 ([`compare_versions`]), for an argument
+/// that is one `$(…)` returning a version. MSBuild also binds a string there,
+/// by parsing it, and a null; those decline.
+/// `tests/all/version_compare_to_diff.rs` holds it to MSBuild:
+/// `Microsoft.CodeCoverage` and `coverlet.collector` choose their targets by
+/// `'$([System.Version]::Parse(…).CompareTo($([System.Version]::Parse(…))))' >= '0'`.
+fn eval_version_member(
+    components: &[i64],
+    member: &Member<'_>,
+    props: &Reads<'_>,
+    issues: &mut Vec<Issue>,
+    depth: usize,
+) -> Result<Value, Failure> {
+    if member.name.eq_ignore_ascii_case("CompareTo")
+        && let Some([other]) = member.args.as_deref()
+    {
+        let after = other.trim().strip_prefix("$(").ok_or(Unsupported)?;
+        let interior = match find_close(after) {
+            Some(close) if after[close + 1..].is_empty() => &after[..close],
+            _ => return Err(Unsupported),
+        };
+        let expr = parse(interior).ok_or(Unsupported)?;
+        // A nested throw claims nothing ([`Failure::Throws`]).
+        return match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
+            Value::Version(other) => Ok(Value::Int(compare_versions(components, &other) as i64)),
+            _ => Err(Unsupported),
+        };
+    }
     if member.name.eq_ignore_ascii_case("ToString")
         && let Some([count]) = member.args.as_deref()
     {
@@ -1235,7 +1263,7 @@ fn eval_msbuild_static(
         // vertical tab that .NET accepts, so a `\v`-padded wave declines
         // instead of committing — a safe partiality, not a wrong answer.)
         let wave = parse_version(s.trim_ascii()).ok_or(Unsupported)?;
-        return Ok(Value::Bool(version_lt(&wave, &[999, 999])));
+        return Ok(Value::Bool(compare_versions(&wave, &[999, 999]).is_lt()));
     }
     if let Some(op) = version_compare_op(member_name) {
         // `[MSBuild]::Version{Equals,NotEquals,GreaterThan,…}(a, b)`: compare
@@ -1244,7 +1272,7 @@ fn eval_msbuild_static(
         // so the two paths cannot drift). Missing components read as 0
         // (`1.0` == `1.0.0`), a leading `v`/`V` and a `-`/`+` suffix are
         // stripped, and a malformed operand is an MSB4184 error we decline —
-        // distinct from `version_lt`'s `-1`-missing `.NET Version` semantics,
+        // distinct from `compare_versions`'s `-1`-missing `.NET Version` semantics,
         // which `AreFeaturesEnabled` uses.
         let [a, b] = args else {
             return Err(Unsupported);
@@ -1426,20 +1454,14 @@ fn eval_version_arg(
     Ok(super::escaping::unescape(arg))
 }
 
-/// Strict `<` over .NET `Version` component semantics: absent
-/// components read as `-1`, so `999.998.999` < `999.999` but
-/// `999.999.0` > `999.999`.
-fn version_lt(a: &[i64], b: &[i64]) -> bool {
-    for i in 0..a.len().max(b.len()) {
-        let x = a.get(i).copied().unwrap_or(-1);
-        let y = b.get(i).copied().unwrap_or(-1);
-        match x.cmp(&y) {
-            std::cmp::Ordering::Less => return true,
-            std::cmp::Ordering::Greater => return false,
-            std::cmp::Ordering::Equal => continue,
-        }
-    }
-    false
+/// The order of .NET `Version`s: component by component, an absent one -1, so
+/// `999.998.999` < `999.999` but `999.999.0` > `999.999`.
+fn compare_versions(a: &[i64], b: &[i64]) -> std::cmp::Ordering {
+    let component = |version: &[i64], i: usize| version.get(i).copied().unwrap_or(-1);
+    (0..a.len().max(b.len()))
+        .map(|i| component(a, i).cmp(&component(b, i)))
+        .find(|order| order.is_ne())
+        .unwrap_or(std::cmp::Ordering::Equal)
 }
 
 /// `[System.IO.Path]::GetFileNameWithoutExtension(s)` for a separator-free
@@ -2183,7 +2205,7 @@ mod tests {
     // Semantics pinned against `dotnet msbuild` 10.0.301 (2026-07-13, stub
     // `<Message>` projects): 1–4 dot-separated numeric components; **missing
     // components compare as 0** (so `1.0` == `1.0.0` and `5` == `5.0.0.0` —
-    // distinct from the `-1`-missing `.NET Version` semantics `version_lt` /
+    // distinct from the `-1`-missing `.NET Version` semantics `compare_versions` /
     // `AreFeaturesEnabled` use); a single leading `v`/`V` is stripped;
     // surrounding whitespace is trimmed; and an empty, non-numeric, or
     // >4-component string is a project **error** (MSB4184 "Version string was
