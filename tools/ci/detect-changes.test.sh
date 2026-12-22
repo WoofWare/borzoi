@@ -131,7 +131,7 @@ done
 # --- base resolution / fail-open (real git repos) ----------------------------
 
 repo="$(mktemp -d)"
-trap 'rm -rf "$repo" "${fp:-}" "${ht:-}" "${broken_git:-}"' EXIT
+trap 'rm -rf "$repo" "${fp:-}" "${ht:-}" "${broken_git:-}" "${tc:-}"' EXIT
 git init -q "$repo"
 git -C "$repo" config user.email ci@test
 git -C "$repo" config user.name ci
@@ -317,11 +317,11 @@ assert_eq "writes to GITHUB_OUTPUT" "$(expect lsp)" "$(sort "$out" | tr '\n' ' '
 # A crate reachable by no filter silently skips its tests on a crate-only change
 # — the bug that had left sema/spawn/oracle-harness untested. Enumerate the real
 # crates/* dirs and assert each maps to at least one filter, with an explicit
-# exemption for crates whose tests are intentionally not run in CI.
+# exemption for crates whose tests run in a job that no change filter gates.
 repo_root="$(cd "$here/../.." && pwd)"
-# corpus-diff: its whole-project name-resolution diffs need restored real
-# projects (the manual resolve_real_project_diff flow); the crate is
-# compile-checked by the lint job's `clippy --all-targets`, but has no test job.
+# corpus-diff: no change filter gates it, because the corpus-diff job, which
+# runs its tests through tools/ci/project-corpus-gate.sh, runs on every pull
+# request.
 crate_is_ci_exempt() { case "$1" in corpus-diff) return 0 ;; *) return 1 ;; esac; }
 for cdir in "$repo_root"/crates/*/; do
   cname="$(basename "$cdir")"
@@ -334,6 +334,262 @@ for cdir in "$repo_root"/crates/*/; do
       "UNROUTED — add a filter prefix in detect-changes.sh (or exempt it here)"
   fi
 done
+
+# --- test coverage: every workspace member's tests run in some test job -------
+# A member that routes to a filter and feeds the aggregate can still have no
+# job that runs its tests. `untested_members` prints the package name of every
+# member of the workspace in <root>/Cargo.toml that no `test-*` job of
+# <workflow> runs whole.
+#
+# A run counts only in shapes read here; any other shape counts for nothing.
+# It is a line, after lines ending in `\` are joined, that is exactly
+# `cargo test` (after `nix develop --command` or `nix develop -c` at most)
+# followed only by packages (`-p`, `--package`, `--package=`), a profile,
+# features or one of a few flags that select no subset of tests. Any other
+# word (`--lib`, `--test`, `--no-run`, a name filter, `--` and what follows)
+# makes the line count for no package. The line is in the literal (`|` or
+# `|-`) `run:` block, or the one-line `run:`, of a step with no
+# `continue-on-error` or `shell:`. Every other line of that block must be a
+# `cargo test` of plain words too (letters, digits and `_=.,:/@-`, so no shell
+# syntax), a comment or blank: any other line could keep a later one from
+# running or its failure from failing the step, so the step counts for
+# nothing. The step's `if:` is absent, or is the change gate's and a step with
+# `id: gate` comes before it in the same job; whether that step runs, and
+# opens the gate for the package's crate, is not checked. The step is in a
+# `test-*` job with no job-level `if:`, `continue-on-error` or `defaults:`, in
+# a workflow with no top-level `defaults:`.
+#
+# Members are read from the `members = [` list, one quoted path per line, and
+# each member's `[package]` `name = "…"` line, without cargo (this runs
+# outside nix develop). A member that cannot be read, a glob among them, is
+# printed as `unreadable: <path>`, and a list with no member read as
+# `unreadable: members`.
+untested_members() { # root workflow
+  local root="$1" workflow="$2" member name tested
+  tested="$(awk '
+    function end_step() {
+      if (!step_bad && (step_if == "" ||
+          (job_has_gate && (step_if == gate || step_if == gate_uncancelled))))
+        job_pkgs = job_pkgs step_pkgs
+      if (step_id == "gate") job_has_gate = 1
+      step_pkgs = ""; step_if = ""; step_id = ""; step_bad = 0; in_run = 0; cont = ""
+    }
+    function end_job() {
+      end_step()
+      if (job ~ /^test-/ && !job_bad) all = all job_pkgs
+      job = ""; job_pkgs = ""; job_bad = 0; job_has_gate = 0
+    }
+    function line_of_run(line,   w, m, j, a, got) {
+      if (line ~ /^[[:space:]]*(#|$)/) return
+      m = split(line, w, /[[:space:]]+/)
+      j = 1
+      if (w[j] == "") j++
+      if (w[j] == "nix" && w[j + 1] == "develop" && (w[j + 2] == "--command" || w[j + 2] == "-c")) j += 3
+      if (line ~ /[^A-Za-z0-9_=.,:\/@[:space:]-]/ || w[j] != "cargo" || w[j + 1] != "test") {
+        step_bad = 1
+        return
+      }
+      got = ""
+      for (j += 2; j <= m; j++) {
+        a = w[j]
+        if (a == "") continue
+        if (a == "-p" || a == "--package") { got = got w[++j] "\n"; continue }
+        if (a ~ /^--package=/) { sub(/^--package=/, "", a); got = got a "\n"; continue }
+        if (a == "--profile" || a == "--features" || a == "-F") { j++; continue }
+        if (a ~ /^--(profile|features)=/) continue
+        if (a ~ /^(--verbose|-v|--locked|--frozen|--offline|--all-features|--release|--no-fail-fast|--quiet|-q)$/) continue
+        return
+      }
+      step_pkgs = step_pkgs got
+    }
+    BEGIN {
+      gate = "steps.gate.outputs.run == '\''true'\''"
+      gate_uncancelled = "${{ !cancelled() && " gate " }}"
+    }
+    /^defaults:/ { workflow_bad = 1 }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ { end_job(); job = $1; sub(/:.*/, "", job); next }
+    /^    (if|continue-on-error|defaults):/ { job_bad = 1; next }
+    /^      - / { end_step(); sub(/^      - /, "        ") }
+    /^        [A-Za-z0-9_-]+:/ {
+      in_run = 0
+      key = $0; sub(/^        /, "", key); value = key
+      sub(/:.*/, "", key); sub(/^[^:]*:[[:space:]]*/, "", value); sub(/[[:space:]]+$/, "", value)
+      if (key == "if") step_if = value
+      else if (key == "id") step_id = value
+      else if (key == "continue-on-error" || key == "shell") step_bad = 1
+      else if (key == "run") {
+        if (value == "|" || value == "|-") in_run = 1
+        else line_of_run(value)
+      }
+      next
+    }
+    in_run && (/^          / || /^[[:space:]]*$/) {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      if (line ~ /\\$/) { cont = cont substr(line, 1, length(line) - 1) " "; next }
+      line_of_run(cont line)
+      cont = ""
+      next
+    }
+    /^      [^ ]/ || /^    [^ ]/ { in_run = 0 }
+    END { end_job(); if (!workflow_bad) printf "%s", all }
+  ' "$workflow" | sort -u)"
+  while IFS= read -r member; do
+    name="$(awk '
+      /^\[/ { in_package = ($0 == "[package]"); next }
+      in_package && /^name[[:space:]]*=[[:space:]]*"[^"]*"[[:space:]]*$/ {
+        sub(/^name[[:space:]]*=[[:space:]]*"/, ""); sub(/"[[:space:]]*$/, ""); print; exit
+      }
+    ' "$root/$member/Cargo.toml" 2>/dev/null)"
+    if [[ -z "$name" ]]; then
+      printf 'unreadable: %s\n' "$member"
+    elif ! member_is_test_exempt "$name" && ! grep -qxF "$name" <<<"$tested"; then
+      printf '%s\n' "$name"
+    fi
+  done < <(awk '
+    /^members[[:space:]]*=[[:space:]]*\[[[:space:]]*$/ { in_members = 1; next }
+    /^members[[:space:]]*=/ { exit }
+    in_members && /^[[:space:]]*\]/ { exit }
+    in_members {
+      line = $0
+      sub(/^[[:space:]]*/, "", line); sub(/[[:space:]]*,?[[:space:]]*$/, "", line)
+      if (line ~ /^"[^"*?\[]+"$/) { print substr(line, 2, length(line) - 2); read++ }
+      else if (line != "") print line
+    }
+    END { if (!read) print "members" }
+  ' "$root/Cargo.toml")
+}
+# Members no `test-*` job runs, each with the reason.
+member_is_test_exempt() {
+  case "$1" in
+    # The corpus-diff job, which is not a `test-*` job and runs on every pull
+    # request, runs this crate's tests through tools/ci/project-corpus-gate.sh.
+    borzoi-corpus-diff) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+assert_eq "every workspace member's tests run in a test job" "" \
+  "$(untested_members "$repo_root" "$repo_root/.github/workflows/ci.yml")"
+tc="$(mktemp -d)"
+grep -vF 'cargo test -p borzoi-verdict --verbose' "$repo_root/.github/workflows/ci.yml" > "$tc/no-verdict.yml"
+assert_eq "a member whose whole-package run is gone is reported" "borzoi-verdict" \
+  "$(untested_members "$repo_root" "$tc/no-verdict.yml")"
+grep -vF 'cargo test -p borzoi-oracle-harness --verbose' "$repo_root/.github/workflows/ci.yml" > "$tc/lint-only.yml"
+assert_eq "a member run only by lint's --lib hostile:: is reported" "borzoi-oracle-harness" \
+  "$(untested_members "$repo_root" "$tc/lint-only.yml")"
+
+# The same check over a small workspace of members `a` (package pa) and `b/c`
+# (package pc), so each shape of command is held to what it covers.
+mkdir -p "$tc/ws/a" "$tc/ws/b/c"
+printf '[workspace]\nmembers = [\n    "a",\n    "b/c",\n]\n' > "$tc/ws/Cargo.toml"
+printf '[package]\nname = "pa"\n' > "$tc/ws/a/Cargo.toml"
+printf '[lib]\nname = "x"\n\n[package]\nname = "pc"\n' > "$tc/ws/b/c/Cargo.toml"
+ws_case() { # name expected workflow-text
+  printf '%s\n' "$3" > "$tc/ws.yml"
+  assert_eq "test coverage: $1" "$2" "$(untested_members "$tc/ws" "$tc/ws.yml" | tr '\n' ' ')"
+}
+job=$'jobs:\n  test-x:\n    steps:\n      - run: |\n'
+ws_case "two packages in one command" "" "${job}"$'          nix develop --command cargo test -p pa --package pc --verbose'
+ws_case "--package= and a profile" "" "${job}"$'          cargo test --package=pa -p pc --profile gate --locked'
+ws_case "a run with --no-run counts for nothing" "pa pc " "${job}"$'          cargo test -p pa -p pc --no-run'
+ws_case "a run with --lib counts for nothing" "pa " "${job}"$'          cargo test -p pa --lib\n          cargo test -p pc'
+ws_case "a run with --test counts for nothing" "pa " "${job}"$'          cargo test -p pa --test all\n          cargo test -p pc'
+ws_case "a run with a name filter counts for nothing" "pa " "${job}"$'          cargo test -p pa some_name\n          cargo test -p pc'
+ws_case "a run with arguments after -- counts for nothing" "pa " "${job}"$'          cargo test -p pa -- --skip x\n          cargo test -p pc'
+ws_case "a continued line is one command" "pa " "${job}"$'          cargo test -p pc \\\n            --test all\n          cargo test -p pc'
+ws_case "a continued line reaches its package" "" "${job}"$'          cargo test -p pc \\\n            -p pa --verbose'
+ws_case "a key after the steps ends the run block" "pa " \
+  "${job}"$'          cargo test -p pc\n    env:\n      X: |\n          cargo test -p pa'
+ws_case "a commented-out run counts for nothing" "pa " "${job}"$'          # cargo test -p pa\n          cargo test -p pc'
+ws_case "a run in a job that is not test-* counts for nothing" "pa " \
+  $'jobs:\n  lint:\n    steps:\n      - run: cargo test -p pa\n  test-x:\n    steps:\n      - run: cargo test -p pc'
+ws_case "a run before && counts for nothing" "pa pc " "${job}"$'          cargo test -p pa && cargo test -p pc'
+ws_case "a [lib] name is not the package's" "pc " "${job}"$'          cargo test -p x -p pa'
+for flag in --verbose -v --locked --frozen --offline --all-features --release --no-fail-fast --quiet -q \
+  '--features x' '-F x' --features=x '--profile gate' --profile=gate; do
+  ws_case "a run with $flag counts" "" "${job}"$'          cargo test -p pa -p pc '"$flag"
+done
+ws_case "nix develop -c is a prefix" "" "${job}"$'          nix develop -c cargo test -p pa -p pc'
+ws_case "a run behind || counts for nothing" "pa " "${job}"$'          cargo test -p pa || true\n      - run: cargo test -p pc'
+ws_case "a run into a pipe counts for nothing" "pa " "${job}"$'          cargo test -p pa | tee log\n      - run: cargo test -p pc'
+ws_case "a run before ; counts for nothing" "pa " "${job}"$'          cargo test -p pa; echo done\n      - run: cargo test -p pc'
+ws_case "a negated run counts for nothing" "pa " "${job}"$'          ! cargo test -p pa\n      - run: cargo test -p pc'
+ws_case "a redirected run counts for nothing" "pa " "${job}"$'          cargo test -p pa > log\n      - run: cargo test -p pc'
+ws_case "a run after && counts for nothing" "pa pc " "${job}"$'          cd x && cargo test -p pa -p pc'
+ws_case "a job named *test-* is not a test job" "pa pc " \
+  $'jobs:\n  pretest-x:\n    steps:\n      - run: cargo test -p pa -p pc'
+gated=$'jobs:\n  test-x:\n    steps:\n      - name: Check gate\n        id: gate\n        run: ./gate.sh\n'
+ws_case "a step under the gate counts" "" \
+  "${gated}"$'      - name: t\n        if: steps.gate.outputs.run == \'true\'\n        run: |\n          cargo test -p pa -p pc'
+ws_case "a step under the uncancelled gate counts" "" \
+  "${gated}"$'      - name: t\n        if: ${{ !cancelled() && steps.gate.outputs.run == \'true\' }}\n        run: cargo test -p pa -p pc'
+run_gated=$'        if: steps.gate.outputs.run == \'true\'\n        run: cargo test -p pa -p pc'
+ws_case "a step under a gate its job does not have counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    steps:\n      - name: t\n'"$run_gated"
+ws_case "a step before its gate counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    steps:\n      - name: t\n'"$run_gated"$'\n      - id: gate\n        run: ./gate.sh'
+ws_case "a step that is its own gate counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    steps:\n      - id: gate\n'"$run_gated"
+ws_case "a step under another job's gate counts for nothing" "pa pc " \
+  "${gated}"$'  test-y:\n    steps:\n      - name: t\n'"$run_gated"
+ws_case "a step under another if counts for nothing" "pa " \
+  $'jobs:\n  test-x:\n    steps:\n      - name: t\n        if: false\n        run: cargo test -p pa\n      - run: cargo test -p pc'
+ws_case "a step whose if follows its run counts for nothing" "pa " \
+  $'jobs:\n  test-x:\n    steps:\n      - run: cargo test -p pa\n        if: false\n      - run: cargo test -p pc'
+ws_case "a job with an if counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    if: false\n    steps:\n      - run: cargo test -p pa -p pc'
+ws_case "a step that may fail counts for nothing" "pa " \
+  $'jobs:\n  test-x:\n    steps:\n      - continue-on-error: true\n        run: cargo test -p pa\n      - run: cargo test -p pc'
+ws_case "a folded block counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    steps:\n      - run: >-\n          cargo test -p pa -p pc\n          --lib'
+ws_case "a step name counts for nothing" "pa " \
+  $'jobs:\n  test-x:\n    steps:\n      - name: cargo test -p pa\n        run: cargo test -p pc'
+ws_case "an env value counts for nothing" "pa " \
+  $'jobs:\n  test-x:\n    steps:\n      - env:\n          NOTE: cargo test -p pa\n        run: cargo test -p pc'
+ws_case "a here-document counts for nothing" "pa pc " \
+  "${job}"$'          cat <<X\n          cargo test -p pa -p pc\n          X'
+ws_case "a run block ends at the next key" "pa " \
+  "${job}"$'          cargo test -p pc\n        env:\n          X: |\n            cargo test -p pa'
+ws_case "a run inside an if counts for nothing" "pa " \
+  "${job}"$'          if [ -n "$X" ]; then\n          cargo test -p pa\n          fi\n      - run: cargo test -p pc'
+ws_case "a run inside a function counts for nothing" "pa " \
+  "${job}"$'          f() (\n          cargo test -p pa\n          )\n      - run: cargo test -p pc'
+ws_case "a run after exit counts for nothing" "pa " \
+  "${job}"$'          exit 0\n          cargo test -p pa\n      - run: cargo test -p pc'
+ws_case "a run after set +e counts for nothing" "pa " \
+  "${job}"$'          set +e\n          cargo test -p pa\n      - run: cargo test -p pc'
+for line in '[ -n "$X" ] || exit 0' 'command -v nix >/dev/null || exit 0' 'exec true' 'true ||' '. ./x.sh' \
+  'cargo test -p pc || exit 0' 'cargo test -p pc ||' 'echo hello' 'cargo build'; do
+  ws_case "a run after the line '$line' counts for nothing" "pa pc " \
+    "${job}"$'          '"$line"$'\n          cargo test -p pa -p pc'
+done
+ws_case "a run after a comment and a blank line counts" "" \
+  "${job}"$'          # exit 0, "quoted"\n\n          cargo test -p pa -p pc'
+ws_case "a step with its own shell counts for nothing" "pa " \
+  $'jobs:\n  test-x:\n    steps:\n      - shell: bash {0}\n        run: cargo test -p pa\n      - run: cargo test -p pc'
+ws_case "a job with defaults counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    defaults:\n      run:\n        shell: bash {0}\n    steps:\n      - run: cargo test -p pa -p pc'
+ws_case "a workflow with defaults counts for nothing" "pa pc " \
+  $'defaults:\n  run:\n    shell: bash {0}\njobs:\n  test-x:\n    steps:\n      - run: cargo test -p pa -p pc'
+ws_case "a job that may fail counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    continue-on-error: true\n    steps:\n      - run: cargo test -p pa -p pc'
+ws_case "a job whose if follows its steps counts for nothing" "pa pc " \
+  $'jobs:\n  test-x:\n    steps:\n      - run: cargo test -p pa\n      - run: cargo test -p pc\n    if: false'
+ws_case "a commented job header starts a job" "pa " \
+  $'jobs:\n  test-x:\n    steps:\n      - run: cargo test -p pc\n  manual: # by hand\n    steps:\n      - run: cargo test -p pa'
+printf '[workspace]\nmembers = [\n    "a",\n  ]\n\n[x]\nmembers = [\n    "b/c",\n]\n' > "$tc/ws/Cargo.toml"
+ws_case "the member list ends at an indented bracket" "" "${job}"$'          cargo test -p pa'
+printf '[workspace]\nmembers = ["a", "b/c"]\n' > "$tc/ws/Cargo.toml"
+ws_case "a one-line member list is unreadable" "unreadable: members " "${job}"$'          cargo test -p pa -p pc'
+printf '[workspace]\nmembers = [\n]\n' > "$tc/ws/Cargo.toml"
+ws_case "an empty member list is unreadable" "unreadable: members " "${job}"$'          cargo test -p pa -p pc'
+printf '[workspace]\nmembers = [\n    "a",\n    "b/c",\n]\n' > "$tc/ws/Cargo.toml"
+printf '[package]\nname = "borzoi-corpus-diff"\n' > "$tc/ws/b/c/Cargo.toml"
+ws_case "an exempt member needs no run" "" "${job}"$'          cargo test -p pa'
+printf '[workspace]\nmembers = [\n    "a",\n    "crates/*",\n]\n' > "$tc/ws/Cargo.toml"
+ws_case "a glob member is unreadable" 'unreadable: "crates/*" ' "${job}"$'          cargo test -p pa'
+printf '[workspace]\nmembers = [\n    "a",\n    "nowhere",\n]\n' > "$tc/ws/Cargo.toml"
+ws_case "a member with no manifest is unreadable" 'unreadable: nowhere ' "${job}"$'          cargo test -p pa'
 
 # --- required-check aggregate coverage --------------------------------------
 # Branch protection keys off `all-required-checks-complete`, so every test job
