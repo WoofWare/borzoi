@@ -795,8 +795,11 @@ fn eval_member(
             // re-escapes to `100%25`, so the percent stays inert against a
             // following body, exactly as MSBuild's escaped function result does.
             Value::Str(s) => Ok(str_result(&super::escaping::unescape(&s))),
-            // Numbers and versions render to escape-neutral text.
-            Value::Int(n) => Ok(Value::Str(n.to_string())),
+            // Numbers and versions render to escape-neutral text. A negative
+            // number's sign is the build's culture's (U+2212 under `sv-SE`),
+            // which we do not know; one no `ToString()` is written on renders
+            // invariantly.
+            Value::Int(n) if n >= 0 => Ok(Value::Str(n.to_string())),
             Value::Version(v) => Ok(Value::Str(render_version(&v))),
             _ => Err(Unsupported),
         };

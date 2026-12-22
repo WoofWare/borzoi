@@ -244,6 +244,30 @@ fn version_compare_to_sweep() {
             }
         }
     }
+    // Rendered as text under a culture whose negative sign is not ASCII's:
+    // bare, a number renders invariantly, and by an explicit `ToString()`, as
+    // the culture writes it. An absent `Build` is -1 as well.
+    let mut swedish = Oracle::spawn_with_locale("sv_SE.UTF-8");
+    let mut signs = BTreeSet::new();
+    for (v, w) in [("1.0", "2.0"), ("2.0", "2.0"), ("2.0", "1.0")] {
+        let props = props(v, w);
+        for (suffix, reference) in [("", reference(v, w)), (".ToString()", None)] {
+            for call in [
+                format!(
+                    "$([System.Version]::Parse($(V)).CompareTo($([System.Version]::Parse($(W)))){suffix})"
+                ),
+                format!("$([System.Version]::Parse($(V)).Build{suffix})"),
+            ] {
+                let reference = reference.filter(|_| call.contains("CompareTo"));
+                grade(&mut swedish, &call, &props, reference, &mut violations);
+                signs.extend(swedish.expand(&call, &props));
+            }
+        }
+    }
+    assert!(
+        signs.contains("-1") && signs.contains("\u{2212}1"),
+        "the locale must write a negative number both ways: {signs:?}"
+    );
     let excluded: BTreeSet<Dimension> = EXCLUDED.iter().map(|(d, _)| *d).collect();
     for entry in value::alphabet().entries() {
         if excluded.contains(&entry.dimension) {
