@@ -29,8 +29,9 @@
 //! therefore name no host : the canonicalised wrapper sits in a
 //! directory with no `sdk/` sibling, and nothing on disk says where it
 //! forwards to. Users of such layouts must set `$DOTNET_ROOT`. A
-//! `global.json` whose `sdk.paths` lists only relative entries needs no
-//! host root at all.
+//! `global.json` that lists `sdk.paths` does not fail for want of a host
+//! root, but a pick is committed only where one is named (the cross-check
+//! asks its hostfxr), whether or not the list names it as `$host$`.
 //!
 //! ## The host cross-check
 //!
@@ -546,10 +547,10 @@ impl SdkDiscoveryEnv {
 pub struct SdkDiscovery {
     roots: Vec<PathBuf>,
     /// The host's .NET install root ([`resolve_dotnet_root`]), whose `dotnet`
-    /// muxer is the one a build is started with, when discovery named it: a
-    /// `global.json` `sdk.paths` that does not list `$host$` leaves it
-    /// unnamed. [`Self::resolve`] reads the build process's architecture off
-    /// that muxer.
+    /// muxer is the one a build is started with, whatever a `global.json`'s
+    /// `sdk.paths` lists: `None` only where `$DOTNET_ROOT` is unset and no
+    /// `dotnet` on `$PATH` sits beside an `sdk/`. [`Self::resolve`] reads
+    /// the build process's architecture off that muxer.
     host_root: Option<PathBuf>,
     /// The global packages folder NuGet's SDK resolver reads versioned SDK
     /// references from, or why it cannot be said (see the module docs).
@@ -1071,8 +1072,7 @@ impl SdkDiscovery {
         observer: &Observer,
     ) -> Result<Option<borzoi_msbuild::observed::HostfxrResolved>, String> {
         use borzoi_msbuild::observed;
-        // A `global.json` whose `sdk.paths` does not list `$host$` leaves the
-        // host root unnamed, and its pick declines here (#1509).
+        // With no host root named, there is no hostfxr to ask.
         let root = self
             .host_root
             .as_deref()
@@ -1177,12 +1177,12 @@ const DOTNET_BIN: &str = "dotnet";
 /// behaviour for workspaces with no `paths` field.
 ///
 /// `paths == Some(entries)` is the .NET-10 opt-in: each entry projects
-/// independently and the host root becomes optional. `Host` entries
-/// expand to the host root [`resolve_dotnet_root`] finds on disk, else
-/// are *skipped* (with a log line) so a `paths: ["$host$", "./alt"]`
-/// setup on a machine with no `$DOTNET_ROOT` and no install on `$PATH`
-/// (a shim-only `$PATH` included) still resolves via `./alt`. A list of
-/// only `Relative` entries never consults the host at all. `Relative`
+/// independently and the host root becomes optional. The host root is
+/// [`resolve_dotnet_root`]'s answer whatever the list names, and `None`
+/// only where that finds none. `Host` entries expand to it, else are
+/// *skipped* (with a log line) so a `paths: ["$host$", "./alt"]` setup on
+/// a machine with no `$DOTNET_ROOT` and no install on `$PATH` (a
+/// shim-only `$PATH` included) still resolves via `./alt`. `Relative`
 /// entries are joined against `global_json_path`'s parent directory —
 /// not the project's or the process's cwd — matching the .NET host's
 /// reading of the field. No canonicalisation and no existence check:
@@ -1210,15 +1210,11 @@ fn expand_sdk_paths(
     let global_json_dir = global_json_path
         .parent()
         .expect("find_global_json returns a file path with a parent");
-    // Resolve the host once, up front — entries can reference `$host$`
-    // multiple times (unusual but legal) and we want a single decision
-    // about whether the host is available. Only a list that names
-    // `$host$` probes for it.
-    let host_root = entries
-        .iter()
-        .any(|entry| matches!(entry, SdkPathEntry::Host))
-        .then(|| resolve_dotnet_root(env, observer))
-        .flatten();
+    // Resolve the host once, up front, whatever the list names: it is the
+    // install whose launcher a build starts and whose hostfxr the
+    // cross-check asks, and entries can reference `$host$` more than once
+    // (unusual but legal), all expanding to it.
+    let host_root = resolve_dotnet_root(env, observer);
     let roots = entries
         .into_iter()
         .filter_map(|entry| match entry {

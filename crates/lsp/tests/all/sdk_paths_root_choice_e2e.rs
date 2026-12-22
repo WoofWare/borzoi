@@ -149,9 +149,9 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
     // Each case's roots, and whether discovery commits there. The first root
     // is the host root, so discovery names the host root whose hostfxr
     // confirms the pick (#1455), and commits where the pick lies in it; a
-    // pick in the second root lies outside it and declines (#1622). Without
-    // `$host$` every case would decline (#1509), and the comparison below
-    // would pass vacuously.
+    // pick in the second root lies outside it and declines (#1622). Every
+    // case but the last commits, so the comparison below is not held by
+    // declines alone.
     let cases = [
         // #912: the first root runs an SDK without the name.
         (Root::WithoutName, Root::WithName, Verdict::Commits),

@@ -73,6 +73,9 @@ enum Layout {
     PathsAltEmpty,
     /// `sdk.paths` is `[]`.
     PathsEmpty,
+    /// `sdk.paths` is `["alt", "../R"]`, `alt/sdk` empty: R named by its
+    /// path, not as `$host$`, after a root holding no SDK.
+    PathsHostByPath,
     /// `R/dotnet` is a link to another install's launcher, which holds
     /// `11.0.100` and the same hostfxr, and `R/sdk` is empty.
     LauncherLinkedNoSdk,
@@ -82,7 +85,7 @@ enum Layout {
     LauncherLinkedPinRefuses,
 }
 
-const LAYOUTS: [Layout; 16] = [
+const LAYOUTS: [Layout; 17] = [
     Layout::Plain,
     Layout::RootNamedThroughLink,
     Layout::SdkLinkedInside,
@@ -97,6 +100,7 @@ const LAYOUTS: [Layout; 16] = [
     Layout::PathsAlt,
     Layout::PathsAltEmpty,
     Layout::PathsEmpty,
+    Layout::PathsHostByPath,
     Layout::LauncherLinkedNoSdk,
     Layout::LauncherLinkedPinRefuses,
 ];
@@ -119,6 +123,7 @@ impl Layout {
             Layout::PathsAlt => "paths-alt",
             Layout::PathsAltEmpty => "paths-alt-empty",
             Layout::PathsEmpty => "paths-empty",
+            Layout::PathsHostByPath => "paths-host-by-path",
             Layout::LauncherLinkedNoSdk => "launcher-linked-no-sdk",
             Layout::LauncherLinkedPinRefuses => "launcher-linked-pin-refuses",
         }
@@ -139,6 +144,7 @@ impl Layout {
             Layout::PathsAltHost => Some(r#"{"sdk":{"paths":["alt","$host$"]}}"#),
             Layout::PathsAlt | Layout::PathsAltEmpty => Some(r#"{"sdk":{"paths":["alt"]}}"#),
             Layout::PathsEmpty => Some(r#"{"sdk":{"paths":[]}}"#),
+            Layout::PathsHostByPath => Some(r#"{"sdk":{"paths":["alt","../R"]}}"#),
             Layout::LauncherLinkedPinRefuses => {
                 Some(r#"{"sdk":{"version":"11.0.100","rollForward":"disable"}}"#)
             }
@@ -257,7 +263,7 @@ impl Tree {
         }
         let alt_sdk = w.join("alt").join("sdk");
         std::fs::create_dir_all(&alt_sdk).unwrap();
-        if layout != Layout::PathsAltEmpty {
+        if !matches!(layout, Layout::PathsAltEmpty | Layout::PathsHostByPath) {
             sdk_dir(&alt_sdk, "10.0.600");
         }
         if layout.launcher_linked() {

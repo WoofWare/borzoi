@@ -53,15 +53,26 @@ fn env_with(f: impl FnOnce(&mut SdkDiscoveryEnv)) -> SdkDiscoveryEnv {
 /// `disc`'s `Microsoft.NET.Sdk` declines at the host cross-check, for a
 /// reason holding `why`. A test of discovery's model that resolves by it
 /// ([`SdkDiscovery::resolve_by_model`]) pins here what the cross-check
-/// declines of it: a `global.json` whose `sdk.paths` does not list
-/// `$host$`, which names no host root to ask (#1509), and a host policy
-/// hostfxr does not share.
+/// declines of it: an environment that names no host root to ask, and a
+/// host policy hostfxr does not share.
 fn declines_at_the_cross_check(disc: &SdkDiscovery, why: &str) {
     let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
     assert!(
         matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
             if reason.contains("hostfxr was not seen to resolve") && reason.contains(why)),
         "{why}: {resolved:?}"
+    );
+}
+
+/// `disc`'s `Microsoft.NET.Sdk` declines because its pick lies outside the
+/// host root: a test of discovery's model that picks in an `sdk.paths` root
+/// other than `$DOTNET_ROOT` pins here what the cross-check declines of it.
+fn declines_outside_the_host_root(disc: &SdkDiscovery) {
+    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+    assert!(
+        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("outside the .NET host's install")),
+        "{resolved:?}"
     );
 }
 
@@ -1059,7 +1070,7 @@ fn paths_resolved_against_global_json_dir() {
         "expected SDK from alt, got {}",
         paths.props.display()
     );
-    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
+    declines_outside_the_host_root(&disc);
 }
 
 #[test]
@@ -1088,6 +1099,60 @@ fn host_token_expands_to_discovered_root() {
             .expect("resolve via host"),
     );
     assert!(paths.props.starts_with(dotnet.join("sdk").join("8.0.401")));
+}
+
+#[test]
+fn a_paths_list_naming_the_host_root_by_path_commits() {
+    // `paths: ["./dotnet"]` names the host root by its path, not as
+    // `$host$`. The host root is `DOTNET_ROOT` all the same, so the pick in
+    // it is confirmed with its hostfxr, which resolves it.
+    let tmp = TempDir::new().unwrap();
+    let dotnet = tmp.path().join("dotnet");
+    install_sdk(&dotnet, "8.0.401", "Microsoft.NET.Sdk");
+
+    let project = tmp.path().join("proj").join("App.fsproj");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(
+        tmp.path().join("global.json"),
+        r#"{ "sdk": { "paths": ["./dotnet"] } }"#,
+    )
+    .unwrap();
+
+    let env = env_with(|e| e.dotnet_root = Some(dotnet.clone()));
+    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+
+    let paths = single_root(
+        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+            .expect("the host root's hostfxr resolves the pick"),
+    );
+    assert!(
+        paths.props.starts_with(dotnet.join("sdk").join("8.0.401")),
+        "{}",
+        paths.props.display()
+    );
+}
+
+#[test]
+fn a_relative_only_paths_list_with_no_host_root_still_discovers() {
+    // With no `DOTNET_ROOT` and no install on `PATH`, a list of relative
+    // entries still discovers (it is no `MissingDotnetRoot`); its pick
+    // declines, with no host root whose hostfxr to ask.
+    let tmp = TempDir::new().unwrap();
+    let alt = tmp.path().join("alt");
+    install_sdk(&alt, "8.0.401", "Microsoft.NET.Sdk");
+
+    let project = tmp.path().join("proj").join("App.fsproj");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(
+        tmp.path().join("global.json"),
+        r#"{ "sdk": { "paths": ["./alt"] } }"#,
+    )
+    .unwrap();
+
+    let disc = SdkDiscovery::for_project(&project, &env_with(|_| {}), &Observer::new())
+        .expect("a paths list needs no host root to discover");
+    assert_eq!(disc.roots(), [tmp.path().join("./alt")]);
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1218,7 +1283,7 @@ fn nonexistent_relative_root_falls_through() {
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
-    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
+    declines_outside_the_host_root(&disc);
 }
 
 #[test]
@@ -1298,7 +1363,7 @@ fn global_json_version_pin_applies_across_roots() {
          land in altB's 8.0.401, got {}",
         paths.props.display()
     );
-    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
+    declines_outside_the_host_root(&disc);
 }
 
 #[test]
