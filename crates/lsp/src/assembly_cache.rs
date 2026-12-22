@@ -668,7 +668,14 @@ mod tests {
         let dll = dll_fixture(tmp.path(), "a.dll", b"old contents..");
         set_mtime(&dll, 1_000);
 
-        let got = cache.get_or_populate(&dll, stamp_now(&dll).unwrap(), || {
+        // Settled, as every stamp the cache is asked under is: an overwrite
+        // within the clock's tick of an unsettled one need not move it.
+        std::thread::sleep(
+            borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let stamp = stamp_now(&dll).unwrap();
+        assert!(!stamp.racy, "precondition: the DLL has settled");
+        let got = cache.get_or_populate(&dll, stamp, || {
             // A concurrent restore rewrites the DLL (same length and mtime)
             // during the read+parse this closure stands in for.
             let read = read_of(&dll, 0);

@@ -5126,7 +5126,11 @@ folder, or a package version, the DLL lying under exactly one, matched with
 the platform's case folded. Under two nested folders the version the
 partition chose is not the only one whose marker could speak for the DLL.
 Where any dotnet root or package folder is given as a relative path, no DLL
-is eligible: which DLLs such a folder holds cannot be said from the paths. A
+is eligible: which DLLs such a folder holds cannot be said from the paths. Nor
+is a DLL whose own path is not spelt as its components (a `.` or `..`, a
+doubled or trailing separator), however the roots are spelt: so its version
+directory, and the marker in it, is a leading part of the path opened, and one
+DLL path has one entry. A
 project-reference output neither asks nor writes the cache. A hit opens
 nothing, and records the read the entry was computed from, its digest kept
 in the entry.
@@ -5261,8 +5265,9 @@ Oracle:
   version, equals a naive reference over path components, crossed over where a package folder lies
   (a sibling of the dotnet root, the root, an ancestor, inside the root
   outside a version, `packs`, `packs/<pack>`, inside each version layout at
-  depth one to three, a root inside a package version), how the folder and
-  the DLL are spelt (`..`, a trailing slash, another case) and where the
+  depth one to three, a root inside a package version), how the root,
+  the folder and the DLL are spelt (`.`, `..`, a doubled or trailing
+  separator, another case) and where the
   DLL lies, and over every ordered pair of package folders; every cached
   DLL's read is exempt with no package verdict asked but its own version's;
   beside a sibling folder every pack DLL and the package's is cached; and on
@@ -5300,7 +5305,9 @@ Oracle:
   is left holding, where the version directories are links that may go too.
   Beside it, an entry does not outlive the DLL it was read from, replaced by
   its version's extraction or in place, at the same size and modification
-  time.
+  time; a marker does not speak for a DLL that `..` through a link opened
+  elsewhere; and a DLL listed under two spellings leaves no entry when its
+  version moves.
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.

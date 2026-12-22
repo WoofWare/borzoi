@@ -474,6 +474,7 @@ fn a_miss_that_opened_another_file_leaves_no_entry() {
         lead(&here);
         let observer = borzoi_msbuild::observed::Observer::new();
         let stamp = borzoi_msbuild::observed::stat(&observer, &dll).unwrap();
+        assert!(!stamp.racy, "precondition: the DLL has settled");
         cache.get_or_populate(&dll, stamp, || {
             lead(opened);
             let read = super::enumerate_dll_type_defs(&dll, &observer);
@@ -481,5 +482,84 @@ fn a_miss_that_opened_another_file_leaves_no_entry() {
             read.ok()
         });
         assert_eq!(cache.has_entry(&dll), cached, "opened {}", opened.display());
+    }
+}
+
+/// How many entry files the cache of `fixture` holds.
+fn entry_files(fixture: &Fixture) -> usize {
+    crate::observed::host_fs::read_dir(&fixture.cache)
+        .into_iter()
+        .flatten()
+        .count()
+}
+
+/// A package folder spelt through a link and `..`: resolved by name it is
+/// one folder, where the version is committed, and the DLLs opened through
+/// it are in another, where it is not. The marker of the one says nothing of
+/// the other, so no DLL is cached.
+#[test]
+fn a_marker_does_not_speak_for_a_dll_opened_elsewhere() {
+    let tmp = TempDir::new().unwrap();
+    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let version = Path::new("packages/pkg/1.0.0");
+    for side in ["a", "b"] {
+        let lib = root.join(side).join(version).join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("P.dll"), small_assembly()).unwrap();
+    }
+    std::fs::create_dir(root.join("b/sub")).unwrap();
+    std::os::unix::fs::symlink(root.join("b/sub"), root.join("a/link")).unwrap();
+    std::fs::write(root.join("a").join(version).join(".nupkg.metadata"), "{}").unwrap();
+    let nuget = root.join("a/link/../packages");
+    let dll = nuget.join("pkg/1.0.0/lib/P.dll");
+    assert_eq!(
+        crate::observed::host_fs::canonicalize(&dll).unwrap(),
+        root.join("b").join(version).join("lib/P.dll"),
+        "precondition: the DLL opened is in the uncommitted version"
+    );
+    settle();
+    let fixture = Fixture {
+        nuget,
+        cache: root.join("cache"),
+        versions: Vec::new(),
+        dlls: vec![dll],
+    };
+    for run in 0..2 {
+        let built = build(&fixture, &fixture.dlls, false, &Watch::unwatched(), |_| {});
+        assert_eq!(built.contents_opens, 1, "build {run} opens the DLL");
+        assert_eq!(entry_files(&fixture), 0, "build {run} caches nothing");
+    }
+}
+
+/// One DLL listed twice, under two spellings that are equal as paths: when
+/// its version's marker moves, nothing of it is left in the cache.
+#[test]
+fn no_spelling_of_a_moved_versions_dll_keeps_an_entry() {
+    let tmp = TempDir::new().unwrap();
+    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    for (i, between) in ["/./", "//"].into_iter().enumerate() {
+        let fixture = lay_down(&root.join(i.to_string()), 1, &small_assembly());
+        settle();
+        let plain = fixture.dlls[0].clone();
+        let odd = PathBuf::from(
+            plain
+                .to_str()
+                .unwrap()
+                .replace("/net10.0/", &format!("/net10.0{between}")),
+        );
+        assert!(
+            plain == odd && plain.as_os_str() != odd.as_os_str(),
+            "precondition: equal as paths, and spelt apart"
+        );
+        for dlls in [[plain.clone(), odd.clone()], [odd, plain]] {
+            build(&fixture, &dlls, false, &Watch::unwatched(), |build| {
+                if build == 0 {
+                    assert!(entry_files(&fixture) > 0, "precondition: an entry was left");
+                    apply(MarkerOp::RemoveRestoreOldMtime, &fixture.versions[0]);
+                }
+            });
+            assert_eq!(entry_files(&fixture), 0, "listed {dlls:?}");
+            settle();
+        }
     }
 }

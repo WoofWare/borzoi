@@ -976,6 +976,17 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
 /// opens nothing and builds its own entities, and every other is a miss.
 #[test]
 fn only_installed_dlls_touch_the_assembly_cache() {
+    assert_only_installed_dlls_touch_the_cache("");
+}
+
+/// The same where the dotnet root is given, and the assets file names its
+/// package folders, with a trailing separator, as NuGet writes them.
+#[test]
+fn installed_dlls_are_cached_under_roots_with_a_trailing_separator() {
+    assert_only_installed_dlls_touch_the_cache("/");
+}
+
+fn assert_only_installed_dlls_touch_the_cache(after_root: &str) {
     use std::os::unix::fs::MetadataExt as _;
     let world = World {
         packages: vec![Folder::Primary],
@@ -996,7 +1007,18 @@ fn only_installed_dlls_touch_the_assembly_cache() {
     let root = host_fs::canonicalize(tmp.path()).unwrap();
     let laid = lay_down(&root, &world);
     let entry = laid.entry;
-    let dotnet = root.join("dotnet");
+    let dotnet = PathBuf::from(format!("{}/dotnet{after_root}", root.display()));
+    let assets = root.join("ws/P/obj/project.assets.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&host_fs::read_to_string(&assets).unwrap()).unwrap();
+    json["packageFolders"] = json["packageFolders"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|folder| (format!("{folder}{after_root}"), serde_json::json!({})))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    write(&assets, &serde_json::to_string(&json).unwrap());
     // The package committed, in the NuGet folder the workspace is told of;
     // NuGet reads its user settings from a home that exists.
     let nuget = root.join("nuget");
@@ -1068,7 +1090,7 @@ fn only_installed_dlls_touch_the_assembly_cache() {
     // many files it opened: through no cache, they are the DLL's own.
     let alone = |dll: &PathBuf, cache: &AssemblyCache| {
         let observer = borzoi_msbuild::observed::Observer::new();
-        let installed = std::collections::HashSet::from([dll.clone()]);
+        let installed = std::collections::HashSet::from([dll.into()]);
         let (env, _) = borzoi::semantic::build_env_from_dll_paths(
             std::iter::once(dll.as_path()),
             borzoi::semantic::DllCache::Installed {
@@ -1213,7 +1235,7 @@ fn an_installed_dll_that_cannot_be_read_is_recorded_absent() {
             &std::collections::HashSet::new(),
         )
         .dlls()
-        .contains(&pack_dll),
+        .contains(pack_dll.as_os_str()),
         "precondition: the pack's DLL is installed contents, which the cache serves"
     );
     let (reads, _) = semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);

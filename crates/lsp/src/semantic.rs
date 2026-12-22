@@ -16,6 +16,7 @@ use crate::parses::{ParseMemo, SourceParse};
 use crate::vfs::Vfs;
 use borzoi_cst::parser::FileKind;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -5019,7 +5020,7 @@ pub fn build_env_from_dll_paths<'a>(
 pub enum DllCache<'a> {
     /// No DLL is served from a cache: each is read, parsed and projected.
     Unused,
-    /// `cache` serves the DLLs in `installed`, and only those: installed
+    /// `cache` serves the DLLs spelt as in `installed`, and only those: installed
     /// contents, whose checks trust their stamps by D3's axiom
     /// ([`Workspace::installed_dlls`]), so an entry found by the stamp is as
     /// good as the stamp. Every other DLL is read, parsed and projected, and
@@ -5027,7 +5028,7 @@ pub enum DllCache<'a> {
     /// event, and an entry found by the stamp cannot stand for them.
     Installed {
         cache: &'a AssemblyCache,
-        installed: &'a HashSet<PathBuf>,
+        installed: &'a HashSet<OsString>,
     },
 }
 
@@ -5040,7 +5041,7 @@ fn enumerate_dll_type_defs_cached(
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
     match cache {
-        DllCache::Installed { cache, installed } if installed.contains(path) => {
+        DllCache::Installed { cache, installed } if installed.contains(path.as_os_str()) => {
             installed_dll_type_defs(cache, path, observer)
         }
         DllCache::Installed { .. } | DllCache::Unused => {
@@ -10300,7 +10301,7 @@ mod tests {
             entries.sort();
             entries
         };
-        let all = HashSet::from([dll.clone()]);
+        let all = HashSet::from([dll.clone().into_os_string()]);
         let none = HashSet::new();
         let through = |installed| DllCache::Installed {
             cache: &cache,
@@ -10340,6 +10341,7 @@ mod tests {
         );
         // Asked as installed, the cache serves the planted entry.
         let stamp = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
+        assert!(!stamp.racy, "precondition: the DLL has settled");
         let cold_names = names(&cold);
         cache.get_or_populate(&dll, stamp, || Some((cold, ReadOf { stamp, digest: 0 })));
         let cached = entries();

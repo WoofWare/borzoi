@@ -212,7 +212,7 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
         .filter(|dll| expected.contains(dll))
         .chain(dlls.iter().filter(|dll| !expected.contains(dll)))
         .filter(|dll| {
-            let installed = HashSet::from([(*dll).clone()]);
+            let installed = HashSet::from([(*dll).into()]);
             let observer = Observer::new();
             build_env_from_dll_paths(
                 std::iter::once(dll.as_path()),
@@ -339,7 +339,7 @@ fn committed_version(dll: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
     let mut below = dll.strip_prefix(folder).unwrap().components();
     let version = folder.join(below.next()?).join(below.next()?);
     crate::common::host_fs::metadata(version.join(".nupkg.metadata"))
-        .is_ok()
+        .is_ok_and(|marker| marker.is_file())
         .then_some(version)
 }
 
@@ -390,7 +390,7 @@ fn assert_no_racy_stamp(dlls: &[PathBuf]) {
 /// recorded. (The cache's staleness check `stat`s each DLL outside it.)
 fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
     let observer = Observer::new();
-    let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
+    let installed: HashSet<std::ffi::OsString> = dlls.iter().map(Into::into).collect();
     let (env, kept) = build_env_from_dll_paths(
         dlls.iter().map(PathBuf::as_path),
         DllCache::Installed {

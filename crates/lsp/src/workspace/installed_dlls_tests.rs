@@ -1,7 +1,8 @@
 //! Which DLLs an env build may serve from the assembly cache
 //! ([`cache_eligible`]), and by which version, held to a naive reference
-//! over path components. A DLL whose path, `..` resolved, lies strictly
-//! inside `packs/<pack>/<version>` of the dotnet root, matched exactly, is a
+//! over path components. A DLL is eligible only if its path is its
+//! components joined by single separators, none of them `.` or `..`. One
+//! that lies strictly inside `packs/<pack>/<version>` of the dotnet root, matched exactly, is a
 //! reference pack's if its case-folded path lies under no package folder's.
 //! One in none of the dotnet root's layouts, strictly inside
 //! `<id>/<version>` of a package folder, is that package version's if its
@@ -16,8 +17,9 @@
 //! relative to the dotnet root (a sibling, the root itself, an ancestor,
 //! inside the root outside any version, `packs`, `packs/<pack>`, inside each
 //! of the three version layouts at depth one to three, and a dotnet root
-//! inside a package version); how the folder and the DLL are spelt (as
-//! they are, through `..`, with a trailing slash, in another case); and
+//! inside a package version); how the root, the folder and the DLL are each
+//! spelt (as they are, through `.` or `..`, with a doubled or trailing
+//! separator, in another case); and
 //! where the DLL lies (in a pack version at each depth, in a package
 //! version under the folder, or in neither). Then every ordered pair of
 //! package folders, one inside another's version included, and one folder
@@ -94,19 +96,23 @@ fn dll_positions(root: &str, folder: &str) -> Vec<String> {
     ]
 }
 
-/// A spelling of `path`: as it is, through `..`, with a trailing slash, or
-/// in another case.
+/// A spelling of `path`: as it is, through `..` or `.`, with a doubled or
+/// trailing separator, or in another case.
 #[derive(Clone, Copy, Debug)]
 enum Spelling {
     Plain,
     Dotdot,
+    Dot,
+    DoubledSlash,
     TrailingSlash,
     Case,
 }
 
-const SPELLINGS: [Spelling; 4] = [
+const SPELLINGS: [Spelling; 6] = [
     Spelling::Plain,
     Spelling::Dotdot,
+    Spelling::Dot,
+    Spelling::DoubledSlash,
     Spelling::TrailingSlash,
     Spelling::Case,
 ];
@@ -116,6 +122,16 @@ fn spell(path: &str, spelling: Spelling) -> String {
         Spelling::Plain => path.to_string(),
         // `/r/x/../dotnet/…`: through a sibling and back.
         Spelling::Dotdot => path.replacen("/r/", "/r/x/../", 1),
+        // Before the last name, so that a DLL's version is reached plainly.
+        Spelling::Dot | Spelling::DoubledSlash => {
+            let (above, name) = path.rsplit_once('/').unwrap();
+            let between = if matches!(spelling, Spelling::Dot) {
+                "/./"
+            } else {
+                "//"
+            };
+            format!("{above}{between}{name}")
+        }
         Spelling::TrailingSlash => format!("{path}/"),
         Spelling::Case => path.replace("packs", "PACKS").replace("nuget", "NuGet"),
     }
@@ -154,6 +170,9 @@ fn folded(path: &str) -> Vec<String> {
 /// The reference ([the module's docs](self)).
 fn eligible(dll: &str, root: Option<&str>, folders: &[String]) -> Option<Eligible> {
     let path = components(dll);
+    if dll != format!("/{}", path.join("/")) {
+        return None;
+    }
     let version = |name: &String| name.starts_with(|c: char| c.is_ascii_digit());
     let holding: BTreeSet<Vec<String>> = folders
         .iter()
@@ -242,7 +261,7 @@ fn check(root: &str, folders: &[String], dlls: &[String]) -> BTreeMap<PathBuf, E
         )
         .dlls()
         .iter()
-        .cloned()
+        .map(PathBuf::from)
         .collect();
     let packs: BTreeSet<PathBuf> = cached
         .iter()
@@ -257,42 +276,53 @@ fn check(root: &str, folders: &[String], dlls: &[String]) -> BTreeMap<PathBuf, E
 fn the_cache_takes_exactly_the_pack_and_package_dlls_one_version_speaks_for() {
     let mut cases = 0;
     let mut cached = 0;
-    let mut sibling = Vec::new();
+    let mut siblings = Vec::new();
     for (root, positions) in [
         (ROOT, folder_positions(ROOT)),
         (NESTED_ROOT, vec![NESTING_FOLDER.to_string()]),
     ] {
         for folder in &positions {
-            for folder_spelling in SPELLINGS {
-                for dll_spelling in SPELLINGS {
-                    let folders = vec![spell(folder, folder_spelling)];
-                    let dlls: Vec<String> = dll_positions(root, folder)
-                        .iter()
-                        .map(|dll| spell(dll, dll_spelling))
-                        .collect();
-                    let installed = check(root, &folders, &dlls);
-                    cases += 1;
-                    cached += installed.len();
-                    if root == ROOT
-                        && folder == "/r/nuget"
-                        && matches!(folder_spelling, Spelling::Plain)
-                        && matches!(dll_spelling, Spelling::Plain)
-                    {
-                        sibling = installed.into_values().collect();
+            for root_spelling in SPELLINGS {
+                for folder_spelling in SPELLINGS {
+                    for dll_spelling in SPELLINGS {
+                        let folders = vec![spell(folder, folder_spelling)];
+                        let dlls: Vec<String> = dll_positions(root, folder)
+                            .iter()
+                            .map(|dll| spell(dll, dll_spelling))
+                            .collect();
+                        let installed = check(&spell(root, root_spelling), &folders, &dlls);
+                        cases += 1;
+                        cached += installed.len();
+                        let same_path = |spelling| !matches!(spelling, Spelling::Case);
+                        if root == ROOT
+                            && folder == "/r/nuget"
+                            && same_path(root_spelling)
+                            && same_path(folder_spelling)
+                            && matches!(dll_spelling, Spelling::Plain)
+                        {
+                            siblings.push((
+                                (root_spelling, folder_spelling),
+                                installed.into_values().collect::<Vec<_>>(),
+                            ));
+                        }
                     }
                 }
             }
         }
     }
     // Liveness: beside a sibling package folder, every pack DLL and the
-    // package's is cached.
-    sibling.sort_by_key(|eligible| *eligible != Eligible::Pack);
+    // package's is cached, however the root and the folder are spelt: the
+    // rule on spelling is about the DLL's own path.
     let package = Eligible::Package(PathBuf::from("/r/nuget/pkg/2.0.0"));
     let mut all = vec![Eligible::Pack; 4];
     all.push(package);
-    assert_eq!(sibling, all, "the DLLs beside a sibling folder");
+    assert_eq!(siblings.len(), 25);
+    for (spellings, mut sibling) in siblings {
+        sibling.sort_by_key(|eligible| *eligible != Eligible::Pack);
+        assert_eq!(sibling, all, "(root, folder) spelt {spellings:?}");
+    }
     assert!(
-        cases > 250 && cached > 300,
+        cases > 3000 && cached > 1500,
         "{cases} cases, {cached} cached"
     );
 }

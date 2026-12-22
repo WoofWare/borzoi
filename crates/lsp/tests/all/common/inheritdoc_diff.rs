@@ -94,7 +94,8 @@ pub fn build_env(
     references: &[PathBuf],
     cache: &AssemblyCache,
 ) -> (Arc<AssemblyEnv>, Vec<PathBuf>) {
-    let installed: std::collections::HashSet<PathBuf> = references.iter().cloned().collect();
+    let installed: std::collections::HashSet<std::ffi::OsString> =
+        references.iter().map(Into::into).collect();
     let (env, kept) = build_env_from_dll_paths(
         references.iter().map(PathBuf::as_path),
         DllCache::Installed {

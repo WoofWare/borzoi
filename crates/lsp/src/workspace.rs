@@ -53,6 +53,7 @@ use borzoi_msbuild::observed::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
@@ -852,15 +853,18 @@ pub struct CacheChecks {
 /// it, and only once each marker is found unmoved across the reads.
 #[derive(Debug)]
 pub struct InstalledDlls {
-    dlls: HashSet<PathBuf>,
+    /// Each by its spelling: paths equal as [`Path`]s may be spelt apart, and
+    /// only the spelling judged is eligible.
+    dlls: HashSet<OsString>,
     markers: HashMap<PathBuf, Option<Stamp>>,
     /// The package version each package's DLL among `dlls` lies in.
     packaged: Vec<(PathBuf, PathBuf)>,
 }
 
 impl InstalledDlls {
-    /// The DLLs the build may serve from the assembly cache.
-    pub fn dlls(&self) -> &HashSet<PathBuf> {
+    /// The DLLs the build may serve from the assembly cache, each by its
+    /// spelling.
+    pub fn dlls(&self) -> &HashSet<OsString> {
         &self.dlls
     }
 }
@@ -906,6 +910,14 @@ enum Eligible {
 /// folders, the version the partition chose is not the only one whose
 /// commit marker could speak for the DLL. Nothing is eligible where a
 /// dotnet root or package folder is not absolute.
+///
+/// A DLL is eligible only if its own path is spelt as its components
+/// ([`spelt_as_components`]), however the roots are spelt. So the version
+/// directory it is placed in, and with it the commit marker, is a leading
+/// part of the path opened: no `..` reached the DLL through a link that
+/// leads elsewhere. And no two eligible paths are equal but spelt apart, so
+/// each has one entry in the cache, looked up by the same spelling
+/// ([`InstalledDlls`]).
 fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashMap<PathBuf, Eligible> {
     if !roots.all_absolute {
         return HashMap::new();
@@ -918,9 +930,10 @@ fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashMap<PathBuf, Eligib
         .collect();
     let versions = immutable.versions(std::iter::empty());
     dlls.iter()
+        .filter(|dll| spelt_as_components(dll.as_os_str().as_encoded_bytes()))
         .filter_map(|dll| {
             let (version, layout) = versions.placing(dll)?;
-            let key = path_key(dll);
+            let key = crate::paths::path_dedup_key(dll);
             let holding = folders
                 .iter()
                 .filter(|folder| key.as_path().starts_with(folder.as_path()))
@@ -1956,14 +1969,14 @@ impl Workspace {
         for (dll, eligible) in cache_eligible(&roots, dlls) {
             match eligible {
                 Eligible::Pack => {
-                    vouched.insert(dll);
+                    vouched.insert(dll.into_os_string());
                 }
                 Eligible::Package(version) => {
                     let marker = markers
                         .get(&version)
                         .expect("a package version a DLL lies in has its marker's verdict");
                     if marker.is_some() {
-                        vouched.insert(dll.clone());
+                        vouched.insert(dll.clone().into_os_string());
                         packaged.push((dll, version));
                     }
                 }
@@ -2048,7 +2061,7 @@ impl Workspace {
         for read in reads.reads() {
             let served = answered(&read.observation) && a_fact(&read.observation);
             assert!(
-                !(installed.dlls.contains(&read.path) && served)
+                !(installed.dlls.contains(read.path.as_os_str()) && served)
                     || exempt.contains(read.path.as_path()),
                 "a DLL the env build trusted is confirmed by its bytes: {read:?}"
             );
