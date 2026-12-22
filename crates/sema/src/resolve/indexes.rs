@@ -80,6 +80,11 @@ pub(super) struct Indexes {
     /// error-level attribute, for those that may carry one anywhere
     /// ([`CaseAttributes`](super::model::CaseAttributes)).
     pub(super) case_attributes: HashMap<DefId, super::model::CaseAttributes>,
+    /// Each in-file exception constructor whose own container had already
+    /// declared a non-generic type of its name when it was declared. FCS
+    /// reads a bare use of such a name through the type table, which the
+    /// walk does not model ([`Resolver::bare_value_evicted`](crate::resolve::Resolver::bare_value_evicted)).
+    pub(super) exceptions_after_type: HashSet<DefId>,
     /// Each def interned under a module whose attributes may be error-level,
     /// to the innermost such module's container path
     /// ([`OpenScope::attributed_module`](super::open_scope::OpenScope::attributed_module)).
