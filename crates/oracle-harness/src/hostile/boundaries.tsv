@@ -50,19 +50,19 @@ crates/corpus-diff/tests/project_resolution.rs	pending	2
 crates/corpus-diff/tests/project_resolution/fcs_dump_boundary.rs	draws	fcs_dump_project=fs+change+name+spelling+source;fcs_dump_wire=wire
 crates/corpus-diff/tests/project_resolution/source_reference_gen.rs	pending	2
 crates/corpus-diff/tests/project_resolution/walk_audit_grid.rs	not-applicable	a coverage grid over one spelling per child variant of the member-head views, which asserts what the reader reads, not any value it commits; no name, spelling or source value changes which child lists it reads
-crates/cst/src/directives/driver.rs	pending	3
-crates/cst/src/directives/expr.rs	pending	3
-crates/cst/src/directives/line.rs	pending	3
-crates/cst/src/directives/line_store.rs	pending	3
-crates/cst/src/language_version.rs	pending	3
+crates/cst/src/directives/driver.rs	draws	driver_source=source
+crates/cst/src/directives/expr.rs	not-applicable	its inputs are trees of a closed condition grammar (`!`, `&&` and `||` over identifiers of the lexer's shape or of a four-name universe), the canonical one-line text each prints, and short ASCII condition texts, each read by the condition parser and evaluator alone; no hostile name, path, file state, environment or wire value reaches them, and the hostile source text of a whole file reaches the condition parser through the driver's `#if` lines, which directives/driver.rs's driver_source census grades
+crates/cst/src/directives/line.rs	draws	line_source=source
+crates/cst/src/directives/line_store.rs	not-applicable	its inputs are stores of `#line` directives built in ascending order from a closed range of gaps and line numbers and a closed pair of file names, and queries over a closed range of lines; the store carries a directive's file name and never reads it, so no hostile name, path, file state, environment, wire value or source text reaches it, and the text the directives come from is the driver_source and line_source censuses' to grade
+crates/cst/src/language_version.rs	draws	lang_version_values=value
 crates/cst/src/lexer/numeric.rs	not-applicable	holds the numeric scanner to its own set-based reference over strings of the characters the numeric rules of lex.fsl are spelled in, after a literal of each shape, and over every ASCII character after each such literal and each radix, exponent or separator opening; both read one string and nothing else, so no hostile name, path, file state, environment or wire value reaches them, and what FCS reads of those strings is lexer_numeric_glued_grid's to grade
-crates/cst/src/lexfilter/position_tests.rs	pending	3
-crates/cst/src/lexfilter/undentation_tests.rs	pending	3
+crates/cst/src/lexfilter/position_tests.rs	draws	position_source=source
+crates/cst/src/lexfilter/undentation_tests.rs	not-applicable	its inputs are offside context stacks, contexts and positions drawn from closed tables of the lex-filter's context kinds and small line and column ranges, under each pair of language gates; the cache-accelerated walk reads no text, so no hostile name, path, file state, environment, wire value or source text reaches it, and the source text the lex-filter builds such stacks from is the lexer and parser harnesses' to grade
 crates/cst/src/parser/escapes.rs	not-applicable	holds the escape scanners of single-quote literal bodies to the sum of what each piece of a body owes, over every body of up to two pieces from a closed table of literal characters and escapes at each boundary value the scanners draw, and the byte-char classifier over every trigraph, `\x` and `\u` value and the boundary values of the plain and `\U` forms; both read one string and nothing else, so no hostile name, path, file state, environment or wire value reaches them, and what FCS reports for those literals is the parser differentials' to grade
-crates/cst/src/parser/tests/expressions.rs	pending	3
-crates/cst/src/parser/tests/tabs.rs	pending	3
-crates/cst/src/parser/tree_builder.rs	pending	3
-crates/cst/src/parser/warn_directives.rs	pending	3
+crates/cst/src/parser/tests/expressions.rs	draws	operator_chain_source=source
+crates/cst/src/parser/tests/tabs.rs	draws	tabs_source=source
+crates/cst/src/parser/tree_builder.rs	not-applicable	its inputs are sequences of builder operations (tokens of four fixed texts, of none to two bytes, node starts and finishes, checkpoints and wraps) held to rowan's flattening of the same operations; the builder reads lengths and kinds and no text, so no hostile name, path, file state, environment, wire value or source text reaches it, and the parser that drives it over source text is the parser harnesses' to grade
+crates/cst/src/parser/warn_directives.rs	draws	warn_directive_source=source
 crates/cst/tests/all/facade_properties/mod.rs	pending	3
 crates/cst/tests/all/fcs_divergence.rs	pending	3
 crates/cst/tests/all/fcs_record_stack_bound.rs	pending	3
