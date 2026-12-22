@@ -1,14 +1,15 @@
 //! Exhaustive checks of the names the printer spells, beside the generator's
-//! random ones: every keyword in every position a name can take, and every
-//! short operator spelling in every position an operator can take.
+//! random ones: every keyword in each position [`name_positions`] and
+//! [`typar_positions`] give a name, and every short operator spelling in every
+//! position an operator can take.
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator, TyparName,
     UnionCaseName, ValueName,
 };
 use borzoi_print::tree::{
-    Const, ExceptionDefn, ForDirection, ModuleBody, RecordField, Type, TypeRepr, UnionCase,
-    UnionField,
+    Const, ExceptionDefn, ForDirection, ModuleBody, RecordField, Type, TypeArgs, TypeRepr,
+    UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::DefaultVersion;
@@ -116,7 +117,10 @@ fn let_decl(head: BindingHead, body: Expr) -> ModuleDecl {
     ))))
 }
 
-/// A file using `id` in every position a name takes. A union case's or an
+/// A file using `id` in many of the positions a name takes, the head of each
+/// form of type application among them. Those it leaves to the generator's
+/// random names include a computation expression's builder, an accessor
+/// shorthand's path, and what a `use` or an `as` binds. A union case's or an
 /// exception's name takes `id` only where F# admits it there; `C` stands in
 /// elsewhere, with `id` its field's name.
 fn name_positions(id: &Ident) -> ImplFile {
@@ -129,7 +133,13 @@ fn name_positions(id: &Ident) -> ImplFile {
     let path = LongIdent(Vec1::new(id.clone(), vec![id.clone()]));
     let ty = Type::App {
         head: single(id),
-        args: Vec1::new(Type::Name(path.clone()), Vec::new()),
+        args: TypeArgs::Angle(Vec1::new(
+            Type::App {
+                head: single(id),
+                args: TypeArgs::Postfix(Box::new(Type::Name(path.clone()))),
+            },
+            Vec::new(),
+        )),
     };
     let decls = vec![
         ModuleDecl::Open(path.clone()),
@@ -323,7 +333,7 @@ fn report(failures: Vec<String>) {
 }
 
 #[test]
-fn every_keyword_round_trips_in_every_name_position() {
+fn every_keyword_round_trips_in_each_tabled_name_position() {
     let fcs = fcs_keywords();
     for expected in ["type", "params", "__token_OEND", "__SOURCE_FILE__"] {
         assert!(

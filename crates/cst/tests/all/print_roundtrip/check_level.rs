@@ -369,6 +369,12 @@ const PAIRS: &[Pair] = &[
         verdict: "differ definitions",
     },
     Pair {
+        name: "a measure product as the printer writes it",
+        original: "open FSharp.Data.UnitSystems.SI.UnitNames\n[<Measure>] type j = newton metre\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
         name: "a let's lambda as the printer writes it",
         original: "let x = fun (1.0 | 2.0) -> 1\n",
         printing: Printing::Printer,
@@ -1130,6 +1136,23 @@ fn the_lowering_declines_a_bindings_lambda_the_printer_would_not_write() {
         .map(|(text, _)| *text)
         .collect();
     assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// A type applied postfix to one argument lowers to the postfix form, which
+/// F#'s checker reads as a product where the types are measures; in angle
+/// brackets, to the angle form.
+#[test]
+fn a_postfix_type_application_keeps_its_form() {
+    let measure = "open FSharp.Data.UnitSystems.SI.UnitNames\n[<Measure>] type j = newton metre\n";
+    let printed = print_impl_file(&lower_whole(measure, SourceKind::File).expect("lowers whole"));
+    assert!(
+        printed.contains(" j = ((newton) metre)\n"),
+        "printed as {printed:?}"
+    );
+    let postfix = lower_whole("type a = int list\n", SourceKind::File);
+    let angle = lower_whole("type a = list<int>\n", SourceKind::File);
+    assert!(postfix.is_some() && angle.is_some());
+    assert_ne!(postfix, angle);
 }
 
 /// A binding's lambda is bare, so it runs to the binding's end: an `in`, or
