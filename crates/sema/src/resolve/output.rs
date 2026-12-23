@@ -144,6 +144,11 @@ impl Output {
             export_decls,
         } = self;
         let unplaced_types = unplaced_types(&prescan, &placed_types);
+        debug_assert_eq!(
+            prescan.own_type_simple_names,
+            super::model::own_type_simple_names(&placed_types, &unplaced_types),
+            "a file's own type names are its placed and unplaced types' names"
+        );
         let OpenContributions {
             root,
             module_opens,
@@ -163,7 +168,6 @@ impl Output {
             local_defs,
             surface: FileSurface {
                 defs: declaration_defs,
-                own_type_simple_names: prescan.own_type_simple_names,
                 placed_types,
                 unplaced_types,
                 unplaced_type_places: HashMap::default(),
