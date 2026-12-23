@@ -333,10 +333,22 @@ impl ReferencesClass {
                     "references refused with another code: {message}"
                 );
                 match hover {
-                    HoverClass::Explains(reason) if message.ends_with(reason.as_str()) => {
+                    HoverClass::Explains(reason)
+                        if message == format!("{}\n\n{reason}", references::UNIDENTIFIED) =>
+                    {
                         ReferencesClass::RefusedWithHoversReason
                     }
-                    _ => ReferencesClass::RefusedOtherwise,
+                    _ => {
+                        // A name hover does not explain is refused as one the
+                        // analyzer could not identify only where hover shows
+                        // an expression's type over a served deferral.
+                        assert!(
+                            !message.starts_with(references::UNIDENTIFIED)
+                                || matches!(hover, HoverClass::TypeOnly),
+                            "refused as an unidentified name beside {hover:?}: {message}"
+                        );
+                        ReferencesClass::RefusedOtherwise
+                    }
                 }
             }
         }
@@ -552,24 +564,74 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
         };
         (class, answers.hover.clone())
     };
-    // `Length` in no project: hover explains, references answers `[]`
-    // (FCS binds `String.Length` there and has a use under the cursor).
+    // Wherever hover explains, references refuses with hover's reason, in
+    // both declaration modes.
+    let unrefused: Vec<String> = by_situation
+        .iter()
+        .flat_map(|(situation, cursors)| cursors.iter().map(move |c| (situation, c)))
+        .filter(|(_, (_, _, a))| matches!(a.hover, HoverClass::Explains(_)))
+        .filter(|(_, (_, _, a))| {
+            [a.with_declaration, a.without_declaration]
+                != [ReferencesClass::RefusedWithHoversReason; 2]
+        })
+        .map(|(situation, (file, byte, a))| format!("{situation:?}, {file} at {byte}: {a:?}"))
+        .collect();
+    assert!(unrefused.is_empty(), "{}", unrefused.join("\n"));
+    // And nowhere else in this table: no cursor hover does not explain is
+    // refused (it holds no cursor where hover shows a type over a served
+    // deferral, which is refused too).
+    let refused_elsewhere: Vec<String> = by_situation
+        .iter()
+        .flat_map(|(situation, cursors)| cursors.iter().map(move |c| (situation, c)))
+        .filter(|(_, (_, _, a))| !matches!(a.hover, HoverClass::Explains(_)))
+        .filter(|(_, (_, _, a))| {
+            [a.with_declaration, a.without_declaration].contains(&ReferencesClass::RefusedOtherwise)
+        })
+        .map(|(situation, (file, byte, a))| format!("{situation:?}, {file} at {byte}: {a:?}"))
+        .collect();
+    assert!(
+        refused_elsewhere.is_empty(),
+        "{}",
+        refused_elsewhere.join("\n")
+    );
+    // `Length` in no project: hover explains, and references refuses with
+    // its reason (FCS binds `String.Length` there and has a use under the
+    // cursor, so `[]` would be false).
     let length = empty_beside(Situation::NoProject, at("Length", 0), true);
     assert!(
-        matches!(length, (ReferencesClass::Empty, HoverClass::Explains(_))),
+        matches!(
+            length,
+            (
+                ReferencesClass::RefusedWithHoversReason,
+                HoverClass::Explains(_)
+            )
+        ),
         "{length:?}"
     );
-    // A deferral (`nowhere`), whitespace, a byte where hover shows only a
-    // type (the literal `1` of `unusedPublic`), and an unrecorded identifier
-    // (the named argument `used` of `C.M`).
-    for (what, byte) in [
-        ("an unbound name", at("nowhere", 0)),
-        ("whitespace", at("let e", 3)),
-        ("a byte where hover shows only a type", at("= 1\n", 2)),
-        ("an unrecorded identifier", at("C.M(used", 4)),
+    // A deferral (`nowhere`) and an unrecorded identifier (the named
+    // argument `used` of `C.M`) are refused; whitespace, and a byte where
+    // hover shows only a type (the literal `1` of `unusedPublic`), still
+    // answer `[]`.
+    for (what, byte, expected) in [
+        (
+            "an unbound name",
+            at("nowhere", 0),
+            ReferencesClass::RefusedWithHoversReason,
+        ),
+        (
+            "an unrecorded identifier",
+            at("C.M(used", 4),
+            ReferencesClass::RefusedWithHoversReason,
+        ),
+        ("whitespace", at("let e", 3), ReferencesClass::Empty),
+        (
+            "a byte where hover shows only a type",
+            at("= 1\n", 2),
+            ReferencesClass::Empty,
+        ),
     ] {
         let (class, _) = empty_beside(Situation::NoProject, byte, true);
-        assert_eq!(class, ReferencesClass::Empty, "{what}");
+        assert_eq!(class, expected, "{what}");
     }
     assert!(
         matches!(

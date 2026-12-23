@@ -2785,15 +2785,28 @@ fn ok_response<T: serde::Serialize>(id: RequestId, value: &T) -> Response {
     }
 }
 
-/// The response to find-references: its list; `null` where the document's
-/// text is not the request's to read
-/// ([`crate::handlers::references::UsesUnknown::NoText`]); and `[]` for
-/// every other reason there is no list.
+/// The response to find-references: its list; the error `RequestFailed` where
+/// the handler's reason is one it refuses with
+/// ([`crate::handlers::references::UsesUnknown::refusal`]); `null` where the
+/// document's text is not the request's to read
+/// ([`crate::handlers::references::UsesUnknown::NoText`]); and `[]` for every
+/// other reason there is no list.
 fn references_response(
     id: RequestId,
     answer: &Result<Vec<lsp_types::Location>, crate::handlers::references::UsesUnknown>,
 ) -> Response {
     use crate::handlers::references::UsesUnknown;
+    if let Err(why) = answer
+        && let Some(message) = why.refusal()
+    {
+        let _span = tracing::info_span!(
+            "lsp.response_serialize",
+            method = References::METHOD,
+            result_count = 0_i64,
+        )
+        .entered();
+        return err_response(id, lsp_server::ErrorCode::RequestFailed, message);
+    }
     let value = match answer {
         Ok(locations) => Some(locations.as_slice()),
         Err(UsesUnknown::NoText) => None,
@@ -2904,6 +2917,41 @@ mod tests {
 
         let span = trace.only_span("lsp.response_enqueue");
         assert_eq!(span.field("method"), Some(References::METHOD));
+    }
+
+    /// A name the analyzer did not identify is refused with `RequestFailed`,
+    /// whose message is the fixed sentence, a blank line, then the reason
+    /// hover explains; every other reason is answered as a value.
+    #[test]
+    fn references_refuse_only_an_unidentified_name() {
+        use crate::handlers::definition_availability::{
+            Analysis, DefinitionUnavailable, UnavailableReason,
+        };
+        use crate::handlers::references::{UNIDENTIFIED, UsesUnknown};
+        let unavailable = || DefinitionUnavailable {
+            reason: UnavailableReason::UnboundName,
+            analysis: Analysis::SingleFile,
+        };
+        let refused =
+            references_response(RequestId::from(1), &Err(UsesUnknown::Symbol(unavailable())));
+        let error = refused.response_result.expect_err("a refusal");
+        assert_eq!(error.code, lsp_server::ErrorCode::RequestFailed as i32);
+        assert_eq!(
+            error.message,
+            format!(
+                "{UNIDENTIFIED}\n\n{}",
+                unavailable().explain_without_heading()
+            )
+        );
+        for (why, value) in [
+            (UsesUnknown::NoName, serde_json::json!([])),
+            (UsesUnknown::UndecidedDefines, serde_json::json!([])),
+            (UsesUnknown::NotAnalysed, serde_json::json!([])),
+            (UsesUnknown::NoText, serde_json::Value::Null),
+        ] {
+            let answered = references_response(RequestId::from(1), &Err(why.clone()));
+            assert_eq!(answered.response_result.ok(), Some(value), "{why:?}");
+        }
     }
 
     #[test]
