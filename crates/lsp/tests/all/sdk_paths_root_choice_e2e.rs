@@ -16,9 +16,8 @@
 //! only an SDK version the pin does not admit, or no SDK at all.
 //!
 //! The first root is the host root, `$DOTNET_ROOT`, with a launcher and
-//! hostfxr of its own, and the real build is started with its launcher:
-//! discovery commits only a pick in the host root (#1622), so a case whose
-//! pick lies in the second root declines.
+//! hostfxr of its own, and the real build is started with its launcher,
+//! which runs a pick in either root: discovery commits each (#1664).
 #![cfg(unix)]
 
 use std::os::unix::fs::symlink;
@@ -34,14 +33,6 @@ use borzoi_msbuild::{SdkResolution, SdkResolveError, SdkVersion};
 use borzoi_spawn::BoundedCommand;
 
 const SDK: &str = "Contoso.Sdk";
-
-/// Whether discovery commits to a resolution (a root, or `NotFound`) or
-/// declines.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Verdict {
-    Commits,
-    Declines,
-}
 
 /// What a root holds.
 #[derive(Clone, Copy, Debug)]
@@ -146,23 +137,20 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
     let base = host_fs::canonicalize(scratch.path()).unwrap();
     let nuget = base.join("nuget");
     std::fs::create_dir_all(&nuget).unwrap();
-    // Each case's roots, and whether discovery commits there. The first root
-    // is the host root, so discovery names the host root whose hostfxr
-    // confirms the pick (#1455), and commits where the pick lies in it; a
-    // pick in the second root lies outside it and declines (#1622). Every
-    // case but the last commits, so the comparison below is not held by
-    // declines alone.
+    // Each case's roots. The first root is the host root, whose hostfxr
+    // confirms the pick (#1455) wherever it lies, its launcher running it:
+    // every case commits, so the comparison below is not held by declines.
     let cases = [
         // #912: the first root runs an SDK without the name.
-        (Root::WithoutName, Root::WithName, Verdict::Commits),
-        (Root::WithName, Root::WithoutName, Verdict::Commits),
-        (Root::WithName, Root::WithName, Verdict::Commits),
-        (Root::Empty, Root::WithName, Verdict::Declines),
-        (Root::BelowThePin, Root::WithName, Verdict::Declines),
-        (Root::BelowThePin, Root::WithoutName, Verdict::Declines),
+        (Root::WithoutName, Root::WithName),
+        (Root::WithName, Root::WithoutName),
+        (Root::WithName, Root::WithName),
+        (Root::Empty, Root::WithName),
+        (Root::BelowThePin, Root::WithName),
+        (Root::BelowThePin, Root::WithoutName),
     ];
     let mut failures = Vec::new();
-    for (index, (first, second, verdict)) in cases.iter().enumerate() {
+    for (index, (first, second)) in cases.iter().enumerate() {
         let case = base.join(format!("case{index}"));
         let host = case.join("first");
         write_root(&real, &host, *first, "first");
@@ -211,25 +199,13 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
             Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {
                 Some(None)
             }
-            // A decline makes no claim. The cases pinned to decline do so
-            // because the pick lies outside the host root.
             other => {
-                println!("{first:?}, {second:?}: we decline: {other:?}");
-                if !matches!(&other, Err(SdkResolveError::UnsupportedLayout { reason })
-                    if reason.contains("outside the .NET host's install"))
-                {
-                    failures.push(format!(
-                        "{first:?}, {second:?}: declines for another reason: {other:?}"
-                    ));
-                }
+                failures.push(format!(
+                    "{first:?}, {second:?}: expected discovery to commit, got {other:?}"
+                ));
                 None
             }
         };
-        if ours.is_some() != (*verdict == Verdict::Commits) {
-            failures.push(format!(
-                "{first:?}, {second:?}: expected discovery to be {verdict:?}, got {ours:?}"
-            ));
-        }
         let theirs = built(&dotnet, &project);
         println!("{first:?}, {second:?}: ours {ours:?}, MSBuild {theirs:?}");
         if let Some(ours) = ours
