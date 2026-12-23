@@ -487,7 +487,9 @@ pub struct SdkOracle {
     /// handed them ([`lift_order_target`]).
     pub order_target: String,
     /// Whether that order reads the items' `CompileOrder`: whether the SDK's own
-    /// F# targets define `FSharpSourceCodeCompileOrder`.
+    /// F# targets define `FSharpSourceCodeCompileOrder`. Where they do not, the
+    /// walk declines a fixture that writes one, as nearly every fixture does, so
+    /// no commit is owed there ([`Graded::failures`]).
     pub sorts: bool,
 }
 
@@ -743,6 +745,10 @@ impl Graded {
         if let Some(missing) = self.missing_sdks() {
             return vec![missing];
         }
+        let sorts = |version: &str| {
+            let mut sdks = shared().sdks.iter();
+            sdks.any(|sdk| sdk.version == version && sdk.sorts)
+        };
         let failures: Vec<String> = self
             .0
             .iter()
@@ -750,6 +756,7 @@ impl Graded {
                 (Verdict::Wrong(how), _) => Some(format!("SDK {version}: {how}")),
                 // There is no order to have owed or withheld.
                 (Verdict::Rejected, Expect::Commits(commits)) if !commits.under(*major) => None,
+                (Verdict::Declined, Expect::Commits(_)) if !sorts(version) => None,
                 (_, Expect::Commits(commits)) => {
                     let expected = if commits.under(*major) {
                         Verdict::Exact
@@ -778,8 +785,9 @@ pub enum Expect {
     Commits(Commits),
 }
 
-/// Which SDKs a fixture's order commits under, named by major version: every
-/// SDK of `from_major` or later, or none.
+/// Which SDKs a fixture's order commits under, of those whose targets sort
+/// ([`SdkOracle::sorts`]), named by major version: every SDK of `from_major` or
+/// later, or none.
 #[derive(Debug, Clone, Copy)]
 pub struct Commits {
     pub from_major: Option<u32>,
