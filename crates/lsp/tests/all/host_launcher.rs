@@ -7,14 +7,17 @@
 //! of build: the on-demand restore, and the C# sidecar.
 //!
 //! Each install here is a directory whose `dotnet` is a script that records the
-//! install's name and what it was asked to run, and fails. No install holds an
-//! SDK, and the project names none, so the root its packs are read from is the
-//! first one `global.json` lists (`Workspace::dotnet_root_for_project`).
+//! install's name and what it was asked to run, and fails. Two things part the
+//! root a project's packs are read from (`Workspace::dotnet_root_for_project`)
+//! from the host's: where no install holds an SDK, and the project names none,
+//! it is the first root `global.json` lists; and where the host's SDK is a link
+//! into another install, it is that install.
 //!
 //! The restore is started with the environment the server was given, and the
 //! sidecar with the server process's own. So that a `dotnet` found on `PATH`
-//! would be recorded whichever started it, the layouts run in a child copy of
-//! the tests, whose own `PATH` holds one such install and nothing else.
+//! would be recorded whichever started it, the layouts of the first kind run in
+//! a child copy of the tests, whose own `PATH` holds one such install and
+//! nothing else.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -235,4 +238,55 @@ fn every_layout() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Where the host root's SDK is a link into another install, as each of Nix's
+/// combined .NET is, the project's packs are that install's, and it has a
+/// `dotnet` of its own. The builds are still started with the host root's,
+/// which SDK discovery asked hostfxr about: the other knows none of the host
+/// root's other SDKs or runtimes.
+#[test]
+fn an_sdk_linked_from_another_install_is_built_with_the_host_root_s_dotnet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scratch = host_fs::canonicalize(tmp.path()).unwrap();
+    let [host, store] = ["host", "store"].map(|name| {
+        let dir = scratch.join(name);
+        install(&scratch, &dir, Launcher::Own);
+        dir
+    });
+    crate::common::hostfxr::host_fxr(&host);
+    let entry = Path::new("sdk/10.0.100");
+    let sdk = store.join(entry);
+    for file in ["dotnet.dll", "MSBuild.dll"] {
+        write(&sdk.join(file), "");
+    }
+    for file in ["Sdk.props", "Sdk.targets"] {
+        write(
+            &sdk.join("Sdks/Microsoft.NET.Sdk/Sdk").join(file),
+            "<Project />",
+        );
+    }
+    std::fs::create_dir_all(host.join("sdk")).unwrap();
+    std::os::unix::fs::symlink(&sdk, host.join(entry)).unwrap();
+    let project = scratch.join("work/App.fsproj");
+    write(&project, r#"<Project Sdk="Microsoft.NET.Sdk" />"#);
+    let home = scratch.join("home");
+    crate::common::seed_user_nuget_config(&home);
+
+    let mut workspace = crate::common::workspace(SdkDiscoveryEnv {
+        dotnet_root: Some(host),
+        nuget_packages_dir: Some(scratch.join("packages")),
+        home_dir: Some(home),
+        ..SdkDiscoveryEnv::default()
+    });
+    let mut semantic = SemanticState::new();
+    semantic.set_on_demand_restore_enabled(true);
+    let packs = workspace.dotnet_root_for_project(&project);
+    assert_eq!(packs, Some(store), "the packs are the SDK's own install's");
+    let tfm = workspace.served_tfm_for_project(&project);
+    semantic.assembly_env_for_project(&project, packs.as_deref(), &tfm, &workspace);
+    assert_eq!(
+        host_fs::read_to_string(record(&scratch)).unwrap_or_default(),
+        "host restore\n"
+    );
 }
