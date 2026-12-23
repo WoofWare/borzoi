@@ -7561,3 +7561,122 @@ fn manifest_auto_open_module_values_commit_only_when_uncontested() {
         );
     }
 }
+
+/// A type of any arity in an assembly `[<AutoOpen>]` module stops a bare
+/// type name: `[<AutoOpen>] module Ns.M = type Foo<'a>` is the only `Foo`,
+/// and FCS's arity preference is a fallback, so the written `Foo` may bind
+/// it. Only a child that is an F# module reads past.
+#[test]
+fn a_generic_auto_open_child_type_still_stops_a_bare_name() {
+    let ents = fixture_entities();
+    let template = ents
+        .iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc");
+    let generic = ents
+        .iter()
+        .find(|e| {
+            e.namespace == vec!["Demo".to_string()]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.len() == 1
+        })
+        .expect("an arity-1 Demo class in the fixture");
+    let mut foo = generic.clone();
+    foo.namespace = vec![];
+    foo.name = "Foo".to_string();
+    foo.members = vec![];
+    foo.nested_types = vec![];
+    let mut m = template.clone();
+    m.namespace = vec!["Ns".to_string()];
+    m.name = "M".to_string();
+    m.kind = EntityKind::Module;
+    m.is_auto_open = true;
+    m.members = vec![];
+    m.nested_types = vec![foo];
+    let env = AssemblyEnv::from_entities(vec![m]);
+    let src = "module Use\nopen Ns\nlet f (x : Foo) = x\n";
+    let rf = resolve(src, &env);
+    assert!(
+        matches!(
+            rf.resolution_at(at(src, "Foo")),
+            Some(Resolution::Deferred(_))
+        ),
+        "got {:?}",
+        rf.resolution_at(at(src, "Foo"))
+    );
+}
+
+/// An env with a visible `Vis.H` holding the nested type `Leaf`, and an
+/// `[<AutoOpen>] module Ns.M` whose only child is `hidden`, renamed `H`.
+fn dotted_head_env(hidden: Entity) -> AssemblyEnv {
+    let ents = fixture_entities();
+    let template = ents
+        .iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc")
+        .clone();
+    let mut leaf = template.clone();
+    leaf.namespace = vec![];
+    leaf.name = "Leaf".to_string();
+    leaf.members = vec![];
+    leaf.nested_types = vec![];
+    let mut visible = template.clone();
+    visible.namespace = vec!["Vis".to_string()];
+    visible.name = "H".to_string();
+    visible.members = vec![];
+    visible.nested_types = vec![leaf];
+    let mut hidden = hidden;
+    hidden.namespace = vec![];
+    hidden.name = "H".to_string();
+    let mut m = template;
+    m.namespace = vec!["Ns".to_string()];
+    m.name = "M".to_string();
+    m.kind = EntityKind::Module;
+    m.is_auto_open = true;
+    m.members = vec![];
+    m.nested_types = vec![hidden];
+    AssemblyEnv::from_entities(vec![visible, m])
+}
+
+/// For a dotted type path `H.Leaf`, an assembly `[<AutoOpen>]` module's
+/// child `H` stops the walk whatever it is: a module, a type with nested
+/// types, or a plain class that cannot hold `Leaf` (FCS's type table keeps
+/// the latest `H`, the auto-open one, and reports `Leaf` missing rather than
+/// read the visible `Vis.H`). The visible `Vis.H.Leaf` is not committed past
+/// it.
+#[test]
+fn an_auto_open_child_of_the_name_still_stops_a_dotted_type_head() {
+    let template = fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc");
+    let mut module = template.clone();
+    module.kind = EntityKind::Module;
+    module.members = vec![];
+    module.nested_types = vec![];
+    let mut other = template.clone();
+    other.namespace = vec![];
+    other.name = "Other".to_string();
+    other.members = vec![];
+    other.nested_types = vec![];
+    let mut container = template.clone();
+    container.members = vec![];
+    container.nested_types = vec![other];
+    let mut plain = template;
+    plain.members = vec![];
+    plain.nested_types = vec![];
+    for hidden in [module, container, plain] {
+        let env = dotted_head_env(hidden);
+        let src = "module Use\nopen Vis\nopen Ns\nlet f (x : H.Leaf) = x\n";
+        let rf = resolve(src, &env);
+        assert!(
+            matches!(
+                rf.resolution_at(at(src, "H.Leaf")),
+                Some(Resolution::Deferred(_)) | None
+            ) && !matches!(rf.resolution_at(at(src, "H")), Some(Resolution::Entity(_))),
+            "got {:?} / {:?}",
+            rf.resolution_at(at(src, "H")),
+            rf.resolution_at(at(src, "H.Leaf")),
+        );
+    }
+}

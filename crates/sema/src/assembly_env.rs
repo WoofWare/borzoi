@@ -6173,6 +6173,43 @@ impl AssemblyEnv {
             .any(|handle| self.auto_open_module_shadows_type_named(*handle, name))
     }
 
+    /// [`Self::auto_open_modules_in_namespace_shadow_type_named_at`], asking
+    /// also, for a one-segment (`bare`) type path, whether the child of the
+    /// name could bind it.
+    ///
+    /// An F# module named like a bare type name does not stop it, and FCS
+    /// falls through to the visible readings: FCS's type tables
+    /// (`TyconsByDemangledNameAndArity`, `TyconsByAccessNames`) hold only an
+    /// auto-open module's types and exceptions, so a module never binds a
+    /// type reference. Everything else stops a bare name: a type of any
+    /// arity, an abbreviation, and a module only an IL heuristic calls one.
+    /// For a dotted head every child of the name stops the path, as in
+    /// [`Self::auto_open_modules_in_namespace_shadow_type_named_at`]: a type
+    /// child that cannot hold the tail still takes the head's slot in those
+    /// tables (latest wins), so FCS reports the tail missing rather than read
+    /// an earlier type of the name. A child of a module that may hide part of
+    /// its contents ([`Self::module_may_hide_nested_modules`]: a dropped type
+    /// in its namespace, or an unknowable pickle) stops the path whatever its
+    /// kind.
+    pub(crate) fn auto_open_child_may_root_type_path_at(
+        &self,
+        namespace: PathKey<'_>,
+        name: &str,
+        bare: bool,
+    ) -> bool {
+        self.auto_open_modules_in_namespace_at(namespace)
+            .iter()
+            .any(|&module| {
+                let hides = self.module_may_hide_nested_modules(module);
+                self.children(module).iter().any(|&child| {
+                    let entity = self.entity(child);
+                    self.is_public(child)
+                        && entity.source_name.as_deref().unwrap_or(&entity.name) == name
+                        && (hides || !bare || !self.is_authoritative_module(child))
+                })
+            })
+    }
+
     /// Whether an assembly whose abbreviations are
     /// [unknowable](AbbreviationVisibility::Unknowable) could hold a
     /// metadata-invisible type abbreviation **directly in** `namespace` — one

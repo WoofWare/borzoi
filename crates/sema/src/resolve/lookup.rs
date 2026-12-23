@@ -27,7 +27,7 @@ use super::state::{
     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
     TieredResolution,
 };
-use super::types::FoundUnion;
+use super::types::{FoundUnion, ShadowAsker};
 use super::unknowables::Unknowable;
 
 #[cfg(test)]
@@ -6793,7 +6793,9 @@ impl<'a> Resolver<'a> {
         let leaf = |prefix: PathKey<'_>| {
             self.assembly_case_pattern_records(prefix, type_key, case_name, type_seg, case_seg)
         };
-        let shadow_at = |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &head_path);
+        let shadow_at = |prefix: PrefixRef<'_>| {
+            self.type_position_shadow_at(prefix, &head_path, ShadowAsker::CasePattern)
+        };
 
         // A **retained manifest auto-open** surface is invisible to the prefix
         // walk and out-ranks the ROOT tier, so when it could supply the head,
