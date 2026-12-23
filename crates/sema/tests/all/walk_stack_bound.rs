@@ -38,12 +38,36 @@ use borzoi_cst::syntax::{AstNode, ImplFile, SigFile, SyntaxNode};
 use borzoi_cst::syntax::{NodeOrToken, WalkEvent};
 use borzoi_oracle_harness::manifest::{self, Manifest};
 use borzoi_oracle_harness::par_map::par_map;
-use borzoi_oracle_harness::repetition_shapes::{Case, Form, Kind, cases, tallest_clean_count};
+use borzoi_oracle_harness::repetition_shapes::{
+    self, Case, Form, Kind, Shape, tallest_clean_count,
+};
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_sema::{
     AssemblyEnv, ProjectFile, SourceFile, SyntaxRecovery, WALK_STACK_BYTES, infer_project,
     qualified_names, resolve_project_files,
 };
+
+/// Nested signature modules whose innermost `val` declares a type
+/// parameter, which the signature walk resolves at the modules' depth.
+static SIG_NESTED_TYPARS: Shape = Shape {
+    name: "sig_nested_modules_typars",
+    kind: Kind::Sig,
+    head: "module N\n",
+    unit: "module M =\n",
+    tail: "val x<'a> : 'a -> int\n",
+    indent: 2,
+};
+
+/// Every repetition form's cases, then [`SIG_NESTED_TYPARS`]'s.
+fn cases() -> Vec<Case> {
+    let mut all = repetition_shapes::cases();
+    all.extend([Form::Long, Form::TallestClean].map(|form| Case {
+        shape: &SIG_NESTED_TYPARS,
+        nested: false,
+        form,
+    }));
+    all
+}
 
 /// The stack every case is walked on: half of [`WALK_STACK_BYTES`], the
 /// margin the bound promises.

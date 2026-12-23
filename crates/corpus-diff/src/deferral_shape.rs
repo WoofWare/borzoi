@@ -64,9 +64,9 @@ impl DeferralCause {
 /// ([`Self::ALL`]) so a shape that did not occur still reports a zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DeferralShape {
-    /// The record sits in a **signature file**. Sema folds a `.fsi` into an
-    /// inert slot carrying its screen and exported surface, and records no
-    /// resolution of its own inside it.
+    /// The record sits in a **signature file**. Sema folds a `.fsi` into a
+    /// slot carrying its screen and exported surface, and records only
+    /// explicit type parameters and their uses inside it.
     SignatureFile,
     /// The record sits inside an **object expression** the resolver declines
     /// to walk: the value-binding form's bindings (`{ new T() with X = e }`),
@@ -613,8 +613,8 @@ let p = g () |> f
         assert!(missing.is_empty(), "shapes with no row: {missing:?}");
     }
 
-    /// A signature file is classified whole: sema records nothing inside one,
-    /// whatever the syntax there.
+    /// A signature file is classified whole: whatever the syntax there, a
+    /// deferral inside one has its shape.
     #[test]
     fn everything_in_a_signature_file_is_its_shape() {
         let sig = parse_sig("module Fixture\nval f : int -> int\n");

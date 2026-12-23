@@ -326,8 +326,8 @@ pub fn classify(
 }
 
 /// [`classify`] for a signature file, and the range to anchor the explanation
-/// on. The resolver analyses implementation files only, so nothing in a
-/// signature file has a resolution: an identifier under the cursor is an
+/// on. It is asked for a signature buffer outside any project's fold, where
+/// nothing in the file has a resolution: an identifier under the cursor is an
 /// [`UnavailableReason::UntrackedName`], and anything else has nothing to
 /// explain. `root` is the signature-grammar tree.
 pub fn classify_signature(

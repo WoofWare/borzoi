@@ -145,7 +145,8 @@ for each of these shapes.
   currently *defers* (see `lookup_typar`). Modelling FCS's context-dependent rule
   (member re-declaration → enclosing type; nested `let` → inner) would recover
   those uses.
-- **Signature files** — `ValSig::typar_decls()`; `.fsi` resolution is a later
-  slice overall.
+- **Signature files** — the explicit lists of a `.fsi` resolve where FCS
+  certainly checks them (the rule is `signature_walk`'s module doc); implicit
+  parameters, type names, and uses in a type that names a type remain.
 - **Get/set & auto-property member typars** — rare; only the `Member` method arm
   is wired.
