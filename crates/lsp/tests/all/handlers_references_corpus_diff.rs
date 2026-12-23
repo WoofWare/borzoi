@@ -434,8 +434,15 @@ fn compare_file(file: &FileCensus, ordinal: usize, tally: &mut Tally) {
                 break;
             }
         };
+        // Asked with the declaration, a list holds the target's own range:
+        // the handler refuses where it has none, so an empty list is wrong.
         if locations.is_empty() {
-            tally.declined_targets += 1;
+            tally.divergences.push(Site {
+                path: path.clone(),
+                target: target.key.clone(),
+                result: (0, 0),
+                occupants: vec![("an empty list with the declaration".to_string(), None)],
+            });
             continue;
         }
         tally.answered_targets += 1;
