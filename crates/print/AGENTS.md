@@ -57,6 +57,9 @@ to, and it and a list of programs whose members read their type, each other
 and themselves, overloads among them, to the check-level comparison below;
 every small argument, with parentheses at any position, to that comparison or
 to being declined; every short operator as a member's name or argument to being declined;
+every head one or two spellings away from a plain one, over a table of what F#'s
+grammar admits in each slot of it, to that comparison or to being declined for
+the reason the table gives the spelling;
 and the names its parameters may bind to the checker on every list over a pool.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each

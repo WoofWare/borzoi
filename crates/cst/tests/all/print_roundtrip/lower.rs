@@ -21,7 +21,7 @@
 //! ([`argument`]).
 
 use borzoi_print::names::{
-    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
+    EntityName, EntityPath, ExceptionName, Ident, IdentError, InfixOperator, LongIdent, Operator,
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
@@ -569,24 +569,37 @@ fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
 }
 
 fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
-    if b.is_inline {
+    // Every field by name, so that one the normalised AST gains is one this
+    // must read or decline.
+    let NormalisedBinding {
+        leading_keyword: _,
+        is_mutable,
+        is_inline,
+        attributes,
+        access,
+        self_id,
+        pat: head,
+        return_type,
+        expr: body,
+    } = b;
+    if *is_inline {
         return decline("static member: inline");
     }
-    if b.access.is_some() {
+    if access.is_some() {
         return decline("static member: access");
     }
     // No text parses to a static member with either of these.
-    if b.is_mutable || b.self_id.is_some() {
+    if *is_mutable || self_id.is_some() {
         return decline("static member: mutable or self identifier");
     }
-    let (name, args) = match &b.pat {
+    let (name, args) = match head {
         NormalisedPat::Named(name) => (name, [].as_slice()),
         NormalisedPat::LongIdent {
             head,
             typars,
             args: NormalisedArgPats::Pats(args),
         } => {
-            if !typars.is_empty() {
+            if typars.is_some() {
                 return decline("static member: type parameters");
             }
             let [name] = head.as_slice() else {
@@ -596,10 +609,15 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         }
         _ => return decline("static member: named arguments or no name"),
     };
-    let name = Ident::new(name).map_err(|_| Decline("static member: named by an operator"))?;
+    // A quoted name an operator is spelled as, ``` ``?`` ```, counts with the
+    // operator: the normalised AST holds both alike.
+    let name = Ident::new(name).map_err(|why| match why {
+        IdentError::OperatorLike => Decline("static member: named by an operator"),
+        _ => NOT_AN_IDENTIFIER,
+    })?;
     let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
     // FCS keeps the body of a member annotated with a type in a `Typed` of it.
-    let (return_type, body) = match (&b.return_type, &b.expr) {
+    let (return_type, body) = match (return_type, body) {
         (Some(of_member), NormalisedExpr::Typed { expr, ty: of_body }) if of_member == of_body => {
             (Some(ty(of_member)?), &**expr)
         }
@@ -607,7 +625,7 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         (None, body) => (None, body),
     };
     Ok(StaticMember {
-        attributes: attributes_of(&b.attributes)?,
+        attributes: attributes_of(attributes)?,
         name,
         params: MemberParams::new(groups).map_err(|(why, _)| pat_refused(why))?,
         return_type,
@@ -2023,8 +2041,11 @@ fn constant(c: &NormalisedConst) -> L<Const> {
     })
 }
 
+/// Why a name the tree has no identifier for has no tree.
+const NOT_AN_IDENTIFIER: Decline = Decline("name: not an identifier");
+
 fn ident(s: &str) -> L<Ident> {
-    Ident::new(s).map_err(|_| Decline("name: not an identifier"))
+    Ident::new(s).map_err(|_| NOT_AN_IDENTIFIER)
 }
 
 fn entity_name(s: &str) -> L<EntityName> {
