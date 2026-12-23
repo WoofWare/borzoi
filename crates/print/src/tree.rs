@@ -1354,40 +1354,6 @@ impl<V: Version> Pat<V> {
             }
         }
     }
-
-    /// Whether a single name in `self` is spelled as an active pattern's, or
-    /// starts with a letter whose case Unicode versions disagree on, which
-    /// FCS and our parser may read differently (#1053).
-    fn holds_unsure_name(&self) -> bool {
-        let one = |p: &Pat<V>| p.holds_unsure_name();
-        match self {
-            Pat::Name(path) => match path.segments() {
-                [only] => {
-                    let text = only.as_str();
-                    crate::names::is_active_pattern_spelling(text)
-                        || !(text.starts_with(|c: char| c.is_ascii())
-                            || VarName::new(only.clone()).is_ok()
-                            || crate::names::leads_stably_uppercase(text))
-                }
-                _ => false,
-            },
-            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => false,
-            Pat::Ctor { exprs, last, .. } => exprs.iter().any(|e| one(e.pat())) || one(last),
-            Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().any(one),
-            Pat::List(ps) | Pat::Array(ps) => ps.iter().any(one),
-            Pat::Cons { head, tail } => one(head) || one(tail),
-            Pat::Typed { pat, .. } => one(pat),
-            Pat::As { pat, alias } => {
-                one(pat)
-                    || match alias {
-                        AsAlias::Var(_) => false,
-                        AsAlias::Pat(a) => one(a.pat()),
-                    }
-            }
-            Pat::Or(l, r) => one(l) || one(r),
-            Pat::Record(fs) => fs.as_slice().iter().any(|(_, p)| one(p)),
-        }
-    }
 }
 
 /// An argument a constructor pattern takes before its last, `e` in `A e p`:
@@ -1421,12 +1387,11 @@ pub enum AsAlias<V: Version> {
     Pat(AliasPat<V>),
 }
 
-/// A pattern after `as` other than a variable. F# reads `p as (x)` as
-/// `p as x`, so [`AliasPat::new`] refuses a single name unless it starts
-/// with a capital every Unicode version agrees on: a variable is
-/// [`AsAlias::Var`]'s, and on an uncertain initial FCS and our parser may
-/// read the name differently. It refuses a name spelled as an active
-/// pattern's too (FS1209).
+/// A pattern after `as` other than a variable. [`AliasPat::new`] refuses a
+/// single name that [`VarName::new`] takes: the reading of `_ as (x)` takes
+/// it as `AsAlias::Var` too, so the tree would not read back. It does not
+/// look inside any other pattern: from F# 8.0 a name in one spelled as an
+/// active pattern's is FCS's to refuse (FS1209).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AliasPat<V: Version> {
     gate: V::NonVariablePatternsToRightOfAsPatterns,
@@ -1434,24 +1399,20 @@ pub struct AliasPat<V: Version> {
 }
 
 impl<V: Version> AliasPat<V> {
-    /// `pat` as an alias, or `pat` back if it is a variable.
+    /// `pat` as an alias, or `pat` back if it is a single name a variable
+    /// takes.
     pub fn new(
         gate: V::NonVariablePatternsToRightOfAsPatterns,
         pat: Pat<V>,
     ) -> Result<Self, Box<Pat<V>>> {
-        // A single name is a variable, `AsAlias::Var`'s, unless it starts with
-        // a capital F# and our parser both read as one; anywhere in the
-        // alias, a name spelled as an active pattern's would define one,
-        // which FCS refuses of a value that is no function (FS1209), and one
-        // on an uncertain initial FCS and our parser may read differently.
-        let bare_var = match &pat {
+        // A single name a variable could take is `AsAlias::Var`'s.
+        let refused = match &pat {
             Pat::Name(path) => match path.segments() {
-                [only] => !crate::names::leads_stably_uppercase(only.as_str()),
+                [only] => VarName::new(only.clone()).is_ok(),
                 _ => false,
             },
             _ => false,
         };
-        let refused = bare_var || pat.holds_unsure_name();
         if refused {
             Err(Box::new(pat))
         } else {
@@ -1603,6 +1564,34 @@ impl<V: Version> Params<V> {
 
     pub fn into_pats(self) -> Vec1<Pat<V>> {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::{AliasPat, Pat, Type};
+    use crate::names::{Ident, LongIdent};
+    use crate::version::{Available, DefaultVersion};
+
+    fn name(s: &str) -> Pat<DefaultVersion> {
+        Pat::Name(LongIdent::single(Ident::new(s).expect("an identifier")))
+    }
+
+    /// Only a single name that reads back as a variable is refused: an
+    /// annotated active pattern's spelling is taken, and from F# 8.0 FCS's
+    /// to refuse (FS1209).
+    #[test]
+    fn an_alias_refuses_only_a_name_that_reads_back_as_a_variable() {
+        let typed = Pat::Typed {
+            pat: Box::new(name("|A|_|")),
+            ty: Type::Name(LongIdent::single(Ident::new("int").expect("an identifier"))),
+        };
+        assert!(AliasPat::new(Available, typed).is_ok());
+        assert!(AliasPat::new(Available, name("x")).is_err());
+        assert!(AliasPat::new(Available, name("A")).is_ok());
+        // A name neither a variable nor a stable capital reads back as the
+        // tree too: the reading takes `AsAlias::Var` only of a `VarName`.
+        assert!(AliasPat::new(Available, name("Ā")).is_ok());
     }
 }
 

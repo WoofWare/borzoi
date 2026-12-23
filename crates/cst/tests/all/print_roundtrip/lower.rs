@@ -62,6 +62,12 @@ pub const PREFIX_OPERATOR: Decline = Decline("expr: a prefix operator the tree c
 pub const GENERATED_PARAMETER_NAME: Decline =
     Decline("pat: a parameter spelling a name F# generates");
 
+/// What the lowering declines of a bare name after `as` that
+/// [`VarName::new`] refuses: F# reads it as a variable, and the tree holds
+/// it only as [`AliasPat`], which prints in parentheses.
+pub const BARE_ALIAS_NOT_A_VARIABLE: Decline =
+    Decline("pat: a bare alias the tree holds only in parentheses");
+
 /// What the tree refuses of parameters where one is `p as x` and they spell
 /// `x` elsewhere ([`Params::new`]).
 pub const ALIAS_SPELLED_ELSEWHERE: Decline =
@@ -1503,6 +1509,7 @@ fn as_alias<V: Version>(p: &NormalisedPat) -> L<AsAlias<V>> {
         // admits; `p as x` is the variable.
         return decline("pat: a pattern after `as` before F# 6");
     }
+    let bare_name = matches!(p, NormalisedPat::Named(_));
     let p = pat(p)?;
     if let Pat::Name(path) = &p
         && let [only] = path.segments()
@@ -1510,10 +1517,19 @@ fn as_alias<V: Version>(p: &NormalisedPat) -> L<AsAlias<V>> {
     {
         return Ok(AsAlias::Var(v));
     }
+    if bare_name {
+        // F# reads a bare name after `as` as a variable, which in a parameter
+        // names the parameter (`SimplePatOfPat`'s arm for `As(_, Named)`);
+        // the tree's other alias prints in parentheses, which F# reads as a
+        // pattern of its own. The lowering does not know whether the pattern
+        // is a parameter's, so it declines at every site, wider than the
+        // reason needs outside parameters.
+        return Err(BARE_ALIAS_NOT_A_VARIABLE);
+    }
     let Some(gate) = gate else {
         return decline("pat: a pattern after `as` before F# 6");
     };
-    // Both constructors refuse a name spelled as an active pattern's.
+    // `AliasPat::new` refuses only what `VarName::new` took above.
     let alias = AliasPat::new(gate, p).map_err(|_| Decline("pat: an alias the tree refuses"))?;
     Ok(AsAlias::Pat(alias))
 }
@@ -1658,10 +1674,38 @@ mod tests {
         lower_file_strict::<V>(&normalise_parse(&parse)).map(|_| ())
     }
 
+    /// `AliasPat::new`'s reason: the reading of `_ as (y)` takes the name as
+    /// `AsAlias::Var`, which prints bare, so a tree holding it as an
+    /// `AliasPat` would not read back. A name no variable takes, an active
+    /// pattern's spelling, is an `AliasPat`, printed in parentheses.
     #[test]
-    fn an_alias_both_constructors_refuse_declines() {
-        let src = "let f x = match x with | _ as ``|x+y|`` -> ()\n";
-        assert!(lowered::<V11_0>(src).is_err());
+    fn an_alias_of_a_variable_name_reads_as_a_variable() {
+        let printed = |src: &str| {
+            let parse = borzoi_cst::parser::parse(src);
+            assert!(parse.errors.is_empty(), "{src:?}: {:?}", parse.errors);
+            let file = lower_file_strict::<V11_0>(&normalise_parse(&parse)).expect("a tree");
+            borzoi_print::print_impl_file(&file)
+        };
+        let var = printed("let f x = match x with | _ as (y) -> y\n");
+        assert!(var.contains(" as y"), "{var}");
+        let pat = printed("let f x = match x with | _ as (``|x+y|``) -> ()\n");
+        assert!(pat.contains(" as ("), "{pat}");
+    }
+
+    /// A bare name after `as` that is no variable of the tree's is declined:
+    /// F# names a parameter after it, where the tree's parenthesised alias
+    /// is matched under a name F# makes.
+    #[test]
+    fn a_bare_alias_the_tree_holds_only_in_parentheses_declines() {
+        let declined = Err(super::BARE_ALIAS_NOT_A_VARIABLE);
+        for src in [
+            "let g (ō, (Some y as ō)) = ō\n",
+            "let g (Some y as ō) = ō\n",
+            "let f x = match x with | _ as ``|x+y|`` -> ()\n",
+        ] {
+            assert_eq!(lowered::<V11_0>(src), declined, "{src}");
+        }
+        assert_eq!(lowered::<V11_0>("let g (Some y as (ō)) = 0\n"), Ok(()));
     }
 
     #[test]

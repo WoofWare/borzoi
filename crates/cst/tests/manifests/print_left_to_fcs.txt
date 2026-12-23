@@ -11,46 +11,66 @@ AliasPat: a single name @ 7.0	text=accepted; ours=built; printing=accepted, read
 AliasPat: a single name @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 AliasPat: a single name @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 AliasPat: a single name @ preview	text=accepted; ours=built; printing=accepted, reads back
-AliasPat: an active pattern's spelling @ 10.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling @ 11.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
+AliasPat: an active pattern's spelling @ 10.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling @ 11.0	text=FS1209; ours=built; printing=FS1209, reads back
 AliasPat: an active pattern's spelling @ 4.6	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an active pattern's spelling @ 4.7	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an active pattern's spelling @ 5.0	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
-AliasPat: an active pattern's spelling @ 6.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling @ 7.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling @ 8.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling @ 9.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling @ preview	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling, nested @ 10.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling, nested @ 11.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
+AliasPat: an active pattern's spelling @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an active pattern's spelling @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an active pattern's spelling @ 8.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling @ 9.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling @ preview	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, alone @ 10.0	text=FS1209; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 11.0	text=FS1209; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 4.6	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 4.7	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 5.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 6.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 7.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 8.0	text=FS1209; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ 9.0	text=FS1209; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone @ preview	text=FS1209; ours=declined(pat: a bare alias the tree holds only in parentheses)
+AliasPat: an active pattern's spelling, alone, in parentheses @ 10.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, alone, in parentheses @ 11.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, alone, in parentheses @ 4.6	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+AliasPat: an active pattern's spelling, alone, in parentheses @ 4.7	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+AliasPat: an active pattern's spelling, alone, in parentheses @ 5.0	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+AliasPat: an active pattern's spelling, alone, in parentheses @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an active pattern's spelling, alone, in parentheses @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an active pattern's spelling, alone, in parentheses @ 8.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, alone, in parentheses @ 9.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, alone, in parentheses @ preview	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, nested @ 10.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, nested @ 11.0	text=FS1209; ours=built; printing=FS1209, reads back
 AliasPat: an active pattern's spelling, nested @ 4.6	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an active pattern's spelling, nested @ 4.7	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an active pattern's spelling, nested @ 5.0	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
-AliasPat: an active pattern's spelling, nested @ 6.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling, nested @ 7.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling, nested @ 8.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling, nested @ 9.0	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an active pattern's spelling, nested @ preview	text=FS1209; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial @ 10.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial @ 11.0	text=accepted; ours=declined(pat: an alias the tree refuses)
+AliasPat: an active pattern's spelling, nested @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an active pattern's spelling, nested @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an active pattern's spelling, nested @ 8.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, nested @ 9.0	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an active pattern's spelling, nested @ preview	text=FS1209; ours=built; printing=FS1209, reads back
+AliasPat: an unsure initial @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 AliasPat: an unsure initial @ 4.6	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an unsure initial @ 4.7	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an unsure initial @ 5.0	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
-AliasPat: an unsure initial @ 6.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial @ 7.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial @ 8.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial @ 9.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial @ preview	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial, nested @ 10.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial, nested @ 11.0	text=accepted; ours=declined(pat: an alias the tree refuses)
+AliasPat: an unsure initial @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial @ preview	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial, nested @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial, nested @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 AliasPat: an unsure initial, nested @ 4.6	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an unsure initial, nested @ 4.7	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
 AliasPat: an unsure initial, nested @ 5.0	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
-AliasPat: an unsure initial, nested @ 6.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial, nested @ 7.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial, nested @ 8.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial, nested @ 9.0	text=accepted; ours=declined(pat: an alias the tree refuses)
-AliasPat: an unsure initial, nested @ preview	text=accepted; ours=declined(pat: an alias the tree refuses)
+AliasPat: an unsure initial, nested @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial, nested @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial, nested @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial, nested @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+AliasPat: an unsure initial, nested @ preview	text=accepted; ours=built; printing=accepted, reads back
 AnonymousType in a record @ 10.0	text=FS0715; ours=built; printing=FS0715, reads back
 AnonymousType in a record @ 11.0	text=FS0715; ours=built; printing=FS0715, reads back
 AnonymousType in a record @ 4.6	text=FS0715; ours=built; printing=FS0715, reads back
@@ -681,6 +701,36 @@ admitted_anywhere: one name twice @ 7.0	text=FS0037; ours=built; printing=FS0037
 admitted_anywhere: one name twice @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
 admitted_anywhere: one name twice @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
 admitted_anywhere: one name twice @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+bare alias outside VarName: alone @ 10.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 11.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 4.6	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 4.7	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 5.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 6.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 7.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 8.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ 9.0	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: alone @ preview	text=accepted; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 10.0	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 11.0	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 4.6	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 4.7	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 5.0	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 6.0	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 7.0	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 8.0	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ 9.0	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in a tuple parameter @ preview	text=FS0038; ours=declined(pat: a bare alias the tree holds only in parentheses)
+bare alias outside VarName: in parentheses @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+bare alias outside VarName: in parentheses @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+bare alias outside VarName: in parentheses @ 4.6	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+bare alias outside VarName: in parentheses @ 4.7	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+bare alias outside VarName: in parentheses @ 5.0	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+bare alias outside VarName: in parentheses @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+bare alias outside VarName: in parentheses @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+bare alias outside VarName: in parentheses @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+bare alias outside VarName: in parentheses @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+bare alias outside VarName: in parentheses @ preview	text=accepted; ours=built; printing=accepted, reads back
 distinct names: T beside T<'a> @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 distinct names: T beside T<'a> @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 distinct names: T beside T<'a> @ 4.6	text=accepted; ours=built; printing=accepted, reads back
