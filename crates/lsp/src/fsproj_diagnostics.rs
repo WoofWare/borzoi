@@ -200,11 +200,15 @@ fn buffer_diagnostics_observed(
         }
         // A path the walk cannot pair the buffer with as MSBuild would: on
         // Unix one holding a `\` (a file name the URL may well carry), which
-        // MSBuild reads as `/` and builds the file so named if it exists, or
-        // one not spelt as its full path, whose file MSBuild names another
-        // way. Neither is a build failure, so a warning.
+        // MSBuild reads as `/` and builds the file so named if it exists; one
+        // that is not UTF-8, which .NET decodes to its U+FFFD spelling and
+        // builds the file so named if it exists; or one not spelt as its full
+        // path, whose file MSBuild names another way. None is a build failure,
+        // so a warning.
         Err(BufferError::Project(
-            e @ (ProjectFileError::Backslash(_) | ProjectFileError::NotFullPath { .. }),
+            e @ (ProjectFileError::Backslash(_)
+            | ProjectFileError::NotUtf8(_)
+            | ProjectFileError::NotFullPath { .. }),
         )) => {
             let mut warning = lsp_error_at_origin(format!("fsproj not evaluated: {e}"));
             warning.severity = Some(DiagnosticSeverity::WARNING);
@@ -2219,6 +2223,23 @@ mod tests {
             assert_eq!(diags[0].severity, Some(DiagnosticSeverity::WARNING));
             assert!(diags[0].message.contains("backslash"), "{diags:#?}");
         }
+    }
+
+    /// MSBuild decodes a path that is not UTF-8 to its U+FFFD spelling and
+    /// loads that file where there is one: no build failure, and not the
+    /// buffer's file, so a warning that says why. No file need exist, since
+    /// the buffer is what is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_path_that_is_not_utf8_is_a_warning() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join(std::ffi::OsStr::from_bytes(b"\xff.fsproj"));
+        let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
+        let diags = diagnostics_for("<Project />", &project, &env, &default_extras());
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].severity, Some(DiagnosticSeverity::WARNING));
+        assert!(diags[0].message.contains("U+FFFD"), "{diags:#?}");
     }
 
     #[test]
