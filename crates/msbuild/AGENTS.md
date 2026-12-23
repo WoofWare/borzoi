@@ -104,7 +104,9 @@ evaluation and reads back an item list: `fsproj_compile_order_generative_diff.rs
 runs F#'s `FSharpSourceCodeCompileOrder` (its text lifted from the installed
 SDK into a synthetic SDK) and holds the compile order we commit to
 certain-implies-exact, since the order the compiler sees is not the evaluated
-`@(Compile)`. `restoreCone`
+`@(Compile)`. It asks every SDK of the devshell but SDK 11, SDK 8.0.1xx
+(`BORZOI_DOTNET_ROOT_SDK8_1XX`) among them: one older than 8.0.400 has no such
+target, and never reads `CompileOrder`. `restoreCone`
 builds `GenerateRestoreGraphFile` in-process and reports every target and
 task that ran, with file hashes and task-assembly identities.
 `restore_cone_census.rs` pins that cone per project and per installed SDK

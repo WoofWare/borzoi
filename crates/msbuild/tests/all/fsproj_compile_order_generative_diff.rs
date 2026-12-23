@@ -17,7 +17,9 @@
 //! written into the synthetic SDK's `Sdk.targets`. Importing that whole file
 //! instead would drag `Microsoft.Common.targets` in after it; the target reads
 //! nothing but the three item lists, so the lifted copy runs exactly as it runs
-//! in a real build.
+//! in a real build. An SDK older than 8.0.400 has no such target: its order is
+//! that of its `Fsc` task's `Sources`, lifted in the target's place
+//! ([`compile_order::lift_order_target`]).
 //!
 //! The synthetic SDK is imported through the `Sdk` attribute on both sides —
 //! the oracle's default SDK resolver is pointed at it (`--sdks-path`) — so our
@@ -682,7 +684,8 @@ fn most_generated_cases_are_certain() {
 /// lifted target, the oracle op) fails here without depending on generator
 /// luck. It crosses every bucket, an explicit `CompileBefore`, a bucketless
 /// value (dropped), an `Update` in `Sdk.targets` that moves a project item,
-/// and a cleanly-false gate MSBuild must also skip.
+/// and a cleanly-false gate MSBuild must also skip. (An SDK whose targets do not
+/// read `CompileOrder` drops and moves nothing.)
 #[test]
 fn known_certain_fixture_reaches_oracle_and_matches() {
     let order = |i| OrderMeta {
@@ -751,7 +754,11 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
                 })
                 .collect()
         };
-        let expected = ["B.fs", "E.fs", "D.fs", "A.fs"];
+        let expected: &[&str] = if sdk.sorts {
+            &["B.fs", "E.fs", "D.fs", "A.fs"]
+        } else {
+            &["E.fs", "A.fs", "B.fs", "C.fs", "D.fs"]
+        };
         let theirs = sdk
             .oracle()
             .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
@@ -1882,6 +1889,7 @@ fn corners_decline_or_match_msbuild() {
 ///
 /// If this starts failing on the MSBuild side, upstream has fixed the bug and
 /// the decline (`DiagnosticKind::StrandedUpdatePrefix`) can be reconsidered.
+/// An SDK whose targets do not read `CompileOrder` shows no strand in its order.
 #[test]
 fn stranded_update_prefix_reaches_a_later_include() {
     let body = r#"    <Compile Include="A.fs" />
@@ -1911,9 +1919,13 @@ fn stranded_update_prefix_reaches_a_later_include() {
             .iter()
             .map(|p| p.strip_prefix(&dir).expect("inside the project"))
             .collect();
+        let expected = if sdk.sorts {
+            ["/B.fs", "/A.fs", "/A.fs"]
+        } else {
+            ["/A.fs", "/A.fs", "/B.fs"]
+        };
         assert_eq!(
-            names,
-            ["/B.fs", "/A.fs", "/A.fs"],
+            names, expected,
             "SDK {}'s MSBuild no longer strands the prefix: reconsider StrandedUpdatePrefix",
             sdk.version
         );

@@ -5,6 +5,9 @@
 //! displaces `VisualStudioVersion`, so its seed must defer to all of them, and
 //! to content the walk could not see before the SDK resolved.
 //! `MSBuildAssemblyVersion` is reserved, so nothing displaces it.
+//!
+//! The toolset's version also decides the order its F# targets hand the compiler
+//! the Compile items in.
 
 use super::*;
 use tempfile::TempDir;
@@ -32,6 +35,64 @@ fn canonical_sdk(
             }))
         } else {
             Err(SdkResolveError::NotFound)
+        }
+    }
+}
+
+/// The F# targets of an SDK older than 8.0.400 do not read `CompileOrder`: they
+/// hand the compiler each Compile item where the documents put it, one whose
+/// `CompileOrder` names no bucket too. A later SDK's sort by it, and leave that
+/// one out. The toolset decides, so a project that only imports an SDK's files is
+/// ordered as one that names it.
+#[test]
+fn the_toolset_decides_whether_compile_order_is_read() {
+    let items = r#"<ItemGroup>
+    <Compile Include="A.fs;B.fs" />
+    <Compile Include="First.fs" CompileOrder="CompileFirst" />
+    <CompileAfter Include="After.fs" />
+    <Compile Include="Odd.fs" CompileOrder="NoSuchBucket" />
+    <CompileBefore Include="Before.fs" />
+    <Compile Update="A.fs" CompileOrder="CompileLast" />
+  </ItemGroup>"#;
+    let named = format!(r#"<Project Sdk="MySdk">{items}</Project>"#);
+    let imported = format!(
+        r#"<Project><Import Project="Sdk.props" Sdk="MySdk" />{items}<Import Project="Sdk.targets" Sdk="MySdk" /></Project>"#
+    );
+    let as_written: &[&str] = &[
+        "Before.fs",
+        "A.fs",
+        "B.fs",
+        "First.fs",
+        "Odd.fs",
+        "After.fs",
+    ];
+    let sorted: &[&str] = &["First.fs", "Before.fs", "B.fs", "After.fs", "A.fs"];
+    for (version, expected) in [
+        ("8.0.134", as_written),
+        ("8.0.319", as_written),
+        ("8.0.400", sorted),
+        ("10.0.401", sorted),
+    ] {
+        for project in [&named, &imported] {
+            let tmp = TempDir::new().unwrap();
+            let project_path = write_at(tmp.path(), "Demo.fsproj", project);
+            let result = parse_file_with_sdk_env(
+                &project_path,
+                canonical_sdk(tmp.path(), version),
+                HashMap::new(),
+                HashMap::new(),
+            );
+            assert!(
+                !result.items_uncertain,
+                "{version}: {:#?}",
+                result.diagnostics
+            );
+            let files: Vec<_> = result
+                .items
+                .iter()
+                .map(|item| item.include.file_name().unwrap().to_str().unwrap())
+                .collect();
+            assert_eq!(files, expected, "{version}: {project}");
         }
     }
 }

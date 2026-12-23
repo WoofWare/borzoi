@@ -483,7 +483,12 @@ pub struct SdkOracle {
     /// SDK as MSBuild's does. The oracle's SDK resolver reads it too.
     pub sdks: PathBuf,
     pub oracle: Mutex<Oracle>,
+    /// The target that puts the Compile items in the order the compiler is
+    /// handed them ([`lift_order_target`]).
     pub order_target: String,
+    /// Whether that order reads the items' `CompileOrder`: whether the SDK's own
+    /// F# targets define `FSharpSourceCodeCompileOrder`.
+    pub sorts: bool,
 }
 
 impl SdkOracle {
@@ -493,14 +498,19 @@ impl SdkOracle {
 }
 
 /// Every SDK the devshell provides whose MSBuild the oracle can run: those in
-/// `DOTNET_ROOT`, the root `dotnet` resolves, and in `BORZOI_DOTNET_ROOT_SDK8`,
-/// which adds SDK 8 (`flake.nix`'s `dotnet-sdk-sdk8`), one per version, in
-/// version order. A certain order must be every one's: MSBuild's item
-/// semantics move between releases (#1175). SDK 11's root is not among them:
-/// the oracle, a net10 program, cannot load SDK 11's MSBuild.
+/// `DOTNET_ROOT`, the root `dotnet` resolves; in `BORZOI_DOTNET_ROOT_SDK8`,
+/// which adds SDK 8.0.4xx; and in `BORZOI_DOTNET_ROOT_SDK8_1XX`, which holds SDK
+/// 8.0.1xx (`flake.nix`'s `dotnet-sdk-sdk8` and `dotnet-sdk-sdk8-1xx`); one per
+/// version, in version order. A certain order must be every one's: MSBuild's
+/// item semantics move between releases (#1175). SDK 11's root is not among
+/// them: the oracle, a net10 program, cannot load SDK 11's MSBuild.
 pub fn sdk_dirs() -> Vec<(String, PathBuf)> {
     let mut found = std::collections::BTreeMap::new();
-    for var in ["DOTNET_ROOT", "BORZOI_DOTNET_ROOT_SDK8"] {
+    for var in [
+        "DOTNET_ROOT",
+        "BORZOI_DOTNET_ROOT_SDK8",
+        "BORZOI_DOTNET_ROOT_SDK8_1XX",
+    ] {
         let root = std::env::var_os(var).unwrap_or_else(|| {
             panic!("{var} is unset: run the compile-order differentials in the devshell")
         });
@@ -548,7 +558,7 @@ pub fn shared() -> &'static Shared {
                     .join("Sdks");
                 std::fs::create_dir_all(&sdks).expect("mkdir Sdks");
                 let mut oracle = Oracle::spawn_for_sdk_with_sdks_path(&dir, &sdks);
-                let order_target = lift_order_target(&mut oracle);
+                let (order_target, sorts) = lift_order_target(&mut oracle);
                 let major = version
                     .split('.')
                     .next()
@@ -561,6 +571,7 @@ pub fn shared() -> &'static Shared {
                     sdks,
                     oracle: Mutex::new(oracle),
                     order_target,
+                    sorts,
                 }
             })
             .collect();
@@ -568,9 +579,13 @@ pub fn shared() -> &'static Shared {
     })
 }
 
-/// The `FSharpSourceCodeCompileOrder` target's text, verbatim, from the
-/// `Microsoft.FSharp.Targets` of the MSBuild the oracle runs.
-pub fn lift_order_target(oracle: &mut Oracle) -> String {
+/// The text of a target that leaves `@(Compile)` as the F# targets of the
+/// MSBuild the oracle runs hand it to the compiler: their own
+/// `FSharpSourceCodeCompileOrder`, verbatim. An SDK older than 8.0.400 has none,
+/// and names the items in its `Fsc` task's `Sources`, so there it is a target of
+/// that name which gathers what that attribute, verbatim, names. And whether it is
+/// their own.
+pub fn lift_order_target(oracle: &mut Oracle) -> (String, bool) {
     let names = ["MSBuildBinPath".to_string()];
     let bin = oracle
         .project("<Project />", &names, None, &[])
@@ -582,15 +597,26 @@ pub fn lift_order_target(oracle: &mut Oracle) -> String {
         .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let doc = borzoi_msbuild::document::parse(&text)
         .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
-    let target = doc
+    let target = doc.descendants().find(|n| {
+        n.has_tag_name("Target")
+            && borzoi_msbuild::document::attribute(*n, "Name").as_deref()
+                == Some("FSharpSourceCodeCompileOrder")
+    });
+    if let Some(target) = target {
+        return (text[target.range()].to_string(), true);
+    }
+    let sources = doc
         .descendants()
-        .find(|n| {
-            n.has_tag_name("Target")
-                && borzoi_msbuild::document::attribute(*n, "Name").as_deref()
-                    == Some("FSharpSourceCodeCompileOrder")
-        })
-        .unwrap_or_else(|| panic!("{} defines no FSharpSourceCodeCompileOrder", path.display()));
-    text[target.range()].to_string()
+        .filter(|n| n.has_tag_name("Fsc"))
+        .find_map(|fsc| borzoi_msbuild::document::attribute(fsc, "Sources"))
+        .unwrap_or_else(|| panic!("{} hands the compiler no Sources", path.display()));
+    let gathered = format!(
+        "<Target Name=\"FSharpSourceCodeCompileOrder\">\n    <ItemGroup>\n      \
+         <__Sources Include=\"{sources}\" />\n      \
+         <Compile Remove=\"@(Compile)\" />\n      \
+         <Compile Include=\"@(__Sources)\" />\n    </ItemGroup>\n  </Target>"
+    );
+    (gathered, false)
 }
 
 /// One case laid out on disk: `<sdk>/Sdk/Sdk.{props,targets}` in its SDK's
