@@ -49,7 +49,17 @@
 //!   caught by the next run of that job, not by its own.
 //! - The check runs once, when the sentinel runs: a file that appears
 //!   partway through a run is not seen.
-//! - The names in [`SEARCHED_NAMES`], no more (#1441).
+//! - The names in [`SEARCHED_NAMES`], no more. `borzoi-msbuild`'s
+//!   `every_name_probed_above_the_tree_is_a_searched_name` holds the list to
+//!   every name that crate's evaluator probes above two fixture projects'
+//!   trees (the `Directory.Build.*` walks, the `Directory.Build.rsp` search
+//!   and the parse configuration's). Its `global.json` walk, which the LSP
+//!   and the target-framework reader call and the evaluator does not, and
+//!   the SDK's C# targets' `.editorconfig` and `.globalconfig` searches were
+//!   read off the source and the pinned SDK by hand. `borzoi-nuget`'s settings walk is outside that
+//!   check; it probes only the three `nuget.config` spellings, which are
+//!   listed. Names the real `dotnet` processes look up in their own code are
+//!   not traced, so not claimed (#1441).
 //! - A root at a literal path (`/tmp/...`, or `<repository>/target`, where
 //!   `borzoi`'s C# sidecar tests build their fixtures whatever
 //!   `CARGO_TARGET_DIR` says), or in a directory a selector variable chooses
@@ -59,8 +69,10 @@
 //!   `borzoi-msbuild`'s start it in the crate's own directory), which the
 //!   .NET host searches upward for `global.json`, is not checked.
 //! - `.git` is not a searched name, though a tool can look for a repository
-//!   above a project: the target directory, and so `CARGO_TARGET_TMPDIR`,
-//!   sits inside this repository, whose own `.git` would always be found.
+//!   above a project (the SDK's `Microsoft.Build.Tasks.Git` targets do): the
+//!   target directory, and so `CARGO_TARGET_TMPDIR`, sits inside this
+//!   repository, whose own `.git` would always be found, and a dotfiles
+//!   repository in a home directory, above the fixture store, is common.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -82,22 +94,50 @@ pub const SEARCHED_NAMES: &[(&str, &str)] = &[
     ("nuget.config", "NuGet's settings search"),
     ("NuGet.config", "NuGet's settings search"),
     ("NuGet.Config", "NuGet's settings search"),
+    (
+        "Directory.Parse.config",
+        "MSBuild's parse configuration search, and borzoi-msbuild's",
+    ),
+    // The SDK's Roslyn targets (`Microsoft.Managed.Core.targets`,
+    // `_AllDirectoriesAbove`), which C# and Visual Basic projects import and
+    // F# projects do not, look for these in every directory above a project's
+    // `Compile` items and hand what they find to the compiler: the tests build
+    // C# projects (the sidecar's, NuGet restores').
+    (
+        ".editorconfig",
+        "the SDK's Roslyn targets' .editorconfig search",
+    ),
+    (
+        ".globalconfig",
+        "the SDK's Roslyn targets' .globalconfig search",
+    ),
 ];
 
-/// The first entry, of any kind, of a [`SEARCHED_NAMES`] name in `root` or a
-/// directory above it, with the search that reads it. The directories are
+/// The [`SEARCHED_NAMES`] the fixture store does not look for above its root
+/// ([`crate::fixture_store::FixtureStore::open`]): the store lives under
+/// `$HOME/.cache`, an `.editorconfig` in a home directory is common, and the
+/// store's fixtures are the files and trees `borzoi-sema`'s tests hand FCS,
+/// which no SDK build reads (stated, not checked). A test tree under such a
+/// home (a target directory in a checkout there) still fails its check.
+pub const NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE: &[&str] = &[".editorconfig", ".globalconfig"];
+
+/// The first entry, of any kind, of one of `names` in `root` or a directory
+/// above it, with the search that reads it. The directories are
 /// taken as `root` is spelt, then as it resolves: our own walks follow the
 /// spelling, and the .NET host walks the physical path. Only a lookup that
 /// finds nothing counts as absence: any other failure, to look an entry up
 /// or to resolve `root`, is the error, naming the path.
-pub fn searched_entry_at_or_above(root: &Path) -> io::Result<Option<(PathBuf, &'static str)>> {
+pub fn searched_entry_at_or_above(
+    root: &Path,
+    names: &[(&'static str, &'static str)],
+) -> io::Result<Option<(PathBuf, &'static str)>> {
     let naming = |path: &Path| {
         let path = path.to_path_buf();
         move |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
     };
     let walk = |spelling: &Path| -> io::Result<Option<(PathBuf, &'static str)>> {
         for dir in spelling.ancestors() {
-            for &(name, reader) in SEARCHED_NAMES {
+            for &(name, reader) in names {
                 let entry = dir.join(name);
                 match std::fs::symlink_metadata(&entry) {
                     Ok(_) => return Ok(Some((entry, reader))),
@@ -156,7 +196,7 @@ pub fn check(root: &Path, kind: Root) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    match searched_entry_at_or_above(root) {
+    match searched_entry_at_or_above(root, SEARCHED_NAMES) {
         Ok(None) => Ok(()),
         Ok(Some((entry, reader))) => Err(format!(
             "{} {} has {} in or above it, and {reader} reads such an entry above a project, \
@@ -301,7 +341,7 @@ mod tests {
                             }
                         };
                         plant(&planted_dir.join(name), entry);
-                        let found = searched_entry_at_or_above(&root).unwrap();
+                        let found = searched_entry_at_or_above(&root, SEARCHED_NAMES).unwrap();
                         let Some((found_entry, found_reader)) = found else {
                             panic!("{case}: nothing found");
                         };
@@ -348,7 +388,10 @@ mod tests {
         for &(name, _) in SEARCHED_NAMES {
             fs::write(sibling.join(name), "{}").unwrap();
         }
-        assert_eq!(searched_entry_at_or_above(&root).unwrap(), None);
+        assert_eq!(
+            searched_entry_at_or_above(&root, SEARCHED_NAMES).unwrap(),
+            None
+        );
         assert_eq!(check(&root, Root::TempDir), Ok(()));
     }
 
@@ -365,7 +408,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o000)).unwrap();
         let searchable = fs::read_dir(&root).is_ok();
-        let found = searched_entry_at_or_above(&root);
+        let found = searched_entry_at_or_above(&root, SEARCHED_NAMES);
         let checked = check(&root, Root::TempDir);
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         if searchable {
@@ -381,6 +424,23 @@ mod tests {
             checked.is_err_and(|m| m.contains("could not be checked")),
             "an unsearchable root passed the check"
         );
+    }
+
+    /// A parse configuration, or a file the SDK's targets hand the compiler,
+    /// above a root fails the check, naming it.
+    #[test]
+    fn a_parse_configuration_or_an_sdk_config_above_is_found() {
+        for name in ["Directory.Parse.config", ".editorconfig", ".globalconfig"] {
+            let fixture = fixture_root();
+            let root = three_deep(fixture.path(), "tree");
+            let planted = fixture.path().join("tree").join(name);
+            fs::write(&planted, "").unwrap();
+            let message = check(&root, Root::TempDir).expect_err(name);
+            assert!(
+                message.contains(&format!("{} in or above it", planted.display())),
+                "{name}: {message}"
+            );
+        }
     }
 
     /// The check of the directory cargo gives integration tests their trees
@@ -416,7 +476,8 @@ mod tests {
     fn an_absent_root_is_an_error() {
         let fixture = fixture_root();
         let root = fixture.path().join("absent");
-        let error = searched_entry_at_or_above(&root).expect_err("an absent root resolved");
+        let error =
+            searched_entry_at_or_above(&root, SEARCHED_NAMES).expect_err("an absent root resolved");
         assert!(
             error.to_string().contains(&root.display().to_string()),
             "{error}"
