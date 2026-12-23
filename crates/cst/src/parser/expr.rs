@@ -1477,9 +1477,7 @@ impl<'src> Parser<'src> {
             // `Virtual::Binder` — LexFilter's rewrite of `Token::LetBang`/
             // `UseBang` in a block-let `CtxtLetDecl`. Like `do!`, only the
             // virtual surfaces, so recognise `let!`/`use!` as an expression
-            // starter (CE body, etc.). The non-block raw-`BINDER` form is not
-            // an expr starter here (it isn't parsed yet — see
-            // `parse_minus_expr`). `Virtual::AndBang` is deliberately *not*
+            // starter (CE body, etc.). `Virtual::AndBang` is deliberately *not*
             // here: an `and!` only continues an open binder group, never
             // starting a fresh expression.
             Some((Ok(FilteredToken::Virtual(Virtual::Binder)), _)) => true,
@@ -1502,6 +1500,12 @@ impl<'src> Parser<'src> {
             // — FCS relabels a non-block `use … in` to `Let`; see the
             // `parse_minus_expr` dispatch note.)
             Some((Ok(FilteredToken::Raw(Token::Let)), _)) => true,
+            // A raw `let!`/`use!` — a bang binder LexFilter gave no block (an
+            // infix operand, a `when` guard), FCS's `BINDER … IN …`
+            // (`pars.fsy:4607`); `parse_minus_expr` dispatches it to
+            // `parse_let_or_use_bang`. Kept out of `raw_starts_minus_expr` for
+            // the same reason as `Token::Let`.
+            Some((Ok(FilteredToken::Raw(Token::LetBang | Token::UseBang)), _)) => true,
             // `Virtual::Lazy`/`Virtual::Assert` (`OLAZY`/`OASSERT`) — LexFilter's
             // rewrite of an offside/control-flow `lazy`/`assert`. Only the virtual
             // surfaces for that form, so recognise it as an expression starter
@@ -1626,7 +1630,8 @@ impl<'src> Parser<'src> {
 /// `yield`/`return` and `yield!`/`return!` (FCS's `YIELD declExpr` and
 /// `YIELD_BANG declExpr`), and a lambda (`fun`/`function`, either spelling —
 /// [`DualKeyword::lambda_head`]).
-/// `lazy`, `assert` and `let` count in both their raw and offside spellings.
+/// `lazy`, `assert`, `let` and `let!`/`use!` count in both their raw and
+/// offside spellings.
 ///
 /// Such a construct is neither a `<-` assignment target
 /// ([`Parser::at_decl_expr_construct_head`]) nor a prefix operator's operand
@@ -1651,6 +1656,11 @@ pub(super) fn decl_expr_keyword(tok: &FilteredToken<'_>) -> Option<&'static str>
         FilteredToken::Raw(Token::WhileBang) => "while!",
         FilteredToken::Raw(Token::For) => "for",
         FilteredToken::Raw(Token::Let) | FilteredToken::Virtual(Virtual::Let) => "let",
+        FilteredToken::Raw(Token::LetBang) => "let!",
+        FilteredToken::Raw(Token::UseBang) => "use!",
+        // The offside spelling of either (`OBINDER`); a caller naming the
+        // keyword reads its text from the source.
+        FilteredToken::Virtual(Virtual::Binder) => "let!",
         FilteredToken::Raw(Token::Yield) => "yield",
         FilteredToken::Raw(Token::Return) => "return",
         FilteredToken::Raw(Token::YieldBang) => "yield!",
