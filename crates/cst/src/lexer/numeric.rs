@@ -279,13 +279,14 @@ mod tests {
     use super::{NumericKind, Token, ident_char_run, scan_numeric};
 
     /// [`ident_char_run`]'s class is [`Token::Ident`]'s continuation class:
-    /// over every scalar value `c`, `x{c}` lexes as one identifier exactly
-    /// when `c` is an identifier character.
+    /// over every scalar value `c`, `x{c}x` lexes as one identifier exactly
+    /// when `c` is an identifier character. (The `x` after it keeps a glued
+    /// `!` or `#`, which ends an identifier, out of the class.)
     #[test]
     fn ident_char_class_is_the_identifier_continuation_class() {
         let mut differ = Vec::new();
         for c in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
-            let text = format!("x{c}");
+            let text = format!("x{c}x");
             let mut lexer = Token::lexer(&text);
             let continues =
                 matches!(lexer.next(), Some(Ok(Token::Ident(_)))) && lexer.span().end == text.len();

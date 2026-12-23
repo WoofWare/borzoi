@@ -45,6 +45,9 @@ fn lexes_as_one_identifier(rendered: &str) -> Option<String> {
         return None;
     };
     match only {
+        // A glued `!` or `#` lexes into the identifier's token, and the parser
+        // then rejects it (FS1141): that spelling is no identifier F# accepts.
+        Token::Ident(text) if text.ends_with(['!', '#']) => None,
         Token::Ident(text) => Some((*text).to_string()),
         // A quoted identifier's token text carries its delimiters; the name is
         // what sits between them.
@@ -213,4 +216,14 @@ fn a_name_carrying_backticks_has_no_faithful_spelling() {
         "if this ever round-trips, F# has grown an escape and the renderer \
          should use it"
     );
+}
+
+/// A bare name with a glued `!` or `#` lexes as one token, which F# rejects
+/// with FS1141, so it does not lex back as an identifier.
+#[test]
+fn the_oracle_rejects_a_glued_suffix() {
+    for bare in ["a!", "a#", "abc!"] {
+        assert_eq!(lexes_as_one_identifier(bare), None, "{bare:?}");
+    }
+    assert_eq!(lexes_as_one_identifier("a").as_deref(), Some("a"));
 }

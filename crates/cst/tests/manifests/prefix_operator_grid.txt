@@ -833,15 +833,15 @@
 "a ~~- p"	both-reject(FS1208): App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~-", arg: Ident("p") } }
 "a ~~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~~", arg: Ident("p") } }
 "a ~~~~ p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("a"), arg: PrefixApp { op: "~~~~", arg: Ident("p") } }
-"a!!p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!%p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!+p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!-p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!.p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!==p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!=p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!p"	fcs-rejects(FS1141) we-accept-another-tree
-"a!~p"	fcs-rejects(FS1141,FS3563) we-accept-another-tree
+"a!!p"	both-reject(FS1141)
+"a!%p"	both-reject(FS1141)
+"a!+p"	both-reject(FS1141)
+"a!-p"	both-reject(FS1141)
+"a!.p"	both-reject(FS1141)
+"a!==p"	both-reject(FS1141)
+"a!=p"	both-reject(FS1141)
+"a!p"	both-reject(FS1141)
+"a!~p"	both-reject(FS1141,FS3563)
 "a$!p"	both-reject(FS0035)
 "a$+p"	both-reject(FS0035)
 "a%%%p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: App { is_atomic: false, is_infix: true, bracket_indexer: false, func: LongIdent(["%%%"]), arg: Ident("a") }, arg: Ident("p") }
@@ -1053,24 +1053,24 @@
 "f ~~~~ 1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~~", arg: Const(Int32(1)) } }
 "f ~~~~1"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~~", arg: Const(Int32(1)) } }
 "f ~~~~p"	agree: App { is_atomic: false, is_infix: false, bracket_indexer: false, func: Ident("f"), arg: PrefixApp { op: "~~~~", arg: Ident("p") } }
-"f! p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!! p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!!1"	fcs-rejects(FS1141) we-accept-another-tree
-"f!% p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!%1"	fcs-rejects(FS1141) we-accept-another-tree
-"f!+ p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!+1"	fcs-rejects(FS1141) we-accept-another-tree
-"f!- p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!-1"	fcs-rejects(FS1141) we-accept-another-tree
-"f!. p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!.1"	fcs-rejects(FS0599,FS1141) we-accept-another-tree
-"f!1"	fcs-rejects(FS1141) we-accept-another-tree
-"f!= p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!=1"	fcs-rejects(FS1141) we-accept-another-tree
-"f!== p"	fcs-rejects(FS1141) we-accept-another-tree
-"f!==1"	fcs-rejects(FS1141) we-accept-another-tree
-"f!~ p"	fcs-rejects(FS1141,FS3563) we-accept-another-tree
-"f!~1"	fcs-rejects(FS1141,FS3563) we-accept-another-tree
+"f! p"	both-reject(FS1141)
+"f!! p"	both-reject(FS1141)
+"f!!1"	both-reject(FS1141)
+"f!% p"	both-reject(FS1141)
+"f!%1"	both-reject(FS1141)
+"f!+ p"	both-reject(FS1141)
+"f!+1"	both-reject(FS1141)
+"f!- p"	both-reject(FS1141)
+"f!-1"	both-reject(FS1141)
+"f!. p"	both-reject(FS1141)
+"f!.1"	both-reject(FS0599,FS1141)
+"f!1"	both-reject(FS1141)
+"f!= p"	both-reject(FS1141)
+"f!=1"	both-reject(FS1141)
+"f!== p"	both-reject(FS1141)
+"f!==1"	both-reject(FS1141)
+"f!~ p"	both-reject(FS1141,FS3563)
+"f!~1"	both-reject(FS1141,FS3563)
 "f$! p"	both-reject(FS0035)
 "f$!1"	both-reject(FS0035)
 "f$+ p"	both-reject(FS0035)
