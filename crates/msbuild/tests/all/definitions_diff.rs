@@ -755,7 +755,6 @@ const REACHES: &[(&str, Reaches)] = &[
     ("output to both", |d| {
         d.outputs.len() > 1 && d.outputs.iter().any(|t| t == " ")
     }),
-    ("other expansion", |d| d.texts.iter().any(|t| expands(t))),
     ("wildcard", |d| {
         d.operations.iter().any(|t| t.contains(['*', '?']))
     }),
@@ -1032,9 +1031,17 @@ fn with_attribute(construct: &str, attribute: &str, value: &str) -> String {
     format!("{before} {attribute}=\"{value}\"{after}")
 }
 
-/// One condition, or one expansion, alone in a document, on each construct and
-/// each attribute of it: a record that passes over any one of them lacks it. In
-/// a larger document another element's would hide that.
+/// `construct` with its element's text replaced by `text`, or `None` where it
+/// has none.
+fn with_text(construct: &str, text: &str) -> Option<String> {
+    let [before, after] = marked(construct);
+    let (held, rest) = after.strip_prefix('>')?.split_once('<')?;
+    (!held.is_empty()).then(|| format!("{before}>{text}<{rest}"))
+}
+
+/// One condition, or one expansion, alone in a document, on each construct, each
+/// attribute of it and its text: a record that passes over any one of them lacks
+/// it. In a larger document another element's would hide that.
 #[test]
 fn a_lone_condition_or_expansion_is_recorded() {
     let mut oracle = Oracle::spawn();
@@ -1042,42 +1049,61 @@ fn a_lone_condition_or_expansion_is_recorded() {
     let path = tmp.path().join("Demo.proj");
     let mut tally = Tally::default();
     let mut unreached = Vec::new();
+    let mut texts = Vec::new();
     for (kind, construct, attributes) in CONSTRUCTS {
-        // The condition, then each attribute; and what MSBuild refuses of them.
-        // MSBuild reads no condition on the project itself.
-        let conditioned = (*kind != "ProjectRootElement").then_some(("Condition", "true"));
-        let expanding = attributes.iter().map(|name| (*name, "$(P)"));
-        for (attribute, value) in conditioned.into_iter().chain(expanding) {
-            let source = with_attribute(construct, attribute, value);
+        // The condition, then an expansion in each attribute and in the text:
+        // the document with it, the document without it, and whether it is an
+        // expansion. MSBuild reads no condition on the project itself.
+        let conditioned = (*kind != "ProjectRootElement").then(|| {
+            let source = with_attribute(construct, "Condition", "true");
+            ("Condition", source, marked(construct).concat(), false)
+        });
+        let attributes = attributes.iter().map(|name| {
+            let holding = |value| with_attribute(construct, name, value);
+            (*name, holding("$(P)"), holding("a"), true)
+        });
+        let text = with_text(construct, "$(P)").zip(with_text(construct, "a"));
+        if text.is_some() {
+            texts.push(*kind);
+        }
+        let text = text.map(|(source, bare)| ("text", source, bare, true));
+        let sites = conditioned.into_iter().chain(attributes).chain(text);
+        for (site, source, bare, expands) in sites {
             grade(&mut oracle, &source, &path, &mut tally);
             let Some(held) = oracle.definitions(&source, &path) else {
-                unreached.push(format!("{kind} {attribute}"));
+                unreached.push(format!("{kind} {site}"));
                 continue;
             };
             // MSBuild holds what was added, and nothing of the kind without it.
-            let bare = if value == "true" {
-                marked(construct).concat()
-            } else {
-                with_attribute(construct, attribute, "a")
-            };
             let bare = oracle
                 .definitions(&bare, &path)
                 .unwrap_or_else(|| panic!("MSBuild refuses {bare}"));
-            if value == "true" {
+            if expands {
+                assert!(expansion(&held).is_some(), "{source}");
+                assert!(expansion(&bare).is_none(), "{source}");
+            } else {
                 // A `<When>` must have one, which the added one replaces.
                 assert!(held.conditioned, "{source}");
                 assert!(
                     !bare.conditioned || *kind == "ProjectWhenElement",
                     "{source}"
                 );
-            } else {
-                assert!(expansion(&held).is_some(), "{source}");
-                assert!(expansion(&bare).is_none(), "{source}");
             }
         }
     }
     assert_eq!(tally.unread, 0, "borzoi reads each document");
     assert_recorded(&tally);
+    // Every element whose text MSBuild expands, an item's and an item
+    // definition's metadata each.
+    assert_eq!(
+        texts,
+        [
+            "ProjectPropertyElement",
+            "ProjectMetadataElement",
+            "ProjectMetadataElement",
+            "ProjectUsingTaskBodyElement",
+        ]
+    );
     // An inline task's parameters and its body take no condition; MSBuild loads
     // every other.
     assert_eq!(
