@@ -14,14 +14,15 @@ use borzoi_assembly::{
 use borzoi_corpus_diff::deferral_shape::DeferralCause;
 use borzoi_corpus_diff::manifest::{ManifestError, project_corpus_manifest};
 use borzoi_corpus_diff::{
-    Comparison, CorpusRun, CorpusSummary, DeclSite, FcsDiagnostic, FcsErrorFile, FcsPos, FcsRange,
-    FileUses, Graded, ItemOutcome, LoadLimits, LoadOptions, LoadSkip, LoadedProject,
-    ProjectAssetsStatus, ProjectCandidates, ProjectCorpusRunOptions, ProjectRecord, ProjectSkip,
-    ProjectUse, ProjectVerdict, ServedDecline, SetAside, SkippedUses, UseDecl, UsesProjectOracle,
-    check_project_corpus_run, compare_project_uses, corpus_runner_config_from_env, explain_token,
-    fcs_error_skip_reason, load_lsp_project_with_options, parse_project_uses,
-    project_candidates_from_env, project_corpus_run_options_from_env,
-    render_project_corpus_run_report, run_project_corpus_diff_with_options, write_json_report_line,
+    Comparison, CorpusRun, CorpusSummary, DeclSite, DeclaringEntity, FcsDiagnostic, FcsErrorFile,
+    FcsPos, FcsRange, FileUses, Graded, ItemOutcome, LoadLimits, LoadOptions, LoadSkip,
+    LoadedProject, OracleValue, OverloadedCalls, ProjectAssetsStatus, ProjectCandidates,
+    ProjectCorpusRunOptions, ProjectRecord, ProjectSkip, ProjectUse, ProjectVerdict, ServedDecline,
+    SetAside, SkippedUses, UseDecl, UsesProjectOracle, ValueKind, check_project_corpus_run,
+    compare_project_uses, corpus_runner_config_from_env, explain_token, fcs_error_skip_reason,
+    load_lsp_project_with_options, parse_project_uses, project_candidates_from_env,
+    project_corpus_run_options_from_env, render_project_corpus_run_report,
+    run_project_corpus_diff_with_options, write_json_report_line,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
@@ -1504,6 +1505,200 @@ fn a_member_answer_inference_supplies_is_put_to_the_oracle() {
             .any(|d| d.range == length),
         "the member answer is confirmed by the record covering it: {:?}",
         comparison.reverse_divergences
+    );
+}
+
+/// An oracle record, as FCS reports it, of a use of `System.String`'s member
+/// `name` spanning `span`.
+fn string_member_use(name: &str, span: (usize, usize)) -> ProjectUse {
+    ProjectUse {
+        name: name.to_string(),
+        logical_name: Some(name.to_string()),
+        xml_doc_sig: None,
+        value: Some(OracleValue {
+            kind: Some(ValueKind::Member),
+            type_canon: None,
+        }),
+        start: span.0,
+        end: span.1,
+        is_from_definition: false,
+        is_compiler_generated: false,
+        symbol_kind: Some("member".to_string()),
+        decl: UseDecl::Unlocated,
+        assembly: Some("System.Runtime".to_string()),
+        full_name: Some(format!("System.String.{name}")),
+        generic_arity: None,
+        is_constructor: false,
+        declaring: Some(DeclaringEntity {
+            namespace: vec!["System".to_string()],
+            path: vec![("String".to_string(), 0)],
+            is_constructor: false,
+        }),
+    }
+}
+
+/// The report counts the assembly-graded uses that name an overloaded method,
+/// and how each of those was answered: a property read is no method group,
+/// `Substring` and `Equals` are (each has two or more methods of its name and
+/// staticness on `String`).
+#[test]
+fn overloaded_calls_are_counted_by_how_they_were_answered() {
+    let src =
+        "module B\nlet s = \"hi\"\nlet n = s.Length\nlet t = s.Substring(1)\nlet e = s.Equals(s)\n";
+    let loaded = bcl_loaded_project(src);
+    let file = loaded.parses.paths()[0].clone();
+    let comparison = compare(
+        &loaded,
+        &[FileUses {
+            in_no_file: std::sync::Arc::default(),
+            path: file,
+            diagnostics: Vec::new(),
+            uses: ["Length", "Substring", "Equals"]
+                .into_iter()
+                .map(|name| string_member_use(name, text_range(src, name)))
+                .collect(),
+        }],
+    );
+
+    assert_eq!(comparison.assembly_uses_considered, 3);
+    assert_eq!(
+        comparison.overloaded_calls,
+        OverloadedCalls {
+            matched: 1,
+            declined: 1,
+            diverged: 0,
+            declaring_not_found: 0,
+            undetermined: 0,
+        }
+    );
+    assert_eq!(comparison.overloaded_calls.overloaded(), 2);
+}
+
+/// A use the oracle reports as a member of `declaring` in `assembly`, named
+/// `name`, spanning `span`.
+fn member_use(
+    assembly: &str,
+    namespace: &str,
+    path: &[(&str, usize)],
+    name: &str,
+    span: (usize, usize),
+) -> ProjectUse {
+    let declaring = path.last().map(|(n, _)| *n).unwrap_or_default();
+    ProjectUse {
+        assembly: Some(assembly.to_string()),
+        full_name: Some(format!("{namespace}.{declaring}.{name}")),
+        declaring: Some(DeclaringEntity {
+            namespace: namespace.split('.').map(str::to_string).collect(),
+            path: path.iter().map(|(n, a)| (n.to_string(), *a)).collect(),
+            is_constructor: false,
+        }),
+        ..string_member_use(name, span)
+    }
+}
+
+/// The declaring entity is found by FCS's structural path in the IL-name
+/// domain (a nested generic type; FSharp.Core's `ListModule`, which F# source
+/// calls `List`) and through a forwarding facade, its methods by IL or F#
+/// name (`Map`, which F# calls `map`); a path the env does not hold is
+/// counted apart, and so is a name whose methods are overloaded in one
+/// staticness only.
+#[test]
+fn an_overloaded_call_is_counted_only_where_its_method_group_is_known() {
+    let src = "module B\nlet c = 'a'\nlet t = c.ToString()\nlet s = \"hi\"\n\
+               let u = s.Substring(1)\nlet v = s.Trim()\nlet m = MoveNext\nlet n = Nope\n\
+               let l = List.map\n";
+    let bcl = fs::read(system_runtime_dll()).expect("read System.Runtime.dll");
+    let facade = fs::read(system_runtime_dll().with_file_name("netstandard.dll"))
+        .expect("read the reference pack's netstandard.dll");
+    let packages = std::env::var_os("NUGET_PACKAGES")
+        .map(PathBuf::from)
+        .expect("NUGET_PACKAGES unset (run under `nix develop`, which vendors FSharp.Core there)");
+    let core = fs::read(
+        packages
+            .join(format!("fsharp.core/{RESTORED_FSHARP_CORE_VERSION}"))
+            .join("lib/netstandard2.1/FSharp.Core.dll"),
+    )
+    .expect("read FSharp.Core.dll");
+    let views = [
+        borzoi_assembly::Ecma335Assembly::parse(&bcl).expect("parse System.Runtime.dll"),
+        borzoi_assembly::Ecma335Assembly::parse(&core).expect("parse FSharp.Core.dll"),
+        borzoi_assembly::Ecma335Assembly::parse(&facade).expect("parse netstandard.dll"),
+    ];
+    let loaded = synthetic_loaded_project(
+        src,
+        AssemblyEnv::from_views(&views).expect("build AssemblyEnv"),
+    );
+    let at = |needle: &str| text_range(src, needle);
+    let uses = vec![
+        // `Char.ToString`: two instance overloads and one static.
+        member_use(
+            "System.Runtime",
+            "System",
+            &[("Char", 0)],
+            "ToString",
+            at("ToString"),
+        ),
+        member_use(
+            "System.Runtime",
+            "System",
+            &[("String", 0)],
+            "Substring",
+            at("Substring"),
+        ),
+        // Named through the facade that forwards `String`, as FCS names a
+        // `string` FSharp.Core introduces.
+        member_use(
+            "netstandard",
+            "System",
+            &[("String", 0)],
+            "Trim",
+            at("Trim"),
+        ),
+        // One method of the name on a nested type of a generic one; and
+        // FSharp.Core's `List.map`, whose module and function are compiled
+        // as `ListModule` and `Map`.
+        member_use(
+            "System.Runtime",
+            "System",
+            &[("ReadOnlySpan`1", 1), ("Enumerator", 1)],
+            "MoveNext",
+            at("MoveNext"),
+        ),
+        member_use(
+            "System.Runtime",
+            "System",
+            &[("Nope", 0)],
+            "Nope",
+            at("Nope"),
+        ),
+        member_use(
+            "FSharp.Core",
+            "Microsoft.FSharp.Collections",
+            &[("ListModule", 0)],
+            "map",
+            at("map"),
+        ),
+    ];
+    let comparison = compare(
+        &loaded,
+        &[FileUses {
+            in_no_file: std::sync::Arc::default(),
+            path: loaded.parses.paths()[0].clone(),
+            diagnostics: Vec::new(),
+            uses,
+        }],
+    );
+
+    assert_eq!(comparison.assembly_uses_considered, 6);
+    let calls = comparison.overloaded_calls;
+    assert_eq!(
+        (
+            calls.overloaded(),
+            calls.declaring_not_found,
+            calls.undetermined
+        ),
+        (2, 1, 1),
+        "{calls:?}"
     );
 }
 
