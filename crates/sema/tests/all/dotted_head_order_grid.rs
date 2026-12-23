@@ -40,7 +40,7 @@ use crate::common::head_corpus::{self, Cell, LeafSites, Provider};
 use crate::common::tier_corpus::{Order, deferred_verdict};
 use crate::common::{
     FileUses, NormalisedProjectUse, ensure_fsharp_core_dll, ensure_head_corpus_built, fixture_tree,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
 };
 use crate::unmodelled_contributor_grid::env_of;
 use borzoi_assembly::EntityKind;
@@ -84,18 +84,46 @@ fn span((start, end): (usize, usize)) -> TextRange {
     )
 }
 
-/// The provider of `cell` an assembly declaration belongs to: its assembly and
-/// namespace pick one, but for the module and the class `Head.Opened` both
-/// declare, where `in_module` says which.
-fn assembly_provider(
-    cell: &Cell,
-    assembly: &str,
-    namespace: &str,
+/// An assembly declaration, as either side names it.
+#[derive(Debug)]
+struct AssemblyLeaf {
+    assembly: String,
+    /// The namespace of the outermost entity it is declared in.
+    namespace: String,
+    /// The compiled names of the entities it is declared in, outermost first.
+    declaring: Vec<String>,
+    /// Whether the innermost of those is a module.
     in_module: bool,
-) -> Option<Provider> {
+    /// Its own name.
+    name: String,
+}
+
+/// The provider of `cell` that declares `leaf`: one that holds `Leaf`, in the
+/// assembly and namespace it declares the head in, directly under the cell's
+/// own head. `Head.Opened` can hold a module and a class of the head's name,
+/// which `in_module` tells apart. A module beside a type of its name is
+/// compiled with a `Module` suffix.
+fn assembly_provider(cell: &Cell, leaf: &AssemblyLeaf) -> Option<Provider> {
+    let AssemblyLeaf {
+        assembly,
+        namespace,
+        in_module,
+        ..
+    } = leaf;
+    let in_module = *in_module;
+    let under_the_head = match leaf.declaring.as_slice() {
+        [head] => {
+            *head == cell.head || (in_module && head.strip_suffix("Module") == Some(&cell.head))
+        }
+        _ => false,
+    };
+    if !under_the_head || leaf.name != head_corpus::LEAF {
+        return None;
+    }
     let candidates: Vec<Provider> = cell
         .contenders
         .iter()
+        .filter(|c| c.holds)
         .map(|c| c.provider)
         .filter(|p| match p {
             Provider::OpenedModule => {
@@ -109,7 +137,8 @@ fn assembly_provider(
                     && !in_module
             }
             Provider::EnclosingAssembly => {
-                assembly == head_corpus::CONTRIBUTOR_ASM && namespace == cell.universe().enclosing()
+                assembly == head_corpus::CONTRIBUTOR_ASM
+                    && *namespace == cell.universe().enclosing()
             }
             Provider::ImplicitOpen => {
                 assembly == head_corpus::CONTRIBUTOR_ASM && namespace == head_corpus::IMPLICIT
@@ -143,14 +172,23 @@ fn provider_of_fcs(
             _ => Err(format!("{file}:{}", decl.start)),
         };
     }
-    let assembly = u.assembly.as_deref().unwrap_or("?");
-    let namespace = u.declaring_namespace.as_deref().unwrap_or("");
-    // A member of a class is a `member` value; a module's value, literal or
-    // type is not.
-    let in_module = u.value_kind.as_deref() != Some("member");
-    assembly_provider(cell, assembly, namespace, in_module).ok_or_else(|| {
+    let leaf = AssemblyLeaf {
+        assembly: u.assembly.clone().unwrap_or_default(),
+        namespace: u.declaring_namespace.clone().unwrap_or_default(),
+        declaring: u
+            .declaring_path
+            .iter()
+            .flatten()
+            .map(|(name, _)| name.clone())
+            .collect(),
+        // A member of a class is a `member` value; a module's value, literal
+        // or type is not.
+        in_module: u.value_kind.as_deref() != Some("member"),
+        name: u.name.clone(),
+    };
+    assembly_provider(cell, &leaf).ok_or_else(|| {
         format!(
-            "{assembly}:{}:{}",
+            "{leaf:?} ({}, {})",
             u.full_name.as_deref().unwrap_or("?"),
             u.kind.as_deref().unwrap_or("?")
         )
@@ -189,28 +227,33 @@ fn provider_of_ours(
             _ => Err(format!("{}:{}", key.0, key.1)),
         };
     }
-    let owner = match res {
-        Resolution::Member { parent, .. } => Some(parent),
-        Resolution::UnionCase { union, .. } => Some(union),
-        Resolution::Entity(h) => parent_of(env, h),
+    let declared = match res {
+        Resolution::Member { parent, idx } => {
+            Some((parent, env.member_display_name(parent, idx).to_string()))
+        }
+        Resolution::UnionCase { union, case } => {
+            Some((union, env.union_case_name(union, case).to_string()))
+        }
+        Resolution::Entity(h) => {
+            parent_of(env, h).map(|parent| (parent, env.entity(h).name.clone()))
+        }
         _ => None,
     };
-    let Some(owner) = owner else {
+    let Some((owner, name)) = declared else {
         return Err(format!("{res:?}"));
     };
-    let e = env.entity(owner);
-    let namespace = env
-        .enclosing_chain_from_root(owner)
-        .and_then(|chain| chain.first().copied())
-        .map(|root| env.entity(root).namespace.join("."))
-        .unwrap_or_else(|| e.namespace.join("."));
-    assembly_provider(
-        cell,
-        &e.assembly.name,
-        &namespace,
-        e.kind == EntityKind::Module,
-    )
-    .ok_or_else(|| format!("{}:{}", e.assembly.name, env.entity_full_name(owner)))
+    let chain = env.enclosing_chain_from_root(owner).unwrap_or_default();
+    let leaf = AssemblyLeaf {
+        assembly: env.entity(owner).assembly.name.clone(),
+        namespace: chain
+            .first()
+            .map(|root| env.entity(*root).namespace.join("."))
+            .unwrap_or_default(),
+        declaring: chain.iter().map(|h| env.entity(*h).name.clone()).collect(),
+        in_module: env.entity(owner).kind == EntityKind::Module,
+        name,
+    };
+    assembly_provider(cell, &leaf).ok_or_else(|| format!("{leaf:?}"))
 }
 
 /// The issue a wrong commit is a symptom of. An earlier file's module read
@@ -469,32 +512,61 @@ fn probe_index(names: &[String], name: &str) -> usize {
         .unwrap_or_else(|| panic!("{name} is in the project"))
 }
 
-/// The 1-based line of each error FCS reports in `json` for file `name`.
-fn error_lines(json: &str, name: &str) -> Vec<(u64, String)> {
-    let v: serde_json::Value = serde_json::from_str(json).expect("uses-project JSON");
-    let mut out = Vec::new();
-    for f in v["Files"].as_array().into_iter().flatten() {
-        let path = f["Path"].as_str().unwrap_or_default();
-        if Path::new(path).file_name().and_then(|n| n.to_str()) != Some(name) {
-            continue;
-        }
-        for d in f["Diagnostics"].as_array().into_iter().flatten() {
-            if d["Severity"] != "Error" {
-                continue;
-            }
-            let line = d["Range"]["StartLine"]
-                .as_u64()
-                .or_else(|| d["Range"]["Start"]["Line"].as_u64())
-                .unwrap_or(0);
-            out.push((line, d["Message"].as_str().unwrap_or_default().to_string()));
-        }
-    }
-    for d in v["Diagnostics"].as_array().into_iter().flatten() {
-        if d["Severity"] == "Error" {
-            out.push((0, d["Message"].as_str().unwrap_or_default().to_string()));
-        }
-    }
-    out
+/// The part of a `uses-project` answer that holds its diagnostics.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ProjectErrors {
+    files: Vec<FileErrors>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct FileErrors {
+    path: PathBuf,
+    diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Diagnostic {
+    severity: String,
+    message: String,
+    range: Option<DiagnosticRange>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DiagnosticRange {
+    start: Position,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Position {
+    line: u64,
+}
+
+/// The errors in the `uses-project` answer `json`, each with the name of the
+/// file it is in and its 1-based line, and `None` for one in no file.
+fn errors(json: &str) -> Vec<(Option<(String, u64)>, String)> {
+    let answer: ProjectErrors = serde_json::from_str(json).expect("uses-project JSON");
+    let in_no_file = answer.diagnostics.into_iter().map(|d| (None, d));
+    answer
+        .files
+        .into_iter()
+        .flat_map(|file| {
+            let name = file.path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            file.diagnostics.into_iter().map(move |d| {
+                let line = d.range.as_ref().map_or(0, |r| r.start.line);
+                (Some((name.clone(), line)), d)
+            })
+        })
+        .chain(in_no_file)
+        .filter(|(_, d)| d.severity == "Error")
+        .map(|(at, d)| (at, d.message))
+        .collect()
 }
 
 /// Every cell, in both reference orders, graded against FCS and pinned.
@@ -543,15 +615,16 @@ fn every_head_pair_is_graded_against_fcs() {
         // Every file but the grid's probe files checks cleanly: its
         // declarations are the providers, and each FSharp.Core row is one
         // clean program. A probe file checks cleanly above its probes.
-        for (idx, name) in names.iter().enumerate() {
-            let probes_from = probe_files.iter().find(|(i, _)| *i == idx).map(|(_, l)| *l);
-            for (line, message) in error_lines(&json, name) {
-                if probes_from.is_none_or(|last| line <= last) {
-                    failures.push(format!(
-                        "{}: FCS rejects {name} at line {line}: {message}",
-                        order.label()
-                    ));
-                }
+        for (at, message) in errors(&json) {
+            let above_its_probes = at.as_ref().is_none_or(|(name, line)| {
+                let idx = probe_index(&names, name);
+                probe_files
+                    .iter()
+                    .find(|(i, _)| *i == idx)
+                    .is_none_or(|(_, last)| line <= last)
+            });
+            if above_its_probes {
+                failures.push(format!("{}: FCS rejects {at:?}: {message}", order.label()));
             }
         }
         let fcs = parse_fcs_uses_project(&json, &written);
@@ -560,6 +633,12 @@ fn every_head_pair_is_graded_against_fcs() {
         dlls.extend(&refs);
         let env = env_of(&dlls);
         let proj = resolve_project_files(&project(&files), &env);
+        failures.extend(unmodelled_project_binder_failures(
+            order.label(),
+            &proj,
+            &written,
+            &fcs,
+        ));
         for cell in &cells {
             let idx = probe_index(&names, cell.universe().probe_file());
             let probe = &files[idx].1;

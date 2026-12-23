@@ -854,14 +854,27 @@ struct MemberShape {
     /// The names from that root down to its entity, itself included.
     path: Vec<String>,
     name: String,
+    access: String,
     kind: MemberKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum MemberKind {
-    Method { is_static: bool, is_value: bool },
-    Field { is_static: bool, is_literal: bool },
-    Property { is_static: bool },
+    Method {
+        source_name: Option<String>,
+        is_static: bool,
+        is_value: bool,
+        augmentation: String,
+        is_extension_method: bool,
+    },
+    Field {
+        is_static: bool,
+        is_literal: bool,
+    },
+    Property {
+        is_static: bool,
+        getter_access: Option<String>,
+    },
 }
 
 /// The [`MemberShape`]s of `e` and of everything nested in it.
@@ -870,16 +883,21 @@ fn member_shapes(e: &borzoi_assembly::Entity) -> Vec<MemberShape> {
     fn walk(e: &Entity, root: &Entity, outer: &[String], out: &mut Vec<MemberShape>) {
         let path: Vec<String> = outer.iter().chain([&e.name]).cloned().collect();
         for m in &e.members {
-            let (name, kind) = match m {
+            let (name, access, kind) = match m {
                 Member::Method(m) => (
                     &m.name,
+                    m.access,
                     MemberKind::Method {
+                        source_name: m.source_name.clone(),
                         is_static: m.is_static,
                         is_value: m.module_value.is_some(),
+                        augmentation: format!("{:?}", m.augmentation),
+                        is_extension_method: m.is_extension_method,
                     },
                 ),
                 Member::Field(f) => (
                     &f.name,
+                    f.access,
                     MemberKind::Field {
                         is_static: f.is_static,
                         is_literal: f.is_literal,
@@ -887,8 +905,10 @@ fn member_shapes(e: &borzoi_assembly::Entity) -> Vec<MemberShape> {
                 ),
                 Member::Property(p) => (
                     &p.name,
+                    p.access,
                     MemberKind::Property {
                         is_static: p.is_static,
+                        getter_access: p.getter_access.map(|a| format!("{a:?}")),
                     },
                 ),
                 Member::Event(_) => continue,
@@ -899,6 +919,7 @@ fn member_shapes(e: &borzoi_assembly::Entity) -> Vec<MemberShape> {
                     root_namespace: root.namespace.clone(),
                     path: path.clone(),
                     name: name.clone(),
+                    access: format!("{access:?}"),
                     kind,
                 });
             }
