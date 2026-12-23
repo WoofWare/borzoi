@@ -310,8 +310,9 @@ impl crate::read_checks::Probe for HostDisk {
         &self,
         path: &Path,
         digest: u128,
+        len: u64,
     ) -> Option<borzoi_msbuild::observed::FileStamp> {
-        match borzoi_msbuild::observed::racy_content_now(path, digest) {
+        match borzoi_msbuild::observed::racy_content_now(path, digest, len) {
             (true, Ok(stamp)) => Some(stamp),
             _ => None,
         }

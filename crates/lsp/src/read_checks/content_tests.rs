@@ -667,11 +667,12 @@ impl Probe for Rc<RefCell<Fs>> {
             .map_err(failure)
     }
 
-    fn racy_content(&self, path: &Path, digest: u128) -> Option<FileStamp> {
+    fn racy_content(&self, path: &Path, digest: u128, len: u64) -> Option<FileStamp> {
         let mut fs = self.borrow_mut();
         let serial = fs.resolve(bytes_of(path)).ok()?;
         fs.opens += 1;
-        (bytes_digest(&fs.inodes[&serial].bytes) == digest).then(|| fs.file_stamp(serial))
+        let bytes = &fs.inodes[&serial].bytes;
+        (bytes.len() as u64 == len && bytes_digest(bytes) == digest).then(|| fs.file_stamp(serial))
     }
 
     fn read_stamped(&self, path: &Path, _query: &Observation) -> Observation {
@@ -903,6 +904,10 @@ struct Reached {
     /// A confirmation of installed contents the per-check cost property
     /// applies to, after an event.
     installed_cost_after_event: u64,
+    /// A bytes-stamp by content, put in doubt by an event delivered since the
+    /// read and since that checker's last graded confirmation of it, whose
+    /// file now has another length than the read saw, failed opening nothing.
+    length_moved_unopened: u64,
 }
 
 /// Run `steps`, grading every check each generation confirms by the three
@@ -1104,8 +1109,34 @@ fn run(
                     }
                     // Per check, whatever the events: an identity opens
                     // nothing, and nor does a check of installed contents
-                    // whose read and whose file now are not racy.
+                    // whose read and whose file now are not racy, nor a
+                    // bytes-stamp whose path leads to a file of another
+                    // length than the read saw.
                     let racy_now = now_serial.is_some_and(|serial| model.file_stamp(serial).racy);
+                    if matches!(holder.kind, Kind::Bytes(_))
+                        && recorded_bytes
+                            .zip(now_bytes)
+                            .is_some_and(|(was, is)| was.len() != is.len())
+                    {
+                        prop_assert!(
+                            opens == 0,
+                            "costly: a file of another length was opened; {}",
+                            context()
+                        );
+                        // Of the file read, where an event had put its stamp
+                        // in doubt, so that only its length kept it unopened
+                        // (but for the rare run in which a later read of the
+                        // same path settled the stamp again). No event puts
+                        // an installed stamp in doubt: a settled one that
+                        // moved fails by its fields, its length aside.
+                        if graded
+                            && read_serial == now_serial
+                            && holder.kind == Kind::Bytes(Basis::Content)
+                            && event_since
+                        {
+                            reached.length_moved_unopened += 1;
+                        }
+                    }
                     match holder.kind {
                         Kind::Identity => prop_assert!(
                             opens == 0,
@@ -1312,6 +1343,7 @@ fn the_generator_reaches_every_dimension() {
         reached.held_no_identity,
         reached.quiet_generations,
         reached.installed_cost_after_event,
+        reached.length_moved_unopened,
     ];
     assert!(floors.iter().all(|&count| count >= 10), "{reached:#?}");
 }
@@ -1599,6 +1631,63 @@ fn a_stamp_confirmed_by_its_bytes_opens_nothing_until_the_next_event() {
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 1));
+}
+
+/// Rewrite the file `path` leads to with `bytes`, in place, at the current
+/// tick: its stamp moves where a field of it does.
+fn rewrite_in_place(fs: &Rc<RefCell<Fs>>, path: &[u8], bytes: &[u8]) {
+    let mut model = fs.borrow_mut();
+    let serial = model
+        .resolve(path)
+        .expect("precondition: the path leads to a file");
+    let now = model.tick();
+    model
+        .inodes
+        .get_mut(&serial)
+        .unwrap()
+        .restamp(now, bytes.to_vec());
+}
+
+/// A racy stamp of a 4-byte file, whose content is then replaced in place
+/// by a longer one: the stamp is in doubt, but its length has moved, so it
+/// fails on the `stat`, opening nothing.
+#[test]
+fn a_racy_stamp_whose_file_grew_fails_opening_nothing() {
+    let (fs, mut checker) = settled();
+    rewrite_in_place(&fs, b"/w/b", b"abcd");
+    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
+    assert_state(&fs, b"/w/b", Expect::RacyRead(&read));
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
+    rewrite_in_place(&fs, b"/w/b", b"abcdefgh");
+    assert_state(&fs, b"/w/b", Expect::SameFileAs(b"/w/b"));
+    assert_eq!(confirm(&fs, &mut checker, &check), (false, 0));
+}
+
+/// A whole-file read recorded as unreadable, whose file is then made
+/// readable and grown: the stamp's fields moved, so the check fails on the
+/// `stat`, opening nothing. Asked with its stamp unmoved, it is asked again
+/// as the read, which opens the file (and here reads it, so it fails too).
+#[test]
+fn an_unreadable_stamp_whose_file_moved_fails_opening_nothing() {
+    let (fs, mut checker) = settled();
+    let unreadable = |fs: &Rc<RefCell<Fs>>| {
+        let model = fs.borrow();
+        let serial = model.resolve(b"/w/b").unwrap();
+        Read {
+            path: path_of(b"/w/b").to_path_buf(),
+            observation: Observation::Stamp(Ok(ReadStamp {
+                stamp: model.file_stamp(serial),
+                read: StampedRead::Unreadable,
+            })),
+        }
+    };
+    let unmoved = issue(&checker, &unreadable(&fs), hints(&checker), Basis::Content);
+    assert_eq!(confirm(&fs, &mut checker, &unmoved), (false, 1));
+    let read = unreadable(&fs);
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
+    fs.borrow_mut().clock += 10 * SECOND;
+    rewrite_in_place(&fs, b"/w/b", b"bbbbbbbb");
+    assert_eq!(confirm(&fs, &mut checker, &check), (false, 0));
 }
 
 /// The stamp of installed contents is trusted to keep its bytes, so an
