@@ -126,7 +126,11 @@ each pinned there: a module and an exception of one name in a recursive
 module; `type XException` before `exception X`; `module XModule` beside a
 `ModuleSuffix` `module X`; and, below F# 8.0, two modules of one name. The
 compiler's assembly writer may refuse some of them later (a duplicate type,
-FS2014); no test here writes an assembly. A constructor pattern
+FS2014); no test here writes an assembly. A type definition, a union case
+and an exception (`TypeDefn`, `UnionCase`, `ExceptionDefn`) hold any type
+parameters, fields, cases and types: FS0023, FS0035, FS0037, FS0039,
+FS0438, FS0715, FS1219 and FS3176 are the compiler's to report. A
+constructor pattern
 (`Pat::Ctor`) takes any pattern as any argument: whether F# reads one as a
 pattern or as an expression is name resolution's business, and an argument
 with no reading as an expression is FCS's to refuse (FS0723 for an active

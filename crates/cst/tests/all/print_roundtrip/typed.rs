@@ -3452,10 +3452,7 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                             .map(|(name, (attributes, access, typars, repr))| {
                                 let name = EntityName::new(name).ok()?;
                                 defn_admitted(&typars, &repr).then_some(())?;
-                                Some(
-                                    TypeDefn::new(attributes, access, name, typars, repr)
-                                        .expect(OWN_RULE),
-                                )
+                                Some(TypeDefn::new(attributes, access, name, typars, repr))
                             })
                             .collect::<Option<Vec<_>>>()?;
                         Some((
@@ -3481,7 +3478,7 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                     .prop_filter_map("F# refuses the exception", move |(name, fields)| {
                         let name = ExceptionName::new(name).ok()?;
                         exception_fields_apart(&fields).then_some(())?;
-                        let exn = ExceptionDefn::new(name, fields).expect(OWN_RULE);
+                        let exn = ExceptionDefn::new(name, fields);
                         Some((ModuleDecl::Exception(exn), (*s).clone(), Vec::new()))
                     })
                     .boxed()
@@ -4103,7 +4100,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                             |(name, fields)| {
                                 let name = UnionCaseName::new(name).ok()?;
                                 case_fields_apart(&fields).then_some(())?;
-                                Some(UnionCase::new(name, fields).expect(OWN_RULE))
+                                Some(UnionCase::new(name, fields))
                             }
                         ),
                     1..=3,
@@ -4128,60 +4125,6 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
             )
         })
         .boxed()
-}
-
-/// From F# 9 each union case has a tester property, `IsA` for `A` and
-/// `IsEmpty`/`IsCons` for `[]`/`::`, which may share a name with neither
-/// another case (FS0023) nor another tester (FS0438). Over every union of
-/// two cases from the names that can collide, at a version with testers and
-/// one without, [`TypeDefn::new`] must admit exactly the unions FCS accepts.
-#[test]
-fn union_testers_are_refused_exactly() {
-    use borzoi_print::version::{V8_0, V9_0};
-
-    const NAMES: &[&str] = &[
-        "A",
-        "IsA",
-        "op_Nil",
-        "op_ColonColon",
-        "Empty",
-        "Cons",
-        "IsEmpty",
-        "IsCons",
-    ];
-    fn admits<V: Version>(a: &str, b: &str) -> bool {
-        let case = |n: &str| {
-            let name = UnionCaseName::new(ident(n)).expect("a union case's name");
-            UnionCase::new(name, Vec::new()).expect("a case")
-        };
-        let repr = TypeRepr::Union(Vec1::new(case(a), vec![case(b)]));
-        let name = EntityName::new(ident("Y")).expect("an entity's name");
-        TypeDefn::<V>::new(Vec::new(), None, name, Vec::new(), repr).is_ok()
-    }
-    let pairs: Vec<(&str, &str)> = NAMES
-        .iter()
-        .flat_map(|a| NAMES.iter().filter(move |b| *b != a).map(move |b| (*a, *b)))
-        .collect();
-    let failures: Vec<String> = crate::common::par_map(pairs.len() * 2, |i| {
-        let (a, b) = pairs[i / 2];
-        let (lang, admitted) = if i % 2 == 0 {
-            (V8_0::LANGUAGE, admits::<V8_0>(a, b))
-        } else {
-            (V9_0::LANGUAGE, admits::<V9_0>(a, b))
-        };
-        let source = format!("type Y = | {a} | {b}\n");
-        let errors = super::check::check_standalone_errors(&source, lang);
-        (admitted != errors.is_empty()).then(|| {
-            format!(
-                "at {lang}, `{}`: tree admits {admitted}, FCS {errors:?}",
-                source.trim()
-            )
-        })
-    })
-    .into_iter()
-    .flatten()
-    .collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Every first character [`UnionCaseName::new`] and [`ExceptionName::new`]
@@ -4388,21 +4331,16 @@ fn namespace_values_are_refused_exactly() {
                     entity("T"),
                     Vec::new(),
                     TypeRepr::Abbrev(named("int")),
-                )
-                .expect("a definition"),
+                ),
                 Vec::new(),
             )),
         ),
         (
             "exception",
-            D::Exception(
-                ExceptionDefn::new(
-                    borzoi_print::names::ExceptionName::new(ident("E"))
-                        .expect("an exception's name"),
-                    Vec::new(),
-                )
-                .expect("an exception"),
-            ),
+            D::Exception(ExceptionDefn::new(
+                borzoi_print::names::ExceptionName::new(ident("E")).expect("an exception's name"),
+                Vec::new(),
+            )),
         ),
         (
             "module",

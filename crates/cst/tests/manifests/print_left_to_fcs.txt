@@ -51,26 +51,26 @@ AliasPat: an unsure initial, nested @ 7.0	text=accepted; ours=declined(pat: an a
 AliasPat: an unsure initial, nested @ 8.0	text=accepted; ours=declined(pat: an alias the tree refuses)
 AliasPat: an unsure initial, nested @ 9.0	text=accepted; ours=declined(pat: an alias the tree refuses)
 AliasPat: an unsure initial, nested @ preview	text=accepted; ours=declined(pat: an alias the tree refuses)
-AnonymousType in a record @ 10.0	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 11.0	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 4.6	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 4.7	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 5.0	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 6.0	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 7.0	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 8.0	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ 9.0	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in a record @ preview	text=FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 10.0	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 11.0	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 4.6	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 4.7	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 5.0	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 6.0	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 7.0	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 8.0	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ 9.0	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
-AnonymousType in an abbreviation @ preview	text=FS0035 FS0715; ours=declined(type: `_` in a declaration)
+AnonymousType in a record @ 10.0	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 11.0	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 4.6	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 4.7	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 5.0	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 6.0	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 7.0	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 8.0	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ 9.0	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in a record @ preview	text=FS0715; ours=built; printing=FS0715, reads back
+AnonymousType in an abbreviation @ 10.0	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 11.0	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 4.6	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 4.7	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 5.0	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 6.0	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 7.0	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 8.0	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ 9.0	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
+AnonymousType in an abbreviation @ preview	text=FS0035 FS0715; ours=built; printing=FS0035 FS0715, reads back
 ArrayRank: 32 @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 ArrayRank: 32 @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 ArrayRank: 32 @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -151,36 +151,36 @@ BoundTwice at Params: a lambda @ 7.0	text=FS0038; ours=built; printing=FS0038, r
 BoundTwice at Params: a lambda @ 8.0	text=FS0038; ours=built; printing=FS0038, reads back
 BoundTwice at Params: a lambda @ 9.0	text=FS0038; ours=built; printing=FS0038, reads back
 BoundTwice at Params: a lambda @ preview	text=FS0038; ours=built; printing=FS0038, reads back
-CaseNamedAsTester @ 10.0	text=FS0023; ours=declined(type: a union case named as a tester)
-CaseNamedAsTester @ 11.0	text=FS0023; ours=declined(type: a union case named as a tester)
+CaseNamedAsTester @ 10.0	text=FS0023; ours=built; printing=FS0023, reads back
+CaseNamedAsTester @ 11.0	text=FS0023; ours=built; printing=FS0023, reads back
 CaseNamedAsTester @ 4.6	text=accepted; ours=built; printing=accepted, reads back
 CaseNamedAsTester @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 CaseNamedAsTester @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 CaseNamedAsTester @ 6.0	text=accepted; ours=built; printing=accepted, reads back
 CaseNamedAsTester @ 7.0	text=accepted; ours=built; printing=accepted, reads back
 CaseNamedAsTester @ 8.0	text=accepted; ours=built; printing=accepted, reads back
-CaseNamedAsTester @ 9.0	text=FS0023; ours=declined(type: a union case named as a tester)
-CaseNamedAsTester @ preview	text=FS0023; ours=declined(type: a union case named as a tester)
-CaseNamedTags @ 10.0	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 11.0	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 4.6	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 4.7	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 5.0	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 6.0	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 7.0	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 8.0	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ 9.0	text=FS1219; ours=declined(type: a union case named Tags)
-CaseNamedTags @ preview	text=FS1219; ours=declined(type: a union case named Tags)
-DuplicateCase @ 10.0	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 11.0	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 4.6	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 4.7	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 5.0	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 6.0	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 7.0	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 8.0	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ 9.0	text=FS0037; ours=declined(type: a union case twice)
-DuplicateCase @ preview	text=FS0037; ours=declined(type: a union case twice)
+CaseNamedAsTester @ 9.0	text=FS0023; ours=built; printing=FS0023, reads back
+CaseNamedAsTester @ preview	text=FS0023; ours=built; printing=FS0023, reads back
+CaseNamedTags @ 10.0	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 11.0	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 4.6	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 4.7	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 5.0	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 6.0	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 7.0	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 8.0	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ 9.0	text=FS1219; ours=built; printing=FS1219, reads back
+CaseNamedTags @ preview	text=FS1219; ours=built; printing=FS1219, reads back
+DuplicateCase @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateCase @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateEntity @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateEntity @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateEntity @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
@@ -191,56 +191,56 @@ DuplicateEntity @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateEntity @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateEntity @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateEntity @ preview	text=FS0037; ours=built; printing=FS0037, reads back
-DuplicateField in a record @ 10.0	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 11.0	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 4.6	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 4.7	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 5.0	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 6.0	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 7.0	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 8.0	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ 9.0	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a record @ preview	text=FS0037; ours=declined(type: a field twice)
-DuplicateField in a union case @ 10.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 11.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 4.6	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 4.7	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 5.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 6.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 7.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 8.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ 9.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in a union case @ preview	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 10.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 11.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 4.6	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 4.7	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 5.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 6.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 7.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 8.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ 9.0	text=FS3176; ours=declined(type: a field twice)
-DuplicateField in an exception @ preview	text=FS3176; ours=declined(type: a field twice)
-DuplicateTester @ 10.0	text=FS0438; ours=declined(type: two union cases with one tester)
-DuplicateTester @ 11.0	text=FS0438; ours=declined(type: two union cases with one tester)
+DuplicateField in a record @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a record @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateField in a union case @ 10.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 11.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 4.6	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 4.7	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 5.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 6.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 7.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 8.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ 9.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in a union case @ preview	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 10.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 11.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 4.6	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 4.7	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 5.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 6.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 7.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 8.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ 9.0	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateField in an exception @ preview	text=FS3176; ours=built; printing=FS3176, reads back
+DuplicateTester @ 10.0	text=FS0438; ours=built; printing=FS0438, reads back
+DuplicateTester @ 11.0	text=FS0438; ours=built; printing=FS0438, reads back
 DuplicateTester @ 4.6	text=accepted; ours=built; printing=accepted, reads back
 DuplicateTester @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 DuplicateTester @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 DuplicateTester @ 6.0	text=accepted; ours=built; printing=accepted, reads back
 DuplicateTester @ 7.0	text=accepted; ours=built; printing=accepted, reads back
 DuplicateTester @ 8.0	text=accepted; ours=built; printing=accepted, reads back
-DuplicateTester @ 9.0	text=FS0438; ours=declined(type: two union cases with one tester)
-DuplicateTester @ preview	text=FS0438; ours=declined(type: two union cases with one tester)
-DuplicateTypar @ 10.0	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 11.0	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 4.6	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 4.7	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 5.0	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 6.0	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 7.0	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 8.0	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ 9.0	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateTypar @ preview	text=FS0037; ours=declined(type: a type parameter twice)
+DuplicateTester @ 9.0	text=FS0438; ours=built; printing=FS0438, reads back
+DuplicateTester @ preview	text=FS0438; ours=built; printing=FS0438, reads back
+DuplicateTypar @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateTypar @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateValue @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateValue @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateValue @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
@@ -251,26 +251,26 @@ DuplicateValue @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateValue @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateValue @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateValue @ preview	text=FS0037; ours=built; printing=FS0037, reads back
-FieldNamedAsGenerated in a union case @ 10.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 11.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 4.6	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 4.7	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 5.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 6.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 7.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 8.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ 9.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in a union case @ preview	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 10.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 11.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 4.6	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 4.7	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 5.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 6.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 7.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 8.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ 9.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
-FieldNamedAsGenerated in an exception @ preview	text=FS3176; ours=declined(type: a field named as an unnamed one)
+FieldNamedAsGenerated in a union case @ 10.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 11.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 4.6	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 4.7	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 5.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 6.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 7.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 8.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ 9.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in a union case @ preview	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 10.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 11.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 4.6	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 4.7	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 5.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 6.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 7.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 8.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ 9.0	text=FS3176; ours=built; printing=FS3176, reads back
+FieldNamedAsGenerated in an exception @ preview	text=FS3176; ours=built; printing=FS3176, reads back
 MayDuplicateEntity @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 MayDuplicateEntity @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 MayDuplicateEntity @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -391,26 +391,26 @@ StmtExpr: e : t bare after a let in a builder @ 7.0	text=accepted; ours=declined
 StmtExpr: e : t bare after a let in a builder @ 8.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
 StmtExpr: e : t bare after a let in a builder @ 9.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
 StmtExpr: e : t bare after a let in a builder @ preview	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-UndeclaredTypar in a union @ 10.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 11.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 4.6	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 4.7	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 5.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 6.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 7.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 8.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ 9.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in a union @ preview	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 10.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 11.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 4.6	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 4.7	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 5.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 6.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 7.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 8.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ 9.0	text=FS0039; ours=declined(type: an undeclared type parameter)
-UndeclaredTypar in an exception @ preview	text=FS0039; ours=declined(type: an undeclared type parameter)
+UndeclaredTypar in a union @ 10.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 11.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 4.6	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 4.7	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 5.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 6.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 7.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 8.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ 9.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in a union @ preview	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 10.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 11.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 4.6	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 4.7	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 5.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 6.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 7.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 8.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ 9.0	text=FS0039; ours=built; printing=FS0039, reads back
+UndeclaredTypar in an exception @ preview	text=FS0039; ours=built; printing=FS0039, reads back
 UnmodelledName: op_ @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
 UnmodelledName: op_ @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
 UnmodelledName: op_ @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
@@ -471,16 +471,16 @@ UnreadableName @ 7.0	text=accepted; ours=built; printing=accepted, reads back
 UnreadableName @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 UnreadableName @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 UnreadableName @ preview	text=accepted; ours=built; printing=accepted, reads back
-UnusedTypar @ 10.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 11.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 4.6	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 4.7	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 5.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 6.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 7.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 8.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ 9.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
-UnusedTypar @ preview	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
+UnusedTypar @ 10.0	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 11.0	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 4.6	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 4.7	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 5.0	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 6.0	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 7.0	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 8.0	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ 9.0	text=FS0035; ours=built; printing=FS0035, reads back
+UnusedTypar @ preview	text=FS0035; ours=built; printing=FS0035, reads back
 ValueInNamespace: (()) @ 10.0	text=FS0201; ours=declined(namespace: a value)
 ValueInNamespace: (()) @ 11.0	text=FS0201; ours=declined(namespace: a value)
 ValueInNamespace: (()) @ 4.6	text=FS0201; ours=declined(namespace: a value)
@@ -2351,3 +2351,283 @@ silent unitVar: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads 
 silent unitVar: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 silent unitVar: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 silent unitVar: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: A and Cons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Cons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: A and Empty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and Empty @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsA @ 10.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: A and IsA @ 11.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: A and IsA @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsA @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsA @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsA @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsA @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsA @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsA @ 9.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: A and IsA @ preview	text=FS0023; ours=built; printing=FS0023, reads back
+testers: A and IsCons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: A and IsCons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsCons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: A and IsEmpty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and IsEmpty @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: A and op_ColonColon @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_ColonColon @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: A and op_Nil @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: A and op_Nil @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsCons @ 10.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: Cons and IsCons @ 11.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: Cons and IsCons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsCons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsCons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsCons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsCons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsCons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsCons @ 9.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: Cons and IsCons @ preview	text=FS0023; ours=built; printing=FS0023, reads back
+testers: Cons and IsEmpty @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: Cons and IsEmpty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Cons and IsEmpty @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: Empty and Cons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and Cons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: Empty and IsCons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsCons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsEmpty @ 10.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: Empty and IsEmpty @ 11.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: Empty and IsEmpty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsEmpty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsEmpty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsEmpty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsEmpty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsEmpty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: Empty and IsEmpty @ 9.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: Empty and IsEmpty @ preview	text=FS0023; ours=built; printing=FS0023, reads back
+testers: IsA and Cons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: IsA and Cons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Cons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: IsA and Empty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and Empty @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: IsA and IsCons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsCons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: IsA and IsEmpty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and IsEmpty @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: IsA and op_ColonColon @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_ColonColon @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: IsA and op_Nil @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsA and op_Nil @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: IsEmpty and IsCons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: IsEmpty and IsCons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Cons @ 10.0	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_ColonColon and Cons @ 11.0	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_ColonColon and Cons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Cons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Cons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Cons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Cons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Cons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Cons @ 9.0	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_ColonColon and Cons @ preview	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_ColonColon and Empty @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: op_ColonColon and Empty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and Empty @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsCons @ 10.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_ColonColon and IsCons @ 11.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_ColonColon and IsCons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsCons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsCons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsCons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsCons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsCons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsCons @ 9.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_ColonColon and IsCons @ preview	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_ColonColon and IsEmpty @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: op_ColonColon and IsEmpty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_ColonColon and IsEmpty @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: op_Nil and Cons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Cons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Empty @ 10.0	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_Nil and Empty @ 11.0	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_Nil and Empty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Empty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Empty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Empty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Empty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Empty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and Empty @ 9.0	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_Nil and Empty @ preview	text=FS0438; ours=built; printing=FS0438, reads back
+testers: op_Nil and IsCons @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: op_Nil and IsCons @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsCons @ preview	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsEmpty @ 10.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_Nil and IsEmpty @ 11.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_Nil and IsEmpty @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsEmpty @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsEmpty @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsEmpty @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsEmpty @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsEmpty @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and IsEmpty @ 9.0	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_Nil and IsEmpty @ preview	text=FS0023; ours=built; printing=FS0023, reads back
+testers: op_Nil and op_ColonColon @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+testers: op_Nil and op_ColonColon @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+testers: op_Nil and op_ColonColon @ preview	text=accepted; ours=built; printing=accepted, reads back

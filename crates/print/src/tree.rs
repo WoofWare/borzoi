@@ -21,7 +21,7 @@ use crate::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use crate::vec::{Vec1, Vec2};
-use crate::version::{Available, Gate, LanguageFeature, Unavailable, Version};
+use crate::version::{Available, Gate, Unavailable, Version};
 
 /// An implementation file (`.fs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -549,13 +549,13 @@ pub enum BindingHead<V: Version> {
     Pattern(LinearPat<V>),
 }
 
-/// A type definition, one of a `type … and …` group. F#'s checker refuses a
-/// type parameter declared twice (FS0037), an abbreviation that does not use
-/// every one it declares (FS0035), a record field or union case declared
-/// twice (FS0037), a `_` in a type (FS0715), a type parameter it does not
-/// declare (FS0039), and from F# 9 a union case named as a case's tester
-/// property (FS0023) or two cases with one tester (FS0438), so
-/// [`TypeDefn::new`] refuses them.
+/// A type definition, one of a `type … and …` group, with any type
+/// parameters, fields, cases and types. A type parameter declared twice
+/// (FS0037), an abbreviation that does not use every one it declares
+/// (FS0035), a record field or union case declared twice (FS0037), a `_` in
+/// a type (FS0715), a type parameter it does not declare (FS0039), and from
+/// F# 9 a union case named as a case's tester property (FS0023) or two cases
+/// with one tester (FS0438) are the compiler's to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDefn<V: Version> {
     attributes: Vec<Attribute<V>>,
@@ -568,35 +568,8 @@ pub struct TypeDefn<V: Version> {
 /// Why F#'s checker refuses a declaration a constructor was handed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclRefusal {
-    /// A type parameter is declared twice.
-    DuplicateTypar(TyparName),
-    /// An abbreviation does not use this type parameter.
-    UnusedTypar(TyparName),
-    /// A record field, or a union case's or exception's field, is named
-    /// twice.
-    DuplicateField(Ident),
-    /// A union case is declared twice.
-    DuplicateCase(Ident),
-    /// A union case is named `Tags`, the name of the type F# generates for
-    /// the cases' tags (FS1219).
-    CaseNamedTags,
-    /// A declaration's type holds `_` (FS0715).
-    AnonymousType,
     /// A namespace holds a `let` or an expression (FS0201).
     ValueInNamespace,
-    /// A type uses a type parameter its definition does not declare (FS0039);
-    /// an exception declares none.
-    UndeclaredTypar(TyparName),
-    /// Two union cases have the same F# 9 tester property (FS0438), as `[]`
-    /// and `Empty` both have `IsEmpty`.
-    DuplicateTester(String),
-    /// A union case is named as F# 9 names another case's tester property,
-    /// `IsA` for `A` (FS0023).
-    CaseNamedAsTester(Ident),
-    /// A field is named what F# names one of the case's unnamed fields:
-    /// `Item`, `Item1`, … in a union case, `Data0`, … in an exception
-    /// (FS3176).
-    FieldNamedAsGenerated(Ident),
     /// A value is given this name, which starts `op_`: F# reads an
     /// operator through it, so a program can mean another without an error
     /// ([`ModuleDecls`]).
@@ -604,68 +577,21 @@ pub enum DeclRefusal {
 }
 
 impl<V: Version> TypeDefn<V> {
-    /// The definition, or why F#'s checker refuses it.
+    /// The definition.
     pub fn new(
         attributes: Vec<Attribute<V>>,
         access: Option<Access>,
         name: EntityName,
         typars: Vec<TyparName>,
         repr: TypeRepr,
-    ) -> Result<Self, DeclRefusal> {
-        if let Some(t) = first_duplicate(typars.iter()) {
-            return Err(DeclRefusal::DuplicateTypar(t.clone()));
-        }
-        if let Some(t) = repr.typars().into_iter().find(|t| !typars.contains(t)) {
-            return Err(DeclRefusal::UndeclaredTypar(t));
-        }
-        match &repr {
-            TypeRepr::Abbrev(ty) => {
-                if ty.has_anon() {
-                    return Err(DeclRefusal::AnonymousType);
-                }
-                let mut used = Vec::new();
-                ty.typars(&mut used);
-                if let Some(t) = typars.iter().find(|t| !used.contains(t)) {
-                    return Err(DeclRefusal::UnusedTypar(t.clone()));
-                }
-            }
-            TypeRepr::Record(fields) => {
-                if fields.as_slice().iter().any(|f| f.ty.has_anon()) {
-                    return Err(DeclRefusal::AnonymousType);
-                }
-                if let Some(f) = first_duplicate(fields.as_slice().iter().map(|f| &f.name)) {
-                    return Err(DeclRefusal::DuplicateField(f.clone()));
-                }
-            }
-            TypeRepr::Union(cases) => {
-                let cases = cases.as_slice();
-                if let Some(c) = first_duplicate(cases.iter().map(|c| c.name.ident())) {
-                    return Err(DeclRefusal::DuplicateCase(c.clone()));
-                }
-                // From F# 9 each case has a tester property, `IsA` for `A`.
-                // Testers must differ from each other (FS0438: `[]`'s and
-                // `Empty`'s are both `IsEmpty`) and from every case (FS0023).
-                if V::LANGUAGE.supports(LanguageFeature::UnionIsPropertiesVisible) {
-                    let mut testers: HashSet<String> = HashSet::new();
-                    for c in cases {
-                        let t = c.name.tester();
-                        if !testers.insert(t.clone()) {
-                            return Err(DeclRefusal::DuplicateTester(t));
-                        }
-                    }
-                    if let Some(c) = cases.iter().find(|c| testers.contains(c.name.as_str())) {
-                        return Err(DeclRefusal::CaseNamedAsTester(c.name.ident().clone()));
-                    }
-                }
-            }
-        }
-        Ok(TypeDefn {
+    ) -> Self {
+        TypeDefn {
             attributes,
             access,
             name,
             typars,
             repr,
-        })
+        }
     }
 
     pub fn attributes(&self) -> &[Attribute<V>] {
@@ -689,12 +615,6 @@ impl<V: Version> TypeDefn<V> {
     }
 }
 
-/// The first item of `items` equal to an earlier one.
-fn first_duplicate<'a, T: Eq + Hash + 'a>(items: impl Iterator<Item = &'a T>) -> Option<&'a T> {
-    let mut seen: HashSet<&T> = HashSet::new();
-    items.into_iter().find(|item| !seen.insert(item))
-}
-
 /// What a type definition defines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeRepr {
@@ -706,26 +626,6 @@ pub enum TypeRepr {
     Union(Vec1<UnionCase>),
 }
 
-impl TypeRepr {
-    /// The type variables the representation's types use.
-    fn typars(&self) -> Vec<TyparName> {
-        let mut used = Vec::new();
-        match self {
-            TypeRepr::Abbrev(ty) => ty.typars(&mut used),
-            TypeRepr::Record(fields) => fields
-                .as_slice()
-                .iter()
-                .for_each(|f| f.ty.typars(&mut used)),
-            TypeRepr::Union(cases) => cases
-                .as_slice()
-                .iter()
-                .flat_map(|c| &c.fields)
-                .for_each(|f| f.ty.typars(&mut used)),
-        }
-        used
-    }
-}
-
 /// A record type's field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordField {
@@ -734,9 +634,9 @@ pub struct RecordField {
     pub ty: Type,
 }
 
-/// A union case. F#'s checker refuses one named `Tags` (FS1219), a field
-/// named twice (FS3176), and a field named as F# names an unnamed one
-/// (FS3176), so [`UnionCase::new`] refuses them.
+/// A union case, with any fields. One named `Tags` (FS1219), a field named
+/// twice (FS3176), and a field named as F# names an unnamed one (FS3176) are
+/// the compiler's to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnionCase {
     name: UnionCaseName,
@@ -744,21 +644,9 @@ pub struct UnionCase {
 }
 
 impl UnionCase {
-    /// The case, or why F#'s checker refuses it.
-    pub fn new(name: UnionCaseName, fields: Vec<UnionField>) -> Result<Self, DeclRefusal> {
-        if name.as_str() == "Tags" {
-            return Err(DeclRefusal::CaseNamedTags);
-        }
-        // An unnamed field is `Item` in a case of one field, else `Item1`, ….
-        let n = fields.len();
-        check_fields(&fields, |i| {
-            if n == 1 {
-                "Item".to_owned()
-            } else {
-                format!("Item{}", i + 1)
-            }
-        })?;
-        Ok(UnionCase { name, fields })
+    /// The case.
+    pub fn new(name: UnionCaseName, fields: Vec<UnionField>) -> Self {
+        UnionCase { name, fields }
     }
 
     pub fn name(&self) -> &UnionCaseName {
@@ -770,10 +658,10 @@ impl UnionCase {
     }
 }
 
-/// An exception's declaration, `exception E of …`. F#'s checker refuses a
-/// type parameter, which an exception cannot declare (FS0039), a field named
-/// twice (FS3176), and a field named as F# names an unnamed one (FS3176), so
-/// [`ExceptionDefn::new`] refuses them.
+/// An exception's declaration, `exception E of …`, with any fields. A type
+/// parameter, which an exception cannot declare (FS0039), a field named
+/// twice (FS3176), and a field named as F# names an unnamed one (FS3176) are
+/// the compiler's to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionDefn {
     name: ExceptionName,
@@ -781,17 +669,9 @@ pub struct ExceptionDefn {
 }
 
 impl ExceptionDefn {
-    /// The exception, or why F#'s checker refuses it.
-    pub fn new(name: ExceptionName, fields: Vec<UnionField>) -> Result<Self, DeclRefusal> {
-        // An exception declares no type parameters.
-        let mut used = Vec::new();
-        fields.iter().for_each(|f| f.ty.typars(&mut used));
-        if let Some(t) = used.into_iter().next() {
-            return Err(DeclRefusal::UndeclaredTypar(t));
-        }
-        // An unnamed field is `Data0`, `Data1`, ….
-        check_fields(&fields, |i| format!("Data{i}"))?;
-        Ok(ExceptionDefn { name, fields })
+    /// The exception.
+    pub fn new(name: ExceptionName, fields: Vec<UnionField>) -> Self {
+        ExceptionDefn { name, fields }
     }
 
     pub fn name(&self) -> &ExceptionName {
@@ -800,34 +680,6 @@ impl ExceptionDefn {
 
     pub fn fields(&self) -> &[UnionField] {
         &self.fields
-    }
-}
-
-/// Whether F# admits `fields`' names, where `generated(i)` names the `i`th
-/// field if it is unnamed: no name twice, and none an unnamed field's.
-fn check_fields(
-    fields: &[UnionField],
-    generated: impl Fn(usize) -> String,
-) -> Result<(), DeclRefusal> {
-    if fields.iter().any(|f| f.ty.has_anon()) {
-        return Err(DeclRefusal::AnonymousType);
-    }
-    if let Some(f) = first_duplicate(fields.iter().filter_map(|f| f.name.as_ref())) {
-        return Err(DeclRefusal::DuplicateField(f.clone()));
-    }
-    let unnamed: HashSet<String> = fields
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.name.is_none())
-        .map(|(i, _)| generated(i))
-        .collect();
-    match fields
-        .iter()
-        .filter_map(|f| f.name.as_ref())
-        .find(|n| unnamed.contains(n.as_str()))
-    {
-        Some(n) => Err(DeclRefusal::FieldNamedAsGenerated(n.clone())),
-        None => Ok(()),
     }
 }
 
@@ -1883,35 +1735,6 @@ pub enum Type {
     Array { rank: ArrayRank, elem: Box<Type> },
     /// `_`
     Anon,
-}
-
-impl Type {
-    /// Whether `self` holds `_` anywhere.
-    fn has_anon(&self) -> bool {
-        match self {
-            Type::Anon => true,
-            Type::Name(_) | Type::Var(_) => false,
-            Type::App { args, .. } => args.as_slice().iter().any(Type::has_anon),
-            Type::Fun { arg, ret } => arg.has_anon() || ret.has_anon(),
-            Type::Tuple(ts) => ts.as_slice().iter().any(Type::has_anon),
-            Type::Array { elem, .. } => elem.has_anon(),
-        }
-    }
-
-    /// Push the type variables `self` uses onto `out`.
-    fn typars(&self, out: &mut Vec<TyparName>) {
-        match self {
-            Type::Name(_) | Type::Anon => {}
-            Type::Var(t) => out.push(t.clone()),
-            Type::App { args, .. } => args.as_slice().iter().for_each(|a| a.typars(out)),
-            Type::Fun { arg, ret } => {
-                arg.typars(out);
-                ret.typars(out);
-            }
-            Type::Tuple(ts) => ts.as_slice().iter().for_each(|t| t.typars(out)),
-            Type::Array { elem, .. } => elem.typars(out),
-        }
-    }
 }
 
 /// An array type's rank: 1 for `t[]`, 2 for `t[,]`, up to 32, .NET's limit.

@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_oracle_harness::manifest::{KEY_SEPARATOR, Manifest, update_requested};
-use borzoi_print::names::{Ident, TyparName};
+use borzoi_print::names::Ident;
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::DeclRefusal;
 use borzoi_print::version::{
@@ -869,6 +869,28 @@ fn rows() -> Vec<Row> {
             "module rec M =\n    module X =\n        let a = 1\n    module X =\n        let b = 1\n",
         ),
     ];
+    // From F# 9 each union case has a tester property, `IsA` for `A` and
+    // `IsEmpty`/`IsCons` for `[]`/`::`, which may share a name with neither
+    // another case (FS0023) nor another tester (FS0438): every union of two
+    // cases from the names that can collide.
+    const TESTER_NAMES: &[&str] = &[
+        "A",
+        "IsA",
+        "op_Nil",
+        "op_ColonColon",
+        "Empty",
+        "Cons",
+        "IsEmpty",
+        "IsCons",
+    ];
+    for (i, a) in TESTER_NAMES.iter().enumerate() {
+        for b in &TESTER_NAMES[i + 1..] {
+            rows.push(row(
+                &format!("testers: {a} and {b}"),
+                &format!("type Y = | {a} | {b}\n"),
+            ));
+        }
+    }
     // needs_parentheses, each form, first and after a `let`, in a builder
     // and in a list.
     for &(form, in_builder, in_list, element, beside) in STATEMENT_FORMS {
@@ -906,19 +928,9 @@ fn rows() -> Vec<Row> {
 fn decl_refusal_row(r: &DeclRefusal) -> (&'static str, Decline) {
     let refused = lower::refused(r.clone());
     match r {
-        DeclRefusal::DuplicateTypar(_) => ("DuplicateTypar", refused),
-        DeclRefusal::UnusedTypar(_) => ("UnusedTypar", refused),
-        DeclRefusal::DuplicateField(_) => ("DuplicateField in a record", refused),
-        DeclRefusal::DuplicateCase(_) => ("DuplicateCase", refused),
-        DeclRefusal::CaseNamedTags => ("CaseNamedTags", refused),
-        DeclRefusal::AnonymousType => ("AnonymousType in an abbreviation", refused),
         // The lowering drops a namespace's value before the section is
         // built, so the constructor's refusal is not what it reports.
         DeclRefusal::ValueInNamespace => ("ValueInNamespace: a let", Decline("namespace: a value")),
-        DeclRefusal::UndeclaredTypar(_) => ("UndeclaredTypar in a union", refused),
-        DeclRefusal::DuplicateTester(_) => ("DuplicateTester", refused),
-        DeclRefusal::CaseNamedAsTester(_) => ("CaseNamedAsTester", refused),
-        DeclRefusal::FieldNamedAsGenerated(_) => ("FieldNamedAsGenerated in a union case", refused),
         DeclRefusal::UnmodelledName(_) => ("UnmodelledName: op_", refused),
     }
 }
@@ -926,19 +938,8 @@ fn decl_refusal_row(r: &DeclRefusal) -> (&'static str, Decline) {
 /// One refusal of each variant, for [`decl_refusal_row`].
 fn every_decl_refusal() -> Vec<DeclRefusal> {
     let ident = || Ident::new("x").expect("an identifier");
-    let typar = || TyparName::new("a").expect("a type parameter");
     vec![
-        DeclRefusal::DuplicateTypar(typar()),
-        DeclRefusal::UnusedTypar(typar()),
-        DeclRefusal::DuplicateField(ident()),
-        DeclRefusal::DuplicateCase(ident()),
-        DeclRefusal::CaseNamedTags,
-        DeclRefusal::AnonymousType,
         DeclRefusal::ValueInNamespace,
-        DeclRefusal::UndeclaredTypar(typar()),
-        DeclRefusal::DuplicateTester("IsX".to_owned()),
-        DeclRefusal::CaseNamedAsTester(ident()),
-        DeclRefusal::FieldNamedAsGenerated(ident()),
         DeclRefusal::UnmodelledName(ident()),
     ]
 }
