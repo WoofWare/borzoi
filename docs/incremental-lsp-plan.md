@@ -2049,7 +2049,21 @@ together) instead of parsing again.
   `SyntaxRecovery::of_guessed_version`'s two endpoint parses inside
   `borzoi-cst`. They run only for an untrusted project's flagged files and
   the single-file hover, their verdict is cached with the fold's entry, and
-  no other reader asks for a parse at those versions.
+  no other reader asks for a parse at those versions. Which parses start
+  outside the memo is pinned: `parse_entry_points` (in the LSP's test
+  binary) scans the crate's non-test code with `syn` for every path into
+  `borzoi_cst::parser` other than its non-parsing names, through
+  `cst_panic_safe`, or to `SourceParse::new` (globs, renames and the names
+  a `use` brings in included, macro and attribute arguments too, and calls
+  of the two diagnostics helpers below), and holds the sites to a closed
+  exemption list with a reason each: the wrappers themselves, the memo,
+  the shape gate in `build_parses`, and the fresh parses
+  `diagnostics::grouped_diagnostics` and `parse_diagnostics` make for
+  tests. No module-level `use` is exempt, since a child module could take
+  the name through `super`, which the scan does not resolve; the gate names
+  the wrappers by full path. A new one, or a stale exemption, fails it
+  (#686). Lexer calls and
+  parses inside `borzoi-sema` are not scanned.
 - **D2's parse key named provenance trust.** Trust is not an input of the
   parse; it decides only what the fold derives from it. So the memo keys on
   the parse's inputs, and the fold's cache adds the trust.
