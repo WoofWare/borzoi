@@ -33,6 +33,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use borzoi_assembly::test_support::{parse_charged_bytes, parse_copy_budget};
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_oracle_harness::panic_silence::catch_unwind_silent;
 use sha1::{Digest, Sha1};
@@ -191,6 +192,11 @@ enum Outcome {
         /// Whether the assembly-level `[<AutoOpen>]` list could not be read.
         /// Global uncertainty, but it does not cost the assembly's types.
         auto_opens_unreadable: bool,
+        /// The file's length, and what its parse copied or decoded out of
+        /// the heaps and resources: the census behind the parse's copy
+        /// budget (`borzoi_assembly::test_support::parse_copy_budget`).
+        file_len: usize,
+        charged: usize,
     },
     /// Skipped whole. `error` is the refusal's `Display` *alone* — not a
     /// message the sweep composed around it — because [`Outcome::exemption`]
@@ -265,6 +271,7 @@ fn probe_assembly(path: &Path) -> Outcome {
         Ok(Err(e)) => return skipped(Stage::Parse, e.to_string()),
         Ok(Ok(view)) => view,
     };
+    let charged = parse_charged_bytes(&parsed);
     match catch_unwind_silent(|| parsed.enumerate_type_defs_with_skips()) {
         Err(_) => skipped(Stage::Enumerate, "reader panicked".to_owned()),
         Ok(Err(e)) => skipped(Stage::Enumerate, e.to_string()),
@@ -274,6 +281,8 @@ fn probe_assembly(path: &Path) -> Outcome {
                 catch_unwind_silent(|| parsed.assembly_auto_opens()),
                 Ok(Ok(_))
             ),
+            file_len: bytes.len(),
+            charged,
         },
     }
 }
@@ -527,6 +536,44 @@ fn report(results: &[(PathBuf, Outcome)], projected: usize) {
     }
     for (why, count) in &exempted {
         eprintln!("[skip-sweep] exempt: {count} × {why}");
+    }
+    report_copy_census(results.iter().filter_map(|(path, o)| match o {
+        Outcome::Projected {
+            file_len, charged, ..
+        } => Some((path.as_path(), *file_len, *charged)),
+        Outcome::Skipped { .. } => None,
+    }));
+}
+
+/// The parse copy budget's census: of the files given with their lengths and
+/// what their parses charged, the one that came nearest the budget, and the
+/// one that charged the most per byte of file.
+pub(crate) fn report_copy_census<'p>(files: impl Iterator<Item = (&'p Path, usize, usize)>) {
+    let mut nearest: Option<(f64, &Path, usize, usize)> = None;
+    let mut densest: Option<(f64, &Path, usize, usize)> = None;
+    for (path, len, charged) in files {
+        let share = charged as f64 / parse_copy_budget(len) as f64;
+        let per_byte = charged as f64 / len.max(1) as f64;
+        if nearest.is_none_or(|(s, ..)| share > s) {
+            nearest = Some((share, path, len, charged));
+        }
+        if densest.is_none_or(|(d, ..)| per_byte > d) {
+            densest = Some((per_byte, path, len, charged));
+        }
+    }
+    if let (Some(n), Some(d)) = (nearest, densest) {
+        eprintln!(
+            "[copy-census] nearest the budget: {:.4} of it, {} ({} bytes, {} charged); \
+             most per byte: {:.3}, {} ({} bytes, {} charged)",
+            n.0,
+            n.1.display(),
+            n.2,
+            n.3,
+            d.0,
+            d.1.display(),
+            d.2,
+            d.3,
+        );
     }
 }
 

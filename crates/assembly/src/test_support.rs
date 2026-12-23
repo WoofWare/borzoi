@@ -211,6 +211,19 @@ pub fn held_attribute_bytes(view: &crate::Ecma335Assembly) -> Vec<u8> {
     attribute.blob.union().buffer().clone()
 }
 
+/// How many bytes the parse `view` copied or decoded out of the heaps and the
+/// embedded resources, against [`parse_copy_budget`]: for a census of how
+/// near real assemblies come to it.
+pub fn parse_charged_bytes(view: &crate::Ecma335Assembly) -> usize {
+    view.image().charged_bytes
+}
+
+/// The most a parse of a `file_len`-byte image may copy or decode out of the
+/// heaps and the embedded resources before it refuses the image.
+pub fn parse_copy_budget(file_len: usize) -> usize {
+    crate::reader::copy_budget(file_len)
+}
+
 // ============================================================================
 // Rust-side projection: Vec<Entity> -> NormalisedAssembly
 // ============================================================================

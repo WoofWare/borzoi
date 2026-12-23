@@ -372,6 +372,8 @@ fn decorate_image(image: &mut Image, modifier: CustomMod, scope: Scope) {
         // Name-only rows (namespace/name/target-assembly strings): no
         // signature to decorate.
         type_forwarders: _,
+        // A count, not a signature.
+        charged_bytes: _,
     } = image;
     if scope == Scope::Constraints {
         for td in type_defs {

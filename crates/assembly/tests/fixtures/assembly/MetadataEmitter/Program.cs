@@ -99,6 +99,8 @@ internal static class Program
             "shared_attribute_blob" => EmitSharedAttributeBlob(),
             "omitted_param_attribute" => EmitOmittedParamAttribute(),
             "ownerless_generic_param_attribute" => EmitOwnerlessGenericParamAttribute(),
+            _ when shape.StartsWith(SharedEntryPrefix, StringComparison.Ordinal) =>
+                EmitSharedEntry(shape.Substring(SharedEntryPrefix.Length)),
             _ => throw new ArgumentException($"unknown shape: {shape}"),
         };
         using var stdout = Console.OpenStandardOutput();
@@ -208,7 +210,7 @@ internal static class Program
     private static void WriteTypeToken(BlobBuilder sig, EntityHandle handle) =>
         sig.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(handle));
 
-    private static BlobBuilder Finish(MetadataBuilder mb)
+    private static BlobBuilder Finish(MetadataBuilder mb, BlobBuilder? managedResources = null)
     {
         var root = new MetadataRootBuilder(mb);
         var header = new PEHeaderBuilder(
@@ -217,6 +219,7 @@ internal static class Program
             header,
             root,
             ilStream: new BlobBuilder(),
+            managedResources: managedResources,
             entryPoint: default);
 
         var peBlob = new BlobBuilder();
@@ -3171,6 +3174,455 @@ internal static class Program
             mb.AddCustomAttribute(td, ctor, shared);
         }
         return Finish(mb);
+    }
+
+    // ----- Rows sharing one large heap entry or resource ---------------------
+    //
+    // `shared_entry:<column>`: `SharedEntryRows` rows whose `<column>` names one
+    // `#Strings` or `#Blob` entry (or, for `ManifestResource.Data`, one embedded
+    // resource) of about `SharedEntryBytes` bytes, so the file holds the entry
+    // once and a reader that copies or decodes it per row handles it
+    // `SharedEntryRows` times. `ExportedType.Implementation` is 256 forwarders
+    // naming one `AssemblyRef` whose name is the large entry, which a reader
+    // that reads the reference per forwarder copies per row too.
+
+    private const string SharedEntryPrefix = "shared_entry:";
+    private const int SharedEntryRows = 256;
+    private const int SharedEntryBytes = 16 * 1024;
+
+    private static BlobBuilder EmitSharedEntry(string column)
+    {
+        var mb = new MetadataBuilder();
+        Preamble(mb, "SharedEntryFixture", "sharedentry");
+        AddModuleType(mb);
+        string big = new string('n', SharedEntryBytes);
+        StringHandle BigName() => mb.GetOrAddString(big);
+        StringHandle Small(int i) => mb.GetOrAddString("r" + i);
+        TypeReferenceHandle someRef = mb.AddTypeReference(
+            AddMscorlib(mb), mb.GetOrAddString("System"), mb.GetOrAddString("Object"));
+        var resources = new BlobBuilder();
+
+        // A signature over `SharedEntryBytes` one-byte `int32` elements.
+        BlobHandle BigBlob(byte[] head, byte[] tail)
+        {
+            var b = new BlobBuilder();
+            b.WriteBytes(head);
+            b.WriteCompressedInteger(SharedEntryBytes);
+            b.WriteBytes(tail);
+            b.WriteBytes(ELEMENT_TYPE_I4, SharedEntryBytes);
+            return mb.GetOrAddBlob(b);
+        }
+        BlobHandle GenericInst(byte head)
+        {
+            var b = new BlobBuilder();
+            if (head != 0)
+            {
+                b.WriteByte(head);
+            }
+            b.WriteByte(ELEMENT_TYPE_GENERICINST);
+            b.WriteByte(ELEMENT_TYPE_CLASS);
+            WriteTypeToken(b, someRef);
+            b.WriteCompressedInteger(SharedEntryBytes);
+            b.WriteBytes(ELEMENT_TYPE_I4, SharedEntryBytes);
+            return mb.GetOrAddBlob(b);
+        }
+        BlobHandle VoidMethodSig()
+        {
+            var b = new BlobBuilder();
+            b.WriteByte(HASTHIS);
+            b.WriteByte(0);
+            b.WriteByte(ELEMENT_TYPE_VOID);
+            return mb.GetOrAddBlob(b);
+        }
+        BlobHandle Int32FieldSig()
+        {
+            var b = new BlobBuilder();
+            b.WriteByte(0x06);
+            b.WriteByte(ELEMENT_TYPE_I4);
+            return mb.GetOrAddBlob(b);
+        }
+        TypeDefinitionHandle Subject(StringHandle ns, StringHandle name, EntityHandle baseType, int field, int method) =>
+            mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                ns,
+                name,
+                baseType,
+                fieldList: MetadataTokens.FieldDefinitionHandle(field),
+                methodList: MetadataTokens.MethodDefinitionHandle(method));
+        void AbstractMethods(Func<int, StringHandle> name, BlobHandle sig, int parameterList)
+        {
+            for (int i = 0; i < SharedEntryRows; i++)
+            {
+                mb.AddMethodDefinition(
+                    AbstractPublic,
+                    MethodImplAttributes.IL,
+                    name(i),
+                    sig,
+                    bodyOffset: -1,
+                    parameterList: MetadataTokens.ParameterHandle(parameterList));
+            }
+        }
+
+        switch (column)
+        {
+            case "TypeDef.Name":
+            case "TypeDef.Namespace":
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    bool name = column == "TypeDef.Name";
+                    Subject(name ? Small(i) : BigName(), name ? BigName() : Small(i), default, 1, 1);
+                }
+                break;
+            case "TypeRef.Name":
+            case "TypeRef.Namespace":
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    bool name = column == "TypeRef.Name";
+                    mb.AddTypeReference(
+                        AddMscorlib(mb), name ? Small(i) : BigName(), name ? BigName() : Small(i));
+                }
+                break;
+            case "Field.Name":
+            case "Field.Signature":
+                mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+                    default,
+                    mb.GetOrAddString("Subject"),
+                    baseType: default,
+                    fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                    methodList: MetadataTokens.MethodDefinitionHandle(1));
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    switch (column)
+                    {
+                        case "Field.Name":
+                            mb.AddFieldDefinition(
+                                FieldAttributes.Public | FieldAttributes.Static, BigName(), Int32FieldSig());
+                            break;
+                        default:
+                            mb.AddFieldDefinition(
+                                FieldAttributes.Public | FieldAttributes.Static, Small(i), GenericInst(0x06));
+                            break;
+                    }
+                }
+                break;
+            case "MethodDef.Name":
+                Subject(default, mb.GetOrAddString("Subject"), default, 1, 1);
+                AbstractMethods(_ => BigName(), VoidMethodSig(), 1);
+                break;
+            case "MethodDef.Signature":
+                Subject(default, mb.GetOrAddString("Subject"), default, 1, 1);
+                AbstractMethods(Small, BigBlob(new[] { HASTHIS }, new[] { ELEMENT_TYPE_VOID }), 1);
+                break;
+            case "Param.Name":
+            case "Constant.Value":
+            {
+                // The parse reads the constants of parameters only; a
+                // field's is not read.
+                bool name = column == "Param.Name";
+                Subject(default, mb.GetOrAddString("Subject"), default, 1, 1);
+                var sig = new BlobBuilder();
+                sig.WriteByte(HASTHIS);
+                sig.WriteCompressedInteger(SharedEntryRows);
+                sig.WriteByte(ELEMENT_TYPE_VOID);
+                sig.WriteBytes(name ? ELEMENT_TYPE_I4 : ELEMENT_TYPE_STRING, SharedEntryRows);
+                mb.AddMethodDefinition(
+                    AbstractPublic,
+                    MethodImplAttributes.IL,
+                    mb.GetOrAddString("M"),
+                    mb.GetOrAddBlob(sig),
+                    bodyOffset: -1,
+                    parameterList: MetadataTokens.ParameterHandle(1));
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    if (name)
+                    {
+                        mb.AddParameter(ParameterAttributes.None, BigName(), i + 1);
+                    }
+                    else
+                    {
+                        ParameterHandle p = mb.AddParameter(
+                            ParameterAttributes.Optional | ParameterAttributes.HasDefault, Small(i), i + 1);
+                        // UTF-16, so half as many characters.
+                        mb.AddConstant(p, big.Substring(0, SharedEntryBytes / 2));
+                    }
+                }
+                break;
+            }
+            case "MemberRef.Name":
+            case "MemberRef.Signature":
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    bool name = column == "MemberRef.Name";
+                    mb.AddMemberReference(
+                        someRef,
+                        name ? BigName() : Small(i),
+                        name
+                            ? VoidMethodSig()
+                            : BigBlob(new[] { HASTHIS }, new[] { ELEMENT_TYPE_VOID }));
+                }
+                break;
+            case "Property.Name":
+            case "Property.Type":
+            {
+                TypeDefinitionHandle td = Subject(default, mb.GetOrAddString("Subject"), default, 1, 1);
+                mb.AddPropertyMap(td, MetadataTokens.PropertyDefinitionHandle(1));
+                var small = new BlobBuilder();
+                small.WriteByte(CALLCONV_PROPERTY | HASTHIS);
+                small.WriteByte(0);
+                small.WriteByte(ELEMENT_TYPE_I4);
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    bool name = column == "Property.Name";
+                    mb.AddProperty(
+                        PropertyAttributes.None,
+                        name ? BigName() : Small(i),
+                        name
+                            ? mb.GetOrAddBlob(small)
+                            : BigBlob(
+                                new[] { (byte)(CALLCONV_PROPERTY | HASTHIS) },
+                                new[] { ELEMENT_TYPE_I4 }));
+                }
+                break;
+            }
+            case "Event.Name":
+            {
+                TypeDefinitionHandle td = Subject(default, mb.GetOrAddString("Subject"), default, 1, 1);
+                mb.AddEventMap(td, MetadataTokens.EventDefinitionHandle(1));
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    mb.AddEvent(EventAttributes.None, BigName(), someRef);
+                }
+                break;
+            }
+            case "GenericParam.Name":
+            {
+                TypeDefinitionHandle td = Subject(
+                    default, mb.GetOrAddString("Subject`" + SharedEntryRows), default, 1, 1);
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    mb.AddGenericParameter(td, GenericParameterAttributes.None, BigName(), i);
+                }
+                break;
+            }
+            case "TypeSpec.Signature":
+            {
+                TypeSpecificationHandle spec = mb.AddTypeSpecification(GenericInst(0));
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    mb.AddTypeDefinition(
+                        TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+                        default,
+                        Small(i),
+                        spec,
+                        fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                        methodList: MetadataTokens.MethodDefinitionHandle(1));
+                }
+                break;
+            }
+            case "AssemblyRef.Name":
+            case "AssemblyRef.Culture":
+            case "AssemblyRef.PublicKeyOrToken":
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    mb.AddAssemblyReference(
+                        column == "AssemblyRef.Name" ? BigName() : Small(i),
+                        new Version(1, 0, 0, 0),
+                        culture: column == "AssemblyRef.Culture" ? BigName() : default,
+                        publicKeyOrToken: column == "AssemblyRef.PublicKeyOrToken"
+                            ? mb.GetOrAddBlob(new byte[SharedEntryBytes])
+                            : default,
+                        flags: column == "AssemblyRef.PublicKeyOrToken"
+                            ? AssemblyFlags.PublicKey
+                            : 0,
+                        hashValue: default);
+                }
+                break;
+            case "ExportedType.Name":
+            case "ExportedType.Namespace":
+            case "ExportedType.Implementation":
+            {
+                AssemblyReferenceHandle target = mb.AddAssemblyReference(
+                    column == "ExportedType.Implementation" ? BigName() : mb.GetOrAddString("Target"),
+                    new Version(1, 0, 0, 0),
+                    culture: default,
+                    publicKeyOrToken: default,
+                    flags: 0,
+                    hashValue: default);
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    mb.AddExportedType(
+                        TypeAttributes.Public | (TypeAttributes)0x00200000, // tdForwarder
+                        column == "ExportedType.Namespace" ? BigName() : Small(i),
+                        column == "ExportedType.Name" ? BigName() : Small(i),
+                        target,
+                        typeDefinitionId: 0);
+                }
+                break;
+            }
+            case "ManifestResource.Name":
+            case "ManifestResource.Data":
+            {
+                bool name = column == "ManifestResource.Name";
+                byte[] data = new byte[name ? 1 : SharedEntryBytes];
+                resources.WriteInt32(data.Length);
+                resources.WriteBytes(data);
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    mb.AddManifestResource(
+                        ManifestResourceAttributes.Public,
+                        name ? BigName() : Small(i),
+                        implementation: default,
+                        offset: 0);
+                }
+                break;
+            }
+            case "MethodImpl.MethodDeclaration":
+            {
+                // An interface `I` whose property, named by the large entry,
+                // has the getter `get_P`, and an abstract class implementing
+                // `I` whose every method a `MethodImpl` row declares to
+                // implement `get_P`: each row's declaration names the
+                // property.
+                TypeDefinitionHandle iface = Subject(default, mb.GetOrAddString("I"), default, 1, 1);
+                var getterSig = new BlobBuilder();
+                getterSig.WriteByte(HASTHIS);
+                getterSig.WriteByte(0);
+                getterSig.WriteByte(ELEMENT_TYPE_I4);
+                MethodDefinitionHandle getter = mb.AddMethodDefinition(
+                    AbstractPublic | MethodAttributes.SpecialName,
+                    MethodImplAttributes.IL,
+                    mb.GetOrAddString("get_P"),
+                    mb.GetOrAddBlob(getterSig),
+                    bodyOffset: -1,
+                    parameterList: MetadataTokens.ParameterHandle(1));
+                mb.AddPropertyMap(iface, MetadataTokens.PropertyDefinitionHandle(1));
+                var propertySig = new BlobBuilder();
+                propertySig.WriteByte(CALLCONV_PROPERTY | HASTHIS);
+                propertySig.WriteByte(0);
+                propertySig.WriteByte(ELEMENT_TYPE_I4);
+                PropertyDefinitionHandle property = mb.AddProperty(
+                    PropertyAttributes.None, BigName(), mb.GetOrAddBlob(propertySig));
+                mb.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, getter);
+                TypeDefinitionHandle impl = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+                    default,
+                    mb.GetOrAddString("C"),
+                    baseType: default,
+                    fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                    methodList: MetadataTokens.MethodDefinitionHandle(2));
+                mb.AddInterfaceImplementation(impl, iface);
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    MethodDefinitionHandle body = mb.AddMethodDefinition(
+                        AbstractPublic,
+                        MethodImplAttributes.IL,
+                        Small(i),
+                        mb.GetOrAddBlob(getterSig),
+                        bodyOffset: -1,
+                        parameterList: MetadataTokens.ParameterHandle(1));
+                    mb.AddMethodImplementation(impl, body, getter);
+                }
+                break;
+            }
+            case "MethodImpl.EquivalentSignature":
+            {
+                // An interface `I` with eight methods `M` sharing one large
+                // signature, a `MemberRef` to `I.M` with a small one, and an
+                // abstract class whose every `MethodImpl` row declares that
+                // `MemberRef`: matching each row's declaration decodes every
+                // `M`'s signature to compare it.
+                TypeDefinitionHandle iface = Subject(default, mb.GetOrAddString("I"), default, 1, 1);
+                const int Overloads = 8;
+                BlobHandle bigSig = BigBlob(new[] { HASTHIS }, new[] { ELEMENT_TYPE_VOID });
+                for (int i = 0; i < Overloads; i++)
+                {
+                    mb.AddMethodDefinition(
+                        AbstractPublic,
+                        MethodImplAttributes.IL,
+                        mb.GetOrAddString("M"),
+                        bigSig,
+                        bodyOffset: -1,
+                        parameterList: MetadataTokens.ParameterHandle(1));
+                }
+                MemberReferenceHandle decl =
+                    mb.AddMemberReference(iface, mb.GetOrAddString("M"), VoidMethodSig());
+                TypeDefinitionHandle impl = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+                    default,
+                    mb.GetOrAddString("C"),
+                    baseType: default,
+                    fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                    methodList: MetadataTokens.MethodDefinitionHandle(Overloads + 1));
+                mb.AddInterfaceImplementation(impl, iface);
+                MethodDefinitionHandle body = mb.AddMethodDefinition(
+                    AbstractPublic,
+                    MethodImplAttributes.IL,
+                    mb.GetOrAddString("Body"),
+                    VoidMethodSig(),
+                    bodyOffset: -1,
+                    parameterList: MetadataTokens.ParameterHandle(1));
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    mb.AddMethodImplementation(impl, body, decl);
+                }
+                break;
+            }
+            case "MethodImpl.AccessorOwners":
+            {
+                // An interface `I` whose getter, named by the large entry, is
+                // the getter of each of `SharedEntryRows` unnamed properties,
+                // and an abstract class with four `MethodImpl` rows declaring
+                // it: each row is one implementation per owning property, each
+                // carrying the getter's name.
+                TypeDefinitionHandle iface = Subject(default, mb.GetOrAddString("I"), default, 1, 1);
+                var getterSig = new BlobBuilder();
+                getterSig.WriteByte(HASTHIS);
+                getterSig.WriteByte(0);
+                getterSig.WriteByte(ELEMENT_TYPE_I4);
+                MethodDefinitionHandle getter = mb.AddMethodDefinition(
+                    AbstractPublic | MethodAttributes.SpecialName,
+                    MethodImplAttributes.IL,
+                    BigName(),
+                    mb.GetOrAddBlob(getterSig),
+                    bodyOffset: -1,
+                    parameterList: MetadataTokens.ParameterHandle(1));
+                mb.AddPropertyMap(iface, MetadataTokens.PropertyDefinitionHandle(1));
+                var propertySig = new BlobBuilder();
+                propertySig.WriteByte(CALLCONV_PROPERTY | HASTHIS);
+                propertySig.WriteByte(0);
+                propertySig.WriteByte(ELEMENT_TYPE_I4);
+                for (int i = 0; i < SharedEntryRows; i++)
+                {
+                    PropertyDefinitionHandle property = mb.AddProperty(
+                        PropertyAttributes.None, default, mb.GetOrAddBlob(propertySig));
+                    mb.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, getter);
+                }
+                TypeDefinitionHandle impl = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+                    default,
+                    mb.GetOrAddString("C"),
+                    baseType: default,
+                    fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                    methodList: MetadataTokens.MethodDefinitionHandle(2));
+                mb.AddInterfaceImplementation(impl, iface);
+                for (int i = 0; i < 4; i++)
+                {
+                    MethodDefinitionHandle body = mb.AddMethodDefinition(
+                        AbstractPublic,
+                        MethodImplAttributes.IL,
+                        Small(i),
+                        mb.GetOrAddBlob(getterSig),
+                        bodyOffset: -1,
+                        parameterList: MetadataTokens.ParameterHandle(1));
+                    mb.AddMethodImplementation(impl, body, getter);
+                }
+                break;
+            }
+            default:
+                throw new ArgumentException($"no shared-entry shape for column {column}");
+        }
+        return Finish(mb, resources);
     }
 
     // A public interface `Host` carrying an `Example.Opaque("retained-type-

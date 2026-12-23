@@ -31,6 +31,7 @@
 
 use std::path::{Path, PathBuf};
 
+use borzoi_assembly::test_support::parse_charged_bytes;
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity};
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
 
@@ -155,6 +156,21 @@ fn ref_pack_projection_matches_the_manifest() {
          {total_member_drops} member drops, {} type drops",
         pack_entry(&dir),
         type_drops.len(),
+    );
+    let census: Vec<(PathBuf, usize, usize)> = pack_dlls(&dir)
+        .into_iter()
+        .map(|(dll, path)| {
+            let bytes =
+                std::fs::read(&path).unwrap_or_else(|e| panic!("read ref-pack DLL {dll}: {e}"));
+            let view = Ecma335Assembly::parse(&bytes)
+                .unwrap_or_else(|e| panic!("ref-pack DLL {dll} failed to parse: {e}"));
+            (path, bytes.len(), parse_charged_bytes(&view))
+        })
+        .collect();
+    crate::projection_skip_sweep::report_copy_census(
+        census
+            .iter()
+            .map(|(path, len, charged)| (path.as_path(), *len, *charged)),
     );
 
     // **Zero**, asserted before the manifest so regeneration cannot bless one.
