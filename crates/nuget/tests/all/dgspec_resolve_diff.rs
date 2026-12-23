@@ -5023,6 +5023,23 @@ fn downloads_are_a_presence_check() {
             true,
         ),
         ("missing", vec![], "[1.0.0, 1.0.0]", false, false),
+        (
+            "two versions, both present",
+            vec![
+                base(),
+                Pkg::new("D", "2.0.0", vec![]).with_files(&["data/x.txt"]),
+            ],
+            "[1.0.0, 1.0.0];[2.0.0, 2.0.0]",
+            true,
+            true,
+        ),
+        (
+            "two versions, the second missing",
+            vec![base()],
+            "[1.0.0, 1.0.0];[2.0.0, 2.0.0]",
+            false,
+            false,
+        ),
         ("an open range", vec![base()], "[1.0.0, )", true, false),
         (
             "a floating range",

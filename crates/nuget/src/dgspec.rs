@@ -181,6 +181,8 @@ pub struct TargetFrameworkInformation {
     pub imports: Vec<NuGetFramework>,
     pub asset_target_fallback: bool,
     pub warn: bool,
+    /// One per range, in document order: an entry whose `version` lists
+    /// several ranges gives one for each.
     pub download_dependencies: Vec<DownloadDependency>,
     pub central_package_versions: Vec<PackageRangeEntry>,
     pub framework_references: Vec<FrameworkReference>,
@@ -206,11 +208,15 @@ pub struct LibraryDependency {
     pub version_override: Option<VersionRange>,
 }
 
-/// A `PackageDownload`: a package restore fetches but does not reference.
+/// A `PackageDownload`: a package restore fetches but does not reference, in
+/// each of several versions. NuGet reads one download per range; the id is held
+/// once here, since an entry may name many ranges, and a copy of it for each
+/// would take memory quadratic in the document's length.
 #[derive(Debug, Clone)]
 pub struct DownloadDependency {
     pub id: PackageId,
-    pub range: VersionRange,
+    /// In the order written. None is no download at all.
+    pub ranges: Vec<VersionRange>,
 }
 
 /// A package id paired with a range: a central package version, or a package
@@ -833,12 +839,12 @@ fn target_framework(
                 None => return decline(p, DgSpecDeclineReason::MissingKey("name")),
             };
             seen.insert(&p, &id)?;
-            let range = match item_fields.take("version") {
-                Some((range_path, range)) => range_value(&range_path, range)?,
+            let ranges = match item_fields.take("version") {
+                Some((ranges_path, ranges)) => download_ranges(&ranges_path, ranges)?,
                 None => return decline(p, DgSpecDeclineReason::MissingKey("version")),
             };
             item_fields.finish()?;
-            download_dependencies.push(DownloadDependency { id, range });
+            download_dependencies.push(DownloadDependency { id, ranges });
         }
     }
 
@@ -1055,6 +1061,27 @@ fn version(path: &JsonPath, value: &Json) -> Parsed<NuGetVersion> {
         .or_else(|error| decline(path.clone(), DgSpecDeclineReason::Version(error)))
 }
 
+/// A download entry's `version`, as NuGet reads it: it throws on an empty
+/// string, and otherwise splits it on `;`, skips the empty pieces and parses
+/// each other piece, untrimmed, as a range of its own. So `;` is no download
+/// at all, and `[1.0.0];[2.0.0]` two.
+fn download_ranges(path: &JsonPath, value: &Json) -> Parsed<Vec<VersionRange>> {
+    let text = string(path, value)?;
+    if text.is_empty() {
+        return decline(
+            path.clone(),
+            DgSpecDeclineReason::Range(RangeParseError::Empty),
+        );
+    }
+    text.split(';')
+        .filter(|piece| !piece.is_empty())
+        .map(|piece| {
+            VersionRange::parse(piece)
+                .or_else(|error| decline(path.clone(), DgSpecDeclineReason::Range(error)))
+        })
+        .collect()
+}
+
 fn range_value(path: &JsonPath, value: &Json) -> Parsed<VersionRange> {
     let text = string(path, value)?;
     VersionRange::parse(&text)
@@ -1210,6 +1237,84 @@ impl<'a> Fields<'a> {
                 DgSpecDeclineReason::UnmodelledKey,
             ),
             None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+
+    /// The document `minimal()` in `tests/all/dgspec_diff.rs` builds, its
+    /// net8.0 framework given one download whose `version` is `version`.
+    fn with_download(version: &str) -> String {
+        let version = serde_json::to_string(version).unwrap();
+        format!(
+            r#"{{
+                "format": 1,
+                "restore": {{"/r/P.fsproj": {{}}}},
+                "projects": {{"/r/P.fsproj": {{
+                    "version": "1.0.0",
+                    "restore": {{
+                        "projectUniqueName": "/r/P.fsproj",
+                        "projectName": "P",
+                        "projectPath": "/r/P.fsproj",
+                        "outputPath": "/r/obj/",
+                        "projectStyle": "PackageReference"
+                    }},
+                    "frameworks": {{"net8.0": {{
+                        "targetAlias": "net8.0",
+                        "dependencies": {{"A": {{"target": "Package", "version": "[1.0.0, )"}}}},
+                        "downloadDependencies": [{{"name": "X", "version": {version}}}]
+                    }}}}
+                }}}}
+            }}"#
+        )
+    }
+
+    /// The downloads NuGet reads, as `(id, normalised range)`, or `None`
+    /// where the reader declines.
+    fn downloads(version: &str) -> Option<Vec<(String, String)>> {
+        let spec = parse_dgspec(&with_download(version)).ok()?;
+        Some(
+            spec.projects[0].frameworks[0]
+                .download_dependencies
+                .iter()
+                .flat_map(|download| {
+                    download.ranges.iter().map(|range| {
+                        (
+                            download.id.as_str().to_owned(),
+                            range.to_normalized_string(),
+                        )
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn exact(id: &str, version: &str) -> (String, String) {
+        (id.to_owned(), format!("[{version}, {version}]"))
+    }
+
+    /// NuGet splits a download's `version` on `;` and reads one download per
+    /// non-empty piece: what the SDK writes for a `PackageDownload` of two
+    /// versions, and what `write_restore_graph` writes.
+    #[test]
+    fn a_download_of_several_versions_is_one_download_each() {
+        assert_eq!(
+            downloads("[8.0.31, 8.0.31];[9.0.0, 9.0.0]"),
+            Some(vec![exact("X", "8.0.31"), exact("X", "9.0.0")])
+        );
+        assert_eq!(downloads(";[1.0.0];"), Some(vec![exact("X", "1.0.0")]));
+        assert_eq!(downloads(";"), Some(vec![]));
+    }
+
+    /// NuGet throws on an empty `version` before it splits, and on a piece
+    /// that is no range, whitespace included.
+    #[test]
+    fn an_empty_version_or_a_piece_that_is_no_range_declines() {
+        for version in ["", "[1.0.0]; ", " ", "[1.0.0];x"] {
+            assert_eq!(downloads(version), None, "{version:?}");
         }
     }
 }
