@@ -621,14 +621,15 @@ let c = { (t) with A = 2 }
         ),
         verdict: "printing-errors FS0001 FS0043",
     },
-    // The three that follow change nothing a program computes, and FCS's
-    // checks differ all the same.
+    // A postfix declaration's style does not reach the records.
     Pair {
         name: "a type's postfix parameter declared in angle brackets",
         original: "type 'a node = INT of int | ALPHA of 'a\n",
         printing: Printing::Text("type node<'a> = INT of int | ALPHA of 'a\n"),
-        verdict: "differ exprs",
+        verdict: "same",
     },
+    // The two that follow change nothing a program computes, and FCS's
+    // checks differ all the same.
     Pair {
         name: "a misplaced documentation comment dropped",
         original: "let f x =\n    /// misplaced\n    x + 1\n",
