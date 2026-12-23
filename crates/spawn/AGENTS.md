@@ -15,7 +15,8 @@ shells out goes through it — the LSP library, every test harness, the oracle
 drivers — because a per-crate lock is not an exclusion. `clippy.toml` bans
 direct `Command::{spawn,status,output}` to enforce that. One dependency,
 `libc` on Unix, for the process group a bounded child leads and the kill of
-it (`group`).
+it (`group`), and for the check that `SIGCHLD` leaves children waitable,
+without which no child is started.
 
 ## Working here
 

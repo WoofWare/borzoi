@@ -23,9 +23,9 @@ pub(crate) fn lead_own_group(cmd: &mut Command) {
 }
 
 /// Send `SIGKILL` to every process in the group `child` leads, and to
-/// `child` itself, should it have left the group. `child` must be unreaped:
-/// one a wait could not wait for (`SIGCHLD` ignored, or another reaper) may
-/// be gone, and its id, and the group's, another's (#1462).
+/// `child` itself, should it have left the group. `child` must be unreaped,
+/// so it is called only while the last wait for `child` succeeded: one a
+/// wait failed for may be gone, and its id, and the group's, another's.
 pub(crate) fn kill_group(child: &mut Child) {
     #[cfg(unix)]
     if let Ok(leader) = libc::pid_t::try_from(child.id()) {

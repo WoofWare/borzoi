@@ -439,3 +439,119 @@ fn a_stopped_child_is_not_taken_for_an_exited_one() {
         "expected a wedge, got {err:?}"
     );
 }
+
+/// Put `SIGCHLD` at `handler`, with `flags`, in this process.
+fn set_sigchld(handler: libc::sighandler_t, flags: libc::c_int) {
+    // SAFETY: `sigaction` is handed an action, zeroed but for its handler,
+    // flags and an emptied mask, that outlives the call, and no previous
+    // action to write.
+    let set = unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = handler;
+        action.sa_flags = flags;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut())
+    };
+    assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+}
+
+/// Where `SIGCHLD` is ignored, or carries `SA_NOCLDWAIT`, the kernel reaps
+/// a child itself, so no wait could collect it: a run refuses, starting no
+/// child, and says why. Run alone in a copy of this binary, as the
+/// disposition is the whole process's.
+#[test]
+fn a_run_refuses_where_children_are_reaped_unwaited() {
+    const NAME: &str = "a_run_refuses_where_children_are_reaped_unwaited";
+    if is_the_copy_for(NAME) {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let ran = dir.path().join("ran");
+        for (handler, flags, why) in [
+            (libc::SIG_IGN, 0, "SIGCHLD is ignored"),
+            (
+                libc::SIG_DFL,
+                libc::SA_NOCLDWAIT,
+                "SIGCHLD carries SA_NOCLDWAIT",
+            ),
+        ] {
+            set_sigchld(handler, flags);
+            let mut cmd = sh(r#"touch "$1""#);
+            cmd.arg("sh").arg(&ran);
+            let err = BoundedCommand::new(cmd)
+                .timeout(Duration::from_secs(60))
+                .run()
+                .expect_err("no child can be waited for here");
+            assert!(
+                matches!(&err, ChildFailure::Spawn(e) if e.to_string().starts_with(why)),
+                "{why}: expected a refusal saying so, got {err:?}"
+            );
+            assert!(!ran.exists(), "{why}: a child was started");
+            set_sigchld(libc::SIG_DFL, 0);
+        }
+        return;
+    }
+    let (succeeded, text) = run_copy(NAME, copy_for(NAME), Duration::from_secs(300));
+    assert!(succeeded, "{text}");
+}
+
+/// A child that the kernel reaped before it could be waited for (`SIGCHLD`
+/// ignored once it is running) is reported lost, not wedged, and is not
+/// killed: its id may be another process's by then. The child blocks
+/// opening a FIFO until this copy opens it, so `SIGCHLD` is ignored only
+/// once the child is running, and the child exits only once it is. Before
+/// that it backgrounds a `sleep`, which stays in its process group and holds
+/// none of its pipes, so a kill of the lost child's group would end it.
+#[test]
+fn a_child_reaped_unwaited_is_lost_and_not_signalled() {
+    const NAME: &str = "a_child_reaped_unwaited_is_lost_and_not_signalled";
+    if is_the_copy_for(NAME) {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let fifo = dir.path().join("fifo");
+        let member = dir.path().join("member");
+        let path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `path` is a NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let mut cmd = sh(r#"sleep 600 </dev/null >/dev/null 2>&1 &
+echo $! >"$2"
+cat "$1" >/dev/null"#);
+        cmd.arg("sh").arg(&fifo).arg(&member);
+        let run = std::thread::spawn(move || {
+            BoundedCommand::new(cmd)
+                .timeout(Duration::from_secs(120))
+                .run()
+        });
+        // Opening the FIFO to write blocks until the child opens it to read.
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&fifo)
+            .expect("the child opens the FIFO");
+        set_sigchld(libc::SIG_IGN, 0);
+        drop(writer);
+        let err = run
+            .join()
+            .expect("the run does not panic")
+            .expect_err("a child reaped unwaited gives no answer");
+        assert!(
+            matches!(&err, ChildFailure::Lost(e) if e.raw_os_error() == Some(libc::ECHILD)),
+            "expected a lost child, got {err:?}"
+        );
+        // The id was written before the child opened the FIFO.
+        let member: libc::pid_t = std::fs::read_to_string(&member)
+            .expect("the child wrote its group member's id")
+            .trim()
+            .parse()
+            .expect("a process id");
+        // A SIGKILL sent by the run may not have ended the `sleep` yet, so
+        // give it a moment to land; this only narrows a false pass.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            running(member),
+            "the lost child's process group was signalled"
+        );
+        // SAFETY: `kill` signals the `sleep` started above, still running,
+        // so the id is still its own.
+        unsafe { libc::kill(member, libc::SIGKILL) };
+        return;
+    }
+    let (succeeded, text) = run_copy(NAME, copy_for(NAME), Duration::from_secs(300));
+    assert!(succeeded, "{text}");
+}
