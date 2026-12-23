@@ -3,8 +3,10 @@
 //! against the same env without `X`, lacking an unread reference instead
 //! ([`Gap::UnreadReference`]), as a host builds it when it cannot read one.
 //!
-//! The property: removing an assembly never adds a commit. Each probe gets
-//! one label:
+//! The property: removing an assembly never adds a commit. It is asked of
+//! each identifier a probe holds, so of `Shape` and of `Foo` in `Shape.Foo`,
+//! and what is compared is what the language server serves with the cursor
+//! there: the smallest recorded range around it. Each gets one label:
 //!
 //! - `wrong`: without `X` we commit to one target, with `X` to another;
 //! - `unsupported`: without `X` we commit, with `X` we decline;
@@ -18,8 +20,8 @@
 //! `X` is synthetic ([`assembly_x`]): its namespace `Ns` declares a name of
 //! every kind the table uses, so `open Ns` may rebind each. The table is
 //! every program of [`programs`], over an env that holds nothing else and
-//! over one that also holds an unrelated assembly. Every probe's two answers
-//! and label are pinned in `tests/manifests/unread_reference_table.txt`.
+//! over one that also holds an unrelated assembly. Every identifier's two
+//! answers and label are pinned in `tests/manifests/unread_reference_table.txt`.
 
 use std::path::PathBuf;
 
@@ -28,7 +30,7 @@ use borzoi_assembly::{
     Primitive, TypeRef, UnionCase, UnionCases, ValMeasures,
 };
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
+use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 
 use crate::assembly_env::AssemblyEnv;
 use crate::assembly_env::from_views_tests::{module_entity, static_int_prop};
@@ -161,7 +163,7 @@ type Assembly = fn() -> Vec<Entity>;
 /// What the env holds besides `X`.
 const BASES: &[(&str, Assembly)] = &[("alone", Vec::new), ("unrelated", unrelated)];
 
-/// One probe's answer, rendered: a project name by file and declaration
+/// One identifier's answer, rendered: a project name by file and declaration
 /// range, an assembly name by assembly and full name, or a decline.
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
@@ -178,7 +180,23 @@ impl Answer {
     }
 }
 
-fn answer(env: &AssemblyEnv, proj: &ResolvedProject, probe: &Probe) -> Answer {
+/// The identifiers of the dotted path at `range` in `text`.
+fn identifiers(text: &str, range: TextRange) -> Vec<TextRange> {
+    let mut start = range.start();
+    text[range]
+        .split('.')
+        .map(|name| {
+            let ident = TextRange::at(start, TextSize::of(name));
+            start = ident.end() + TextSize::of('.');
+            ident
+        })
+        .collect()
+}
+
+/// The answer at `ident`, an identifier of `probe`: that of the smallest
+/// recorded range holding it, a decline included, as the language server's
+/// `smallest_resolution_at` reads it.
+fn answer(env: &AssemblyEnv, proj: &ResolvedProject, probe: &Probe, ident: TextRange) -> Answer {
     let rf = proj.file(probe.file);
     if let ProbeKind::Binder = probe.kind {
         if rf.defs().any(|d| d.range == probe.range) {
@@ -188,26 +206,13 @@ fn answer(env: &AssemblyEnv, proj: &ResolvedProject, probe: &Probe) -> Answer {
             return Answer::Decline("opaque_binder".to_string());
         }
     }
-    // A qualified path is recorded over its whole range where it commits,
-    // and segment by segment where it declines; so where nothing is recorded
-    // over the probe, a commit to any segment inside it is the answer.
-    let res = match rf.resolution_at(probe.range) {
-        Some(res) => res,
-        None => {
-            let mut inside: Vec<(TextRange, Resolution)> = rf
-                .resolutions()
-                .iter()
-                .filter(|(r, res)| {
-                    probe.range.contains_range(**r) && !matches!(res, Resolution::Deferred(_))
-                })
-                .map(|(r, res)| (*r, *res))
-                .collect();
-            inside.sort_by_key(|(r, _)| (r.start(), r.end()));
-            match inside.first() {
-                Some(&(_, res)) => res,
-                None => return Answer::Decline("unrecorded".to_string()),
-            }
-        }
+    let recorded = rf
+        .resolutions()
+        .iter()
+        .filter(|(range, _)| range.contains_range(ident))
+        .min_by_key(|(range, _)| (range.len(), range.start()));
+    let Some((_, &res)) = recorded else {
+        return Answer::Decline("unrecorded".to_string());
     };
     let project = |file: usize, range: TextRange| {
         Answer::Commit(format!(
@@ -285,8 +290,9 @@ fn resolve(program: &Program, env: &AssemblyEnv) -> ResolvedProject {
     resolve_project_files(&project, env)
 }
 
-/// Every probe of every row, resolved with and without `X`: the
-/// manifest's entries, and the ids of the rows that fail the property.
+/// Every identifier of every row's probes, resolved with and without `X`:
+/// the manifest's entries, and the keys of those that fail the property. An
+/// identifier of a qualified name is keyed by its own spelling too.
 fn table() -> (Vec<(String, String)>, Vec<String>) {
     let programs = programs();
     let mut entries = Vec::new();
@@ -298,24 +304,32 @@ fn table() -> (Vec<(String, String)>, Vec<String>) {
             let with = resolve(program, &with_x);
             let without = resolve(program, &without_x);
             for probe in &program.probes {
-                let a = answer(&with_x, &with, probe);
-                let b = answer(&without_x, &without, probe);
-                let label = label(&a, &b);
-                let key = format!("{base_id}/{}/{}", program.id, probe.label);
-                if matches!(label, "wrong" | "unsupported") {
-                    failing.push(key.clone());
+                let text = &program.files[probe.file];
+                let idents = identifiers(text, probe.range);
+                let qualified = idents.len() > 1;
+                for ident in idents {
+                    let a = answer(&with_x, &with, probe, ident);
+                    let b = answer(&without_x, &without, probe, ident);
+                    let label = label(&a, &b);
+                    let mut key = format!("{base_id}/{}/{}", program.id, probe.label);
+                    if qualified {
+                        key.push_str(&format!("/{}", &text[ident]));
+                    }
+                    if matches!(label, "wrong" | "unsupported") {
+                        failing.push(key.clone());
+                    }
+                    entries.push((
+                        key,
+                        format!("{label} with={} without={}", a.render(), b.render()),
+                    ));
                 }
-                entries.push((
-                    key,
-                    format!("{label} with={} without={}", a.render(), b.render()),
-                ));
             }
         }
     }
     (entries, failing)
 }
 
-/// The table, pinned: each probe's two answers and its label. A row that
+/// The table, pinned: each identifier's two answers and its label. A row that
 /// fails the property is pinned as a known wrong answer until the
 /// resolver stops committing without `X`.
 #[test]
