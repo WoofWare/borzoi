@@ -2065,6 +2065,24 @@ fn fcs_syn_long_ident(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The scrutinee of the match FCS makes of a parameter `p as (+)`: the
+/// operator's name as the pattern has it, which is as the source spells it.
+/// FCS reads the scrutinee off the pattern's identifier, whose text is the
+/// compiled name (`op_Addition`), and leaves the spelling behind. Any other
+/// scrutinee is returned as it is.
+fn as_spelled(scrutinee: NormalisedExpr, clauses: &[NormalisedMatchClause]) -> NormalisedExpr {
+    if let NormalisedExpr::Ident(compiled) = &scrutinee
+        && compiled.starts_with("op_")
+        && let [clause] = clauses
+        && let NormalisedPat::As { rhs, .. } = &clause.pat
+        && let NormalisedPat::Named(name) = rhs.under_access()
+        && !name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+    {
+        return NormalisedExpr::Ident(name.clone());
+    }
+    scrutinee
+}
+
 /// A `SynPat`, in a [`NormalisedPat::Access`] if it has an accessibility.
 fn fcs_pat(v: &Value) -> NormalisedPat {
     let pat = fcs_pat_alone(v);
@@ -2898,12 +2916,16 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
             let clause_list = f[2]
                 .as_array()
                 .expect("SynExpr.Match clauses field must be a JSON array");
+            let clauses: Vec<_> = clause_list.iter().map(fcs_match_clause).collect();
             NormalisedExpr::Match {
                 // Canonicalise the scrutinee's generated `_arg<N>` index (see
                 // `super::canonicalise_scrutinee`); the our-side projector does
                 // the same at its `Match` construction.
-                scrutinee: Box::new(super::canonicalise_scrutinee(fcs_expr(&f[1]))),
-                clauses: clause_list.iter().map(fcs_match_clause).collect(),
+                scrutinee: Box::new(super::canonicalise_scrutinee(as_spelled(
+                    fcs_expr(&f[1]),
+                    &clauses,
+                ))),
+                clauses,
             }
         }
         "MatchBang" => {

@@ -71,7 +71,11 @@ pub const VIEWS: &[View] = &[
         // A zero-width `ERROR` is a layout virtual the lex filter inserted
         // (as before an adjacent argument, `this.M(x)`); one with text is
         // recovery debris.
-        tokens: &[("Error", "ERROR")],
+        tokens: &[
+            ("Error", "ERROR"),
+            // An argument's modifier, `M (private a)` without the parentheses.
+            ("Access", "ACCESS_TOK"),
+        ],
     },
     View {
         node: "LongIdent",

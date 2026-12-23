@@ -1284,6 +1284,8 @@ fn the_lowering_declines_an_access_modifier_in_a_pattern() {
         ("let x, private y = 1, 2\n", false),
         ("let f (private x) = 1\n", false),
         ("let f (private None) = 1\n", false),
+        ("let f private None = 1\n", false),
+        ("let f (Some private x) = 1\n", false),
         ("let f (Some (internal x)) = 1\n", false),
         ("let f = fun (public x) -> 1\n", false),
         ("let f x = match x with | private y -> 1\n", false),

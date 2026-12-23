@@ -366,6 +366,12 @@ pub(super) fn raw_starts_atomic_pat(tok: &Token<'_>) -> bool {
             // no ident follows, mirroring FCS's lack of a `QMARK`-only rule.
             | Token::QMark
             | Token::LParenStarRParen
+            // FCS's `access pathOp`: the modifier is part of the atomic pattern
+            // of the name after it. The dispatcher consumes one only before a
+            // `pathOp`, and `private _` or `private 1` is an error on both sides.
+            | Token::Private
+            | Token::Internal
+            | Token::Public
     ) || raw_starts_const_payload(tok)
 }
 
