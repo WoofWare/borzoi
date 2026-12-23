@@ -417,7 +417,7 @@ impl Printer {
             Expr::Record { copy, fields } => {
                 self.out.push_str("{ ");
                 if let Some(copy) = copy {
-                    self.expr(copy);
+                    self.copied(copy);
                     self.out.push_str(" with ");
                 }
                 for (i, (name, value)) in fields.as_slice().iter().enumerate() {
@@ -574,6 +574,16 @@ impl Printer {
                 self.expr_bare(body)
             }
             _ => self.expr(body),
+        }
+    }
+
+    /// The record a copy-and-update copies. A name is bare: F# reads the
+    /// fields it keeps straight from a value it is given by name, and binds
+    /// anything else, `(t)` included, to a local first.
+    fn copied<V: Version>(&mut self, e: &Expr<V>) {
+        match e {
+            Expr::Name(name) => self.long_ident(name),
+            _ => self.expr(e),
         }
     }
 

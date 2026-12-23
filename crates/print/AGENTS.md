@@ -43,6 +43,10 @@ parameter F# generates and matches against `()`, which checks as well and
 compiles otherwise, so no error can show it. A closed table holds it to
 FCS's typed tree, at every version by how FCS reads the printing and at
 F# 11.0 by the values its typed tree binds (`print_roundtrip::unit_parameter`).
+A tenth is the name of the record a copy-and-update copies, `{ t with … }`:
+F# binds one in parentheses to a local first, which changes only what is
+compiled, so the check-level comparison below holds it, on pairs of texts and
+on the corpus.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

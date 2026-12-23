@@ -6,16 +6,17 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but five places: the tree has none, and
+//! Parentheses are dropped everywhere but six places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
 //! `f ((a, b))` to one tuple ([`application`]). Another is an application's
 //! head, which the checker also reads them round: `(f a) b` is declined, as
 //! the printer writes that head bare ([`written_bare`]). So is a lambda's body
 //! that is a function, `fun x -> (fun y -> y)`, for the same reason
-//! ([`lambda`]), and so is an annotated name, `((x) : t)` ([`annotated`]). The
-//! fifth is a unit parameter: `let f () = …` has no parameter and `let f (())
-//! = …` has one ([`param`]).
+//! ([`lambda`]), and so is an annotated name, `((x) : t)` ([`annotated`]), and
+//! a copied record's name, `{ (t) with … }` ([`copied`]). The sixth is a unit
+//! parameter: `let f () = …` has no parameter and `let f (()) = …` has one
+//! ([`param`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
@@ -893,7 +894,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             copy,
             fields,
         } => Expr::Record {
-            copy: copy.as_deref().map(b).transpose()?,
+            copy: copy.as_deref().map(copied).transpose()?.map(Box::new),
             fields: vec1(fields, |f| match f {
                 NormalisedRecordItem::Field(f) => {
                     let Some(value) = &f.value else {
@@ -967,6 +968,24 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         }
         other => return decline(expr_kind(other)),
     })
+}
+
+/// The record a copy-and-update copies, `e` in `{ e with … }`.
+///
+/// A single name is refused unless FCS parses it as one, as it does the bare
+/// name the printer writes: FCS reads the fields `{ t with … }` keeps from
+/// `t`, and binds any record but a `SynExpr.Ident` to a local first
+/// (`BindOriginalRecdExpr` in its `CheckRecordSyntaxHelpers.fs`), that of
+/// `{ (t) with … }` and of an active pattern's name, `{ (|X|) with … }`, among
+/// them. The parse is all the oracle sees of that.
+fn copied<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
+    let read = expr(e)?;
+    if !matches!(e, NormalisedExpr::Ident(_))
+        && matches!(&read, Expr::Name(name) if name.segments().len() == 1)
+    {
+        return decline("expr: copy of a name not written bare");
+    }
+    Ok(read)
 }
 
 /// What an annotation annotates, `e` in `e : t`.
