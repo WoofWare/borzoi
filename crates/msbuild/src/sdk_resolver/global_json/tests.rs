@@ -1649,3 +1649,160 @@ fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
         trailing.get()
     );
 }
+
+// ============================================================
+// sdk.version: numeric prerelease identifiers (#1269)
+// ============================================================
+
+/// `text` as a JSON string literal, every character outside printable
+/// ASCII (and `"` and `\`) written as a `\u` escape, so any spelling can
+/// stand as a pin.
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for unit in text.encode_utf16() {
+        match unit {
+            0x22 => out.push_str("\\\""),
+            0x5C => out.push_str("\\\\"),
+            0x20..=0x7E => out.push(char::from(unit as u8)),
+            _ => out.push_str(&format!("\\u{unit:04x}")),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Whether `parse_global_json` takes `version` as the pin, under a
+/// `rollForward` that every pin admits.
+fn pin_accepted(version: &str) -> bool {
+    let text = format!(
+        r#"{{"sdk":{{"version":{},"rollForward":"latestPatch"}}}}"#,
+        json_string(version)
+    );
+    match parse_global_json(&text) {
+        Ok(parsed) => {
+            let pinned = parsed.sdk.and_then(|sdk| sdk.version);
+            assert_eq!(
+                pinned,
+                SdkVersion::parse(version),
+                "{version:?} is accepted as another pin"
+            );
+            true
+        }
+        Err(GlobalJsonError::UnmodelledVersion(refused)) => {
+            assert_eq!(refused, version);
+            false
+        }
+        Err(other) => panic!("{version:?} is refused as {other:?}"),
+    }
+}
+
+/// The reference [`pin_accepted`] is held to: the spelling of an SDK
+/// directory the resolver reads, with a feature band of at least 1.
+fn pin_modelled(version: &str) -> bool {
+    super::super::modelled_version(version).is_some_and(|parsed| parsed.feature_band() >= 1)
+}
+
+#[test]
+fn a_pin_with_a_numeric_prerelease_identifier_past_i32_max_is_unmodelled() {
+    // The host reads `4294967297` as 1 (modulo 2³²), so it would roll
+    // `11.0.100-rc.4294967297` forward to an installed `11.0.100-rc.10`,
+    // which no `SdkVersion` comparison reproduces.
+    for refused in [
+        "11.0.100-rc.4294967297",
+        "11.0.100-rc.2147483648",
+        "11.0.100-rc.1.4294967296",
+        "11.0.100-rc.01",
+    ] {
+        assert!(!pin_accepted(refused), "{refused:?} is accepted");
+    }
+    for accepted in [
+        "11.0.100-rc.2147483647",
+        "11.0.100-rc.4294967297a",
+        "11.0.100-rc.10",
+        "11.0.100-0",
+    ] {
+        assert!(pin_accepted(accepted), "{accepted:?} is refused");
+    }
+}
+
+/// The pieces [`a_pin_is_accepted_exactly_when_its_spelling_is_modelled`]
+/// builds versions from: numbers on each side of each bound the host or
+/// [`SdkVersion`] has, and prerelease identifiers numeric, alphanumeric,
+/// upper case and empty.
+fn pin_piece_strategy() -> impl Strategy<Value = String> {
+    let number = prop_oneof![
+        3 => prop::sample::select(vec!["0", "1", "100", "2147483647"]),
+        1 => prop::sample::select(vec![
+            "01",
+            "99",
+            "+1",
+            "",
+            "2147483648",
+            "4294967297",
+            "18446744073709551617",
+        ]),
+    ];
+    let identifier = prop::sample::select(vec![
+        "rc",
+        "RC",
+        "preview",
+        "0",
+        "1",
+        "10",
+        "01",
+        "2147483647",
+        "2147483648",
+        "4294967297",
+        "4294967297a",
+        "18446744073709551617",
+        "",
+        "x-y",
+    ]);
+    (
+        prop_oneof![
+            4 => prop::collection::vec(number.clone(), 3..=3),
+            1 => prop::collection::vec(number, 2..=4),
+        ],
+        prop::option::of(prop::collection::vec(identifier, 1..=3)),
+    )
+        .prop_map(|(numbers, prerelease)| {
+            let mut version = numbers.join(".");
+            if let Some(identifiers) = prerelease {
+                version.push('-');
+                version.push_str(&identifiers.join("."));
+            }
+            version
+        })
+}
+
+#[test]
+fn a_pin_is_accepted_exactly_when_its_spelling_is_modelled() {
+    let mut every = borzoi_oracle_harness::version_spelling::spellings("11.0.100");
+    every.extend(borzoi_oracle_harness::version_spelling::spellings(
+        "8.0.400",
+    ));
+    for version in &every {
+        assert_eq!(pin_accepted(version), pin_modelled(version), "{version:?}");
+    }
+    let accepted = Cell::new(0u32);
+    let refused = Cell::new(0u32);
+    let mut runner = TestRunner::new(PtConfig {
+        cases: 2048,
+        ..PtConfig::default()
+    });
+    runner
+        .run(&pin_piece_strategy(), |version| {
+            let modelled = pin_modelled(&version);
+            prop_assert_eq!(pin_accepted(&version), modelled, "{:?}", version);
+            let tally = if modelled { &accepted } else { &refused };
+            tally.set(tally.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        accepted.get() >= 20,
+        "few pins accepted: {}",
+        accepted.get()
+    );
+    assert!(refused.get() >= 20, "few pins refused: {}", refused.get());
+}
