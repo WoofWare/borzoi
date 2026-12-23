@@ -394,6 +394,7 @@ crates/sema/tests/all/common/tier_corpus.rs	pending	3
 crates/sema/tests/all/companion_head_diff.rs	pending	3
 crates/sema/tests/all/companion_module_case_matrix.rs	pending	3
 crates/sema/tests/all/contributor_name_oracle.rs	pending	3
+crates/sema/tests/all/dotted_head_order_grid.rs	not-applicable	a closed table of the scopes that can supply the head of a two-segment path (opened, enclosing, implicitly opened and root assembly namespaces, earlier files' modules and types, this file's modules and types before and after its open, and project [<AutoOpen>] modules), every compatible pair of them crossed with which holds the tail and with expression, pattern and type position, in both reference orders, each held to FCS; the providers and their order are the table's own dimension, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/entity_placement.rs	pending	3
 crates/sema/tests/all/extension_visibility_matrix.rs	pending	3
 crates/sema/tests/all/fold_field_census.rs	not-applicable	draws no input of its own: it reruns the edit-script generator's seeded scripts (common/edit_script.rs, which has its own row) and the hand-written scripts of common/directed_script.rs, with one field of the incremental fold's reuse comparison left out, for each field of a closed enum; what moves is the comparison, which no hostile value spells
