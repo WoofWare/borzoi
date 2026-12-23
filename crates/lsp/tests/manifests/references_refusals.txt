@@ -1,157 +1,157 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all references_refusals::
-document not open, Refusals.fs at 1:1-10:2 "module Refusals\nlet e = \"h\".Length\nlet unusedPublic = 1\nlet used = 2\nlet u = used + 1\nlet n = nowhere\nlet w = System.Console.WriteLine \"x\"\nlet m = C.M(used = 2)\nlet c = 1+nowhere\n "	hover: silent	with declaration: null	without: null
-no project, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: []	without: []
-no project, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: []	without: []
+document not open, Refusals.fs at 1:1-10:2 "module Refusals\nlet e = \"h\".Length\nlet unusedPublic = 1\nlet used = 2\nlet u = used + 1\nlet n = nowhere\nlet w = System.Console.WriteLine \"x\"\nlet m = C.M(used = 2)\nlet c = 1+nowhere\n "	hover: silent	with declaration: refused: no text	without: refused: no text
+no project, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: refused: no name	without: refused: no name
+no project, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 1:8-2:1 "Refusals\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-no project, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 2:13-3:1 "Length\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 no project, Refusals.fs at 2:5-2:7 "e "	hover: describes a symbol	with declaration: list	without: []
-no project, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: []	without: []
-no project, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: []	without: []
-no project, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: []	without: []
-no project, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: []	without: []
+no project, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: refused: no name	without: refused: no name
+no project, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+no project, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+no project, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 3:5-3:18 "unusedPublic "	hover: describes a symbol	with declaration: list	without: []
-no project, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: []	without: []
-no project, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: []	without: []
-no project, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: []	without: []
+no project, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+no project, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+no project, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 4:5-4:10 "used "	hover: describes a symbol	with declaration: list	without: list
-no project, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 5:14-5:16 "+ "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-no project, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 5:5-5:7 "u "	hover: describes a symbol	with declaration: list	without: []
-no project, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 5:9-5:14 "used "	hover: describes a symbol	with declaration: list	without: list
 no project, Refusals.fs at 6:5-6:7 "n "	hover: describes a symbol	with declaration: list	without: []
-no project, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 6:9-7:1 "nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-no project, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: []	without: []
-no project, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+no project, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 7:5-7:7 "w "	hover: describes a symbol	with declaration: list	without: []
-no project, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 7:9-7:34 "System.Console.WriteLine "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-no project, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 8:5-8:7 "m "	hover: describes a symbol	with declaration: list	without: []
-no project, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 no project, Refusals.fs at 8:9-8:20 "C.M(used = "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 no project, Refusals.fs at 9:10-10:1 "+nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 no project, Refusals.fs at 9:5-9:7 "c "	hover: describes a symbol	with declaration: list	without: []
-no project, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: []	without: []
+no project, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 1:8-2:1 "Refusals\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project that does not evaluate, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 2:13-3:1 "Length\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project that does not evaluate, Refusals.fs at 2:5-2:7 "e "	hover: describes a symbol	with declaration: list	without: []
-project that does not evaluate, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 3:5-3:18 "unusedPublic "	hover: describes a symbol	with declaration: list	without: []
-project that does not evaluate, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 4:5-4:10 "used "	hover: describes a symbol	with declaration: list	without: list
-project that does not evaluate, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 5:14-5:16 "+ "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project that does not evaluate, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 5:5-5:7 "u "	hover: describes a symbol	with declaration: list	without: []
-project that does not evaluate, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 5:9-5:14 "used "	hover: describes a symbol	with declaration: list	without: list
 project that does not evaluate, Refusals.fs at 6:5-6:7 "n "	hover: describes a symbol	with declaration: list	without: []
-project that does not evaluate, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 6:9-7:1 "nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project that does not evaluate, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: []	without: []
-project that does not evaluate, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project that does not evaluate, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 7:5-7:7 "w "	hover: describes a symbol	with declaration: list	without: []
-project that does not evaluate, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 7:9-7:34 "System.Console.WriteLine "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project that does not evaluate, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 8:5-8:7 "m "	hover: describes a symbol	with declaration: list	without: []
-project that does not evaluate, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project that does not evaluate, Refusals.fs at 8:9-8:20 "C.M(used = "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project that does not evaluate, Refusals.fs at 9:10-10:1 "+nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project that does not evaluate, Refusals.fs at 9:5-9:7 "c "	hover: describes a symbol	with declaration: list	without: []
-project that does not evaluate, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: []	without: []
+project that does not evaluate, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 1:8-2:1 "Refusals\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with a signature file, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 2:13-3:1 "Length\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project with a signature file, Refusals.fs at 2:5-2:7 "e "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: []	without: []
+project with a signature file, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 3:5-3:18 "unusedPublic "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: []	without: []
+project with a signature file, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 4:5-4:10 "used "	hover: describes a symbol	with declaration: list	without: list
-project with a signature file, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 5:14-5:16 "+ "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with a signature file, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 5:5-5:7 "u "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 5:9-5:14 "used "	hover: describes a symbol	with declaration: list	without: list
 project with a signature file, Refusals.fs at 6:5-6:7 "n "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 6:9-7:1 "nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with a signature file, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: []	without: []
-project with a signature file, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 7:5-7:7 "w "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 7:9-7:34 "System.Console.WriteLine "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with a signature file, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 8:5-8:7 "m "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Refusals.fs at 8:9-8:20 "C.M(used = "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project with a signature file, Refusals.fs at 9:10-10:1 "+nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project with a signature file, Refusals.fs at 9:5-9:7 "c "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: []	without: []
-project with a signature file, Sig.fsi at 1:1-1:8 "module "	hover: silent	with declaration: []	without: []
+project with a signature file, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Sig.fsi at 1:1-1:8 "module "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Sig.fsi at 1:8-2:1 "Sig\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with a signature file, Sig.fsi at 2:1-2:6 "type "	hover: silent	with declaration: []	without: []
-project with a signature file, Sig.fsi at 2:12-2:14 "= "	hover: silent	with declaration: []	without: []
+project with a signature file, Sig.fsi at 2:1-2:6 "type "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with a signature file, Sig.fsi at 2:12-2:14 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with a signature file, Sig.fsi at 2:14-3:1 "int\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project with a signature file, Sig.fsi at 2:6-2:12 "Inner "	hover: describes a symbol	with declaration: list	without: []
-project with a signature file, Sig.fsi at 3:1-3:2 " "	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: []	without: []
+project with a signature file, Sig.fsi at 3:1-3:2 " "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 10:1-10:2 " "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 1:1-1:8 "module "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 1:8-2:1 "Refusals\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with no .NET root, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 2:1-2:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 2:13-3:1 "Length\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project with no .NET root, Refusals.fs at 2:5-2:7 "e "	hover: describes a symbol	with declaration: list	without: []
-project with no .NET root, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 2:7-2:13 "= \"h\"."	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 3:1-3:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 3:18-3:20 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 3:20-4:1 "1\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 3:5-3:18 "unusedPublic "	hover: describes a symbol	with declaration: list	without: []
-project with no .NET root, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 4:1-4:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 4:10-4:12 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 4:12-5:1 "2\n"	hover: shows only a type	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 4:5-4:10 "used "	hover: describes a symbol	with declaration: list	without: list
-project with no .NET root, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 5:1-5:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 5:14-5:16 "+ "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with no .NET root, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 5:16-6:5 "1\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 5:5-5:7 "u "	hover: describes a symbol	with declaration: list	without: []
-project with no .NET root, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 5:7-5:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 5:9-5:14 "used "	hover: describes a symbol	with declaration: list	without: list
 project with no .NET root, Refusals.fs at 6:5-6:7 "n "	hover: describes a symbol	with declaration: list	without: []
-project with no .NET root, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 6:7-6:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 6:9-7:1 "nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with no .NET root, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: []	without: []
-project with no .NET root, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 7:1-7:5 "let "	hover: silent	with declaration: refused: no name	without: refused: no name
+project with no .NET root, Refusals.fs at 7:34-8:5 "\"x\"\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 7:5-7:7 "w "	hover: describes a symbol	with declaration: list	without: []
-project with no .NET root, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 7:7-7:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 7:9-7:34 "System.Console.WriteLine "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
-project with no .NET root, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 8:20-9:5 "2)\nlet "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 8:5-8:7 "m "	hover: describes a symbol	with declaration: list	without: []
-project with no .NET root, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 8:7-8:9 "= "	hover: silent	with declaration: refused: no name	without: refused: no name
 project with no .NET root, Refusals.fs at 8:9-8:20 "C.M(used = "	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project with no .NET root, Refusals.fs at 9:10-10:1 "+nowhere\n"	hover: explains	with declaration: refused with hover's reason	without: refused with hover's reason
 project with no .NET root, Refusals.fs at 9:5-9:7 "c "	hover: describes a symbol	with declaration: list	without: []
-project with no .NET root, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: []	without: []
-shadowed buffer, Refusals.fs at 1:1-10:2 "module Refusals\nlet e = \"h\".Length\nlet unusedPublic = 1\nlet used = 2\nlet u = used + 1\nlet n = nowhere\nlet w = System.Console.WriteLine \"x\"\nlet m = C.M(used = 2)\nlet c = 1+nowhere\n "	hover: silent	with declaration: null	without: null
-undecided #if symbols, Refusals.fs at 1:1-13:2 "module Refusals\nlet e = \"h\".Length\nlet unusedPublic = 1\nlet used = 2\nlet u = used + 1\nlet n = nowhere\nlet w = System.Console.WriteLine \"x\"\nlet m = C.M(used = 2)\nlet c = 1+nowhere\n#if FOO\nlet foo = 0\n#endif\n "	hover: silent	with declaration: []	without: []
+project with no .NET root, Refusals.fs at 9:7-9:10 "= 1"	hover: silent	with declaration: refused: no name	without: refused: no name
+shadowed buffer, Refusals.fs at 1:1-10:2 "module Refusals\nlet e = \"h\".Length\nlet unusedPublic = 1\nlet used = 2\nlet u = used + 1\nlet n = nowhere\nlet w = System.Console.WriteLine \"x\"\nlet m = C.M(used = 2)\nlet c = 1+nowhere\n "	hover: silent	with declaration: refused: no text	without: refused: no text
+undecided #if symbols, Refusals.fs at 1:1-13:2 "module Refusals\nlet e = \"h\".Length\nlet unusedPublic = 1\nlet used = 2\nlet u = used + 1\nlet n = nowhere\nlet w = System.Console.WriteLine \"x\"\nlet m = C.M(used = 2)\nlet c = 1+nowhere\n#if FOO\nlet foo = 0\n#endif\n "	hover: silent	with declaration: refused: undecided defines	without: refused: undecided defines
