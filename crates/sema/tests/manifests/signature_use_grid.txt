@@ -1,25 +1,41 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all signature_use_grid::signature_names_agree_with_fcs
-abbreviation/0	fcs resolved abbreviation/0 | ours decline
+abbreviation/0	fcs resolved abbreviation/0 | ours commit abbreviation/0
 abbreviation/1	fcs resolved S14.fsi@16..22 | ours decline
 abbreviation/2	fcs resolved abbreviation/0 | ours decline
 abbreviation/3	fcs resolved E.fs@14..21 | ours decline
 abstractSlots/0	fcs resolved S08.fsi@50..51 | ours decline
-abstractSlots/1	fcs resolved abstractSlots/1 | ours decline
+abstractSlots/1	fcs resolved abstractSlots/1 | ours commit abstractSlots/1
 abstractSlots/2	fcs resolved abstractSlots/1 | ours decline
 abstractSlots/3	fcs resolved S08.fsi@16..22 | ours decline
 abstractSlots/4	fcs resolved abstractSlots/4 | ours decline
 abstractSlots/5	fcs resolved abstractSlots/4 | ours decline
 abstractSlots/6	fcs resolved abstractSlots/6 | ours decline
 abstractSlots/7	fcs resolved abstractSlots/7 | ours decline
+afterMissingType/0	fcs resolved afterMissingType/0 | ours commit afterMissingType/0
+afterMissingType/1	fcs resolved afterMissingType/0 | ours decline
 attribute/0	fcs resolved ref System.ObsoleteAttribute | ours decline
 attribute/1	fcs resolved S19.fsi@16..22 | ours decline
 attributeShort/0	fcs resolved ref System.ObsoleteAttribute | ours decline
+augmentation/0	fcs resolved augmentation/0 | ours commit augmentation/0
+augmentation/1	fcs resolved augmentation/0 | ours commit augmentation/0
+augmentation/2	fcs resolved augmentation/2 | ours decline
+augmentation/3	fcs errors [39] | ours decline
+bodylessType/0	fcs resolved bodylessType/0 | ours decline
 classValFields/0	fcs resolved S15.fsi@32..34 | ours decline
 classValFields/1	fcs resolved S15.fsi@16..22 | ours decline
 classValFields/2	fcs resolved ref Microsoft.FSharp.Core.string | ours decline
-delegate/0	fcs resolved delegate/0 | ours decline
+clauseConflict/0	fcs resolved clauseConflict/0 | ours decline
+clauseConflict/1	fcs resolved clauseConflict/0 | ours decline
+clauseConflict/2	fcs errors [43] record clauseConflict/0 | ours decline
+clauseConflict/3	fcs unrecorded | ours decline
+clauseConflict/4	fcs unrecorded | ours decline
+clauseUndeclared/0	fcs resolved clauseUndeclared/0 | ours decline
+clauseUndeclared/1	fcs errors [39] | ours decline
+clauseUndeclared/2	fcs unrecorded | ours decline
+clauseUndeclared/3	fcs unrecorded | ours decline
+delegate/0	fcs resolved delegate/0 | ours commit delegate/0
 delegate/1	fcs resolved delegate/0 | ours decline
 delegate/2	fcs resolved S16.fsi@16..22 | ours decline
 delegate/3	fcs resolved E.fs@14..21 | ours decline
@@ -32,7 +48,9 @@ file/E.fs	fcs unrecorded | ours decline
 file/H00.fs	fcs unrecorded | ours decline
 file/H00.fsi	fcs unrecorded | ours decline
 file/H01.fs	fcs unrecorded | ours decline
-file/H01.fsi	fcs unrecorded | ours decline
+file/H01.fsi	fcs errors [201] | ours decline
+file/H02.fs	fcs unrecorded | ours decline
+file/H02.fsi	fcs unrecorded | ours decline
 file/S00.fs	fcs unrecorded | ours decline
 file/S00.fsi	fcs unrecorded | ours decline
 file/S01.fs	fcs unrecorded | ours decline
@@ -85,14 +103,56 @@ file/S23.fs	fcs unrecorded | ours decline
 file/S23.fsi	fcs unrecorded | ours decline
 file/S24.fs	fcs unrecorded | ours decline
 file/S24.fsi	fcs unrecorded | ours decline
+file/S25.fs	fcs unrecorded | ours decline
+file/S25.fsi	fcs unrecorded | ours decline
+file/S26.fs	fcs unrecorded | ours decline
+file/S26.fsi	fcs unrecorded | ours decline
+file/S27.fs	fcs unrecorded | ours decline
+file/S27.fsi	fcs unrecorded | ours decline
+file/S28.fs	fcs errors [34] | ours decline
+file/S28.fsi	fcs errors [39] | ours decline
+file/S29.fs	fcs unrecorded | ours decline
+file/S29.fsi	fcs unrecorded | ours decline
+file/S30.fs	fcs errors [671] | ours decline
+file/S30.fsi	fcs errors [671] | ours decline
+file/S31.fs	fcs errors [34] | ours decline
+file/S31.fsi	fcs errors [703, 703] | ours decline
+file/S32.fs	fcs errors [34] | ours decline
+file/S32.fsi	fcs errors [39] | ours decline
+file/S33.fs	fcs errors [34] | ours decline
+file/S33.fsi	fcs errors [39] | ours decline
+file/S34.fs	fcs unrecorded | ours decline
+file/S34.fsi	fcs unrecorded | ours decline
+file/S35.fs	fcs unrecorded | ours decline
+file/S35.fsi	fcs errors [39] | ours decline
+file/S36.fs	fcs unrecorded | ours decline
+file/S36.fsi	fcs errors [43] | ours decline
+file/S37.fs	fcs errors [37, 37, 37, 37, 37, 37, 37, 37] | ours decline
+file/S37.fsi	fcs errors [37, 37, 37, 37, 37, 37, 37, 37, 37] | ours decline
+file/S38.fs	fcs unrecorded | ours decline
+file/S38.fsi	fcs unrecorded | ours decline
+headerDuplicate/0	fcs errors [37, 37, 37, 37, 37, 37, 37, 37, 37] record headerDuplicate/0 | ours decline
+headerDuplicate/1	fcs resolved headerDuplicate/1 | ours decline
+headerDuplicate/2	fcs resolved headerDuplicate/0 | ours decline
 inheritInterface/0	fcs resolved ref System.Exception | ours decline
 inheritInterface/1	fcs resolved ref System.IDisposable | ours decline
 inheritInterface/2	fcs resolved S18.fsi@16..18 | ours decline
+listOfVariable/0	fcs resolved listOfVariable/0 | ours commit listOfVariable/0
+listOfVariable/1	fcs resolved listOfVariable/0 | ours decline
+listOfVariable/2	fcs resolved listOfVariable/0 | ours decline
+measureList/0	fcs resolved measureList/0 | ours decline
+measureList/1	fcs errors [703] | ours decline
+measureList/2	fcs errors [703] | ours decline
+memberListCollision/0	fcs resolved memberListCollision/0 | ours commit memberListCollision/0
+memberListCollision/1	fcs resolved memberListCollision/0 | ours decline
+memberListCollision/2	fcs resolved memberListCollision/2 | ours commit memberListCollision/2
+memberListCollision/3	fcs resolved memberListCollision/0 | ours decline
+memberListCollision/4	fcs resolved memberListCollision/0 | ours decline
 memberWhen/0	fcs resolved memberWhen/2 | ours decline
 memberWhen/1	fcs resolved memberWhen/2 | ours decline
 memberWhen/2	fcs resolved memberWhen/2 | ours decline
 members/0	fcs resolved S09.fsi@32..33 | ours decline
-members/1	fcs resolved members/1 | ours decline
+members/1	fcs resolved members/1 | ours commit members/1
 members/2	fcs resolved members/1 | ours decline
 members/3	fcs resolved S09.fsi@16..22 | ours decline
 members/4	fcs resolved members/4 | ours decline
@@ -108,18 +168,29 @@ nestedModule/0	fcs resolved S20.fsi@51..52 | ours decline
 nestedModule/1	fcs resolved S20.fsi@16..22 | ours decline
 nestedModule/2	fcs resolved nestedModule/2 | ours decline
 nestedModule/3	fcs resolved nestedModule/2 | ours decline
+nestedModuleExplicit/0	fcs resolved nestedModuleExplicit/0 | ours commit nestedModuleExplicit/0
+nestedModuleExplicit/1	fcs resolved nestedModuleExplicit/0 | ours commit nestedModuleExplicit/0
+nestedModuleExplicit/2	fcs resolved nestedModuleExplicit/0 | ours commit nestedModuleExplicit/0
+nestedModuleExplicit/3	fcs resolved nestedModuleExplicit/3 | ours commit nestedModuleExplicit/3
+nestedModuleExplicit/4	fcs resolved nestedModuleExplicit/3 | ours commit nestedModuleExplicit/3
+nestedModuleExplicit/5	fcs resolved nestedModuleExplicit/3 | ours commit nestedModuleExplicit/3
 open/0	fcs resolved E.fs@14..21 | ours decline
 open/1	fcs resolved ref System.IDisposable | ours decline
+propertyList/0	fcs errors [671] record propertyList/0 | ours decline
+propertyList/1	fcs resolved propertyList/0 | ours decline
 record/0	fcs resolved S11.fsi@16..22 | ours decline
 record/1	fcs resolved E.fs@14..21 | ours decline
 record/2	fcs resolved ref Microsoft.FSharp.Core.string | ours decline
 recursiveGroup/0	fcs resolved S21.fsi@38..39 | ours decline
 recursiveGroup/1	fcs resolved S21.fsi@16..17 | ours decline
-typeHeader/0	fcs resolved typeHeader/0 | ours decline
-typeHeader/1	fcs resolved typeHeader/0 | ours decline
-typeHeader/2	fcs resolved typeHeader/0 | ours decline
-union/0	fcs resolved union/0 | ours decline
-union/1	fcs resolved union/0 | ours decline
+typeHeader/0	fcs resolved typeHeader/0 | ours commit typeHeader/0
+typeHeader/1	fcs resolved typeHeader/0 | ours commit typeHeader/0
+typeHeader/2	fcs resolved typeHeader/0 | ours commit typeHeader/0
+undeclaredBeside/0	fcs resolved undeclaredBeside/0 | ours commit undeclaredBeside/0
+undeclaredBeside/1	fcs errors [39] | ours decline
+undeclaredBeside/2	fcs resolved undeclaredBeside/0 | ours decline
+union/0	fcs resolved union/0 | ours commit union/0
+union/1	fcs resolved union/0 | ours commit union/0
 union/2	fcs resolved S12.fsi@16..22 | ours decline
 union/3	fcs resolved E.fs@14..21 | ours decline
 union/4	fcs resolved S12.fsi@46..48 | ours commit S12.fsi@46..48
@@ -128,13 +199,13 @@ union/6	fcs resolved S12.fsi@32..33 | ours decline
 union/7	fcs resolved S12.fsi@46..48 | ours commit S12.fsi@46..48
 unionNamesLater/0	fcs errors [39, 39] | ours decline
 valAfter/0	fcs errors [39] | ours decline
-valExplicit/0	fcs resolved valExplicit/0 | ours decline
-valExplicit/1	fcs resolved valExplicit/0 | ours decline
-valExplicit/2	fcs resolved valExplicit/0 | ours decline
-valExplicitWhen/0	fcs resolved valExplicitWhen/0 | ours decline
-valExplicitWhen/1	fcs resolved valExplicitWhen/0 | ours decline
-valExplicitWhen/2	fcs resolved valExplicitWhen/0 | ours decline
-valExplicitWhen/3	fcs resolved valExplicitWhen/0 | ours decline
+valExplicit/0	fcs resolved valExplicit/0 | ours commit valExplicit/0
+valExplicit/1	fcs resolved valExplicit/0 | ours commit valExplicit/0
+valExplicit/2	fcs resolved valExplicit/0 | ours commit valExplicit/0
+valExplicitWhen/0	fcs resolved valExplicitWhen/0 | ours commit valExplicitWhen/0
+valExplicitWhen/1	fcs resolved valExplicitWhen/0 | ours commit valExplicitWhen/0
+valExplicitWhen/2	fcs resolved valExplicitWhen/0 | ours commit valExplicitWhen/0
+valExplicitWhen/3	fcs resolved valExplicitWhen/0 | ours commit valExplicitWhen/0
 valImplicit/0	fcs resolved valImplicit/0 | ours decline
 valImplicit/1	fcs resolved valImplicit/0 | ours decline
 valImplicit/2	fcs resolved ref Microsoft.FSharp.Collections.list | ours decline
@@ -142,6 +213,17 @@ valImplicitTwoVals/0	fcs resolved valImplicitTwoVals/0 | ours decline
 valImplicitTwoVals/1	fcs resolved valImplicitTwoVals/0 | ours decline
 valImplicitTwoVals/2	fcs resolved valImplicitTwoVals/2 | ours decline
 valImplicitTwoVals/3	fcs resolved valImplicitTwoVals/3 | ours decline
+valInNamespace/0	fcs unrecorded | ours decline
+valInNamespace/1	fcs unrecorded | ours decline
+valInNamespace/2	fcs unrecorded | ours decline
+valNew/0	fcs resolved valNew/0 | ours decline
+valNew/1	fcs resolved valNew/0 | ours decline
+valNew/2	fcs resolved valNew/0 | ours decline
+valNew/3	fcs resolved valNew/0 | ours decline
+valSrtp/0	fcs resolved valSrtp/0 | ours commit valSrtp/0
+valSrtp/1	fcs resolved valSrtp/0 | ours commit valSrtp/0
+valSrtp/2	fcs resolved valSrtp/0 | ours commit valSrtp/0
+valSrtp/3	fcs resolved valSrtp/0 | ours decline
 valTypes/0	fcs resolved S03.fsi@16..22 | ours decline
 valTypes/1	fcs resolved E.fs@14..21 | ours decline
 valTypes/2	fcs resolved ref Microsoft.FSharp.Core.string | ours decline

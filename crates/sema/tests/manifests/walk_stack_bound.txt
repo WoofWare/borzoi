@@ -263,6 +263,8 @@ seq_lines Long	height 10, resolved at depth 9, inference nested 5
 seq_lines TallestClean	height 10, resolved at depth 9, inference nested 5
 sig_nested_modules Long	height 516 (stopped), resolved at depth 0, inference nested 0
 sig_nested_modules TallestClean	height 517, resolved at depth 0, inference nested 0
+sig_nested_modules_typars Long	height 516 (stopped), resolved at depth 0, inference nested 0
+sig_nested_modules_typars TallestClean	height 517, resolved at depth 516, inference nested 0
 sig_type_postfix_app Long	height 961 (stopped), resolved at depth 0, inference nested 0
 sig_type_postfix_app TallestClean	height 960, resolved at depth 0, inference nested 0
 sig_type_tuple Long	height 7, resolved at depth 0, inference nested 0

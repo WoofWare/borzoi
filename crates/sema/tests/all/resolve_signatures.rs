@@ -1642,3 +1642,182 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The `n`th occurrence of `needle` in `src`.
+fn nth_span(src: &str, needle: &str, n: usize) -> TextRange {
+    let start = src
+        .match_indices(needle)
+        .nth(n)
+        .unwrap_or_else(|| panic!("{needle:?} occurs {} times in {src:?}", n + 1))
+        .0;
+    span(start, start + needle.len())
+}
+
+/// The definition range the use at the `n`th `needle` of file `file`
+/// resolves to, if it resolves to one of that file's own definitions.
+fn local_target(
+    proj: &ResolvedProject,
+    files: &[(&str, &str)],
+    file: usize,
+    needle: &str,
+    n: usize,
+) -> Option<TextRange> {
+    let rf = proj.file(file);
+    let res = rf.resolution_at(nth_span(files[file].1, needle, n))?;
+    matches!(res, Resolution::Local(_))
+        .then(|| rf.resolved_def(res))
+        .flatten()
+        .map(|d| d.range)
+}
+
+#[test]
+fn a_vals_explicit_type_parameter_resolves_in_a_signature() {
+    // FCS declares all three `'a` at the one in the list.
+    let files = [
+        ("/p/M.fsi", "module M\nval id<'a> : 'a -> 'a\n"),
+        ("/p/M.fs", "module M\nlet id x = x\n"),
+    ];
+    let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+    let decl = nth_span(files[0].1, "'a", 0);
+    for n in 0..3 {
+        assert_eq!(
+            local_target(&proj, &files, 0, "'a", n),
+            Some(decl),
+            "'a #{n}"
+        );
+    }
+    // Nothing a later file reads changes.
+    assert!(proj.file(0).exports().is_empty());
+}
+
+#[test]
+fn a_signatures_type_header_and_member_lists_resolve() {
+    let src = "module M\ntype T<'t when 't : equality> =\n    member M<'b> : 'b -> 't\n";
+    let files = [
+        ("/p/M.fsi", src),
+        (
+            "/p/M.fs",
+            "module M\ntype T<'t when 't : equality>() =\n    member _.M<'b> (x: 'b) : 't = failwith \"\"\n",
+        ),
+    ];
+    let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+    let t = nth_span(src, "'t", 0);
+    for n in 0..3 {
+        assert_eq!(local_target(&proj, &files, 0, "'t", n), Some(t), "'t #{n}");
+    }
+    let b = nth_span(src, "'b", 0);
+    assert_eq!(local_target(&proj, &files, 0, "'b", 1), Some(b));
+}
+
+#[test]
+fn a_signature_name_two_lists_declare_and_implicit_ones_decline() {
+    let src = "module M\ntype T<'a> =\n    member M<'a> : 'a -> 'a\nval f : 'c -> 'c\n";
+    let files = [
+        ("/p/M.fsi", src),
+        (
+            "/p/M.fs",
+            "module M\ntype T<'a>() =\n    member _.M<'a> (x: 'a) : 'a = x\nlet f x = x\n",
+        ),
+    ];
+    let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+    for n in 2..4 {
+        assert_eq!(local_target(&proj, &files, 0, "'a", n), None, "'a #{n}");
+    }
+    for n in 0..2 {
+        assert_eq!(local_target(&proj, &files, 0, "'c", n), None, "'c #{n}");
+    }
+}
+
+#[test]
+fn an_augmentation_header_in_a_signature_answers_nothing() {
+    let src = "module M\ntype T<'a> =\n    { F: 'a }\ntype T<'b> with\n    member G : 'b\n";
+    let files = [
+        ("/p/M.fsi", src),
+        (
+            "/p/M.fs",
+            "module M\ntype T<'a> =\n    { F: 'a }\ntype T<'b> with\n    member x.G : 'b = x.F\n",
+        ),
+    ];
+    let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+    for n in 0..2 {
+        assert_eq!(local_target(&proj, &files, 0, "'b", n), None, "'b #{n}");
+    }
+}
+
+/// Every `'a` (and `'b`) in file 0 of a one-signature project, where it
+/// resolves to one of the file's own definitions.
+fn signature_typar_targets(sig: &str, imp: &str) -> Vec<Option<TextRange>> {
+    let files = [("/p/M.fsi", sig), ("/p/M.fs", imp)];
+    let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+    let count = sig.matches("'a").count();
+    (0..count)
+        .map(|n| local_target(&proj, &files, 0, "'a", n))
+        .collect()
+}
+
+#[test]
+fn a_signature_list_fcs_rejects_or_reads_otherwise_answers_nothing() {
+    for (sig, imp) in [
+        // A property's list (FCS's CheckDeclaredTyparsPermitted).
+        (
+            "module M\ntype T =\n    member P<'a> : 'a\n",
+            "module M\ntype T() =\n    member _.P<'a> : 'a = failwith \"\"\n",
+        ),
+        (
+            "module M\n[<AbstractClass>]\ntype T =\n    abstract P<'a> : 'a with get, set\n",
+            "module M\n[<AbstractClass>]\ntype T() =\n    abstract P<'a> : 'a with get, set\n",
+        ),
+        // A val directly in a namespace (tcNamespaceCannotContainValues).
+        ("namespace N\nval f<'a> : 'a -> 'a\n", "namespace N\n"),
+        // A unit of measure's list.
+        (
+            "module M\nval g<[<Measure>] 'a> : 'a -> 'a\n",
+            "module M\nlet g x = x\n",
+        ),
+        // A clause naming another variable, or constraining one twice, or
+        // naming a type: FCS leaves the val's type unchecked if it fails.
+        (
+            "module M\nval f<'a when 'b : equality> : 'a -> 'a\n",
+            "module M\nlet f x = x\n",
+        ),
+        (
+            "module M\nval f<'a when 'a : struct and 'a : not struct> : 'a -> 'a\n",
+            "module M\nlet f x = x\n",
+        ),
+        (
+            "module M\nval f<'a when 'a :> Missing> : 'a -> 'a\n",
+            "module M\nlet f x = x\n",
+        ),
+        // A type header repeating a name (FCS's duplicate type parameter).
+        (
+            "module M\ntype T<'a, 'a> =\n    { F: 'a }\n",
+            "module M\ntype T<'a, 'a> =\n    { F: 'a }\n",
+        ),
+    ] {
+        assert_eq!(
+            signature_typar_targets(sig, imp),
+            vec![None; sig.matches("'a").count()],
+            "{sig}"
+        );
+    }
+}
+
+#[test]
+fn a_signature_use_after_a_type_name_or_in_an_attribute_declines() {
+    // FCS abandons the rest of a type at a name it cannot resolve, and the
+    // walk resolves no type name; an attribute's arguments are checked
+    // outside the list. The declaration itself still answers.
+    for sig in [
+        "module M\nval f<'a> : Missing -> 'a\n",
+        "module M\nval f<'a> : 'b -> 'a\n",
+        "module M\nval f<'a> : [<Foo(typeof<'a>)>] x: int -> unit\n",
+    ] {
+        let targets = signature_typar_targets(sig, "module M\nlet f x = x\n");
+        let decl = nth_span(sig, "'a", 0);
+        assert_eq!(targets[0], Some(decl), "{sig}");
+        assert!(
+            targets[1..].iter().all(Option::is_none),
+            "{sig}: {targets:?}"
+        );
+    }
+}

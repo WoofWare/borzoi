@@ -198,6 +198,90 @@ const ROWS: &[RowSpec] = &[
         imp: "open System\n[<Obsolete(\"x\")>]\nlet old = 0\n",
         later: None,
     },
+    RowSpec {
+        id: "valSrtp",
+        sig: "val inline z<‹^a› when ‹^a› : (static member Zero : ‹^a›)> : unit -> ‹^a›\n",
+        imp: "let inline z< ^a when ^a : (static member Zero : ^a)> () : ^a =\n    (^a : (static member Zero : ^a) ())\n",
+        later: None,
+    },
+    RowSpec {
+        id: "valNew",
+        sig: "val mk<‹'a› when ‹'a› : (new : unit -> ‹'a›)> : unit -> ‹'a›\n",
+        imp: "let mk<'a when 'a : (new : unit -> 'a)> () = new 'a ()\n",
+        later: None,
+    },
+    RowSpec {
+        id: "memberListCollision",
+        sig: "type T<‹'a›> =\n    new : unit -> T<‹'a›>\n    member M<‹'a›> : ‹'a› -> ‹'a›\n",
+        imp: "type T<'a>() =\n    member _.M<'a> (x: 'a) = x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "augmentation",
+        sig: "type T<‹'a›> =\n    { F: ‹'a› }\ntype T<‹'b›> with\n    member G : ‹'b›\n",
+        imp: "type T<'a> =\n    { F: 'a }\ntype T<'b> with\n    member x.G : 'b = x.F\n",
+        later: None,
+    },
+    RowSpec {
+        id: "nestedModuleExplicit",
+        sig: "module Inner =\n    val g<‹'a›> : ‹'a› -> ‹'a›\n    module Deeper =\n        val h<‹'a›> : ‹'a› -> ‹'a›\n",
+        imp: "module Inner =\n    let g x = x\n    module Deeper =\n        let h x = x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "propertyList",
+        sig: "type Pr =\n    new : unit -> Pr\n    member P<‹'a›> : ‹'a›\n",
+        imp: "type Pr() =\n    member _.P<'a> : 'a = failwith \"\"\n",
+        later: None,
+    },
+    RowSpec {
+        id: "measureList",
+        sig: "val g<[<Measure>] ‹'u›> : ‹'u› -> ‹'u›\n",
+        imp: "let g x = x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "afterMissingType",
+        sig: "val f<‹'a›> : Missing -> ‹'a›\n",
+        imp: "let f x = x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "undeclaredBeside",
+        sig: "val f<‹'a›> : ‹'b› -> ‹'a›\n",
+        imp: "let f x = x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "listOfVariable",
+        sig: "val f<‹'a›> : ‹'a› list -> ‹'a›\n",
+        imp: "let f (x: 'a list) = List.head x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "clauseUndeclared",
+        sig: "val f<‹'a› when ‹'b› : equality> : ‹'a› -> ‹'a›\n",
+        imp: "let f x = x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "clauseConflict",
+        sig: "val f<‹'a› when ‹'a› : struct and ‹'a› : not struct> : ‹'a› -> ‹'a›\n",
+        imp: "let f x = x\n",
+        later: None,
+    },
+    RowSpec {
+        id: "headerDuplicate",
+        sig: "type Dup<‹'a›, ‹'a›> =\n    { F: ‹'a› }\n",
+        imp: "type Dup<'a, 'a> =\n    { F: 'a }\n",
+        later: None,
+    },
+    RowSpec {
+        id: "bodylessType",
+        sig: "type Opaque<‹'a›>\nval o : Opaque<int>\n",
+        imp: "type Opaque<'a> = O of 'a\nlet o = O 1\n",
+        later: None,
+    },
 ];
 
 /// Rows that need a header of their own: `(id, signature, implementation)`,
@@ -207,6 +291,11 @@ const HEADER_ROWS: &[(&str, &str, &str)] = &[
         "namespaceHeader",
         "namespace ‹Ns›.‹Deep›\ntype X = X\nmodule M =\n    val x : ‹X›\n",
         "namespace Ns.Deep\ntype X = X\nmodule M =\n    let x = X\n",
+    ),
+    (
+        "valInNamespace",
+        "namespace NsVal\nval f<‹'a›> : ‹'a› -> ‹'a›\n",
+        "namespace NsVal\n",
     ),
     (
         "moduleHeader",

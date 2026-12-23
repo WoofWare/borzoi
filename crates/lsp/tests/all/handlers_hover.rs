@@ -301,6 +301,57 @@ fn a_signature_file_in_its_project_is_not_explained_as_an_orphan() {
     assert!(body.contains("signature file"), "{body}");
 }
 
+/// A signature file's explicit type parameter, which the project's folds
+/// resolve: hover describes the use, and go-to-definition goes where hover
+/// says, the parameter's declaration in the list.
+#[test]
+fn a_signature_files_explicit_type_parameter_is_described_where_navigation_goes() {
+    use borzoi::handlers::definition::{self, DefinitionOutcome};
+    use lsp_types::{GotoDefinitionParams, GotoDefinitionResponse, PartialResultParams};
+    let tmp = TempDir::new().unwrap();
+    write(
+        &tmp.path().join("P.fsproj"),
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="A.fsi" />
+            <Compile Include="A.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let sig = "module A\nval id<'a> : 'a -> 'a\n";
+    let sig_path = tmp.path().join("A.fsi");
+    write(&sig_path, sig);
+    write(&tmp.path().join("A.fs"), "module A\nlet id x = x\n");
+    let mut state = crate::common::state();
+    let uri = Uri::from_file_path(&sig_path).unwrap();
+    state.docs.insert(uri.clone(), sig.to_string());
+
+    // The second `'a`, `val id<'a> : 'a` columns 13..15.
+    let hover = run(&mut state, &uri, 1, 14).expect("a hover for `'a`");
+    let body = body(&hover);
+    assert!(!body.starts_with("**No definition available**"), "{body}");
+    assert!(body.contains("type parameter"), "{body}");
+    let at = GotoDefinitionParams {
+        text_document_position_params: params(&uri, 1, 14).text_document_position_params,
+        work_done_progress_params: WorkDoneProgressParams::default(),
+        partial_result_params: PartialResultParams::default(),
+    };
+    let DefinitionOutcome::Ready(Some(GotoDefinitionResponse::Scalar(loc))) =
+        definition::handle(&mut state, at)
+    else {
+        panic!("go-to-definition answers `'a`");
+    };
+    assert_eq!(loc.uri, uri);
+    assert_eq!(
+        (
+            loc.range.start.line,
+            loc.range.start.character,
+            loc.range.end.character
+        ),
+        (1, 7, 9)
+    );
+}
+
 /// A signature buffer is read under the signature grammar, so a `val`'s name
 /// is an identifier the analyzer explains, not the debris of a stray `val`
 /// under the implementation grammar. Signature files are not resolved, so the

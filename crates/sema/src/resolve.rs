@@ -96,6 +96,7 @@ mod output;
 mod path_set;
 mod prescan;
 mod rooting;
+mod signature_walk;
 mod state;
 #[cfg(feature = "surface-reference")]
 mod surface_reference;
@@ -1619,7 +1620,13 @@ impl FoldOutput for ResolvedFile {
             // its own slot; it carries its screen, its exported idents'
             // arena, and the stashed surface the paired implementation's
             // slot materialises.
-            SourceFile::Sig(sig) => signature_slot(sig, pf, state.preceding(), assemblies),
+            SourceFile::Sig(sig) => {
+                let mut rf = signature_slot(sig, pf, state.preceding(), assemblies);
+                // Only a full build walks the signature: what it records is
+                // the file's own, and no later file reads it.
+                signature_walk::walk(sig, assemblies.names(), &mut rf);
+                rf
+            }
             SourceFile::Impl(file) => {
                 let mut rf = resolve_file(file, state.preceding(), assemblies, &pf.recovery);
                 state.stamp(&mut rf);
