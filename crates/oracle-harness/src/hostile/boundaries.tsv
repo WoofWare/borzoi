@@ -124,6 +124,7 @@ crates/cst/tests/all/shape_sensitivity.rs	pending	3
 crates/cst/tests/all/token_table_reference.rs	pending	3
 crates/cst/tests/all/utf16_width_invariance.rs	pending	3
 crates/lsp/src/batch.rs	pending	3
+crates/lsp/src/built_from.rs	draws	built_from_names=name
 crates/lsp/src/diagnostics.rs	pending	3
 crates/lsp/src/fsproj_diagnostics.rs	pending	3
 crates/lsp/src/handlers/definition_availability.rs	pending	3
