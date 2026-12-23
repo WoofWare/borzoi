@@ -22,6 +22,7 @@
 //! so that a future `LexFilter` port can drive indentation handling without re-tokenising.
 
 mod callbacks;
+pub(crate) mod ident;
 pub mod interp;
 mod kind;
 mod numeric;

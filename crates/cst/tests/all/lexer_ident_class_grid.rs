@@ -14,6 +14,10 @@
 //! failures; [`diff_identifier_class_by_category`] grades a character of
 //! each general category, BMP and supplementary, in five contexts on
 //! tokens, lex failures, verdict, diagnostic spans and the tree.
+//!
+//! `pplex.fsl` reads the names of an `#if` condition with the same classes, in
+//! a lexer of its own: [`diff_condition_identifier_class_by_category`] grades
+//! the same characters there.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -532,4 +536,95 @@ fn diff_identifier_class_by_category() {
          of {}",
         cells.len(),
     );
+}
+
+/// Where the character sits in an `#if` condition: ending a name, inside one,
+/// starting one, alone, and before an operator. Nothing is defined, so a
+/// negated name is live exactly when the condition parses.
+const CONDITION_CONTEXTS: &[&str] = &["!x@", "!x@y", "!@x", "!@", "!x@&&!y", "!(x@)"];
+
+/// Hold a source with one condition to FCS: the verdict, and the tree, so
+/// which branch is live, when FCS reports no error. On a condition it rejects,
+/// FCS evaluates what it read before the error, where we take the condition as
+/// false, whatever character is at fault; the branch is not graded there.
+/// Returns whether FCS accepts.
+fn grade_condition_cell(source: &str) -> Result<bool, String> {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    let parse = borzoi_cst::parser::parse(source);
+    let fcs_accepts = !fcs_parse_had_errors(&json);
+    if parse.errors.is_empty() != fcs_accepts {
+        return Err(format!(
+            "{source:?}: FCS accepts: {fcs_accepts}, we do not agree; our errors: {:?}",
+            parse.errors,
+        ));
+    }
+    if fcs_accepts {
+        let fcs = normalised_ast::normalise_fcs_dump(&json);
+        let rust = normalised_ast::normalise_parse(&parse);
+        if rust != fcs {
+            return Err(format!(
+                "{source:?}: tree differs\n  rust: {rust:?}\n  fcs:  {fcs:?}"
+            ));
+        }
+    }
+    Ok(fcs_accepts)
+}
+
+/// A character of each Unicode general category, BMP and supplementary, in the
+/// names of an `#if` and an `#elif` condition, read as FCS reads it.
+#[test]
+fn diff_condition_identifier_class_by_category() {
+    let mut cells = Vec::new();
+    for &(category, c) in CATEGORY_CHARS {
+        for context in CONDITION_CONTEXTS {
+            let condition = context.replace('@', &c.to_string());
+            for source in [
+                format!("#if {condition}\nlet a = 1\n#endif\nlet b = 2\n"),
+                format!("#if U\nlet a = 1\n#elif {condition}\nlet b = 2\n#endif\nlet c = 3\n"),
+            ] {
+                cells.push((category, source));
+            }
+        }
+    }
+    let graded = crate::common::par_map(cells.len(), |i| grade_condition_cell(&cells[i].1));
+    let (mut accepted, mut rejected) = (0, 0);
+    let mut failures = Vec::new();
+    for ((category, _), result) in cells.iter().zip(graded) {
+        match result {
+            Ok(true) => accepted += 1,
+            Ok(false) => rejected += 1,
+            Err(e) => failures.push(format!("{category}: {e}")),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} conditions are read differently from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        accepted > 0 && rejected > 0,
+        "the grid should meet conditions FCS accepts and rejects, but it accepted {accepted} \
+         and rejected {rejected}",
+    );
+}
+
+/// A defined symbol whose name is not ASCII turns its branch on, matched as
+/// written: FCS compares names by ordinal, so a precomposed `é` is not `e` and
+/// a combining accent.
+#[test]
+fn diff_condition_reads_a_defined_non_ascii_symbol() {
+    for (name, define) in [
+        ("DÉBUG", "DÉBUG"),
+        ("x\u{301}", "x\u{301}"),
+        ("\u{e9}", "e\u{301}"),
+    ] {
+        crate::common::assert_asts_match_with_defines(
+            &format!("#if {name}\nlet a = 1\n#else\nlet b = 2\n#endif\n"),
+            &[define],
+        );
+    }
 }
