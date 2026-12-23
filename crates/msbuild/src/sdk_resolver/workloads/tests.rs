@@ -658,6 +658,56 @@ fn sdk_8_0_1xx_declines_a_band_directory_it_may_read_otherwise() {
     }
 }
 
+/// A resolver reads the workloads of the install its SDK's directory really lies
+/// in, under that directory's own name, whichever root the host was started
+/// from (`sdk_directory_probe_diff` asks a real build). So SDK 8.0.1xx answers
+/// through a link to its whole install, and declines where `sdk/{version}` alone
+/// is a link out of the root or to a directory of another name.
+#[cfg(unix)]
+#[test]
+fn sdk_8_0_1xx_declines_where_it_lies_in_another_install() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new().unwrap();
+    let install = tmp.path().join("install");
+    let version_dir = host_sdk(&install, "8.0.134", &["w.workload"]);
+    manifest(&install, "8.0.100", "w.workload", "1.0.0");
+
+    let linked = tmp.path().join("linked");
+    symlink(&install, &linked).unwrap();
+    assert_eq!(
+        resolve_targets(&linked, &linked.join("sdk/8.0.134"), &no_user_env()).unwrap(),
+        SdkResolution::Roots(vec![linked.join("sdk-manifests/8.0.100/w.workload/1.0.0")])
+    );
+
+    let other = tmp.path().join("other");
+    manifest(&other, "8.0.100", "w.workload", "1.0.0");
+    fs::create_dir_all(other.join("sdk")).unwrap();
+    symlink(&version_dir, other.join("sdk/8.0.134")).unwrap();
+    let renamed = tmp.path().join("renamed");
+    manifest(&renamed, "8.0.100", "w.workload", "1.0.0");
+    let elsewhere = renamed.join("elsewhere/8.0.999");
+    crate::test_support::install_host_sdk_dir(&elsewhere);
+    write(&elsewhere.join("KnownWorkloadManifests.txt"), "w.workload");
+    fs::create_dir_all(renamed.join("sdk")).unwrap();
+    symlink(&elsewhere, renamed.join("sdk/8.0.134")).unwrap();
+    for root in [&other, &renamed] {
+        for locator in [TARGETS, AUTO] {
+            let answer = resolve_workload_locator(
+                locator,
+                root,
+                &root.join("sdk/8.0.134"),
+                &no_user_env(),
+                &Observer::new(),
+            );
+            assert!(
+                matches!(answer, Err(SdkResolveError::UnsupportedLayout { .. })),
+                "{}, {locator}: {answer:?}",
+                root.display()
+            );
+        }
+    }
+}
+
 /// SDK 8.0.4xx puts its baseline set in the 8.0.100 band, which is SDK
 /// 8.0.1xx's own, and SDK 8.0.1xx applies the highest set there. So beside such
 /// an SDK it declines, where SDK 8.0.4xx answers.

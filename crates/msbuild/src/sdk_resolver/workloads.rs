@@ -87,8 +87,9 @@
 //! user-local root (we cannot see what a real build would), a host
 //! SDK version or band directory name outside the spellings
 //! `SdkFeatureBand` (`feature_band.rs`) certifies, a host SDK version with
-//! build metadata or of a band whose rules we do not model, workload
-//! environment overrides,
+//! build metadata or of a band whose rules we do not model, an SDK 8.0.1xx
+//! whose directory is a link into another install, workload environment
+//! overrides,
 //! manifest version directories beside each other whose names
 //! `ManifestVersion` does not certify or cannot tell apart (the reference may
 //! throw comparing them, or pick by an order we cannot see), and any directory
@@ -281,6 +282,12 @@ pub fn resolve_workload_locator(
         return Err(unsupported("a workload root is a relative path"));
     }
     let band = host_feature_band(sdk_version_dir)?;
+    // Every SDK's resolver reads the install its directory really lies in. On a
+    // later one, whose directory Nix's .NET links into the root, this reads the
+    // root named all the same (#1306).
+    if is_sdk_8_0_1xx(&band) {
+        runs_in_its_own_install(dotnet_root, sdk_version_dir, observer)?;
+    }
     let runtime_identifiers = runtime_identifier_chain(sdk_version_dir, observer)?;
     let roots = workload_roots(dotnet_root, &band, env, observer)?;
     let manifest_roots = enumerate_manifest_roots(sdk_version_dir, &band, &roots, env, observer)?;
@@ -314,6 +321,43 @@ pub fn resolve_workload_locator(
 
     let packs = load_packs(&manifest_roots, observer)?;
     auto_import_folders(&packs, &runtime_identifiers, &roots, observer).map(SdkResolution::Roots)
+}
+
+/// `Ok` where the resolver of the SDK in `sdk_version_dir` reads the workloads of
+/// `dotnet_root`, as an SDK of that directory's name; a decline otherwise.
+///
+/// The resolver takes both from the real path of the directory the SDK runs
+/// from: the dotnet root is two levels up, and the version is the last
+/// component's name. So where `sdk_version_dir` is a link into another install,
+/// or to a directory of another name, a build imports what we would not. A link
+/// to the root itself moves both alike. `sdk_directory_probe_diff`'s
+/// `a_build_imports_the_workloads_of_the_install_its_sdk_lies_in` asks a real
+/// build.
+fn runs_in_its_own_install(
+    dotnet_root: &Path,
+    sdk_version_dir: &Path,
+    observer: &Observer,
+) -> Result<(), SdkResolveError> {
+    let root = observed::canonicalize(observer, dotnet_root);
+    let sdk = observed::canonicalize(observer, sdk_version_dir);
+    match (root, sdk) {
+        (Ok(root), Ok(sdk))
+            if sdk.parent().and_then(Path::parent) == Some(&root)
+                && sdk.file_name() == sdk_version_dir.file_name() =>
+        {
+            Ok(())
+        }
+        (Ok(_), Ok(sdk)) => Err(unsupported(format!(
+            "the SDK {} is really the directory {}, and a build reads the workloads of the \
+             install that one lies in, under its name",
+            sdk_version_dir.display(),
+            sdk.display()
+        ))),
+        (Err(failure), _) | (_, Err(failure)) => Err(unsupported(format!(
+            "which install the SDK {} lies in cannot be told: {failure}",
+            sdk_version_dir.display()
+        ))),
+    }
 }
 
 /// The packs of `manifests`, as the workload resolver composes them.

@@ -25,9 +25,10 @@
 //! resolver nor MSBuild opens it, since a read of one never returns; where
 //! one is opened, our side alone is held to a decline.
 //!
-//! The last section varies the links on the way to the selected SDK's
-//! `dotnet.dll` instead, and asks the real build for the toolset properties
-//! that say which directory it runs from.
+//! The last two sections vary the links on the way to the selected SDK
+//! instead. One asks the real build for the toolset properties that say which
+//! directory it runs from, the other which install's workload manifests it
+//! imports.
 //!
 //! Unix only: the shapes are links and special files.
 #![cfg(unix)]
@@ -42,13 +43,18 @@ use std::time::Duration;
 use borzoi_msbuild::observed::host_fs::HostPath as _;
 use borzoi_msbuild::observed::{Observer, host_fs};
 use borzoi_msbuild::test_support::install_host_sdk_dir;
-use borzoi_msbuild::{PropertyRead, SdkResolveError, SdkVersion, locate_dotnet_sdk};
+use borzoi_msbuild::workloads::{WORKLOAD_MANIFEST_TARGETS_LOCATOR, WorkloadEnvironment};
+use borzoi_msbuild::{
+    PropertyRead, SdkResolution, SdkResolveError, SdkVersion, locate_dotnet_sdk, resolve_sdk,
+};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::sdk_layout::{
     EntryDll, MsbuildDll, NotRegular, Placement, SDK, SdkDir, TARGETS, complete, copy_dotnet_root,
-    entry_assembly_placements, lay_out_placement, picked_in, placements, props,
+    entry_assembly_placements, fill_sdk_dir, lay_out_placement, picked_in, placements, props,
 };
+
+use crate::workload_locator_diff::SDK8_1XX_ROOT_VAR;
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
 /// that it failed, or that it never finished.
@@ -1604,4 +1610,169 @@ fn grade_placements(placements: Vec<Placement>) {
         failures.len(),
         failures.join("\n")
     );
+}
+
+// ---------------------------------------------------------------------------
+// Where the running SDK's workloads come from.
+
+/// How the root a build is started from reaches its SDK's directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reached {
+    /// The directory is the root's own `sdk/{version}`.
+    InPlace,
+    /// It is, and the root itself is named through a link.
+    ThroughTheRoot,
+    /// `sdk/{version}` is a link to the directory of that name in another
+    /// install.
+    IntoAnotherInstall,
+    /// `sdk/{version}` is a link to a directory two levels below the root too,
+    /// but named as an SDK of another feature band.
+    UnderAnotherName,
+}
+
+/// A dotnet root at `dir` that runs on `real`'s muxer and runtime, with no SDK
+/// in its `sdk/` and one workload manifest, in the 8.0.100 band, whose targets
+/// append `[{name}]` to the property `ReadFrom`.
+fn root_with_a_workload(real: &Path, dir: &Path, name: &str) {
+    use std::os::unix::fs::symlink;
+    std::fs::create_dir_all(dir.join("sdk")).unwrap();
+    std::fs::copy(real.join("dotnet"), dir.join("dotnet")).unwrap();
+    for part in ["host", "shared"] {
+        symlink(real.join(part), dir.join(part)).unwrap();
+    }
+    let manifest = dir.join(format!("sdk-manifests/8.0.100/in.{name}/1.0.0"));
+    std::fs::create_dir_all(&manifest).unwrap();
+    std::fs::write(
+        manifest.join("WorkloadManifest.json"),
+        r#"{"version": "1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        manifest.join("WorkloadManifest.targets"),
+        format!(
+            "<Project><PropertyGroup><ReadFrom>$(ReadFrom)[{name}]</ReadFrom></PropertyGroup>\
+             </Project>"
+        ),
+    )
+    .unwrap();
+}
+
+/// The workload resolver takes its dotnet root and its SDK version from the real
+/// path of the directory the SDK runs from: the directory two levels up, and the
+/// last component's name. So a build imports the manifests of the install its
+/// SDK really lies in, whichever root it was started from.
+///
+/// The workload oracle is handed a root, so it cannot show this; a real build of
+/// SDK 8.0.1xx is asked instead, over each [`Reached`]. What it imports is
+/// pinned, and the folders the targets locator commits to must be the ones it
+/// imports from. Where the SDK's directory is the root's own we must commit.
+/// (Later SDKs' resolvers read it so too, and there we answer from the root
+/// named, #1306.)
+#[test]
+fn a_build_imports_the_workloads_of_the_install_its_sdk_lies_in() {
+    use std::os::unix::fs::symlink;
+    let real = PathBuf::from(
+        std::env::var_os(SDK8_1XX_ROOT_VAR).expect("the SDK 8.0.1xx root; run under nix develop"),
+    );
+    let (_, version) = installed_versions(&real).pop().expect("an SDK in the root");
+    let scratch = tempfile::TempDir::new().unwrap();
+    let mut failures = Vec::new();
+    for (reached, imported) in [
+        (Reached::InPlace, "[install]"),
+        (Reached::ThroughTheRoot, "[install]"),
+        (Reached::IntoAnotherInstall, "[install]"),
+        (Reached::UnderAnotherName, ""),
+    ] {
+        let case_dir = scratch.path().join(format!("{reached:?}"));
+        let install = case_dir.join("install");
+        root_with_a_workload(&real, &install, "install");
+        let sdk_dir = match reached {
+            Reached::UnderAnotherName => install.join("elsewhere/8.0.999"),
+            _ => install.join("sdk").join(&version),
+        };
+        let real_sdk = real.join("sdk").join(&version);
+        fill_sdk_dir(&real_sdk, &sdk_dir, "install");
+        std::fs::copy(real_sdk.join("dotnet.dll"), sdk_dir.join("dotnet.dll")).unwrap();
+        let dotnet_root = match reached {
+            Reached::InPlace => install,
+            Reached::ThroughTheRoot => {
+                let linked = case_dir.join("linked");
+                symlink(&install, &linked).unwrap();
+                linked
+            }
+            Reached::IntoAnotherInstall => {
+                let other = case_dir.join("other");
+                root_with_a_workload(&real, &other, "other");
+                symlink(&sdk_dir, other.join("sdk").join(&version)).unwrap();
+                other
+            }
+            Reached::UnderAnotherName => {
+                symlink(&sdk_dir, install.join("sdk").join(&version)).unwrap();
+                install
+            }
+        };
+
+        let project_dir = case_dir.join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        // Stops hostfxr's walk for a `global.json` above the project.
+        std::fs::write(project_dir.join("global.json"), "{}").unwrap();
+        std::fs::write(
+            project_dir.join("p.csproj"),
+            r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>"#,
+        )
+        .unwrap();
+        let mut env = base_environment();
+        env.remove("MSBuildEnableWorkloadResolver");
+        env.insert(
+            "DOTNET_ROOT".to_owned(),
+            dotnet_root.to_string_lossy().into_owned(),
+        );
+        let theirs =
+            msbuild_properties(&dotnet_root, &project_dir, "p.csproj", &["ReadFrom"], &env)
+                .map(|properties| properties["ReadFrom"].clone());
+        if !matches!(&theirs, Ok(read) if read == imported) {
+            failures.push(format!(
+                "{reached:?}: the build imports from {theirs:?}, not {imported:?}"
+            ));
+        }
+
+        let answer = resolve_sdk(
+            &dotnet_root,
+            None,
+            WORKLOAD_MANIFEST_TARGETS_LOCATOR,
+            None,
+            None,
+            &WorkloadEnvironment {
+                user_dotnet_root: None,
+                overrides_present: false,
+                global_json: Default::default(),
+                process_architecture: None,
+            },
+            &Observer::new(),
+        );
+        println!("{reached:?}: MSBuild {theirs:?}, we {answer:?}");
+        match answer {
+            Ok(SdkResolution::Roots(folders)) => {
+                let ours: String = folders
+                    .iter()
+                    .map(|folder| {
+                        let id = folder.parent().and_then(Path::file_name).unwrap();
+                        format!("[{}]", id.to_string_lossy().trim_start_matches("in."))
+                    })
+                    .collect();
+                if ours != imported {
+                    failures.push(format!(
+                        "{reached:?}: we import from {ours:?}, the build from {imported:?}"
+                    ));
+                }
+            }
+            Err(SdkResolveError::UnsupportedLayout { reason }) => {
+                if matches!(reached, Reached::InPlace | Reached::ThroughTheRoot) {
+                    failures.push(format!("{reached:?}: must commit, but: {reason}"));
+                }
+            }
+            other => failures.push(format!("{reached:?}: we answer {other:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -80,7 +80,7 @@ pub(crate) const SDK8_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8";
 
 /// The devshell's SDK 8.0.1xx root (flake.nix, `dotnet-sdk-sdk8-1xx`), which
 /// holds that SDK alone.
-const SDK8_1XX_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8_1XX";
+pub(crate) const SDK8_1XX_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8_1XX";
 
 /// More SDK directories to grade, separated as `PATH` is: how one the devshell
 /// does not install (of a band whose hosts we answer) is graded by hand.
