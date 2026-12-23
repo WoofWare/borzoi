@@ -391,3 +391,110 @@ fn file_batch_refuses_a_reference_that_is_not_an_assembly() {
         got[6]
     );
 }
+
+/// A resident `file-batch` child refuses, naming the path, a request whose
+/// `refs` names a file holding other bytes than when the child first read it
+/// through a request's `refs`, however the path is spelled, and answers a
+/// later request that does not name it. FCS keeps what it imported from a
+/// reference by path and modification time, so with the time restored it
+/// would answer from the old bytes.
+#[test]
+fn file_batch_refuses_a_reference_rewritten_since_it_first_read_it() {
+    let (dir, _) = fixture();
+    let dir = crate::common::host_fs::canonicalize(dir.path()).expect("canonicalise the fixture");
+    let a = dir.join("Z.fs");
+    std::fs::write(&a, "module A\nlet z = FSharp.Compiler.Text.Range.Zero\n").expect("write");
+    let fcs = crate::common::ensure_fsharp_compiler_service_dll();
+    let core = fcs
+        .parent()
+        .expect("the oracle's directory")
+        .join("FSharp.Core.dll");
+    let lib = dir.join("Lib.dll");
+    std::fs::copy(&fcs, &lib).expect("copy the referenced assembly");
+    let stamp = crate::common::host_fs::metadata(&lib)
+        .and_then(|m| m.modified())
+        .expect("modification time");
+    let mut child = crate::common::fcs_dump_batch_child("file-batch");
+    let mut ask_all = |refs: &[&Path]| -> Value {
+        let refs: Vec<String> = refs.iter().map(|r| r.display().to_string()).collect();
+        let line = child.request(
+            &json!({"kind": "check-diagnostics", "path": a.display().to_string(), "refs": refs})
+                .to_string(),
+        );
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("an answer is JSON ({e}): {line}"))
+    };
+    let errors = |answer: &Value| -> Vec<u64> {
+        answer["Diagnostics"]
+            .as_array()
+            .unwrap_or_else(|| panic!("an answer: {answer}"))
+            .iter()
+            .filter(|d| d["Severity"] == "Error")
+            .filter_map(|d| d["Code"].as_u64())
+            .collect()
+    };
+    let mut ask = |lib: &Path| ask_all(&[lib]);
+    let first = ask(&lib);
+    assert_eq!(
+        errors(&first),
+        Vec::<u64>::new(),
+        "the type resolves: {first}"
+    );
+    std::fs::copy(&core, &lib).expect("rewrite the referenced assembly");
+    crate::common::host_fs::set_modified(&lib, stamp).expect("restore the modification time");
+    let refusal = format!(
+        "reference {} holds other bytes than when this file-batch child first read it as {}",
+        lib.display(),
+        lib.display()
+    );
+    let second = ask(&lib);
+    assert!(
+        second["BatchError"]
+            .as_str()
+            .is_some_and(|why| why.starts_with(&refusal)),
+        "the rewritten reference, as first spelt: {second}"
+    );
+    let respelt = dir.join(".").join("Lib.dll");
+    let third = ask(&respelt);
+    let refusal = format!(
+        "reference {} holds other bytes than when this file-batch child first read it as {}",
+        respelt.display(),
+        lib.display()
+    );
+    assert!(
+        third["BatchError"]
+            .as_str()
+            .is_some_and(|why| why.starts_with(&refusal)),
+        "the rewritten reference, spelt otherwise: {third}"
+    );
+    let other = dir.join("Other.dll");
+    std::fs::copy(&fcs, &other).expect("copy the referenced assembly again");
+    let fourth = ask(&other);
+    assert_eq!(
+        errors(&fourth),
+        Vec::<u64>::new(),
+        "a request naming another reference is answered: {fourth}"
+    );
+    // A request refused for one reference records none of the others: a
+    // reference first named beside the rewritten one, then rewritten itself,
+    // is read as first read by the request that next names it.
+    let fresh = dir.join("Fresh.dll");
+    std::fs::copy(&fcs, &fresh).expect("copy the referenced assembly once more");
+    let fresh_stamp = crate::common::host_fs::metadata(&fresh)
+        .and_then(|m| m.modified())
+        .expect("modification time");
+    let fifth = ask_all(&[&fresh, &lib]);
+    assert!(
+        fifth["BatchError"].as_str().is_some_and(
+            |why| why.contains(&format!("reference {} holds other bytes", lib.display()))
+        ),
+        "a request naming the rewritten reference beside another is refused: {fifth}"
+    );
+    std::fs::copy(&core, &fresh).expect("rewrite the other referenced assembly");
+    crate::common::host_fs::set_modified(&fresh, fresh_stamp)
+        .expect("restore the modification time");
+    let sixth = ask_all(&[&fresh]);
+    assert!(
+        sixth.get("BatchError").is_none(),
+        "a reference a refused request named is not recorded by it: {sixth}"
+    );
+}
