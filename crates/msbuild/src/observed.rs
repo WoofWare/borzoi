@@ -433,19 +433,30 @@ impl Read {
     /// own checker instead. The stamp of a file a whole-file read could not read
     /// ([`StampedRead::Unreadable`]) is asked again as that read
     /// ([`read_stamped_now`]): asked as a `stat`, it would succeed, and never
-    /// hold. A hostfxr answer ([`Observation::Hostfxr`]) is no file-system
-    /// query, so it never holds here: only the caller that asked hostfxr can
+    /// hold. Either is first asked as a `stat`, which opens nothing: a file
+    /// whose stamp fields moved (bar raciness) is not the one the read could
+    /// not read, and one of another length does not hold the bytes read, so
+    /// neither holds; otherwise the confirming read reads at most the
+    /// recorded length and one byte more ([`racy_content_now`]), or for an
+    /// unreadable file at most [`BINARY_READ_BOUND`]. A hostfxr answer
+    /// ([`Observation::Hostfxr`]) is no file-system query, so it never holds
+    /// here: only the caller that asked hostfxr can
     /// ask it again.
     pub fn still_holds(&self) -> bool {
         match &self.observation {
             Observation::Stamp(Ok(recorded)) => match recorded.read {
                 StampedRead::Unreadable => {
-                    same_unreadable(&recorded.stamp, &read_stamped_now(&self.path))
+                    stamp_of(&self.path).is_ok_and(|now| now.same_fields(&recorded.stamp))
+                        && same_unreadable(&recorded.stamp, &read_stamped_now(&self.path))
                 }
-                StampedRead::Bytes(digest) => match racy_content_now(&self.path, digest) {
-                    (true, Ok(now)) => now.id() == recorded.stamp.id(),
-                    _ => false,
-                },
+                StampedRead::Bytes(digest) => {
+                    let len = recorded.stamp.len;
+                    stamp_of(&self.path).is_ok_and(|now| now.len == len)
+                        && match racy_content_now(&self.path, digest, len) {
+                            (true, Ok(now)) => now.id() == recorded.stamp.id(),
+                            _ => false,
+                        }
+                }
             },
             Observation::Stamp(Err(failure)) => stamp_of(&self.path).as_ref() == Err(failure),
             _ => answer_now(&self.path, &self.observation).as_ref() == Some(&self.observation),
@@ -664,7 +675,8 @@ pub struct ReadStamp {
 pub enum StampedRead {
     /// The bytes it read, as their digest ([`bytes_digest`]).
     Bytes(u128),
-    /// The file could be `stat`ed and not opened or read. Such a read
+    /// The file could be `stat`ed and not opened or read, or was larger
+    /// than the read's bound ([`BINARY_READ_BOUND`]). Such a read
     /// depends on the file staying unreadable, which only that read can say:
     /// a permission is no stamp field, and an I/O error can clear with none
     /// moving.
@@ -678,6 +690,15 @@ impl FileStamp {
             dev: self.dev,
             ino: self.ino,
         }
+    }
+
+    /// Whether `other` has this stamp's fields, bar raciness, which is the
+    /// reader's judgement of a stamp and not the file's.
+    pub fn same_fields(&self, other: &FileStamp) -> bool {
+        FileStamp {
+            racy: self.racy,
+            ..*other
+        } == *self
     }
 }
 
@@ -732,7 +753,12 @@ pub fn bytes_digest(bytes: &[u8]) -> u128 {
 /// the stamp the open file had before it was read, and a digest of the
 /// bytes, or that the read failed after that.
 pub fn read_stamped_now(path: &Path) -> Observation {
-    let (stamp, bytes) = stamped_bytes(path);
+    read_stamped_now_within(path, BINARY_READ_BOUND)
+}
+
+/// [`read_stamped_now`], under `bound` in place of [`BINARY_READ_BOUND`].
+fn read_stamped_now_within(path: &Path, bound: u64) -> Observation {
+    let (stamp, bytes) = stamped_bytes(path, Some(bound));
     Observation::Stamp(recorded_stamp(path, stamp, bytes.as_deref()).0)
 }
 
@@ -749,10 +775,7 @@ pub fn same_unreadable(recorded: &FileStamp, now: &Observation) -> bool {
     else {
         return false;
     };
-    FileStamp {
-        racy: recorded.racy,
-        ..*now
-    } == *recorded
+    now.same_fields(recorded)
 }
 
 /// What a whole-file read of `path` records ([`read_stamped`]), and the
@@ -786,11 +809,13 @@ fn recorded_stamp(
 }
 
 /// Whether the file at `path`, read whole now, holds the bytes a
-/// whole-file read recorded as `digest` ([`StampedRead::Bytes`]), and the
-/// stamp the open file had before it was read: what such a read is
-/// confirmed by when its stamp cannot speak for it.
-pub fn racy_content_now(path: &Path, digest: u128) -> (bool, Result<FileStamp, Failure>) {
-    let (stamp, bytes) = stamped_bytes(path);
+/// whole-file read recorded as `digest` ([`StampedRead::Bytes`]), `len` of
+/// them, and the stamp the open file had before it was read: what such a
+/// read is confirmed by when its stamp cannot speak for it. A file whose
+/// stamp shows another length than `len` does not hold them; the read reads
+/// at most `len` bytes and one more (`stamped_bytes`).
+pub fn racy_content_now(path: &Path, digest: u128, len: u64) -> (bool, Result<FileStamp, Failure>) {
+    let (stamp, bytes) = stamped_bytes(path, Some(len));
     let same = bytes.is_ok_and(|bytes| bytes_digest(&bytes) == digest);
     (same, stamp)
 }
@@ -924,7 +949,7 @@ pub fn text_digest(answer: &Result<String, Failure>) -> Result<TextDigest, Failu
 }
 
 fn read_text(path: &Path) -> Result<String, Failure> {
-    text_of(stamped_bytes(path).1)
+    text_of(stamped_bytes(path, None).1)
 }
 
 #[allow(clippy::disallowed_methods)]
@@ -1064,15 +1089,36 @@ pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Met
     Ok((file, meta))
 }
 
+/// The largest file a whole-file read of a binary file reads
+/// ([`read_stamped`], [`read_stamped_now`]): a larger file fails the read,
+/// unread, as one too large to hold in memory does, and is recorded as
+/// [`StampedRead::Unreadable`]. Text reads take no bound.
+pub const BINARY_READ_BOUND: u64 = 256 * 1024 * 1024;
+
 /// The file at `path`, opened ([`open_regular`]) and stamped through its
 /// descriptor, then read whole: stamp first, so that a write landing after it
-/// moves the stamp.
-fn stamped_bytes(path: &Path) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
+/// moves the stamp. Under a `bound`, a file the stamp shows larger fails
+/// unread, and the read reads at most one byte past the length the stamp
+/// shows, failing unless it finds exactly that length: the file changed
+/// length during the read, or its stamp does not show its length (as a
+/// `procfs` file's does not). So a bounded read that succeeds read the
+/// stamp's length of bytes.
+fn stamped_bytes(
+    path: &Path,
+    bound: Option<u64>,
+) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
     use std::io::Read as _;
-    let (mut file, stamp) = match open_regular(path) {
+    let (file, stamp) = match open_regular(path) {
         Ok((file, meta)) => (file, FileStamp::of(&meta)),
         Err(e) => return (Err(Failure::of(&e)), Err(Failure::of(&e))),
     };
+    if bound.is_some_and(|bound| stamp.len > bound) {
+        let e = std::io::Error::new(
+            ErrorKind::FileTooLarge,
+            "the file is larger than a whole-file read's bound",
+        );
+        return (Ok(stamp), Err(Failure::of(&e)));
+    }
     // Reserved fallibly, as `std::fs::read` does: a file too large to hold
     // fails the read with `OutOfMemory` rather than aborting the process.
     let mut bytes = Vec::new();
@@ -1080,7 +1126,12 @@ fn stamped_bytes(path: &Path) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Fa
         let e = std::io::Error::new(ErrorKind::OutOfMemory, e);
         return (Ok(stamp), Err(Failure::of(&e)));
     }
-    match file.read_to_end(&mut bytes) {
+    let limit = bound.map_or(u64::MAX, |_| stamp.len.saturating_add(1));
+    match file.take(limit).read_to_end(&mut bytes) {
+        Ok(_) if bound.is_some() && bytes.len() as u64 != stamp.len => {
+            let e = std::io::Error::other("the file's length is not the one its stamp shows");
+            (Ok(stamp), Err(Failure::of(&e)))
+        }
         Ok(_) => (Ok(stamp), Ok(bytes)),
         Err(e) => (Ok(stamp), Err(Failure::of(&e))),
     }
@@ -1315,14 +1366,25 @@ pub fn record_cached_read(observer: &Observer, path: &Path, stamp: FileStamp, di
 /// read and a digest of the bytes ([`ReadStamp`]): for a large binary file
 /// that a caller reads whole and does not keep. A write that lands after the
 /// stamp moves it, so the stamp never speaks for bytes the read did not
-/// see. A read that fails after the stamp is recorded with its failure.
+/// see. A read that fails after the stamp is recorded as
+/// [`StampedRead::Unreadable`], as is a file larger than
+/// [`BINARY_READ_BOUND`], which is not read.
 pub fn read_stamped(observer: &Observer, path: &Path) -> Result<Vec<u8>, Failure> {
     read_stamped_digest(observer, path).map(|(bytes, _)| bytes)
 }
 
 /// [`read_stamped`], with the digest of the bytes it recorded.
 pub fn read_stamped_digest(observer: &Observer, path: &Path) -> Result<(Vec<u8>, u128), Failure> {
-    let (stamp, bytes) = stamped_bytes(path);
+    read_stamped_digest_within(observer, path, BINARY_READ_BOUND)
+}
+
+/// [`read_stamped_digest`], under `bound` in place of [`BINARY_READ_BOUND`].
+fn read_stamped_digest_within(
+    observer: &Observer,
+    path: &Path,
+    bound: u64,
+) -> Result<(Vec<u8>, u128), Failure> {
+    let (stamp, bytes) = stamped_bytes(path, Some(bound));
     let (recorded, digest) = recorded_stamp(path, stamp, bytes.as_deref());
     observer.record_open(path, Observation::Stamp(recorded));
     let bytes = bytes?;
@@ -1557,6 +1619,97 @@ mod tests {
         assert!(
             !read(b"wxyz").still_holds(),
             "a stamp the file has now held over bytes it does not hold"
+        );
+    }
+
+    /// A binary file larger than the read's bound is recorded as unreadable,
+    /// with the stamp it has, and its read fails as too large; asked again
+    /// ([`read_stamped_now`]), it gives the same record. A file of exactly
+    /// the bound is read. The large file is sparse, so the test writes
+    /// nothing to the disk.
+    #[test]
+    fn a_binary_file_past_the_bound_is_recorded_unreadable() {
+        const BOUND: u64 = 64;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let large = tmp.path().join("Large.dll");
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(BOUND + 1)
+            .unwrap();
+        let fits = tmp.path().join("Fits.dll");
+        std::fs::write(&fits, [7; BOUND as usize]).unwrap();
+        let observer = Observer::new();
+        let failure = read_stamped_digest_within(&observer, &large, BOUND).unwrap_err();
+        assert_eq!(failure.kind(), ErrorKind::FileTooLarge, "{failure}");
+        let (bytes, _) = read_stamped_digest_within(&observer, &fits, BOUND).unwrap();
+        assert_eq!(bytes.len() as u64, BOUND);
+        let (reads, _) = observer.finish();
+        let recorded = reads
+            .reads()
+            .iter()
+            .find(|read| read.path == large)
+            .expect("the large file's read is recorded");
+        let Observation::Stamp(Ok(stamp)) = recorded.observation else {
+            panic!("{recorded:?}")
+        };
+        assert_eq!(stamp.read, StampedRead::Unreadable);
+        assert_eq!(stamp.stamp.len, BOUND + 1);
+        assert!(same_unreadable(
+            &stamp.stamp,
+            &read_stamped_now_within(&large, BOUND)
+        ));
+    }
+
+    /// The public binary readers take [`BINARY_READ_BOUND`]: a sparse file
+    /// one byte past it is recorded as unreadable by each, unread, and holds
+    /// as unreadable when asked again.
+    #[test]
+    fn the_binary_readers_take_the_bound() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let large = tmp.path().join("Large.dll");
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(BINARY_READ_BOUND + 1)
+            .unwrap();
+        let observer = Observer::asking_every_time();
+        let failure = read_stamped(&observer, &large).unwrap_err();
+        assert_eq!(failure.kind(), ErrorKind::FileTooLarge, "{failure}");
+        assert_eq!(read_stamped_digest(&observer, &large).unwrap_err(), failure);
+        let (reads, _) = observer.finish();
+        let [read] = reads.reads() else {
+            panic!("{reads:?}")
+        };
+        let Observation::Stamp(Ok(stamp)) = read.observation else {
+            panic!("{read:?}")
+        };
+        assert_eq!(stamp.read, StampedRead::Unreadable);
+        assert!(same_unreadable(&stamp.stamp, &read_stamped_now(&large)));
+        assert!(read.still_holds());
+    }
+
+    /// A binary read whose bytes are not the length its stamp shows fails,
+    /// and is recorded as unreadable: a `procfs` file's stamp shows no
+    /// length, though a text read finds its text.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_binary_read_of_another_length_than_its_stamp_is_unreadable() {
+        let path = Path::new("/proc/self/status");
+        let observer = Observer::asking_every_time();
+        let failure = read_stamped(&observer, path).unwrap_err();
+        assert_eq!(failure.kind(), ErrorKind::Other, "{failure}");
+        assert!(!read_to_string(&observer, path).unwrap().is_empty());
+        let (reads, _) = observer.finish();
+        let stamped = reads
+            .reads()
+            .iter()
+            .find_map(|read| match read.observation {
+                Observation::Stamp(Ok(stamp)) => Some(stamp),
+                _ => None,
+            })
+            .expect("the binary read is recorded");
+        assert_eq!(
+            (stamped.read, stamped.stamp.len),
+            (StampedRead::Unreadable, 0)
         );
     }
 
@@ -2129,7 +2282,7 @@ mod tests {
                 assert_eq!(read_document(&observer, &path).unwrap_err(), text);
                 assert_eq!(read_stamped(&observer, &path).unwrap_err(), text);
                 assert_eq!(read_prefix(&observer, &path, 4).unwrap_err(), text);
-                assert!(!racy_content_now(&path, 0).0);
+                assert!(!racy_content_now(&path, 0, 0).0);
                 let (reads, _) = observer.finish();
                 assert_eq!(reads.len(), 3, "{reads:#?}");
                 for read in reads.reads() {
