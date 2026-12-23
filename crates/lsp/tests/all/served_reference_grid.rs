@@ -355,3 +355,49 @@ fn a_cycle_is_reported_only_along_edges_the_verdicts_hold() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A cycle closes only through edges each node takes whichever of its
+/// declared TFMs the build reaching it selects (#1234). `A` targets
+/// `netstandard2.0` and references `B`; `B` targets `net8.0;netstandard2.0`
+/// and references `A` only under `net8.0`, its first-declared TFM. MSBuild
+/// builds `B` as `netstandard2.0` for `A` (the nearest framework), and that
+/// build has no reference back, so there is no cycle (inferred from the
+/// nearest-framework protocol, not run). With `B`'s reference unconditional
+/// every build of `B` has it, and the cycle stands. The reference back is
+/// `ReferenceOutputAssembly="false"`, which keeps NuGet's own cycle check
+/// (NU1108) out of the fixture. Each is walked from either end: the
+/// multi-targeted node at the entry or transitively.
+#[test]
+fn no_cycle_is_reported_through_an_edge_only_some_frameworks_take() {
+    let a_text = "<Project>\n  <PropertyGroup>\n    <TargetFramework>netstandard2.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include=\"../B/B.fsproj\" />\n  </ItemGroup>\n</Project>";
+    let b_text = |condition: &str| {
+        format!(
+            "<Project>\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;netstandard2.0</TargetFrameworks>\n  </PropertyGroup>\n  <ItemGroup{condition}>\n    <ProjectReference Include=\"../A/A.fsproj\" ReferenceOutputAssembly=\"false\" />\n  </ItemGroup>\n</Project>"
+        )
+    };
+    let mut failures = Vec::new();
+    for (case, b_text, cycle) in [
+        (
+            "only under net8.0",
+            b_text(" Condition=\"'$(TargetFramework)' == 'net8.0'\""),
+            false,
+        ),
+        ("unconditional", b_text(""), true),
+    ] {
+        let world = World::new(&[("A/A.fsproj", a_text), ("B/B.fsproj", &b_text)]);
+        for (entry, entry_text) in [("A/A.fsproj", a_text), ("B/B.fsproj", b_text.as_str())] {
+            let path = world.path(entry);
+            let graph = World::workspace().project_graph(&path, &Observer::new());
+            let reported = graph_diagnostics(entry_text, &path, &graph)
+                .iter()
+                .any(|d| d.message.contains("project reference cycle"));
+            if reported != cycle {
+                failures.push(format!(
+                    "{case}, walked from {entry}: the cycle was {}:\nB: {b_text}",
+                    if reported { "reported" } else { "not reported" }
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
