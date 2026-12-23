@@ -1910,6 +1910,32 @@ impl<'r> State<'r> {
                 sticky_globals.insert(lower);
             }
         }
+        // Spellings of `DefineConstants` that disagree leave MSBuild holding
+        // one of them, unspecified which, and promotion binds neither; a
+        // caller global of the name displaces them all. Nothing the walk
+        // reads later need show the collision (an SDK's own append binds the
+        // name), so the define set is withdrawn here, for the whole
+        // evaluation: an accepted over-decline where the project's own write
+        // later fixes the value.
+        let define_constants_collide = env_values_by_lower.contains_key("defineconstants")
+            && spellings_disagree("defineconstants")
+            && !extra_properties
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("DefineConstants"));
+        let define_constants_uncertainties = if define_constants_collide {
+            vec![DefineConstantsUncertaintyCause {
+                kind: DefineConstantsUncertaintyCauseKind::Diagnostic(
+                    DiagnosticKind::UndefinedProperty {
+                        name: "DefineConstants".to_string(),
+                    },
+                ),
+                // The environment has no place in the project's text.
+                span: 0..0,
+                origin: DiagnosticOrigin::Buffer,
+            }]
+        } else {
+            Vec::new()
+        };
         let entry_project_dir = project_path
             .parent()
             .map(Path::to_path_buf)
@@ -1999,10 +2025,10 @@ impl<'r> State<'r> {
             workload_manifest_files: BTreeSet::new(),
             sdk_tolerance_roots: Vec::new(),
             items_uncertain: false,
-            define_constants_uncertainties: Vec::new(),
+            define_constants_uncertainties,
             define_context: false,
             in_define_value: false,
-            define_constants_uncertain: false,
+            define_constants_uncertain: define_constants_collide,
             import_gate_context: false,
             package_import_gate_context: false,
             compile_condition_uncertainties: Vec::new(),
@@ -3713,10 +3739,12 @@ impl<'r> State<'r> {
     /// the view the define set is published in: the project's own, without
     /// the defines the SDK adds ([`crate::ParsedProject::define_constants_uncertain`]).
     /// Not once the walk has passed content it did not see, which may have
-    /// written it (#843), nor when the environment names it in spellings
-    /// promotion skipped, where MSBuild holds one of their values. A write the
-    /// walk refused does not end the view: in a user's file that write raised
-    /// the flag itself, and in an SDK file it is the SDK's own define.
+    /// written it (#843), nor when the environment names it: there the read is
+    /// undefined only because promotion skipped spellings that collide or a
+    /// write the walk refused unbound the name, and the project's own view
+    /// holds the environment's value. A write the walk refused does not by
+    /// itself end the view: in a user's file that write raised the flag
+    /// itself, and in an SDK file it is the SDK's own define.
     fn self_append_reads_the_sdk_free_view(&self) -> bool {
         self.walk_opaque.is_none() && !self.env_property_names.contains("defineconstants")
     }

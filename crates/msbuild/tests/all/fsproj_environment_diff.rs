@@ -225,6 +225,16 @@ fn scrub(cmd: &mut Command) {
 
 /// MSBuild's value for each probe, under `extra`.
 fn run_msbuild(proj: &Path, extra: &[(&str, &str)]) -> HashMap<String, String> {
+    let names: Vec<String> = (0..PROBES.len()).map(|i| format!("R_{i}")).collect();
+    run_msbuild_reading(proj, extra, &names)
+}
+
+/// MSBuild's value of each of `names` (at least two), under `extra`.
+fn run_msbuild_reading(
+    proj: &Path,
+    extra: &[(&str, &str)],
+    names: &[String],
+) -> HashMap<String, String> {
     let mut cmd = Command::new("dotnet");
     cmd.current_dir(env!("CARGO_MANIFEST_DIR"));
     scrub(&mut cmd);
@@ -232,8 +242,8 @@ fn run_msbuild(proj: &Path, extra: &[(&str, &str)]) -> HashMap<String, String> {
         cmd.env(k, v);
     }
     cmd.args(["msbuild", "-nologo"]);
-    for i in 0..PROBES.len() {
-        cmd.arg(format!("-getProperty:R_{i}"));
+    for name in names {
+        cmd.arg(format!("-getProperty:{name}"));
     }
     cmd.arg(proj);
 
@@ -436,6 +446,64 @@ fn commits_escaped_environment_values() {
         ],
         &["FOO", "MY_VAR", "OS"],
     );
+}
+
+/// The define list the walk commits is MSBuild's `DefineConstants`, split,
+/// under environments that spell the name once, twice alike, or twice apart
+/// (#1223: MSBuild then holds one of the two, unspecified which), with and
+/// without an SDK-free append of the project's own.
+#[test]
+fn committed_define_lists_are_msbuilds_under_the_environment() {
+    let tmp = tempdir();
+    let environments: &[&[(&str, &str)]] = &[
+        &[],
+        &[("DefineConstants", "A")],
+        &[("DefineConstants", "A"), ("DEFINECONSTANTS", "A")],
+        &[("DefineConstants", "A"), ("DEFINECONSTANTS", "B")],
+    ];
+    let bodies = [
+        "<Project><Target Name=\"B\" /></Project>\n",
+        "<Project><PropertyGroup><DefineConstants>$(DefineConstants);C</DefineConstants></PropertyGroup><Target Name=\"B\" /></Project>\n",
+    ];
+    let mut committed = 0usize;
+    for (b, body) in bodies.iter().enumerate() {
+        let proj = tmp.join(format!("Defines{b}.fsproj"));
+        std::fs::write(&proj, body).unwrap();
+        for extra in environments {
+            let names = [
+                "DefineConstants".to_string(),
+                "MSBuildProjectName".to_string(),
+            ];
+            let theirs = run_msbuild_reading(&proj, extra, &names);
+            let theirs: Vec<&str> = theirs
+                .get("DefineConstants")
+                .map(String::as_str)
+                .unwrap_or("")
+                .split(';')
+                .map(str::trim)
+                .filter(|define| !define.is_empty())
+                .collect();
+            let mut environment = common::oracle_environment();
+            for (k, v) in *extra {
+                environment.insert((*k).to_string(), (*v).to_string());
+            }
+            let ours = parse_fsproj(
+                &borzoi_msbuild::ProjectFile::buffer(&proj, *body)
+                    .expect("a project path spelt as its full path"),
+                &HashMap::new(),
+                &environment,
+            )
+            .expect("well-formed XML");
+            if let borzoi_verdict::Verdict::Certain(defines) = ours.define_constants() {
+                committed += 1;
+                assert_eq!(
+                    defines, theirs,
+                    "the define list committed for {body:?} under {extra:?} is not MSBuild's"
+                );
+            }
+        }
+    }
+    assert!(committed > 0, "no define list committed");
 }
 
 /// The names a generated snapshot may bind. Case-variant spellings (`os`,

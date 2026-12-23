@@ -876,7 +876,7 @@ pub struct ParsedProject {
     /// is causally tied to package/framework-reference uncertainty.
     pub package_reference_uncertainties: Vec<PackageReferenceUncertaintyCause>,
     /// `true` if the evaluated [`Self::define_constants`] may diverge from
-    /// MSBuild, for one of two reasons:
+    /// MSBuild, for one of these reasons:
     ///
     /// - a *user-authored* `<DefineConstants>` write (or the `<PropertyGroup>`
     ///   condition gating one) relied on a property we couldn't resolve (e.g. a
@@ -888,7 +888,11 @@ pub struct ParsedProject {
     ///   need see the write: it may be the last, and the
     ///   `$(DefineConstants);FOO` append reads its own name without doubting
     ///   the set (#843, #862). So this is `true` whenever `hidden_content` is
-    ///   `Some`, as [`Self::items_uncertain`] is.
+    ///   `Some`, as [`Self::items_uncertain`] is;
+    /// - the environment names `DefineConstants` in spellings that differ only
+    ///   in case and disagree in value, with no caller global of the name, so
+    ///   MSBuild holds one of them and the walk cannot say which;
+    /// - MSBuild rejects the project ([`Self::rejection`]).
     ///
     /// The preprocessor-symbol analogue of [`Self::items_uncertain`]: a
     /// consumer that folds files under these `#if` symbols (cross-file name
@@ -901,7 +905,7 @@ pub struct ParsedProject {
     /// consistent (if framework-define-free) view rather than a
     /// per-branch-corrupt one. A `$(DefineConstants)` append's own read is
     /// that view too: undefined in it, unless the walk has hidden content
-    /// that may have written it.
+    /// that may have written it or the environment names it.
     ///
     /// **Accepted limitation — SDK-supplied defines are not modelled.** Because
     /// we never run SDK targets, the standard SDK F# defines (`DEBUG`/`TRACE`,
@@ -916,15 +920,15 @@ pub struct ParsedProject {
     /// deliberately accept the bounded divergence instead — it is consistent
     /// across single-file and cross-file resolution. Only *user-authored*
     /// define uncertainty (an unevaluable condition, an unsupported/`@()`/`%()`
-    /// value reference) and hidden content are flagged.
+    /// value reference), hidden content and environment spellings of the name
+    /// that disagree are flagged.
     pub(crate) define_constants_uncertain: bool,
     /// Concrete events that made [`Self::define_constants_uncertain`] true —
     /// the define-axis twin of [`Self::compile_item_uncertainties`], and the
     /// only channel that can say *why* the `#if` symbol set is untrusted.
     ///
-    /// The flag is raised at exactly two sites (a diagnostic pushed while in
-    /// define context, and the walk's first latch of hidden content), each of
-    /// which pushes here at the same moment, so
+    /// Every site that raises the flag pushes its cause here at the same
+    /// moment, so
     /// `define_constants_uncertain == !define_constants_uncertainties.is_empty()`
     /// holds by construction; `define_uncertainty_and_its_causes_agree` pins it.
     pub(crate) define_constants_uncertainties: Vec<DefineConstantsUncertaintyCause>,
@@ -1498,7 +1502,8 @@ impl ParsedProject {
     /// leaves it undefined. An uncertain write inside the SDK's own files is
     /// tolerated on the same grounds. `Unknown` covers a user-authored write
     /// (or its gate) leaning on a value the walk cannot pin, content the walk
-    /// did not enter, and a project MSBuild may reject.
+    /// did not enter, environment spellings of the name that disagree, and a
+    /// project MSBuild may reject.
     pub fn define_constants(&self) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
         if self.define_constants_uncertain {
             Verdict::Unknown(&self.define_constants_uncertainties)

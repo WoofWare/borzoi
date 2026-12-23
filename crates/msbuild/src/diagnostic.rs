@@ -625,9 +625,13 @@ pub struct DefineConstantsUncertaintyCause {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DefineConstantsUncertaintyCauseKind {
     /// A diagnostic raised while resolving a user-authored `<DefineConstants>`
-    /// write or the condition gating it: an undefined property in the gating
+    /// write or the condition gating it (an undefined property in the gating
     /// condition, an unsupported condition or property expression, an
-    /// unexpanded item/metadata reference in the value.
+    /// unexpanded item/metadata reference in the value), or the project's
+    /// rejection. Also the environment's spellings of `DefineConstants` that
+    /// disagree, as `UndefinedProperty { name: "DefineConstants" }`, spanned
+    /// `0..0` in the entry project: that cause is in no document, and nothing
+    /// is pushed to [`crate::ParsedProject::diagnostics`] for it.
     Diagnostic(DiagnosticKind),
     /// Content the walk did not enter, described as
     /// [`crate::ParsedProject::hidden_content`] describes it. It may write

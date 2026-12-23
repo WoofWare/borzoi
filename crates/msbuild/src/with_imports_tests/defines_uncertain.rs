@@ -117,36 +117,68 @@ fn an_undecided_user_import_hides_the_define_the_body_appends_to() {
     );
 }
 
-/// The environment names `DefineConstants` in two spellings with different
-/// values, so promotion binds neither, and the walk reads it as undefined.
-/// MSBuild holds one of them: with `DefineConstants=A` and
-/// `DEFINECONSTANTS=C`, its value is `A;B`. The append's read is not the
-/// SDK-free view, so it doubts the set.
+/// The environment names `DefineConstants` once, as `A`, so promotion binds
+/// it. `Sdk.props` writes it with a value the walk does not compute, so the
+/// walk unbinds the name, and the body's append reads it undefined. MSBuild's
+/// value is the SDK's write followed by `;B`, and the project's own view, which
+/// the define set is published in, is `A;B`: the environment's value, not
+/// nothing. So the append's read is not the SDK-free view, and it doubts the
+/// set. Only the environment clause of
+/// [`crate::evaluator`]'s `self_append_reads_the_sdk_free_view` decides this:
+/// the walk passed no hidden content, MSBuild does not reject the project, a
+/// single spelling raises no collision, and a write refused in an SDK file
+/// does not raise the flag by itself.
 #[test]
 fn an_append_to_a_define_the_environment_holds_unseen_makes_defines_uncertain() {
     let tmp = TempDir::new().unwrap();
-    let source = "<Project><PropertyGroup><DefineConstants>$(DefineConstants);B</DefineConstants></PropertyGroup></Project>";
-    let project_path = canon(&write_at(tmp.path(), "Demo.fsproj", source));
-    let environment: HashMap<String, String> = [("DefineConstants", "A"), ("DEFINECONSTANTS", "C")]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-    let parsed = sound(&project_path, |through| {
-        through
-            .evaluate(
-                source,
-                &project_path,
-                &HashMap::new(),
-                &environment,
-                None,
-                None,
-            )
-            .expect("well-formed XML parses")
-    });
+    let (root, props, targets) = write_synthetic_sdk_with_extras(
+        tmp.path(),
+        "MySdk",
+        "<Project><PropertyGroup><DefineConstants>$([System.DateTime]::Now)</DefineConstants></PropertyGroup></Project>",
+        "<Project/>",
+        &[],
+    );
+    let project_path = write_at(
+        &tmp.path().join("proj"),
+        "Demo.fsproj",
+        "<Project Sdk=\"MySdk\"><PropertyGroup><DefineConstants>$(DefineConstants);B</DefineConstants></PropertyGroup></Project>",
+    );
+    let resolver = |name: &str| {
+        if name == "MySdk" {
+            Ok(SdkResolution::from(SdkPaths {
+                root: root.clone(),
+                props: props.clone(),
+                targets: targets.clone(),
+            }))
+        } else {
+            Err(SdkResolveError::NotFound)
+        }
+    };
+    let environment: HashMap<String, String> =
+        HashMap::from([("DefineConstants".to_string(), "A".to_string())]);
+    let parsed = parse_file_with_sdk_env(&project_path, resolver, HashMap::new(), environment);
+    assert_eq!(parsed.hidden_content, None, "the walk must see every file");
+    assert!(parsed.rejection.is_none(), "{:?}", parsed.rejection);
     assert!(
         parsed.define_constants_uncertain,
-        "MSBuild's DefineConstants is `A;B`; the walk published {:?} as certain",
+        "the project's own DefineConstants is `A;B`; the walk published {:?} as certain",
         parsed.define_constants
+    );
+    assert!(
+        parsed
+            .define_constants_uncertainties
+            .iter()
+            .any(|cause| cause.kind
+                == DefineConstantsUncertaintyCauseKind::Diagnostic(
+                    DiagnosticKind::UndefinedProperty {
+                        name: "DefineConstants".to_string()
+                    }
+                )
+                // The environment collision's cause is spanned `0..0`; the
+                // append's read is not.
+                && cause.span != (0..0)),
+        "the append's read was exempted: {:?}",
+        parsed.define_constants_uncertainties
     );
 }
 
@@ -281,4 +313,133 @@ fn the_append_idiom_stays_certain_when_nothing_is_hidden() {
         parsed.define_constants_uncertainties
     );
     assert_eq!(parsed.define_constants, vec!["B".to_string()]);
+}
+
+/// The walk of `source` as `Demo.fsproj`, under `environment` and `globals`,
+/// against the SDK `MySdk` whose `Sdk.props` is `sdk_props`, if given.
+fn parse_defines_under(
+    source: &str,
+    sdk_props: Option<&str>,
+    environment: &[(&str, &str)],
+    globals: &[(&str, &str)],
+) -> ParsedProject {
+    let tmp = TempDir::new().unwrap();
+    let (root, props, targets) = write_synthetic_sdk(
+        tmp.path(),
+        "MySdk",
+        sdk_props.unwrap_or("<Project/>"),
+        "<Project/>",
+    );
+    let project_path = canon(&write_at(tmp.path(), "Demo.fsproj", source));
+    let owned = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let (environment, globals) = (owned(environment), owned(globals));
+    let resolver = move |name: &str, _: &Observer| {
+        if name == "MySdk" {
+            Ok(SdkResolution::from(SdkPaths {
+                root: root.clone(),
+                props: props.clone(),
+                targets: targets.clone(),
+            }))
+        } else {
+            Err(SdkResolveError::NotFound)
+        }
+    };
+    sound(&project_path, |through| {
+        through
+            .evaluate(
+                source,
+                &project_path,
+                &globals,
+                &environment,
+                sdk_props.is_some().then_some(&resolver as _),
+                None,
+            )
+            .expect("well-formed XML parses")
+    })
+}
+
+/// #1223: the environment spells `DefineConstants` twice with different
+/// values. MSBuild holds one of them, unspecified which (`A` or `B` for
+/// `<Project/>`; `A;TRACE` or `B;TRACE` behind an SDK that appends `TRACE`),
+/// and promotion binds neither, so no define list is the build's.
+#[test]
+fn environment_spellings_of_define_constants_that_disagree_withdraw_the_defines() {
+    const COLLIDING: &[(&str, &str)] = &[("DefineConstants", "A"), ("DEFINECONSTANTS", "B")];
+    for (label, parsed) in [
+        (
+            "empty project",
+            parse_defines_under("<Project/>", None, COLLIDING, &[]),
+        ),
+        (
+            "an SDK append",
+            parse_defines_under(
+                r#"<Project Sdk="MySdk"/>"#,
+                Some(
+                    "<Project><PropertyGroup><DefineConstants>$(DefineConstants);TRACE</DefineConstants></PropertyGroup></Project>",
+                ),
+                COLLIDING,
+                &[],
+            ),
+        ),
+    ] {
+        assert!(
+            parsed.define_constants_uncertain,
+            "{label}: the walk published {:?} as certain",
+            parsed.define_constants
+        );
+        assert!(
+            matches!(
+                parsed.define_constants(),
+                borzoi_verdict::Verdict::Unknown(causes) if causes.iter().any(|cause| cause.kind
+                    == DefineConstantsUncertaintyCauseKind::Diagnostic(
+                        DiagnosticKind::UndefinedProperty {
+                            name: "DefineConstants".to_string()
+                        }
+                    ))
+            ),
+            "{label}: {:?}",
+            parsed.define_constants()
+        );
+    }
+}
+
+/// The controls for
+/// [`environment_spellings_of_define_constants_that_disagree_withdraw_the_defines`]:
+/// spellings that agree, a single spelling, and a caller global (which
+/// displaces the environment) keep the list.
+#[test]
+fn environment_spellings_of_define_constants_that_agree_keep_the_defines() {
+    for (label, environment, globals, expected) in [
+        (
+            "agreeing spellings",
+            &[("DefineConstants", "A"), ("DEFINECONSTANTS", "A")][..],
+            &[][..],
+            &["A"][..],
+        ),
+        (
+            "one spelling",
+            &[("DefineConstants", "A")][..],
+            &[][..],
+            &["A"][..],
+        ),
+        (
+            "a caller global",
+            &[("DefineConstants", "A"), ("DEFINECONSTANTS", "B")][..],
+            &[("DefineConstants", "G")][..],
+            &["G"][..],
+        ),
+    ] {
+        let parsed = parse_defines_under("<Project/>", None, environment, globals);
+        assert!(
+            !parsed.define_constants_uncertain,
+            "{label}: {:?}",
+            parsed.define_constants_uncertainties
+        );
+        assert_eq!(parsed.define_constants, expected, "{label}");
+    }
 }
