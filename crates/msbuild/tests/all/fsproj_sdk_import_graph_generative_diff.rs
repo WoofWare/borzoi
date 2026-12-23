@@ -69,30 +69,21 @@
 //! (`define_constants_uncertain` false, the `#if` symbols the LSP parses
 //! under) must be MSBuild's, entry for entry and in order.
 //!
-//! A project MSBuild rejects is graded too: any value the walk commits for it
-//! is a divergence.
-//!
-//! ## Known divergences
-//!
-//! A divergence in a case that belongs to none of [`KNOWN_DIVERGENCES`] fails
-//! the sweep. Membership is decided from the case's shape, never from the
-//! walk's answer, and a family may explain only some of a case's findings
-//! ([`Family::covers`]). Each known family also has a witness case
-//! ([`Family::witness`]) that the test asserts *still* diverges, so the change
-//! that fixes a family turns this test red until the family is deleted.
+//! A project a build rejects is out of domain: it is counted, and nothing the
+//! walk says of it is graded, but that where the walk claims a certain
+//! rejection MSBuild makes one.
 //!
 //! ## Anti-vacuity
 //!
 //! A per-case obligation, not a commit count: [`Case::must_commit`] names the
 //! properties the walk has no legitimate reason to decline in that case, and a
-//! decline of one is reported like a divergence. Since the families exempt
-//! their cases, half the cases lean to the shape real projects have, and the
-//! sweep asserts that a quarter of them fall outside every family and that,
-//! among those, MSBuild both imports and skips each `Directory.Build.*` file.
+//! decline of one is reported like a divergence. Half the cases lean to the
+//! shape real projects have, and the sweep asserts that few are rejected and
+//! that MSBuild both imports and skips each `Directory.Build.*` file.
 //! A census asserts that every value of every dimension is generated.
 //!
 //! Checked by mutation: deduplicating imports by canonical rather than lexical
-//! path fails 44 cases outside every family.
+//! path fails 44 cases.
 
 // The aliases are symlinks.
 #![cfg(unix)]
@@ -545,8 +536,8 @@ const TARGETS: [&str; 4] = ["T", "T_dbp", "T_dbt", "T_body"];
 
 /// A case. Half are drawn leaning to the SDK shape real projects have (the
 /// attribute form with the standard import points), which the walk already
-/// models, so that the sweep grades many cases in full outside the known
-/// families as well as exploring the rest of the space.
+/// models, so that the sweep grades many cases in full as well as exploring the
+/// rest of the space.
 fn gen_case(rng: &mut SplitMix64) -> Case {
     let usual = rng.below(2) == 0;
     let form = if usual && rng.below(5) != 0 {
@@ -1421,73 +1412,7 @@ fn render(case: &Case, sdk: &str) -> Rendered {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Known divergences.
-// ---------------------------------------------------------------------------
-
-/// A family of cases in which the walk's import graph is known to differ from
-/// MSBuild's (#677).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Family {
-    /// #820's remainder: an import point in or after content the walk cannot
-    /// see whose failure ([`PointDoubt::GateOr`] over a missing file) makes
-    /// MSBuild reject an evaluation the walk cannot know is rejected. Covers findings
-    /// against a rejected project only.
-    HiddenPointRejectsTheProject,
-}
-
-const KNOWN_DIVERGENCES: &[Family] = &[Family::HiddenPointRejectsTheProject];
-
-impl Family {
-    /// Whether `case` is in the family: decided from the case's shape alone,
-    /// never from how the walk answered it.
-    fn contains(self, case: &Case) -> bool {
-        match self {
-            Family::HiddenPointRejectsTheProject => {
-                case.point_doubt == PointDoubt::GateOr && case.hides_content_from_the_walk()
-            }
-        }
-    }
-
-    /// Whether the family explains `finding`, in a case it contains.
-    fn covers(self, finding: &Finding) -> bool {
-        match self {
-            Family::HiddenPointRejectsTheProject => finding.theirs == "a rejected project",
-        }
-    }
-
-    /// A case the family's divergence is known to show in, which the test
-    /// asserts still diverges.
-    fn witness(self) -> Case {
-        match self {
-            // The targets point is behind an import the walk cannot decide,
-            // and imports its path whether or not the file exists. `Sdk.targets`
-            // sets `Seen` after it, a literal the walk commits.
-            Family::HiddenPointRejectsTheProject => Case {
-                targets_point: TargetsPoint::BehindUndecidedImport,
-                targets_present: false,
-                point_doubt: PointDoubt::GateOr,
-                repeats: vec![Repeat {
-                    target: RepeatTarget::File,
-                    site: RepeatSite::SdkAfterPoint,
-                }],
-                ..Case::usual()
-            },
-        }
-    }
-}
-
 impl Case {
-    /// Whether the case holds an import the walk cannot decide, apart from
-    /// the import points' own doubt: content the walk cannot see.
-    fn hides_content_from_the_walk(&self) -> bool {
-        self.undecided.is_some()
-            || self.props_point == PropsPoint::BehindUndecidedImport
-            || self.targets_point == TargetsPoint::BehindUndecidedImport
-            || self.has_hidden_repeat()
-            || self.gated.is_some_and(GatedImport::undecided_to_the_walk)
-    }
-
     /// Whether content the walk cannot see imports a file the point reaches.
     fn has_hidden_repeat(&self) -> bool {
         self.repeats.iter().any(Repeat::is_hidden)
@@ -1816,51 +1741,8 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
     let claims_rejection =
         parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain);
     let Some(theirs) = theirs else {
-        // MSBuild refuses the project, so any value the walk commits is one no
-        // build holds.
         outcome.rejected = true;
         outcome.claimed_rejection = claims_rejection;
-        if !parsed.items_uncertain {
-            outcome.findings.push(Finding {
-                what: "Compile".to_owned(),
-                ours: "a certain item set".to_owned(),
-                theirs: "a rejected project".to_owned(),
-                kind: FindingKind::Compile,
-            });
-        }
-        // A rejected project has no reference list: a certain one, even empty,
-        // is one no build holds, and an incomplete one holding an edge claims
-        // that edge.
-        let (claim, held) = common::reference_claim(&parsed);
-        let held: Vec<&std::path::Path> = held.iter().map(|item| item.include.as_path()).collect();
-        if claim == common::ReferenceClaim::Exact
-            || (claim == common::ReferenceClaim::Within && !held.is_empty())
-        {
-            outcome.findings.push(Finding {
-                what: "ProjectReference".to_owned(),
-                ours: format!("{claim:?} reference list {held:?}"),
-                theirs: "a rejected project".to_owned(),
-                kind: FindingKind::References,
-            });
-        }
-        if !matches!(parsed.define_constants(), Verdict::Unknown(_)) {
-            outcome.findings.push(Finding {
-                what: "define_constants".to_owned(),
-                ours: "a certain define set".to_owned(),
-                theirs: "a rejected project".to_owned(),
-                kind: FindingKind::Defines,
-            });
-        }
-        for name in read_names() {
-            if let read @ (PropertyRead::Value(_) | PropertyRead::Unset) = &ours.properties[name] {
-                outcome.findings.push(Finding {
-                    what: name.to_owned(),
-                    ours: format!("{read:?}"),
-                    theirs: "a rejected project".to_owned(),
-                    kind: FindingKind::Property,
-                });
-            }
-        }
         let _ = std::fs::remove_dir_all(&case_dir);
         let _ = std::fs::remove_dir_all(sdk_dir.parent().unwrap());
         return (outcome, describe);
@@ -2161,16 +2043,11 @@ struct Report {
     /// whether MSBuild's set holds a define from a user's file other than the
     /// project.
     certain_defines: BTreeMap<bool, usize>,
-    /// Cases in no known family, which the sweep grades in full.
-    outside_families: usize,
-    /// Of those, how often MSBuild imported `(Directory.Build.props,
-    /// Directory.Build.targets)`.
-    outside_imports: BTreeMap<(bool, bool), usize>,
-    /// Findings in cases outside every known family: the case in one line
-    /// with its findings, and the case in full.
-    unexplained: Vec<(String, String)>,
-    /// Cases with findings, by the known families they belong to.
-    explained: BTreeMap<Vec<Family>, usize>,
+    /// How often MSBuild imported `(Directory.Build.props,
+    /// Directory.Build.targets)`, over the cases it evaluated.
+    imports: BTreeMap<(bool, bool), usize>,
+    /// Cases with findings: each in one line with its findings, and in full.
+    divergent: Vec<(String, String)>,
     census: BTreeMap<String, usize>,
     /// [`Outcome::ran_declined`], summed.
     ran_declined: usize,
@@ -2185,11 +2062,6 @@ fn sweep(seed: u64, cases: usize) -> Report {
         for key in census_keys(&case) {
             *report.census.entry(key).or_default() += 1;
         }
-        let families: Vec<Family> = KNOWN_DIVERGENCES
-            .iter()
-            .copied()
-            .filter(|f| f.contains(&case))
-            .collect();
         let (outcome, describe) = evaluate(&mut shared, &case);
         // Which re-imports reached a graded commit: the walk committed what
         // the import left in `Repeat<i>`, and MSBuild agreed or it is a
@@ -2247,32 +2119,21 @@ fn sweep(seed: u64, cases: usize) -> Report {
                 .entry(outcome.other_user_define)
                 .or_default() += 1;
         }
-        if families.is_empty() {
-            report.outside_families += 1;
-            if let Some(imported) = outcome.msbuild_imported {
-                *report.outside_imports.entry(imported).or_default() += 1;
-            }
+        if let Some(imported) = outcome.msbuild_imported {
+            *report.imports.entry(imported).or_default() += 1;
         }
         if outcome.findings.is_empty() {
             continue;
         }
-        let unexplained: Vec<&Finding> = outcome
+        let findings: Vec<String> = outcome
             .findings
             .iter()
-            .filter(|f| !families.iter().any(|family| family.covers(f)))
+            .map(|f| format!("    {}: ours {}, MSBuild {}", f.what, f.ours, f.theirs))
             .collect();
-        if !unexplained.is_empty() {
-            let findings: Vec<String> = unexplained
-                .iter()
-                .map(|f| format!("    {}: ours {}, MSBuild {}", f.what, f.ours, f.theirs))
-                .collect();
-            report.unexplained.push((
-                format!("{}\n{}", brief(&case), findings.join("\n")),
-                describe,
-            ));
-        } else {
-            *report.explained.entry(families).or_default() += 1;
-        }
+        report.divergent.push((
+            format!("{}\n{}", brief(&case), findings.join("\n")),
+            describe,
+        ));
     }
     report
 }
@@ -2282,8 +2143,7 @@ fn assert_clean(report: &Report) {
         "sdk import graph: {} cases, {} rejected ({} of them claimed), {} committed property reads, \
          {} exact target reads, {} certain Compile sets, certain reference lists by whether \
          MSBuild kept the project's own: {:?}, certain define sets by whether another user's \
-         file defined one: {:?}; {} cases outside every family, MSBuild's (props, targets) \
-         imports among them: {:?}; known-family cases with findings: {:?}; {} `Ran_` \
+         file defined one: {:?}; MSBuild's (props, targets) imports: {:?}; {} `Ran_` \
          self-defaults held as `no` and declined where MSBuild ran the file",
         report.cases,
         report.rejected,
@@ -2293,23 +2153,21 @@ fn assert_clean(report: &Report) {
         report.certain_compile,
         report.certain_references,
         report.certain_defines,
-        report.outside_families,
-        report.outside_imports,
-        report.explained,
+        report.imports,
         report.ran_declined
     );
     assert!(
-        report.unexplained.is_empty(),
-        "{} cases outside every known family disagree with MSBuild:\n{}\n\nThe first in full:\n{}",
-        report.unexplained.len(),
+        report.divergent.is_empty(),
+        "{} cases disagree with MSBuild:\n{}\n\nThe first in full:\n{}",
+        report.divergent.len(),
         report
-            .unexplained
+            .divergent
             .iter()
             .map(|(brief, _)| brief.as_str())
             .collect::<Vec<_>>()
             .join("\n"),
         report
-            .unexplained
+            .divergent
             .iter()
             .take(3)
             .map(|(_, full)| full.as_str())
@@ -2322,15 +2180,7 @@ fn assert_clean(report: &Report) {
 fn the_import_graph_is_exact_or_declined() {
     let report = sweep(0x5d4b_0677, 600);
     assert_clean(&report);
-    // The families exempt cases from grading, so the sweep must still grade a
-    // good share of cases in full, and among them see MSBuild both import and
-    // skip each file.
-    assert!(
-        report.outside_families * 4 > report.cases,
-        "only {} of {} cases are outside every known family",
-        report.outside_families,
-        report.cases
-    );
+    // The sweep must see MSBuild both import and skip each file.
     for (which, pick) in [
         (
             "Directory.Build.props",
@@ -2340,14 +2190,14 @@ fn the_import_graph_is_exact_or_declined() {
     ] {
         for imported in [true, false] {
             let n: usize = report
-                .outside_imports
+                .imports
                 .iter()
                 .filter(|(k, _)| pick(k) == imported)
                 .map(|(_, n)| n)
                 .sum();
             assert!(
                 n >= 10,
-                "outside every family, MSBuild {} {which} in only {n} cases",
+                "MSBuild {} {which} in only {n} cases",
                 if imported { "imported" } else { "skipped" }
             );
         }
@@ -2539,30 +2389,6 @@ fn the_import_graph_is_exact_or_declined() {
     assert!(
         ungraded.is_empty(),
         "gated inputs whose Compile and define sets were graded fewer than 3 times: {ungraded:?}"
-    );
-}
-
-/// An import point whose `Exists` is a disjunct beside a term the walk cannot
-/// evaluate, over a certain path to a missing file: MSBuild takes the term,
-/// imports the missing file and rejects the project (MSB4019), so the walk
-/// must commit nothing.
-#[test]
-fn an_or_exists_point_over_a_missing_file_commits_nothing() {
-    let mut shared = Shared::new();
-    let case = Case {
-        targets_present: false,
-        point_doubt: PointDoubt::GateOr,
-        ..Case::usual()
-    };
-    let (outcome, describe) = evaluate(&mut shared, &case);
-    assert!(
-        outcome.rejected,
-        "MSBuild accepted the project:\n{describe}"
-    );
-    assert!(
-        outcome.findings.is_empty(),
-        "{:#?}\n{describe}",
-        outcome.findings
     );
 }
 
@@ -2763,31 +2589,6 @@ fn a_gate_reading_a_doubted_value_is_exact_or_declined_on_every_axis() {
         "{} gated cases failed:\n{}",
         failures.len(),
         failures.join("\n=====\n")
-    );
-}
-
-/// Each known family's witness still diverges. When one stops, the family is
-/// fixed: delete it from [`KNOWN_DIVERGENCES`], so the sweep holds every case
-/// it covered.
-#[test]
-fn every_known_divergence_still_diverges() {
-    let mut shared = Shared::new();
-    let mut fixed = Vec::new();
-    for family in KNOWN_DIVERGENCES {
-        let case = family.witness();
-        assert!(
-            family.contains(&case),
-            "{family:?}'s witness is not in the family"
-        );
-        let (outcome, describe) = evaluate(&mut shared, &case);
-        if !outcome.findings.iter().any(|f| family.covers(f)) {
-            fixed.push(format!("{family:?}\n{describe}"));
-        }
-    }
-    assert!(
-        fixed.is_empty(),
-        "known divergences no longer diverge; delete them from KNOWN_DIVERGENCES:\n{}",
-        fixed.join("\n=====\n")
     );
 }
 

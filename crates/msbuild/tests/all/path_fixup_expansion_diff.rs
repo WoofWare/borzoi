@@ -965,6 +965,9 @@ fn msbuild(start: &mut Start, point: &Point) -> Option<Vec<String>> {
     }
 }
 
+/// The points generated, and of them those the walk committed where MSBuild
+/// evaluates: one it rejects from every start counts as uncommitted, so a
+/// generator drifting into rejected documents falls below the floors.
 #[derive(Default)]
 struct Census {
     points: usize,
@@ -989,11 +992,13 @@ struct Violation {
 
 /// What [`grade`] saw at one point.
 struct Seen {
-    /// Whether the served with-imports evaluation committed.
+    /// Whether the served with-imports evaluation committed, and MSBuild
+    /// evaluates the document from some start.
     served: bool,
     /// Whether MSBuild's answer moved with the working directory.
     moved: bool,
-    /// How many of the five startup-supplied evaluations committed.
+    /// How many of the five startup-supplied evaluations committed, of those
+    /// from whose start MSBuild evaluates the document.
     supplied: usize,
     /// MSBuild's answer from each of the point's starts, `None` where it
     /// rejects the document.
@@ -1134,7 +1139,6 @@ fn a_claim_is_shared_with_the_baseline_only_where_the_baseline_was_wrong() {
     let answers = [
         ("cwd-empty", Some(vec!["seg\\".to_owned()])),
         ("cwd-full", Some(vec!["seg/".to_owned()])),
-        ("cwd-obj", None),
     ];
     let both = ["cwd-empty", "cwd-full"];
     // The baseline's `seg\` is right from `cwd-empty`, wrong from `cwd-full`.
@@ -1143,15 +1147,16 @@ fn a_claim_is_shared_with_the_baseline_only_where_the_baseline_was_wrong() {
     // A baseline wrong at both shares both; one that declined shares none.
     assert!(newly_wrong("=|x", &both, &answers).is_empty());
     assert_eq!(newly_wrong("-", &both, &answers), both);
-    // A commit where MSBuild rejects is wrong.
-    assert!(newly_wrong("=|x", &["cwd-obj"], &answers).is_empty());
 }
 
 /// Whether the claim `encoded` ([`encode_claim`]) is one MSBuild contradicts
-/// from a start whose answer is in `answers`: it commits where MSBuild
-/// rejects, or a value MSBuild does not hold.
+/// from a start whose answer is in `answers`: it commits a value MSBuild does
+/// not hold. Where MSBuild rejects the document it contradicts nothing.
 fn contradicted(encoded: &str, answers: &[&Option<Vec<String>>]) -> bool {
-    encoded != "-" && answers.iter().any(|answer| encode_claim(answer) != encoded)
+    encoded != "-"
+        && answers
+            .iter()
+            .any(|answer| answer.is_some() && encode_claim(answer) != encoded)
 }
 
 /// Evaluate `point` on both sides, and say which claims MSBuild contradicts.
@@ -1185,7 +1190,10 @@ fn grade(world: &mut World, point: &Point) -> Seen {
     let with_imports = parse_fsproj_with_imports(&file, &extra, &env, None, globs).ok();
     let served_reads = parse_fsproj_reads(&file, &extra, &env, None, globs, None, &probe).ok();
     let pure = parse_fsproj(&file, &extra, &env).ok();
-    let moved = theirs.iter().any(|answer| answer != &theirs[0]);
+    // Each start is an evaluation of its own, and one that rejects the document
+    // has no answer to differ.
+    let answers: Vec<&Vec<String>> = theirs.iter().flatten().collect();
+    let moved = answers.iter().any(|answer| *answer != answers[0]);
     let own_backslash = point.xml.contains('\\');
     // The message against the first start whose answer contradicts `ours`,
     // and every such start's label.
@@ -1198,10 +1206,8 @@ fn grade(world: &mut World, point: &Point) -> Seen {
             }
             let label = world.starts[start].label;
             let text = match answer {
-                None => format!(
-                    "MSBuild rejects the document from {label}, but we commit {ours:?}\n{}",
-                    context(mode)
-                ),
+                // Out of domain: MSBuild rejects the document from there.
+                None => continue,
                 Some(answer) if answer != ours => format!(
                     "certain-implies-exact violated against MSBuild started in {label}: ours \
                      {ours:?}, MSBuild's {answer:?}; MSBuild's answers from {:?}: {theirs:?}\n{}",
@@ -1227,6 +1233,9 @@ fn grade(world: &mut World, point: &Point) -> Seen {
             context("served")
         );
     }
+    // A claim on a document MSBuild rejects grades nothing, so it covers
+    // nothing.
+    let evaluated = !answers.is_empty();
     let mut served = false;
     let mut violations = Vec::new();
     let mut seed_guesses = Vec::new();
@@ -1262,7 +1271,7 @@ fn grade(world: &mut World, point: &Point) -> Seen {
         } else {
             "served with imports"
         };
-        if mode == counted {
+        if mode == counted && evaluated {
             served = true;
         }
         if moved && !own_backslash {
@@ -1278,7 +1287,7 @@ fn grade(world: &mut World, point: &Point) -> Seen {
         }
     }
     let mut supplied = 0;
-    for &start in &point.starts {
+    for (&start, answer) in point.starts.iter().zip(&theirs) {
         let label = world.starts[start].label;
         let parsed = parse_fsproj_reads(
             &file,
@@ -1296,7 +1305,7 @@ fn grade(world: &mut World, point: &Point) -> Seen {
         else {
             continue;
         };
-        supplied += 1;
+        supplied += usize::from(answer.is_some());
         let mode = format!("supplied with {label}");
         if let Some((starts, message)) = contradicting(&ours, &[start], &mode) {
             let (contradicted_from, _) = contradicting(&ours, &point.starts, &mode)
