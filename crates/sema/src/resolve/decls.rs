@@ -17,7 +17,7 @@ use super::model::{
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
 use super::path_set::PathSet;
-use super::rooting::{BareMarker, Rooting, relative_single, split_root};
+use super::rooting::{BareMarker, Rooting, augmentation_head_names, relative_single, split_root};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
@@ -588,6 +588,19 @@ impl<'a> Resolver<'a> {
                 // of their right-hand sides is resolved (step 3), so the group
                 // is mutually recursive (`type R1 = { x : R2 } and R2 = …`).
                 let defns: Vec<TypeDefn> = types.defns().collect();
+                // A definition or augmentation headed by the marker
+                // (`type global = …`, FS0883; `type global with …`) is an
+                // error FCS raises out of the whole group: it checks no body of
+                // the group, and later declarations see the scope from before
+                // the group, though the group's types are published to the
+                // module. So no definition of such a group is genuine here: each
+                // is declined as a dotted head's is, and its bodies are opaque
+                // regions the walk does not enter.
+                let marker_group = defns.iter().any(|defn| {
+                    defn.long_id()
+                        .and_then(single_ident)
+                        .is_some_and(|name| super::rooting::is_marker_text(name.text()))
+                });
                 for defn in &defns {
                     let augmentation = is_type_augmentation(defn);
                     // A genuine single-ident, non-augmentation definition carries a
@@ -596,10 +609,15 @@ impl<'a> Resolver<'a> {
                     // conflated nested-module shadow, so it gets a `Type` decl with
                     // `info: None` here. An augmentation records the
                     // value-namespace-only `TypeAugmentation` decl instead.
-                    let genuine = !augmentation && defn.long_id().and_then(single_ident).is_some();
+                    let genuine = !augmentation
+                        && !marker_group
+                        && defn.long_id().and_then(single_ident).is_some();
                     if let Some(li) = defn.long_id() {
-                        let segs: Vec<String> =
-                            li.idents().map(|t| id_text(&t).to_string()).collect();
+                        let segs: Vec<String> = if augmentation {
+                            augmentation_head_names(li.idents())
+                        } else {
+                            li.idents().map(|t| id_text(&t).to_string()).collect()
+                        };
                         let rooted = augmentation.then(|| rooted_head_path(&li)).flatten();
                         if augmentation {
                             self.record_augmentation_head_shadow(segs.clone());
@@ -653,7 +671,10 @@ impl<'a> Resolver<'a> {
                             );
                         }
                     }
-                    if !augmentation && let Some(name) = defn.long_id().and_then(single_ident) {
+                    if !augmentation && !genuine {
+                        self.decline_head_cases(defn);
+                    }
+                    if genuine && let Some(name) = defn.long_id().and_then(single_ident) {
                         // `[<AutoOpen>]` on a TYPE (not just a module) is real F#:
                         // its public static members enter bare scope wherever the
                         // enclosing namespace/module is opened, exactly like an
@@ -835,6 +856,15 @@ impl<'a> Resolver<'a> {
                 //    self-recorded by `define_type`) — and the type uses inside
                 //    each definition's right-hand side.
                 for defn in &defns {
+                    if marker_group {
+                        self.out
+                            .opaque_regions
+                            .push(super::model::OpaqueRegion::Range(
+                                defn.syntax().text_range(),
+                            ));
+                        self.decline_abbreviation_case(defn);
+                        continue;
+                    }
                     if is_type_augmentation(defn)
                         && let Some(li) = defn.long_id()
                     {
@@ -2160,7 +2190,7 @@ impl<'a> Resolver<'a> {
                 let Some(li) = defn.long_id() else {
                     continue;
                 };
-                let segs: Vec<String> = li.idents().map(|t| id_text(&t).to_string()).collect();
+                let segs = augmentation_head_names(li.idents());
                 if !segs.is_empty() {
                     heads.insert(names, &segs);
                 }
@@ -2267,6 +2297,46 @@ impl Resolver<'_> {
         self.push_export_decl(path, pos, ExportDeclKind::OpaqueCase);
     }
 
+    /// The cases of a union the walk does not define them under: one whose
+    /// head is a dotted path (`type A.B = | C …`), where FCS defines them and
+    /// the walk interns no type to hang them on, or the marker (`type global =
+    /// | C …`), where FCS keeps them out of the defining module's scope. Each
+    /// is an [opaque binder](super::ResolvedFile::opaque_binders), and, unless
+    /// the union certainly requires qualified access, a declining mark for its
+    /// name enters scope here, in both namespaces a case occupies, and an
+    /// `open` of the container, here or in a later file, declines it.
+    fn decline_head_cases(&mut self, defn: &TypeDefn) {
+        let Some(TypeDefnRepr::Union(union)) = defn.repr() else {
+            return;
+        };
+        let rqa = self.require_qualified_access(defn.attributes());
+        let pos = defn.syntax().text_range().start();
+        for case in union.cases() {
+            let (name, range) = if let Some(ident) = case.ident() {
+                (id_text(&ident).into_owned(), ident.fcs_range())
+            } else if let Some((name, range)) = case.operator_name() {
+                (name.to_string(), range)
+            } else {
+                continue;
+            };
+            self.out.opaque_binders.insert(range);
+            let decl = self.mark_decl(&name);
+            decl.union_case |= rqa != RequireQualifiedAccess::Certain;
+            decl.qualified_case |= rqa != RequireQualifiedAccess::CertainlyNot;
+            if rqa == RequireQualifiedAccess::Certain {
+                continue;
+            }
+            let contribution = Contribution {
+                names: std::iter::once(name.clone()).collect(),
+                ..Contribution::default()
+            };
+            self.push_contribution(&contribution, u32::from(pos));
+            self.record_project_name_shadow(vec![name.clone()]);
+            let path = self.decl_path(&[name]);
+            self.push_export_decl(path, pos, ExportDeclKind::OpaqueCase);
+        }
+    }
+
     /// `type T = X` where `X` may be a union case rather than a type: FCS's
     /// `TyconCoreAbbrevThatIsReallyAUnion` reads a single-identifier
     /// abbreviation as a single-case union when the identifier names no type
@@ -2278,10 +2348,9 @@ impl Resolver<'_> {
     /// here or in a later file, declines the name.
     ///
     /// A bare `global` target names no type, so it always takes this path,
-    /// and its mark is published under `global`, the name an escaped
-    /// ``` ``global`` ``` also has, where FCS names the case `` `global` ``:
-    /// a later ``` ``global`` ``` use in its scope declines where FCS binds
-    /// it, a sound over-decline in a file FCS rejects (#1397).
+    /// and its mark is published under the marker's `` `global` ``, FCS's
+    /// name for the case, which an escaped ``` ``global`` ``` (`global`) does
+    /// not share.
     fn decline_abbreviation_case(&mut self, defn: &TypeDefn) {
         let Some(TypeDefnRepr::Abbrev(abbrev)) = defn.repr() else {
             return;

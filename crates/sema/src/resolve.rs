@@ -95,7 +95,7 @@ mod open_scope;
 mod output;
 mod path_set;
 mod prescan;
-mod rooting;
+pub(crate) mod rooting;
 mod state;
 #[cfg(feature = "surface-reference")]
 mod surface_reference;
@@ -2863,8 +2863,9 @@ fn is_signature_with_block(defn: &TypeDefn) -> bool {
 /// The sole identifier token of a single-segment type name (`type T`), or
 /// `None` for a qualified head (`type A.B with …` — an augmentation of an
 /// existing nested type, never a fresh definition) or a malformed/empty name.
-/// A bare `global` head is its token, whose name ([`id_text`]) is the escaped
-/// ``` ``global`` ```'s, where FCS names the type `` `global` `` (#1416).
+/// A bare `global` head is its token, whose name ([`id_text`]) is the marker's
+/// `` `global` `` (`rooting::MARKER_NAME`), FCS's name for the type (#1416),
+/// and not the escaped ``` ``global`` ```'s `global`.
 fn single_ident(li: LongIdent) -> Option<SyntaxToken> {
     let mut idents = li.idents();
     let first = idents.next()?;

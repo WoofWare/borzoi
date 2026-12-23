@@ -4032,8 +4032,7 @@ impl<'a> Resolver<'a> {
 
         // A rooted path's head is F#'s namespace-root marker, never a value: it
         // must not count as a "definite value" even when a same-file `` ``global`` ``
-        // binder is in scope (that binder's `idText` normalises to the same text
-        // `global`). Excluding it here routes the path through the rooted
+        // binder is in scope. Excluding it here routes the path through the rooted
         // qualified resolution below — which strips the `global` segment — instead
         // of the intra-file member-access fallback, so the marker never resolves
         // to the colliding binding.
@@ -4426,9 +4425,8 @@ impl<'a> Resolver<'a> {
         let head_is_case = !rest.is_empty() && self.head_case_classification(head) == Some(true);
         // A rooted path reaching the fallback (its rooted path resolved no
         // project/assembly target) is the namespace-root *marker*, not a name use:
-        // defer it rather than `resolve_name_use`, which would bind it to a
-        // colliding `` ``global`` `` value in scope (they share the normalised text
-        // `global`). Mirrors the `base` early-return; here we defer because the
+        // defer it rather than `resolve_name_use`, which must not bind it to a
+        // colliding `` ``global`` `` value in scope. Mirrors the `base` early-return; here we defer because the
         // qualifier tail may still be meaningful (an availability gap, never a
         // wrong go-to-def).
         // A definite-value head that no longer holds (or provably may not

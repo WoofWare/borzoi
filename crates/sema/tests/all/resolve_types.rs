@@ -8,6 +8,8 @@
 //! corpora lives in `resolve_diff.rs`.
 
 use borzoi_cst::parser::parse;
+
+use crate::common::use_grade::{FcsVerdict, FileBuilder, OurVerdict, Site, grade_project};
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
@@ -586,4 +588,297 @@ fn private_collision_does_not_evict_a_public_auto_open_shadow() {
     let src = "module M\n[<AutoOpen>]\nmodule Outer =\n    [<AutoOpen>]\n    module A =\n        type int64 = Shadow\n    [<AutoOpen>]\n    module private B =\n        type int64 = Shadow2\nlet x : int64 = 0L\n";
     let rf = resolve(src);
     assert_shadowable_type(&rf, src, "int64", 2);
+}
+
+/// The byte range of the `n`th (0-based) occurrence of `needle` in `src`.
+fn nth_range(src: &str, needle: &str, n: usize) -> TextRange {
+    let at = src
+        .match_indices(needle)
+        .nth(n)
+        .map(|(i, _)| i)
+        .expect("occurrence");
+    TextRange::new(
+        u32::try_from(at).unwrap().into(),
+        u32::try_from(at + needle.len()).unwrap().into(),
+    )
+}
+
+fn assert_uncommitted_at(rf: &ResolvedFile, range: TextRange, what: &str) {
+    let res = rf.resolution_at(range);
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))),
+        "{what}: expected no commitment, got {res:?}"
+    );
+}
+
+/// A type headed by the raw keyword `global` is named `` `global` `` (FCS's
+/// `MangledGlobalName`), a name no source can spell: FCS reports FS0883 at
+/// the head, and a later ``` ``global`` ``` annotation finds no type.
+#[test]
+fn a_global_headed_type_is_not_named_global() {
+    let src = "module M\ntype global = { X : int }\nlet f (v : ``global``) = v\n";
+    let rf = resolve(src);
+    assert_uncommitted_at(&rf, nth_range(src, "global", 0), "the keyword head");
+    assert_uncommitted_at(&rf, nth_range(src, "``global``", 0), "the annotation");
+}
+
+/// With an escaped ``` ``global`` ``` type before it, the annotation binds
+/// that type, not the `global`-headed one after it.
+#[test]
+fn an_escaped_global_type_is_not_shadowed_by_a_global_headed_one() {
+    let src = "module M\ntype ``global`` = { Y : int }\ntype global = { X : int }\nlet f (v : ``global``) = v\n";
+    let rf = resolve(src);
+    let annotation = nth_range(src, "``global``", 1);
+    let res = rf.resolution_at(annotation);
+    match res {
+        None | Some(Resolution::Deferred(_)) => {}
+        Some(r) => {
+            let def = rf.resolved_def(r).expect("an in-file def");
+            assert_eq!(
+                def.range,
+                nth_range(src, "``global``", 0),
+                "the annotation binds the escaped type"
+            );
+        }
+    }
+}
+
+/// A type with a dotted head defines its union's cases in FCS; the walk must
+/// intern each or list it as an opaque binder.
+#[test]
+fn a_dotted_head_declines_its_cases() {
+    let src = "module M\ntype A.B = | Hit of unit\n";
+    let rf = resolve(src);
+    let hit = nth_range(src, "Hit", 0);
+    assert!(
+        rf.defs().any(|d| d.range == hit) || rf.opaque_binders().contains(&hit),
+        "Hit is neither interned nor declined"
+    );
+}
+
+/// What a type with a dotted head (`type A.B = …`) declares, one row of
+/// [`dotted_heads_agree_with_fcs`]: its body, and a use of a name the body
+/// declares, which an earlier file also declares.
+#[derive(Clone, Copy, Debug)]
+enum DottedBody {
+    Union,
+    Record,
+    Enum,
+    Class,
+    /// A union headed by the marker (`type global = …`), whose cases FCS
+    /// keeps out of the defining module's scope.
+    GlobalUnion,
+    /// A record headed by the marker.
+    GlobalRecord,
+    /// A union in the same group as a marker-headed type: FCS abandons the
+    /// whole group, so no name of it enters the module's scope.
+    GlobalSibling,
+    /// A union in the same group as a marker-headed augmentation, which FCS
+    /// abandons as well.
+    GlobalAugmentationSibling,
+}
+
+impl DottedBody {
+    const ALL: [DottedBody; 8] = [
+        DottedBody::Union,
+        DottedBody::Record,
+        DottedBody::Enum,
+        DottedBody::Class,
+        DottedBody::GlobalUnion,
+        DottedBody::GlobalRecord,
+        DottedBody::GlobalSibling,
+        DottedBody::GlobalAugmentationSibling,
+    ];
+
+    /// The definition, and probe lines `(line, probe text)` after it.
+    fn body(self) -> (&'static str, &'static [(&'static str, &'static str)]) {
+        match self {
+            DottedBody::Union => (
+                "type A.B = | Hit of unit",
+                &[
+                    ("let bare = Hit ()", "Hit"),
+                    ("let pat x = match x with Hit _ -> 1", "Hit"),
+                ],
+            ),
+            DottedBody::Record => (
+                "type A.B = { X : int }",
+                &[("let r = { X = 1 }", "X"), ("let g (v : B) = v", "B")],
+            ),
+            DottedBody::Enum => ("type A.B = Red = 0 | Blue = 1", &[("let e = Red", "Red")]),
+            DottedBody::GlobalUnion => (
+                "type global = | Hit of unit",
+                &[
+                    ("let bare = Hit ()", "Hit"),
+                    ("let pat x = match x with Hit _ -> 1", "Hit"),
+                ],
+            ),
+            DottedBody::Class => ("type A.B() =\n    member _.M = 1", &[("let c = B ()", "B")]),
+            DottedBody::GlobalRecord => ("type global = { X : int }", &[("let f r = r.X", "r.X")]),
+            DottedBody::GlobalAugmentationSibling => (
+                "type global with\n    static member Extra = 1\nand T = | Hit of unit",
+                &[("let bare = Hit ()", "Hit")],
+            ),
+            DottedBody::GlobalSibling => (
+                "type global = { Z : int }\nand T = | Hit of unit",
+                &[("let bare = Hit ()", "Hit"), ("let g (v : T) = v", "T")],
+            ),
+        }
+    }
+}
+
+/// `type A.B = …` for each body kind, and a group holding `type global = …`,
+/// after an `open` of an earlier file that declares every name the body
+/// does: no use of a name the body declares may commit where FCS disagrees,
+/// and every binder FCS declares must be interned or declined. FCS names the
+/// dotted type `A` (`ComputeTyconName` takes the path's head) and defines its
+/// record labels; no probe here reads `A` or a label through a dotted
+/// record's field, which the walk does not model.
+#[test]
+fn dotted_heads_agree_with_fcs() {
+    let outer = "module Outer\ntype U = | Hit of unit\ntype R = { X : int }\nlet Red = 2\ntype B() =\n    member _.M = 2\ntype T = | Other\n";
+    let mut files: Vec<(String, String)> = vec![("Outer.fs".to_string(), outer.to_string())];
+    let mut sites: Vec<Site> = Vec::new();
+    for (i, body) in DottedBody::ALL.into_iter().enumerate() {
+        let (defn, probes) = body.body();
+        let mut f = FileBuilder::new(files.len());
+        f.line(&format!("module M{i}"));
+        f.line("open Outer");
+        f.line(defn);
+        for (n, (line, probe)) in probes.iter().enumerate() {
+            f.probe(line, probe, format!("{body:?} {n}"), &mut sites);
+        }
+        files.push((format!("M{i}.fs"), f.text));
+        let mut later = FileBuilder::new(files.len());
+        later.line(&format!("module L{i}"));
+        later.line("open Outer");
+        later.line(&format!("open M{i}"));
+        for (n, (line, probe)) in probes.iter().enumerate() {
+            later.probe(line, probe, format!("{body:?} opened {n}"), &mut sites);
+        }
+        files.push((format!("L{i}.fs"), later.text));
+    }
+    let files: Vec<(&str, String)> = files.iter().map(|(n, s)| (n.as_str(), s.clone())).collect();
+    let graded = grade_project("dotted_heads", &files, &sites, &[], &AssemblyEnv::default());
+    let mut failures = Vec::new();
+    for g in &graded.sites {
+        let wrong = match (&g.ours, &g.fcs) {
+            (OurVerdict::Declined, _) => false,
+            (OurVerdict::Committed(file, range), FcsVerdict::Resolved(f, r))
+            | (OurVerdict::Committed(file, range), FcsVerdict::FreshBinder(f, r)) => {
+                (file, range) != (f, r)
+            }
+            (OurVerdict::Committed(..), _) => true,
+        };
+        if wrong {
+            failures.push(format!("{}: ours {:?}, FCS {:?}", g.label, g.ours, g.fcs));
+        }
+    }
+    failures.extend(graded.completeness_failures.iter().cloned());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The bare marker files what it declines under its own name, `` `global` ``,
+/// which an escaped ``` ``global`` ``` does not share: after a
+/// `type T = global` abbreviation (#1397), a ``` ``global`` ``` value binds,
+/// and after a `type global with` augmentation (#1398), an escaped
+/// ``` ``global`` ``` class's own member binds, as FCS binds both. Each use
+/// must commit, to FCS's target.
+#[test]
+fn the_bare_marker_declines_nothing_under_the_escaped_name() {
+    let mut sites: Vec<Site> = Vec::new();
+    let mut abbrev = FileBuilder::new(0);
+    abbrev.line("module A");
+    abbrev.line("let ``global`` = 1");
+    abbrev.line("type T = global");
+    abbrev.probe(
+        "let v = ``global``",
+        "``global``",
+        "abbreviation (#1397)".to_string(),
+        &mut sites,
+    );
+    let mut aug = FileBuilder::new(1);
+    aug.line("module B");
+    aug.line("type ``global``() =");
+    aug.line("    static member Zero (x : int) = x");
+    aug.line("type global with");
+    aug.line("    static member Extra = 1");
+    aug.probe(
+        "let z = ``global``.Zero 1",
+        "``global``.Zero",
+        "augmentation (#1398)".to_string(),
+        &mut sites,
+    );
+    let files = vec![("A.fs", abbrev.text), ("B.fs", aug.text)];
+    let graded = grade_project(
+        "bare_marker_escaped",
+        &files,
+        &sites,
+        &[],
+        &AssemblyEnv::default(),
+    );
+    let failures: Vec<String> = graded
+        .sites
+        .iter()
+        .filter(|g| match (&g.ours, &g.fcs) {
+            (OurVerdict::Committed(file, range), FcsVerdict::Resolved(f, r)) => {
+                (file, range) != (f, r)
+            }
+            _ => true,
+        })
+        .map(|g| format!("{}: ours {:?}, FCS {:?}", g.label, g.ours, g.fcs))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// What FCS never checks in a type group holding a marker-headed definition,
+/// which it abandons whole: a member body's uses and binders, and a record
+/// label read after the group, which binds the module's earlier record. No
+/// probe may commit where FCS disagrees.
+#[test]
+fn a_marker_group_commits_nothing_fcs_does_not_check() {
+    let mut sites: Vec<Site> = Vec::new();
+    let mut outer = FileBuilder::new(0);
+    outer.line("module Outer");
+    outer.line("let v0 = 1");
+    let mut f = FileBuilder::new(1);
+    f.line("module G");
+    f.line("open Outer");
+    f.line("type R = { X : int }");
+    f.line("type global = { X : int }");
+    f.line("and T() =");
+    f.probe(
+        "    member _.M = v0",
+        "v0",
+        "member use".to_string(),
+        &mut sites,
+    );
+    f.line("    member _.N (q : int) =");
+    f.probe("        q", "q", "member parameter".to_string(), &mut sites);
+    f.probe("let f r = r.X", "X", "label".to_string(), &mut sites);
+    f.probe("let g r = r.X", "r.X", "label path".to_string(), &mut sites);
+    f.probe("let after = v0", "v0", "after".to_string(), &mut sites);
+    let files = vec![("Outer.fs", outer.text), ("G.fs", f.text)];
+    let graded = grade_project(
+        "marker_group_bodies",
+        &files,
+        &sites,
+        &[],
+        &AssemblyEnv::default(),
+    );
+    let mut failures = Vec::new();
+    for g in &graded.sites {
+        let wrong = match (&g.ours, &g.fcs) {
+            (OurVerdict::Declined, _) => false,
+            (OurVerdict::Committed(file, range), FcsVerdict::Resolved(f, r))
+            | (OurVerdict::Committed(file, range), FcsVerdict::FreshBinder(f, r)) => {
+                (file, range) != (f, r)
+            }
+            (OurVerdict::Committed(..), _) => true,
+        };
+        if wrong {
+            failures.push(format!("{}: ours {:?}, FCS {:?}", g.label, g.ours, g.fcs));
+        }
+    }
+    failures.extend(graded.completeness_failures.iter().cloned());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

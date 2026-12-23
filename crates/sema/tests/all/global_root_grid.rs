@@ -773,8 +773,8 @@ fn every_rooted_path_agrees_with_fcs() {
 /// identifier is the raw keyword `global`, where it is read. A pattern is not
 /// a position: F# does not parse a bare `global` pattern. Nor is a type
 /// definition's head (`type global = …`), where the marker is a binder, not
-/// a read: the walk interns that type as ``` ``global`` ```, where FCS names
-/// it `` `global` `` (#1416).
+/// a read: the walk files that type under the marker's `` `global` ``, as
+/// FCS names it (#1416).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BarePosition {
     /// `(t : global)`.

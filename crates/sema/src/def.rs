@@ -513,7 +513,10 @@ impl Def {
 /// `op_Addition`), which is what FCS's parser stores in `Ident.idText` and so
 /// what its name environment is keyed by. A *quoted* operator spelling is not
 /// compiled — `` ``+`` `` is the identifier `+`, a different name from the
-/// operator. Every other spelling is returned unchanged.
+/// operator. The raw keyword `global` is named `` `global` ``
+/// ([`MARKER_NAME`](crate::resolve::rooting::MARKER_NAME)), as FCS names it,
+/// apart from the escaped ``` ``global`` ```. Every other spelling is
+/// returned unchanged.
 ///
 /// The operator of a **prefix** application is named after its position
 /// ([`prefix_op_name`]): `-x` uses `~-` (`op_UnaryNegation`), not the binary
@@ -567,6 +570,9 @@ fn is_prefix_operator(tok: &SyntaxToken) -> bool {
 /// [`id_text`] over a token's verbatim text. Private: a caller with a string
 /// in hand cannot tell whether it is still verbatim.
 fn ident_name(raw: &str) -> Cow<'_, str> {
+    if crate::resolve::rooting::is_marker_text(raw) {
+        return Cow::Borrowed(crate::resolve::rooting::MARKER_NAME);
+    }
     match raw.strip_prefix("``").and_then(|s| s.strip_suffix("``")) {
         Some(quoted) => Cow::Borrowed(quoted),
         None => compile_op_name(raw),
