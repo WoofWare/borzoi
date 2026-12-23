@@ -498,7 +498,8 @@ fn every_installed_compiler_reads_langversion_as_its_row_says() {
 
 /// A minimal SDK project pinned by `global.json` to exactly `sdk`, with
 /// `lang` as its `<LangVersion>` and one Compile item, `A.fs`, holding
-/// `source`.
+/// `source`, marked restored ([`crate::common::mark_restored`]): these tests
+/// grade the language version of a project whose build would run.
 fn pinned_project(dir: &Path, sdk: &SdkVersion, lang: Option<&str>, source: &str) -> PathBuf {
     std::fs::write(
         dir.join("global.json"),
@@ -521,6 +522,7 @@ fn pinned_project(dir: &Path, sdk: &SdkVersion, lang: Option<&str>, source: &str
     )
     .unwrap();
     std::fs::write(dir.join("A.fs"), source).unwrap();
+    crate::common::mark_restored(&fsproj);
     fsproj
 }
 

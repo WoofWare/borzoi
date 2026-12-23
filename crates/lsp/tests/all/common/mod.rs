@@ -304,6 +304,43 @@ pub fn ensure_system_runtime_dll() -> PathBuf {
         })
 }
 
+/// Mark the project at `project` restored, by writing the smallest file NuGet
+/// would: `obj/<project file>.nuget.g.props` beside it, setting
+/// `RestoreSuccess` to `True` as NuGet's does (under
+/// `'$(ExcludeRestorePackageImports)' != 'true'`, and only where it is not
+/// already set). `Microsoft.Common.props` imports it through
+/// `$(MSBuildProjectExtensionsPath)$(MSBuildProjectFile).*.props` where
+/// `ImportProjectExtensionProps` is `true`, so it is read only by a project
+/// under a real SDK whose `MSBuildProjectExtensionsPath` is the default
+/// `obj/`. It imports no package and writes no assets file (unlike the
+/// lib tests' `fsproj_diagnostics` helper of the same name, which writes
+/// only an assets file).
+///
+/// For a test whose subject is a restored project but which does not run a
+/// restore: an evaluation of a project with no such file is the evaluation
+/// of a project that was never restored (`unrestored_project_grid`).
+pub fn mark_restored(project: &Path) {
+    let file_name = project
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a project path names a UTF-8 file");
+    let obj = project
+        .parent()
+        .expect("a project path has a directory")
+        .join("obj");
+    std::fs::create_dir_all(&obj).expect("the obj directory is created");
+    std::fs::write(
+        obj.join(format!("{file_name}.nuget.g.props")),
+        "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"no\"?>\n\
+         <Project ToolsVersion=\"14.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n\
+         \x20 <PropertyGroup Condition=\" '$(ExcludeRestorePackageImports)' != 'true' \">\n\
+         \x20   <RestoreSuccess Condition=\" '$(RestoreSuccess)' == '' \">True</RestoreSuccess>\n\
+         \x20 </PropertyGroup>\n\
+         </Project>\n",
+    )
+    .expect("the NuGet props file is written");
+}
+
 /// A minimal `project.assets.json` naming the `Microsoft.NETCore.App` framework
 /// reference for `net10.0` — enough for `build_assembly_env` to enumerate a
 /// stubbed framework pack's DLLs. A (dummy) `packageFolders` entry is required —

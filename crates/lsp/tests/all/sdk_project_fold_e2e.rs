@@ -33,6 +33,11 @@
 //! keyed on the shape flag alone it would flicker off during ordinary mid-edit
 //! states. The intersection is what makes it precise.
 //!
+//! A project expected to fold, or to be refused over its language version, is
+//! marked restored ([`crate::common::mark_restored`]): the subject is a
+//! project whose build would run, and an evaluation of a project never
+//! restored lacks its packages' build files (`unrestored_project_grid`).
+//!
 //! Requires the .NET SDK on PATH — the Nix devShell provides it.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -89,11 +94,54 @@ fn plain_sdk_project_folds() {
         "module Main\n\nlet double = Lib.answer * 2\n",
     )
     .unwrap();
+    crate::common::mark_restored(&fsproj);
 
     assert!(
         folds(&fsproj),
         "a plain SDK project must fold; if this regressed, a fold gate is \
          keyed on a signal the SDK machinery trips for every real project"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// [`crate::common::mark_restored`] is read as a successful restore: a real
+/// SDK project's evaluation reads `RestoreSuccess` as exactly `True` after it,
+/// and as exactly unset before it.
+#[test]
+fn mark_restored_reads_as_a_successful_restore() {
+    use borzoi_msbuild::PropertyRead;
+
+    let root = scratch_dir("sdk-mark-restored");
+    let fsproj = root.join("App.fsproj");
+    std::fs::write(
+        &fsproj,
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="A.fs" />
+  </ItemGroup>
+</Project>
+"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("A.fs"), "module A\n").unwrap();
+    let read = || {
+        let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
+        workspace
+            .project(&fsproj)
+            .expect("the project must evaluate")
+            .property("RestoreSuccess")
+    };
+
+    assert_eq!(read(), PropertyRead::Unset, "before the mark");
+    crate::common::mark_restored(&fsproj);
+    assert_eq!(
+        read(),
+        PropertyRead::Value("True".to_string()),
+        "after the mark"
     );
 
     std::fs::remove_dir_all(&root).ok();
@@ -122,6 +170,7 @@ fn sdk_project_with_straddling_file_and_trusted_langversion_folds() {
     )
     .unwrap();
     std::fs::write(root.join("A.fs"), "match x with\n").unwrap();
+    crate::common::mark_restored(&fsproj);
 
     assert!(
         folds(&fsproj),
@@ -311,6 +360,7 @@ fn sdk_project_with_version_straddling_file_refuses_the_fold() {
     )
     .unwrap();
     std::fs::write(root.join("A.fs"), "match x with\n").unwrap();
+    crate::common::mark_restored(&fsproj);
 
     assert!(
         !folds_under(&fsproj, every_version_checked()),
@@ -348,6 +398,7 @@ fn a_language_version_refusal_names_the_condition_it_rests_on() {
     )
     .unwrap();
     std::fs::write(root.join("A.fs"), "match x with\n").unwrap();
+    crate::common::mark_restored(&fsproj);
 
     let mut workspace = crate::common::workspace(every_version_checked());
     let mut sema = SemanticState::new();
