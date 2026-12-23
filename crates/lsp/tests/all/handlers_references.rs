@@ -136,6 +136,36 @@ fn shadowing_param_does_not_pollute_outer_let() {
     }
 }
 
+/// The left of an equality argument to a function the resolver proves one
+/// (`f (x = 1)`) is a use of `x`, as FCS reads it (handlers_references_diff's
+/// `viaFilter`): it is listed from the binder, and a cursor on it is answered
+/// with the same symbol's uses.
+#[test]
+fn equality_argument_to_a_proven_function_is_a_use() {
+    let src = "let f b = b\nlet x = 1\nlet r = f (x = 1)\n";
+    let (mut state, uri) = orphan_state(src);
+
+    let from_binder = run(&mut state, &uri, 1, 4, false);
+    assert_eq!(
+        from_binder
+            .iter()
+            .map(|l| l.range.start)
+            .collect::<Vec<_>>(),
+        vec![Position {
+            line: 2,
+            character: 11
+        }],
+        "the equality's left is the one use of `x`: {from_binder:#?}"
+    );
+    let with_declaration = run(&mut state, &uri, 1, 4, true);
+    assert_eq!(with_declaration.len(), 2, "{with_declaration:#?}");
+    let from_argument = run(&mut state, &uri, 2, 11, true);
+    assert_eq!(
+        from_argument, with_declaration,
+        "a cursor on the argument names the same symbol as its binder"
+    );
+}
+
 #[test]
 fn ambiguous_argument_label_is_deferred_from_same_named_value_references() {
     let src = "let x = 42\nf(x = x)\n";

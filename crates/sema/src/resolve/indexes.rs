@@ -236,14 +236,6 @@ pub(super) struct Indexes {
     /// a `private` module into scope for another file's `open` of its
     /// namespace.
     pub(super) auto_open_module_paths: Vec<(Vec<String>, bool)>,
-    /// Each in-file union case's field names, in source order, keyed by the
-    /// case's def — `None` for a case declared in the signature form
-    /// (`| Some : Value:'T -> 'T option`), whose fields this does not read. An
-    /// anonymous field contributes the name F# generates for it (`Item`, or
-    /// `Item<n>` among several). F# reads `Case(x = e)` as a named
-    /// field only when `x` is one of these; otherwise `x = e` is an equality
-    /// passed positionally ([`Resolver::resolve_method_args`](crate::resolve::Resolver::resolve_method_args)).
-    pub(super) case_field_names: HashMap<DefId, Option<Vec<String>>>,
     /// How many type declarations the walk has passed under each simple name
     /// and arity, per container — keyed like [`Self::type_defs`], which keeps
     /// only the latest of them. Summed along the container chain at one

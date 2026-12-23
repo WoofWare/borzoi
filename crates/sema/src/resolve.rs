@@ -2936,6 +2936,14 @@ fn type_long_ident_path(ty: &Type) -> Option<Vec<String>> {
     (!segs.is_empty()).then_some(segs)
 }
 
+/// Whether `op`, the operator of an infix application, is `=` alone: its one
+/// token, whatever comments or line breaks sit beside it, which FCS reads as
+/// trivia. So `x (* c *) = y` is the named-argument shape as `x = y` is.
+pub(crate) fn is_equals_operator(op: &borzoi_cst::syntax::Expr) -> bool {
+    let mut tokens = op.syntax().tokens_where(|k| !k.is_trivia());
+    matches!(tokens.next(), Some(token) if token.text() == "=") && tokens.next().is_none()
+}
+
 /// The ranges of the declarations in `file` that FCS drops unchecked: each
 /// `let`, `do`, standalone expression or `extern` directly in a namespace
 /// block (`namespace N`, `namespace rec N`, `namespace global`). FCS's
