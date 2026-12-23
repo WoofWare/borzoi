@@ -611,6 +611,53 @@ pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Re
     })
 }
 
+/// A `# N` / `#line N` line directive whose `#` sits at `hash` after other
+/// tokens on its line. FCS's rule, `('#' anywhite* | "#line" anywhite+)
+/// digit+ anywhite* ('@'? "\"" [^'\n''\r''"']+ '"')? anywhite* newline`, is
+/// a token rule with no check of the column, so it matches wherever a token
+/// starts; it needs a real line break after it. The range runs from the `#`
+/// to the line end.
+pub fn recognise_line_directive_mid_line(source: &str, hash: usize) -> Option<Recognised> {
+    let bytes = source.as_bytes();
+    if bytes.get(hash) != Some(&b'#') {
+        return None;
+    }
+    let line_end = bytes[hash..]
+        .iter()
+        .position(|&b| b == b'\n' || b == b'\r')
+        .map_or(source.len(), |i| hash + i);
+    let white = |mut pos: usize| {
+        while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        pos
+    };
+    let after_hash = hash + 1;
+    let digit_start = if source[after_hash..line_end].starts_with("line") {
+        let after_keyword = after_hash + "line".len();
+        let pos = white(after_keyword);
+        if pos == after_keyword {
+            return None;
+        }
+        pos
+    } else {
+        white(after_hash)
+    };
+    let mut pos = digit_start;
+    while pos < line_end && bytes[pos].is_ascii_digit() {
+        pos += 1;
+    }
+    if pos == digit_start {
+        return None;
+    }
+    let number = parse_line_number(&source[digit_start..pos]);
+    let file = line_directive_tail(bytes, source, pos, line_end)?;
+    Some(Recognised {
+        directive: Directive::Line { number, file },
+        range: hash..line_end,
+    })
+}
+
 /// Extract the warning numbers from the body of a `#nowarn` / `#warnon`
 /// directive. `body` is the text *after* the `nowarn` / `warnon` keyword,
 /// bounded to the directive's line.
