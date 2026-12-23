@@ -375,9 +375,9 @@ pub fn lay_out_placement(
     )
     .unwrap();
     let entry = if placement.entry {
-        // Named as the entry, as Nix names it: the walk reads the toolset's
-        // version off the real directory's name (#1296).
-        let elsewhere = case_dir.join("entry-elsewhere").join(high);
+        // An `sdk/{version}` of the entry's own version, as Nix's is: an entry
+        // that leads anywhere else is declined.
+        let elsewhere = case_dir.join("entry-elsewhere/sdk").join(high);
         std::fs::create_dir_all(&elsewhere).unwrap();
         symlink(&elsewhere, sdk.join(high)).unwrap();
         elsewhere
