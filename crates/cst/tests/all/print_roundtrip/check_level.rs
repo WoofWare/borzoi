@@ -636,6 +636,20 @@ let c = { (M.t) with A = 2 }
         verdict: "same",
     },
     Pair {
+        name: "a copied record that is an active pattern's name",
+        original: "\
+type R = { A: int; B: string }
+let f (``|X|``: R) = { ``|X|`` with A = 2 }
+",
+        printing: Printing::Text(
+            "\
+type R = { A: int; B: string }
+let f (``|X|``: R) = { (|X|) with A = 2 }
+",
+        ),
+        verdict: "differ binders exprs",
+    },
+    Pair {
         name: "copied records as the printer writes them",
         original: "\
 type R = { mutable A: int; B: string }
@@ -1166,6 +1180,9 @@ fn the_lowering_declines_a_copied_record_the_printer_would_not_write() {
         ("let x = { t with A = 2 }\n", true),
         ("let x = { (t) with A = 2 }\n", false),
         ("let x = { ((t)) with A = 2 }\n", false),
+        // An active pattern's name is no single name to FCS, but is one quoted.
+        ("let x = { (|X|) with A = 2 }\n", false),
+        ("let x = { ``|X|`` with A = 2 }\n", true),
         // FCS copies any other to a local however it is written.
         ("let x = { M.t with A = 2 }\n", true),
         ("let x = { (M.t) with A = 2 }\n", true),

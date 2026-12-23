@@ -972,17 +972,18 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
 
 /// The record a copy-and-update copies, `e` in `{ e with … }`.
 ///
-/// One in parentheses is refused where it is a single name, which the printer
-/// writes bare: FCS reads the fields `{ t with … }` keeps from `t`, and binds
-/// the record of `{ (t) with … }` to a local first, as it does any but a
-/// single name (`BindOriginalRecdExpr` in its `CheckRecordSyntaxHelpers.fs`).
-/// The parse is all the oracle sees of that.
+/// A single name is refused unless FCS parses it as one, as it does the bare
+/// name the printer writes: FCS reads the fields `{ t with … }` keeps from
+/// `t`, and binds any record but a `SynExpr.Ident` to a local first
+/// (`BindOriginalRecdExpr` in its `CheckRecordSyntaxHelpers.fs`), that of
+/// `{ (t) with … }` and of an active pattern's name, `{ (|X|) with … }`, among
+/// them. The parse is all the oracle sees of that.
 fn copied<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     let read = expr(e)?;
-    if matches!(e, NormalisedExpr::Paren(_))
+    if !matches!(e, NormalisedExpr::Ident(_))
         && matches!(&read, Expr::Name(name) if name.segments().len() == 1)
     {
-        return decline("expr: copy of a parenthesised name");
+        return decline("expr: copy of a name not written bare");
     }
     Ok(read)
 }
