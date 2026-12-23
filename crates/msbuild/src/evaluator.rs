@@ -1425,10 +1425,6 @@ struct State<'r> {
     /// written on that path before what it judges, whose value there the walk
     /// does not hold. `None` outside one.
     speculation: Option<Speculation>,
-    /// The `<When>` decisions of each `<Choose>` the judgement is judging the
-    /// arms of now, by the `<Choose>` (its document and offset), taken once on
-    /// the state before it ([`rejection::judge_branch`]).
-    arm_decisions: HashMap<(usize, usize), rejection::ArmFates>,
     /// The root each root-surfacing diagnostic stood for, by its index in
     /// `diagnostics`, captured when it was pushed. A diagnostic carries only a
     /// name, and that name's root may change later in the walk;
@@ -1565,11 +1561,6 @@ struct Speculation {
     inherited: Option<PathOf>,
     /// How many nested walks are open.
     depth: usize,
-    /// How many of [`Self::arms`] MSBuild cannot take, by gates the walk
-    /// decides exactly on the state before their `<Choose>`
-    /// ([`rejection::judge_branch`]): an item group deferred from within one
-    /// holds no reference the build makes.
-    dead_arms: usize,
 }
 
 /// An arm of a `<Choose>` the judgement walks: the `<Choose>` (its document
@@ -2003,7 +1994,6 @@ impl<'r> State<'r> {
             taken_import_path_certain: false,
             item_pass: None,
             speculation: None,
-            arm_decisions: HashMap::new(),
             diagnostic_roots: HashMap::new(),
         }
     }
@@ -2500,7 +2490,6 @@ impl<'r> State<'r> {
             taken_import_path_certain: _,
             item_pass: _,
             speculation: _,
-            arm_decisions: _,
             diagnostic_roots: _,
         } = self;
         // Central Package Management opt-in: a versionless
@@ -3142,10 +3131,23 @@ impl<'r> State<'r> {
     /// hidden content, a doubted name it reads settles nothing
     /// ([`Self::condition_is_decided_exactly`] says why).
     fn reference_gate_decision(&self, condition: &str, dir: Option<&Path>) -> Option<bool> {
+        self.reference_gate_decision_with(condition, dir, &|_| false)
+    }
+
+    /// [`Self::reference_gate_decision`] with every name for which `written`
+    /// holds unknown too: one written on a path MSBuild may take and the walk
+    /// does not, before the gate.
+    fn reference_gate_decision_with(
+        &self,
+        condition: &str,
+        dir: Option<&Path>,
+        written: &dyn Fn(&str) -> bool,
+    ) -> Option<bool> {
         let unknown = |name: &str| {
             self.trust_of(name).reference_is_untrusted()
                 || (!self.lookup.is_bound(name) && !self.undefined_read_is_exact(name))
                 || self.speculatively_unheld(name)
+                || written(name)
         };
         if self.walk_opaque.is_some() && properties::property_references(condition).any(unknown) {
             return None;
@@ -4559,6 +4561,12 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
         // marked below. A later gate false whatever the uncertain names hold
         // there rules its branch out, which a gate read after the marks would
         // not.
+        let untaken: Vec<Node<'_, '_>> = whens[first_unsure.unwrap_or(from)..]
+            .iter()
+            .copied()
+            .chain(otherwise)
+            .collect();
+        item_pass::defer_untaken_arm_references(node, &untaken, state);
         for branch in &whens[first_unsure.unwrap_or(from)..=from] {
             rejection::judge_branch(*branch, current_file_dir, false, state);
         }
@@ -4617,6 +4625,28 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     // may choose a branch before the walk's, and evaluate the gates after the
     // walk's while that one is among them.
     let walked = chosen.map_or(whens.len(), |(index, _)| index);
+    // The arms MSBuild may take and the walk does not: those from the first
+    // gate it did not decide from certain inputs up to its own, and, where
+    // its own gate was not so decided, every arm after it.
+    let untaken: Vec<Node<'_, '_>> = first_unsure
+        .map_or(&[][..], |first| &whens[first..walked])
+        .iter()
+        .copied()
+        .chain(
+            (!chosen_is_certain)
+                .then(|| {
+                    whens
+                        .get(walked + 1..)
+                        .unwrap_or_default()
+                        .iter()
+                        .copied()
+                        .chain(otherwise)
+                })
+                .into_iter()
+                .flatten(),
+        )
+        .collect();
+    item_pass::defer_untaken_arm_references(node, &untaken, state);
     if let Some(first) = first_unsure {
         for branch in &whens[first..walked] {
             rejection::judge_branch(*branch, current_file_dir, false, state);
@@ -4625,7 +4655,6 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     if !chosen_is_certain {
         rejection::judge_whens(node, walked + 1, current_file_dir, false, state);
     }
-    state.arm_decisions.remove(&rejection::choose_key(node));
     // From the first gate the walk decided on a stale value, MSBuild may take
     // any branch but the walk's up to the first whose gate holds whatever the
     // uncertain names hold (and `<Otherwise>` only if none does), skipping

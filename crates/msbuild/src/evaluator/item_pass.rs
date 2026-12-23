@@ -203,21 +203,33 @@ pub(super) struct DeferredItemGroup {
     /// Whether MSBuild reaches the group for certain, as the property pass
     /// found it ([`rejection::reach_is_certain`]).
     reach_certain: bool,
-    /// A group the walk does not take (in a `<Choose>` branch it could not
-    /// decide) that MSBuild may: judged in the item pass, against the final
-    /// property table, and not evaluated ([`State::defer_judgement`]).
-    judge_only: bool,
+    /// What the item pass does with the group.
+    role: DeferredRole,
     /// For a judge-only group, where it stands in the walk it was deferred
     /// from: the writes there that reach it, whose value the walk does not
     /// hold.
     written: Option<super::PathOf>,
-    /// For a judge-only group, whether an arm it stands in is one MSBuild
-    /// cannot take (`Speculation::dead_arms`): it holds no reference the
-    /// build makes.
-    in_dead_arm: bool,
     /// The group's file, as a site's construct names it
     /// ([`State::site_file`]).
     site_file: Option<std::rc::Rc<Path>>,
+}
+
+/// What the item pass does with a [`DeferredItemGroup`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeferredRole {
+    /// A group the walk takes: judged, then evaluated.
+    Evaluate,
+    /// A group the walk does not take (in a `<Choose>` branch it could not
+    /// decide) that MSBuild may: judged in the item pass, against the final
+    /// property table, and not evaluated ([`State::defer_judgement`]).
+    Judge,
+    /// An `<ItemGroup>` holding a `<ProjectReference Include>`, in an arm of
+    /// a `<Choose>` the walk does not take and MSBuild may
+    /// ([`defer_untaken_arm_references`]): its references are checked for a
+    /// read of a name the walk doubts
+    /// ([`taint_group_references_on_doubted_reads`]), and it is neither
+    /// judged nor evaluated.
+    CheckReferences,
 }
 
 impl<'r> State<'r> {
@@ -229,7 +241,7 @@ impl<'r> State<'r> {
     /// property pass is still building.
     pub(super) fn defer_item_group(&mut self, node: Node<'_, '_>, kind: DeferredGroupKind) {
         let reach_certain = rejection::reach_is_certain(self);
-        self.defer_group(node, kind, reach_certain, false);
+        self.defer_group(node, kind, reach_certain, DeferredRole::Evaluate);
     }
 
     /// Record a group the walk does not take, which MSBuild reaches as
@@ -244,7 +256,19 @@ impl<'r> State<'r> {
         kind: DeferredGroupKind,
         reached: bool,
     ) {
-        self.defer_group(node, kind, reached, true);
+        self.defer_group(node, kind, reached, DeferredRole::Judge);
+    }
+
+    /// Record the `<ItemGroup>` at `node`, in an arm of a `<Choose>` the walk
+    /// does not take, for the item pass to check its references
+    /// ([`DeferredRole::CheckReferences`]).
+    fn defer_reference_check(&mut self, node: Node<'_, '_>) {
+        self.defer_group(
+            node,
+            DeferredGroupKind::ItemGroup,
+            false,
+            DeferredRole::CheckReferences,
+        );
     }
 
     fn defer_group(
@@ -252,7 +276,7 @@ impl<'r> State<'r> {
         node: Node<'_, '_>,
         kind: DeferredGroupKind,
         reach_certain: bool,
-        judge_only: bool,
+        role: DeferredRole,
     ) {
         if self.directory_build.fallback.is_some()
             && node.children().any(|child| {
@@ -295,16 +319,11 @@ impl<'r> State<'r> {
                 DeferredFileKey::Imported(index)
             }
         };
-        let written = if judge_only {
+        let written = if role == DeferredRole::Judge {
             self.speculatively_written()
         } else {
             None
         };
-        let in_dead_arm = judge_only
-            && self
-                .speculation
-                .as_ref()
-                .is_some_and(|speculation| speculation.dead_arms > 0);
         self.deferred_item_groups.push(DeferredItemGroup {
             kind,
             file,
@@ -313,9 +332,8 @@ impl<'r> State<'r> {
             import_site_span: self.import_site_span.clone(),
             in_sdk_subtree: self.in_sdk_subtree,
             reach_certain,
-            judge_only,
+            role,
             written,
-            in_dead_arm,
             site_file: self.site_file.clone(),
         });
     }
@@ -354,14 +372,13 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
         };
         // MSBuild evaluates the group's conditions in this pass, against the
         // final property table: judged here, before the group is walked.
-        let judge = |node: Node<'_, '_>, dir: &Path, state: &mut State<'_>| {
-            state.judge_from_path(group.written.as_ref(), |state| {
-                rejection::judge_deferred(node, dir, group.reach_certain, state);
-            });
-            if group.kind == DeferredGroupKind::ItemGroup && group.judge_only && !group.in_dead_arm
-            {
-                taint_group_references_on_doubted_reads(node, state);
+        let judge = |node: Node<'_, '_>, dir: &Path, state: &mut State<'_>| match group.role {
+            DeferredRole::Evaluate | DeferredRole::Judge => {
+                state.judge_from_path(group.written.as_ref(), |state| {
+                    rejection::judge_deferred(node, dir, group.reach_certain, state);
+                });
             }
+            DeferredRole::CheckReferences => taint_group_references_on_doubted_reads(node, state),
         };
         match group.file {
             DeferredFileKey::Entry => {
@@ -370,7 +387,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                 let node = resolve_deferred_node(entry_doc, group);
                 let dir = state.entry_project_dir.clone();
                 judge(node, &dir, state);
-                if !group.judge_only {
+                if group.role == DeferredRole::Evaluate {
                     evaluate(node, state);
                 }
             }
@@ -389,7 +406,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                     .map(Path::to_path_buf)
                     .unwrap_or_default();
                 judge(node, &dir, state);
-                if !group.judge_only {
+                if group.role == DeferredRole::Evaluate {
                     evaluate(node, state);
                 }
                 state.exit_this_file(frame);
@@ -855,8 +872,9 @@ fn taint_walked_reference_on_doubted_reads(node: Node<'_, '_>, state: &mut State
 /// [`taint_walked_reference_on_doubted_reads`] for every `<ProjectReference>`
 /// of the `<ItemGroup>` at `node`, a group the real build may make and the
 /// walk does not walk: one under a gate it skipped or could not evaluate, or
-/// judged only (an arm of a `<Choose>` it could not decide). A group whose
-/// own gate is dead holds none the build makes. Gates are probed only where
+/// in an arm of a `<Choose>` it does not take and MSBuild may
+/// ([`defer_untaken_arm_references`]). A group whose own gate is dead holds
+/// none the build makes. Gates are probed only where
 /// a reference's spec reads a doubted name, so a group with none adds
 /// nothing to the read set.
 fn taint_group_references_on_doubted_reads(node: Node<'_, '_>, state: &mut State<'_>) {
@@ -873,6 +891,110 @@ fn taint_group_references_on_doubted_reads(node: Node<'_, '_>, state: &mut State
     {
         state.project_references_uncertain = true;
     }
+}
+
+/// Defer for a reference check ([`DeferredRole::CheckReferences`]) each
+/// `<ItemGroup>` holding a `<ProjectReference Include>` in `untaken`, arms of
+/// the `<Choose>` at `choose` (whose shape `choose_shape_is_valid` passed)
+/// that the walk does not take and MSBuild may, and in the arms of the
+/// `<Choose>`s nested in them that MSBuild may take there.
+///
+/// An arm MSBuild cannot take holds no reference the build makes: one whose
+/// own `<When>` is false, or one after an arm whose `<When>` holds, whatever
+/// the names the walk doubts hold ([`State::reference_gate_decision`]),
+/// decided on the state before the `<Choose>`, which is MSBuild's state when
+/// it evaluates the gates. A nested `<Choose>` is decided there with every
+/// name a property group of the arms around it writes unknown too, as those
+/// writes may precede it, and MSBuild's value on that path is not the walk's.
+/// Gates are decided with no file system (an `Exists` decides nothing), so
+/// the check adds nothing to the read set, and only as far as the last arm
+/// that holds such a reference: a `<Choose>` of `n` arms costs at most `n`
+/// decisions. Once the walk has hidden content no arm is ruled out (a gate
+/// reading a doubted name settles nothing then), and a gate decided on held
+/// values alone may itself rest on a value the hidden content rewrote, so
+/// none is decided: every arm counts as one MSBuild may take, which costs at
+/// most a decline.
+pub(super) fn defer_untaken_arm_references(
+    choose: Node<'_, '_>,
+    untaken: &[Node<'_, '_>],
+    state: &mut State<'_>,
+) {
+    let untaken = |arm: Node<'_, '_>| untaken.iter().any(|candidate| candidate.id() == arm.id());
+    defer_arm_references(choose, &untaken, &HashSet::new(), state);
+}
+
+/// [`defer_untaken_arm_references`] over the arms of `choose` for which
+/// `candidate` holds, with the names in `written` (lower-cased) unknown.
+fn defer_arm_references(
+    choose: Node<'_, '_>,
+    candidate: &dyn Fn(Node<'_, '_>) -> bool,
+    written: &HashSet<String>,
+    state: &mut State<'_>,
+) {
+    let arms: Vec<Node<'_, '_>> = choose.children().filter(Node::is_element).collect();
+    let Some(last) = arms
+        .iter()
+        .rposition(|arm| candidate(*arm) && holds_reference_include(*arm))
+    else {
+        return;
+    };
+    let decide = state.walk_opaque.is_none();
+    let mut taken = false;
+    for arm in &arms[..=last] {
+        let gate = attribute(*arm, "Condition").filter(|_| arm.has_tag_name("When"));
+        let dead = taken
+            || match gate {
+                Some(condition) if decide => {
+                    crate::cost::count(|costs| costs.arm_gate_decisions += 1);
+                    match state.reference_gate_decision_with(&condition, None, &|name| {
+                        written.contains(&name.to_ascii_lowercase())
+                    }) {
+                        Some(true) => {
+                            taken = true;
+                            false
+                        }
+                        Some(false) => true,
+                        None => false,
+                    }
+                }
+                _ => false,
+            };
+        if !dead && candidate(*arm) {
+            defer_arm_reference_groups(*arm, written, state);
+        }
+    }
+}
+
+/// [`defer_untaken_arm_references`] within the arm at `arm`, one MSBuild may
+/// take, with the names in `written` (lower-cased) written around it.
+fn defer_arm_reference_groups(arm: Node<'_, '_>, written: &HashSet<String>, state: &mut State<'_>) {
+    if !holds_reference_include(arm) {
+        return;
+    }
+    let mut written = written.clone();
+    written.extend(
+        arm.descendants()
+            .filter(|node| node.is_element() && node.tag_name().name() == "PropertyGroup")
+            .flat_map(|group| group.children().filter(Node::is_element))
+            .map(|write| write.tag_name().name().to_ascii_lowercase()),
+    );
+    for child in arm.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "ItemGroup" if holds_reference_include(child) => state.defer_reference_check(child),
+            "Choose" => defer_arm_references(child, &|_| true, &written, state),
+            _ => {}
+        }
+    }
+}
+
+/// Whether `node` holds a `<ProjectReference Include>`, at any depth, the item
+/// type matched as MSBuild matches it, ignoring case.
+fn holds_reference_include(node: Node<'_, '_>) -> bool {
+    node.descendants().any(|node| {
+        node.is_element()
+            && modelled_item_kind_for_element(node) == Some(ItemKind::ProjectReference)
+            && node.has_attribute("Include")
+    })
 }
 
 /// What the `<ProjectReference>` children of an `<ItemGroup>` could do to
