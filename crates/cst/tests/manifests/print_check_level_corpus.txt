@@ -144,7 +144,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/unativenint.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/unit.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/LiteralNull01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_Function01.fs	differ definitions
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_Function01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_PatternMatchingCounterExample01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_PatternMatchingCounterExample02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_PatternMatchingCounterExample03.fs	same
@@ -278,7 +278,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/structRe
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/CodeGenReg01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_constPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_namedLiberal01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/MatchFailureExn01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/ValueCapture01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/W_BindCapitalIdent.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns01.fs	same
@@ -294,7 +293,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePa
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns12.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns13.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns14.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns17.fs	differ definitions
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns17.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns18.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns19.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns20.fs	same
@@ -683,7 +682,6 @@ tests/fsharp/core/fileorder/libfile1.fs	same
 tests/fsharp/core/fsi-reload/a1.fs	same
 tests/fsharp/core/fsi-reload/b1.fs	same
 tests/fsharp/core/large/lists/LargeList-500.fs	same
-tests/fsharp/core/lift/test.fsx	same
 tests/fsharp/core/load-script/1.fsx	same
 tests/fsharp/core/load-script/FlagCheck.fs	same
 tests/fsharp/core/load-script/FlagCheck.fsx	same

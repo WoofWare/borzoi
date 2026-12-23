@@ -351,6 +351,38 @@ const PAIRS: &[Pair] = &[
         verdict: "differ definitions",
     },
     Pair {
+        name: "a let's lambda in parentheses, its parameters plain names",
+        original: "let x = fun y (z: int) -> y + z\n",
+        printing: Printing::Text("let x = (fun y (z: int) -> y + z)\n"),
+        verdict: "same",
+    },
+    Pair {
+        name: "a let's `function` in parentheses",
+        original: "let x = function 1.0 | 2.0 -> 1\n",
+        printing: Printing::Text("let x = (function 1.0 | 2.0 -> 1)\n"),
+        verdict: "same",
+    },
+    Pair {
+        name: "a function's lambda in parentheses",
+        original: "let f (a: int) = fun (1.0 | 2.0) -> a\n",
+        printing: Printing::Text("let f (a: int) = (fun (1.0 | 2.0) -> a)\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "lets' lambdas as the printer writes them",
+        original: "\
+let x = fun (1.0 | 2.0) -> 1
+let f (a: int) = fun (1.0 | 2.0) -> a
+let g = fun (1.0 | 2.0) (3 | 4) -> fun (5 | 6) -> 1
+let rec h = fun (1 | 2) -> 1
+and i = fun (3 | 4) -> h 1
+let j = function 1.0 | 2.0 -> 1
+let k = let l = fun (1 | 2) -> 1 in l 1
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
         name: "an application head in parentheses, redundant arguments",
         original: "let r : int = failwith \"Used\" \"Ignored\"\n",
         printing: Printing::Text("let r : int = (failwith \"Used\") \"Ignored\"\n"),
@@ -1128,6 +1160,43 @@ fn the_lowering_declines_a_lambda_body_the_printer_would_not_write() {
         // A function that is no lambda's body.
         ("let x = f (fun b -> b)\n", true),
         ("let x = function a -> (fun b -> b)\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// Which spellings of a binding's body lower: the printer writes a lambda
+/// bare there, and FCS names a parameter of one in parentheses otherwise.
+#[test]
+fn the_lowering_declines_a_bound_lambda_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = fun (1 | 2) -> 1\n", true),
+        ("let x = (fun (1 | 2) -> 1)\n", false),
+        ("let x = ((fun (1 | 2) -> 1))\n", false),
+        ("let f a = (fun b -> b)\n", false),
+        ("let rec f = fun a -> a\nand g = (fun b -> b)\n", false),
+        ("let x = let y = (fun a -> a) in y\n", false),
+        (
+            "let x = async { let y = (fun a -> a) in return y }\n",
+            false,
+        ),
+        // A body that is no lambda, whose parentheses say nothing.
+        ("let x = (function 1 | 2 -> 1)\n", true),
+        ("let x = (_.B)\n", true),
+        ("let x = (a)\n", true),
+        ("let x = ((fun a -> a) : int -> int)\n", true),
+        // A lambda that is no binding's body.
+        ("let x = f (fun a -> a)\n", true),
+        ("do (fun a -> a)\n", true),
+        (
+            "let x = async { let! y = (fun a -> a) in return y }\n",
+            true,
+        ),
+        ("let x = async { use y = (fun a -> a) in return y }\n", true),
     ];
     let wrong: Vec<&str> = TEXTS
         .iter()
