@@ -1445,10 +1445,11 @@ impl<'src> Parser<'src> {
             // INFIX_AT_HAT_OP minusExpr`, `SynExpr.IndexFromEnd`). A
             // `minusExpr`-level prefix valid wherever a `declExpr` is (`let i =
             // ^1`, `[ ^1 ]`, `arr.[^1]`), dispatched by [`Parser::parse_minus_expr`].
-            // Only a *leading* `^` is from-end; a mid-expression `a ^ b` is the
+            // Every `INFIX_AT_HAT_OP` spelling takes it (`@p` with FS1208). Only
+            // a *leading* operator is from-end; a mid-expression `a ^ b` is the
             // infix `^` the Pratt loop owns, never reaching this head gate. Kept
             // out of `peek_starts_app_arg`, so `f ^1` stays infix.
-            Some((Ok(FilteredToken::Raw(Token::Op("^"))), _)) => true,
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if op_text_is_at_hat(text) => true,
             // A lambda head: `fun`/`function` in either spelling — LexFilter's
             // `OFUN`/`OFUNCTION` relabel, or the raw keyword where it pushed no
             // context (see [`DualKeyword`]). Classified by the same
