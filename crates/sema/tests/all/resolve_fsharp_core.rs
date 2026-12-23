@@ -204,16 +204,18 @@ fn real_fsharp_core_auto_open_module_shadow_is_name_keyed() {
     // The flip side of the regression above, pinned against the real assembly
     // rather than a hand-built fixture: `Checked` (and `Unchecked`) *are*
     // public nested modules of the auto-open `Operators` module in
-    // `Microsoft.FSharp.Core`, so a bare annotation actually named like one of
-    // them must still defer — the fix must key on the requested name, not drop
-    // the check entirely.
+    // `Microsoft.FSharp.Core`, so the auto-open shadow is asked about a bare
+    // annotation named like one of them. A module never binds a type name
+    // (FCS reports FS0039 for `x : Checked`, and `name_env_grid` pins
+    // `type/Checked` as unbound on both sides), so the walk reads past it and
+    // commits nothing.
     let env = fsharp_core_env();
     let src = "module M\nlet f (x : Checked) = x\n";
     let rf = resolve(src, &env);
     assert_eq!(
         rf.resolution_at(at(src, "Checked")),
-        Some(Resolution::Deferred(DeferredReason::ShadowableType)),
-        "Checked is a real accessible nested module of the auto-open Operators module"
+        None,
+        "a module is not a type, so nothing is recorded"
     );
 }
 
