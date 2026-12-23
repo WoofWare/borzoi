@@ -1684,8 +1684,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
         let sc = sc.clone();
         bindings::<V>(&sc, d, false)
             .prop_filter_map("F# refuses the group locally", |(b, bound)| {
-                group_admitted(&b, false, true)
-                    .then(|| (LocalBindings::new(b).expect(OWN_RULE), bound))
+                group_admitted(&b, false, true).then(|| (LocalBindings::new(b), bound))
             })
             .prop_flat_map(move |(bindings, bound)| {
                 let s = Rc::new(sc.with(bound));
@@ -2567,8 +2566,7 @@ fn item<V: Version, K: Context>(
                 let s2 = s.clone();
                 bindings::<V>(&s, d, false)
                     .prop_filter_map("F# refuses the group locally", |(b, bound)| {
-                        group_admitted(&b, false, true)
-                            .then(|| (LocalBindings::new(b).expect(OWN_RULE), bound))
+                        group_admitted(&b, false, true).then(|| (LocalBindings::new(b), bound))
                     })
                     .prop_map(move |(b, bound)| (CompItem::Let(b), s2.with(bound)))
                     .boxed()
@@ -3286,7 +3284,7 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                 bindings::<V>(&s, 3, true)
                     .prop_filter_map("F# refuses the group in a module", move |(b, bound)| {
                         group_admitted(&b, false, false).then_some(())?;
-                        let group = ModuleBindings::new(b).expect(OWN_RULE);
+                        let group = ModuleBindings::new(b);
                         Some((ModuleDecl::Let(group), s2.with(bound.clone()), bound))
                     })
                     .boxed()
@@ -3419,7 +3417,7 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                                     {
                                         return None;
                                     }
-                                    ModuleBody::Rec(RecDecls::new(list).expect(OWN_RULE))
+                                    ModuleBody::Rec(RecDecls::new(list))
                                 } else {
                                     ModuleBody::NonRec(list)
                                 };
@@ -3912,9 +3910,7 @@ fn declares_apart_rejects_one_value_twice() {
     };
     let declare = |head: BindingHead<V11_0>, n: i32| {
         let b = super::binding::<V11_0>(Vec::new(), false, head, Expr::Const(Const::Int32(n)));
-        ModuleDecl::Let(
-            ModuleBindings::new(LetBindings::NonRec(Box::new(b))).expect("a module's group"),
-        )
+        ModuleDecl::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(b))))
     };
     assert!(declares_apart(&[declare(x(), 1)]));
     assert!(!declares_apart(&[declare(x(), 1), declare(x(), 2)]));
@@ -4261,7 +4257,7 @@ fn every_admitted_alias_checks() {
             },
             body,
         );
-        let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).expect("a group");
+        let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)));
         ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(group)]))
     }
     let names: Vec<Ident> = CANDIDATES
@@ -4326,120 +4322,6 @@ fn every_admitted_alias_checks() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A namespace holds no value (FS0201): over one declaration of each kind,
-/// in a namespace, a recursive one and the global one, [`Namespace::new`]
-/// must admit exactly the sections FCS accepts.
-#[test]
-fn namespace_values_are_refused_exactly() {
-    use borzoi_print::names::EntityPath;
-    use borzoi_print::print_impl_file;
-    use borzoi_print::tree::{Namespace, NamespaceName, Sections};
-    use borzoi_print::version::DefaultVersion;
-    type D = ModuleDecl<DefaultVersion>;
-
-    let entity = |s: &str| EntityName::new(ident(s)).expect("an entity's name");
-    let value = || {
-        let binding = super::binding(
-            Vec::new(),
-            false,
-            BindingHead::Name {
-                is_mutable: false,
-                access: None,
-                name: ValueName::Ident(ident("x")),
-            },
-            Expr::Const(Const::Int32(1)),
-        );
-        D::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).expect("a group"))
-    };
-    let kinds: Vec<(&str, D)> = vec![
-        ("let", value()),
-        ("expression", D::Expr(Expr::Const(Const::Int32(1)))),
-        ("unit", D::Expr(Expr::Const(Const::Unit))),
-        ("do ()", D::Expr(Expr::Do(bx(Expr::Const(Const::Unit))))),
-        ("do (u)", D::Expr(Expr::Do(bx(name("u"))))),
-        ("open", D::Open(path("System"))),
-        (
-            "abbreviation",
-            D::ModuleAbbrev {
-                name: ident("A"),
-                target: path("List"),
-            },
-        ),
-        (
-            "type",
-            D::Types(Vec1::new(
-                TypeDefn::new(
-                    Vec::new(),
-                    None,
-                    entity("T"),
-                    Vec::new(),
-                    TypeRepr::Abbrev(named("int")),
-                ),
-                Vec::new(),
-            )),
-        ),
-        (
-            "exception",
-            D::Exception(ExceptionDefn::new(
-                borzoi_print::names::ExceptionName::new(ident("E")).expect("an exception's name"),
-                Vec::new(),
-            )),
-        ),
-        (
-            "module",
-            D::NestedModule(NestedModule {
-                attributes: Vec::new(),
-                access: None,
-                name: entity("M"),
-                body: ModuleBody::NonRec(super::one_list(vec![value()])),
-            }),
-        ),
-    ];
-    let mut failures = Vec::new();
-    for (kind, decl) in kinds {
-        for (name, is_rec) in [
-            (
-                NamespaceName::Named(EntityPath(Vec1::new(entity("N"), Vec::new()))),
-                false,
-            ),
-            (
-                NamespaceName::Named(EntityPath(Vec1::new(entity("N"), Vec::new()))),
-                true,
-            ),
-            (NamespaceName::Global, false),
-        ] {
-            let body = if is_rec {
-                ModuleBody::Rec(
-                    RecDecls::new(super::one_list(vec![decl.clone()])).expect("a recursive group"),
-                )
-            } else {
-                ModuleBody::NonRec(super::one_list(vec![decl.clone()]))
-            };
-            let admitted = Namespace::new(name.clone(), body.clone());
-            // What FCS makes of the section, printed as the tree would if
-            // it admitted it.
-            let shown =
-                Namespace::<DefaultVersion>::new(name, ModuleBody::NonRec(ModuleDecls::default()))
-                    .expect("an empty one");
-            let mut printed = print_impl_file(&ImplFile::Namespaces(Sections::one(shown)));
-            if is_rec {
-                printed = printed.replacen("namespace", "namespace rec", 1);
-            }
-            printed.push_str(&print_impl_file(&ImplFile::AnonModule(super::one_list(
-                body.decls().to_vec(),
-            ))));
-            let errors = super::check::check_standalone_errors(&printed, DefaultVersion::LANGUAGE);
-            if admitted.is_ok() != errors.is_empty() {
-                failures.push(format!(
-                    "{kind}: tree admits {}, FCS {errors:?}\n{printed}",
-                    admitted.is_ok()
-                ));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
 /// A file's `module` or `namespace` header names entities, so F#'s checker
 /// refuses there what it refuses in a type's or nested module's name
 /// (FS0883). The typed generator draws anonymous files only, as its trees
@@ -4471,13 +4353,10 @@ fn every_header_name_checks() {
                     name: path.clone(),
                     body: ModuleBody::NonRec(ModuleDecls::default()),
                 }),
-                ImplFile::Namespaces(Sections::one(
-                    Namespace::new(
-                        NamespaceName::Named(path),
-                        ModuleBody::NonRec(ModuleDecls::default()),
-                    )
-                    .expect("a namespace"),
-                )),
+                ImplFile::Namespaces(Sections::one(Namespace::new(
+                    NamespaceName::Named(path),
+                    ModuleBody::NonRec(ModuleDecls::default()),
+                ))),
             ]
         })
         .filter_map(|file| {

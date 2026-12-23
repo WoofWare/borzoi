@@ -35,8 +35,8 @@ use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_print::names::{Ident, LongIdent, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, AsAlias, Binding, BindingHead, Const, DeclRefusal, Expr, ExprArg, ImplFile,
-    LetBindings, ModuleBindings, ModuleDecl, ModuleDecls, ParamsRefusal, Type,
+    AliasPat, AsAlias, Binding, BindingHead, Const, Expr, ExprArg, ImplFile, LetBindings,
+    ModuleBindings, ModuleDecl, ModuleDecls, ParamsRefusal, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Available, DefaultVersion};
@@ -380,8 +380,7 @@ fn probe_child() {
             let pat = shape.nest(leaf("y"), depth);
             let head = BindingHead::Pattern(LinearPat::new(pat));
             let binding = Binding::new(Vec::new(), false, head, y());
-            let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)))
-                .expect("one pattern binding");
+            let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)));
             let file: ImplFile<DefaultVersion> = ImplFile::AnonModule(
                 ModuleDecls::new(vec![ModuleDecl::Let(bindings)]).expect("one declaration"),
             );
@@ -409,15 +408,14 @@ fn probe_child() {
                 Site::Decls => {
                     let head = head.expect("the binding's head");
                     let binding = Binding::new(Vec::new(), false, head, y());
-                    let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)))
-                        .expect("one pattern binding");
+                    let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)));
                     // `push` hands a refused declaration back, to be dropped
                     // off the measured stack.
                     let mut list = ModuleDecls::default();
                     let built = list.push(ModuleDecl::Let(bindings));
                     let verdict = match &built {
                         Ok(()) => ADMITTED,
-                        Err((DeclRefusal::UnmodelledName(_), _)) => OP_PREFIXED,
+                        Err((name, _)) if name.0.as_str() == OP => OP_PREFIXED,
                         Err((other, _)) => panic!("refused for {other:?}"),
                     };
                     let built: Box<dyn Send> = Box::new((built, list));

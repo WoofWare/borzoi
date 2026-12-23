@@ -11,7 +11,6 @@
 //! tree targets as a parameter ([`crate::version`]), so a tree holds only what
 //! its version has.
 
-use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::marker::PhantomData;
@@ -43,9 +42,9 @@ pub struct NamedModule<V: Version> {
     pub body: ModuleBody<V>,
 }
 
-/// A `namespace` section. A namespace holds no value: F#'s checker refuses a
-/// `let` or an expression directly in one (FS0201), but `()` and `do ()`, so
-/// [`Namespace::new`] refuses them ([`ModuleDecl::is_namespace_value`]).
+/// A `namespace` section, with any declarations. A `let` or an expression
+/// directly in one, but `()` and `do ()`, is the compiler's to report
+/// (FS0201).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Namespace<V: Version> {
     name: NamespaceName,
@@ -53,12 +52,9 @@ pub struct Namespace<V: Version> {
 }
 
 impl<V: Version> Namespace<V> {
-    /// The section, or why F#'s checker refuses it.
-    pub fn new(name: NamespaceName, body: ModuleBody<V>) -> Result<Self, DeclRefusal> {
-        if body.decls().iter().any(ModuleDecl::is_namespace_value) {
-            return Err(DeclRefusal::ValueInNamespace);
-        }
-        Ok(Namespace { name, body })
+    /// The section.
+    pub fn new(name: NamespaceName, body: ModuleBody<V>) -> Self {
+        Namespace { name, body }
     }
 
     pub fn name(&self) -> &NamespaceName {
@@ -169,21 +165,6 @@ pub enum ModuleDecl<V: Version> {
     Exception(ExceptionDefn),
 }
 
-impl<V: Version> ModuleDecl<V> {
-    /// Whether F#'s checker refuses the declaration directly in a namespace
-    /// (FS0201): a `let`, or an expression other than `()` and `do ()`,
-    /// which the printer writes bare for a namespace to take.
-    pub fn is_namespace_value(&self) -> bool {
-        match self {
-            ModuleDecl::Let(_) => true,
-            ModuleDecl::Expr(Expr::Const(Const::Unit)) => false,
-            ModuleDecl::Expr(Expr::Do(e)) => !matches!(**e, Expr::Const(Const::Unit)),
-            ModuleDecl::Expr(_) => true,
-            _ => false,
-        }
-    }
-}
-
 /// A nested `module M =` and its declarations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NestedModule<V: Version> {
@@ -221,7 +202,7 @@ impl<V: Version> ModuleBody<V> {
 ///
 /// It refuses a value of the list's own `let`s whose name starts `op_`,
 /// bound by name or anywhere in a pattern, an active pattern's expressions
-/// included ([`DeclRefusal::UnmodelledName`]). F# decodes such a name as an
+/// included ([`OpPrefixedName`]). F# decodes such a name as an
 /// operator's compiled name and reads the operator through it, so the
 /// program can mean another without an error: after
 /// `let op_Addition (a : int) (b : int) = "s"`, F# reads `1 + 2` as a call
@@ -244,7 +225,7 @@ impl<V: Version> Default for ModuleDecls<V> {
 
 impl<V: Version> ModuleDecls<V> {
     /// `decls` as one list, or why the tree refuses one of them.
-    pub fn new(decls: Vec<ModuleDecl<V>>) -> Result<Self, DeclRefusal> {
+    pub fn new(decls: Vec<ModuleDecl<V>>) -> Result<Self, OpPrefixedName> {
         let mut list = ModuleDecls::default();
         for d in decls {
             list.push(d).map_err(|(why, _)| why)?;
@@ -254,9 +235,12 @@ impl<V: Version> ModuleDecls<V> {
 
     /// Adds `decl` to the end of the list, or hands it back with why the tree
     /// refuses it, leaving the list as it was.
-    pub fn push(&mut self, decl: ModuleDecl<V>) -> Result<(), (DeclRefusal, Box<ModuleDecl<V>>)> {
+    pub fn push(
+        &mut self,
+        decl: ModuleDecl<V>,
+    ) -> Result<(), (OpPrefixedName, Box<ModuleDecl<V>>)> {
         match decl.op_prefixed_value() {
-            Some(name) => Err((DeclRefusal::UnmodelledName(name), Box::new(decl))),
+            Some(name) => Err((OpPrefixedName(name), Box::new(decl))),
             None => {
                 self.decls.push(decl);
                 Ok(())
@@ -299,45 +283,19 @@ impl<V: Version> ModuleDecl<V> {
     }
 }
 
-/// Whether F# may read two of a recursive group's values `names` as one
-/// name: one name twice, or an operator beside an identifier starting `op_`,
-/// which may be its compiled name.
-fn names_one_twice<'a>(names: impl IntoIterator<Item = &'a ValueName>) -> bool {
-    let mut seen = HashSet::new();
-    let (mut operator, mut op_prefixed) = (false, false);
-    for name in names {
-        if !seen.insert(name) {
-            return true;
-        }
-        match name {
-            ValueName::Operator(_) => operator = true,
-            ValueName::Ident(i) => op_prefixed |= i.as_str().starts_with("op_"),
-        }
-        if operator && op_prefixed {
-            return true;
-        }
-    }
-    false
-}
-
-/// The declarations of a recursive module or namespace. Every module of a
-/// recursive group, its nested modules' included, must open first (FS3200),
-/// then abbreviate modules (FS3201), then declare the rest; and each of its
-/// `let`s is recursive, so none may bind a mutable (FS0874) or a pattern
-/// other than `_` (FS3521). [`RecDecls::new`] refuses declarations that break
-/// a rule.
+/// The declarations of a recursive module or namespace, any declarations.
+/// Every module of a recursive group, its nested modules' included, must
+/// open first (FS3200), then abbreviate modules (FS3201), then declare the
+/// rest; and each of its `let`s is recursive, so none may bind a mutable
+/// (FS0874) or a pattern other than `_` (FS3521): those are the compiler's
+/// to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecDecls<V: Version>(ModuleDecls<V>);
 
 impl<V: Version> RecDecls<V> {
-    /// `decls` as a recursive group, or `decls` back if F# refuses them as
-    /// one.
-    pub fn new(decls: ModuleDecls<V>) -> Result<Self, ModuleDecls<V>> {
-        if rec_group_admits(decls.decls()) {
-            Ok(RecDecls(decls))
-        } else {
-            Err(decls)
-        }
+    /// `decls` as a recursive group.
+    pub fn new(decls: ModuleDecls<V>) -> Self {
+        RecDecls(decls)
     }
 
     pub fn decls(&self) -> &[ModuleDecl<V>] {
@@ -347,31 +305,6 @@ impl<V: Version> RecDecls<V> {
     pub fn into_decls(self) -> ModuleDecls<V> {
         self.0
     }
-}
-
-/// Whether one module's `decls`, and every module nested in it, keep a
-/// recursive group's rules.
-fn rec_group_admits<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
-    // 0: opens, 1: module abbreviations, 2: the rest.
-    let rank = |d: &ModuleDecl<V>| match d {
-        ModuleDecl::Open(_) => 0,
-        ModuleDecl::ModuleAbbrev { .. } => 1,
-        _ => 2,
-    };
-    let ordered = decls.windows(2).all(|w| rank(&w[0]) <= rank(&w[1]));
-    ordered
-        && decls.iter().all(|d| match d {
-            ModuleDecl::Let(group) => group.bindings().as_slice().iter().all(|b| match &b.head {
-                BindingHead::Name { is_mutable, .. } => !is_mutable,
-                BindingHead::Function { .. } => true,
-                BindingHead::Pattern(p) => matches!(p.pat(), Pat::Wildcard),
-            }),
-            ModuleDecl::NestedModule(m) => match &m.body {
-                ModuleBody::NonRec(inner) => rec_group_admits(inner.decls()),
-                ModuleBody::Rec(_) => true,
-            },
-            _ => true,
-        })
 }
 
 /// One `let` group. A non-recursive group has one binding: F# rejects
@@ -391,46 +324,19 @@ impl<V: Version> LetBindings<V> {
             LetBindings::Rec(bs) => bs.as_slice(),
         }
     }
-
-    /// Whether F# admits the group wherever a `let` group goes: an inline
-    /// binding must be a function (FS0832, and FS0829 for a mutable one),
-    /// and a recursive group must bind neither a mutable (FS0874) nor a
-    /// pattern other than `_`, which is printed parenthesised (FS3521), nor
-    /// one name twice (FS0037).
-    fn admitted_anywhere(&self) -> bool {
-        let is_rec = matches!(self, LetBindings::Rec(_));
-        let names = self.as_slice().iter().filter_map(|b| match &b.head {
-            BindingHead::Name { name, .. } | BindingHead::Function { name, .. } => Some(name),
-            BindingHead::Pattern(_) => None,
-        });
-        !names_one_twice(names)
-            && self.as_slice().iter().all(|b| match &b.head {
-                BindingHead::Name { is_mutable, .. } => !b.is_inline && !(*is_mutable && is_rec),
-                BindingHead::Function { .. } => true,
-                BindingHead::Pattern(p) => {
-                    !b.is_inline && !(is_rec && !matches!(p.pat(), Pat::Wildcard))
-                }
-            })
-    }
 }
 
-/// A `let` group in a module. F# refuses an inline binding that is not a
-/// function (FS0832, and FS0829 for a mutable one), and a recursive group
-/// binding a mutable (FS0874) or a pattern (FS3521), so
-/// [`ModuleBindings::new`] refuses a group with any of them. A recursive
-/// module refuses a mutable binding too, which [`RecDecls`] holds.
+/// A `let` group in a module, any group. An inline binding that is not a
+/// function (FS0832, and FS0829 for a mutable one), a recursive group
+/// binding a mutable (FS0874), a pattern (FS3521) or one name twice (FS0037)
+/// are the compiler's to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleBindings<V: Version>(LetBindings<V>);
 
 impl<V: Version> ModuleBindings<V> {
-    /// `bindings` as a module's group, or `bindings` back if F# refuses it
-    /// there.
-    pub fn new(bindings: LetBindings<V>) -> Result<Self, Box<LetBindings<V>>> {
-        if bindings.admitted_anywhere() {
-            Ok(ModuleBindings(bindings))
-        } else {
-            Err(Box::new(bindings))
-        }
+    /// `bindings` as a module's group.
+    pub fn new(bindings: LetBindings<V>) -> Self {
+        ModuleBindings(bindings)
     }
 
     pub fn bindings(&self) -> &LetBindings<V> {
@@ -442,29 +348,17 @@ impl<V: Version> ModuleBindings<V> {
     }
 }
 
-/// A `let` group in an expression or a computation expression's body. F#
-/// refuses there what it refuses in a module ([`ModuleBindings`]), and also
-/// an access modifier (FS0646) and attributes (FS0824), so
-/// [`LocalBindings::new`] refuses a group with any of them.
+/// A `let` group in an expression or a computation expression's body, any
+/// group. What F# refuses of a group in a module ([`ModuleBindings`]), and
+/// an access modifier (FS0646) and attributes (FS0824), are the compiler's to
+/// report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalBindings<V: Version>(LetBindings<V>);
 
 impl<V: Version> LocalBindings<V> {
-    /// `bindings` as a local group, or `bindings` back if F# refuses it in an
-    /// expression.
-    pub fn new(bindings: LetBindings<V>) -> Result<Self, Box<LetBindings<V>>> {
-        let local = |b: &Binding<V>| {
-            let access = match &b.head {
-                BindingHead::Name { access, .. } | BindingHead::Function { access, .. } => *access,
-                BindingHead::Pattern(_) => None,
-            };
-            b.attributes.is_empty() && access.is_none()
-        };
-        if bindings.admitted_anywhere() && bindings.as_slice().iter().all(local) {
-            Ok(LocalBindings(bindings))
-        } else {
-            Err(Box::new(bindings))
-        }
+    /// `bindings` as a local group.
+    pub fn new(bindings: LetBindings<V>) -> Self {
+        LocalBindings(bindings)
     }
 
     pub fn bindings(&self) -> &LetBindings<V> {
@@ -565,16 +459,11 @@ pub struct TypeDefn<V: Version> {
     repr: TypeRepr,
 }
 
-/// Why F#'s checker refuses a declaration a constructor was handed.
+/// Why [`ModuleDecls`] refuses a declaration: it gives a value this name,
+/// which starts `op_`, and F# reads an operator through it, so a program can
+/// mean another without an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeclRefusal {
-    /// A namespace holds a `let` or an expression (FS0201).
-    ValueInNamespace,
-    /// A value is given this name, which starts `op_`: F# reads an
-    /// operator through it, so a program can mean another without an error
-    /// ([`ModuleDecls`]).
-    UnmodelledName(Ident),
-}
+pub struct OpPrefixedName(pub Ident);
 
 impl<V: Version> TypeDefn<V> {
     /// The definition.
