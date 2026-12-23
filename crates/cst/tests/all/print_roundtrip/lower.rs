@@ -596,10 +596,7 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         }
         _ => return decline("static member: named arguments or no name"),
     };
-    if spells_operator(name) {
-        return decline("static member: named by an operator");
-    }
-    let name = ident(name)?;
+    let name = Ident::new(name).map_err(|_| Decline("static member: named by an operator"))?;
     let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
     // FCS keeps the body of a member annotated with a type in a `Typed` of it.
     let (return_type, body) = match (&b.return_type, &b.expr) {
@@ -616,15 +613,6 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         return_type,
         body: expr(body)?,
     })
-}
-
-/// Whether `name` is written with an operator's characters alone, those of
-/// `(.[])` and `(.. ..)` included. The normalised AST holds an operator as the
-/// source spells it, as it holds an identifier in double backticks, so it does
-/// not tell a member `(?)`, which F# compiles as `op_Dynamic`, from a member
-/// ` ``?`` `, which it compiles as `?` (#1562).
-pub fn spells_operator(name: &str) -> bool {
-    name.chars().all(|c| "!$%&*+-./:<=>?@^|~[](), ".contains(c))
 }
 
 /// What the lowering declines of a member's argument `p as (x)`: F# makes up

@@ -510,25 +510,30 @@ fn bracket_operators() -> Vec<String> {
     names
 }
 
-/// No [`Ident`] is spelled as an operator is. The normalised AST holds an
-/// operator as the source spells it, so were `?` an identifier, the operator
-/// of `let (?) a b = …` would read as one, and print as ``` ``?`` ```, a name
-/// F# compiles as itself and not as `op_Dynamic`. Over every operator of up to
-/// two characters and each longer one FCS's lexer spells, wherever its parser
-/// takes the operator: at a function, a value, a parameter and a use.
-#[test]
-fn no_identifier_is_spelled_as_an_operator() {
+/// Every operator of up to two characters, and each longer one FCS's lexer
+/// spells, with a few more. FCS's parser refuses some.
+pub(super) fn operators() -> Vec<String> {
     const CHARS: &str = "!$%&*+-./:<=>?@^|~";
     const LONGER: &[&str] = &["?<-", "?>=", "?>=?", "<=?", "<?>", ">>=", ".. .."];
     let one = CHARS.chars().map(String::from);
     let two = CHARS
         .chars()
         .flat_map(|a| CHARS.chars().map(move |b| format!("{a}{b}")));
-    let operators: Vec<String> = one
-        .chain(two)
+    one.chain(two)
         .chain(LONGER.iter().map(|&op| op.to_owned()))
         .chain(bracket_operators())
-        .collect();
+        .collect()
+}
+
+/// No [`Ident`] is spelled as an operator is. The normalised AST holds an
+/// operator as the source spells it, so were `?` an identifier, the operator
+/// of `let (?) a b = …` would read as one, and print as ``` ``?`` ```, a name
+/// F# compiles as itself and not as `op_Dynamic`. Over [`operators`], wherever
+/// FCS's parser takes the operator: at a function, a value, a parameter and a
+/// use.
+#[test]
+fn no_identifier_is_spelled_as_an_operator() {
+    let operators = operators();
     let lang = DefaultVersion::LANGUAGE;
     let read = par_map(operators.len(), |i| {
         // Spaces, as `(*` opens a comment.

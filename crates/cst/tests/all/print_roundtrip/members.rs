@@ -15,9 +15,8 @@
 //!   themselves, checks as the text does ([`super::check_level`]), at the
 //!   version the comparison is made at, and checks with no error at every
 //!   version. The same is held of every small argument with parentheses at
-//!   any of its positions ([`argument_spellings`]), and no member named by an
-//!   operator is read as one named by the operator's characters
-//!   ([`operator_names`]).
+//!   any of its positions ([`argument_spellings`]), and no operator that names a
+//!   member or an argument is read as an identifier of its characters.
 //! * **Which names its parameters may bind** ([`param_lists`]). Whatever list
 //!   the tree admits, FCS's checker accepts, and the tree admits every list
 //!   that spells no name twice and none F# may make up.
@@ -35,6 +34,7 @@ use borzoi_print::version::{
 use super::check::check_text_errors;
 use super::check_level::{Check, Clean, Currency, SourceKind, check, compare};
 use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict};
+use super::names::operators;
 use super::{fcs_record_at, round_trips};
 use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
 use crate::common::{fcs_parse_had_errors, par_map};
@@ -517,49 +517,42 @@ fn an_arguments_parentheses_are_kept_or_declined() {
     }
 }
 
-/// Every operator of up to two characters, and the longer ones F#'s lexer
-/// names one by one.
-fn operator_names() -> Vec<String> {
-    const CHARS: &str = "!$%&*+-./:<=>?@^|~";
-    const LONGER: &[&str] = &[
-        "?<-", "?>=", "?>=?", "<=?", "<?>", ".. ..", ".[]", ".()", ".()<-", ".[]<-", ".[,]",
-        ".[,]<-", ".[,,]", ".[..]", ".[..,..]",
-    ];
-    let one = CHARS.chars().map(String::from);
-    let two = CHARS
-        .chars()
-        .flat_map(|a| CHARS.chars().map(move |b| format!("{a}{b}")));
-    let longer = LONGER.iter().map(|&op| op.to_owned());
-    one.chain(two).chain(longer).collect()
-}
-
-/// A member an operator names, `static member (+) …`, is declined: F# gives
-/// it the operator's compiled name, and the tree's name is an identifier.
+/// A member an operator names, `static member (+) …`, or whose argument is
+/// one, is declined: F# gives it the operator's compiled name, and the tree's
+/// name is an identifier.
 #[test]
-fn a_member_named_by_an_operator_is_declined() {
+fn a_member_or_argument_named_by_an_operator_is_declined() {
     let lang = DefaultVersion::LANGUAGE;
-    let names = operator_names();
+    let names = operators();
     let read = par_map(names.len(), |i| {
         // Spaces, as `(*` opens a comment.
-        let text = format!(
-            "{RECORD}    static member ( {} ) (a : T, b : T) = a\n",
-            names[i]
-        );
-        let json = fcs_record_at(&text, lang);
-        if fcs_parse_had_errors(&json) {
-            return None;
-        }
-        let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
-        Some((read.is_err(), names[i].clone()))
+        let op = format!("( {} )", names[i]);
+        let sites = [
+            format!("{op} (a : T, b : T) = a"),
+            format!("{op} = 1"),
+            format!("M {op} = 1"),
+            format!("M (a, {op}) = 1"),
+        ];
+        sites.map(|member| {
+            let text = format!("{RECORD}    static member {member}\n");
+            let json = fcs_record_at(&text, lang);
+            if fcs_parse_had_errors(&json) {
+                return None;
+            }
+            let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
+            Some(read.is_err())
+        })
     });
-    let read: Vec<(bool, String)> = read.into_iter().flatten().collect();
-    let admitted: Vec<&String> = read.iter().filter(|(d, _)| !d).map(|(_, n)| n).collect();
-    assert!(admitted.is_empty(), "read as an identifier: {admitted:?}");
-    for op in ["+", "?", "?<-", "<=?"] {
-        assert!(
-            read.iter().any(|(_, name)| name == op),
-            "FCS's parser refuses {op}"
-        );
+    let admitted = names
+        .iter()
+        .zip(&read)
+        .filter(|(_, sites)| sites.contains(&Some(false)))
+        .map(|(name, sites)| format!("({name}) is read as an identifier: {sites:?}"))
+        .collect();
+    report(admitted);
+    for op in ["+", "?", "?<-", ".[]"] {
+        let i = names.iter().position(|name| name == op).expect("listed");
+        assert_eq!(read[i], [Some(true); 4], "FCS's parser refuses {op}");
     }
 }
 
