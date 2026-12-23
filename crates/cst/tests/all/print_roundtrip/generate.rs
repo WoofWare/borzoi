@@ -455,9 +455,7 @@ fn binding<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Binding<V>
 
 /// A `let` group an expression or computation expression takes.
 fn local_bindings<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<LocalBindings<V>> {
-    let_bindings(expr)
-        .prop_filter_map("access or attributes", |b| LocalBindings::new(b).ok())
-        .boxed()
+    let_bindings(expr).prop_map(LocalBindings::new).boxed()
 }
 
 fn let_bindings<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<LetBindings<V>> {
@@ -887,14 +885,13 @@ fn exception() -> BoxedStrategy<ExceptionDefn> {
         .boxed()
 }
 
-/// `decls` as a module's body, recursive if `is_rec` and F# admits them as a
-/// recursive group.
-fn module_body<V: Version>() -> impl Fn((bool, ModuleDecls<V>)) -> Option<ModuleBody<V>> {
+/// `decls` as a module's body, recursive if `is_rec`.
+fn module_body<V: Version>() -> impl Fn((bool, ModuleDecls<V>)) -> ModuleBody<V> {
     |(is_rec, decls)| {
         if is_rec {
-            RecDecls::new(decls).ok().map(ModuleBody::Rec)
+            ModuleBody::Rec(RecDecls::new(decls))
         } else {
-            Some(ModuleBody::NonRec(decls))
+            ModuleBody::NonRec(decls)
         }
     }
 }
@@ -937,9 +934,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
 fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
     let leaf = prop_oneof![
         4 => let_bindings(expr())
-            .prop_filter_map("F# refuses the group in a module", |b| {
-                ModuleBindings::new(b).ok().map(ModuleDecl::Let)
-            }),
+            .prop_map(|b| ModuleDecl::Let(ModuleBindings::new(b))),
         2 => expr().prop_map(ModuleDecl::Expr),
         1 => long_ident().prop_map(ModuleDecl::Open),
         1 => (ident(), long_ident())
@@ -953,8 +948,7 @@ fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
             attributes(expr()),
             access(),
             entity_name(),
-            (any::<bool>(), declaration_list(inner))
-                .prop_filter_map("F# refuses the recursive group", module_body()),
+            (any::<bool>(), declaration_list(inner)).prop_map(module_body()),
         )
             .prop_map(|(attributes, access, name, body)| {
                 ModuleDecl::NestedModule(NestedModule {
@@ -985,8 +979,7 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
             attributes(expr()),
             access(),
             entity_path(),
-            (any::<bool>(), decls())
-                .prop_filter_map("F# refuses the recursive group", module_body()),
+            (any::<bool>(), decls()).prop_map(module_body()),
         )
             .prop_map(|(attributes, access, name, body)| {
                 ImplFile::NamedModule(NamedModule {
@@ -1010,12 +1003,9 @@ pub fn namespace_sections<V: Version>() -> BoxedStrategy<Vec1<Namespace<V>>> {
                 1 => Just(NamespaceName::Global),
                 3 => entity_path().prop_map(NamespaceName::Named),
             ],
-            (any::<bool>(), decls())
-                .prop_filter_map("F# refuses the recursive group", module_body()),
+            (any::<bool>(), decls()).prop_map(module_body()),
         )
-            .prop_filter_map("a namespace holding a value", |(name, body)| {
-                Namespace::new(name, body).ok()
-            }),
+            .prop_map(|(name, body)| Namespace::new(name, body)),
         1..=2,
     )
     .prop_map(|sections| Vec1::from_vec(sections).expect("non-empty"))

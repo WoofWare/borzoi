@@ -906,17 +906,16 @@ fn let_file<V: Version>(is_rec: bool) -> ImplFile<V> {
         LetBindings::NonRec(Box::new(wildcard_binding()))
     };
     expr_file(Expr::LetIn {
-        bindings: LocalBindings::new(group).expect("a group F# admits in an expression"),
+        bindings: LocalBindings::new(group),
         body: Box::new(unit()),
     })
 }
 
 /// `let _ = ()`, a module's.
 fn module_let<V: Version>() -> ModuleDecl<V> {
-    ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(wildcard_binding())))
-            .expect("a group F# admits in a module"),
-    )
+    ModuleDecl::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(
+        wildcard_binding(),
+    ))))
 }
 
 /// `module name = body`.
@@ -931,10 +930,7 @@ fn module<V: Version>(name: &str, body: ModuleBody<V>) -> ModuleDecl<V> {
 
 /// `module rec M = decl`.
 fn recursive_module<V: Version>(decl: ModuleDecl<V>) -> ModuleDecl<V> {
-    module(
-        "M",
-        ModuleBody::Rec(RecDecls::new(one_list(vec![decl])).expect("a recursive group")),
-    )
+    module("M", ModuleBody::Rec(RecDecls::new(one_list(vec![decl]))))
 }
 
 /// `(e : int)`.

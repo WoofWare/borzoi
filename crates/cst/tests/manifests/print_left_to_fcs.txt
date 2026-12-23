@@ -491,16 +491,16 @@ UnusedTypar @ 7.0	text=FS0035; ours=built; printing=FS0035, reads back
 UnusedTypar @ 8.0	text=FS0035; ours=built; printing=FS0035, reads back
 UnusedTypar @ 9.0	text=FS0035; ours=built; printing=FS0035, reads back
 UnusedTypar @ preview	text=FS0035; ours=built; printing=FS0035, reads back
-ValueInNamespace: (()) @ 10.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 11.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 4.6	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 4.7	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 5.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 6.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 7.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 8.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ 9.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: (()) @ preview	text=FS0201; ours=declined(namespace: a value)
+ValueInNamespace: (()) @ 10.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 11.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 4.6	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 4.7	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 5.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 6.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 7.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 8.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ 9.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (()) @ preview	text=FS0201; ours=declined(namespace: a unit in parentheses)
 ValueInNamespace: () @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 ValueInNamespace: () @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 ValueInNamespace: () @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -511,36 +511,46 @@ ValueInNamespace: () @ 7.0	text=accepted; ours=built; printing=accepted, reads b
 ValueInNamespace: () @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 ValueInNamespace: () @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 ValueInNamespace: () @ preview	text=accepted; ours=built; printing=accepted, reads back
-ValueInNamespace: a let @ 10.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 11.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 4.6	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 4.7	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 5.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 6.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 7.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 8.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ 9.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: a let @ preview	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 10.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 11.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 4.6	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 4.7	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 5.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 6.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 7.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 8.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ 9.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: an expression @ preview	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 10.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 11.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 4.6	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 4.7	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 5.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 6.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 7.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 8.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ 9.0	text=FS0201; ours=declined(namespace: a value)
-ValueInNamespace: do (()) @ preview	text=FS0201; ours=declined(namespace: a value)
+ValueInNamespace: (do ()) @ 10.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 11.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 4.6	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 4.7	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 5.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 6.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 7.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 8.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ 9.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: (do ()) @ preview	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: a let @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: a let @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: an expression @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+ValueInNamespace: do (()) @ 10.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 11.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 4.6	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 4.7	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 5.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 6.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 7.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 8.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ 9.0	text=FS0201; ours=declined(namespace: a unit in parentheses)
+ValueInNamespace: do (()) @ preview	text=FS0201; ours=declined(namespace: a unit in parentheses)
 ValueInNamespace: do () @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 ValueInNamespace: do () @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 ValueInNamespace: do () @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -581,96 +591,96 @@ admitted_anywhere: a recursive _ @ 7.0	text=accepted; ours=built; printing=accep
 admitted_anywhere: a recursive _ @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 admitted_anywhere: a recursive _ @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 admitted_anywhere: a recursive _ @ preview	text=accepted; ours=built; printing=accepted, reads back
-admitted_anywhere: a recursive mutable @ 10.0	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 11.0	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 4.6	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 4.7	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 5.0	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 6.0	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 7.0	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 8.0	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ 9.0	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive mutable @ preview	text=FS0874; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 10.0	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 11.0	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 4.6	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 4.7	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 5.0	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 6.0	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 7.0	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 8.0	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ 9.0	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: a recursive pattern @ preview	text=FS3521; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 10.0	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 11.0	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 4.6	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 4.7	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 5.0	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 6.0	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 7.0	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 8.0	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ 9.0	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline mutable @ preview	text=FS0829 FS0832 FS3151; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 10.0	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 11.0	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 4.6	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 4.7	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 5.0	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 6.0	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 7.0	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 8.0	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ 9.0	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline pattern @ preview	text=FS0832 FS0851; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 10.0	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 11.0	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 4.6	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 4.7	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 5.0	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 6.0	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 7.0	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 8.0	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ 9.0	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an inline value @ preview	text=FS0832; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 10.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 11.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 4.6	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 4.7	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 5.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 6.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 7.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 8.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ 9.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside its op_ name @ preview	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 10.0	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 11.0	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 4.6	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 4.7	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 5.0	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 6.0	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 7.0	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 8.0	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ 9.0	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: an operator beside op_ @ preview	text=accepted; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 10.0	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 11.0	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 4.6	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 4.7	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 5.0	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 6.0	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 7.0	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 8.0	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ 9.0	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: null @ preview	text=FS0873; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 10.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 11.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 4.6	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 4.7	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 5.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 6.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 7.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 8.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ 9.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
-admitted_anywhere: one name twice @ preview	text=FS0037; ours=declined(let: a group F# refuses in a module)
+admitted_anywhere: a recursive mutable @ 10.0	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 11.0	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 4.6	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 4.7	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 5.0	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 6.0	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 7.0	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 8.0	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ 9.0	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive mutable @ preview	text=FS0874; ours=built; printing=FS0874, reads back
+admitted_anywhere: a recursive pattern @ 10.0	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 11.0	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 4.6	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 4.7	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 5.0	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 6.0	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 7.0	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 8.0	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ 9.0	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: a recursive pattern @ preview	text=FS3521; ours=built; printing=FS3521, reads back
+admitted_anywhere: an inline mutable @ 10.0	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 11.0	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 4.6	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 4.7	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 5.0	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 6.0	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 7.0	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 8.0	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ 9.0	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline mutable @ preview	text=FS0829 FS0832 FS3151; ours=built; printing=FS0829 FS0832 FS3151, reads back
+admitted_anywhere: an inline pattern @ 10.0	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 11.0	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 4.6	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 4.7	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 5.0	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 6.0	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 7.0	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 8.0	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ 9.0	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline pattern @ preview	text=FS0832 FS0851; ours=built; printing=FS0832 FS0851, reads back
+admitted_anywhere: an inline value @ 10.0	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 11.0	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 4.6	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 4.7	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 5.0	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 6.0	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 7.0	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 8.0	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ 9.0	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an inline value @ preview	text=FS0832; ours=built; printing=FS0832, reads back
+admitted_anywhere: an operator beside its op_ name @ 10.0	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 11.0	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 4.6	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 4.7	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 5.0	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 6.0	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 7.0	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 8.0	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ 9.0	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside its op_ name @ preview	text=FS0037; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 4.7	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 5.0	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 6.0	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 7.0	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 8.0	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ 9.0	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: an operator beside op_ @ preview	text=accepted; ours=declined(module: a value whose name starts op_)
+admitted_anywhere: null @ 10.0	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 11.0	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 4.6	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 4.7	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 5.0	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 6.0	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 7.0	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 8.0	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ 9.0	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: null @ preview	text=FS0873; ours=built; printing=FS3521, reads back
+admitted_anywhere: one name twice @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+admitted_anywhere: one name twice @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 distinct names: T beside T<'a> @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 distinct names: T beside T<'a> @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 distinct names: T beside T<'a> @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -691,6 +701,306 @@ distinct names: a type beside a module of its name @ 7.0	text=accepted; ours=bui
 distinct names: a type beside a module of its name @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 distinct names: a type beside a module of its name @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 distinct names: a type beside a module of its name @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a namespace: abbreviation @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: abbreviation @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a namespace: do () @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do () @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: do (u) @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: do (u) @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: exception @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a namespace: exception @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: exception @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: expression @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: expression @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: let @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in a namespace: module @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a namespace: module @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: module @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a namespace: open @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: open @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a namespace: type @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: type @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a namespace: unit @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a namespace: unit @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a recursive namespace: abbreviation @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: abbreviation @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a recursive namespace: do () @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do () @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: do (u) @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: do (u) @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: exception @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a recursive namespace: exception @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: exception @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: expression @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: expression @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: let @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in a recursive namespace: module @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a recursive namespace: module @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: module @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a recursive namespace: open @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: open @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a recursive namespace: type @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: type @ preview	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in a recursive namespace: unit @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in a recursive namespace: unit @ preview	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in the global namespace: abbreviation @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: abbreviation @ preview	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in the global namespace: do () @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do () @ preview	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: do (u) @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: do (u) @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: exception @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in the global namespace: exception @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: exception @ preview	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: expression @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: expression @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 10.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 11.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 4.6	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 4.7	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 5.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 6.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 7.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 8.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ 9.0	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: let @ preview	text=FS0201; ours=built; printing=FS0201, reads back
+in the global namespace: module @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in the global namespace: module @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: module @ preview	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in the global namespace: open @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: open @ preview	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in the global namespace: type @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: type @ preview	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+in the global namespace: unit @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+in the global namespace: unit @ preview	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 is_literal_shaped: an if before implicit yields @ 4.6	text=FS0035; ours=built; printing=FS0035, reads back
@@ -1581,66 +1891,66 @@ issue 1675: a CompiledName type before its name, in sections @ 7.0	text=FS0037; 
 issue 1675: a CompiledName type before its name, in sections @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
 issue 1675: a CompiledName type before its name, in sections @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
 issue 1675: a CompiledName type before its name, in sections @ preview	text=FS0037; ours=built; printing=FS0037, reads back
-local: a recursive mutable @ 10.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 11.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 4.6	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 4.7	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 5.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 6.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 7.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 8.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ 9.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive mutable @ preview	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 10.0	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 11.0	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 4.6	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 4.7	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 5.0	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 6.0	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 7.0	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 8.0	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ 9.0	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: a recursive pattern @ preview	text=FS3521; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 10.0	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 11.0	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 4.6	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 4.7	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 5.0	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 6.0	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 7.0	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 8.0	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ 9.0	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an access modifier @ preview	text=FS0646; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 10.0	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 11.0	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 4.6	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 4.7	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 5.0	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 6.0	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 7.0	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 8.0	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ 9.0	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an attribute @ preview	text=FS0824; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 10.0	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 11.0	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 4.6	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 4.7	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 5.0	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 6.0	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 7.0	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 8.0	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ 9.0	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: an inline value @ preview	text=FS0832; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 10.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 11.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 4.6	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 4.7	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 5.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 6.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 7.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 8.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ 9.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-local: one name twice @ preview	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
+local: a recursive mutable @ 10.0	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 11.0	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 4.6	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 4.7	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 5.0	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 6.0	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 7.0	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 8.0	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ 9.0	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive mutable @ preview	text=FS0874; ours=built; printing=FS0874, reads back
+local: a recursive pattern @ 10.0	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 11.0	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 4.6	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 4.7	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 5.0	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 6.0	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 7.0	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 8.0	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ 9.0	text=FS3521; ours=built; printing=FS3521, reads back
+local: a recursive pattern @ preview	text=FS3521; ours=built; printing=FS3521, reads back
+local: an access modifier @ 10.0	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 11.0	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 4.6	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 4.7	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 5.0	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 6.0	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 7.0	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 8.0	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ 9.0	text=FS0646; ours=built; printing=FS0646, reads back
+local: an access modifier @ preview	text=FS0646; ours=built; printing=FS0646, reads back
+local: an attribute @ 10.0	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 11.0	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 4.6	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 4.7	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 5.0	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 6.0	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 7.0	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 8.0	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ 9.0	text=FS0824; ours=built; printing=FS0824, reads back
+local: an attribute @ preview	text=FS0824; ours=built; printing=FS0824, reads back
+local: an inline value @ 10.0	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 11.0	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 4.6	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 4.7	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 5.0	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 6.0	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 7.0	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 8.0	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ 9.0	text=FS0832; ours=built; printing=FS0832, reads back
+local: an inline value @ preview	text=FS0832; ours=built; printing=FS0832, reads back
+local: one name twice @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+local: one name twice @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 needs_parentheses: ( * ) after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: ( * ) after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: ( * ) after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
@@ -2311,56 +2621,56 @@ reads_as_expression: | @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0
 reads_as_expression: | @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
 reads_as_expression: | @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
 reads_as_expression: | @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
-rec_group_admits: a mutable @ 10.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 11.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 4.6	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 4.7	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 5.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 6.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 7.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 8.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ 9.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable @ preview	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 10.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 11.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 4.6	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 4.7	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 5.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 6.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 7.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 8.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ 9.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a mutable in a nested module @ preview	text=FS0874; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 10.0	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 11.0	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 4.6	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 4.7	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 5.0	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 6.0	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 7.0	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 8.0	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ 9.0	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: a pattern @ preview	text=FS3521; ours=declined(module rec: a mutable or pattern let)
-rec_group_admits: an abbreviation after a declaration @ 10.0	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 11.0	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 4.6	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 4.7	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 5.0	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 6.0	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 7.0	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 8.0	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ 9.0	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an abbreviation after a declaration @ preview	text=FS3201; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 10.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 11.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 4.6	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 4.7	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 5.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 6.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 7.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 8.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ 9.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-rec_group_admits: an open after a declaration @ preview	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
+rec_group_admits: a mutable @ 10.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 11.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 4.6	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 4.7	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 5.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 6.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 7.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 8.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ 9.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable @ preview	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 10.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 11.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 4.6	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 4.7	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 5.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 6.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 7.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 8.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ 9.0	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a mutable in a nested module @ preview	text=FS0874; ours=built; printing=FS0874, reads back
+rec_group_admits: a pattern @ 10.0	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 11.0	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 4.6	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 4.7	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 5.0	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 6.0	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 7.0	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 8.0	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ 9.0	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: a pattern @ preview	text=FS3521; ours=built; printing=FS3521, reads back
+rec_group_admits: an abbreviation after a declaration @ 10.0	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 11.0	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 4.6	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 4.7	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 5.0	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 6.0	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 7.0	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 8.0	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ 9.0	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an abbreviation after a declaration @ preview	text=FS3201; ours=built; printing=FS3201, reads back
+rec_group_admits: an open after a declaration @ 10.0	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 11.0	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 4.6	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 4.7	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 5.0	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 6.0	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 7.0	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 8.0	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ 9.0	text=FS3200; ours=built; printing=FS3200, reads back
+rec_group_admits: an open after a declaration @ preview	text=FS3200; ours=built; printing=FS3200, reads back
 recursive: XException before exception X @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 recursive: XException before exception X @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 recursive: XException before exception X @ 4.6	text=accepted; ours=built; printing=accepted, reads back

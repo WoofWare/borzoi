@@ -22,12 +22,12 @@ use borzoi_print::names::{
 };
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
-    ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat,
-    ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls,
-    RecordField, Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg, Float32,
+    Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
+    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
+    NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField,
+    Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
+    UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -165,18 +165,17 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
                     NamedKind::GlobalNamespace => NamespaceName::Global,
                     NamedKind::Module => return decline("file shape"),
                 };
-                // A namespace holds no value (FS0201): each `let` or
-                // expression in one, but a bare `()` or `do ()`, is dropped
-                // on its own, judged as written, before lowering strips its
-                // parentheses.
+                // A unit in parentheses is dropped on its own, judged as
+                // written, before lowering strips its parentheses.
                 let (taken, values): (Vec<&NormalisedDecl>, Vec<&NormalisedDecl>) =
                     m.decls.iter().partition(|d| namespace_takes(d));
-                tally
-                    .dropped
-                    .extend(values.iter().map(|_| Decline("namespace: a value")));
+                tally.dropped.extend(
+                    values
+                        .iter()
+                        .map(|_| Decline("namespace: a unit in parentheses")),
+                );
                 let decls = decls_lossy(taken, tally, m.is_rec);
-                namespaces
-                    .push(Namespace::new(name, module_body(m.is_rec, decls)?).map_err(refused)?);
+                namespaces.push(Namespace::new(name, module_body(m.is_rec, decls)?));
             }
             let sections = Vec1::from_vec(namespaces).ok_or(Decline("file shape"))?;
             Ok(ImplFile::Namespaces(Sections::new(sections)))
@@ -194,28 +193,11 @@ fn decls_lossy<'a, V: Version>(
     tally: &mut Tally,
     in_rec: bool,
 ) -> ModuleDecls<V> {
-    // In a recursive group, the rank of the last declaration kept: opens
-    // first, then module abbreviations, then the rest.
-    let rank_after = |d: &ModuleDecl<V>, rank: u8| {
-        if in_rec {
-            rec_rank_after(d, rank)
-        } else {
-            Ok(rank)
-        }
-    };
     let mut out = ModuleDecls::default();
-    let mut rank = 0;
     for (d, inner) in decls.into_iter().map(|d| lower_one(d, in_rec)) {
-        let kept = d.and_then(|d| {
-            let after = rank_after(&d, rank)?;
-            out.push(d).map_err(|(why, _)| refused(why))?;
-            Ok(after)
-        });
+        let kept = d.and_then(|d| out.push(d).map_err(|_| OP_PREFIXED_VALUE));
         match kept {
-            Ok(after) => {
-                keep(tally, inner);
-                rank = after;
-            }
+            Ok(()) => keep(tally, inner),
             Err(d) => lose(tally, d, inner),
         }
     }
@@ -281,42 +263,29 @@ fn lose(tally: &mut Tally, why: Decline, inner: Option<Tally>) {
     }
 }
 
-/// Whether a namespace takes `d` as written: anything but a `let` or an
-/// expression, and of expressions only a bare `()` or `do ()` (FS0201).
+/// Whether a namespace takes `d` as the tree prints it: anything but a `()`
+/// or `do ()` written with parentheses anywhere (`(())`, `do (())`,
+/// `(do ())`). F# refuses those there (FS0201), as it does any expression
+/// but a bare `()` or `do ()`, and the printer writes them bare, a program F#
+/// takes.
 fn namespace_takes(d: &NormalisedDecl) -> bool {
     use NormalisedExpr as E;
-    let unit = |e: &E| matches!(e, E::Const(NormalisedConst::Unit));
+    fn stripped(mut e: &NormalisedExpr) -> &NormalisedExpr {
+        while let NormalisedExpr::Paren(inner) = e {
+            e = inner;
+        }
+        e
+    }
+    let unit = |e: &E| matches!(stripped(e), E::Const(NormalisedConst::Unit));
     match d {
-        NormalisedDecl::Let { .. } => false,
-        NormalisedDecl::Expr(e) => unit(e) || matches!(e, E::Do(inner) if unit(inner)),
+        NormalisedDecl::Expr(e) => {
+            let unit_like = unit(e) || matches!(stripped(e), E::Do(inner) if unit(inner));
+            let bare = matches!(e, E::Const(NormalisedConst::Unit))
+                || matches!(e, E::Do(inner) if matches!(**inner, E::Const(NormalisedConst::Unit)));
+            !unit_like || bare
+        }
         _ => true,
     }
-}
-
-/// The rank a recursive group reaches after `d`, or why the group refuses
-/// it: an open or module abbreviation after a declaration of a later rank
-/// (FS3200, FS3201), or a mutable or pattern `let` (FS0874, FS3521). Each
-/// such declaration is dropped alone, so its module's others are kept.
-fn rec_rank_after<V: Version>(d: &ModuleDecl<V>, rank: u8) -> L<u8> {
-    let this = match d {
-        ModuleDecl::Open(_) => 0,
-        ModuleDecl::ModuleAbbrev { .. } => 1,
-        _ => 2,
-    };
-    if this < rank {
-        return decline("module rec: an open or abbreviation after a declaration");
-    }
-    if let ModuleDecl::Let(group) = d {
-        let refused = group.bindings().as_slice().iter().any(|b| match b.head() {
-            BindingHead::Name { is_mutable, .. } => *is_mutable,
-            BindingHead::Function { .. } => false,
-            BindingHead::Pattern(p) => !matches!(p.pat(), Pat::Wildcard),
-        });
-        if refused {
-            return decline("module rec: a mutable or pattern let");
-        }
-    }
-    Ok(this)
 }
 
 /// A declaration, `in_rec` if it sits in a recursive module.
@@ -325,9 +294,7 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
         NormalisedDecl::Expr(e) => Ok(ModuleDecl::Expr(expr(e)?)),
         NormalisedDecl::Let { is_rec, bindings } => {
             let group = let_bindings(*is_rec, in_rec, bindings)?;
-            ModuleBindings::new(group)
-                .map(ModuleDecl::Let)
-                .map_err(|_| Decline("let: a group F# refuses in a module"))
+            Ok(ModuleDecl::Let(ModuleBindings::new(group)))
         }
         NormalisedDecl::Open {
             target: NormalisedOpenTarget::ModuleOrNamespace(path),
@@ -418,18 +385,12 @@ fn module_body<V: Version>(is_rec: bool, decls: ModuleDecls<V>) -> L<ModuleBody<
     if !is_rec {
         return Ok(ModuleBody::NonRec(decls));
     }
-    RecDecls::new(decls)
-        .map(ModuleBody::Rec)
-        .map_err(|_| Decline("module rec: declarations out of order, or a mutable"))
+    Ok(ModuleBody::Rec(RecDecls::new(decls)))
 }
 
-/// What a declaration constructor's refusal declines.
-pub fn refused(r: DeclRefusal) -> Decline {
-    Decline(match r {
-        DeclRefusal::ValueInNamespace => "namespace: a value",
-        DeclRefusal::UnmodelledName(_) => "module: a value whose name starts op_",
-    })
-}
+/// What the lowering declines of a value whose name starts `op_`, which a
+/// declaration list refuses ([`ModuleDecls::push`]).
+pub const OP_PREFIXED_VALUE: Decline = Decline("module: a value whose name starts op_");
 
 fn typar_decl(t: &NormalisedTypar) -> L<TyparName> {
     if t.head_type || !t.attributes.is_empty() || !t.intersection_constraints.is_empty() {
@@ -1017,8 +978,7 @@ fn comp<V: Version, K: Context>(e: &NormalisedExpr) -> L<Comp<V, K>> {
 
 /// A `let` group in an expression or a computation expression.
 fn local_bindings<V: Version>(is_rec: bool, bindings: &[NormalisedBinding]) -> L<LocalBindings<V>> {
-    LocalBindings::new(let_bindings(is_rec, false, bindings)?)
-        .map_err(|_| Decline("local binding: a group F# refuses in an expression"))
+    Ok(LocalBindings::new(let_bindings(is_rec, false, bindings)?))
 }
 
 /// A list's or array's body: a whole range, a literal's elements, or a
@@ -1753,13 +1713,13 @@ mod tests {
     }
 
     #[test]
-    fn a_recursive_group_drops_only_what_it_refuses() {
+    fn a_recursive_group_keeps_what_f_sharp_refuses_in_one() {
         let tally = lossy(
             "namespace rec A\nmodule M =\n    let mutable x = 1\n    let y = 2\n    open System\nnamespace B\ntype T = int\n",
         );
         assert_eq!(
             (tally.kept, tally.dropped.len()),
-            (2, 2),
+            (4, 0),
             "{:?}",
             tally.dropped
         );
@@ -1779,11 +1739,11 @@ mod tests {
     }
 
     #[test]
-    fn a_namespace_drops_only_its_values() {
+    fn a_namespace_keeps_its_values() {
         let tally = lossy("namespace N\nlet x = 1\ntype T = int\n");
         assert_eq!(
             (tally.kept, tally.dropped.len()),
-            (1, 1),
+            (2, 0),
             "{:?}",
             tally.dropped
         );
@@ -1801,13 +1761,13 @@ mod tests {
     }
 
     #[test]
-    fn an_open_after_a_module_in_a_recursive_group_drops_alone() {
+    fn an_open_after_a_module_in_a_recursive_group_is_kept() {
         let tally = lossy(
             "module rec M =\n    module N =\n        let y = 1\n    open System\n    let x = 1\n",
         );
         assert_eq!(
             (tally.kept, tally.dropped.len()),
-            (2, 1),
+            (3, 0),
             "{:?}",
             tally.dropped
         );

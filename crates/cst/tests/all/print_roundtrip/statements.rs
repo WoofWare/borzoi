@@ -252,10 +252,7 @@ fn local_groups<V: Version>(binding: Binding<V>) -> Vec<LocalBindings<V>> {
             false,
         ))),
     ];
-    groups
-        .into_iter()
-        .map(|g| LocalBindings::new(g).expect("a local binding"))
-        .collect()
+    groups.into_iter().map(|g| LocalBindings::new(g)).collect()
 }
 
 /// Bodies worth nesting: each statement shape alone and followed by another,
@@ -347,8 +344,8 @@ fn nestings_before_a_sign<V: Version, K: Context>() -> Vec<Comp<V, K>> {
 /// `let x () = e`: a function, so a body that never yields, whose element
 /// type is generic, is not a value the checker must generalise.
 fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
-    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(super::binding(
+    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(ModuleBindings::new(
+        LetBindings::NonRec(Box::new(super::binding(
             Vec::new(),
             false,
             BindingHead::Function {
@@ -357,9 +354,8 @@ fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
                 params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
             },
             e,
-        ))))
-        .expect("a module's group"),
-    )]))
+        ))),
+    ))]))
 }
 
 /// The table's files at `V`: each nesting in `builder { }`, `[ ]` and
@@ -772,8 +768,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
                     name: ValueName::Ident(ident("y")),
                 },
                 name("a"),
-            ))))
-            .expect("a local binding"),
+            )))),
             body: n(),
         },
         Expr::Sequential(n(), n()),
@@ -891,5 +886,196 @@ fn every_expression_form_is_a_statement_where_the_tree_takes_it() {
     let mut failures = every_expression_is_a_statement::<V4_6>();
     failures.extend(every_expression_is_a_statement::<V4_7>());
     failures.extend(every_expression_is_a_statement::<Preview>());
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Each place an attribute list prints, with one attribute whose argument
+/// holds `let [<B>] y = a in y`: a module's `let`, `let rec` and `and`; a
+/// type and a type's `and`; a nested module and a file's module; and a local
+/// `let` in an expression, a builder's body and a list's. FCS's offside rule
+/// misreads that argument after a `module` keyword, which is why a module's
+/// attributes print on a line of their own (`print.rs`'s `attribute_line`);
+/// each must read back as its tree.
+fn attribute_table<V: Version>() -> Vec<(&'static str, ImplFile<V>)> {
+    use borzoi_print::names::{EntityName, EntityPath};
+    use borzoi_print::tree::{
+        Attribute, AttributeArgs, ModuleBody, NamedModule, NestedModule, Params, RecDecls,
+        TypeDefn, TypeRepr,
+    };
+
+    let attr = |n: &str, arg: Expr<V>| Attribute {
+        name: LongIdent::single(ident(n)),
+        args: AttributeArgs::Value(arg),
+    };
+    let named = |n: &str, attributes: Vec<Attribute<V>>, body: Expr<V>| {
+        Binding::new(
+            attributes,
+            false,
+            BindingHead::Name {
+                is_mutable: false,
+                access: None,
+                name: ValueName::Ident(ident(n)),
+            },
+            body,
+        )
+    };
+    let inner = || Expr::LetIn {
+        bindings: LocalBindings::new(LetBindings::NonRec(Box::new(named(
+            "y",
+            vec![attr("B", Expr::Const(Const::Unit))],
+            name("a"),
+        )))),
+        body: Box::new(name("y")),
+    };
+    let marked = || vec![attr("A", inner())];
+    let function = |n: &str, attributes: Vec<Attribute<V>>| {
+        Binding::new(
+            attributes,
+            false,
+            BindingHead::Function {
+                access: None,
+                name: ValueName::Ident(ident(n)),
+                params: Params::new(Vec1::new(var("p"), Vec::new())).expect("a parameter"),
+            },
+            name("p"),
+        )
+    };
+    let entity = |n: &str| EntityName::new(ident(n)).expect("an entity's name");
+    let defn = |n: &str, attributes: Vec<Attribute<V>>| {
+        TypeDefn::new(
+            attributes,
+            None,
+            entity(n),
+            Vec::new(),
+            TypeRepr::Abbrev(Type::Name(LongIdent::single(ident("int")))),
+        )
+    };
+    let module_let =
+        |b: Binding<V>| ModuleDecl::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(b))));
+    let anon = |decls: Vec<ModuleDecl<V>>| ImplFile::AnonModule(super::one_list(decls));
+    let local = || {
+        LocalBindings::new(LetBindings::NonRec(Box::new(named(
+            "z",
+            marked(),
+            name("a"),
+        ))))
+    };
+    let x = |e: Expr<V>| module_let(named("x", Vec::new(), e));
+    let out = vec![
+        (
+            "let",
+            anon(vec![module_let(named("x", marked(), name("a")))]),
+        ),
+        (
+            "let rec",
+            anon(vec![ModuleDecl::Let(ModuleBindings::new(
+                LetBindings::Rec(Vec1::new(function("f", marked()), Vec::new())),
+            ))]),
+        ),
+        (
+            "and",
+            anon(vec![ModuleDecl::Let(ModuleBindings::new(
+                LetBindings::Rec(Vec1::new(
+                    function("f", Vec::new()),
+                    vec![function("g", marked())],
+                )),
+            ))]),
+        ),
+        (
+            "type",
+            anon(vec![ModuleDecl::Types(Vec1::new(
+                defn("T", marked()),
+                Vec::new(),
+            ))]),
+        ),
+        (
+            "a type's and",
+            anon(vec![ModuleDecl::Types(Vec1::new(
+                defn("T", Vec::new()),
+                vec![defn("U", marked())],
+            ))]),
+        ),
+        (
+            "a nested module",
+            anon(vec![ModuleDecl::NestedModule(NestedModule {
+                attributes: marked(),
+                access: None,
+                name: entity("M"),
+                body: ModuleBody::NonRec(super::one_list(vec![x(name("a"))])),
+            })]),
+        ),
+        (
+            "a recursive nested module",
+            anon(vec![ModuleDecl::NestedModule(NestedModule {
+                attributes: marked(),
+                access: None,
+                name: entity("M"),
+                body: ModuleBody::Rec(RecDecls::new(super::one_list(vec![x(name("a"))]))),
+            })]),
+        ),
+        (
+            "a file's module",
+            ImplFile::NamedModule(NamedModule {
+                attributes: marked(),
+                access: None,
+                name: EntityPath(Vec1::new(entity("M"), Vec::new())),
+                body: ModuleBody::NonRec(super::one_list(vec![x(name("a"))])),
+            }),
+        ),
+        (
+            "a local let",
+            anon(vec![x(Expr::LetIn {
+                bindings: local(),
+                body: Box::new(name("z")),
+            })]),
+        ),
+        (
+            "a builder's let",
+            anon(vec![x(Expr::Computation {
+                builder: Box::new(name("builder")),
+                body: Box::new(then(CompItem::Let(local()), result::<V, InBuilder>("z"))),
+            })]),
+        ),
+        (
+            "a list's let",
+            anon(vec![x(Expr::List(Some(Box::new(ListBody::Comp(
+                ListComp::new(then(CompItem::Let(local()), result::<V, InCollection>("z")))
+                    .expect("a comprehension"),
+            )))))]),
+        ),
+    ];
+    out
+}
+
+/// What [`attribute_table`] at `V` does not round-trip.
+fn attribute_table_failures<V: Version>() -> Vec<String> {
+    attribute_table::<V>()
+        .iter()
+        .filter_map(|(place, file)| {
+            round_trips(file)
+                .err()
+                .map(|why| format!("at {}, {place}: {why}", V::LANGUAGE))
+        })
+        .collect()
+}
+
+/// A `let` with attributes inside an attribute's argument reads back as its
+/// tree at each place an attribute list prints, at every version, so a
+/// local group's attributes are the compiler's to report (FS0824).
+#[test]
+fn a_let_with_attributes_in_an_attribute_reads_back_everywhere() {
+    let failures: Vec<String> = [
+        attribute_table_failures::<V4_6>(),
+        attribute_table_failures::<V4_7>(),
+        attribute_table_failures::<V5_0>(),
+        attribute_table_failures::<V6_0>(),
+        attribute_table_failures::<V7_0>(),
+        attribute_table_failures::<V8_0>(),
+        attribute_table_failures::<V9_0>(),
+        attribute_table_failures::<V10_0>(),
+        attribute_table_failures::<V11_0>(),
+        attribute_table_failures::<Preview>(),
+    ]
+    .concat();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
