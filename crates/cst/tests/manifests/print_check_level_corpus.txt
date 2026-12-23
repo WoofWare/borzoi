@@ -508,7 +508,6 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch06.fs	
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch07.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch08.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch09.fs	same
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/FunctionArity01.fs	differ uses definitions binders exprs
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/LocalTypeFunctionInIf.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction02.fs	same
