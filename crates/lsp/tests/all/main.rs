@@ -81,6 +81,7 @@ mod served_precedence_abutting_grid;
 mod served_precedence_table;
 mod served_reference_grid;
 mod stale_reference_answers;
+mod stale_reference_sessions;
 mod syntactic_diagnostics_diff;
 mod unbuilt_reference_answers;
 mod walk_stack_bound;
