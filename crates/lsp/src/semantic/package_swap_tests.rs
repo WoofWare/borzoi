@@ -809,6 +809,59 @@ fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
     });
 }
 
+/// What a version's directory gives way to between generations.
+#[derive(Clone, Copy, Debug)]
+enum Gone {
+    Nothing,
+    /// A file of its name.
+    File,
+}
+
+/// A version's directory taken away before a later generation, for nothing or
+/// for a file, and put back or not before the next: the env served is a fresh
+/// server's in each.
+#[test]
+fn an_env_does_not_outlive_a_version_directory_taken_away() {
+    let mut rows: Vec<(Cell, Gone)> = Vec::new();
+    for kind in [Kind::Packages, Kind::Framework] {
+        for swaps in schedules(&[Point::BeforeGeneration(2), Point::BeforeGeneration(3)], 2) {
+            for op in [Op::Rename(Level::Version), Op::Relink(Level::Version)] {
+                for gone in [Gone::Nothing, Gone::File] {
+                    let cell = Cell {
+                        kind,
+                        op,
+                        b_committed: true,
+                        swaps: swaps.clone(),
+                    };
+                    rows.push((cell, gone));
+                }
+            }
+        }
+    }
+    let cells: Vec<Cell> = rows.iter().map(|(cell, _)| cell.clone()).collect();
+    let (_tmp, root) = temporary();
+    let fixtures = lay_all(&root, &cells);
+    on_threads(&rows, |i, (cell, gone)| {
+        let gone = *gone;
+        let outcome = run_with(&fixtures[i], cell, false, move |fixture, away| {
+            let aside = fixture.root.join("taken-away");
+            if away {
+                std::fs::rename(&fixture.live, &aside).unwrap();
+                if matches!(gone, Gone::File) {
+                    new_file(&fixture.live);
+                }
+            } else {
+                if matches!(gone, Gone::File) {
+                    std::fs::remove_file(&fixture.live).unwrap();
+                }
+                std::fs::rename(&aside, &fixture.live).unwrap();
+            }
+        });
+        assert_eq!(outcome.reached, cell.kind.points(), "{cell} {gone:?}");
+        assert_eq!(outcome.later, [Verdict::Right; 2], "{cell} {gone:?}");
+    });
+}
+
 /// What else happens around a package's directory, none of it a change of
 /// which directory that is.
 #[derive(Clone, Copy, Debug)]
