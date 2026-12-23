@@ -23,7 +23,9 @@ use borzoi_oracle_harness::{BatchChild, BatchFailure};
 use borzoi_spawn::{BoundedCommand, ChildFailure};
 
 use borzoi::handlers::{served_resolution_with_range, smallest_resolution_with_range};
-use borzoi::project_assets::{resolve_assemblies_for_tfm, resolve_assemblies_root_only};
+use borzoi::project_assets::{
+    AssetsFile, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
+};
 use borzoi::project_deferral::ProjectEvaluation;
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscoveryEnv};
 use borzoi::semantic::{ProjectParses, SemanticState};
@@ -406,7 +408,8 @@ fn fcs_extra_refs(
     let Some(dir) = project.parent() else {
         return Ok((Vec::new(), ProjectAssetsStatus::ProjectDirectoryUnavailable));
     };
-    let assets = dir.join("obj").join("project.assets.json");
+    let assets_file = AssetsFile::under_obj(dir);
+    let assets = assets_file.path.clone();
     if !assets.is_file() {
         return Ok((Vec::new(), ProjectAssetsStatus::Missing { path: assets }));
     }
@@ -430,8 +433,8 @@ fn fcs_extra_refs(
     // this second resolution reads is not kept.
     let observer = borzoi_msbuild::observed::Observer::new();
     let assets_resolve = match target_framework.as_deref() {
-        Some(tfm) => resolve_assemblies_for_tfm(&assets, &dotnet_root, tfm, &observer),
-        None => resolve_assemblies_root_only(&assets, &dotnet_root, &observer),
+        Some(tfm) => resolve_assemblies_for_tfm(&assets_file, &dotnet_root, tfm, &observer),
+        None => resolve_assemblies_root_only(&assets_file, &dotnet_root, &observer),
     };
     let status = match assets_resolve {
         Ok(resolved) => ProjectAssetsStatus::Resolved {

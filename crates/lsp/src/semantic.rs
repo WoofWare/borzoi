@@ -35,7 +35,8 @@ use crate::assembly_cache::{AssemblyCache, Served};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::tfm::split_platform;
 use crate::project_assets::{
-    resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
+    AssetsFile, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
+    resolve_transitive_project_tfms,
 };
 use crate::project_deferral::{FoldOutcome, FoldRefusal};
 use crate::project_graph::{NodeTfm, ProjectGraph, ProjectKind};
@@ -3878,8 +3879,8 @@ fn resolve_reference_dlls(
         );
         return ReferenceSet::declined(ReferencesDeclined::NoDotnetRoot, ref_targets);
     };
-    let assets_path = match project.parent() {
-        Some(dir) => dir.join("obj").join("project.assets.json"),
+    let assets_file = match project.parent() {
+        Some(dir) => AssetsFile::under_obj(dir),
         None => {
             tracing::info!(
                 project = %project.display(),
@@ -3896,7 +3897,7 @@ fn resolve_reference_dlls(
     // cases. A cold cache / timeout / no restore environment declines to today's
     // empty env.
     let mut unrecorded = Vec::new();
-    let resolved = if msbuild_observed::is_file(observer, &assets_path) {
+    let resolved = if msbuild_observed::is_file(observer, &assets_file.path) {
         // Root-only enumeration: the assets file supplies only *artifacts* here
         // (package/framework DLLs and per-producer TFMs — the edges are
         // `ref_targets`'), and chasing the transitive closure would error on a
@@ -3914,8 +3915,8 @@ fn resolve_reference_dlls(
             // `Untrusted` returned empty above, so `as_deref` is `None` exactly
             // for `NoneDeclared` here.
             match target_framework.as_deref() {
-                Some(tfm) => resolve_assemblies_for_tfm(&assets_path, dotnet_root, tfm, observer),
-                None => resolve_assemblies_root_only(&assets_path, dotnet_root, observer),
+                Some(tfm) => resolve_assemblies_for_tfm(&assets_file, dotnet_root, tfm, observer),
+                None => resolve_assemblies_root_only(&assets_file, dotnet_root, observer),
             }
         };
         match resolve_result {
@@ -3923,7 +3924,7 @@ fn resolve_reference_dlls(
             Err(err) => {
                 tracing::warn!(
                     project = %project.display(),
-                    assets = %assets_path.display(),
+                    assets = %assets_file.path.display(),
                     error = %err,
                     "resolve_assemblies_root_only failed; assembly env defaults to empty"
                 );
@@ -3934,8 +3935,8 @@ fn resolve_reference_dlls(
         // Residual (under-resolution): `ref_targets` was built from the graph
         // walk *before* this restore, and with no assets file the walk leaves a
         // multi-target F# reference's producer TFM unresolved. The restore's
-        // `project_ref_tfms` here would pin it, but it is not fed back into the
-        // walk, so such a reference's output DLL may be omitted. Single-target
+        // assets would pin it, but nothing they say of the projects is served
+        // (`restore.rs`), so such a reference's output DLL may be omitted. Single-target
         // refs resolve from the node's own TFM; and this is never *worse* than
         // the assets-present path degrades under a partial restore.
         // A restore that runs reads what it reads unrecorded, whatever it
@@ -3955,7 +3956,7 @@ fn resolve_reference_dlls(
             RestoreOutcome::Declined => {
                 tracing::info!(
                     project = %project.display(),
-                    assets = %assets_path.display(),
+                    assets = %assets_file.path.display(),
                     "no project.assets.json and the on-demand restore declined; \
                      assembly env defaults to empty"
                 );
