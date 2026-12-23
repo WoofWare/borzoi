@@ -822,3 +822,37 @@ fn text_msbuild_may_throw_on_withdraws_nothing() {
         assert_eq!(answers(body), without, "{body}");
     }
 }
+
+/// An SDK import dropped for a rooted path that keeps a `\` says so: nothing
+/// else in the project does, and content the walk did not see must have a cause a
+/// user can read.
+#[test]
+#[cfg(not(windows))]
+fn an_sdk_import_dropped_for_a_rooted_backslash_is_explained() {
+    let tmp = TempDir::new().unwrap();
+    let project = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        r#"<Project>
+  <PropertyGroup><Where>sub\../a.props</Where></PropertyGroup>
+  <Import Sdk="My.Locator" Project="/$(Where)" />
+</Project>"#,
+    );
+    let parsed = parse_file_with_sdk_resolution(
+        &project,
+        super::locators::roots_resolver("My.Locator", vec![tmp.path().to_path_buf()]),
+    );
+    assert_doubted(&parsed);
+    assert!(parsed.is_partial);
+    assert!(
+        matches!(
+            parsed.diagnostics.as_slice(),
+            [Diagnostic {
+                kind: DiagnosticKind::UnsupportedConstruct { element },
+                ..
+            }] if element.starts_with("Import Sdk=\"My.Locator\"") && element.contains("keeps a `\\`")
+        ),
+        "{:#?}",
+        parsed.diagnostics
+    );
+}

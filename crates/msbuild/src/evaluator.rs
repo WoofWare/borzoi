@@ -2408,6 +2408,10 @@ impl<'r> State<'r> {
             });
         }
         let is_partial = !diagnostics.is_empty();
+        assert!(
+            is_partial || hidden_content.is_none(),
+            "content the walk did not see is unexplained: {hidden_content:?}"
+        );
         let mut items = into_resolved_items(compile_first);
         items.extend(into_resolved_items(explicit_compile_before));
         items.extend(into_resolved_items(compile_before));
@@ -6037,14 +6041,12 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
         // non-SDK path below. A rooted path that keeps a `\` is declined
         // with them ([`sdk_import_keeps_a_rooted_backslash`]).
         let expansion = state.expand(&import_project_as_expanded(project_attr_raw), node.range());
-        if expansion.had_issue()
-            || expansion.unpinned_root.is_some()
-            || sdk_import_keeps_a_rooted_backslash(
-                project_attr_raw,
-                expansion.value.ignoring_trust(),
-                &resolution,
-            )
-        {
+        let keeps_a_backslash = sdk_import_keeps_a_rooted_backslash(
+            project_attr_raw,
+            expansion.value.ignoring_trust(),
+            &resolution,
+        );
+        if expansion.had_issue() || expansion.unpinned_root.is_some() || keeps_a_backslash {
             // An SDK import whose Project path we couldn't resolve is dropped;
             // an *unpinned* path (assembled from a property the property pass
             // couldn't pin down) is just as ambiguous — a real build may
@@ -6054,6 +6056,19 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
             // reasoning as the plain `<Import>` path). Inside the SDK tree
             // Compile uncertainty is tolerated, but dependency items could
             // still be hidden.
+            // Expanding the path reports any doubt it rests on, but not this.
+            if keeps_a_backslash {
+                state.push(
+                    DiagnosticKind::UnsupportedConstruct {
+                        element: format!(
+                            "Import Sdk={sdk_name:?} Project={project_attr_raw:?} \
+                             (a rooted path that keeps a `\\`, which MSBuild may read \
+                             otherwise)"
+                        ),
+                    },
+                    node.range(),
+                );
+            }
             state.mark_structural_skip(
                 StructuralCompileItemUncertainty::SdkImportProjectUnresolved {
                     sdk: sdk_name.to_string(),
