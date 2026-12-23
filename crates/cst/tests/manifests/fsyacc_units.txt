@@ -1,0 +1,625 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all fsyacc_units::
+"[<AutoOpen>]\n module N = let y = 2\n  [<Literal>]\n let L = 1\n"	stream terminal@36 ours LET fcs OLET
+"[<AutoOpen>]\n module N = let y = 2\n [<Literal>]\n let L = 1\n"	stream terminal@36 ours LET fcs OLET
+"[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	stream terminal@33 ours LET fcs OLET
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1 in ()\n"	stream terminal@33 ours LET fcs OLET
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1 in\n"	stream terminal@33 ours LET fcs OLET
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1\n"	stream terminal@33 ours LET fcs OLET
+"[<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream terminal@8 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<Literal>] let L = 1 module N = let y = 2\n"	stream terminal@8 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<Literal>] let L = 1 open type System.String\n"	stream terminal@9 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<Literal>] let L = 1 type T = class end\n"	stream terminal@8 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<Literal>] let L = 1 type T = int\n"	stream terminal@8 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<Literal>] let L = 1\n    do ()\n"	stream terminal@16 ours OBLOCKBEGIN fcs LPAREN
+"[<Literal>] let L = 1\n [<AutoOpen>]\nmodule N = let y = 2\n"	stream terminal@18 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"[<Literal>] let L = 1\n [<Literal>]\nlet L = 1\n"	stream terminal@18 ours OBLOCKSEP fcs LET
+"[<Literal>] let L = 1\n do ()\n"	stream terminal@16 ours OBLOCKBEGIN fcs LPAREN
+"[<Literal>] let L = 1\n[<AutoOpen>]\n module N = let y = 2\n"	stream terminal@15 ours OBLOCKSEP fcs LBRACK_LESS
+"[<Literal>] let L = 1\n[<AutoOpen>]\nmodule N = let y = 2\n"	stream terminal@15 ours OBLOCKSEP fcs LBRACK_LESS
+"[<Literal>] let L = 1\n[<Literal>] let L = 1\n"	stream terminal@15 ours OBLOCKSEP fcs LBRACK_LESS
+"[<Literal>] let L = 1\n[<Literal>]\nlet L = 1\n"	stream terminal@15 ours OBLOCKSEP fcs LBRACK_LESS
+"[<Literal>] let L = 1\n[<assembly: A>] ()\n"	stream terminal@15 ours OBLOCKSEP fcs LBRACK_LESS
+"[<Literal>] let L = 1\n[<assembly: A>] do ()\n"	stream terminal@15 ours OBLOCKSEP fcs LBRACK_LESS
+"[<Literal>] let L = 1\n[<assembly: A>] let x = 1 in ()\n"	stream terminal@15 ours OBLOCKSEP fcs LBRACK_LESS
+"[<Literal>] let L = 1\ndo ()\n"	stream terminal@15 ours OBLOCKSEP fcs ODO
+"[<Literal>] let L = 1\nexception E with\n    member x.M = 1\n"	stream terminal@15 ours OBLOCKSEP fcs EXCEPTION
+"[<Literal>] let L = 1\nexception E\n"	stream terminal@15 ours OBLOCKSEP fcs EXCEPTION
+"[<Literal>] let L = 1\nextern int f(int x)\n"	stream terminal@15 ours OBLOCKSEP fcs EXTERN
+"[<Literal>] let L = 1\nlet f () =\n    1\n"	stream terminal@15 ours OBLOCKSEP fcs LET
+"[<Literal>] let L = 1\nlet x = 1 in ()\n"	stream terminal@15 ours OBLOCKSEP fcs LET
+"[<Literal>] let L = 1\nlet x = 1 in\n"	stream terminal@15 ours OBLOCKSEP fcs LET
+"[<Literal>] let L = 1\nlet x = 1\n"	stream terminal@15 ours OBLOCKSEP fcs LET
+"[<Literal>] let L = 1\nmodule N = begin let y = 1 end\n"	stream terminal@15 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"[<Literal>] let L = 1\nmodule N = let y = 2\n"	stream terminal@15 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"[<Literal>] let L = 1\nmodule N =\n    let y = 2\n"	stream terminal@15 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"[<Literal>] let L = 1\nopen System )\n"	stream terminal@15 ours OBLOCKSEP fcs OPEN
+"[<Literal>] let L = 1\nopen System and\n"	stream terminal@15 ours OBLOCKSEP fcs OPEN
+"[<Literal>] let L = 1\nopen System x\n"	stream terminal@15 ours OBLOCKSEP fcs OPEN
+"[<Literal>] let L = 1\nopen System\n"	stream terminal@15 ours OBLOCKSEP fcs OPEN
+"[<Literal>] let L = 1\nopen type System.String\n"	stream terminal@15 ours OBLOCKSEP fcs OPEN
+"[<Literal>] let L = 1\nprintfn \"x\"\n"	stream terminal@15 ours OBLOCKSEP fcs IDENT
+"[<Literal>] let L = 1\ntype T = class end\n"	stream terminal@15 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"[<Literal>] let L = 1\ntype T = int\n"	stream terminal@15 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"[<Literal>] let L = 1\ntype T with\n    member x.M = 1\n"	stream terminal@15 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"[<Literal>] let L = 1\ntype U =\n    | A\n    | B\n"	stream terminal@15 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"[<assembly: A>] do () module N = begin let y = 1 end\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<assembly: A>] do () module N = let y = 2\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<assembly: A>] do () open type System.String\n"	stream terminal@16 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<assembly: A>] do () type T = class end\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"[<assembly: A>] do () type T = int\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do () module N = begin let y = 1 end\n"	stream terminal@10 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do () module N = let y = 2\n"	stream terminal@10 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do () open type System.String\n"	stream terminal@11 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do () type T = class end\n"	stream terminal@10 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do () type T = int\n"	stream terminal@10 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@13 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@13 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@13 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    module N = begin let y = 1 end\n"	stream terminal@10 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    module N = let y = 2\n"	stream terminal@10 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    module N =\n        let y = 2\n"	stream terminal@10 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    open type System.String\n"	stream terminal@11 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    type T = class end\n"	stream terminal@10 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    type T = int\n"	stream terminal@10 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    type T with\n        member x.M = 1\n"	stream terminal@10 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"do ()\n    type U =\n        | A\n        | B\n"	stream terminal@10 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    module N = let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    open type System.String\n"	stream terminal@21 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    type T = class end\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    type T = int\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"exception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@17 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@17 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    module N = begin let y = 1 end\n"	stream terminal@14 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    module N = let y = 2\n"	stream terminal@14 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    module N =\n        let y = 2\n"	stream terminal@14 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    open type System.String\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    type T = class end\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    type T = int\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    type T with\n        member x.M = 1\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let f () =\n    1\n    type U =\n        | A\n        | B\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let x = 1 module N = begin let y = 1 end\n"	stream terminal@5 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let x = 1 module N = let y = 2\n"	stream terminal@5 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let x = 1 open type System.String\n"	stream terminal@6 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let x = 1 type T = class end\n"	stream terminal@5 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"let x = 1 type T = int\n"	stream terminal@5 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n      [<Literal>]\n     let L = 1\n"	stream terminal@46 ours LET fcs OLET
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     [<Literal>]\n     let L = 1\n"	stream terminal@46 ours LET fcs OLET
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let f () =\n         1\n"	stream terminal@43 ours LET fcs OLET
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1 in ()\n"	stream terminal@43 ours LET fcs OLET
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1 in\n"	stream terminal@43 ours LET fcs OLET
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1\n"	stream terminal@43 ours LET fcs OLET
+"module M =\n    [<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<Literal>] let L = 1 module N = let y = 2\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<Literal>] let L = 1 open type System.String\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<Literal>] let L = 1 type T = class end\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<Literal>] let L = 1 type T = int\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n        do ()\n"	stream terminal@26 ours OBLOCKBEGIN fcs LPAREN
+"module M =\n    [<Literal>] let L = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@28 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n     [<Literal>]\n    let L = 1\n"	stream terminal@28 ours OBLOCKSEP fcs LET
+"module M =\n    [<Literal>] let L = 1\n     do ()\n"	stream terminal@26 ours OBLOCKBEGIN fcs LPAREN
+"module M =\n    [<Literal>] let L = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<AutoOpen>]\n   module N = let y = 2\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<Literal>] let L = 1\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<Literal>]\n    let L = 1\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<Literal>]\n   let L = 1\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<assembly: A>] ()\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<assembly: A>] do ()\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    [<assembly: A>] let x = 1 in ()\n"	stream terminal@25 ours OBLOCKSEP fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n    do ()\n"	stream terminal@25 ours OBLOCKSEP fcs ODO
+"module M =\n    [<Literal>] let L = 1\n    exception E with\n        member x.M = 1\n"	stream terminal@25 ours OBLOCKSEP fcs EXCEPTION
+"module M =\n    [<Literal>] let L = 1\n    exception E\n"	stream terminal@25 ours OBLOCKSEP fcs EXCEPTION
+"module M =\n    [<Literal>] let L = 1\n    extern int f(int x)\n"	stream terminal@25 ours OBLOCKSEP fcs EXTERN
+"module M =\n    [<Literal>] let L = 1\n    let f () =\n        1\n"	stream terminal@25 ours OBLOCKSEP fcs LET
+"module M =\n    [<Literal>] let L = 1\n    let x = 1 in ()\n"	stream terminal@25 ours OBLOCKSEP fcs LET
+"module M =\n    [<Literal>] let L = 1\n    let x = 1 in\n"	stream terminal@25 ours OBLOCKSEP fcs LET
+"module M =\n    [<Literal>] let L = 1\n    let x = 1\n"	stream terminal@25 ours OBLOCKSEP fcs LET
+"module M =\n    [<Literal>] let L = 1\n    module N = begin let y = 1 end\n"	stream terminal@25 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n    module N = let y = 2\n"	stream terminal@25 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n    module N =\n        let y = 2\n"	stream terminal@25 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n    open System )\n"	stream terminal@25 ours OBLOCKSEP fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n    open System and\n"	stream terminal@25 ours OBLOCKSEP fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n    open System x\n"	stream terminal@25 ours OBLOCKSEP fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n    open System\n"	stream terminal@25 ours OBLOCKSEP fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n    open type System.String\n"	stream terminal@25 ours OBLOCKSEP fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n    printfn \"x\"\n"	stream terminal@25 ours OBLOCKSEP fcs IDENT
+"module M =\n    [<Literal>] let L = 1\n    type T = class end\n"	stream terminal@25 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n    type T = int\n"	stream terminal@25 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n    type T with\n        member x.M = 1\n"	stream terminal@25 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n    type U =\n        | A\n        | B\n"	stream terminal@25 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n   [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n   [<AutoOpen>]\n   module N = let y = 2\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n   [<Literal>] let L = 1\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n   [<Literal>]\n   let L = 1\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n   [<assembly: A>] ()\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n   [<assembly: A>] do ()\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n   [<assembly: A>] let x = 1 in ()\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LBRACK_LESS
+"module M =\n    [<Literal>] let L = 1\n   do ()\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs ODO
+"module M =\n    [<Literal>] let L = 1\n   exception E with\n       member x.M = 1\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs EXCEPTION
+"module M =\n    [<Literal>] let L = 1\n   exception E\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs EXCEPTION
+"module M =\n    [<Literal>] let L = 1\n   extern int f(int x)\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs EXTERN
+"module M =\n    [<Literal>] let L = 1\n   let f () =\n       1\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LET
+"module M =\n    [<Literal>] let L = 1\n   let x = 1 in ()\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LET
+"module M =\n    [<Literal>] let L = 1\n   let x = 1 in\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LET
+"module M =\n    [<Literal>] let L = 1\n   let x = 1\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs LET
+"module M =\n    [<Literal>] let L = 1\n   module N = begin let y = 1 end\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs MODULE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n   module N = let y = 2\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs MODULE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n   module N =\n       let y = 2\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs MODULE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n   open System )\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n   open System and\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n   open System x\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n   open System\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n   open type System.String\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs OPEN
+"module M =\n    [<Literal>] let L = 1\n   printfn \"x\"\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs IDENT
+"module M =\n    [<Literal>] let L = 1\n   type T = class end\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs TYPE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n   type T = int\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs TYPE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n   type T with\n       member x.M = 1\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs TYPE_COMING_SOON
+"module M =\n    [<Literal>] let L = 1\n   type U =\n       | A\n       | B\n"	stream terminal@25 ours OBLOCKEND_COMING_SOON fcs TYPE_COMING_SOON
+"module M =\n    [<assembly: A>] do () module N = begin let y = 1 end\n"	stream terminal@25 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<assembly: A>] do () module N = let y = 2\n"	stream terminal@25 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<assembly: A>] do () open type System.String\n"	stream terminal@26 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<assembly: A>] do () type T = class end\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    [<assembly: A>] do () type T = int\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do () module N = begin let y = 1 end\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do () module N = let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do () open type System.String\n"	stream terminal@21 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do () type T = class end\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do () type T = int\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        module N = begin let y = 1 end\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        module N = let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        module N =\n            let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        open type System.String\n"	stream terminal@21 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        type T = class end\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        type T = int\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        type T with\n            member x.M = 1\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    do ()\n        type U =\n            | A\n            | B\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@33 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream terminal@33 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@34 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        module N = begin let y = 1 end\n"	stream terminal@30 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        module N = let y = 2\n"	stream terminal@30 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        module N =\n            let y = 2\n"	stream terminal@30 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        open type System.String\n"	stream terminal@31 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        type T = class end\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        type T = int\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        type T with\n            member x.M = 1\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    exception E with\n        member x.M = 1\n        type U =\n            | A\n            | B\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@27 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream terminal@27 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@28 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        module N = begin let y = 1 end\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        module N = let y = 2\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        module N =\n            let y = 2\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        open type System.String\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        type T = class end\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        type T = int\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        type T with\n            member x.M = 1\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let f () =\n        1\n        type U =\n            | A\n            | B\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let x = 1 module N = begin let y = 1 end\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let x = 1 module N = let y = 2\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let x = 1 open type System.String\n"	stream terminal@16 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let x = 1 type T = class end\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    let x = 1 type T = int\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    module N = let y = 2 module N = begin let y = 1 end\n"	stream terminal@25 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    module N = let y = 2 module N = let y = 2\n"	stream terminal@25 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    module N = let y = 2 open type System.String\n"	stream terminal@26 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    module N = let y = 2 type T = class end\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    module N = let y = 2 type T = int\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = class end module N = begin let y = 1 end\n"	stream terminal@30 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = class end module N = let y = 2\n"	stream terminal@30 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = class end open type System.String\n"	stream terminal@31 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = class end type T = class end\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = class end type T = int\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = int module N = begin let y = 1 end\n"	stream terminal@21 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = int module N = let y = 2\n"	stream terminal@21 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = int open type System.String\n"	stream terminal@22 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = int type T = class end\n"	stream terminal@21 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T = int type T = int\n"	stream terminal@21 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@39 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream terminal@39 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@40 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        module N = begin let y = 1 end\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        module N = let y = 2\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        module N =\n            let y = 2\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        open type System.String\n"	stream terminal@37 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        type T = class end\n"	stream terminal@36 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        type T = int\n"	stream terminal@36 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        type T with\n            member x.M = 1\n"	stream terminal@36 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type T with\n        member x.M = 1\n        type U =\n            | A\n            | B\n"	stream terminal@36 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@28 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream terminal@28 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        module N = begin let y = 1 end\n"	stream terminal@25 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        module N = let y = 2\n"	stream terminal@25 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        module N =\n            let y = 2\n"	stream terminal@25 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        open type System.String\n"	stream terminal@26 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        type T = class end\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        type T = int\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        type T with\n            member x.M = 1\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M =\n    type U =\n        | A\n        | B\n        type U =\n            | A\n            | B\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<AutoOpen>]\n module N = let y = 2\n  [<Literal>]\n let L = 1\n"	stream terminal@45 ours LET fcs OLET
+"module M\n[<AutoOpen>]\n module N = let y = 2\n [<Literal>]\n let L = 1\n"	stream terminal@45 ours LET fcs OLET
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	stream terminal@42 ours LET fcs OLET
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1 in ()\n"	stream terminal@42 ours LET fcs OLET
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1 in\n"	stream terminal@42 ours LET fcs OLET
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1\n"	stream terminal@42 ours LET fcs OLET
+"module M\n[<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream terminal@17 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<Literal>] let L = 1 module N = let y = 2\n"	stream terminal@17 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<Literal>] let L = 1 open type System.String\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<Literal>] let L = 1 type T = class end\n"	stream terminal@17 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<Literal>] let L = 1 type T = int\n"	stream terminal@17 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<Literal>] let L = 1\n    do ()\n"	stream terminal@25 ours OBLOCKBEGIN fcs LPAREN
+"module M\n[<Literal>] let L = 1\n [<AutoOpen>]\nmodule N = let y = 2\n"	stream terminal@27 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M\n[<Literal>] let L = 1\n [<Literal>]\nlet L = 1\n"	stream terminal@27 ours OBLOCKSEP fcs LET
+"module M\n[<Literal>] let L = 1\n do ()\n"	stream terminal@25 ours OBLOCKBEGIN fcs LPAREN
+"module M\n[<Literal>] let L = 1\n[<AutoOpen>]\n module N = let y = 2\n"	stream terminal@24 ours OBLOCKSEP fcs LBRACK_LESS
+"module M\n[<Literal>] let L = 1\n[<AutoOpen>]\nmodule N = let y = 2\n"	stream terminal@24 ours OBLOCKSEP fcs LBRACK_LESS
+"module M\n[<Literal>] let L = 1\n[<Literal>] let L = 1\n"	stream terminal@24 ours OBLOCKSEP fcs LBRACK_LESS
+"module M\n[<Literal>] let L = 1\n[<Literal>]\nlet L = 1\n"	stream terminal@24 ours OBLOCKSEP fcs LBRACK_LESS
+"module M\n[<Literal>] let L = 1\n[<assembly: A>] ()\n"	stream terminal@24 ours OBLOCKSEP fcs LBRACK_LESS
+"module M\n[<Literal>] let L = 1\n[<assembly: A>] do ()\n"	stream terminal@24 ours OBLOCKSEP fcs LBRACK_LESS
+"module M\n[<Literal>] let L = 1\n[<assembly: A>] let x = 1 in ()\n"	stream terminal@24 ours OBLOCKSEP fcs LBRACK_LESS
+"module M\n[<Literal>] let L = 1\ndo ()\n"	stream terminal@24 ours OBLOCKSEP fcs ODO
+"module M\n[<Literal>] let L = 1\nexception E with\n    member x.M = 1\n"	stream terminal@24 ours OBLOCKSEP fcs EXCEPTION
+"module M\n[<Literal>] let L = 1\nexception E\n"	stream terminal@24 ours OBLOCKSEP fcs EXCEPTION
+"module M\n[<Literal>] let L = 1\nextern int f(int x)\n"	stream terminal@24 ours OBLOCKSEP fcs EXTERN
+"module M\n[<Literal>] let L = 1\nlet f () =\n    1\n"	stream terminal@24 ours OBLOCKSEP fcs LET
+"module M\n[<Literal>] let L = 1\nlet x = 1 in ()\n"	stream terminal@24 ours OBLOCKSEP fcs LET
+"module M\n[<Literal>] let L = 1\nlet x = 1 in\n"	stream terminal@24 ours OBLOCKSEP fcs LET
+"module M\n[<Literal>] let L = 1\nlet x = 1\n"	stream terminal@24 ours OBLOCKSEP fcs LET
+"module M\n[<Literal>] let L = 1\nmodule N = begin let y = 1 end\n"	stream terminal@24 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M\n[<Literal>] let L = 1\nmodule N = let y = 2\n"	stream terminal@24 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M\n[<Literal>] let L = 1\nmodule N =\n    let y = 2\n"	stream terminal@24 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"module M\n[<Literal>] let L = 1\nopen System )\n"	stream terminal@24 ours OBLOCKSEP fcs OPEN
+"module M\n[<Literal>] let L = 1\nopen System and\n"	stream terminal@24 ours OBLOCKSEP fcs OPEN
+"module M\n[<Literal>] let L = 1\nopen System x\n"	stream terminal@24 ours OBLOCKSEP fcs OPEN
+"module M\n[<Literal>] let L = 1\nopen System\n"	stream terminal@24 ours OBLOCKSEP fcs OPEN
+"module M\n[<Literal>] let L = 1\nopen type System.String\n"	stream terminal@24 ours OBLOCKSEP fcs OPEN
+"module M\n[<Literal>] let L = 1\nprintfn \"x\"\n"	stream terminal@24 ours OBLOCKSEP fcs IDENT
+"module M\n[<Literal>] let L = 1\ntype T = class end\n"	stream terminal@24 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M\n[<Literal>] let L = 1\ntype T = int\n"	stream terminal@24 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M\n[<Literal>] let L = 1\ntype T with\n    member x.M = 1\n"	stream terminal@24 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M\n[<Literal>] let L = 1\ntype U =\n    | A\n    | B\n"	stream terminal@24 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"module M\n[<assembly: A>] do () module N = begin let y = 1 end\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<assembly: A>] do () module N = let y = 2\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<assembly: A>] do () open type System.String\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<assembly: A>] do () type T = class end\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\n[<assembly: A>] do () type T = int\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo () module N = begin let y = 1 end\n"	stream terminal@19 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo () module N = let y = 2\n"	stream terminal@19 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo () open type System.String\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo () type T = class end\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo () type T = int\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@22 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@22 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@22 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    module N = begin let y = 1 end\n"	stream terminal@19 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    module N = let y = 2\n"	stream terminal@19 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    module N =\n        let y = 2\n"	stream terminal@19 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    open type System.String\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    type T = class end\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    type T = int\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    type T with\n        member x.M = 1\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ndo ()\n    type U =\n        | A\n        | B\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@32 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@32 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@33 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    module N = let y = 2\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    open type System.String\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    type T = class end\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    type T = int\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nexception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@26 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@26 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@27 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    module N = begin let y = 1 end\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    module N =\n        let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    open type System.String\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    type T = class end\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    type T = int\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    type T with\n        member x.M = 1\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet f () =\n    1\n    type U =\n        | A\n        | B\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet x = 1 module N = begin let y = 1 end\n"	stream terminal@14 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet x = 1 module N = let y = 2\n"	stream terminal@14 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet x = 1 open type System.String\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet x = 1 type T = class end\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nlet x = 1 type T = int\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = ( 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@ 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = <@@ 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [ 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = [| 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = begin 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 |}\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = { 0 else 1 |}\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 )\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 )\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 @>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 @>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 @@>\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 @@>\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 \n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 \n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 ]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 ]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 end\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 end\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 |]\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@37 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 |]\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@36 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 }\n        0\n    module B =\n        let x = 1\nlet z = 3\n"	stream terminal@43 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule A =\n    let a = {| 0 else 1 }\n    module B =\n        let x = 1\n        let y = 2\nlet z = 3\n"	stream terminal@42 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule N = let y = 2 module N = begin let y = 1 end\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule N = let y = 2 module N = let y = 2\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule N = let y = 2 open type System.String\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule N = let y = 2 type T = class end\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\nmodule N = let y = 2 type T = int\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = class end module N = begin let y = 1 end\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = class end module N = let y = 2\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = class end open type System.String\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = class end type T = class end\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = class end type T = int\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = int module N = begin let y = 1 end\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = int module N = let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = int open type System.String\n"	stream terminal@21 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = int type T = class end\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T = int type T = int\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@38 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@38 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@39 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    module N = let y = 2\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream terminal@35 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    open type System.String\n"	stream terminal@36 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    type T = class end\n"	stream terminal@35 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    type T = int\n"	stream terminal@35 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream terminal@35 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream terminal@35 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@27 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@27 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@28 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    module N = let y = 2\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    module N =\n        let y = 2\n"	stream terminal@24 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    open type System.String\n"	stream terminal@25 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    type T = class end\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    type T = int\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module M\ntype U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module N = let y = 2 module N = begin let y = 1 end\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module N = let y = 2 module N = let y = 2\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module N = let y = 2 open type System.String\n"	stream terminal@16 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module N = let y = 2 type T = class end\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"module N = let y = 2 type T = int\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\n[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	stream terminal@36 ours LET fcs OLET
+"namespace N\n[<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream terminal@11 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\n[<Literal>] let L = 1 module N = let y = 2\n"	stream terminal@11 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\n[<Literal>] let L = 1 open type System.String\n"	stream terminal@12 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\n[<Literal>] let L = 1 type T = class end\n"	stream terminal@11 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\n[<Literal>] let L = 1 type T = int\n"	stream terminal@11 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\n[<Literal>] let L = 1\n [<AutoOpen>]\nmodule N = let y = 2\n"	stream terminal@21 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"namespace N\n[<Literal>] let L = 1\n[<AutoOpen>]\n module N = let y = 2\n"	stream terminal@18 ours OBLOCKSEP fcs LBRACK_LESS
+"namespace N\n[<Literal>] let L = 1\n[<AutoOpen>]\nmodule N = let y = 2\n"	stream terminal@18 ours OBLOCKSEP fcs LBRACK_LESS
+"namespace N\n[<Literal>] let L = 1\n[<Literal>] let L = 1\n"	stream terminal@18 ours OBLOCKSEP fcs LBRACK_LESS
+"namespace N\n[<Literal>] let L = 1\nexception E with\n    member x.M = 1\n"	stream terminal@18 ours OBLOCKSEP fcs EXCEPTION
+"namespace N\n[<Literal>] let L = 1\nexception E\n"	stream terminal@18 ours OBLOCKSEP fcs EXCEPTION
+"namespace N\n[<Literal>] let L = 1\nextern int f(int x)\n"	stream terminal@18 ours OBLOCKSEP fcs EXTERN
+"namespace N\n[<Literal>] let L = 1\nlet f () =\n    1\n"	stream terminal@18 ours OBLOCKSEP fcs LET
+"namespace N\n[<Literal>] let L = 1\nmodule N = begin let y = 1 end\n"	stream terminal@18 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"namespace N\n[<Literal>] let L = 1\nmodule N = let y = 2\n"	stream terminal@18 ours OBLOCKSEP fcs MODULE_COMING_SOON
+"namespace N\n[<Literal>] let L = 1\nopen System )\n"	stream terminal@18 ours OBLOCKSEP fcs OPEN
+"namespace N\n[<Literal>] let L = 1\nopen System and\n"	stream terminal@18 ours OBLOCKSEP fcs OPEN
+"namespace N\n[<Literal>] let L = 1\nopen System x\n"	stream terminal@18 ours OBLOCKSEP fcs OPEN
+"namespace N\n[<Literal>] let L = 1\nopen System\n"	stream terminal@18 ours OBLOCKSEP fcs OPEN
+"namespace N\n[<Literal>] let L = 1\nopen type System.String\n"	stream terminal@18 ours OBLOCKSEP fcs OPEN
+"namespace N\n[<Literal>] let L = 1\ntype T = class end\n"	stream terminal@18 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"namespace N\n[<Literal>] let L = 1\ntype T = int\n"	stream terminal@18 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"namespace N\n[<Literal>] let L = 1\ntype T with\n    member x.M = 1\n"	stream terminal@18 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"namespace N\n[<Literal>] let L = 1\ntype U =\n    | A\n    | B\n"	stream terminal@18 ours OBLOCKSEP fcs TYPE_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@26 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@26 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@27 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    open type System.String\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    type T = class end\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    type T = int\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nexception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@21 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    module N = begin let y = 1 end\n"	stream terminal@17 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    module N = let y = 2\n"	stream terminal@17 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    open type System.String\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    type T = class end\n"	stream terminal@17 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    type T = int\n"	stream terminal@17 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    type T with\n        member x.M = 1\n"	stream terminal@17 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nlet f () =\n    1\n    type U =\n        | A\n        | B\n"	stream terminal@17 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nmodule N = let y = 2 module N = begin let y = 1 end\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nmodule N = let y = 2 module N = let y = 2\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nmodule N = let y = 2 open type System.String\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nmodule N = let y = 2 type T = class end\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\nmodule N = let y = 2 type T = int\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = class end module N = begin let y = 1 end\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = class end module N = let y = 2\n"	stream terminal@23 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = class end open type System.String\n"	stream terminal@24 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = class end type T = class end\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = class end type T = int\n"	stream terminal@23 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = int module N = begin let y = 1 end\n"	stream terminal@14 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = int module N = let y = 2\n"	stream terminal@14 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = int open type System.String\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = int type T = class end\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T = int type T = int\n"	stream terminal@14 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@32 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@32 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@33 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    module N = let y = 2\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    open type System.String\n"	stream terminal@30 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    type T = class end\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    type T = int\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream terminal@29 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@21 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@21 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@22 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    module N = let y = 2\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    open type System.String\n"	stream terminal@19 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    type T = class end\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    type T = int\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"namespace N\ntype U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	stream terminal@18 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = class end module N = begin let y = 1 end\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = class end module N = let y = 2\n"	stream terminal@20 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = class end open type System.String\n"	stream terminal@21 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = class end type T = class end\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = class end type T = int\n"	stream terminal@20 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = int module N = begin let y = 1 end\n"	stream terminal@11 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = int module N = let y = 2\n"	stream terminal@11 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = int open type System.String\n"	stream terminal@12 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = int type T = class end\n"	stream terminal@11 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T = int type T = int\n"	stream terminal@11 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@29 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@30 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream terminal@26 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    module N = let y = 2\n"	stream terminal@26 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream terminal@26 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    open type System.String\n"	stream terminal@27 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    type T = class end\n"	stream terminal@26 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    type T = int\n"	stream terminal@26 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream terminal@26 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream terminal@26 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream terminal@18 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream terminal@19 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    module N = let y = 2\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    module N =\n        let y = 2\n"	stream terminal@15 ours MODULE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    open type System.String\n"	stream terminal@16 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    type T = class end\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    type T = int\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
+"type U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	stream terminal@15 ours TYPE_COMING_SOON fcs OBLOCKEND_COMING_SOON
