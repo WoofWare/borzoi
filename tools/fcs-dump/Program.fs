@@ -9104,6 +9104,221 @@ let private signatureOf (v: FSharpMemberOrFunctionOrValue) : string =
                 signature
                 v.LogicalName
 
+/// How the type parameters of one `checkCurrencies` record are written, each
+/// keyed by identity (`FSharpGenericParameter` compares by typar): a
+/// parameter of the enclosing declaration's own list (`declared`) as `'d`
+/// and its position there, any other, such as an inner generic `let`'s own,
+/// as `'l` and its place in order of first appearance in the record. A
+/// measure parameter is wrapped as `<measure:…>` and a statically resolved
+/// one as `<srtp:…>`. One numbering serves one record, so each record's
+/// local parameters start at `'l0`.
+type private CurrencyTypars(declared: System.Collections.Generic.IList<FSharpGenericParameter>) =
+    let names = System.Collections.Generic.Dictionary<FSharpGenericParameter, string>()
+    let order = ResizeArray<FSharpGenericParameter>()
+    do
+        for i in 0 .. declared.Count - 1 do
+            if not (names.TryAdd(declared.[i], sprintf "'d%d" i)) then
+                failwithf "check-currencies: a declaration lists the type parameter `%s` twice" declared.[i].Name
+    let mutable locals = 0
+
+    /// The name of `tp` in this record, wrapped for its kind.
+    member _.Name(tp: FSharpGenericParameter) : string =
+        let own =
+            match names.TryGetValue tp with
+            | true, own -> own
+            | false, _ ->
+                let own = sprintf "'l%d" locals
+                locals <- locals + 1
+                names.[tp] <- own
+                own
+        if not (order.Contains tp) then order.Add tp
+        if tp.IsMeasure then sprintf "<measure:%s>" own
+        elif tp.IsSolveAtCompileTime then sprintf "<srtp:%s>" own
+        else own
+
+    /// Each parameter named so far, in the order it was first named.
+    member _.Named : System.Collections.Generic.IList<FSharpGenericParameter> = order
+
+/// The measure a power of a measure raises and the exponent, as numerator
+/// and denominator, for a type `t` that is one: the one shape of measure
+/// (`Measure.RationalPower`, `m^2`, and the normal form of an inferred
+/// measure) whose parts FCS's public surface does not give, read here
+/// through its internals. Fails on any other type, and on an FCS whose
+/// internals are not shaped as this reads them.
+let private measurePower (t: FSharpType) : FSharpType * int * int =
+    let fail what = failwithf "check-currencies: a measure power whose %s cannot be read" what
+    let flags = BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.Instance
+    let fcs = typeof<FSharpType>.Assembly
+    let staticMethod (moduleName: string) (name: string) =
+        match fcs.GetType moduleName with
+        | null -> fail moduleName
+        | m ->
+            match m.GetMethod(name, BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.Static) with
+            | null -> fail name
+            | f -> f
+    let nonNull what (value: objnull) : obj =
+        match value with
+        | null -> fail what
+        | value -> value
+    let ty =
+        match typeof<FSharpType>.GetProperty("Type", flags) with
+        | null -> fail "typed-tree type"
+        | p -> nonNull "typed-tree type" (p.GetValue t)
+    let stripped =
+        nonNull "stripped type" ((staticMethod "FSharp.Compiler.TypedTreeBasics" "stripTyparEqns").Invoke(null, [| ty |]))
+    let case (value: obj) =
+        FSharpValue.GetUnionFields(value, value.GetType(), true)
+    match case stripped with
+    | measureCase, [| measure |] when measureCase.Name = "TType_measure" ->
+        match case (nonNull "measure" measure) with
+        | powerCase, [| under; power |] when powerCase.Name = "RationalPower" ->
+            let rational (name: string) =
+                nonNull name ((staticMethod "Internal.Utilities.Rational" name).Invoke(null, [| power |])) :?> int
+            let underType = FSharpValue.MakeUnion(measureCase, [| under |], true)
+            let environment =
+                match typeof<FSharpType>.GetProperty("cenv", flags) with
+                | null -> fail "symbol environment"
+                | p -> nonNull "symbol environment" (p.GetValue t)
+            let make =
+                typeof<FSharpType>.GetConstructors(flags)
+                |> Array.tryFind (fun c ->
+                    match c.GetParameters() with
+                    | [| e; m |] -> e.ParameterType = environment.GetType() && m.ParameterType.IsInstanceOfType underType
+                    | _ -> false)
+            match make with
+            | None -> fail "constructor"
+            | Some make -> nonNull "constructor" (make.Invoke [| environment; underType |]) :?> FSharpType, rational "GetNumerator", rational "GetDenominator"
+        | _ -> fail "measure"
+    | _ -> fail "type"
+
+/// A type of a `Definitions` or `Binders` record of `checkCurrencies`, its
+/// type parameters written by `typars`. Abbreviations are expanded (but for a
+/// unit of measure's), a named type is its full name, or where FCS gives it
+/// none the path that declares it and its name (nested types joined by `/`,
+/// the arity suffix removed), and its arguments, a power of a measure is the measure and the
+/// exponent (`measurePower`), and an anonymous record
+/// is its fields by name in sorted order, `struct` where it is a value type.
+/// Every other shape `FSharpType` reports fails the request, so that no type
+/// parameter is ever written by its name.
+let rec private renderCurrencyType (typars: CurrencyTypars) (t: FSharpType) : string =
+    let go = renderCurrencyType typars
+    // Grouped where ` * ` or `[]` would regroup it. FCS asks whether a type
+    // is a tuple or a function of the type its abbreviations stand for.
+    let grouped (t: FSharpType) =
+        let s = go t
+        if (t.IsTupleType && not t.IsStructTupleType) || t.IsFunctionType then sprintf "(%s)" s else s
+    if t.IsAbbreviation && not t.IsMeasureType then
+        go t.AbbreviatedType
+    elif t.IsGenericParameter then
+        typars.Name t.GenericParameter
+    elif t.IsStructTupleType then
+        t.GenericArguments |> Seq.map grouped |> String.concat " * " |> sprintf "struct (%s)"
+    elif t.IsTupleType then
+        t.GenericArguments |> Seq.map grouped |> String.concat " * "
+    elif t.IsFunctionType then
+        match List.ofSeq t.GenericArguments with
+        | [ domain; range ] ->
+            let d = go domain
+            let d = if domain.IsFunctionType then sprintf "(%s)" d else d
+            sprintf "%s -> %s" d (go range)
+        | arguments -> failwithf "check-currencies: a function type with %d arguments" arguments.Length
+    elif t.IsAnonRecordType then
+        let details = t.AnonRecordTypeDetails
+        let names = details.SortedFieldNames
+        let arguments = Array.ofSeq t.GenericArguments
+        if names.Length <> arguments.Length then
+            failwithf "check-currencies: an anonymous record with %d names and %d types" names.Length arguments.Length
+        let fields = Array.map2 (fun name ty -> sprintf "%s: %s" name (go ty)) names arguments |> String.concat "; "
+        // FCS gives a struct anonymous record `System.ValueType` for its base
+        // type and any other `obj`.
+        let isStruct =
+            let rec strip (t: FSharpType) = if t.IsAbbreviation then strip t.AbbreviatedType else t
+            match t.BaseType |> Option.map strip with
+            | Some b when b.HasTypeDefinition && b.TypeDefinition.TryFullName = Some "System.ValueType" -> true
+            | Some b when b.HasTypeDefinition && b.TypeDefinition.TryFullName = Some "System.Object" -> false
+            | _ -> failwithf "check-currencies: an anonymous record `%s` that is neither a class nor a struct" details.CompiledName
+        sprintf "%s{| %s |}" (if isStruct then "struct " else "") fields
+    elif t.HasTypeDefinition then
+        let td = t.TypeDefinition
+        // FCS gives some types no full name: an abbreviation (and the one
+        // not expanded above is a unit of measure's) and a type of
+        // FSharp.Core's written in IL (`byref`). Each is named by the path
+        // that declares it.
+        let fullName =
+            match td.TryFullName with
+            | Some name -> name
+            | None -> sprintf "%s.%s" td.AccessPath td.LogicalName
+        let head = stripAritySuffix (fullName.Replace('+', '/'))
+        if td.IsArrayType then
+            match List.ofSeq t.GenericArguments with
+            | [ element ] -> sprintf "%s[%s]" (grouped element) (String.replicate (td.ArrayRank - 1) ",")
+            | arguments -> failwithf "check-currencies: an array type with %d arguments" arguments.Length
+        elif t.GenericArguments.Count = 0 then
+            head
+        else
+            t.GenericArguments |> Seq.map go |> String.concat ", " |> sprintf "%s<%s>" head
+    elif t.IsMeasureType then
+        let under, numerator, denominator = measurePower t
+        sprintf "(%s)^(%d/%d)" (go under) numerator denominator
+    else
+        failwithf "check-currencies: a type of a shape the record's walk does not know: %s" (renderExprType t)
+
+/// One constraint of a type parameter of a `checkCurrencies` record, of its
+/// exact kind and with every type it holds written by `typars`. Fails on a
+/// constraint that is of no kind below, or of more than one.
+let private renderCurrencyConstraint (typars: CurrencyTypars) (c: FSharpGenericParameterConstraint) : string =
+    let go = renderCurrencyType typars
+    let kinds =
+        [ c.IsCoercesToConstraint, (fun () -> sprintf ":> %s" (go c.CoercesToTarget))
+          c.IsDefaultsToConstraint,
+          (fun () ->
+              let d = c.DefaultsToConstraintData
+              sprintf "default %d %s" d.DefaultsToPriority (go d.DefaultsToTarget))
+          c.IsSupportsNullConstraint, (fun () -> "null")
+          c.IsNotSupportsNullConstraint, (fun () -> "not null")
+          c.IsMemberConstraint,
+          (fun () ->
+              let m = c.MemberConstraintData
+              let types (ts: seq<FSharpType>) = ts |> Seq.map go |> String.concat ", "
+              sprintf
+                  "member %s %s (%s) (%s) : %s"
+                  (if m.MemberIsStatic then "static" else "instance")
+                  m.MemberName
+                  (types m.MemberSources)
+                  (types m.MemberArgumentTypes)
+                  (go m.MemberReturnType))
+          c.IsNonNullableValueTypeConstraint, (fun () -> "struct")
+          c.IsReferenceTypeConstraint, (fun () -> "not struct")
+          c.IsSimpleChoiceConstraint,
+          (fun () -> c.SimpleChoices |> Seq.map go |> String.concat " | " |> sprintf "choice (%s)")
+          c.IsRequiresDefaultConstructorConstraint, (fun () -> "new")
+          c.IsEnumConstraint, (fun () -> sprintf "enum %s" (go c.EnumConstraintTarget))
+          c.IsComparisonConstraint, (fun () -> "comparison")
+          c.IsEqualityConstraint, (fun () -> "equality")
+          c.IsUnmanagedConstraint, (fun () -> "unmanaged")
+          c.IsDelegateConstraint,
+          (fun () ->
+              let d = c.DelegateConstraintData
+              sprintf "delegate %s %s" (go d.DelegateTupledArgumentType) (go d.DelegateReturnType))
+          c.IsAllowsRefStructConstraint, (fun () -> "allows ref struct") ]
+    match kinds |> List.filter fst with
+    | [ _, render ] -> render ()
+    | matched -> failwithf "check-currencies: a constraint of %d known kinds" matched.Length
+
+/// The constraints of each type parameter `typars` has named, and of each
+/// parameter those constraints name in turn: one record per parameter, its
+/// name and its constraints sorted, the records sorted by name.
+let private currencyConstraints (typars: CurrencyTypars) =
+    let records = ResizeArray()
+    let mutable i = 0
+    while i < typars.Named.Count do
+        let tp = typars.Named.[i]
+        let name = typars.Name tp
+        let constraints = tp.Constraints |> Seq.map (renderCurrencyConstraint typars) |> Seq.sort |> Seq.toArray
+        records.Add {| Parameter = name; Constraints = constraints |}
+        i <- i + 1
+    records |> Seq.sortBy (fun r -> r.Parameter) |> Seq.toArray
+
 /// A `Uses` record of `checkCurrencies`.
 let private currencyUse (u: FSharpSymbolUse) =
     let p = projectSymbolUse u
@@ -9144,39 +9359,52 @@ let private currencyUse (u: FSharpSymbolUse) =
 /// A field of a record, a union case or a class, in a `Definitions` record.
 /// A field the compiler adds to a class is named for a line (`init@4`),
 /// which is removed.
-let private currencyField (f: FSharpField) =
+let private currencyField (declared: System.Collections.Generic.IList<FSharpGenericParameter>) (f: FSharpField) =
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
-       Type = renderTypeCanonical f.FieldType |}
+       Type = renderCurrencyType (CurrencyTypars declared) f.FieldType |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
-    let fields (fs: seq<FSharpField>) = fs |> Seq.map currencyField |> Seq.toArray
+    let fields (fs: seq<FSharpField>) = fs |> Seq.map (currencyField e.GenericParameters) |> Seq.toArray
     box
         {| Entity = (if e.IsNamespace then "Namespace" else entityKindString e)
            Signature = e.XmlDocSig
            TypeParameters = e.GenericParameters.Count
-           Abbreviates = (if e.IsFSharpAbbreviation then renderTypeCanonical e.AbbreviatedType else "")
+           Abbreviates =
+            (if e.IsFSharpAbbreviation then renderCurrencyType (CurrencyTypars e.GenericParameters) e.AbbreviatedType else "")
            Fields = fields e.FSharpFields
            Cases = e.UnionCases |> Seq.map (fun c -> {| Name = c.Name; Fields = fields c.Fields |}) |> Seq.toArray |}
 
 /// The `Definitions` record of a value, function or member.
 let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
+    let render = renderCurrencyType (CurrencyTypars v.GenericParameters)
     let parameter (p: FSharpParameter) =
-        {| Name = Option.defaultValue "" p.Name; Type = renderTypeCanonical p.Type |}
+        {| Name = Option.defaultValue "" p.Name; Type = render p.Type |}
     box
         {| Signature = signatureOf v
-           Type = renderTypeCanonical v.FullType
+           Type = render v.FullType
            Parameters =
             v.CurriedParameterGroups
             |> Seq.map (fun group -> group |> Seq.map parameter |> Seq.toArray)
             |> Seq.toArray |}
 
-/// A `Binders` record of `checkCurrencies`.
-let private currencyBinder (v: FSharpMemberOrFunctionOrValue) : objnull =
+/// A `Binders` record of `checkCurrencies`, of `v` bound under a declaration
+/// whose type parameters are `declared`.
+let private currencyBinder
+    (declared: System.Collections.Generic.IList<FSharpGenericParameter>)
+    (v: FSharpMemberOrFunctionOrValue)
+    : objnull =
+    let typars = CurrencyTypars declared
+    let ty = renderCurrencyType typars v.FullType
+    // The binder's own type parameters, which its type need not hold
+    // (`let f<'a when 'a : equality> () = ()`), are named after those it
+    // does, so that their constraints are read too.
+    for tp in v.GenericParameters do
+        typars.Name tp |> ignore
     box
         {| Name = logicalNameOf v
-           Type = renderTypeCanonical v.FullType
-           TyparConstraints = typarConstraints v.FullType
+           Type = ty
+           TyparConstraints = currencyConstraints typars
            IsCompilerGenerated = v.IsCompilerGenerated
            IsMutable = v.IsMutable |}
 
@@ -9191,7 +9419,10 @@ let private currencyCall (e: FSharpExpr) (m: FSharpMemberOrFunctionOrValue) (arg
 
 /// The records of a typed tree, as `checkCurrencies` reports them.
 type private TreeCurrencies =
-    { Definitions: ResizeArray<objnull>
+    { /// The type parameters of the declaration being read, which its
+      /// binders' records number theirs from: none outside a declaration.
+      Declared: System.Collections.Generic.IList<FSharpGenericParameter>
+      Definitions: ResizeArray<objnull>
       Binders: ResizeArray<objnull>
       Exprs: ResizeArray<objnull>
       Calls: ResizeArray<objnull> }
@@ -9228,7 +9459,7 @@ let rec private addExprCurrencies (into: TreeCurrencies) (e: FSharpExpr) : unit 
     | NewObject(m, _, arguments) -> into.Calls.Add(currencyCall e m arguments.Length)
     | _ -> ()
     for v in boundValues e do
-        into.Binders.Add(currencyBinder v)
+        into.Binders.Add(currencyBinder into.Declared v)
     for sub in subExpressions e do
         addExprCurrencies into sub
 
@@ -9239,11 +9470,12 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
         into.Definitions.Add(currencyEntity e)
         List.iter (addDeclarationCurrencies into) sub
     | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, parameters, body) ->
+        let into = { into with Declared = v.GenericParameters }
         into.Definitions.Add(currencyValue v)
-        into.Binders.Add(currencyBinder v)
+        into.Binders.Add(currencyBinder into.Declared v)
         for group in parameters do
             for parameter in group do
-                into.Binders.Add(currencyBinder parameter)
+                into.Binders.Add(currencyBinder into.Declared parameter)
         addExprCurrencies into body
     | FSharpImplementationFileDeclaration.InitAction e -> addExprCurrencies into e
 
@@ -9326,31 +9558,31 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     signature (which holds the compiled parameter list), its type, and
 ///     its curried parameter groups by name and type.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
-///     kinds of constraint `typarConstraints` reads of that type's
-///     parameters, and whether it is mutable and whether compiler-generated:
-///     a declaration's value and its parameters, and the values each node
-///     binds (`boundValues`).
+///     constraints of each type parameter of that type
+///     (`currencyConstraints`), and whether it is mutable and whether
+///     compiler-generated: a declaration's value and its parameters, and the
+///     values each node binds (`boundValues`).
 ///   * `Exprs`: each node of the typed tree (`subExpressions`), as its kind
 ///     and type.
 ///   * `Calls`: each `Call` and `NewObject` node, as its kind, the member
 ///     called (its name, documentation signature and declaring type) and the
 ///     number of arguments it is given.
 ///
-/// Of type parameters the records hold only this, and two texts that differ
-/// in anything else of them answer alike (#1594):
-///
-///   * A type is rendered as `renderTypeCanonical` renders it: alone, its
-///     type parameters numbered by first appearance in it, or written by
-///     name where that renderer writes one so (a measure parameter, a
-///     statically resolved one, an anonymous record's). So no record says
-///     which of a declaration's type parameters a type holds: a generic
-///     record whose two fields exchange their types answers as it did.
-///   * A binder's constraints are the set `typarConstraints` gives:
-///     `equality`, `comparison`, or `other` for every other kind, over all
-///     the parameters of the binder's type, one parameter read for each
-///     name. So it does not say which parameter carries a constraint, tells
-///     no two other kinds apart, and leaves out a parameter FCS names as it
-///     does another (the inferred one of `let f (x: 'a) y = y = y`).
+/// A type in a `Definitions` or `Binders` record is rendered by
+/// `renderCurrencyType`, its type parameters keyed by identity and numbered
+/// from the type parameters of the declaration it is read under
+/// (`CurrencyTypars`): a type's or module's own, for its fields, its cases'
+/// fields and what it abbreviates, and a value's, function's or member's
+/// own, which for a member hold its type's, for everything bound in it. A
+/// parameter outside that list is numbered after it, by first appearance in
+/// the record, in a spelling the list's never take. Each parameter's
+/// constraints are read by their exact kind, with the types they hold, so
+/// a record says which parameter carries which constraint. A shape of type
+/// or constraint the walk does not know fails the request. Elsewhere, in
+/// `Uses` and `Exprs`, a type is rendered as `renderTypeCanonical` renders
+/// it: alone, its type parameters numbered by first appearance in it, or
+/// written by name where that renderer writes one so (a measure parameter,
+/// a statically resolved one, an anonymous record's).
 ///
 /// A value whose name FCS made (`isMadeName`) and a field it marks
 /// compiler-generated are reported with the position in their own name
@@ -9405,7 +9637,8 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
                 "check-currencies: the text declares a member FCS cannot convert a use of (an instance member that compiles as a static method and has two or more parameters in one group), so its typed tree is not read: %s"
                 (String.concat ", " members)
         let tree =
-            { Definitions = ResizeArray()
+            { Declared = [||]
+              Definitions = ResizeArray()
               Binders = ResizeArray()
               Exprs = ResizeArray()
               Calls = ResizeArray() }
