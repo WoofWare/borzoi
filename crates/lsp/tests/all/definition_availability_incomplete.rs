@@ -46,6 +46,10 @@ fn complete_and_incomplete() -> (AssemblyEnv, AssemblyEnv) {
 }
 
 fn analyse(src: &str, env: &AssemblyEnv) -> (ResolvedFile, InferredFile, SyntaxNode) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test's parse of its own fixture"
+    )]
     let parse = borzoi_cst::parser::parse(src);
     let recovery = SyntaxRecovery::of(&parse);
     let file = ImplFile::cast(parse.root).expect("source parses as an impl file");

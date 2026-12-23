@@ -32,7 +32,6 @@ use borzoi_sema::{
 };
 
 use crate::assembly_cache::{AssemblyCache, Served};
-use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
     resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
@@ -2850,11 +2849,13 @@ fn build_parses(
                 if other_side == own_band || other_side < lowest_band {
                     continue;
                 }
-                let other = if signature {
-                    parse_sig_with_symbols(&text, symbols, other_side)
-                } else {
-                    parse_with_symbols(&text, symbols, other_side)
-                };
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a parse at another version than the file's own, whose verdict the fold's entry holds"
+                )]
+                let other = crate::cst_panic_safe::parse_kind_with_symbols(
+                    &text, symbols, other_side, file_kind,
+                );
                 let Some(other) = other else {
                     tracing::warn!(
                         file = %include.display(),
@@ -5359,6 +5360,7 @@ mod tests {
             let sources: Vec<SourceFile> = paths
                 .iter()
                 .map(|_| {
+                    #[expect(clippy::disallowed_methods, reason = "a test's parse of its own fixture")]
                     let parse = borzoi_cst::parser::parse("");
                     SourceFile::Impl(ImplFile::cast(parse.root).expect("an implementation file"))
                 })
@@ -5946,6 +5948,10 @@ mod tests {
         use borzoi_cst::language_version::LanguageVersion;
         use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's parse of its own fixture"
+        )]
         let parse = |source, lang| {
             parse_with_options(
                 source,
@@ -6133,7 +6139,7 @@ mod tests {
     #[test]
     fn preprocessor_symbols_from_define_constants_are_applied() {
         // `DefineConstants=DEBUG` should drive `#if DEBUG`'s active branch
-        // through `parse_with_symbols`. We assert the chosen branch by
+        // through the parse memo. We assert the chosen branch by
         // inspecting which top-level binding parses out.
         use borzoi_sema::{AssemblyEnv, ProjectItems, resolve_file};
 

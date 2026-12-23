@@ -105,6 +105,7 @@ fn parse_diagnostics(
         symbols,
         lang,
     };
+    #[expect(clippy::disallowed_methods, reason = "the reference parses for itself")]
     let parsed = match catch_unwind(AssertUnwindSafe(|| parse_with_options(text, opts))) {
         Ok(parsed) => parsed,
         Err(_) => {
