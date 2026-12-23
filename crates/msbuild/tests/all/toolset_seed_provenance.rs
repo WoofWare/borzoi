@@ -107,18 +107,45 @@ fn refused_write_before_the_sdk(name: &str) -> String {
     )
 }
 
+/// The names of the toolset a project may write.
+const OVERRIDABLE: &[&str] = &[
+    "MSBuildSDKsPath",
+    "MSBuildExtensionsPath32",
+    "MSBuildExtensionsPath",
+];
+
 #[test]
 fn an_overridable_toolset_seed_keeps_a_refused_writes_uncertainty() {
-    // MSBuild would have taken `/SPOOFED`. We could not decide the condition,
-    // so we hold our own computed path — which is only a guess. The seed must
-    // not launder it into a certainty.
-    for name in ["MSBuildSDKsPath", "MSBuildExtensionsPath32"] {
+    // MSBuild takes `/SPOOFED`. We could not decide the condition, so the
+    // toolset's own path is only a guess, and no read of the name may be exact.
+    for name in OVERRIDABLE {
         let parsed = parse_with_real_sdk(&refused_write_before_the_sdk(name));
-        assert!(
-            parsed.property(name).untrusted_cause().is_some(),
-            "{name} takes a project write in the real build, so a refused write \
-             to it must leave the toolset seed untrusted",
-        );
+        let read = parsed.property(name);
+        assert!(!read.is_exact(), "{name} reads {read:?}");
+    }
+}
+
+/// So may no metadatum computed from it: the write is one we refuse to compute,
+/// and MSBuild's value starts as it says.
+#[test]
+fn metadata_reading_a_name_refused_before_its_seed_claim_nothing() {
+    for name in OVERRIDABLE {
+        let parsed = parse_with_real_sdk(&format!(
+            r#"<Project>
+  <PropertyGroup><{name}>$([System.String]::Copy('/custom'))</{name}></PropertyGroup>
+  <Import Sdk="Microsoft.NET.Sdk" Project="Sdk.props" />
+  <ItemGroup>
+    <ProjectReference Include="p.fsproj" ReferenceOutputAssembly="$({name}.StartsWith('/custom'))" />
+  </ItemGroup>
+</Project>"#
+        ));
+        for reference in common::reference_claim(&parsed).1 {
+            assert_eq!(
+                reference.reference_output_assembly,
+                borzoi_msbuild::ItemMetadataValue::Unknown,
+                "{name}"
+            );
+        }
     }
 }
 
