@@ -478,8 +478,9 @@ module Aug =
 
         static member StatAug(s: string) = s
 
-        // `[<CompiledName>]`-renamed: the IL name loses the mangling, so the
-        // projector's dot-name fallback cannot see it — only the pickle can.
+        // `[<CompiledName>]`-renamed: the IL name loses the mangling, so only the
+        // pickle says it is an augmentation; without the pickle the projector
+        // knows only that the method was renamed, and declines on it.
         [<CompiledName("RenamedAugCompiled")>]
         member this.RenamedAug() = this.Length
 
