@@ -4071,10 +4071,13 @@ fn evaluate_item_condition_silent_with_sdk_taint(
 /// in it as written (`Include="$([System.String]::Copy('%(M)'))"` names
 /// `%(M)`; probed, `msbuild-condition-oracle`, SDK 10.0.401), as the walk
 /// does.
+///
+/// Outside the SDK, no property function's result is a metadatum's value
+/// ([`undecided_metadata_expressions`]).
 fn expand_metadata(state: &mut State<'_>, raw: &str, span: Range<usize>) -> Expansion {
     let before = state.diagnostics.len();
     let mut expansion = state.expand(raw, span.clone());
-    for expression in properties::expressions_reading_metadata(raw) {
+    for expression in undecided_metadata_expressions(raw, state) {
         expansion.had_unsupported = true;
         // The expansion reports one it did not model already.
         let reported = state.diagnostics[before..].iter().any(|diagnostic| {
@@ -4097,11 +4100,24 @@ fn expand_metadata(state: &mut State<'_>, raw: &str, span: Range<usize>) -> Expa
     expansion
 }
 
-/// [`expand_silent`] of a metadatum's value: a property function reading
-/// item metadata is unsupported, as in [`expand_metadata`].
+/// The expressions of a metadatum whose value the walk does not claim: one
+/// that reads item metadata and, outside the SDK, any that is not a plain
+/// `$(Name)`. A project's metadata rarely computes, and the withdrawal is of
+/// the metadatum's own list alone, so what a function returns there is a claim
+/// with nothing to pay for it.
+fn undecided_metadata_expressions<'t>(raw: &'t str, state: &State<'_>) -> Vec<&'t str> {
+    if state.in_sdk_subtree {
+        properties::expressions_reading_metadata(raw)
+    } else {
+        properties::computing_expressions(raw)
+    }
+}
+
+/// [`expand_silent`] of a metadatum's value, with the expressions that are
+/// unsupported in [`expand_metadata`] unsupported.
 fn expand_metadata_silent(raw: &str, state: &State<'_>) -> Expansion {
     let mut expansion = expand_silent(raw, state);
-    if !properties::expressions_reading_metadata(raw).is_empty() {
+    if !undecided_metadata_expressions(raw, state).is_empty() {
         expansion.had_unsupported = true;
     }
     expansion

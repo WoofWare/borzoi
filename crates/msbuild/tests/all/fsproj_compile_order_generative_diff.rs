@@ -1244,7 +1244,8 @@ const EFFECTIVE_PLACEMENTS: std::ops::Range<usize> = 0..3;
 /// The order a computed `CompileOrder` gives is MSBuild's or declined: every
 /// text of [`ORDER_TEXTS`] and [`METADATA_TEXTS`], at every place
 /// [`metadata_placements`] writes a metadatum of a Compile item. The floor counts
-/// the computed names that decide the order.
+/// the names a property spells that decide the order: what a function returns is
+/// no metadatum's value.
 #[test]
 fn a_computed_order_is_msbuilds_or_declined() {
     let base: &'static str = Box::leak(
@@ -1294,7 +1295,7 @@ fn a_computed_order_is_msbuilds_or_declined() {
         failures.len(),
         failures.join("\n\n")
     );
-    assert!(computed_exact >= 50, "{computed_exact} of {exact}");
+    assert!(computed_exact >= 36, "{computed_exact} of {exact}");
 }
 
 /// The spellings a Compile `Update` declines on (`item_spec`'s
