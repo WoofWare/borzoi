@@ -16,7 +16,9 @@ fresh helper wherever it does not answer, within one 10 s budget for the
 whole ask's waits, so a server that spends it gets no fallback and gives no
 answer). The resident one forks for each
 call, except for a hostfxr version on `sdk_host/verified_hostfxr.txt`, which
-it calls in its own process: a version reaches that list only by being
+it calls in its own process on a target the grading set is graded on
+(`sdk_host::verified::GRADED_TARGETS`: aarch64 macOS and x86_64 glibc Linux,
+the systems of `nix/hostfxr-grading.nix`): a version reaches that list only by being
 graded against fresh helpers (`tests/all/sdk_host_verified.rs`), and the
 list is exactly the versions of the flake's grading set
 (`nix/hostfxr-grading.nix`: the devshell's hostfxr and Microsoft's builds of

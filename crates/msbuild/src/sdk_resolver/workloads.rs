@@ -88,12 +88,11 @@
 //! `.`, a `..`, a doubled separator or bytes that are not UTF-8, a host
 //! SDK version or band directory name outside the spellings
 //! `SdkFeatureBand` (`feature_band.rs`) certifies, a host SDK version with
-//! build metadata or of a band whose rules we do not model, an SDK 8.0.1xx
-//! reached through a link, workload environment overrides,
-//! manifest version directories beside each other whose names
-//! `ManifestVersion` does not certify or cannot tell apart (the reference may
-//! throw comparing them, or pick by an order we cannot see), and any directory
-//! or known-list file that exists but cannot be enumerated/read (the
+//! build metadata or of a band whose rules we do not model, workload
+//! environment overrides, manifest version directories beside each other
+//! whose names `ManifestVersion` does not certify or cannot tell apart (the
+//! reference may throw comparing them, or pick by an order we cannot see), any
+//! directory or known-list file that exists but cannot be enumerated/read (the
 //! real provider throws there; an empty answer would be wrongly
 //! certified as exact), and any file the resolver reads (a known list,
 //! the runtime identifier chain, a flat manifest, or for the auto-import
@@ -253,13 +252,21 @@ fn read_dir_or_degrade(
     Ok(dirs)
 }
 
-/// Resolve one locator SDK. `sdk_version_dir` is the host SDK version
-/// directory the entry evaluation resolved against — the locators
-/// answer relative to the *running* SDK, so the caller passes the same
-/// directory its `Microsoft.NET.Sdk` resolution came from.
+/// Resolve one locator SDK for a build that runs the SDK in `sdk_version_dir`,
+/// an `{install}/sdk/{version}` spelt by its real path, as
+/// [`super::running_sdk_dir`] answers.
+///
+/// The build knows its SDK by that path alone. Its workload resolver takes the
+/// dotnet root from it, two levels up, and the SDK's version from its last
+/// component, so it reads the workloads of the install its SDK really lies in,
+/// whichever root it was started from, and MSBuild spells them by it, which a
+/// file of theirs sees (`$(MSBuildThisFileDirectory)`). So a path that goes
+/// through a link would read another install's workloads, or spell the right
+/// ones as no build does. `sdk_directory_probe_diff`'s
+/// `a_build_imports_the_workloads_of_the_install_its_sdk_lies_in` asks a real
+/// build.
 pub fn resolve_workload_locator(
     sdk_name: &str,
-    dotnet_root: &Path,
     sdk_version_dir: &Path,
     env: &WorkloadEnvironment<'_>,
     observer: &Observer,
@@ -272,24 +279,20 @@ pub fn resolve_workload_locator(
     }
     // The resolver's `File.Exists` takes a relative path against the process's
     // working directory, which we cannot see.
-    if ![
-        Some(dotnet_root),
-        Some(sdk_version_dir),
-        env.user_dotnet_root,
-    ]
-    .into_iter()
-    .flatten()
-    .all(Path::has_root)
+    if ![Some(sdk_version_dir), env.user_dotnet_root]
+        .into_iter()
+        .flatten()
+        .all(Path::has_root)
     {
         return Err(unsupported("a workload root is a relative path"));
     }
+    let Some(dotnet_root) = sdk_version_dir.ancestors().nth(2) else {
+        return Err(unsupported(format!(
+            "the SDK {} lies in no .NET install",
+            sdk_version_dir.display()
+        )));
+    };
     let band = host_feature_band(sdk_version_dir)?;
-    // A build goes by its SDK's real path, whatever the SDK. On a later one,
-    // whose directory Nix's .NET links into the root, this goes by the path named
-    // all the same (#1306).
-    if is_sdk_8_0_1xx(&band) {
-        is_named_by_its_real_path(dotnet_root, sdk_version_dir, observer)?;
-    }
     let runtime_identifiers = runtime_identifier_chain(sdk_version_dir, observer)?;
     let roots = workload_roots(dotnet_root, &band, env, observer)?;
     let manifest_roots = enumerate_manifest_roots(sdk_version_dir, &band, &roots, env, observer)?;
@@ -323,41 +326,6 @@ pub fn resolve_workload_locator(
 
     let packs = load_packs(&manifest_roots, observer)?;
     auto_import_folders(&packs, &runtime_identifiers, &roots, observer).map(SdkResolution::Roots)
-}
-
-/// `Ok` where the SDK in `sdk_version_dir` really lies at
-/// `{dotnet_root}/sdk/{version}`, as those are spelt; a decline otherwise.
-///
-/// A build knows its SDK by the real path of the directory it runs from. The
-/// workload resolver takes the dotnet root from it, two levels up, and the SDK's
-/// version, its last component, and MSBuild spells the SDK's files and the
-/// workloads' by it. So past a link anywhere on the way we would read another
-/// install's workloads, or spell the right ones as no build does, which a file
-/// of theirs sees (`$(MSBuildThisFileDirectory)`). `sdk_directory_probe_diff`'s
-/// `a_build_imports_the_workloads_of_the_install_its_sdk_lies_in` asks a real
-/// build.
-fn is_named_by_its_real_path(
-    dotnet_root: &Path,
-    sdk_version_dir: &Path,
-    observer: &Observer,
-) -> Result<(), SdkResolveError> {
-    let real = observed::canonicalize(observer, sdk_version_dir).map_err(|failure| {
-        unsupported(format!(
-            "the real path of the SDK {}, which its build goes by, cannot be resolved: {failure}",
-            sdk_version_dir.display()
-        ))
-    })?;
-    let version = sdk_version_dir.file_name().unwrap_or_default();
-    // As text: `Path`s that differ in a `.` or a doubled `/` are equal.
-    if real.as_os_str() == dotnet_root.join("sdk").join(version).as_os_str() {
-        return Ok(());
-    }
-    Err(unsupported(format!(
-        "the SDK {} really lies at {}, and its build finds the workloads, and spells every \
-         path in them, from there",
-        sdk_version_dir.display(),
-        real.display()
-    )))
 }
 
 /// The packs of `manifests`, as the workload resolver composes them.

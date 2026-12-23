@@ -51,10 +51,11 @@
 //! reads the entry's own time.
 //!
 //! **The shared store.** [`shared`] is `$HOME/.cache/borzoi/fixtures`, so
-//! that its entries outlive one `nix develop` session's `TMPDIR`. Like the
-//! temporary directory ([`crate::temp_root`]), it must have no file in or
-//! above it that the .NET host, MSBuild or NuGet would read: [`FixtureStore::open`]
-//! refuses such a root.
+//! that its entries outlive one `nix develop` session's `TMPDIR`. No entry of
+//! a [`temp_root::SEARCHED_NAMES`] name may be in or above it, as for the
+//! temporary directory, but for the names in
+//! [`temp_root::NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE`]:
+//! [`FixtureStore::open`] refuses any other such root.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,15 +126,21 @@ pub fn shared() -> &'static FixtureStore {
 
 impl FixtureStore {
     /// Open the store at `root`, creating it if it does not exist. Panics if
-    /// `root` has a [`temp_root::SEARCHED_NAMES`] entry in or above it, or
-    /// cannot be checked. If no other store at `root` is open, first removes
+    /// `root` has a [`temp_root::SEARCHED_NAMES`] entry in or above it, but
+    /// for [`temp_root::NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE`], or cannot be
+    /// checked. If no other store at `root` is open, first removes
     /// every entry not asked for in `unused_for` and every staging directory.
     pub fn open(root: &Path, unused_for: Duration) -> FixtureStore {
         fs::create_dir_all(root)
             .unwrap_or_else(|e| panic!("creating the fixture store {}: {e}", root.display()));
         let root = fs::canonicalize(root)
             .unwrap_or_else(|e| panic!("resolving the fixture store {}: {e}", root.display()));
-        match temp_root::searched_entry_at_or_above(&root) {
+        let names: Vec<(&str, &str)> = temp_root::SEARCHED_NAMES
+            .iter()
+            .filter(|(name, _)| !temp_root::NOT_SEARCHED_ABOVE_THE_FIXTURE_STORE.contains(name))
+            .copied()
+            .collect();
+        match temp_root::searched_entry_at_or_above(&root, &names) {
             Ok(None) => {}
             Ok(Some((entry, reader))) => panic!(
                 "the fixture store {} has {} in or above it, and {reader} reads such an entry \

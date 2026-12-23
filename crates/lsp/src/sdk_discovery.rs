@@ -936,10 +936,12 @@ impl SdkDiscovery {
     }
 
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
-    /// discovery picked in `root`, for the project's directory: `Ok` where
-    /// `root` is the host root ([`is_the_host_root`]), the host root's
-    /// launcher runs from it ([`launcher_runs_from`]) and hostfxr's answer is
-    /// a success naming exactly `realpath(root/sdk)/<picked's name>`, once;
+    /// discovery picked in `root` ([`running_sdk_dir`]: its real path, which
+    /// keeps the name hostfxr selects it by), for the project's directory:
+    /// `Ok` where `root` is the host root ([`is_the_host_root`]), the host
+    /// root's launcher runs from it ([`launcher_runs_from`]) and hostfxr's
+    /// answer is a success naming exactly
+    /// `realpath(root/sdk)/<picked's name>`, once;
     /// otherwise `UnsupportedLayout`, logged with the reason. The answer is
     /// asked through `observer`, which records it with the question, as are
     /// the reads that choose the question, those that compare the roots and

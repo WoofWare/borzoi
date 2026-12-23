@@ -25,24 +25,25 @@
 //! resolver nor MSBuild opens it, since a read of one never returns; where
 //! one is opened, our side alone is held to a decline.
 //!
-//! The last two sections vary the links on the way to the selected SDK
+//! The last three sections vary the links on the way to the selected SDK
 //! instead. One asks the real build for the toolset properties that say which
-//! directory it runs from, the other which workload manifests it imports, and
-//! by which paths.
+//! directory it runs from, one how a plain project's properties read and what
+//! it compiles, and one which workload manifests it imports, and by which
+//! paths.
 //!
 //! Unix only: the shapes are links and special files.
 #![cfg(unix)]
 
 use crate::common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use borzoi_msbuild::observed::host_fs::HostPath as _;
 use borzoi_msbuild::observed::{Observer, host_fs};
-use borzoi_msbuild::test_support::install_host_sdk_dir;
+use borzoi_msbuild::test_support::{install_host_sdk_dir, workload_feature_band};
 use borzoi_msbuild::workloads::{WORKLOAD_MANIFEST_TARGETS_LOCATOR, WorkloadEnvironment};
 use borzoi_msbuild::{
     PropertyRead, SdkResolution, SdkResolveError, SdkVersion, locate_dotnet_sdk, resolve_sdk,
@@ -54,7 +55,7 @@ use borzoi_oracle_harness::sdk_layout::{
     entry_assembly_placements, fill_sdk_dir, lay_out_placement, picked_in, placements, props,
 };
 
-use crate::workload_locator_diff::SDK8_1XX_ROOT_VAR;
+use crate::workload_locator_diff::{SDK8_1XX_ROOT_VAR, SDK8_ROOT_VAR, SDK11_ROOT_VAR};
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
 /// that it failed, or that it never finished.
@@ -244,10 +245,12 @@ fn the_default_resolver_serves_the_running_sdk_s_directory() {
     let high = &versions[versions.len() - 1].1;
     let low = &versions[versions.len() - 2].1;
     let scratch = tempfile::TempDir::new().unwrap();
-    let fake = scratch.path().join("dotnet");
+    // By its real path, as we answer with it.
+    let scratch = host_fs::canonicalize(scratch.path()).unwrap();
+    let fake = scratch.join("dotnet");
     copy_dotnet_root(&real, &fake);
-    let aside = scratch.path().join("aside");
-    let project = scratch.path().join("project");
+    let aside = scratch.join("aside");
+    let project = scratch.join("project");
     std::fs::create_dir_all(&project).unwrap();
     // Stops hostfxr's walk for a `global.json` above the project: with no
     // `sdk` member, the highest SDK runs, as an unconstrained spec selects.
@@ -1310,22 +1313,22 @@ impl NoProperties {
     }
 }
 
-/// `dotnet msbuild -getProperty:` of each of `names` for the project `file`
-/// in `project_dir`, under the muxer of `dotnet_root` with `env`: the values,
-/// or why there are none.
-fn msbuild_properties(
+/// What `dotnet msbuild` prints for the project `file` in `project_dir` asked
+/// for `gets` (each a `-getProperty:` or a `-getItem:`), under the muxer of
+/// `dotnet_root` with `env`; or why it evaluates nothing.
+fn msbuild_get(
     dotnet_root: &Path,
     project_dir: &Path,
     file: &str,
-    names: &[&str],
+    gets: &[String],
     env: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>, NoProperties> {
+) -> Result<String, NoProperties> {
     let mut cmd = Command::new(dotnet_root.join("dotnet"));
     cmd.current_dir(project_dir)
         .env_clear()
         .envs(env)
         .args(["msbuild", "-nologo"])
-        .args(names.iter().map(|name| format!("-getProperty:{name}")))
+        .args(gets)
         .arg(file);
     let out = BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(300))
@@ -1343,6 +1346,33 @@ fn msbuild_properties(
             None => NoProperties::Other(text),
         });
     }
+    Ok(stdout.into_owned())
+}
+
+/// The `Properties` of what [`msbuild_get`] printed as JSON.
+fn properties_of(json: &serde_json::Value) -> BTreeMap<String, String> {
+    json["Properties"]
+        .as_object()
+        .expect("a Properties object")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().expect("a string").to_owned()))
+        .collect()
+}
+
+/// The value of each of `names` for the project `file` in `project_dir`, from
+/// [`msbuild_get`].
+fn msbuild_properties(
+    dotnet_root: &Path,
+    project_dir: &Path,
+    file: &str,
+    names: &[&str],
+    env: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, NoProperties> {
+    let gets: Vec<String> = names
+        .iter()
+        .map(|name| format!("-getProperty:{name}"))
+        .collect();
+    let stdout = msbuild_get(dotnet_root, project_dir, file, &gets, env)?;
     // One name prints its bare value; more print a JSON object.
     if let [name] = names {
         return Ok(BTreeMap::from([(
@@ -1350,14 +1380,8 @@ fn msbuild_properties(
             stdout.trim_end_matches(['\r', '\n']).to_owned(),
         )]));
     }
-    let json: serde_json::Value =
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
-    Ok(json["Properties"]
-        .as_object()
-        .expect("a Properties object")
-        .iter()
-        .map(|(k, v)| (k.clone(), v.as_str().expect("a string").to_owned()))
-        .collect())
+    let json = serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
+    Ok(properties_of(&json))
 }
 
 /// What a read of each [`TOOLSET_SEEDS`] name sees at the end of the walk's
@@ -1397,8 +1421,9 @@ fn walk_toolset_seeds(
 ///
 /// Over every [`Placement`] of links between `DOTNET_ROOT` and that
 /// `dotnet.dll`: where `running_sdk_dir` commits to a directory, a real build
-/// runs from it as the kernel resolves it; where `locate_dotnet_sdk` commits
-/// to a root for [`SDK`], it is the copy a build of the walk's project imports;
+/// runs from it, spelt alike; where `locate_dotnet_sdk` commits
+/// to a root for [`SDK`], it is the copy a build of the walk's project imports,
+/// under the `MSBuildSDKsPath` that build has;
 /// and every toolset seed the walk reads, a value or an exact absence, is that
 /// build's. hostfxr selects an SDK in every placement and the grid asks for no
 /// version, so `running_sdk_dir` may not say `NotFound` or
@@ -1593,10 +1618,9 @@ fn grade_placements(placements: Vec<Placement>) {
             located.as_ref().map(|paths| &paths.root)
         );
         let at = format!("{placement:?}");
-        let canonical = |path: &Path| host_fs::canonicalize(path).ok();
         match (&running, &toolset) {
             (Ok(dir), Ok(props)) => {
-                if canonical(dir) != canonical(Path::new(&props["MSBuildBinPath"])) {
+                if dir.as_os_str() != props["MSBuildBinPath"].as_str() {
                     failures.push(format!(
                         "{at}: we run {}, MSBuild runs from {}",
                         dir.display(),
@@ -1623,9 +1647,12 @@ fn grade_placements(placements: Vec<Placement>) {
         // it runs lacks the name (MSB4236), not a build that never starts.
         match (&located, &theirs) {
             (Ok(paths), Ok(props)) => {
-                if picked_in(&paths.root) != props["Picked"] {
+                let spelt = format!("{}/{SDK}/Sdk", props["MSBuildSDKsPath"]);
+                if picked_in(&paths.root) != props["Picked"]
+                    || paths.root.as_os_str() != spelt.as_str()
+                {
                     failures.push(format!(
-                        "{at}: we serve {} ({}), the build imports {}",
+                        "{at}: we serve {} ({}), the build imports {} from {spelt}",
                         paths.root.display(),
                         picked_in(&paths.root),
                         props["Picked"]
@@ -1737,7 +1764,7 @@ fn grade_placements(placements: Vec<Placement>) {
 }
 
 // ---------------------------------------------------------------------------
-// Where the running SDK's workloads come from.
+// Which install the running SDK is read from.
 
 /// How the root a build is started from reaches its SDK's directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1748,31 +1775,339 @@ enum Reached {
     /// It is the root's own, and the root itself is named through a link.
     ThroughTheRoot,
     /// `sdk/{version}` is a link to the directory of that name in another
-    /// install.
+    /// install, as Nix's is.
     IntoAnotherInstall,
     /// `sdk/{version}` is a link to a directory two levels below the root too,
     /// but named as an SDK of another feature band.
     UnderAnotherName,
 }
 
-/// A dotnet root at `dir` that runs on `real`'s muxer and runtime, with no SDK
-/// in its `sdk/` and one workload manifest ([`add_workload`]), whose directory
-/// is returned.
-fn root_with_a_workload(real: &Path, dir: &Path) -> PathBuf {
+/// The ways of [`Reached`] an SDK is served by.
+const SERVED: [Reached; 3] = [
+    Reached::InPlace,
+    Reached::ThroughTheRoot,
+    Reached::IntoAnotherInstall,
+];
+
+/// The .NET SDKs of the devshell's dotnet roots, each by its version, with the
+/// install it really lies in: Nix links every SDK of a combined root there from
+/// a store path of its own, which is a whole install.
+fn every_sdk() -> Vec<(String, PathBuf)> {
+    let mut sdks = BTreeMap::new();
+    for var in [
+        "DOTNET_ROOT",
+        SDK8_ROOT_VAR,
+        SDK8_1XX_ROOT_VAR,
+        SDK11_ROOT_VAR,
+    ] {
+        let root = PathBuf::from(
+            std::env::var_os(var).unwrap_or_else(|| panic!("{var} is set; run under nix develop")),
+        );
+        for (_, version) in installed_versions(&root) {
+            let dir = host_fs::canonicalize(root.join("sdk").join(&version)).unwrap();
+            let install = dir.ancestors().nth(2).unwrap().to_path_buf();
+            sdks.insert(version, install);
+        }
+    }
+    assert!(sdks.len() >= 5, "the devshell holds five SDKs: {sdks:?}");
+    sdks.into_iter().collect()
+}
+
+/// The failures of `grade` over [`every_sdk`], each SDK graded on a thread of
+/// its own, in a directory of its own.
+fn grade_every_sdk(grade: impl Fn(&str, &Path, &Path) -> Vec<String> + Sync) -> Vec<String> {
+    let scratch = tempfile::TempDir::new().unwrap();
+    let scratch = host_fs::canonicalize(scratch.path()).unwrap();
+    std::thread::scope(|scope| {
+        let graded: Vec<_> = every_sdk()
+            .into_iter()
+            .map(|(version, install)| {
+                let dir = scratch.join(&version);
+                let grade = &grade;
+                scope.spawn(move || grade(&version, &install, &dir))
+            })
+            .collect();
+        graded
+            .into_iter()
+            .flat_map(|sdk| sdk.join().unwrap())
+            .collect()
+    })
+}
+
+/// A dotnet root at `dir` that runs on the muxer and the runtime of the install
+/// `real`, with nothing in its `sdk/`.
+fn root_that_runs_on(real: &Path, dir: &Path) {
     use std::os::unix::fs::symlink;
     std::fs::create_dir_all(dir.join("sdk")).unwrap();
     std::fs::copy(real.join("dotnet"), dir.join("dotnet")).unwrap();
     for part in ["host", "shared"] {
         symlink(real.join(part), dir.join(part)).unwrap();
     }
-    add_workload(dir, "contoso.workload")
 }
 
-/// Add to `root` a manifest of the workload `id`, in the 8.0.100 band, whose
-/// targets append their own directory to the property `ReadFrom`. Returns that
-/// directory.
-fn add_workload(root: &Path, id: &str) -> PathBuf {
-    let manifest = root.join(format!("sdk-manifests/8.0.100/{id}/1.0.0"));
+/// The environment of a build started from `dotnet_root`, under the home
+/// `home`, its workload resolver on. SDK 11 runs a build in a server that
+/// outlives it, which this turns off.
+fn environment_of(dotnet_root: &Path, home: &Path) -> BTreeMap<String, String> {
+    let mut env = base_environment();
+    env.remove("MSBuildEnableWorkloadResolver");
+    env.insert("DOTNET_CLI_USE_MSBUILD_SERVER".to_owned(), "0".to_owned());
+    for (name, dir) in [("DOTNET_ROOT", dotnet_root), ("DOTNET_CLI_HOME", home)] {
+        env.insert(name.to_owned(), dir.to_string_lossy().into_owned());
+    }
+    env
+}
+
+/// What `name` resolves to from `dotnet_root` for a user with `user_root` as
+/// their own dotnet root.
+fn resolve_from(
+    dotnet_root: &Path,
+    user_root: &Path,
+    name: &str,
+    observer: &Observer,
+) -> Result<SdkResolution, SdkResolveError> {
+    resolve_sdk(
+        dotnet_root,
+        None,
+        name,
+        None,
+        None,
+        &WorkloadEnvironment {
+            user_dotnet_root: Some(user_root),
+            overrides_present: false,
+            global_json: Default::default(),
+            process_architecture: None,
+        },
+        observer,
+    )
+}
+
+/// The home every property case is evaluated under: none of the developer's own
+/// workloads is in it.
+fn empty_home(dir: &Path) -> PathBuf {
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    home
+}
+
+/// Every property name, lowercased, that a file under `dir` writes in a
+/// `<PropertyGroup>`, read or not by any one build.
+fn names_written_under(dir: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for entry in host_fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.host_is_dir() {
+            names.extend(names_written_under(&path));
+        } else if path
+            .extension()
+            .is_some_and(|ext| ["props", "targets", "tasks"].iter().any(|e| ext == *e))
+        {
+            let text = host_fs::read_to_string(&path).unwrap();
+            let document = borzoi_msbuild::document::parse(text.trim_start_matches('\u{feff}'))
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            names.extend(
+                document
+                    .descendants()
+                    .filter(|group| group.tag_name().name() == "PropertyGroup")
+                    .flat_map(|group| group.children().filter(|child| child.is_element()))
+                    .map(|property| property.tag_name().name().to_ascii_lowercase()),
+            );
+        }
+    }
+    names
+}
+
+/// A build runs from the real path of its SDK's directory, and spells each of
+/// the SDK's files by it, whichever root it was started from. So over a plain
+/// project, on every SDK of the devshell and by each way of [`SERVED`], a
+/// property the walk commits to reads as it does in the build; the walk commits
+/// the compile list, and it is the build's; and what it commits to in place it
+/// commits to through a link too.
+///
+/// The properties are those the walk holds a read of, and those any file of the
+/// SDK or of its install's workloads writes, for the walk calls one undefined
+/// where it misses the write. Undefined is held only to what it reads as, empty
+/// text: `-getProperty` prints an undefined property and an empty one alike. No
+/// other name is asked about, such as those the build's own process sets
+/// (#1060), nor are `MSBuildThisFile` and its kin: MSBuild defines them while it
+/// reads a file, by that file, and `-getProperty` asks after.
+///
+/// The project compiles one file where `$(NetCoreRoot)`, the directory two
+/// levels above the SDK's files, starts with the root the build is started
+/// from, and one where it starts with the install the SDK really lies in. So a
+/// wrong spelling is a wrong compile list (#1895).
+#[test]
+fn a_property_reads_as_the_build_s_however_its_sdk_is_reached() {
+    use std::os::unix::fs::symlink;
+    let failures = grade_every_sdk(|version, install, dir| {
+        let mut failures = Vec::new();
+        let mut committed_in_place: Option<BTreeSet<String>> = None;
+        let mut written = names_written_under(&install.join("sdk").join(version));
+        written.extend(names_written_under(&install.join("sdk-manifests")));
+        for reached in SERVED {
+            let case = format!("{version}, {reached:?}");
+            let case_dir = dir.join(format!("{reached:?}"));
+            std::fs::create_dir_all(&case_dir).unwrap();
+            let entry = Path::new("sdk").join(version);
+            let linked = case_dir.join("root");
+            let dotnet_root = match reached {
+                Reached::InPlace => install.to_path_buf(),
+                Reached::ThroughTheRoot => {
+                    symlink(install, &linked).unwrap();
+                    linked
+                }
+                Reached::IntoAnotherInstall => {
+                    root_that_runs_on(install, &linked);
+                    symlink(install.join(&entry), linked.join(&entry)).unwrap();
+                    linked
+                }
+                Reached::UnderAnotherName => unreachable!("no way an SDK is served by"),
+            };
+
+            let project_dir = case_dir.join("project");
+            std::fs::create_dir_all(&project_dir).unwrap();
+            // Stops hostfxr's walk for a `global.json` above the project.
+            std::fs::write(project_dir.join("global.json"), "{}").unwrap();
+            let project = project_dir.join("p.fsproj");
+            std::fs::write(
+                &project,
+                format!(
+                    r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net{}.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Always.fs" />
+    <Compile Include="StartedFrom.fs" Condition="$(NetCoreRoot.StartsWith('{}/'))" />
+    <Compile Include="LiesIn.fs" Condition="$(NetCoreRoot.StartsWith('{}/'))" />
+  </ItemGroup>
+</Project>"#,
+                    version.split('.').next().unwrap(),
+                    dotnet_root.display(),
+                    install.display(),
+                ),
+            )
+            .unwrap();
+            let home = empty_home(&case_dir);
+            let env = environment_of(&dotnet_root, &home);
+
+            let mut environment: HashMap<String, String> = env.clone().into_iter().collect();
+            environment.insert(
+                "MSBuildUserExtensionsPath".to_owned(),
+                common::msbuild_user_extensions_path().to_owned(),
+            );
+            let user_root = home.join(".dotnet");
+            let parsed = common::parse_fsproj_with_imports(
+                &borzoi_msbuild::ProjectFile::read(&project, &Observer::new()).unwrap(),
+                &HashMap::new(),
+                &environment,
+                Some(&|name: &str, observer: &Observer| {
+                    resolve_from(&dotnet_root, &user_root, name, observer)
+                }),
+                None,
+            )
+            .unwrap();
+            let ours: BTreeMap<String, PropertyRead> = parsed
+                .property_reads
+                .named
+                .keys()
+                .chain(&written)
+                .chain(committed_in_place.iter().flatten())
+                .filter(|name| !name.starts_with("msbuildthisfile"))
+                .map(|name| (name.clone(), parsed.property(name)))
+                .collect();
+
+            let mut gets: Vec<String> = ours
+                .keys()
+                .map(|name| format!("-getProperty:{name}"))
+                .collect();
+            gets.push("-getItem:Compile".to_owned());
+            let theirs: serde_json::Value =
+                match msbuild_get(&dotnet_root, &project_dir, "p.fsproj", &gets, &env) {
+                    Ok(stdout) => serde_json::from_str(&stdout)
+                        .unwrap_or_else(|e| panic!("{case}: {e}: {stdout}")),
+                    Err(why) => {
+                        failures.push(format!("{case}: the build evaluates nothing: {why:?}"));
+                        continue;
+                    }
+                };
+            let properties = properties_of(&theirs);
+
+            let mut committed = BTreeSet::new();
+            for (name, read) in &ours {
+                let value = match read {
+                    PropertyRead::Value(value) => value.as_str(),
+                    // `-getProperty` prints an undefined property as empty.
+                    PropertyRead::Unset => "",
+                    PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => continue,
+                };
+                committed.insert(name.clone());
+                if value != properties[name] {
+                    failures.push(format!(
+                        "{case}: {name} is {:?}, and we say {value:?}",
+                        properties[name]
+                    ));
+                }
+            }
+            println!(
+                "{case}: {} of {} properties committed",
+                committed.len(),
+                ours.len()
+            );
+            let seen = &parsed.property_reads.named;
+            assert!(
+                committed.iter().any(|name| !seen.contains_key(name)),
+                "{case}: no property is graded that the walk holds nothing of"
+            );
+            let in_place = committed_in_place.get_or_insert_with(|| committed.clone());
+            let lost: Vec<&String> = in_place.difference(&committed).collect();
+            if !lost.is_empty() {
+                failures.push(format!(
+                    "{case}: committed in place, but not here: {lost:?}"
+                ));
+            }
+
+            let compiled: Vec<&str> = theirs["Items"]["Compile"]
+                .as_array()
+                .expect("a Compile array")
+                .iter()
+                .map(|item| item["FullPath"].as_str().expect("a string"))
+                .collect();
+            // Pinned: the build knows the SDK by the install it lies in alone.
+            let expected: &[&str] = match reached {
+                Reached::InPlace => &["Always.fs", "StartedFrom.fs", "LiesIn.fs"],
+                _ => &["Always.fs", "LiesIn.fs"],
+            };
+            if !expected
+                .iter()
+                .map(|file| project_dir.join(file))
+                .eq(compiled.iter().map(PathBuf::from))
+            {
+                failures.push(format!("{case}: the build compiles {compiled:?}"));
+            }
+            let ours: Vec<&str> = parsed
+                .items
+                .iter()
+                .map(|item| item.include.to_str().unwrap())
+                .collect();
+            if parsed.items_uncertain || ours != compiled {
+                failures.push(format!(
+                    "{case}: we compile {ours:?} (uncertain: {}), the build {compiled:?}",
+                    parsed.items_uncertain
+                ));
+            }
+        }
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Where the running SDK's workloads come from.
+
+/// Add to `root` a manifest of the workload `id`, in the feature band `band`,
+/// whose targets append their own directory to the property `ReadFrom`. Returns
+/// that directory.
+fn add_workload(root: &Path, band: &str, id: &str) -> PathBuf {
+    let manifest = root.join(format!("sdk-manifests/{band}/{id}/1.0.0"));
     std::fs::create_dir_all(&manifest).unwrap();
     std::fs::write(
         manifest.join("WorkloadManifest.json"),
@@ -1806,155 +2141,161 @@ const HOMES: [(&str, &str); 3] = [
 /// workload resolver takes its dotnet root from that path, two levels up, and
 /// the SDK's version from its last component, so a build imports the manifests
 /// of the install its SDK really lies in, whichever root it was started from,
-/// and spells them by their real paths.
+/// and spells them by their real paths (#1306).
 ///
 /// Where the install is marked user-local, as Linux distributions mark theirs,
 /// it imports the user's own too, from `.dotnet` in the home the environment names
 /// ([`HOMES`]), by that spelling.
 ///
-/// The workload oracle is handed both roots, so it cannot show this; a real
-/// build of SDK 8.0.1xx is asked instead, over each [`Reached`], and in place
-/// with the marker and each home. The directories it imports from are pinned, and
-/// those the targets locator commits to must be the same, spelling included. We
-/// must commit with no link on the way to the SDK, and a home with no `..`.
-/// (Later SDKs' resolvers go by the real path too, and there we answer from the
-/// root named, as it is spelt, #1306.)
+/// The workload oracle is handed the root and the version, so it cannot show
+/// this; a real build is asked instead, on every SDK of the devshell, over each
+/// [`Reached`], and in place with the marker and each home. The directories it
+/// imports from are pinned, and those the targets locator commits to must be the
+/// same, spelling included. We must commit by each way of [`SERVED`] and a home
+/// with no `..`, and decline an SDK that lies under another name, which gives it
+/// two versions (#1296).
 #[test]
 fn a_build_imports_the_workloads_of_the_install_its_sdk_lies_in() {
+    let failures = grade_every_sdk(|version, install, dir| {
+        let unmarked = SERVED
+            .into_iter()
+            .chain([Reached::UnderAnotherName])
+            .map(|reached| (reached, None));
+        let marked = HOMES.map(|home| (Reached::InPlace, Some(home)));
+        unmarked
+            .chain(marked)
+            .enumerate()
+            .filter_map(|(index, (reached, user))| {
+                let case_dir = dir.join(format!("case{index}"));
+                grade_workloads(version, install, reached, user, &case_dir)
+                    .map_err(|why| format!("{version}, {reached:?}, user {user:?}: {why}"))
+                    .err()
+            })
+            .collect()
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// One case of [`a_build_imports_the_workloads_of_the_install_its_sdk_lies_in`]:
+/// a copy, under `case_dir`, of the SDK `version` of the install `real`,
+/// `reached` from the root the build is started from, which is marked user-local
+/// and given the home of [`HOMES`] `user`, if any.
+fn grade_workloads(
+    version: &str,
+    real: &Path,
+    reached: Reached,
+    user: Option<(&str, &str)>,
+    case_dir: &Path,
+) -> Result<(), String> {
     use std::os::unix::fs::symlink;
-    let real = PathBuf::from(
-        std::env::var_os(SDK8_1XX_ROOT_VAR).expect("the SDK 8.0.1xx root; run under nix develop"),
-    );
-    let (_, version) = installed_versions(&real).pop().expect("an SDK in the root");
-    let scratch = tempfile::TempDir::new().unwrap();
-    let scratch = host_fs::canonicalize(scratch.path()).unwrap();
-    let mut failures = Vec::new();
-    let marked = HOMES.map(|home| (Reached::InPlace, Some(home)));
-    let unmarked = [
-        Reached::InPlace,
-        Reached::ThroughTheRoot,
-        Reached::IntoAnotherInstall,
-        Reached::UnderAnotherName,
-    ]
-    .map(|reached| (reached, None));
-    for (index, (reached, user)) in marked.into_iter().chain(unmarked).enumerate() {
-        let case = format!("{reached:?}, user {user:?}");
-        let case_dir = scratch.join(format!("case{index}"));
-        let install = case_dir.join("install");
-        let manifest = root_with_a_workload(&real, &install);
-        let sdk_dir = match reached {
-            Reached::UnderAnotherName => install.join("elsewhere/8.0.999"),
-            _ => install.join("sdk").join(&version),
-        };
-        let real_sdk = real.join("sdk").join(&version);
-        fill_sdk_dir(&real_sdk, &sdk_dir, "install");
-        std::fs::copy(real_sdk.join("dotnet.dll"), sdk_dir.join("dotnet.dll")).unwrap();
-        let (dotnet_root, mut imported) = match reached {
-            Reached::InPlace => (install, vec![manifest]),
-            Reached::ThroughTheRoot => {
-                let linked = case_dir.join("linked");
-                symlink(&install, &linked).unwrap();
-                (linked, vec![manifest])
-            }
-            Reached::IntoAnotherInstall => {
-                let other = case_dir.join("other");
-                root_with_a_workload(&real, &other);
-                symlink(&sdk_dir, other.join("sdk").join(&version)).unwrap();
-                (other, vec![manifest])
-            }
-            // SDK 8.0.9xx looks for no workload it does not know in the 8.0.100
-            // band.
-            Reached::UnderAnotherName => {
-                symlink(&sdk_dir, install.join("sdk").join(&version)).unwrap();
-                (install, Vec::new())
-            }
-        };
-        // What every home of `HOMES` goes through.
-        for dir in [
-            "real-home/.dotnet",
-            "elsewhere/x/y",
-            "a%2Fb",
-            "a/home/.dotnet",
-        ] {
-            std::fs::create_dir_all(case_dir.join(dir)).unwrap();
+    let band = workload_feature_band(version, version).expect("an SDK of a band we answer for");
+    let entry = Path::new("sdk").join(version);
+    let install = case_dir.join("install");
+    root_that_runs_on(real, &install);
+    let manifest = add_workload(&install, &band, "contoso.workload");
+    let sdk_dir = match reached {
+        Reached::UnderAnotherName => install.join("elsewhere/8.0.999"),
+        _ => install.join(&entry),
+    };
+    fill_sdk_dir(&real.join(&entry), &sdk_dir, "install");
+    std::fs::copy(
+        real.join(&entry).join("dotnet.dll"),
+        sdk_dir.join("dotnet.dll"),
+    )
+    .unwrap();
+    let (dotnet_root, mut imported) = match reached {
+        Reached::InPlace => (install, vec![manifest]),
+        Reached::ThroughTheRoot => {
+            let linked = case_dir.join("linked");
+            symlink(&install, &linked).unwrap();
+            (linked, vec![manifest])
         }
-        symlink(case_dir.join("real-home"), case_dir.join("home")).unwrap();
-        symlink(case_dir.join("elsewhere/x/y"), case_dir.join("far")).unwrap();
-        let (home, read) = user.unwrap_or(HOMES[0]);
-        let home = case_dir.join(home);
-        let user_root = home.join(".dotnet");
-        if user.is_some() {
-            let marker = dotnet_root.join("metadata/workloads/8.0.100/userlocal");
-            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-            std::fs::write(marker, "").unwrap();
-            for home in ["home", "a/home"] {
-                let manifest = add_workload(&case_dir.join(home).join(".dotnet"), "user.workload");
-                if home == read {
-                    imported.push(manifest);
-                }
-            }
+        Reached::IntoAnotherInstall => {
+            let other = case_dir.join("other");
+            root_that_runs_on(real, &other);
+            add_workload(&other, &band, "contoso.workload");
+            symlink(&sdk_dir, other.join(&entry)).unwrap();
+            (other, vec![manifest])
         }
-        let read_from = |folders: &[PathBuf]| -> String {
-            folders
-                .iter()
-                .map(|folder| format!("[{}/]", folder.display()))
-                .collect()
-        };
-
-        let project_dir = case_dir.join("project");
-        std::fs::create_dir_all(&project_dir).unwrap();
-        // Stops hostfxr's walk for a `global.json` above the project.
-        std::fs::write(project_dir.join("global.json"), "{}").unwrap();
-        std::fs::write(
-            project_dir.join("p.csproj"),
-            r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>"#,
-        )
-        .unwrap();
-        let mut env = base_environment();
-        env.remove("MSBuildEnableWorkloadResolver");
-        for (name, dir) in [("DOTNET_ROOT", &dotnet_root), ("DOTNET_CLI_HOME", &home)] {
-            env.insert(name.to_owned(), dir.to_string_lossy().into_owned());
+        // An SDK 8.0.9xx looks for a workload it does not know in no other band.
+        Reached::UnderAnotherName => {
+            symlink(&sdk_dir, install.join(&entry)).unwrap();
+            (install, Vec::new())
         }
-        let theirs =
-            msbuild_properties(&dotnet_root, &project_dir, "p.csproj", &["ReadFrom"], &env)
-                .map(|properties| properties["ReadFrom"].clone());
-        if !matches!(&theirs, Ok(read) if *read == read_from(&imported)) {
-            failures.push(format!(
-                "{case}: the build imports from {theirs:?}, not {imported:?}"
-            ));
-        }
-
-        let answer = resolve_sdk(
-            &dotnet_root,
-            None,
-            WORKLOAD_MANIFEST_TARGETS_LOCATOR,
-            None,
-            None,
-            &WorkloadEnvironment {
-                user_dotnet_root: Some(&user_root),
-                overrides_present: false,
-                global_json: Default::default(),
-                process_architecture: None,
-            },
-            &Observer::new(),
-        );
-        println!("{case}: MSBuild {theirs:?}, we {answer:?}");
-        match answer {
-            Ok(SdkResolution::Roots(folders)) => {
-                if read_from(&folders) != read_from(&imported) {
-                    failures.push(format!(
-                        "{case}: we import from {folders:?}, the build from {imported:?}"
-                    ));
-                }
+    };
+    // What every home of `HOMES` goes through.
+    for dir in [
+        "real-home/.dotnet",
+        "elsewhere/x/y",
+        "a%2Fb",
+        "a/home/.dotnet",
+    ] {
+        std::fs::create_dir_all(case_dir.join(dir)).unwrap();
+    }
+    symlink(case_dir.join("real-home"), case_dir.join("home")).unwrap();
+    symlink(case_dir.join("elsewhere/x/y"), case_dir.join("far")).unwrap();
+    let (home, read) = user.unwrap_or(HOMES[0]);
+    let home = case_dir.join(home);
+    if user.is_some() {
+        // Kept by the release a prerelease belongs to.
+        let release = band.split('-').next().unwrap();
+        let marker = dotnet_root.join(format!("metadata/workloads/{release}/userlocal"));
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(marker, "").unwrap();
+        for home in ["home", "a/home"] {
+            let user_root = case_dir.join(home).join(".dotnet");
+            let manifest = add_workload(&user_root, &band, "user.workload");
+            if home == read {
+                imported.push(manifest);
             }
-            Err(SdkResolveError::UnsupportedLayout { reason }) => {
-                let collapses = user.is_some_and(|(home, _)| home.contains(".."));
-                if reached == Reached::InPlace && !collapses {
-                    failures.push(format!("{case}: must commit, but: {reason}"));
-                }
-            }
-            other => failures.push(format!("{case}: we answer {other:?}")),
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let read_from = |folders: &[PathBuf]| -> String {
+        folders
+            .iter()
+            .map(|folder| format!("[{}/]", folder.display()))
+            .collect()
+    };
+
+    let project_dir = case_dir.join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    // Stops hostfxr's walk for a `global.json` above the project.
+    std::fs::write(project_dir.join("global.json"), "{}").unwrap();
+    std::fs::write(
+        project_dir.join("p.csproj"),
+        format!(
+            r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net{}.0</TargetFramework></PropertyGroup></Project>"#,
+            version.split('.').next().unwrap()
+        ),
+    )
+    .unwrap();
+    let theirs = msbuild_properties(
+        &dotnet_root,
+        &project_dir,
+        "p.csproj",
+        &["ReadFrom"],
+        &environment_of(&dotnet_root, &home),
+    )
+    .map(|properties| properties["ReadFrom"].clone());
+    if !matches!(&theirs, Ok(read) if *read == read_from(&imported)) {
+        return Err(format!(
+            "the build imports from {theirs:?}, not {imported:?}"
+        ));
+    }
+
+    let answer = resolve_from(
+        &dotnet_root,
+        &home.join(".dotnet"),
+        WORKLOAD_MANIFEST_TARGETS_LOCATOR,
+        &Observer::new(),
+    );
+    println!("{version}, {reached:?}, user {user:?}: MSBuild {theirs:?}, we {answer:?}");
+    let declines = reached == Reached::UnderAnotherName;
+    let collapses = user.is_some_and(|(home, _)| home.contains(".."));
+    match answer {
+        Ok(_) if declines => Err("must decline".to_owned()),
+        Ok(SdkResolution::Roots(folders)) if read_from(&folders) == read_from(&imported) => Ok(()),
+        Err(SdkResolveError::UnsupportedLayout { .. }) if declines || collapses => Ok(()),
+        other => Err(format!("we answer {other:?}, the build {imported:?}")),
+    }
 }

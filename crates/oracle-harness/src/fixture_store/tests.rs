@@ -617,6 +617,17 @@ fn a_root_below_a_searched_name_is_refused() {
     }));
 }
 
+/// A root below a name the store does not search for opens: an
+/// `.editorconfig` in a home directory does not refuse the shared store.
+#[test]
+fn a_root_below_an_editorconfig_opens() {
+    for name in [".editorconfig", ".globalconfig"] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(name), "").unwrap();
+        let _store = FixtureStore::open(&dir.path().join("store"), DAY);
+    }
+}
+
 /// The digest is SHA-1 over the encoding the module documents, pinned for
 /// one tree so that the encoding cannot change without this test.
 #[test]
