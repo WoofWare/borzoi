@@ -106,6 +106,17 @@ const NO_SDK: &str = "The command could not be loaded, possibly because:";
 /// (after "Invalid global.json"), and runs its default.
 const DISCARDED: &str = "Ignoring SDK settings in global.json";
 
+/// What hostfxr's trace says, from the start of a line, where it refuses a
+/// `global.json`: the file's path follows, and only then, on later lines,
+/// any of the file's text it echoes (a version it refuses).
+const INVALID: &str = "Invalid global.json [";
+
+/// What hostfxr's trace says, from the start of a line, once it has read a
+/// `global.json` whose settings it uses, before it echoes any of the file's
+/// text (the `paths` it searches, an `errorMessage`). It says the same after
+/// [`INVALID`] for a file it discards, with the default settings.
+const RESOLVING: &str = "Resolving SDKs with version = '";
+
 /// What hostfxr made of a `global.json`.
 #[derive(Debug)]
 struct HostAnswer {
@@ -116,9 +127,7 @@ struct HostAnswer {
 }
 
 /// What hostfxr makes of the `global.json` in `dir` running `dotnet --version`
-/// there, read from its trace: the SDK it resolves, or none where the trace
-/// says so ([`NO_SDK`]), and whether it took the file's settings
-/// ([`DISCARDED`]).
+/// there, read from its trace by [`read_trace`].
 fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
     let mut cmd = Command::new(root.join("dotnet"));
     cmd.current_dir(dir).env_clear();
@@ -143,31 +152,45 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
         .expect("dotnet --version finishes before its deadline");
     let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
     std::fs::remove_file(trace).unwrap();
-    // The outcome is the first line, from its start, that names an SDK
-    // resolved or none; a trace that says neither is no answer, and fails the
-    // oracle. The file's own text reaches the trace, and can spell any of
-    // these lines: the host echoes a version it refuses, before it says it
-    // discards the file, and prints an `errorMessage` after the outcome where
-    // no SDK resolves. So the settings count as taken only where no line
-    // anywhere says the host discarded them. A version the host echoes is one
-    // it discards, so the real notice is there too, and a forged outcome
-    // before it decides nothing: the oracle never reads a discarded file as
-    // taken. A forged notice (a multi-line `errorMessage` the host prints
-    // after the outcome) makes it read a taken file as discarded: a selection
-    // of it then fails, loudly, and a decline of it passes, which hides at
-    // most an over-decline, never a selection the host did not make (#1264).
+    read_trace(&text).unwrap_or_else(|why| {
+        panic!(
+            "an inconclusive hostfxr trace in {} ({why}):\n{text}",
+            dir.display()
+        )
+    })
+}
+
+/// What hostfxr made of a `global.json`, read from its trace `text`, or why
+/// the trace says nothing conclusive.
+///
+/// The file's own text reaches the trace and can spell any line, so only
+/// lines the host writes before it echoes any of that text decide. Of
+/// [`INVALID`] and [`RESOLVING`], whichever starts a line first is the host's
+/// own: it refuses a file before it echoes the version it refuses, and it
+/// echoes `paths` and an `errorMessage` only after it says it resolves with
+/// the file's settings. So `accepted` is whether [`RESOLVING`] comes first.
+/// The pick is the first line after that [`RESOLVING`] line that names an SDK
+/// resolved ([`RESOLVED`]) or none ([`NO_SDK`]). A `paths` entry is echoed
+/// before the outcome and could spell one; no grid case writes one with a
+/// line break. A trace with no deciding line or no outcome after it fails the
+/// oracle.
+fn read_trace(text: &str) -> Result<HostAnswer, &'static str> {
     let lines: Vec<&str> = text.lines().collect();
-    let outcome = lines
+    let decided = lines
         .iter()
-        .position(|line| line.starts_with(RESOLVED) || line.starts_with(NO_SDK))
-        .unwrap_or_else(|| {
-            panic!(
-                "an inconclusive hostfxr trace in {}:\n{text}",
-                dir.display()
-            )
-        });
-    let accepted = !lines.iter().any(|line| line.starts_with(DISCARDED));
-    let pick = lines[outcome]
+        .position(|line| line.starts_with(INVALID) || line.starts_with(RESOLVING))
+        .ok_or("no line says whether the host takes the file")?;
+    let accepted = lines[decided].starts_with(RESOLVING);
+    let resolving = decided
+        + lines[decided..]
+            .iter()
+            .position(|line| line.starts_with(RESOLVING))
+            .ok_or("no line says the host resolves")?;
+    let outcome = lines[resolving..]
+        .iter()
+        .find(|line| line.starts_with(RESOLVED) || line.starts_with(NO_SDK))
+        .ok_or("no line names the outcome")?;
+    let pick = outcome
         .strip_prefix(RESOLVED)
         .and_then(|rest| rest.strip_suffix(']'))
         .map(|resolved| {
@@ -177,7 +200,7 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
                 .expect("a resolved SDK directory has a name")
                 .to_owned()
         });
-    HostAnswer { pick, accepted }
+    Ok(HostAnswer { pick, accepted })
 }
 
 /// What we make of `text` as the `global.json` in `dir` of an install at
@@ -359,20 +382,17 @@ fn cases(
         ));
     }
     // An `errorMessage` that spells each of the trace lines the oracle reads,
-    // where no SDK resolves, so that the host prints it, and where the pin
-    // resolves.
-    for marker in [
-        RESOLVED.to_owned() + "/elsewhere/sdk/1.0.100]",
-        NO_SDK.to_owned(),
-        DISCARDED.to_owned()
-            + ": the latest installed .NET SDK (including prereleases) will be used",
-    ] {
-        let message = json_string(&marker);
-        for companions in [r#""paths":[]"#.to_owned(), format!(r#""version":"{pin}""#)] {
-            out.push((
-                format!(r#"{companions},"errorMessage":{message}"#),
-                BTreeSet::new(),
-            ));
+    // on its first line and on its second, where no SDK resolves, so that the
+    // host prints it, and where the pin resolves.
+    for marker in trace_markers() {
+        for spelt in [marker.clone(), format!("first\n{marker}")] {
+            let message = json_string(&spelt);
+            for companions in [r#""paths":[]"#.to_owned(), format!(r#""version":"{pin}""#)] {
+                out.push((
+                    format!(r#"{companions},"errorMessage":{message}"#),
+                    BTreeSet::new(),
+                ));
+            }
         }
     }
     if hostile {
@@ -391,18 +411,27 @@ fn cases(
     out
 }
 
-/// Spellings of `pin` that carry, on a line of their own, each line of the
-/// host's trace the oracle reads ([`RESOLVED`], [`NO_SDK`], [`DISCARDED`]):
-/// the host echoes a version it refuses, so these forge the trace.
-fn forged_trace_lines(pin: &str) -> Vec<String> {
-    [
-        format!("{RESOLVED}/fake/sdk/{pin}]"),
+/// Each line of the host's trace that says whether it takes a file or what
+/// it runs ([`RESOLVED`], [`NO_SDK`], [`DISCARDED`], [`INVALID`],
+/// [`RESOLVING`]), as the host writes it.
+fn trace_markers() -> Vec<String> {
+    vec![
+        format!("{RESOLVED}/elsewhere/sdk/1.0.100]"),
         NO_SDK.to_owned(),
-        format!("{DISCARDED}: the latest installed .NET SDK will be used"),
+        format!("{DISCARDED}: the latest installed .NET SDK (including prereleases) will be used"),
+        format!("{INVALID}/elsewhere/global.json]:"),
+        format!("{RESOLVING}1.0.100', rollForward = 'disable', allowPrerelease = true"),
     ]
-    .iter()
-    .flat_map(|line| [format!("{pin}\n{line}\n"), format!("\n{line}")])
-    .collect()
+}
+
+/// Spellings of `pin` that carry, on a line of their own, each line of the
+/// host's trace the oracle reads ([`trace_markers`]): the host echoes a
+/// version it refuses, so these forge the trace.
+fn forged_trace_lines(pin: &str) -> Vec<String> {
+    trace_markers()
+        .iter()
+        .flat_map(|line| [format!("{pin}\n{line}\n"), format!("\n{line}")])
+        .collect()
 }
 
 /// The spellings of `pin` the version dimension draws: every misspelling of
@@ -682,4 +711,51 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
          global_json_host_field_diff:: -- --ignored",
     );
+}
+
+/// The head of a trace, as hostfxr writes it, up to where it reads the
+/// `global.json`.
+const TRACE_HEAD: &str = "--- Resolving .NET SDK with working dir [/w]\n\
+Probing path [/w/global.json] for global.json\n\
+Found global.json [/w/global.json]\n\
+--- Resolving SDK information from global.json [/w/global.json]\n";
+
+/// [`read_trace`] over fixed traces of the shapes hostfxr writes (printed
+/// from the .NET 11 host): whichever of [`INVALID`] and [`RESOLVING`] comes
+/// first decides, and no line of the file's text, on any line of an echoed
+/// value, moves the verdict.
+#[test]
+fn the_trace_reader_takes_the_verdict_from_the_host_s_own_line() {
+    let read = |body: &str| read_trace(&format!("{TRACE_HEAD}{body}")).unwrap();
+    // A file whose settings are used and resolve no SDK, its errorMessage
+    // printed after the outcome, forging every line on its second line.
+    for marker in trace_markers() {
+        let answer = read(&format!(
+            "Resolving SDKs with version = 'latest', rollForward = 'latestMajor', allowPrerelease = true\n\
+             It was not possible to find any installed .NET SDKs.\n\
+             {NO_SDK}\n  first\n{marker}\n"
+        ));
+        assert!(answer.accepted, "{marker}: {answer:?}");
+        assert_eq!(answer.pick, None, "{marker}");
+    }
+    // A file it discards, the version it echoes forging every line.
+    for marker in trace_markers() {
+        let answer = read(&format!(
+            "{INVALID}/w/global.json]:\n  Version 'x\n{marker}' is not valid for the 'sdk/version' value\n\
+             {DISCARDED}: the latest installed .NET SDK (including prereleases) will be used\n\
+             Resolving SDKs with version = 'latest', rollForward = 'latestMajor', allowPrerelease = true\n\
+             {RESOLVED}/r/sdk/11.0.100]\n"
+        ));
+        assert!(!answer.accepted, "{marker}: {answer:?}");
+    }
+    // A file it takes, resolving the pin.
+    let answer = read(&format!(
+        "Resolving SDKs with version = '10.0.112', rollForward = 'disable', allowPrerelease = true\n\
+         Found requested SDK [/r/sdk/10.0.112]\n{RESOLVED}/r/sdk/10.0.112]\n"
+    ));
+    assert!(answer.accepted);
+    assert_eq!(answer.pick.as_deref(), Some("10.0.112"));
+    // A trace with no deciding line, or no outcome after it, decides nothing.
+    assert!(read_trace(&format!("{TRACE_HEAD}{RESOLVED}/r/sdk/10.0.112]\n")).is_err());
+    assert!(read_trace(&format!("{TRACE_HEAD}{RESOLVING}latest'\n")).is_err());
 }
