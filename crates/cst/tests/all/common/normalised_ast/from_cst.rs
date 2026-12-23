@@ -762,7 +762,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
 
     let pat = NormalisedPat::LongIdent {
         head,
-        typars: Vec::new(),
+        typars: None,
         args: NormalisedArgPats::Pats(vec![NormalisedPat::Tuple {
             is_struct: false,
             elements,
@@ -2187,13 +2187,22 @@ fn long_ident_pat_head_segments(p: &LongIdentPat) -> Vec<String> {
 fn normalise_long_ident_pat(p: &LongIdentPat, counter: &mut u32) -> NormalisedPat {
     let head = long_ident_pat_head_segments(p);
     // Explicit value-typar declarations (`let f<'a> …`) — the optional
-    // `TYPAR_DECLS` child between the head and the args. Flattened to the typar
-    // list (the `PostfixList`/etc. variant is elided), mirroring the type-defn
-    // header projection. Empty for a non-generic head.
-    let typars = p
-        .typar_decls()
-        .map(|ds| ds.typars().map(|t| normalise_typar(&t)).collect())
-        .unwrap_or_default();
+    // `TYPAR_DECLS` child between the head and the args.
+    let typars = p.typar_decls().map(|ds| NormalisedValTypars {
+        typars: ds.typars().map(|t| normalise_typar(&t)).collect(),
+        constraints: ds
+            .constraint_clause()
+            .map(|c| {
+                c.constraints()
+                    .map(|c| normalise_type_constraint(&c))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        infer: ds
+            .syntax()
+            .children_with_tokens()
+            .any(|child| child.kind() == SyntaxKind::DOT_DOT_TOK),
+    });
     let args = match p.name_pat_pairs() {
         Some(group) => NormalisedArgPats::NamePatPairs(
             group
