@@ -76,7 +76,7 @@ fn folds_into(filtered: &FilteredTokens<'_>, i: usize) -> bool {
 /// the token immediately to the left of the op (in the **raw** stream, which
 /// still carries any LexFilter-swallowed `)`/`}`) is an atomic-expr-end token
 /// glued to the op's start. When `true`, the op is infix and must *not* fold.
-fn glued_to_atomic_end(raw_tokens: &RawTokens<'_>, op_span: &Span) -> bool {
+pub(super) fn glued_to_atomic_end(raw_tokens: &RawTokens<'_>, op_span: &Span) -> bool {
     // `raw_tokens` is position-sorted and non-overlapping, so binary-search to
     // the first token ending *after* the op rather than scanning from the end —
     // keeping the whole fold pass ~linear even in files dense with signed
@@ -97,7 +97,11 @@ fn glued_to_atomic_end(raw_tokens: &RawTokens<'_>, op_span: &Span) -> bool {
 /// Whether the op at filtered index `i` folds with the literal at `i + 1`.
 /// The merged token is the literal's kind spanning both, whose text is the
 /// sign and the digits.
-fn folds_at(raw_tokens: &RawTokens<'_>, filtered: &FilteredTokens<'_>, i: usize) -> bool {
+pub(super) fn folds_at(
+    raw_tokens: &RawTokens<'_>,
+    filtered: &FilteredTokens<'_>,
+    i: usize,
+) -> bool {
     if i + 1 >= filtered.len() {
         return false;
     }
