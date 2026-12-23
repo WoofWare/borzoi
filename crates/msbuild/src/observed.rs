@@ -1068,11 +1068,19 @@ pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Met
 /// descriptor, then read whole: stamp first, so that a write landing after it
 /// moves the stamp.
 fn stamped_bytes(path: &Path) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
+    match open_regular(path) {
+        Ok((file, meta)) => stamped_bytes_of(file, &meta),
+        Err(e) => (Err(Failure::of(&e)), Err(Failure::of(&e))),
+    }
+}
+
+/// [`stamped_bytes`] of a file already open, whose metadata is `meta`.
+fn stamped_bytes_of(
+    mut file: std::fs::File,
+    meta: &std::fs::Metadata,
+) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
     use std::io::Read as _;
-    let (mut file, stamp) = match open_regular(path) {
-        Ok((file, meta)) => (file, FileStamp::of(&meta)),
-        Err(e) => return (Err(Failure::of(&e)), Err(Failure::of(&e))),
-    };
+    let stamp = FileStamp::of(meta);
     // Reserved fallibly, as `std::fs::read` does: a file too large to hold
     // fails the read with `OutOfMemory` rather than aborting the process.
     let mut bytes = Vec::new();
@@ -1328,6 +1336,32 @@ pub fn read_stamped_digest(observer: &Observer, path: &Path) -> Result<(Vec<u8>,
     let bytes = bytes?;
     let digest = digest.expect("a whole-file read that succeeded records its bytes' digest");
     Ok((bytes, digest))
+}
+
+/// [`read_stamped_digest`] of the file at `path` that the caller has open as
+/// `file`, however it opened it: what the read records is what a read of
+/// `path` that opened that file would. `None`, recording nothing, where
+/// `file` is no regular file or cannot be read whole.
+pub fn read_opened_digest(
+    observer: &Observer,
+    path: &Path,
+    file: std::fs::File,
+) -> Option<(Vec<u8>, u128)> {
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let (stamp, bytes) = stamped_bytes_of(file, &meta);
+    let bytes = bytes.ok()?;
+    let digest = bytes_digest(&bytes);
+    observer.record_open(
+        path,
+        Observation::Stamp(Ok(ReadStamp {
+            stamp: stamp.ok()?,
+            read: StampedRead::Bytes(digest),
+        })),
+    );
+    Some((bytes, digest))
 }
 
 /// The file's [`FileStamp`] now ([`std::fs::metadata`]), without recording

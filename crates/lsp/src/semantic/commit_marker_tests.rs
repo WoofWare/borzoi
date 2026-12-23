@@ -1,9 +1,10 @@
 //! A package version's contents are trusted (exempt from confirmation) only
 //! on its commit marker, the `.nupkg.metadata` NuGet writes last, and none
 //! of its DLLs is served from the assembly cache. Held here at the seam an
-//! env build crosses: [`Workspace::installed_dlls`], then the build's reads
-//! of the DLLs one at a time, then [`Workspace::contents_checks`], which
-//! takes the verdict on each version after the reads.
+//! env build crosses: [`Workspace::installed_dlls`] and
+//! [`Workspace::package_dirs`], which looks at each version before the
+//! reads, then the build's reads of the DLLs one at a time, then
+//! [`Workspace::contents_checks`], which looks at each version again.
 //!
 //! Over generated cases on the host file system: two package versions, each
 //! with a marker op (none, removed, rewritten, removed and put back with its
@@ -25,10 +26,10 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
 
-use super::{DllCache, ProjectId, build_env_from_dll_paths};
+use super::{DllCache, ProjectId, build_env_through};
 use crate::assembly_cache::AssemblyCache;
 use crate::vfs::Nanos;
-use crate::workspace::Workspace;
+use crate::workspace::{ReadThrough, Workspace};
 
 /// What the adversary does to a version's marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,18 +206,28 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
         "a package's DLL may be served from the cache: {:?}; {case:?}",
         installed.dlls()
     );
+    let packages = ws.package_dirs(
+        &project,
+        None,
+        std::slice::from_ref(&fixture.nuget),
+        &dlls,
+        began,
+    );
+    let mut through = ReadThrough::default();
     let mut reads = ReadSet::default();
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
         let observer = Observer::new();
-        build_env_from_dll_paths(
+        let (.., one) = build_env_through(
             std::iter::once(dll.as_path()),
             DllCache::Installed {
                 cache: &cache,
                 installed: installed.dlls(),
             },
+            &packages,
             &observer,
         );
+        through.absorb(one);
         let (read, counts) = observer.finish();
         assert!(
             !*present || counts.opens == 1,
@@ -234,6 +245,8 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
             &reads,
             began,
             &installed,
+            &packages,
+            &through,
         )
         .exempt_paths()
         .collect();

@@ -37,6 +37,9 @@ use std::path::Path;
 
 use crate::vfs::{Disk, Nanos, Stamp};
 
+mod directory;
+pub use directory::{Calls, Directory};
+
 /// The name of the event [`crate::vfs::Vfs::end_generation_with`] emits, whose
 /// fields are the generation's number (`generation`), its source reads'
 /// [`ReadCounts`] (`opens`, `stats`), its [`EvaluationCounts`]

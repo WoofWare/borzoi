@@ -44,9 +44,10 @@
 //! body's own `<DefineConstants>` are still collected.
 
 use crate::inbox::{Superseded, Watch, never_superseded};
+use crate::observed::Calls;
 use crate::observed::EvaluationCounts;
 use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
-use crate::vfs::Nanos;
+use crate::vfs::{Nanos, Stamp};
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
     ReadSet,
@@ -720,7 +721,6 @@ fn partition_reads<'r>(
     committed: impl Fn(&Path) -> bool,
 ) -> Partition<'r> {
     let versions = immutable.versions(reads);
-    let is_package = |version: &Path| immutable.nuget.iter().any(|root| version.starts_with(root));
     // The version directory each read lies strictly inside, found once.
     let containing: Vec<Option<std::borrow::Cow<Path>>> = reads
         .iter()
@@ -734,7 +734,7 @@ fn partition_reads<'r>(
             && answered(&read.observation)
             && !verdicts.contains_key(version.as_os_str())
         {
-            let shown = !is_package(version) || committed(version);
+            let shown = !immutable.is_package(version) || committed(version);
             verdicts.insert(version.as_os_str(), shown);
         }
     }
@@ -809,6 +809,11 @@ pub struct EnvChecks {
     /// ([`Workspace::confirm_env`]'s `after_event`): an event is what covers
     /// an in-place change to an installed version.
     exempt: Vec<Check>,
+    /// The package versions whose contents it trusts that were read through a
+    /// handle ([`PackageDirs`]), each with the stamp of the directory its
+    /// path must still lead to: confirmed in every generation that reads the
+    /// env.
+    directories: Vec<(PathBuf, Stamp)>,
     /// Every path whose stamp the resolution read (a DLL), as [`path_key`]
     /// spells it.
     stamped: HashSet<crate::paths::PathKey>,
@@ -1110,6 +1115,12 @@ impl ImmutableRoots {
                 .into_iter()
                 .collect(),
         }
+    }
+
+    /// Whether the version directory `version` is a package's, whose contents
+    /// are trusted only once it is committed: it lies under a NuGet folder.
+    fn is_package(&self, version: &Path) -> bool {
+        self.nuget.iter().any(|root| version.starts_with(root))
     }
 
     /// The version directory `path` lies in or names, its layout, and how
@@ -1819,22 +1830,40 @@ impl Workspace {
             .env_roots(project, dotnet_root, package_folders)
             .immutable;
         let checker = &self.checker;
-        let reads = reads.reads();
-        // The commit markers' stamps are the env's to pay for, not the
-        // evaluations'.
-        let before = checker.counts_so_far();
-        let partition = partition_reads(reads, &immutable, |version| {
-            nuget_committed_before(checker, version, began.time)
+        let partition = self.counted_to_envs(|| {
+            partition_reads(reads.reads(), &immutable, |version| {
+                nuget_committed_before(checker, version, began.time)
+            })
         });
-        if checker.generation().is_some() {
-            let spent = minus(checker.counts_so_far(), before);
+        self.env_checks_of(reads.reads(), &partition, began)
+    }
+
+    /// `asked`'s answer, what it cost the checker being the envs' to pay for,
+    /// not the evaluations'.
+    fn counted_to_envs<T>(&self, asked: impl FnOnce() -> T) -> T {
+        let before = self.checker.counts_so_far();
+        let answer = asked();
+        if self.checker.generation().is_some() {
+            let spent = minus(self.checker.counts_so_far(), before);
             self.env_counts.set(self.env_counts.get() + spent);
         }
+        answer
+    }
+
+    /// The checks of `reads`, split as `partition` has them.
+    fn env_checks_of(
+        &self,
+        reads: &[Read],
+        partition: &Partition<'_>,
+        began: ReadsBegan,
+    ) -> EnvChecks {
+        let checker = &self.checker;
         let (checks, exempt) = partition.checks(checker, began.epoch);
         EnvChecks {
             checker: checker.id(),
             exempt,
             checks,
+            directories: Vec::new(),
             stamped: reads
                 .iter()
                 .filter(|read| matches!(read.observation, Observation::Stamp(_)))
@@ -1873,11 +1902,56 @@ impl Workspace {
         }
     }
 
-    /// [`Self::env_checks`] of what building an env from `installed`'s
-    /// DLLs read (`reads`). A settled read of one of `installed`'s DLLs
-    /// must be trusted, since the build may have served it from the
-    /// assembly cache, which no check by content can stand for; a version
-    /// under the dotnet root needs no verdict to be, so it is.
+    /// The package versions `dlls` lie in, looked at before any is read to
+    /// build an env for `project` against `dotnet_root` and
+    /// `package_folders`: what the build reads them through
+    /// ([`PackageDirs`]). Which version a DLL lies in is the partition's to
+    /// say (`VersionDirs::containing`).
+    pub fn package_dirs(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+        dlls: &[PathBuf],
+        began: ReadsBegan,
+    ) -> PackageDirs {
+        let immutable = self
+            .env_roots(project, dotnet_root, package_folders)
+            .immutable;
+        self.counted_to_envs(|| {
+            let mut calls = Calls::default();
+            let dirs = PackageDirs::look(
+                dlls,
+                &immutable.versions(std::iter::empty()),
+                |version| immutable.is_package(version),
+                began.time,
+                &mut calls,
+            );
+            self.checker.count(calls.opens, calls.stats);
+            dirs
+        })
+    }
+
+    /// What an env confirms of building it from `installed`'s DLLs, which
+    /// read `reads`, `through` the handles of `packages` where it could.
+    ///
+    /// A DLL in a package version is trusted only if it was read through a
+    /// handle on the directory [`Self::package_dirs`] saw committed, and that
+    /// directory is at its path now, after the last read, its marker as it was;
+    /// if it was so read each time the build read it; and if its stamp was not
+    /// racy.
+    /// The env is then served only while the path leads to that directory
+    /// ([`Self::confirm_env`]). Any other read of a package's DLL is confirmed
+    /// by its contents, as a read of any file is. So an env can hold a DLL of a
+    /// directory that stood at the path only while it was read, for as long as
+    /// the generation that read it; the next finds it gone.
+    ///
+    /// A DLL in a version under the dotnet root is trusted as
+    /// [`Self::env_checks`] trusts it. A settled read of one of `installed`'s
+    /// must be, since the build may have served it from the assembly cache,
+    /// which no check by content can stand for; such a version needs no
+    /// verdict to be, so it is.
+    #[allow(clippy::too_many_arguments)]
     pub fn contents_checks(
         &self,
         project: &ProjectId,
@@ -1886,8 +1960,40 @@ impl Workspace {
         reads: &ReadSet,
         began: ReadsBegan,
         installed: &InstalledDlls,
+        packages: &PackageDirs,
+        through: &ReadThrough,
     ) -> EnvChecks {
-        let checks = self.env_checks(project, dotnet_root, package_folders, reads, began);
+        let immutable = self
+            .env_roots(project, dotnet_root, package_folders)
+            .immutable;
+        let standing = self.counted_to_envs(|| {
+            let mut calls = through.calls;
+            let standing = packages.standing(&mut calls);
+            self.checker.count(calls.opens, calls.stats);
+            standing
+        });
+        // No package is trusted for what is at its path; what was read through
+        // a handle is, where its version stands.
+        let mut partition = partition_reads(reads.reads(), &immutable, |_| false);
+        let mut directories: HashMap<usize, (PathBuf, Stamp)> = HashMap::new();
+        let (trusted, confirmed) = partition.confirmed.into_iter().partition(|read| {
+            // As in `partition_reads`: a racy stamp speaks for no bytes,
+            // wherever the file lay.
+            let stands = (a_fact(&read.observation) && through.holds(&read.path))
+                .then(|| packages.version_of(&read.path))
+                .flatten()
+                .and_then(|at| Some((at, standing.get(&at)?)));
+            if let Some((at, directory)) = stands {
+                directories.insert(at, directory.clone());
+            }
+            stands.is_some()
+        });
+        partition.confirmed = confirmed;
+        let trusted: Vec<&Read> = trusted;
+        partition.exempt.extend(trusted);
+        let mut checks = self.env_checks_of(reads.reads(), &partition, began);
+        checks.directories = directories.into_values().collect();
+        checks.directories.sort_by(|(a, _), (b, _)| a.cmp(b));
         // What a hit records: a settled stamp the read answered. A DLL the
         // build could not read shows nothing of its version, as it does in
         // the partition. Asserted in every build: a DLL the cache served
@@ -1948,7 +2054,11 @@ impl Workspace {
             return false;
         }
         let before = self.checker.counts_so_far();
-        let holds = checks.checks.iter().all(|check| self.checker.holds(check))
+        let holds = checks
+            .directories
+            .iter()
+            .all(|(path, stamp)| self.checker.stamp(path) == Some(*stamp))
+            && checks.checks.iter().all(|check| self.checker.holds(check))
             && (!after_event || checks.exempt.iter().all(|check| self.checker.holds(check)));
         let spent = minus(self.checker.counts_so_far(), before);
         self.env_counts.set(self.env_counts.get() + spent);
@@ -4224,6 +4334,8 @@ fn project_contains(items: &[ResolvedItem], file: &Path) -> bool {
         .any(|item| paths_equal(&lexically_normalize(&item.include), &target))
 }
 
+mod package_dirs;
+pub use package_dirs::{PackageDirs, PackageReader, ReadThrough};
 #[cfg(test)]
 mod installed_dlls_tests;
 
