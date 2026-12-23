@@ -2193,16 +2193,20 @@ mod tests {
             ev("[MSBuild]::NormalizeDirectory('/tmp', 'null')", &map(&[])),
             Some(("/tmp/null/".into(), vec![]))
         );
-        // Where it would be resolved past, or collapsed, a backslash is
-        // still a name character to MSBuild: declined.
-        for path in ["'/r','a%5cb/..'", "'/r/a%5c.'", "'/r/a%5c/b'"] {
-            for function in ["NormalizePath", "NormalizeDirectory"] {
-                assert_eq!(
-                    ev(&format!("[MSBuild]::{function}({path})"), &map(&[])),
-                    None,
-                    "{function}({path})"
-                );
-            }
+        // Where a path is resolved or collapsed, a backslash is still a name
+        // character: only the path that leaves has it read as a separator.
+        // (Those `path_functions_over_every_short_argument_are_msbuilds` holds
+        // to MSBuild.)
+        for (path, expected) in [
+            ("'/r','a%5cb/..'", "/r"),
+            ("'/r/a%5c.'", "/r/a/."),
+            ("'/r/a%5c/b'", "/r/a//b"),
+        ] {
+            assert_eq!(
+                ev(&format!("[MSBuild]::NormalizePath({path})"), &map(&[])),
+                Some((expected.into(), vec![])),
+                "{path}"
+            );
         }
     }
 

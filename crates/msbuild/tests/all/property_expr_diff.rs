@@ -1432,6 +1432,114 @@ fn functions_over_edge_arguments_are_msbuilds() {
     assert!(exact >= 3000, "{exact}");
 }
 
+/// Every string of up to `length` of `pieces`, joined.
+fn strings_of(pieces: &[&str], length: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut last = all.clone();
+    for _ in 0..length {
+        last = last
+            .iter()
+            .flat_map(|head| pieces.iter().map(move |piece| format!("{head}{piece}")))
+            .collect();
+        all.extend(last.iter().cloned());
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Hold what we commit for each of `calls` to MSBuild's, and return how many we
+/// commit.
+fn assert_calls_are_msbuilds(what: &str, calls: impl Iterator<Item = String>) -> usize {
+    let mut oracle = Oracle::spawn();
+    let (mut asked, mut exact) = (0usize, 0usize);
+    let mut violations = Vec::new();
+    for call in calls {
+        asked += 1;
+        let Some(committed) = ours(&call, &[]) else {
+            continue;
+        };
+        exact += 1;
+        let theirs = oracle.expand(&format!("|{call}|"), &[]);
+        if theirs.as_deref() != Some(format!("|{committed}|").as_str()) {
+            violations.push(format!(
+                "{call}: we commit {committed:?}, MSBuild gives {theirs:?}"
+            ));
+        }
+    }
+    eprintln!("{what}: {exact} exact of {asked}");
+    assert!(
+        violations.is_empty(),
+        "{what}: {} of {exact} wrong:\n{}",
+        violations.len(),
+        violations[..violations.len().min(40)].join("\n")
+    );
+    exact
+}
+
+/// The path functions over every argument of up to four of a name, a dot and a
+/// separator of each kind, and those of two arguments over every pair of up to
+/// three, the first rooted and not.
+#[test]
+fn path_functions_over_every_short_argument_are_msbuilds() {
+    const PIECES: &[&str] = &["a", ".", "/", "\\"];
+    const ONE: &[&str] = &[
+        "[MSBuild]::EnsureTrailingSlash",
+        "[MSBuild]::NormalizePath",
+        "[MSBuild]::NormalizeDirectory",
+        "[System.IO.Path]::GetFileName",
+        "[System.IO.Path]::GetDirectoryName",
+        "[System.IO.Path]::GetFileNameWithoutExtension",
+        "[System.IO.Path]::IsPathRooted",
+        "[System.IO.Path]::Combine",
+    ];
+    const TWO: &[&str] = &[
+        "[MSBuild]::NormalizePath",
+        "[MSBuild]::NormalizeDirectory",
+        "[System.IO.Path]::Combine",
+    ];
+    let one = ONE.iter().flat_map(|function| {
+        strings_of(PIECES, 4)
+            .into_iter()
+            .map(move |a| format!("$({function}('{a}'))"))
+    });
+    let two = TWO.iter().flat_map(|function| {
+        strings_of(PIECES, 3).into_iter().flat_map(move |a| {
+            strings_of(PIECES, 2).into_iter().flat_map(move |b| {
+                [
+                    format!("$({function}('{a}', '{b}'))"),
+                    format!("$({function}('/r/{a}', '{b}'))"),
+                ]
+            })
+        })
+    });
+    let exact = assert_calls_are_msbuilds("path functions", one.chain(two));
+    assert!(exact >= 5000, "{exact}");
+}
+
+/// The target framework functions over every platform suffix of up to three
+/// pieces: words, versions, a dot, a hyphen and an architecture.
+#[test]
+fn framework_functions_over_every_short_platform_are_msbuilds() {
+    const PIECES: &[&str] = &["win", "windows", "ios", "x64", "10", "0", ".", "-", "a"];
+    const BASES: &[&str] = &["net8.0", "net472", "netstandard2.0", "netcoreapp3.1"];
+    const FUNCTIONS: &[&str] = &[
+        "GetTargetFrameworkIdentifier",
+        "GetTargetFrameworkVersion",
+        "GetTargetPlatformIdentifier",
+        "GetTargetPlatformVersion",
+    ];
+    let calls = BASES.iter().flat_map(|base| {
+        strings_of(PIECES, 3).into_iter().flat_map(move |platform| {
+            FUNCTIONS
+                .iter()
+                .map(move |function| format!("$([MSBuild]::{function}('{base}-{platform}'))"))
+        })
+    });
+    let exact = assert_calls_are_msbuilds("framework functions", calls);
+    assert!(exact >= 500, "{exact}");
+}
+
 /// `[System.IO.Path]::GetFileNameWithoutExtension` over every string of up to
 /// four characters from an alphabet of name characters, dots, both separators,
 /// a space and an escape, as a quoted literal and as a defined property's

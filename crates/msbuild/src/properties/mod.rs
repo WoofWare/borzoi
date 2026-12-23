@@ -1179,27 +1179,10 @@ fn get_path_of_file_above(observer: &Observer, file: &str, start: &str) -> Optio
 /// relative (GetFullPath would resolve it against the MSBuild process
 /// working directory) or names a Windows drive on a unix host.
 fn normalize_path(parts: &[String]) -> Option<String> {
-    // Nor does a backslash root a part on Unix (`\a` joins what comes before
-    // it, a separator between them), where [`combine_path`] reads it as one.
-    if !cfg!(windows) && parts.iter().any(|part| part.starts_with('\\')) {
-        return None;
+    if !cfg!(windows) {
+        return normalize_unix_path(parts);
     }
     let combined = combine_path(parts)?;
-    // A backslash is a name character to `Path.GetFullPath` on Unix, which
-    // resolves `.` and `..` and collapses separators with `a\b` still one
-    // component, and only then turns it into a separator (`a%5cb/..` is
-    // nothing, not `a`). Reading it as a separator first agrees only where
-    // nothing is resolved or collapsed.
-    if !cfg!(windows) && parts.iter().any(|part| part.contains('\\')) {
-        let body = combined.trim_start_matches('/');
-        let segments: Vec<&str> = body.split('/').collect();
-        let last = segments.len().saturating_sub(1);
-        if segments.iter().enumerate().any(|(at, segment)| {
-            matches!(*segment, "." | "..") || (segment.is_empty() && at != last)
-        }) {
-            return None;
-        }
-    }
     if !is_rooted(&combined) {
         return None;
     }
@@ -1249,6 +1232,42 @@ fn normalize_path(parts: &[String]) -> Option<String> {
         out.push('/');
     }
     Some(out)
+}
+
+/// [`normalize_path`] on a Unix host, in .NET's order: a `\` is a character of a
+/// name like any other to `Path.Combine` and `Path.GetFullPath`, so it roots
+/// nothing, separates nothing and stands in the way of a `..`; only the path
+/// they leave has each read as `/` (`FileUtilities.FixFilePath`).
+fn normalize_unix_path(parts: &[String]) -> Option<String> {
+    let mut combined = String::new();
+    for part in parts {
+        if rejects_windows_drive_path(part) {
+            return None;
+        }
+        if part.starts_with('/') {
+            combined.clear();
+        } else if !part.is_empty() && !combined.is_empty() && !combined.ends_with('/') {
+            combined.push('/');
+        }
+        combined.push_str(part);
+    }
+    // Resolved against the working directory.
+    let below_root = combined.strip_prefix('/')?;
+    let mut resolved: Vec<&str> = Vec::new();
+    for segment in below_root.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                resolved.pop();
+            }
+            name => resolved.push(name),
+        }
+    }
+    let mut path = format!("/{}", resolved.join("/"));
+    if combined.ends_with('/') && !resolved.is_empty() {
+        path.push('/');
+    }
+    Some(path.replace('\\', "/"))
 }
 
 /// `$([System.IO.Path]::Combine(parts…))`: .NET `Path.Combine` — join with
@@ -1339,20 +1358,21 @@ fn parse_target_framework_version_part_count(arg: &str) -> Option<usize> {
 
 /// The framework part of a TFM — everything before the platform's `-` —
 /// lowercased, or `None` where the platform part is outside the shape whose
-/// framework-function answers are oracle-pinned (`tfm_intrinsic_sweep`): an
-/// ASCII letter then ASCII alphanumerics and dots (`windows`,
-/// `windows10.0.19041.0`). NuGet gives up on the whole TFM for some other
-/// spellings — an empty platform (`net10.0-`) is `Unsupported`, version `0.0`
-/// — so stripping the suffix unexamined would commit the wrong framework.
+/// framework-function answers are oracle-pinned
+/// (`framework_functions_over_every_short_platform_are_msbuilds`): ASCII letters,
+/// then nothing or a version (`windows`, `windows10.0.19041.0`). NuGet gives up
+/// on the whole TFM for other spellings (`net10.0-`, `net8.0-win10x64`), as
+/// `Unsupported`, version `0.0`, so stripping the suffix unexamined would commit
+/// the wrong framework.
 fn tfm_framework_part(tfm: &str) -> Option<String> {
     let (framework, platform) = match tfm.split_once('-') {
         Some((framework, platform)) => (framework, Some(platform)),
         None => (tfm, None),
     };
     if let Some(platform) = platform {
-        let mut bytes = platform.bytes();
-        let starts_with_letter = bytes.next().is_some_and(|b| b.is_ascii_alphabetic());
-        if !starts_with_letter || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'.') {
+        let version = platform.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        let named = version.len() < platform.len();
+        if !named || !(version.is_empty() || parse_dotted_version(version).is_some()) {
             return None;
         }
     }
