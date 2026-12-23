@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use borzoi_msbuild::observed::{Observer, host_fs};
 use borzoi_msbuild::test_support::{PropertyRead, ReadProbe, parse_fsproj_reads};
-use borzoi_msbuild::{ProjectFile, RejectionCertainty, SdkPaths, SdkResolution, SdkResolveError};
+use borzoi_msbuild::{ProjectFile, SdkPaths, SdkResolution, SdkResolveError};
 use common::{Oracle, SplitMix64};
 
 // ---------------------------------------------------------------------------
@@ -460,6 +460,8 @@ struct Outcome {
     /// The must-commit obligation was checked.
     checked_must_commit: bool,
     msbuild_rejected: bool,
+    /// What we commit was held to `dotnet msbuild`'s values.
+    graded_by_command_line: bool,
     committed: usize,
     findings: Vec<String>,
 }
@@ -540,7 +542,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
             outcome.msbuild_rejected = true;
         }
         Some(theirs) => {
-            if parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain) {
+            if parsed.rejection.is_some() {
                 outcome.findings.push(format!(
                     "MSBuild evaluates the project; we claim it rejects it: {:?}",
                     parsed.rejection
@@ -566,13 +568,12 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
     }
     // `dotnet msbuild` reads a `\` at another point than the in-process API,
     // so where one reaches a path MSBuild loads, what we commit must be the
-    // command line's too.
+    // command line's too, wherever it evaluates the project.
     if case.holds_backslash() && !committed.is_empty() {
         match cli_properties(&spelt, &sdks) {
-            None => outcome.findings.push(format!(
-                "dotnet msbuild rejects the project; we commit {committed:?}"
-            )),
+            None => {}
             Some(cli) => {
+                outcome.graded_by_command_line = true;
                 for (name, ours) in &committed {
                     let theirs = cli.get(*name).map(String::as_str).filter(|v| !v.is_empty());
                     if theirs != ours.as_deref().filter(|v| !v.is_empty()) {
@@ -592,7 +593,12 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
 }
 
 /// `dotnet msbuild -getProperty` of [`PROPERTIES`] on `project`, with
-/// `MSBuildSDKsPath` at `sdks`, or `None` when it fails.
+/// `MSBuildSDKsPath` at `sdks`, or `None` when it rejects the project: it fails
+/// with an evaluation error (MSB4xxx).
+///
+/// # Panics
+///
+/// Where it fails any other way, which is the harness's failure.
 fn cli_properties(project: &Path, sdks: &Path) -> Option<HashMap<String, String>> {
     let mut cmd = std::process::Command::new("dotnet");
     cmd.args(["msbuild", "-nologo"]);
@@ -607,6 +613,16 @@ fn cli_properties(project: &Path, sdks: &Path) -> Option<HashMap<String, String>
         .run()
         .expect("dotnet msbuild runs to completion");
     if !out.status.success() {
+        let printed = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            common::cli_rejects_the_project(out.status, &printed),
+            "dotnet msbuild fails, and not evaluating {}:\n{printed}",
+            project.display()
+        );
         return None;
     }
     let json: serde_json::Value =
@@ -631,6 +647,8 @@ struct Census {
     counts: BTreeMap<(String, &'static str), usize>,
     findings: Vec<Vec<String>>,
     must_commit: usize,
+    /// Cases whose commits were held to `dotnet msbuild`'s values.
+    graded_by_command_line: usize,
 }
 
 fn sweep(seed: u64, cases: usize) -> Census {
@@ -650,6 +668,7 @@ fn sweep(seed: u64, cases: usize) -> Census {
             "declined"
         };
         census.must_commit += usize::from(outcome.checked_must_commit);
+        census.graded_by_command_line += usize::from(outcome.graded_by_command_line);
         let mut routes = vec![format!("project {}", case.project_class())];
         for (import, gate) in &case.imports {
             routes.push(format!(
@@ -677,6 +696,7 @@ fn sweep(seed: u64, cases: usize) -> Census {
         }
         eprintln!("    {verdict}: {n}");
     }
+    eprintln!("held to dotnet msbuild: {}", census.graded_by_command_line);
     census
 }
 
@@ -713,6 +733,11 @@ fn path_spellings_are_read_as_msbuild_reads_them() {
         census.must_commit >= 30,
         "only {} must-commit cases",
         census.must_commit
+    );
+    assert!(
+        census.graded_by_command_line >= 20,
+        "only {} cases held to dotnet msbuild's values",
+        census.graded_by_command_line
     );
 }
 

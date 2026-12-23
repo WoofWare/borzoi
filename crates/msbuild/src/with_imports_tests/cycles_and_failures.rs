@@ -224,7 +224,7 @@ fn depth_limit_aborts_pathological_chain() {
 /// of one, an import a wildcard takes, and a `Directory.Build.props` or
 /// `Directory.Build.targets` that is one. MSBuild's own open of it waits for
 /// a writer, so there is no build to be exact with, and the walk may only
-/// decline: a possible rejection, never a certain one. Each evaluation runs
+/// decline: it claims no rejection. Each evaluation runs
 /// under a deadline, so that an open that blocks fails the test rather than
 /// hangs it.
 #[test]
@@ -277,20 +277,16 @@ fn a_file_the_walk_reads_that_is_a_fifo_declines() {
                             } if path == read
                         )
                     }),
-                    result.rejection.map(|rejection| rejection.certainty),
+                    result.hidden_content.is_some(),
                     result.is_partial,
                 )
             });
-            let (diagnostics, failed, certainty, partial) = result;
+            let (diagnostics, failed, hidden, partial) = result;
             assert!(
                 failed,
                 "{case}: no unreadable import of the FIFO: {diagnostics}"
             );
-            assert_eq!(
-                certainty,
-                Some(RejectionCertainty::Possible),
-                "{case}: {diagnostics}"
-            );
+            assert!(hidden, "{case}: {diagnostics}");
             assert!(partial, "{case}");
         }
     }

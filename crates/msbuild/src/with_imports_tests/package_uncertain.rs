@@ -545,7 +545,7 @@ fn sdk_conditioned_property_function_used_by_project_package_metadata_marks_unce
         .iter()
         .find(|package| package.id == "Foo")
         .expect("project PackageReference is still captured");
-    assert_eq!(package.version.as_deref(), Some("8.0"));
+    assert_eq!(package.version, None);
     assert!(
         result.package_references_uncertain,
         "SDK-conditioned property function metadata must make package references uncertain; causes: {:?}; diags: {:?}",

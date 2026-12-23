@@ -52,15 +52,13 @@
 > fixed by withdrawing the Compile set wherever the walk passes content it
 > could not see, SDK file or not: `items_uncertain` holds whenever
 > `hidden_content` is `Some`. #820 (an undecided import of a missing file)
-> and #845 (a taken import of a file that does not load) are fixed by a
-> whole-evaluation withdrawal, `ParsedProject::rejection`: MSBuild rejects
-> such a project outright, so no value bound before or after the import is
-> the build's, and a positional mark (opacity, staleness) would leave the
-> earlier ones committed. #783's illegal conditions join them, and a site
-> MSBuild reaches for certain is a `Certain` rejection, graded against the
-> oracle; the rest are `Possible`. What remains is a failing import in
-> content the walk cannot see, which the import-graph harness carries in
-> `HiddenPointRejectsTheProject`.
+> is a doubt like any import the walk cannot decide, and #845 (a taken import of
+> a file that does not load) is fixed by a whole-evaluation withdrawal,
+> `ParsedProject::rejection`: MSBuild rejects such a project outright, so no
+> value bound before or after the import is the build's, and a positional mark (opacity, staleness) would leave the
+> earlier ones committed. Only a rejection the walk is certain of is claimed: a
+> project MSBuild rejects is out of domain (#1779), so one it only might
+> reject, #783's illegal conditions among them, keeps its values.
 >
 > **#677 replaced the `Directory.Build.*` splice with the SDK's own import
 > points** (see "#677: the import points, as landed"). Sections written before

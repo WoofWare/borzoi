@@ -69,7 +69,7 @@ pub enum InexactUnset {
     Opaque(UntrustedCause),
     /// A name the walk keeps inexact for its own consumers (`DefineConstants`).
     ConsumerCarveOut,
-    /// MSBuild may reject the whole project, so no name has a value in it
+    /// MSBuild rejects the whole project, so no name has a value in it
     /// ([`crate::ParsedProject::rejection`]).
     Rejected(Box<crate::Rejection>),
 }
@@ -125,7 +125,7 @@ impl PropertyReads {
         if let Some(read) = self.named.get(&lower) {
             return read.clone();
         }
-        // No name has a value in a project MSBuild may reject, a toolset
+        // No name has a value in a project MSBuild rejects, a toolset
         // name included.
         if let PropertyRead::UnsetInexact(InexactUnset::Rejected(_)) = &self.otherwise {
             return self.otherwise.clone();
