@@ -3954,6 +3954,21 @@ fn diff_ast_module_after_kw_attr_raw_elif() {
     }
 }
 
+/// `let! … in …` and `use! … in …`, with and without an `and! … in`, where
+/// every token is raw and nothing opens a block (`BINDER … IN …`).
+#[test]
+fn diff_ast_module_after_kw_attr_raw_bang_binder() {
+    for attrs in [
+        "[<A(let! x = 1 in x)>]",
+        "[<A(use! x = 1 in x)>]",
+        "[<A(let! x = 1 in and! y = 2 in x)>]",
+    ] {
+        for src in after_kw_attr_forms(attrs) {
+            assert_asts_match(&src);
+        }
+    }
+}
+
 /// `match … with …` with a raw `WITH`.
 #[test]
 fn diff_ast_module_after_kw_attr_raw_match() {

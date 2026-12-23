@@ -45,9 +45,9 @@ parser and name resolution are done:
   comprehension arrow (`for p in e -> b` lowering the arrow to an implicit
   yield, as FCS's parser does). Custom operations (`select`, `where`) are plain
   `APP_EXPR`s on both sides — FCS has no custom-op syntax node either. Known
-  parser gaps, tracked elsewhere and **not** blocking this plan: non-block bang
-  binders reject cleanly (`docs/fcs-divergences.md`), object-expression
-  `with`-localBindings in braces defer.
+  parser gaps, tracked elsewhere and **not** blocking this plan: a bang binder
+  on the line after an infix operator rejects (`docs/fcs-divergences.md`),
+  object-expression `with`-localBindings in braces defer.
 - **Name resolution: complete and FCS-diffed.** `let!`/`use!`/`and!` binders
   push real scope frames with deconstruction-pattern semantics
   ([`resolve/exprs.rs`](../crates/sema/src/resolve/exprs.rs), the
