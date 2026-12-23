@@ -240,3 +240,59 @@ fn decided_sdk_imports_keep_references_certain() {
     );
     assert_eq!(parsed.project_references.len(), 1);
 }
+
+/// A reference in an arm of a `<Choose>` the walk could not decide, which
+/// MSBuild takes, reads a name the walk refused: MSBuild's list holds
+/// `B.fsproj`, which the walk cannot show. The list is uncertain with the
+/// rejection judgement and without it, as the reference check that finds it
+/// is a walk of the untaken arms of its own.
+///
+/// The same holds in a `<Choose>` nested in the arm, whose `<When>` reads a
+/// name the arm writes before it: false on the state before the outer
+/// `<Choose>`, true on MSBuild's path through the arm; for a group whose own
+/// gate reads such a name; and for an item type spelt in another case.
+#[test]
+fn a_reference_reading_a_refused_name_in_an_undecided_arm_makes_references_uncertain() {
+    let direct = "<ItemGroup><ProjectReference Include=\"$(P).fsproj\" /></ItemGroup>";
+    let nested = format!(
+        "<PropertyGroup><Q>x</Q></PropertyGroup>\
+         <Choose><When Condition=\"'$(Q)' == 'x'\">{direct}</When></Choose>"
+    );
+    // The group's own gate, true on MSBuild's path through the arm, and false
+    // on the walk's value of `G` (which the undecided arm's scan unpins).
+    let gated = "<PropertyGroup><G>on</G></PropertyGroup>\
+                 <ItemGroup Condition=\"'$(G)' == 'on'\">\
+                 <ProjectReference Include=\"$(P).fsproj\" /></ItemGroup>"
+        .to_owned();
+    // MSBuild's item types ignore case.
+    let lowercase = direct.replace("ProjectReference", "projectReference");
+    for arm in [direct.to_owned(), nested, gated, lowercase] {
+        a_reference_in_an_undecided_arm_makes_references_uncertain(&arm);
+    }
+}
+
+/// [`a_reference_reading_a_refused_name_in_an_undecided_arm_makes_references_uncertain`]
+/// with `arm` as the content of the undecided `<When>`.
+fn a_reference_in_an_undecided_arm_makes_references_uncertain(arm: &str) {
+    let tmp = TempDir::new().unwrap();
+    let body = format!(
+        "<Project>\
+         <PropertyGroup><P>$([System.String]::Copy('B'))</P></PropertyGroup>\
+         <ItemGroup><ProjectReference Include=\"A.fsproj\" /></ItemGroup>\
+         <Choose><When Condition=\"{UNDECIDED}\">{arm}</When></Choose></Project>"
+    );
+    let path = write_at(tmp.path(), "Demo.fsproj", &body);
+    let judged = parse(&path, &body);
+    assert!(
+        judged.project_references_uncertain,
+        "{body}\n{:?}",
+        paths_of(&judged.project_references)
+    );
+    let unjudged = crate::test_support::without_judged_rejections(|| parse(&path, &body));
+    assert!(unjudged.rejection.is_none(), "{:?}", unjudged.rejection);
+    assert!(
+        unjudged.project_references_uncertain,
+        "{body}\n{:?}",
+        paths_of(&unjudged.project_references)
+    );
+}

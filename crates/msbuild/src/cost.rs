@@ -13,7 +13,7 @@
 /// The work one walk did, by kind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WalkCosts {
-    /// The `<When>` gates `rejection::arm_is_dead` decided.
+    /// The `<When>` gates `item_pass::defer_untaken_arm_references` decided.
     pub arm_gate_decisions: u64,
     /// The writes on a speculative walk's paths the item pass examined,
     /// judging the groups deferred from it: each name once, settling which

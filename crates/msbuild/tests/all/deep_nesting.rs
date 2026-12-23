@@ -650,7 +650,7 @@ fn a_leaf_that_needs_no_path_asks_none() {
 }
 
 /// A `<Choose>` of `width` `<When>`s the walk cannot decide, each holding a
-/// write and a `<ProjectReference>`, which `rejection::arm_is_dead` asks of
+/// write and a `<ProjectReference>`, which `item_pass::defer_untaken_arm_references` asks of
 /// every arm.
 fn wide_undecided_choose(width: usize) -> String {
     let whens: String = (0..width)
@@ -685,7 +685,7 @@ fn walk_costs(body: String) -> borzoi_msbuild::test_support::WalkCosts {
 
 /// Whether each arm of [`wide_undecided_choose`] is one MSBuild cannot take
 /// is decided once per `<When>` for the whole chain
-/// (`rejection::arm_is_dead`): `n` arms cost `n` decisions, where deciding
+/// (`item_pass::defer_untaken_arm_references`): `n` arms cost `n` decisions, where deciding
 /// every earlier `<When>` again for each arm costs `n(n + 1) / 2`. Counted,
 /// so no load on the machine moves it.
 #[test]
