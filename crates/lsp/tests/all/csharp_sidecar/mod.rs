@@ -14,6 +14,7 @@ mod differential;
 mod errors;
 mod multi_tfm;
 mod project_ref;
+mod reported_sources;
 mod sdk_choice;
 mod smoke;
 mod support;

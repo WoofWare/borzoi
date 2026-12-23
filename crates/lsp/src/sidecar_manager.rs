@@ -334,7 +334,7 @@ read_request() {
 
 sleep 1
 read_request
-body='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.4.0","runtimeVersion":"fake","roslynVersion":null}}'
+body='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.5.0","runtimeVersion":"fake","roslynVersion":null}}'
 printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
 read_request
 sleep 1
@@ -395,7 +395,7 @@ read_request() {
 }
 
 read_request
-body='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.4.0","runtimeVersion":"fake","roslynVersion":null}}'
+body='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.5.0","runtimeVersion":"fake","roslynVersion":null}}'
 printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
 read_request
 sleep 1
