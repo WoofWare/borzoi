@@ -2650,3 +2650,59 @@ mod exists_on_disk {
         eprintln!("exists soak: {:?}", exists_sweep(seed, cases));
     }
 }
+
+/// An equality one side's emptiness decides, whose other side calls a
+/// function the walk does not compute (`Normalize`): MSBuild's build gives
+/// the boolean emptiness decides, at the property pass too, where only
+/// design-time evaluation expands both sides for its conditioned properties.
+/// The walk takes that boolean, and its commits are MSBuild's. Where the
+/// other side throws (`Substring(5)` of a one-character value), design-time
+/// evaluation rejects the project and the build still gives the boolean.
+#[test]
+fn an_equality_emptiness_decides_commits_at_the_property_pass() {
+    let mut oracle = Oracle::spawn();
+    let xml = "<Project><PropertyGroup><B>x</B></PropertyGroup><PropertyGroup>\
+               <R Condition=\"'a$(B.Normalize())' == ''\">r</R>\
+               <S Condition=\"'a$(B.Normalize())' != ''\">s</S></PropertyGroup></Project>";
+    let names = ["R".to_string(), "S".to_string()];
+    let theirs = oracle
+        .project(xml, &names, None, &[])
+        .expect("MSBuild evaluates the project");
+    assert_eq!(theirs.get("R").map(String::as_str), Some(""), "{theirs:?}");
+    assert_eq!(theirs.get("S").map(String::as_str), Some("s"), "{theirs:?}");
+    let parsed = borzoi_msbuild::parse_fsproj(
+        &borzoi_msbuild::ProjectFile::buffer(std::path::Path::new("/repo/Demo.fsproj"), xml)
+            .expect("a project path spelt as its full path"),
+        &std::collections::HashMap::new(),
+        &common::oracle_environment(),
+    )
+    .expect("well-formed");
+    assert_eq!(parsed.property("R"), borzoi_msbuild::PropertyRead::Unset);
+    assert_eq!(
+        parsed.property("S"),
+        borzoi_msbuild::PropertyRead::Value("s".to_owned())
+    );
+    let throws = "<Project><PropertyGroup><B>x</B></PropertyGroup><PropertyGroup>\
+                  <R Condition=\"'a$(B.Substring(5))' == ''\">r</R>\
+                  <S Condition=\"'a$(B.Substring(5))' != ''\">s</S></PropertyGroup></Project>";
+    let both = oracle.project_both(throws, &names, None, &[]);
+    assert!(
+        both.design_time.is_none(),
+        "design-time evaluation rejects it"
+    );
+    let build = both.build.expect("the build evaluates it");
+    assert_eq!(build.get("R").map(String::as_str), Some(""), "{build:?}");
+    assert_eq!(build.get("S").map(String::as_str), Some("s"), "{build:?}");
+    let parsed = borzoi_msbuild::parse_fsproj(
+        &borzoi_msbuild::ProjectFile::buffer(std::path::Path::new("/repo/Demo.fsproj"), throws)
+            .expect("a project path spelt as its full path"),
+        &std::collections::HashMap::new(),
+        &common::oracle_environment(),
+    )
+    .expect("well-formed");
+    assert_eq!(parsed.property("R"), borzoi_msbuild::PropertyRead::Unset);
+    assert_eq!(
+        parsed.property("S"),
+        borzoi_msbuild::PropertyRead::Value("s".to_owned())
+    );
+}
