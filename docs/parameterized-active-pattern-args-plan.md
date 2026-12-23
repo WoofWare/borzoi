@@ -1,10 +1,11 @@
 # Shape-aware resolution of active-pattern arguments in pattern position
 
-> **Status:** Stages 1, 2, 3a and 3b delivered. What remains is 3c (declining the
-> shape-unknown residue) and the *assembly auto-open* path: an `[<AutoOpen>]`
-> module's recognizers reach a consumer through the auto-open plumbing, which
-> does not carry `ap_shape`, so their arguments still fabricate binders
-> (`WoofWare.PawPrint`'s `ConcreteGenericArray` sites are this). Closes the pre-existing
+> **Status:** Stages 1, 2, 3a, 3b and 3c delivered. What remains is the
+> *assembly auto-open* path: an `[<AutoOpen>]` module's recognizers reached
+> through an assembly-level AutoOpen enter no pattern scope, so their heads
+> decline and their arguments bind. Also open: an eta-reduced partial definition
+> (`let (|DivBy|_|) d = mk d`), whose written parameter count is lower than the
+> type's, so `DivBy a b` splits at the written count. Closes the pre-existing
 > limitation documented at `crates/sema/src/resolve/types.rs:286-295` (the
 > `define_active_pattern` doc-comment) and flagged as codex finding 3a during the
 > `stage-1-sema-classification` review — see memory
@@ -438,13 +439,20 @@ first, shrinking the unknown-shape residue, and only the remainder is declined.
   **Not yet**: a recognizer reached through an `[<AutoOpen>]` module arrives by
   the auto-open path, which carries no `ap_shape`, so its arguments still
   fabricate binders.
-- **3c — degrade the residue.** *Then* decline the name arguments of a
-  still-unknown-shape AP-certain head, pushing an `ap_case_barrier`-style shadow
-  barrier for a declined maybe-result binder so an arm-body use does not wrongly
-  commit an outer value. Blocked-on note (now resolved by 3a/3b for the common
-  cases): telling a cross-file *active pattern* apart from a *union case* — a
-  union case's arguments genuinely bind, so the decline must fire only on the
-  shape-unknown-*AP* residue, which 3a+3b make small.
+- **3c — decline the residue (delivered, #109).** An applied single-segment
+  head whose arguments cannot be split declines every name under it, through
+  the undecided-binder path (`mark_undecided_pattern_args`): each becomes an
+  opaque binder and its uses in the arm decline. The closed set is a partial
+  single-case recognizer with no visible parameter count (point-free, in this
+  file, an earlier one, or an assembly with no pickled group count:
+  `split_active_pattern_args` returns `ApArgs::Unknown`), an opened assembly
+  tag whose shape the fold withheld because it demoted the tag
+  (`OpenedApShape::Withheld`), and an opened tag with a same-named value in
+  scope. Multi-case recognizers (`ApArgs::NothingToSplit`) and union and
+  exception cases still bind their arguments; total single-case recognizers
+  split with no count. This gives up correct answers where a point-free
+  recognizer takes no parameter, which is the usual case (FSharp.Core's
+  `(|CallQ|_|)`).
 
 **Correctness oracle** (3c): a cross-file / opened parameterized active pattern
 used as `Foo bar` no longer fabricates a `PatternLocal` for `bar`; a cross-file

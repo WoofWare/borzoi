@@ -28,7 +28,8 @@ use super::model::{
 use super::open_scope::PrefixRef;
 use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{
-    ActivePatternShape, MemberEntry, Resolver, ScopeEntry, ShadowVeto, TieredResolution,
+    ActivePatternShape, MemberEntry, OpenedApShape, Resolver, ScopeEntry, ShadowVeto,
+    TieredResolution,
 };
 use crate::names::{NameKey, PathKey, Segments};
 use crate::recovery::SyntaxRecovery;
@@ -748,7 +749,7 @@ impl<'a> Resolver<'a> {
     /// cross-file qualified references is a later slice, mirroring the union- and
     /// exception-case paths.
     ///
-    /// **Parameterized patterns (same-file done; cross-file pending):** a
+    /// **Parameterized patterns:** a
     /// *parameterized* active pattern's arguments in a use (`match n with DivBy
     /// divisor`) are a mix of expression *parameters* (FCS resolves `divisor` to an
     /// outer value) and a result *sub-pattern* (`Parse v`, where `v` binds). The
@@ -762,10 +763,10 @@ impl<'a> Resolver<'a> {
     /// [`split_active_pattern_args`](Self::split_active_pattern_args) keys FCS's
     /// parameter/result split on it, excluding the parameter binders and resolving
     /// them as expressions (Stage 2 of
-    /// `docs/parameterized-active-pattern-args-plan.md`). A **cross-file** or
-    /// referenced-assembly recognizer carries no shape (the boundary records only
-    /// `is_case`), so its parameter arguments still fabricate binders — the
-    /// remaining gap, tightened in Stage 3.
+    /// `docs/parameterized-active-pattern-args-plan.md`). A **cross-file**
+    /// recognizer's shape crosses the boundary beside its item, and a
+    /// referenced-assembly one's rides on its scope entry (Stage 3); where no
+    /// split is known, the names under the head decline (Stage 3c).
     pub(super) fn define_active_pattern(
         &mut self,
         apn: &ActivePatName,
@@ -3900,7 +3901,8 @@ impl<'a> Resolver<'a> {
                 let mut split_applied = false;
                 // Set when the binders under this head are undecided: it is
                 // qualified, unresolved, and not certain to resolve to a case, or
-                // it resolves to a case whose attributes FCS may reject.
+                // it resolves to a case whose attributes FCS may reject, or to an
+                // active pattern whose arguments the walk cannot split.
                 let mut undecided = false;
                 if let Some(head) = p.head().filter(|_| !head_names_active_pat) {
                     let segs: Vec<SyntaxToken> = head.idents().collect();
@@ -3968,17 +3970,36 @@ impl<'a> Resolver<'a> {
                         // `lookup` keys on the *normalized* name (scope entries are
                         // `id_text`-stripped), so a quoted head `` `Scale` `` must be
                         // normalized too or the guard silently misses the shadow.
-                        let shadowed =
-                            opened_shape.is_some() && self.lookup(&id_text(single)).is_some();
-                        if let Some(shape) =
-                            opened_shape.or_else(|| self.resolution_active_pattern_shape(res))
+                        let opened_tag = opened_shape != OpenedApShape::NotATag;
+                        let shadowed = opened_tag && self.lookup(&id_text(single)).is_some();
+                        let shape = match opened_shape {
+                            OpenedApShape::Known(shape) => Some(shape),
+                            OpenedApShape::Withheld => None,
+                            OpenedApShape::NotATag => self.resolution_active_pattern_shape(res),
+                        };
+                        // Whether the head is an active pattern whose arguments
+                        // the walk cannot split: a withheld or shadowed opened
+                        // tag, or a shape with no parameter count to split on.
+                        // FCS may read any name argument as a parameter naming
+                        // an outer value, so each is declined.
+                        // A shadowed multi-case tag has no parameter to
+                        // split off: its arguments are the result whichever
+                        // reading wins, so they bind as before.
+                        let mut split_unknown = opened_shape == OpenedApShape::Withheld
+                            || shadowed && shape.is_none_or(|s| s.single_case);
+                        if let Some(shape) = shape
                             && !shadowed
                             && !behind
                             && p.name_pat_pairs().is_none()
                         {
                             let args: Vec<Pat> = p.args().collect();
-                            split_applied = self.split_active_pattern_args(shape, &args);
+                            match self.split_active_pattern_args(shape, &args) {
+                                ApArgs::Split => split_applied = true,
+                                ApArgs::NothingToSplit => {}
+                                ApArgs::Unknown => split_unknown = true,
+                            }
                         }
+                        undecided |= split_unknown;
                     }
                     // An applied single-segment head that committed nothing:
                     // name the guard that declined it, if one did.
@@ -4080,7 +4101,11 @@ impl<'a> Resolver<'a> {
     /// takes ([`Self::namesake_declined_case_head_binds`]); or the head
     /// resolves to a case or exception that may carry an error-level
     /// attribute ([`CaseAttributes`]), which FCS checks before the arguments,
-    /// abandoning them.
+    /// abandoning them; or the head is an active pattern whose parameters the
+    /// walk cannot tell from its result ([`ApArgs::Unknown`], or an opened
+    /// tag whose shape is [withheld](OpenedApShape::Withheld) or shadowed by a
+    /// same-named value), so FCS may read any name argument as a use of an
+    /// outer value.
     ///
     /// FCS binds an applied pattern's arguments only once it has resolved the
     /// head. A qualified head it cannot resolve is an error that abandons the
@@ -4171,23 +4196,6 @@ impl<'a> Resolver<'a> {
         });
     }
 
-    /// Split the curried `args` of an applied *same-file active-pattern* head of
-    /// the given `shape` into **parameters** (expressions evaluated in the
-    /// enclosing scope) and the **result sub-pattern** (a binder), mirroring FCS's
-    /// `TcPatLongIdentActivePatternCase`
-    /// (`../fsharp/src/Compiler/Checking/Expressions/CheckExpressions.fs`). Each
-    /// parameter argument has its would-be binder ranges excluded (so the
-    /// [`pattern_names`] walk does not fabricate a local for it) and is
-    /// resolved as an expression ([`Self::resolve_pattern_arg_as_expr`]); the
-    /// result sub-pattern is recursed through [`Self::resolve_pat_types`] as usual,
-    /// so it binds and a nested applied head re-enters this same logic.
-    ///
-    /// Returns `true` when it *applied* the split (the caller must then skip its
-    /// default arg recursion), `false` when the shape leaves today's behaviour
-    /// unchanged — a **multi-case** recognizer (a parameterized multi-case use is
-    /// FS0722-illegal, and the only legal applied use binds correctly by default)
-    /// or a **partial point-free** one (`arity == None`, no parameter count to
-    /// split on). See `docs/parameterized-active-pattern-args-plan.md`.
     /// The [`ActivePatternShape`] of the recognizer an applied pattern head
     /// resolved to, if it is an active pattern with a known shape (Stage 3a of
     /// `docs/export-decl-model-plan.md`):
@@ -4201,8 +4209,8 @@ impl<'a> Resolver<'a> {
     ///   [`ProjectItems::active_pattern_shape_of`](super::model::ProjectItems::active_pattern_shape_of).
     ///
     /// `None` for any other resolution — an ordinary value, a union/exception case,
-    /// a referenced-assembly tag, a deferred/qualified head — which keeps today's
-    /// fabricate-a-binder behaviour (the unknown-shape decline is Stage 3c).
+    /// a referenced-assembly tag (whose shape its scope entry carries,
+    /// [`OpenedApShape`]), a deferred/qualified head.
     fn resolution_active_pattern_shape(&self, res: Resolution) -> Option<ActivePatternShape> {
         match res {
             Resolution::Local(id) => self.out.active_pattern_shape.get(&id).copied(),
@@ -4220,14 +4228,32 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn split_active_pattern_args(&mut self, shape: ActivePatternShape, args: &[Pat]) -> bool {
+    /// Split the curried `args` of an applied *same-file active-pattern* head of
+    /// the given `shape` into **parameters** (expressions evaluated in the
+    /// enclosing scope) and the **result sub-pattern** (a binder), mirroring FCS's
+    /// `TcPatLongIdentActivePatternCase`
+    /// (`../fsharp/src/Compiler/Checking/Expressions/CheckExpressions.fs`). Each
+    /// parameter argument has its would-be binder ranges excluded (so the
+    /// [`pattern_names`] walk does not fabricate a local for it) and is
+    /// resolved as an expression ([`Self::resolve_pattern_arg_as_expr`]); the
+    /// result sub-pattern is recursed through [`Self::resolve_pat_types`] as usual,
+    /// so it binds and a nested applied head re-enters this same logic.
+    ///
+    /// Returns [`ApArgs::Split`] when it *applied* the split (the caller must
+    /// then skip its default arg recursion), [`ApArgs::NothingToSplit`] for a
+    /// **multi-case** recognizer (a parameterized multi-case use is
+    /// FS0722-illegal, so every argument is the result and binds by default),
+    /// and [`ApArgs::Unknown`] for a **partial point-free** one (`arity ==
+    /// None`, no parameter count to split on), whose arguments the caller
+    /// declines. See `docs/parameterized-active-pattern-args-plan.md`.
+    fn split_active_pattern_args(&mut self, shape: ActivePatternShape, args: &[Pat]) -> ApArgs {
         // An applied head always has ≥ 1 arg; guard the degenerate case anyway.
         if args.is_empty() {
-            return false;
+            return ApArgs::NothingToSplit;
         }
-        // Multi-case → no split (unchanged behaviour).
+        // Multi-case: every argument is the result.
         if !shape.single_case {
-            return false;
+            return ApArgs::NothingToSplit;
         }
         let k = args.len();
         // `param_count` leading args are parameters; when `has_result`, `args[param_count]`
@@ -4239,10 +4265,10 @@ impl<'a> Resolver<'a> {
             (k - 1, true, k)
         } else {
             // Partial single-case: the split needs the parameter count. A
-            // point-free recognizer (`arity == None`) has none visible, so decline
-            // the split (unchanged behaviour).
+            // point-free recognizer (`arity == None`) has none visible, so which
+            // arguments are parameters is unknown.
             let Some(p) = shape.arity else {
-                return false;
+                return ApArgs::Unknown;
             };
             if k == p {
                 // Exactly the parameters, no result (the payload type is unit, or
@@ -4274,7 +4300,7 @@ impl<'a> Resolver<'a> {
         for arg in &args[surplus_start..] {
             self.resolve_pat_types(arg);
         }
-        true
+        ApArgs::Split
     }
 
     /// Exclude the would-be binders of a *parameter* argument of an applied
@@ -4728,4 +4754,19 @@ fn node_has_access_modifier(node: Option<&borzoi_cst::syntax::SyntaxNode>) -> bo
             .filter_map(|el| el.into_token())
             .any(|t| t.kind() == SyntaxKind::ACCESS_TOK)
     })
+}
+
+/// How [`Resolver::split_active_pattern_args`] dealt with an applied
+/// active-pattern head's curried arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ApArgs {
+    /// Parameters were resolved as expressions and the result recursed; the
+    /// caller skips its default argument recursion.
+    Split,
+    /// Every argument is the result (a multi-case recognizer): the caller's
+    /// default recursion binds them.
+    NothingToSplit,
+    /// Which arguments are parameters is unknown (a partial recognizer with no
+    /// visible parameter count): the caller declines every name under them.
+    Unknown,
 }
