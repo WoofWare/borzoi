@@ -1390,3 +1390,26 @@ fn the_known_list_splits_as_read_all_lines_splits() {
     assert_eq!(super::read_all_lines(" a \r\n"), [" a "]);
     assert!(super::read_all_lines("").is_empty());
 }
+
+#[test]
+fn an_auto_import_folder_shaped_as_the_running_sdk_declines() {
+    // A pack `Sdks` under a dotnet root directory called `sdk` lies at
+    // `sdk/packs/Sdks/1.0.0/Sdk`, which the walk would read as the running
+    // toolset `sdk/packs` (#1235).
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("sdk");
+    let version_dir = host_sdk(&root, "10.0.300", &["w.workload"]);
+    write(
+        &root.join("sdk-manifests/10.0.300/w.workload/1.0.0/WorkloadManifest.json"),
+        r#"{"version": "1.0.0", "packs": {"Sdks": {"kind": "Sdk", "version": "1.0.0"}}}"#,
+    );
+    write(
+        &root.join("packs/Sdks/1.0.0/Sdk/AutoImport.props"),
+        "<Project/>",
+    );
+    let got = resolve_workload_locator(AUTO, &root, &version_dir, &no_user_env(), &Observer::new());
+    assert!(
+        matches!(got, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "{got:?}"
+    );
+}

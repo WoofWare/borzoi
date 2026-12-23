@@ -511,7 +511,7 @@ fn sdk_directory(
 /// its absence fails the import rather than letting another root answer.
 fn nuget_served(sdk_root: PathBuf, observer: &Observer) -> Result<PathBuf, SdkResolveError> {
     match sdk_directory(sdk_root.clone(), observer)? {
-        Some(root) => Ok(root),
+        Some(root) => not_toolset_shaped(root),
         None => Err(SdkResolveError::UnsupportedLayout {
             reason: format!(
                 "NuGet serves the SDK directory {}, which does not exist",
@@ -519,6 +519,25 @@ fn nuget_served(sdk_root: PathBuf, observer: &Observer) -> Result<PathBuf, SdkRe
             ),
         }),
     }
+}
+
+/// `root`, a directory served by something other than the running SDK
+/// (a NuGet package, a workload pack), or the decline where it has the shape
+/// the walk reads as the running SDK's own toolset
+/// (`…/sdk/<x>/Sdks/<y>/Sdk`, in any letter case,
+/// `evaluator::dotnet_sdk_version_dir`): served, it would seed
+/// `MSBuildToolsPath` and the other toolset names from `…/sdk/<x>`, which is
+/// not the MSBuild that runs.
+fn not_toolset_shaped(root: PathBuf) -> Result<PathBuf, SdkResolveError> {
+    if crate::evaluator::dotnet_sdk_version_dir(&root).is_some() {
+        return Err(SdkResolveError::UnsupportedLayout {
+            reason: format!(
+                "{} is not the running SDK's, but has the shape of its toolset",
+                root.display()
+            ),
+        });
+    }
+    Ok(root)
 }
 
 /// The restored versions of the package `sdk_name` in

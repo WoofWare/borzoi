@@ -368,6 +368,7 @@ fn auto_import_folders(
         if !dotnet_io::file_exists(observer, &props) {
             continue;
         }
+        let folder = super::not_toolset_shaped(folder)?;
         if observed::kind(observer, &props) == Ok(EntryKind::Other) {
             return Err(unsupported(format!(
                 "a workload pack's AutoImport.props is a special file: {}",
