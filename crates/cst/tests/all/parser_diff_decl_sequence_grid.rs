@@ -278,3 +278,219 @@ fn every_declaration_pair_streams_fcs_terminals() {
         unexplained.join("\n")
     );
 }
+
+/// First declarations of the three-declaration grid, one `(column offset,
+/// text)` per source line as in [`DECLS`]. The last three are unfinished.
+const THIRD_FIRSTS: &[&[(isize, &str)]] = &[
+    &[(0, "open System")],
+    &[(0, "type T = int")],
+    &[(0, "type U ="), (4, "| A"), (4, "| B")],
+    &[(0, "exception E")],
+    &[(0, "module N = let y = 2")],
+    &[(0, "[<AutoOpen>]"), (0, "module N ="), (4, "let y = 2")],
+    &[(0, "[<Literal>] let L = 1")],
+    &[(0, "let x = 1 in")],
+    &[(0, "#I \"/tmp\"")],
+    &[(0, "open")],
+    &[(0, "type T =")],
+    &[(0, "module N =")],
+];
+
+/// Second declarations of the three-declaration grid.
+const THIRD_SECONDS: &[&[(isize, &str)]] = &[
+    &[(0, "let x = 1")],
+    &[(0, "let f () ="), (4, "1")],
+    &[(0, "open System")],
+    &[(0, "type T = int")],
+    &[(0, "exception E")],
+    &[(0, "module N = let y = 2")],
+    &[(0, "[<AutoOpen>]"), (0, "module N = let y = 2")],
+    &[(0, "[<Literal>] let L = 1")],
+    &[(0, "#I \"/tmp\"")],
+    &[(0, "let x = 1 in ()")],
+];
+
+/// Third declarations of the three-declaration grid, each one line.
+const THIRD_THIRDS: &[&str] = &[
+    "let z = 0",
+    "open System.IO",
+    "type V = int",
+    "module P = let q = 3",
+    "()",
+];
+
+/// The bodies of the three-declaration grid: header and declaration column.
+const THIRD_BODIES: &[(&str, usize)] =
+    &[("module M\n", 0), ("module M =\n", 4), ("namespace N\n", 0)];
+
+/// The second declaration's column relative to the first's, or `None` for the
+/// same line; `-1` only inside the nested body.
+const THIRD_OFFSETS: &[Option<isize>] = &[None, Some(-1), Some(1), Some(4)];
+
+/// Whether a source line is a `let` or an expression, which a namespace does
+/// not take.
+fn third_is_value(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("let ") || line.starts_with("[<Literal>] let") || line == "()"
+}
+
+/// The cells of the three-declaration grid: each first and second
+/// declaration, the second at each offset, and a third at the body's column
+/// and at the second's.
+fn third_cells() -> Vec<String> {
+    let mut out = Vec::new();
+    for &(header, col) in THIRD_BODIES {
+        let namespace = header.starts_with("namespace");
+        for &first in THIRD_FIRSTS {
+            for &second in THIRD_SECONDS {
+                // A declaration's own lines are those at its column; a
+                // nested module's indented `let` is not one.
+                if namespace
+                    && first
+                        .iter()
+                        .chain(second)
+                        .any(|&(offset, text)| offset == 0 && third_is_value(text))
+                {
+                    continue;
+                }
+                for &offset in THIRD_OFFSETS {
+                    if offset == Some(-1) && col == 0 {
+                        continue;
+                    }
+                    let Some(first_src) = render(first, col) else {
+                        continue;
+                    };
+                    let mut source = String::from(header);
+                    source.push_str(&first_src);
+                    let second_col = match offset {
+                        None => {
+                            if first.len() != 1 || second.len() != 1 {
+                                continue;
+                            }
+                            source.pop();
+                            let line_start = source.rfind('\n').map_or(0, |i| i + 1);
+                            let second_col = source.len() - line_start + 1;
+                            source.push(' ');
+                            source.push_str(second[0].1);
+                            source.push('\n');
+                            second_col
+                        }
+                        Some(o) => {
+                            let Some(c) = col.checked_add_signed(o) else {
+                                continue;
+                            };
+                            let Some(s) = render(second, c) else {
+                                continue;
+                            };
+                            source.push_str(&s);
+                            // The declaration's own column, not its
+                            // attribute list's.
+                            c
+                        }
+                    };
+                    let mut third_cols = vec![col];
+                    if second_col != col {
+                        third_cols.push(second_col);
+                    }
+                    for &third in THIRD_THIRDS {
+                        if namespace && third_is_value(third) {
+                            continue;
+                        }
+                        for &third_col in &third_cols {
+                            let mut cell = source.clone();
+                            cell.push_str(&" ".repeat(third_col));
+                            cell.push_str(third);
+                            cell.push('\n');
+                            out.push(cell);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How our parse of `source` diverges from FCS's: `we-reject` (FCS accepts),
+/// `we-accept` (FCS rejects) or `tree` (both accept, with different trees);
+/// `None` when they agree.
+fn parse_divergence_kind(source: &str) -> Option<&'static str> {
+    use crate::common::{fcs_ast_batch, fcs_parse_had_errors, normalised_ast};
+    use std::io::Write as _;
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    let parse = borzoi_cst::parser::parse(source);
+    match (parse.errors.is_empty(), fcs_parse_had_errors(&json)) {
+        (false, false) => Some("we-reject"),
+        (true, true) => Some("we-accept"),
+        (false, true) => None,
+        (true, false) => {
+            let fcs = normalised_ast::normalise_fcs_dump(&json);
+            let rust = normalised_ast::normalise_parse(&parse);
+            (rust != fcs).then_some("tree")
+        }
+    }
+}
+
+/// Three module-level declarations in a row: a third declaration after each
+/// adjacent pair of a narrower set of forms, at the body's column and at the
+/// second's. FCS accepts a definition after a definition with no separator,
+/// but an expression only after a separator, so the pair alone does not
+/// decide whether the third parses. Every cell where we diverge from FCS is
+/// pinned with its kind in `tests/manifests/decl_sequence_third.txt`, and
+/// each must be a cell where `main`'s parser diverges too
+/// (`decl_sequence_third.base.txt`, from `tools/cst-grid-base.sh`). The cells
+/// are independent, so they are graded on every core.
+#[test]
+fn every_declaration_triple_in_every_layout() {
+    use crate::common::corpus_manifest::{check_manifest, check_no_worse_than_base, regenerate};
+    use crate::common::par_map;
+    use borzoi_oracle_harness::manifest::Manifest;
+    let cells = third_cells();
+    let graded: Vec<Option<&'static str>> = par_map(cells.len(), |i| {
+        let source = &cells[i];
+        catch_unwind_silent(|| parse_divergence_kind(source)).unwrap_or_else(|_| {
+            let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+            panic!("{source:?} panicked while graded: {message}")
+        })
+    });
+    let divergent: Vec<(String, String)> = cells
+        .iter()
+        .zip(&graded)
+        .filter_map(|(source, kind)| Some((format!("{source:?}"), (*kind)?.to_owned())))
+        .collect();
+    let keys: Vec<String> = divergent.iter().map(|(k, _)| k.clone()).collect();
+    let actual = Manifest::from_keyed(divergent).expect("one entry per cell");
+    check_manifest(
+        "decl_sequence_third",
+        &actual,
+        &regenerate("parser_diff_decl_sequence_grid::"),
+    );
+    check_no_worse_than_base("decl_sequence_third", &keys, &[]);
+    // Cells later stages are graded on: the pair FCS accepts alone, with a
+    // third after a separator; the pair both reject (FS0058 at the `let`);
+    // and an expression after a directive, which FCS rejects. Checked after
+    // the base file is written, so `tools/cst-grid-base.sh` writes it over
+    // any parser.
+    for (cell, kind) in [
+        (
+            "module M\nopen System\n    type T = int\nlet z = 0\n",
+            Some("we-reject"),
+        ),
+        ("module M\ntype T = int\n let x = 1\nlet z = 0\n", None),
+        ("module M\nopen System\n    #I \"/tmp\"\n    ()\n", None),
+    ] {
+        let i = cells.iter().position(|c| c == cell);
+        let i = i.unwrap_or_else(|| panic!("{cell:?} is not a cell of the grid"));
+        if let Some(kind) = kind {
+            assert_eq!(graded[i], Some(kind), "{cell:?}");
+        }
+    }
+    let agreeing = graded.iter().filter(|k| k.is_none()).count();
+    assert!(
+        agreeing > 0 && !keys.is_empty(),
+        "{agreeing} of {} cells agree: the grid has degenerated",
+        cells.len()
+    );
+}
