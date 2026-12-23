@@ -193,13 +193,64 @@ enum Placed {
     Neither,
 }
 
+/// Whether `ours` names the `global.json` hostfxr's trace names as
+/// `theirs`: by the same name, both resolve to the same file, and from the
+/// same directory, since `sdk.paths` resolve against the directory the file
+/// was found in, so two links to one shared file from different directories
+/// differ. A path that resolves to nothing names no file, and agrees with
+/// nothing.
+fn same_global_json(ours: &Path, theirs: &Path) -> bool {
+    let canonical = |p: &Path| host_fs::canonicalize(p).ok();
+    let directory = |p: &Path| p.parent().and_then(canonical);
+    match (canonical(ours), canonical(theirs)) {
+        (Some(ours_file), Some(theirs_file)) => {
+            ours.file_name() == theirs.file_name()
+                && ours_file == theirs_file
+                && directory(ours).is_some()
+                && directory(ours) == directory(theirs)
+        }
+        _ => false,
+    }
+}
+
+/// [`same_global_json`] holds the file as well as its directory: another
+/// entry in the right directory, or a name that does not exist there, is not
+/// the file, while a link to the file from a linked directory is.
+#[test]
+fn the_named_global_json_is_compared_by_file_and_directory() {
+    use std::os::unix::fs::symlink;
+    let scratch = tempfile::TempDir::new().unwrap();
+    let base = host_fs::canonicalize(scratch.path()).unwrap();
+    let real = base.join("real");
+    std::fs::create_dir_all(real.join("app")).unwrap();
+    std::fs::write(real.join("global.json"), "{}").unwrap();
+    symlink(&real, base.join("view")).unwrap();
+    let found = real.join("global.json");
+    assert!(same_global_json(&found, &found));
+    assert!(!same_global_json(&real.join("app"), &found));
+    assert!(!same_global_json(&real.join("missing.json"), &found));
+    // Another name in the right directory is another entry, even one that
+    // links to the file.
+    symlink(&found, real.join("alias.json")).unwrap();
+    assert!(!same_global_json(&real.join("alias.json"), &found));
+    assert!(same_global_json(
+        &base.join("view").join("global.json"),
+        &found
+    ));
+    // One shared file, linked from two directories, is two entries.
+    let other = base.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    symlink(&found, other.join("global.json")).unwrap();
+    assert!(!same_global_json(&other.join("global.json"), &found));
+}
+
 /// hostfxr walks up from its working directory as the kernel reports it,
 /// every symlink resolved, so a project reached through a link is governed
 /// by the `global.json` above its physical directory. For each way the
 /// written path can reach it, each placement of `global.json` and each
-/// content shape, from the linked directory: a file we name must be one
-/// that exists, in the directory hostfxr found its file in (against which
-/// `sdk.paths` resolve), finding none must be hostfxr finding none, and a
+/// content shape, from the linked directory: a file we name must be the file
+/// hostfxr found, reached from the same directory ([`same_global_json`]),
+/// finding none must be hostfxr finding none, and a
 /// decline makes no claim against hostfxr. Independently of hostfxr, the
 /// lookup declines exactly where the two walks disagree ([`walks_agree`]).
 /// The declines where hostfxr found a file are printed, as their cost.
@@ -213,7 +264,6 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
     let scratch = tempfile::TempDir::new().unwrap();
     let base = host_fs::canonicalize(scratch.path()).unwrap();
     let trace = base.join("trace.txt");
-    let canonical = |p: &Path| host_fs::canonicalize(p).ok();
     let (mut failures, mut declined, mut committed) = (Vec::new(), Vec::new(), 0);
     let mut index = 0;
     for link in [Link::ProjectDirectory, Link::Ancestor] {
@@ -278,18 +328,12 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
                         if agree { "agree" } else { "disagree" }
                     ));
                 }
-                // A file either side names must exist, and the two agree
-                // where they name a file in the same directory.
-                let governing = |p: &Path| {
-                    assert!(canonical(p).is_some(), "{case}: {p:?} names no file");
-                    canonical(p.parent().expect("a global.json has a directory"))
-                };
                 match ours {
                     Ok(ours) => {
                         committed += 1;
                         let agree = match (&ours, &theirs) {
                             (None, None) => true,
-                            (Some(ours), Some(theirs)) => governing(ours) == governing(theirs),
+                            (Some(ours), Some(theirs)) => same_global_json(ours, theirs),
                             _ => false,
                         };
                         if !agree {
@@ -320,8 +364,8 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
 /// original one (`find_global_json_from`). For every subset of the three
 /// places a `global.json` can govern either walk (`view/b`, `real/b`, and the
 /// case directory above both), the lookup gives the agreement rule's verdict
-/// ([`walks_agree`], [`rule_verdict`]), and a file it names is in the
-/// directory hostfxr, started in the original directory, found its file in.
+/// ([`walks_agree`], [`rule_verdict`]), and a file it names is the file
+/// hostfxr, started in the original directory, found ([`same_global_json`]).
 #[test]
 fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
     use std::os::unix::fs::symlink;
@@ -332,7 +376,6 @@ fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
     let scratch = tempfile::TempDir::new().unwrap();
     let base = host_fs::canonicalize(scratch.path()).unwrap();
     let trace = base.join("trace.txt");
-    let canonical = |p: &Path| host_fs::canonicalize(p).ok();
     let (mut failures, mut committed) = (Vec::new(), 0);
     for placed in 0..8u8 {
         let case_dir = base.join(format!("placed-{placed}"));
@@ -371,9 +414,12 @@ fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
         }
         if let Ok(ours) = ours {
             committed += 1;
-            let governing =
-                |p: &PathBuf| canonical(p.parent().expect("a global.json has a directory"));
-            if ours.as_ref().map(governing) != theirs.as_ref().map(governing) {
+            let agree = match (&ours, &theirs) {
+                (None, None) => true,
+                (Some(ours), Some(theirs)) => same_global_json(ours, theirs),
+                _ => false,
+            };
+            if !agree {
                 failures.push(format!("{case}: we find {ours:?}, hostfxr {theirs:?}"));
             }
         }

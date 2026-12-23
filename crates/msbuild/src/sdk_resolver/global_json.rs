@@ -744,7 +744,8 @@ impl std::error::Error for UndecidedGlobalJson {}
 /// `start_dir` is treated as the first candidate (matching .NET's
 /// behaviour where a `global.json` next to the project applies). The
 /// path is not canonicalised; callers that need stable identity should
-/// canonicalise the input first.
+/// canonicalise the input first. It must be rooted, as
+/// [`find_global_json_from`] says.
 ///
 /// A regular file, or a link to one, is found; an ancestor where nothing is
 /// named `global.json` (where `lstat` fails) is passed over, as hostfxr's
@@ -764,6 +765,13 @@ pub fn find_global_json(
 /// drops a symlink the `..` climbs out of (`view/link/../b` is `real/b` where
 /// `view/link` links to `real/app`), so the physical start must come from
 /// the original spelling.
+///
+/// `start_dir` must be rooted. A relative one is read against the process's
+/// working directory and its written walk stops there, so a `global.json` in
+/// or above that directory makes the two walks disagree, and the lookup
+/// declines ([`Undecided::WalksDisagree`]) where a rooted spelling would
+/// answer. With no `global.json` on either walk it answers `None`, as a
+/// rooted spelling does.
 pub fn find_global_json_from(
     start_dir: &Path,
     physical_from: &Path,
