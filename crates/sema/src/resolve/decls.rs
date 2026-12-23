@@ -1861,12 +1861,25 @@ impl<'a> Resolver<'a> {
     /// same-file path's segments resolve to. Interned with the module's own
     /// attributes in scope ([`OpenScope::attributed_module`]), so the def is
     /// filed under it; a path whose item sits behind such a module names no
-    /// segment ([`Resolver::same_file_modules_named`](super::state::Resolver)).
+    /// segment ([`Resolver::modules_named`](super::state::Resolver)).
     pub(super) fn define_module(&mut self, name: &SyntaxToken, path: PathId) {
         let def = Def::from_token(self.assemblies.names(), name, DefKind::Module);
         let range = def.range;
         let id = self.intern(def);
         self.record(range, Resolution::Local(id));
+        // Placed for later files wherever it has a real path.
+        if !self.lexical.anonymous_root {
+            let path = self
+                .assemblies
+                .names()
+                .segments(path)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            self.out
+                .placed_decls
+                .push(PlacedDecl::Module { def: id, path });
+        }
         self.index
             .module_defs
             .entry(path)

@@ -484,3 +484,46 @@ fn a_same_file_qualified_public_value_still_resolves_from_a_sibling() {
     let def = rf.resolved_def(res).expect("in-file def");
     assert_eq!(def.range, nth(src, "answer", 0), "binds A's public answer");
 }
+
+/// An earlier file's module is a qualifier's answer: `Shared` in a later
+/// file's `Shared.foo` names the module that holds `foo`, as FCS does, by
+/// the declaring file and the module's place among its declarations.
+#[test]
+fn an_earlier_files_module_qualifier_resolves() {
+    let src0 = "module Shared\nlet foo = 1\n";
+    let src1 = "module Use\nlet x = Shared.foo\n";
+    let proj =
+        borzoi_sema::resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let res = proj
+        .file(1)
+        .resolution_at(nth(src1, "Shared", 0))
+        .expect("the qualifier is recorded");
+    assert!(
+        matches!(res, Resolution::EarlierFileDecl { file: 0, .. }),
+        "`Shared` names the earlier file's module: {res:?}"
+    );
+    let (file, def) = proj.item_def(res).expect("a definition");
+    assert_eq!(file, 0);
+    assert_eq!(def.range, nth(src0, "Shared", 0));
+    assert_eq!(def.kind, borzoi_sema::DefKind::Module);
+}
+
+/// Through a module abbreviation the written segment does not line up with
+/// the module that holds the value, so it declines.
+#[test]
+fn an_earlier_files_module_through_an_abbreviation_declines() {
+    let src0 = "module Shared\nlet foo = 1\n";
+    let src1 = "module Use\nmodule S = Shared\nlet x = S.foo\n";
+    let proj =
+        borzoi_sema::resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let res = proj.file(1).resolution_at(nth(src1, "S.foo", 0));
+    assert!(
+        res.is_some_and(|r| proj.item_def(r).is_some()),
+        "the control: `S.foo` commits: {res:?}"
+    );
+    let at = proj.file(1).resolution_at(nth(src1, "S", 2));
+    assert!(
+        at.is_none_or(|r| proj.item_def(r).is_none()),
+        "`S` declines: {at:?}"
+    );
+}

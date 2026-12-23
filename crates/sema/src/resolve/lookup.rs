@@ -6373,7 +6373,7 @@ impl<'a> Resolver<'a> {
     /// type of a `Mod.Type.Case`, given by a channel that read the case
     /// through its type: [`Self::earlier_case_type`]). The qualifiers before
     /// it name this file's modules where they can
-    /// ([`Self::same_file_modules_named`]) and are deferred otherwise.
+    /// ([`Self::modules_named`]) and are deferred otherwise.
     fn record_answered_path(
         &mut self,
         segments: &[SyntaxToken],
@@ -6394,27 +6394,29 @@ impl<'a> Resolver<'a> {
             }
             _ => &segments[..segments.len() - 1],
         };
-        let modules = self.same_file_modules_named(qualifiers, answer);
+        let modules = self.modules_named(qualifiers, answer);
         self.record_qualifiers(qualifiers, &modules);
     }
 
-    /// The module of this file each of `qualifiers` names, when the path they
-    /// qualify commits to `answer`, an item this file declares: the written
-    /// segments line up, last to last, with the modules that hold the item,
-    /// read from the item's own declaration path, and a segment whose module
-    /// this file declares names it ([`DefKind::Module`](crate::DefKind::Module)).
-    /// A segment naming a namespace, or a module this file declares twice,
-    /// names none; so does every segment when they do not line up (a module
-    /// abbreviation), when the item is another file's, when it has no path
-    /// (a headerless file's implicit module), and when it sits behind a
-    /// module that may carry an error-level attribute
+    /// The module each of `qualifiers` names, when the path they qualify
+    /// commits to `answer`, an item this file or an earlier one declares:
+    /// the written segments line up, last to last, with the modules that hold
+    /// the item, read from the item's own declaration path, and a segment
+    /// names the module at its place when the item's file declares it — this
+    /// file's def ([`DefKind::Module`](crate::DefKind::Module)), or an earlier
+    /// file's placed module ([`Resolution::EarlierFileDecl`]), which no other
+    /// file declares.
+    /// A segment naming a namespace, or a module declared twice, names none;
+    /// so does every segment when they do not line up (a module abbreviation),
+    /// when the item has no path (a headerless file's implicit module), and
+    /// when it sits behind a module that may carry an error-level attribute
     /// ([`Self::behind_attributed_entity`]): FCS raises there before it
     /// records any segment of the path (`case_head_grid`'s `pathLocal` rows).
-    fn same_file_modules_named(
+    fn modules_named(
         &self,
         qualifiers: &[SyntaxToken],
         answer: Resolution,
-    ) -> Vec<Option<DefId>> {
+    ) -> Vec<Option<Resolution>> {
         let none = vec![None; qualifiers.len()];
         let Resolution::Item(id) = answer else {
             return none;
@@ -6422,26 +6424,50 @@ impl<'a> Resolver<'a> {
         if self.behind_attributed_entity(answer) {
             return none;
         }
-        let Some(path) = id
+        let names = self.assemblies.names();
+        let own = id
             .index()
             .checked_sub(self.item_base as usize)
-            .and_then(|local| self.out.items.get(local))
-            .and_then(|item| item.qualified.as_ref())
-        else {
+            .and_then(|local| self.out.items.get(local));
+        let path = match own {
+            Some(item) => item.qualified.as_ref().map(|p| p.spell(names)),
+            None => self
+                .preceding
+                .item_paths
+                .get(&id)
+                .map(|&p| names.segments(p).into_iter().map(str::to_string).collect()),
+        };
+        let Some(path) = path else {
             return none;
         };
-        let names = self.assemblies.names();
-        let path = path.spell(names);
         let container = &path[..path.len() - 1];
         let written: Vec<String> = qualifiers.iter().map(|t| id_text(t).to_string()).collect();
         if !container.ends_with(&written) {
             return none;
         }
         let base = container.len() - written.len();
+        let file = self.preceding.file_of(id);
         (1..=written.len())
             .map(|k| {
-                let module = names.lookup_path(&container[..base + k])?;
-                self.index.module_defs.get(&module).copied().flatten()
+                let module = &container[..base + k];
+                if own.is_some() {
+                    let module = names.lookup_path(module)?;
+                    return self
+                        .index
+                        .module_defs
+                        .get(&module)
+                        .copied()
+                        .flatten()
+                        .map(Resolution::Local);
+                }
+                let [Some((at, index))] = self.preceding.earlier_modules.get(module)?.as_slice()
+                else {
+                    return None;
+                };
+                (*at == file).then(|| Resolution::EarlierFileDecl {
+                    file: u32::try_from(*at).expect("more than u32::MAX files"),
+                    index: *index,
+                })
             })
             .collect()
     }
@@ -6520,12 +6546,13 @@ impl<'a> Resolver<'a> {
     /// Record each of a dotted path's `qualifiers`: the module `modules`
     /// names at its position, or deferred where it names none (or `modules`
     /// is shorter).
-    fn record_qualifiers(&mut self, qualifiers: &[SyntaxToken], modules: &[Option<DefId>]) {
+    fn record_qualifiers(&mut self, qualifiers: &[SyntaxToken], modules: &[Option<Resolution>]) {
         for (n, seg) in qualifiers.iter().enumerate() {
-            let answer = match modules.get(n).copied().flatten() {
-                Some(module) => Resolution::Local(module),
-                None => Resolution::Deferred(DeferredReason::QualifiedAccess),
-            };
+            let answer = modules
+                .get(n)
+                .copied()
+                .flatten()
+                .unwrap_or(Resolution::Deferred(DeferredReason::QualifiedAccess));
             self.record(seg.fcs_range(), answer);
         }
     }
