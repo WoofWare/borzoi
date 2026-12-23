@@ -669,11 +669,6 @@ fn verdict(resolved: &Result<PathBuf, SdkResolveError>) -> &'static str {
     match resolved {
         Ok(_) => "committed",
         Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install") =>
-        {
-            "declined: pick outside the host root"
-        }
-        Err(SdkResolveError::UnsupportedLayout { reason })
             if reason.contains("launcher") && reason.contains("does not run from") =>
         {
             "declined: launcher runs elsewhere"
@@ -720,7 +715,7 @@ fn base() -> Layout {
 }
 
 /// Layouts each of whose picks discovery must commit to: [`must_commit_own`]
-/// under every [`Launcher`] that runs from the install.
+/// under every [`Launcher`] that runs from the install, and [`must_commit_alt`].
 fn must_commit() -> Vec<Layout> {
     must_commit_own()
         .into_iter()
@@ -733,7 +728,34 @@ fn must_commit() -> Vec<Layout> {
                     ..layout.clone()
                 })
         })
+        .chain(must_commit_alt())
         .collect()
+}
+
+/// Layouts whose pick lies in the `sdk.paths` root `alt`, outside the host
+/// root, which the host's launcher runs and its hostfxr resolves: listed
+/// after the host where the host holds no SDK, and listed before it where it
+/// holds one.
+fn must_commit_alt() -> Vec<Layout> {
+    let at = |global_json| {
+        [
+            global_json,
+            GlobalJson::Absent,
+            GlobalJson::Absent,
+            GlobalJson::Absent,
+        ]
+    };
+    vec![
+        Layout {
+            global_json: at(GlobalJson::Paths),
+            entries: [Entry::Absent; NAMES.len()],
+            ..base()
+        },
+        Layout {
+            global_json: at(GlobalJson::PathsHostLast),
+            ..base()
+        },
+    ]
 }
 
 /// Layouts each of whose picks discovery must commit to under the install's
@@ -741,8 +763,8 @@ fn must_commit() -> Vec<Layout> {
 /// resolves (the highest entry, a pin, a roll forward, a linked entry, a
 /// linked project directory, `sdk.paths` listing the host first or, with a
 /// pin that passes `alt` over, last, a higher `host/fxr` version). Each pick
-/// lies in the host root: one in another `sdk.paths` root declines
-/// ([`must_decline`]). Each `global.json` lies where the walk up from the
+/// lies in the host root; [`must_commit_alt`] has picks in another
+/// `sdk.paths` root. Each `global.json` lies where the walk up from the
 /// project's spelling (`p`) and the walk up from its real directory find the
 /// same one: in the project's own directory, or above both. Where the two
 /// walks find different files, discovery declines before it picks.
@@ -784,9 +806,7 @@ fn must_commit_own() -> Vec<Layout> {
 /// install, where the install's own would commit: every [`must_commit_own`]
 /// layout with its launcher a link to the other install's, and the base with
 /// no launcher, a directory in its place, or a link to a launcher of another
-/// name beside it; and a pick in the `sdk.paths` root `alt`, outside the host
-/// root (#1622), listed after the host where the host holds no SDK, and
-/// listed before it where it holds one.
+/// name beside it.
 fn must_decline() -> Vec<(Layout, &'static str)> {
     const ELSEWHERE: &str = "declined: launcher runs elsewhere";
     let with = |fxr| Layout { fxr, ..base() };
@@ -804,31 +824,6 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
         (launcher(Launcher::Absent, base()), ELSEWHERE),
         (launcher(Launcher::Directory, base()), ELSEWHERE),
         (launcher(Launcher::LinkRenamed, base()), ELSEWHERE),
-        (
-            Layout {
-                global_json: [
-                    GlobalJson::Paths,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                ],
-                entries: [Entry::Absent; NAMES.len()],
-                ..base()
-            },
-            OUTSIDE,
-        ),
-        (
-            Layout {
-                global_json: [
-                    GlobalJson::PathsHostLast,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                ],
-                ..base()
-            },
-            OUTSIDE,
-        ),
     ];
     out.extend(
         must_commit_own()
@@ -837,9 +832,6 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
     );
     out
 }
-
-/// The verdict of a pick in another root than the host's.
-const OUTSIDE: &str = "declined: pick outside the host root";
 
 /// What the host's trace or standard error says, from the start of a line,
 /// where it resolves no SDK: no SDK installed or admitted at all, or none a
@@ -978,27 +970,6 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
                 );
             }
             _ => {}
-        }
-        if *expected == OUTSIDE {
-            // The pick is `alt/sdk/10.0.600`, and a build starts the host
-            // root's launcher, which runs it: listed after an empty host, or
-            // before it. It declines all the same: only the host root's
-            // picks commit (the over-decline is #1664's).
-            let alt = tree.alt(0);
-            assert!(
-                matches!(
-                    layout.global_json[0],
-                    GlobalJson::Paths | GlobalJson::PathsHostLast
-                ),
-                "{layout:?}: no expectation"
-            );
-            assert_eq!(
-                the_launcher_resolves(&tree),
-                Ok(Some(
-                    host_fs::canonicalize(alt.join("sdk/10.0.600")).unwrap()
-                )),
-                "{layout:?}: a build of the pick in `alt`"
-            );
         }
     }
     assert!(

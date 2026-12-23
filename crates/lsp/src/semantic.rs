@@ -4098,7 +4098,15 @@ fn csharp_project_ref_edges(
         CsharpReferences::Enabled(sidecar, env) => (sidecar, env),
         CsharpReferences::Disabled => return unread(CSHARP_REFERENCES_DISABLED),
     };
-    let plan = match plan_csharp_builds(project, env, recovered, csproj_refs, base_tfms, observer) {
+    let plan = match plan_csharp_builds(
+        project,
+        env,
+        dotnet_root,
+        recovered,
+        csproj_refs,
+        base_tfms,
+        observer,
+    ) {
         Ok(plan) => plan,
         Err(why) => return unread(why),
     };
@@ -4246,11 +4254,14 @@ struct CsharpBuild {
 /// is asked through `observer`, so an env built from it confirms the
 /// decision; what the sidecar reads once asked is not (the `CSharpSources`
 /// input class, unwitnessed by design). The sidecar is started with `env`'s
-/// [`HostLauncher`]. `Err` when no reference can be asked for at all: no
-/// launcher, or nowhere to publish.
+/// [`HostLauncher`], and only where `dotnet_root`, the install root of the
+/// entry's pick, is that launcher's host root. `Err` when no reference can be
+/// asked for at all: no launcher, a pick outside the host root, or nowhere
+/// to publish.
 fn plan_csharp_builds(
     project: &Path,
     env: &SdkDiscoveryEnv,
+    dotnet_root: &Path,
     recovered: &BTreeMap<PathBuf, String>,
     csproj_refs: &[PathBuf],
     base_tfms: &BTreeMap<PathBuf, String>,
@@ -4264,6 +4275,16 @@ fn plan_csharp_builds(
         );
         CSHARP_NO_LAUNCHER
     })?;
+    launcher
+        .runs_picks_in(dotnet_root, observer)
+        .map_err(|why| {
+            tracing::info!(
+                project = %project.display(),
+                why,
+                "C# project references unread: the SDK lies outside the host root"
+            );
+            CSHARP_PICK_OUTSIDE_HOST_ROOT
+        })?;
     // Nowhere to publish the sidecar's output, so *no* C# reference can be
     // read — every edge is unread, not silently absent.
     let workspace_root = project
@@ -4292,6 +4313,13 @@ fn plan_csharp_builds(
         references,
     })
 }
+
+/// Why every C# reference is unread where the entry's SDK lies outside the
+/// host root (an `sdk.paths` root other than R): the sidecar's MSBuild
+/// locator registers an install of its own finding, which is not shown to be
+/// that root.
+const CSHARP_PICK_OUTSIDE_HOST_ROOT: &str =
+    "the project's SDK lies outside the host root, so the C# sidecar is not started";
 
 /// Why every C# reference is unread where the environment's host root has no
 /// `dotnet` that runs from it ([`HostLauncher::of`]).
@@ -6955,8 +6983,15 @@ mod tests {
                 .collect();
             let compute = || {
                 let observer = Observer::new();
-                let plan =
-                    plan_csharp_builds(&entry, &env, &BTreeMap::new(), &refs, &base, &observer);
+                let plan = plan_csharp_builds(
+                    &entry,
+                    &env,
+                    &dotnet_root,
+                    &BTreeMap::new(),
+                    &refs,
+                    &base,
+                    &observer,
+                );
                 (plan, observer.finish().0)
             };
             let extras = [
@@ -7020,10 +7055,10 @@ mod tests {
     /// what the probe read, and a change that moves the probe's answer drops
     /// the env and the fold with it: the next lookup resolves against the new
     /// root (found by Codex, where a structural watch event had dropped the
-    /// fold). Here the answer moves as an SDK is installed in the host root
-    /// `global.json`'s `sdk.paths` lists first: from none (the pick is the
-    /// second root's, outside the host root, which declines, #1622) to the
-    /// host root.
+    /// fold). Here the answer moves as an SDK, and the launcher with it, is
+    /// installed in the host root `global.json`'s `sdk.paths` lists first:
+    /// from none (the pick is the second root's, and the host root has no
+    /// launcher to run it, so it declines) to the host root.
     #[test]
     fn an_env_records_what_choosing_its_dotnet_root_read() {
         let tmp = TempDir::new().unwrap();
@@ -7039,6 +7074,7 @@ mod tests {
         };
         std::fs::create_dir_all(first.join("sdk")).unwrap();
         crate::sdk_host::hosted::host(&first);
+        std::fs::remove_file(first.join("dotnet")).unwrap();
         install(&second);
         write(
             &root.join("global.json"),
@@ -7059,7 +7095,7 @@ mod tests {
                 .resolve("Microsoft.NET.Sdk", &Observer::new());
         assert!(
             matches!(&resolved, Err(borzoi_msbuild::SdkResolveError::UnsupportedLayout { reason })
-                if reason.contains("outside the .NET host's install")
+                if reason.contains("does not run from")
                     && reason.contains("second")),
             "{resolved:?}"
         );
@@ -8995,44 +9031,60 @@ mod tests {
         );
     }
 
-    /// The sidecar is started with the environment's host launcher, not the
-    /// `dotnet` of the root the env reads packs from: with the host root R's
-    /// stub and another root's, only R's runs.
+    /// No sidecar is started for an entry whose SDK lies outside the host
+    /// root R (an `sdk.paths` root R's launcher runs): with R's stub and the
+    /// other root's, neither runs, and the C# reference is unread, naming why.
     #[cfg(unix)]
     #[test]
-    fn the_sidecar_is_started_with_the_host_root_s_dotnet() {
+    fn no_sidecar_is_started_for_a_pick_outside_the_host_root() {
+        use std::os::unix::fs::PermissionsExt as _;
         let (tmp, app, host_root, host_sentinel) = csharp_ref_fixture_with_stub_dotnet();
-        let packs_root = tmp.path().join("packs-root");
-        let packs_sentinel = tmp.path().join("packs-root-dotnet-was-run");
-        let stub = packs_root.join("dotnet");
+        let pick_root = tmp.path().join("pick-root");
+        let pick_sentinel = tmp.path().join("pick-root-dotnet-was-run");
+        let stub = pick_root.join("dotnet");
         write(
             &stub,
             &format!(
                 "#!/bin/sh\ntouch '{}'\nexit 1\n",
-                packs_sentinel.to_str().expect("utf-8 temp path")
+                pick_sentinel.to_str().expect("utf-8 temp path")
             ),
         );
-        use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
         let workspace = Workspace::with_env(SdkDiscoveryEnv {
-            dotnet_root: Some(host_root),
+            dotnet_root: Some(host_root.clone()),
             ..SdkDiscoveryEnv::default()
         });
 
         let mut sema = SemanticState::new();
         sema.set_csharp_project_references_enabled(true);
-        sema.assembly_env_for_project(
+        let refs = sema.reference_set_for_project(
             &app,
-            Some(&packs_root),
+            Some(&pick_root),
             &ServedTfm::NoneDeclared,
             &workspace,
+            &borzoi_msbuild::observed::Observer::new(),
         );
 
-        assert!(host_sentinel.host_exists(), "the host root's dotnet ran");
-        assert!(
-            !packs_sentinel.host_exists(),
-            "the dotnet of the root packs are read from ran"
+        assert_eq!(
+            refs.unread().map(|(_, why)| why).collect::<Vec<_>>(),
+            [CSHARP_PICK_OUTSIDE_HOST_ROOT]
         );
+        assert!(!host_sentinel.host_exists(), "the host root's dotnet ran");
+        assert!(!pick_sentinel.host_exists(), "the pick root's dotnet ran");
+
+        // The control: the same entry with its pick in R starts R's.
+        sema.reference_set_for_project(
+            &app,
+            Some(&host_root),
+            &ServedTfm::NoneDeclared,
+            &workspace,
+            &borzoi_msbuild::observed::Observer::new(),
+        );
+        assert!(
+            host_sentinel.host_exists(),
+            "the host root's dotnet did not run"
+        );
+        assert!(!pick_sentinel.host_exists(), "the pick root's dotnet ran");
     }
 
     /// The env cache is not keyed on the option, so changing it must drop the

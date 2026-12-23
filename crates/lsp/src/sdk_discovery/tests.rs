@@ -64,15 +64,17 @@ fn declines_at_the_cross_check(disc: &SdkDiscovery, why: &str) {
     );
 }
 
-/// `disc`'s `Microsoft.NET.Sdk` declines because its pick lies outside the
-/// host root: a test of discovery's model that picks in an `sdk.paths` root
-/// other than `$DOTNET_ROOT` pins here what the cross-check declines of it.
-fn declines_outside_the_host_root(disc: &SdkDiscovery) {
-    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
-    assert!(
-        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install")),
-        "{resolved:?}"
+/// `disc`'s `Microsoft.NET.Sdk` commits the model's pick: a test of
+/// discovery's model that picks in an `sdk.paths` root other than
+/// `$DOTNET_ROOT`, a hosted install, pins here that the host's hostfxr
+/// resolves it.
+fn the_host_commits_the_model_s_pick(disc: &SdkDiscovery) {
+    let model = disc
+        .resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
+        .expect("the model picks");
+    assert_eq!(
+        disc.resolve("Microsoft.NET.Sdk", &Observer::new()),
+        Ok(model)
     );
 }
 
@@ -1055,6 +1057,9 @@ fn paths_resolved_against_global_json_dir() {
 
     // DOTNET_ROOT set to a directory with no installed SDKs — proves
     // the relative entry, not the host root, is doing the work.
+    // The host holds no SDK; its launcher runs the pick in a listed root.
+    fs::create_dir_all(tmp.path().join("empty-host/sdk")).unwrap();
+    crate::sdk_host::hosted::host(&tmp.path().join("empty-host"));
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
@@ -1070,7 +1075,7 @@ fn paths_resolved_against_global_json_dir() {
         "expected SDK from alt, got {}",
         paths.props.display()
     );
-    declines_outside_the_host_root(&disc);
+    the_host_commits_the_model_s_pick(&disc);
 }
 
 #[test]
@@ -1280,14 +1285,9 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
         "first-match-wins: expected 8.0.401 from alt, got {}",
         paths.props.display()
     );
-    // The pick lies in `alt`, outside the host root, so the cross-check
-    // declines it (#1622).
-    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
-    assert!(
-        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install")),
-        "{resolved:?}"
-    );
+    // The pick lies in `alt`, outside the host root; the host's launcher
+    // runs it, and its hostfxr resolves it, so it commits.
+    the_host_commits_the_model_s_pick(&disc);
 }
 
 #[test]
@@ -1341,6 +1341,9 @@ fn nonexistent_relative_root_falls_through() {
     )
     .unwrap();
 
+    // The host holds no SDK; its launcher runs the pick in a listed root.
+    fs::create_dir_all(tmp.path().join("empty-host/sdk")).unwrap();
+    crate::sdk_host::hosted::host(&tmp.path().join("empty-host"));
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
@@ -1349,7 +1352,7 @@ fn nonexistent_relative_root_falls_through() {
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
-    declines_outside_the_host_root(&disc);
+    the_host_commits_the_model_s_pick(&disc);
 }
 
 #[test]
@@ -1416,6 +1419,9 @@ fn global_json_version_pin_applies_across_roots() {
     )
     .unwrap();
 
+    // The host holds no SDK; its launcher runs the pick in a listed root.
+    fs::create_dir_all(tmp.path().join("empty-host/sdk")).unwrap();
+    crate::sdk_host::hosted::host(&tmp.path().join("empty-host"));
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
@@ -1429,7 +1435,7 @@ fn global_json_version_pin_applies_across_roots() {
          land in altB's 8.0.401, got {}",
         paths.props.display()
     );
-    declines_outside_the_host_root(&disc);
+    the_host_commits_the_model_s_pick(&disc);
 }
 
 #[test]

@@ -68,6 +68,10 @@ enum Layout {
     PathsAltHost,
     /// `sdk.paths` is `["alt"]`.
     PathsAlt,
+    /// `sdk.paths` is `["alt", "$host$"]`, and `alt` holds `10.0.200`, the
+    /// version R's highest SDK has, in place of `10.0.600`: a pick in alt and
+    /// R's SDK share their entry's name.
+    PathsAltHostSameVersion,
     /// `sdk.paths` is `["alt"]`, and `alt/sdk` is empty.
     PathsAltEmpty,
     /// `sdk.paths` is `[]`.
@@ -90,7 +94,7 @@ enum Layout {
     LauncherLinkedPinRefuses,
 }
 
-const LAYOUTS: [Layout; 19] = [
+const LAYOUTS: [Layout; 20] = [
     Layout::Plain,
     Layout::RootNamedThroughLink,
     Layout::SdkLinkedInside,
@@ -103,6 +107,7 @@ const LAYOUTS: [Layout; 19] = [
     Layout::PathsHostAltNoHostSdk,
     Layout::PathsAltHost,
     Layout::PathsAlt,
+    Layout::PathsAltHostSameVersion,
     Layout::PathsAltEmpty,
     Layout::PathsEmpty,
     Layout::PathsAltEmptyPinRefuses,
@@ -128,6 +133,7 @@ impl Layout {
             Layout::PathsHostAltNoHostSdk => "paths-host-alt-no-host-sdk",
             Layout::PathsAltHost => "paths-alt-host",
             Layout::PathsAlt => "paths-alt",
+            Layout::PathsAltHostSameVersion => "paths-alt-host-same-version",
             Layout::PathsAltEmpty => "paths-alt-empty",
             Layout::PathsEmpty => "paths-empty",
             Layout::PathsAltEmptyPinRefuses => "paths-alt-empty-pin-refuses",
@@ -150,7 +156,9 @@ impl Layout {
             Layout::PathsHostAlt | Layout::PathsHostAltNoHostSdk => {
                 Some(r#"{"sdk":{"paths":["$host$","alt"]}}"#)
             }
-            Layout::PathsAltHost => Some(r#"{"sdk":{"paths":["alt","$host$"]}}"#),
+            Layout::PathsAltHost | Layout::PathsAltHostSameVersion => {
+                Some(r#"{"sdk":{"paths":["alt","$host$"]}}"#)
+            }
             Layout::PathsAlt | Layout::PathsAltEmpty => Some(r#"{"sdk":{"paths":["alt"]}}"#),
             Layout::PathsEmpty => Some(r#"{"sdk":{"paths":[]}}"#),
             Layout::PathsAltEmptyPinRefuses | Layout::PathsAltPinRefuses => {
@@ -244,7 +252,14 @@ impl Tree {
             layout,
             Layout::PathsAltEmpty | Layout::PathsAltEmptyPinRefuses | Layout::PathsHostByPath
         ) {
-            sdk_dir(&alt_sdk, "10.0.600");
+            sdk_dir(
+                &alt_sdk,
+                if layout == Layout::PathsAltHostSameVersion {
+                    "10.0.200"
+                } else {
+                    "10.0.600"
+                },
+            );
         }
         if layout.launcher_linked() {
             let other = s.join("other");
@@ -311,11 +326,7 @@ fn discover(tree: &Tree, asker: &HostfxrAsker) -> Result<PathBuf, SdkResolveErro
 /// A verdict as the manifest spells it: the committed directory, or the
 /// kind of error, a decline by the kind of its reason.
 fn spell_verdict(tree: &Tree, verdict: &Result<PathBuf, SdkResolveError>) -> String {
-    const WHY: [(&str, &str); 6] = [
-        (
-            "outside the .NET host's install",
-            "declined: pick outside the host root",
-        ),
+    const WHY: [(&str, &str); 5] = [
         ("does not run from", "declined: launcher runs elsewhere"),
         ("no install root", "declined: no host root"),
         ("hostfxr gave no answer", "declined: no answer"),

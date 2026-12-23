@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 
 use borzoi::diagnostics::diagnostics_for;
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
-use borzoi_msbuild::SdkResolveError;
 use borzoi_msbuild::observed::Observer;
+use borzoi_msbuild::{SdkResolution, SdkResolveError};
 use tempfile::TempDir;
 
 const SOURCE_WITH_BAD_ELSE: &str = "\
@@ -228,8 +228,7 @@ fn build_paths_fixture(tmp: &TempDir, paths_json: &str) -> (PathBuf, SdkDiscover
 }
 
 /// `env` with the fixture's repo-local install, `<tmp>/dotnet-local`, as its
-/// host root, given a launcher and hostfxr of its own: discovery commits a
-/// pick only in the host root (#1622).
+/// host root, given a launcher and hostfxr of its own.
 fn the_local_install_hosts(tmp: &TempDir, env: SdkDiscoveryEnv) -> SdkDiscoveryEnv {
     let local = tmp.path().join("dotnet-local");
     crate::common::hostfxr::host(&local);
@@ -248,14 +247,13 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
     // repo-local SDK's `Sdk.props` reaches `lex_with_symbols` and
     // suppresses the bad `#else` arm.
     //
-    // Discovery commits only a pick in the host root (#1622), so the
-    // repo-local install is the host here, `$DOTNET_ROOT`, listed by
+    // The repo-local install is the host here, `$DOTNET_ROOT`, listed by
     // `sdk.paths` under another spelling.
     //
     // The companion test `sdk_paths_empty_list_drops_repo_local_define`
     // pins the inverse — flipping `paths` to `[]` removes
     // `FROM_LOCAL` and re-exposes the diagnostic — and
-    // `sdk_paths_repo_local_sdk_outside_the_host_root_declines` the
+    // `sdk_paths_repo_local_sdk_outside_the_host_root_commits` the
     // repo-local install beside another host.
     let tmp = TempDir::new().unwrap();
     let (file, env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
@@ -276,15 +274,13 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
 }
 
 #[test]
-fn sdk_paths_repo_local_sdk_outside_the_host_root_declines() {
+fn sdk_paths_repo_local_sdk_outside_the_host_root_commits() {
     // The fixture of `sdk_paths_resolves_repo_local_sdk_for_defines` with
     // its own host, `<tmp>/dotnet`, which holds no SDK: the pick is the
-    // repo-local install's, outside the host root, which a build would
-    // start with its own launcher, which the host cross-check cannot
-    // confirm runs it (#1622). Discovery declines it as outside the host
-    // root, so FROM_LOCAL is absent. The host holds no SDK, so the verdict is
-    // asserted itself: a resolver that skipped the relative entry would
-    // answer `NotFound` and drop FROM_LOCAL too.
+    // repo-local install's, outside the host root. The host's launcher runs
+    // it, and its hostfxr resolves it, so discovery commits it and
+    // FROM_LOCAL is defined. The host holds no SDK, so a resolver that
+    // skipped the relative entry would answer `NotFound` and drop FROM_LOCAL.
     let tmp = TempDir::new().unwrap();
     let (file, env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
     let resolved = SdkDiscovery::for_project(
@@ -295,19 +291,16 @@ fn sdk_paths_repo_local_sdk_outside_the_host_root_declines() {
     .expect("discovery")
     .resolve("Test.Sdk", &Observer::new());
     assert!(
-        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install")
-                && reason.contains("dotnet-local")),
-        "the repo-local pick lies outside the host root and must decline as such; got \
-         {resolved:?}"
+        matches!(&resolved, Ok(SdkResolution::Single(paths))
+            if paths.root.to_string_lossy().contains("dotnet-local")),
+        "the host resolves the repo-local pick, which must commit; got {resolved:?}"
     );
 
     let mut ws = crate::common::workspace(env).with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
     assert!(
-        !symbols.contains("FROM_LOCAL"),
-        "a pick outside the host root must decline, so FROM_LOCAL must be absent; got \
-         {symbols:?}"
+        symbols.contains("FROM_LOCAL"),
+        "the repo-local pick commits, so FROM_LOCAL must be present; got {symbols:?}"
     );
 }
 

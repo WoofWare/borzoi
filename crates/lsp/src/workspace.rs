@@ -9070,15 +9070,14 @@ mod tests {
         // ---- dotnet_root_for_project: single source of truth ----
 
         /// In a multi-root `global.json` `sdk.paths` workspace, a project
-        /// whose SDK resolves from a root other than the host's names no
-        /// install root: discovery declines the pick (#1622), and so does
-        /// the probe of a bare `Microsoft.NET.Sdk`, which resolves through
-        /// the same root, so no restore or sidecar build is started for it.
+        /// whose SDK resolves from a root other than the host's names that
+        /// root: the host's hostfxr resolves the pick there, and its launcher
+        /// runs it (#1664).
         /// Here the project's `Custom.Sdk` is installed only under root B,
         /// while a bare `Microsoft.NET.Sdk` is installed only under the host
         /// root A, listed first, whose SDK the pin does not admit.
         #[test]
-        fn dotnet_root_for_project_names_none_for_a_pick_outside_the_host_root() {
+        fn dotnet_root_for_project_names_the_root_of_a_pick_outside_the_host_root() {
             let tmp = TempDir::new().unwrap();
             let ws_dir = tmp.path().join("ws");
             let root_a = ws_dir.join("dotnet_a");
@@ -9097,22 +9096,20 @@ mod tests {
             write_file(&proj, r#"<Project Sdk="Custom.Sdk"></Project>"#);
             write_file(&proj.parent().unwrap().join("Lib.fs"), "");
 
-            // The host is A, and the pick lies in B.
+            // The host is A, and the pick lies in B, which A's launcher runs
+            // and A's hostfxr resolves: it commits, and names B.
             let env = hermetic_env(root_a.clone());
             let resolved = SdkDiscovery::for_project(&proj, &env, &Observer::new())
                 .expect("discovery")
                 .resolve("Custom.Sdk", &Observer::new());
-            assert!(
-                matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-                    if reason.contains("outside the .NET host's install")
-                        && reason.contains("dotnet_b")),
-                "{resolved:?}"
-            );
+            assert!(resolved.is_ok(), "{resolved:?}");
             let mut ws = Workspace::with_env(env);
             let root = ws.dotnet_root_for_project(&proj);
             assert_eq!(
-                root, None,
-                "the pick in B, outside the host A, names a root"
+                root.as_deref()
+                    .map(|root| crate::observed::host_fs::canonicalize(root).unwrap()),
+                Some(crate::observed::host_fs::canonicalize(&root_b).unwrap()),
+                "the pick in B, outside the host A, names B"
             );
         }
 
