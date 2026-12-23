@@ -17,7 +17,9 @@
 //! written into the synthetic SDK's `Sdk.targets`. Importing that whole file
 //! instead would drag `Microsoft.Common.targets` in after it; the target reads
 //! nothing but the three item lists, so the lifted copy runs exactly as it runs
-//! in a real build.
+//! in a real build. An SDK older than 8.0.400 has no such target: its order is
+//! that of its `Fsc` task's `Sources`, lifted in the target's place
+//! ([`compile_order::lift_order_target`]).
 //!
 //! The synthetic SDK is imported through the `Sdk` attribute on both sides —
 //! the oracle's default SDK resolver is pointed at it (`--sdks-path`) — so our
@@ -387,8 +389,13 @@ type PerSdk<T> = Vec<(&'static SdkOracle, T)>;
 /// Nothing else picks an SDK for a check: [`grade`] grades every SDK, and the
 /// only other readers of [`Shared::sdks`] are tests that loop over every SDK
 /// themselves (the identity tests and the canaries), each saying so.
+///
+/// An SDK whose targets do not read `CompileOrder` is left out: the samples these
+/// checks count nearly all write one, which declines there.
+/// [`certain_compile_order_matches_msbuild`] holds it to a floor of its own.
 fn per_sdk<T>(mut check: impl FnMut(&'static SdkOracle) -> T) -> PerSdk<T> {
-    shared().sdks.iter().map(|sdk| (sdk, check(sdk))).collect()
+    let sorting = shared().sdks.iter().filter(|sdk| sdk.sorts);
+    sorting.map(|sdk| (sdk, check(sdk))).collect()
 }
 
 /// Hold each SDK's count in `counts`, of `total`, to `holds`, printing every
@@ -413,7 +420,7 @@ impl OracleHits {
     /// Count every SDK that committed exactly in `graded`.
     fn note(&self, graded: &Graded) {
         let mut hits = self.0.borrow_mut();
-        for (version, _, verdict) in &graded.0 {
+        for (version, _, verdict) in &graded.sdks {
             if *verdict == Verdict::Exact {
                 *hits.entry(version.clone()).or_default() += 1;
             }
@@ -468,6 +475,12 @@ fn certain_compile_order_matches_msbuild() {
         })
         .unwrap_or_else(|e| panic!("{e}"));
     hits.assert_every_sdk_graded("generated cases reaching the oracle", cases);
+    // Where the targets do not read `CompileOrder`, the cases that write none.
+    for sdk in shared().sdks.iter().filter(|sdk| !sdk.sorts) {
+        let graded = hits.0.borrow().get(&sdk.version).copied().unwrap_or(0);
+        eprintln!("SDK {}: {graded}/{cases} reach the oracle", sdk.version);
+        assert!(graded * 10 >= cases, "SDK {}: {graded}", sdk.version);
+    }
 }
 
 /// An `Update` spec over three files only, so fragments repeat within a spec
@@ -682,7 +695,8 @@ fn most_generated_cases_are_certain() {
 /// lifted target, the oracle op) fails here without depending on generator
 /// luck. It crosses every bucket, an explicit `CompileBefore`, a bucketless
 /// value (dropped), an `Update` in `Sdk.targets` that moves a project item,
-/// and a cleanly-false gate MSBuild must also skip.
+/// and a cleanly-false gate MSBuild must also skip. (An SDK whose targets do not
+/// read `CompileOrder` drops and moves nothing, and there the walk declines.)
 #[test]
 fn known_certain_fixture_reaches_oracle_and_matches() {
     let order = |i| OrderMeta {
@@ -751,7 +765,11 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
                 })
                 .collect()
         };
-        let expected = ["B.fs", "E.fs", "D.fs", "A.fs"];
+        let expected: &[&str] = if sdk.sorts {
+            &["B.fs", "E.fs", "D.fs", "A.fs"]
+        } else {
+            &["E.fs", "A.fs", "B.fs", "C.fs", "D.fs"]
+        };
         let theirs = sdk
             .oracle()
             .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
@@ -762,6 +780,10 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
             "SDK {}'s MSBuild oracle changed",
             sdk.version
         );
+        if !sdk.sorts {
+            assert!(parsed.items_uncertain, "SDK {}", sdk.version);
+            continue;
+        }
         assert!(
             !parsed.items_uncertain,
             "the canary must be certain: {:#?}",
@@ -1882,6 +1904,7 @@ fn corners_decline_or_match_msbuild() {
 ///
 /// If this starts failing on the MSBuild side, upstream has fixed the bug and
 /// the decline (`DiagnosticKind::StrandedUpdatePrefix`) can be reconsidered.
+/// An SDK whose targets do not read `CompileOrder` shows no strand in its order.
 #[test]
 fn stranded_update_prefix_reaches_a_later_include() {
     let body = r#"    <Compile Include="A.fs" />
@@ -1911,18 +1934,23 @@ fn stranded_update_prefix_reaches_a_later_include() {
             .iter()
             .map(|p| p.strip_prefix(&dir).expect("inside the project"))
             .collect();
+        let expected = if sdk.sorts {
+            ["/B.fs", "/A.fs", "/A.fs"]
+        } else {
+            ["/A.fs", "/A.fs", "/B.fs"]
+        };
         assert_eq!(
-            names,
-            ["/B.fs", "/A.fs", "/A.fs"],
+            names, expected,
             "SDK {}'s MSBuild no longer strands the prefix: reconsider StrandedUpdatePrefix",
             sdk.version
         );
         assert!(parsed.items_uncertain, "{:#?}", parsed.diagnostics);
         assert!(
-            parsed.diagnostics.iter().any(|d| matches!(
-                d.kind,
-                borzoi_msbuild::DiagnosticKind::StrandedUpdatePrefix { .. }
-            )),
+            !sdk.sorts
+                || parsed.diagnostics.iter().any(|d| matches!(
+                    d.kind,
+                    borzoi_msbuild::DiagnosticKind::StrandedUpdatePrefix { .. }
+                )),
             "{:#?}",
             parsed.diagnostics
         );
