@@ -393,10 +393,10 @@ struct DriverCore<'a, 'b> {
     stack: Vec<Frame>,
     /// One-shot flag: have we emitted the EOF unclosed-if errors yet?
     eof_done: bool,
-    /// Where the last active token ended, when its text is an FCS `ident`
-    /// (keywords included). FCS lexes `ident '#'` as one token, so a `#`
-    /// starting here is that token's, and never begins a warn directive.
-    ident_end: Option<usize>,
+    /// Where the last active token ended, when it was a `#`: an identifier
+    /// glued after it may be the letters a `#`-headed rule of `lex.fsl` takes
+    /// ([`split_after_hash`]).
+    hash_end: Option<usize>,
     /// Logos lexer over `source[lexer_state.base..]`, lazily (re)created.
     /// We invalidate it whenever `pos` jumps non-contiguously (e.g. after
     /// processing a directive).
@@ -668,16 +668,32 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                 let Some((tok, span)) = self.next_logos_token() else {
                     return false;
                 };
-                let (start, end) = (span.start, span.end);
+                let start = span.start;
+                // An identifier with a glued suffix straight after a `#` whose
+                // rule takes its letters: FCS's lexeme runs from the `#`, so
+                // no `ident '!'` / `ident '#'` lexeme starts here, and the
+                // suffix is given back and lexed afresh.
+                let (tok, span) = match tok {
+                    Ok(Token::Ident(text))
+                        if self.hash_end == Some(start)
+                            && let Some(head) = split_after_hash(text) =>
+                    {
+                        self.invalidate_lexer();
+                        (Ok(head.0), start..start + head.1.len())
+                    }
+                    tok => (tok, span),
+                };
+                let end = span.end;
                 // A `#nowarn` / `#warnon` after other tokens on its line:
                 // FCS's warn-directive rule is a token rule, so it takes the
-                // rest of the line here too, and reports FS3874.
+                // rest of the line here too, and reports FS3874. A `#` glued
+                // to an identifier is part of the identifier's token, so
+                // every `#` token starts an FCS lexeme.
                 if matches!(tok, Ok(Token::Hash))
-                    && self.ident_end != Some(start)
                     && let Some(r) = recognise_warn_directive_mid_line(self.source, start)
                 {
                     let range = r.range.clone();
-                    self.ident_end = None;
+                    self.hash_end = None;
                     self.handle_directive_result(Ok(r), out);
                     out.push((
                         Err(PreprocError::WarnDirectiveNotFirst {
@@ -687,7 +703,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     ));
                     return true;
                 }
-                self.ident_end = is_fcs_ident(&self.source[start..end]).then_some(end);
+                self.hash_end = matches!(tok, Ok(Token::Hash)).then_some(end);
                 self.pos = end;
                 let item = (tok.map(TriviaToken::Lexed).map_err(PreprocError::Lex), span);
                 if self.trivia_mode {
@@ -719,7 +735,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             pos: 0,
             stack: Vec::new(),
             eof_done: false,
-            ident_end: None,
+            hash_end: None,
             lexer: None,
             pending_interp_frames: Vec::new(),
             line_directives: LineDirectiveStore::new(),
@@ -995,15 +1011,27 @@ impl<'a, 'b> DriverCore<'a, 'b> {
     }
 }
 
-/// Whether a lexed token's text is an FCS `ident` lexeme (lex.fsl:323-334),
-/// keywords and `_` included. The token's bounds are Logos's, so only its
-/// shape is checked: an identifier start, then identifier characters. A
-/// non-ASCII character inside a token that starts so is one of the
-/// lexer's `\p{…}` identifier classes.
-fn is_fcs_ident(text: &str) -> bool {
-    let mut chars = text.chars();
-    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
-        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '\'' || !c.is_ascii())
+/// An identifier token `text` with a glued `!` or `#`, lexed straight after a
+/// `#`, split where FCS's lexeme from the `#` runs on into its letters: the
+/// token its letters lex as alone, and those letters. That is where the
+/// letters start with a run that one of `lex.fsl`'s `#`-headed rules takes
+/// straight after the `#`: `"#if" ident_char+`, `"#else" ident_char+`,
+/// `"#endif" ident_char+` and `"#elif" ident_char+` (`HASH_IDENT`), the bare
+/// `"#if"` and `"#elif"`, and the `#else` and `#endif` directives. (A `#`
+/// before `nowarn` or `warnon` is a warn directive, which the driver takes
+/// before any identifier after it is lexed; `#light`, `#indent` and `#line`
+/// take white space or a line end before anything else.)
+fn split_after_hash(text: &str) -> Option<(Token<'_>, &str)> {
+    const HASH_HEADS: [&str; 4] = ["if", "else", "elif", "endif"];
+    let body = text.strip_suffix(['!', '#'])?;
+    if !HASH_HEADS.iter().any(|head| body.starts_with(head)) {
+        return None;
+    }
+    // The letters alone lex as one token: a keyword's or an identifier's.
+    let mut lexer = <Token<'_> as logos::Logos>::lexer(body);
+    let head = lexer.next();
+    assert_eq!(lexer.span(), 0..body.len(), "{body:?} lexes as one token");
+    Some((head?.ok()?, body))
 }
 
 /// Is the *enclosing* context (ignoring the frame this directive will
@@ -1749,6 +1777,8 @@ mod tests {
             ("let x = (1#nowarn \"40\")\n", true),
             ("let x = (``y``#nowarn \"40\")\n", true),
             ("let!#nowarn \"40\"\n", true),
+            // The suffix `#` given back after `#ifdef` starts a lexeme.
+            ("let x = #ifdef#nowarn \"1\"\n", true),
         ] {
             let found = full_trivia_directives(src, &s)
                 .iter()
