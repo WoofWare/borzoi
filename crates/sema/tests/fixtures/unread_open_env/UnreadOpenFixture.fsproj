@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Fixture for crates/sema's unread-reference grid
+       (tests/all/unread_reference_grid.rs): one namespace, `Ns`, declaring a
+       name of every kind the grid's programs declare for themselves, so that
+       `open Ns` (or `open type Ns.Statics`) may rebind each. The grid hands
+       FCS this DLL and resolves once with it and once without, the env
+       lacking an unread reference instead. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaUnreadOpenFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Fixture.fs" />
+  </ItemGroup>
+
+</Project>
