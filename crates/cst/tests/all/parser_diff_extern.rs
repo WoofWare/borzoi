@@ -2,9 +2,9 @@
 //! (FCS's `cPrototype`, `pars.fsy:3186`). An `extern cRetType opt_access ident
 //! ( externArgs )` lowers to a `SynModuleDecl.Let([binding])` whose binding has
 //! `SynLeadingKeyword.Extern`, head pattern `LongIdent(name, Pats [Tuple
-//! [Typed(Wild|Named, cType) …]])`, the C return type in `returnInfo` (elided by
-//! the normaliser), and a synthetic `failwith "…"` RHS. The normaliser compares
-//! the leading keyword, the attributes, the name+typed-arg pattern, and the
+//! [Typed(Wild|Named, cType) …]])`, the C return type in `returnInfo`, and a
+//! synthetic `failwith "…"` RHS. The normaliser compares the leading keyword,
+//! the attributes, the name+typed-arg pattern, the return type, and the
 //! synthetic RHS.
 //!
 //! PR 1 covered the core grammar with **plain-path** argument types (`int`,

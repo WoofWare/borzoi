@@ -631,8 +631,8 @@ pub enum NormalisedMember {
         /// `static member P with get …` — FCS's `SynMemberFlags.IsInstance =
         /// false` on the accessor bindings.
         is_static: bool,
-        get: Option<NormalisedAccessor>,
-        set: Option<NormalisedAccessor>,
+        get: Option<Box<NormalisedAccessor>>,
+        set: Option<Box<NormalisedAccessor>>,
     },
     /// `SynMemberDefn.AutoProperty` (phase 9.9c) — an auto-implemented property
     /// `[static] member val [access] X [: T] = <expr> [with get[, set]]`. `name`
@@ -712,6 +712,8 @@ pub struct NormalisedAccessor {
     /// get() = … and private set v = …`. See [`NormalisedAccess`].
     pub access: Option<NormalisedAccess>,
     pub args: Vec<NormalisedPat>,
+    /// The accessor binding's [`NormalisedBinding::return_type`].
+    pub return_type: Option<NormalisedType>,
     pub body: NormalisedExpr,
 }
 
@@ -918,6 +920,14 @@ pub struct NormalisedBinding {
     /// constructor populates. `None` for every other binding.
     pub self_id: Option<String>,
     pub pat: NormalisedPat,
+    /// `SynBinding.returnInfo`'s type (field 8): the annotation written on the
+    /// binding, `let f x : T = e`. FCS also wraps [`Self::expr`] in a `Typed`
+    /// of it, for every binding but a bang binder, and parses the unannotated
+    /// `let f x = e : T` to that same wrapped expression, so this field is what
+    /// tells the two apart. A `:` with no type after it is
+    /// [`NormalisedType::FromParseError`]. The attributes (`: [<A>] T`) are
+    /// elided.
+    pub return_type: Option<NormalisedType>,
     pub expr: NormalisedExpr,
 }
 

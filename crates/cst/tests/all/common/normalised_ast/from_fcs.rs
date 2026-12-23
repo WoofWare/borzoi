@@ -1476,8 +1476,8 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             NormalisedMember::GetSetMember {
                 name,
                 is_static,
-                get: get.map(|(_, a)| a),
-                set: set.map(|(_, a)| a),
+                get: get.map(|(_, a)| Box::new(a)),
+                set: set.map(|(_, a)| Box::new(a)),
             }
         }
         "AutoProperty" => {
@@ -1632,6 +1632,7 @@ fn fcs_get_set_accessor(binding: &Value) -> (Vec<String>, NormalisedAccessor) {
         .iter()
         .map(fcs_pat)
         .collect();
+    let return_type = fcs_return_type(&bf[8]);
     let body = fcs_expr(&bf[9]);
     // Field 4 is `SynBinding.attributes` (phase 10.7f). FCS duplicates the
     // property's leading attribute onto both accessor bindings, so each carries
@@ -1644,9 +1645,16 @@ fn fcs_get_set_accessor(binding: &Value) -> (Vec<String>, NormalisedAccessor) {
             // The accessor binding's access on its `headPat.LongIdent` (field 4).
             access: fcs_pat_access(head_pat),
             args,
+            return_type,
             body,
         },
     )
+}
+
+/// `SynBinding.returnInfo` (field 8), an option of `SynBindingReturnInfo(
+/// typeName, range, attributes, trivia)`, reduced to its type.
+fn fcs_return_type(v: &Value) -> Option<NormalisedType> {
+    fcs_opt(v).map(|info| fcs_type(&fields(info)[0]))
 }
 
 /// Project a `SynValSig(attributes, ident: SynIdent, explicitTypeParams,
@@ -1844,9 +1852,9 @@ fn fcs_enum_case(v: &Value) -> NormalisedEnumCase {
 
 /// `SynBinding(access, kind, isInline, isMutable, attributes, xmlDoc, valData,
 /// headPat, returnInfo, expr, range, debugPoint, trivia)`. Field offsets:
-/// 2 = isInline, 3 = isMutable, 7 = headPat, 9 = expr, 12 = trivia. Phase 4.1
-/// panics on any non-`Normal` binding kind (field 1) so the diff loudly flags
-/// shapes the projector doesn't model yet.
+/// 2 = isInline, 3 = isMutable, 7 = headPat, 8 = returnInfo, 9 = expr, 12 =
+/// trivia. Phase 4.1 panics on any non-`Normal` binding kind (field 1) so the
+/// diff loudly flags shapes the projector doesn't model yet.
 fn fcs_binding(v: &Value) -> NormalisedBinding {
     let f = fields(v);
     let kind = case_name(&f[1]);
@@ -1873,6 +1881,7 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         .as_bool()
         .expect("SynBinding.isMutable (field 3) must be a JSON bool");
     let pat = fcs_pat(&f[7]);
+    let return_type = fcs_return_type(&f[8]);
     let expr = fcs_expr(&f[9]);
     // Field 4 is `attributes: SynAttributes` (a `SynAttributeList list`).
     let attributes = fcs_attribute_lists(&f[4]);
@@ -1907,6 +1916,7 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         access,
         self_id,
         pat,
+        return_type,
         expr,
     }
 }
