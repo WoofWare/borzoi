@@ -63,7 +63,7 @@
 //! | The default item globs | every file under the project's directory but `bin/`, `obj/` and hidden directories ([`default_item_files`]) has a name without control characters or `%` (which MSBuild decodes as an escape) |
 //! | The reference set | every path the caller builds its assembly env from ([`ReferencePaths`]) is absolute, without control characters, not option-shaped |
 //! | Package content files | every build action is on [`ADMITTED_CONTENT_ACTIONS`] ([`ContentFiles`]) |
-//! | Documents | no build code outside the install; no condition outside the install but in NuGet's restore files (#993: the walk cannot tell every value a condition compares, MSBuild respelling a backslash by its working directory); no item wildcard outside the install (a glob's match keeps the glob's spelling, which the walk's path does not); no expansion (`$(`, `@(`, `%(`) outside the install but in NuGet's restore files (MSBuild sets properties the walk takes for unset, `_MSBUILDTLENABLED`); no response file beside MSBuild, beside the project or above it ([`crate::AutoResponseFile::Absent`]); no `NotImported` site's file imported; no workload manifest from outside the install, and none a grading run of the SDK did not load ([`verified_manifests`]: manifests change apart from the SDK); the project's path without control characters |
+//! | Documents | no build code outside the install; no condition outside the install but in NuGet's restore files (#993: the walk cannot tell every value a condition compares, MSBuild respelling a backslash by its working directory); no item wildcard outside the install (a glob's match keeps the glob's spelling, which the walk's path does not); no expansion (`$(`, `@(`, `%(`) outside the install but in NuGet's restore files (the build process sets variables in its own environment, `_MSBUILDTLENABLED` among them, and the walk's list of them is read from source, not probed); no response file beside MSBuild, beside the project or above it ([`crate::AutoResponseFile::Absent`]); no `NotImported` site's file imported; no workload manifest from outside the install, and none a grading run of the SDK did not load ([`verified_manifests`]: manifests change apart from the SDK); the project's path without control characters |
 //! | The environment | each variable as [`classify_variable`] finds it: the toolchain's own ([`TOOLCHAIN_VARIABLES`], exact names) held fixed, its value of its shape ([`ToolchainValue`]: an absolute path, a list of them, or an on-off switch); `ALLOWED_PROPERTIES` held to their grammars; `ALLOWED_ENVIRONMENT` graded inert; no two variables naming one property ([`environment_decline`]) |
 //! | The SDK | fixed per install; only an SDK a whole sweep has graded commits ([`verified_sdks`]) |
 //!
@@ -611,9 +611,10 @@ pub enum NameDecline {
     /// #993), and so choose a write, an item or an import the walk does not.
     Conditional(String),
     /// A document outside the .NET install, other than NuGet's restore files,
-    /// expands a property, an item or metadata: which. MSBuild sets
-    /// properties the walk takes for unset (`_MSBUILDTLENABLED`, from the
-    /// command line), so an expansion may read a value the walk does not.
+    /// expands a property, an item or metadata: which. The build process
+    /// sets variables in its own environment (`_MSBUILDTLENABLED` among
+    /// them), and the walk's list of them is read from source, not proved
+    /// complete, so an expansion may read a value the walk does not.
     Expansion(String),
     /// A document outside the .NET install has an item operation with a
     /// wildcard: which. An item a glob matched keeps the glob's spelling of
