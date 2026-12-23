@@ -703,72 +703,41 @@ pub struct ParsedProject {
     /// [`Self::project_references()`] and [`Self::define_constants()`] are
     /// unknown.
     pub hidden_content: Option<UntrustedCause>,
-    /// Why MSBuild rejects the whole project, or may, or `None` when nothing
-    /// the walk passed could make it: the first construct the walk claims
-    /// MSBuild rejects ([`RejectionCertainty::Certain`]), else the first that
-    /// may ([`RejectionCertainty::Possible`]), in the order the walk noted them
-    /// (a second walk's own after the first's: `evaluator::rejection`'s
-    /// module docs). A possible construct is one that may make MSBuild reject
-    /// the project, not a claim about the error MSBuild reports. MSBuild's
-    /// rejection is total: the build has
-    /// no value for any property, and no item. So the walk publishes nothing
-    /// as the build's once this is `Some`, whatever it bound before or after
-    /// the construct: every [`Self::property`] read is inexact
+    /// Why MSBuild rejects the whole project, or `None` where the walk does not
+    /// claim it does: the first construct it claims MSBuild rejects, in the
+    /// order it met them. MSBuild's rejection is total: the build has no value
+    /// for any property, and no item. So the walk publishes nothing as the
+    /// build's once this is `Some`, whatever it bound before or after the
+    /// construct: every [`Self::property`] read is inexact
     /// ([`UntrustedCause::Rejected`], [`InexactUnset::Rejected`]),
     /// [`Self::items_uncertain`] and
     /// [`Self::package_references_uncertain`] are set,
     /// [`Self::define_constants()`] and [`Self::project_references()`] are
-    /// unknown (each axis naming a
-    /// [`DiagnosticKind::Rejected`] or [`DiagnosticKind::MayBeRejected`] cause
-    /// where the axis records causes),
-    /// [`Self::target_name`] is unknown and [`Self::hidden_content`] is
-    /// `Some`. The trust-blind fields ([`Self::properties`],
-    /// [`Self::target_frameworks`], [`Self::lang_version`],
-    /// [`Self::other_flags`], …) keep the walk's values as best guesses, for a
-    /// consumer that already serves one; a consumer committing to one checks
-    /// this, or reads the value through [`Self::property`].
+    /// unknown (each axis naming a [`DiagnosticKind::Rejected`] cause where the
+    /// axis records causes), [`Self::target_name`] is unknown and
+    /// [`Self::hidden_content`] is `Some`. The trust-blind fields
+    /// ([`Self::properties`], [`Self::target_frameworks`],
+    /// [`Self::lang_version`], [`Self::other_flags`], …) keep the walk's values
+    /// as best guesses, for a consumer that already serves one; a consumer
+    /// committing to one checks this, or reads the value through
+    /// [`Self::property`].
     ///
     /// The evaluation is still `Ok`: its [`Self::read_set`] says when it
     /// changes, and its diagnostics say why.
     ///
-    /// The constructs:
+    /// The constructs, each where MSBuild reaches it for certain (the walk hid
+    /// nothing before it, and decided every gate and import path on the way to
+    /// it from certain values):
     ///
-    /// - an `<Import>` whose condition the walk could not decide, whose path
-    ///   names no file MSBuild can load: missing, a directory, a dangling link,
-    ///   malformed XML, empty, or one the walk could not compute (#820). A
-    ///   condition that requires the file (`Exists` of the `Project` text, as a
-    ///   conjunct) excuses a path naming nothing at all. The `Directory.Build.*`
-    ///   import points' fallback is one of these;
-    /// - an `<Import>` the walk took whose path names no file MSBuild can load:
-    ///   it failed to load (missing, a dangling link, malformed XML), the path
-    ///   is empty or absent, or the walk could not compute it (#845);
-    /// - a `Condition` MSBuild throws on (#783): a syntax error, or an ill-typed
-    ///   operand on the path MSBuild evaluates, where MSBuild evaluates the
-    ///   condition or may: an item's whatever its group holds, an `Include`
-    ///   item's metadata whatever the item holds, never one under a false
-    ///   `<PropertyGroup>`, `<ImportGroup>` or `<ItemDefinitionGroup>`, an
-    ///   unchosen `<When>` or a `<Target>`.
+    /// - a file that breaks a rule of MSBuild's loader ([`LoadTimeError`]);
+    /// - an `<Import>` the walk took whose path, named from certain values, is
+    ///   empty or names a missing file, a dangling link included.
     ///
-    /// A construct is [`RejectionCertainty::Certain`] where MSBuild reaches it
-    /// for certain: the walk hid nothing before it, and every gate and import
-    /// path on the way to it was decided from certain values. Of the imports,
-    /// only one taken whose path names a missing file (a dangling link
-    /// included) or is empty is claimed, its path named from certain values; of
-    /// the conditions, a syntax error, or an ill-typed one reading only certain
-    /// values. Every other is [`RejectionCertainty::Possible`].
-    ///
-    /// Not among them, each a doubt the walk cannot resolve from what it saw:
-    /// an import in content the walk did not see, or one a value that content
-    /// may have rewritten steers (a doubt that is only the walk's opacity is
-    /// that content's, as for every reader but the import points and the
-    /// Compile items, #792); one whose condition requires its file while its
-    /// path is one the walk could not compute, which may name a dangling link
-    /// MSBuild's `Exists` accepts; an SDK the walk's resolver cannot resolve,
-    /// which MSBuild's may; every import the pure [`parse_fsproj`] meets,
-    /// since it reads no file; and a condition the walk calls unmodelled,
-    /// which MSBuild may evaluate or reject. The import-graph and property-table
-    /// differentials grade the rest against MSBuild, and hold every certain
-    /// rejection to MSBuild's.
+    /// `None` is no claim that MSBuild evaluates the project. A project MSBuild
+    /// rejects has no value to disagree with, so what the walk publishes of one
+    /// it does not claim is out of domain (#1779): that MSBuild *may* reject a
+    /// project (over a condition it may throw on, say) withdraws nothing. The
+    /// differentials hold every rejection claimed here to MSBuild's.
     pub rejection: Option<Rejection>,
     pub diagnostics: Vec<Diagnostic>,
     /// `true` if any diagnostic was emitted — i.e. the result may diverge
