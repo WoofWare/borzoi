@@ -131,32 +131,13 @@
 //! SDK the walk cannot resolve: its resolver may decline one MSBuild resolves.
 //! The pure walker follows no import and judges none; it judges conditions.
 //!
-//! **The second walk.** A write the walk refuses to compute (an item
-//! reference, a property function it does not model) unbinds its name and
-//! leaves a mark on it ([`super::Trust::refused`]) that a later clean write
-//! keeps, for the import points. The judgement reads that mark as doubt too
-//! ([`directory_build::is_certain`]), and which of a text's throws it names,
-//! and where a site is certain, turn on that doubt: a throw on a name read
-//! certain is the one a walk names, and a refused-then-rebound name is
-//! doubted though the build holds its value (#1153). So wherever the first
-//! walk's judgement read a name it
-//! doubts only for such a mark, the project having written it again after
-//! the refusal ([`State::rewritten_after_refusal`], [`State::second_walk_needed`]),
-//! the evaluation is walked a second time,
-//! its judgement holding such a bound name certain where it names which of a
-//! text's throws reached for certain is the site
-//! ([`directory_build::is_certain_setting_aside_refusal`],
-//! [`judge_throwing_expression`]), and every site the second
-//! walk notes that the first did not is adopted as a Possible one, after the
-//! first walk's ([`State::adopt_second_walk`]). It reaches what the first
-//! walk reaches, so it can only add sites. The
-//! walks name a site by its construct in the source, not by where their
-//! courses took them, which may part: a site one notes may leave a
-//! `<Choose>` undecided that the other decides. Each walk decides its own
-//! course and reach with the walk's own code, so the second claims nothing:
-//! it only declines more. The two readings bracket the judgement's doubt about
-//! a refused-then-rebound name; a name neither reading settles (the #1051
-//! class) is not this walk's to find.
+//! **One walk.** A write the walk refuses to compute (an item reference, a
+//! property function it does not model) unbinds its name and leaves a mark
+//! on it ([`super::Trust::refused`]) that a later clean write keeps, for the
+//! import points. The judgement reads that mark as doubt too
+//! ([`directory_build::is_certain`]). It records nothing but the kept sites,
+//! which take no judgement of a value, so how it reads a
+//! refused-then-rebound name moves nothing the walk publishes.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -208,17 +189,15 @@ impl State<'_> {
         cause: RejectionCause,
         span: Range<usize>,
     ) {
-        self.note_rejection_at(certainty, cause, span, 0);
+        self.note_rejection_at(certainty, cause, span);
     }
 
-    /// [`Self::note_rejection`] of a site in the text of its element at
-    /// `text` ([`text_at`]).
+    /// [`Self::note_rejection`].
     fn note_rejection_at(
         &mut self,
         certainty: RejectionCertainty,
         cause: RejectionCause,
         span: Range<usize>,
-        text: u32,
     ) {
         // Before anything is recorded or pushed: a site's diagnostic itself
         // moves what the walk counts as a gate's doubt.
@@ -239,176 +218,10 @@ impl State<'_> {
             origin: self.current_origin(),
         };
         let kind = rejection.diagnostic_kind();
-        // `push` records the diagnostic first, at this index, whatever it
-        // pushes after it.
-        self.noted_sites.push(NotedSite {
-            construct: SiteConstruct {
-                file: self.site_file.clone(),
-                start: span.start,
-                end: span.end,
-                text,
-            },
-            diagnostic: self.diagnostics.len(),
-        });
         if replaces {
             self.rejection = Some(rejection);
         }
         self.push(kind, span);
-    }
-
-    /// Adopt `second`'s sites that this walk did not note, each as a
-    /// [`RejectionCertainty::Possible`] one (see the module docs, "The second
-    /// walk"): `second` is this evaluation walked again, its rejection
-    /// judgement holding a name refused then rebound certain.
-    ///
-    /// A site is the same in both walks where its construct ([`SiteConstruct`])
-    /// and cause are, however the walks' courses part (a site one notes may
-    /// leave a `<Choose>` undecided that the other decides), and a construct
-    /// the second walk notes more than once is adopted once. The adopted ones
-    /// follow this walk's
-    /// diagnostics, in the order the second walk noted them, and the first of
-    /// them is the evaluation's [`Rejection`] where this walk noted none. The
-    /// order claims nothing about MSBuild's: a possible site is one that may
-    /// make it reject the project, not the one it would report. A site
-    /// adopted so is pushed as it stands: the effects [`Self::push`] has
-    /// besides concern values the rejection withdraws.
-    pub(super) fn adopt_second_walk(&mut self, second: State<'_>) {
-        assert!(
-            !self.second_walk && second.second_walk,
-            "a second walk is adopted into the first"
-        );
-        crate::cost::count(|costs| costs.second_walks += 1);
-        let mut probes = 0u64;
-        let mut noted: HashSet<(&SiteConstruct, &RejectionCause)> = HashSet::new();
-        for site in &self.noted_sites {
-            probes += 1;
-            noted.insert((&site.construct, site.cause(&self.diagnostics)));
-        }
-        let mut adopted: Vec<(SiteConstruct, crate::Diagnostic)> = Vec::new();
-        for site in &second.noted_sites {
-            probes += 1;
-            // Inserted as it is adopted: a construct the second walk notes
-            // twice (a file two undecided import points both walk) is one
-            // site.
-            if noted.insert((&site.construct, site.cause(&second.diagnostics))) {
-                adopted.push((
-                    site.construct.clone(),
-                    second.diagnostics[site.diagnostic].clone(),
-                ));
-            }
-        }
-        drop(noted);
-        crate::cost::count(|costs| costs.site_merge_probes += probes);
-        for (construct, diagnostic) in adopted {
-            let (DiagnosticKind::Rejected { cause } | DiagnosticKind::MayBeRejected { cause }) =
-                diagnostic.kind
-            else {
-                unreachable!("a noted site's diagnostic is a rejection's")
-            };
-            let rejection = Rejection {
-                certainty: RejectionCertainty::Possible,
-                cause,
-                span: diagnostic.span,
-                origin: diagnostic.origin,
-            };
-            #[cfg(feature = "test-support")]
-            crate::test_support::record_second_walk_site(&rejection.span, &rejection.cause);
-            self.noted_sites.push(NotedSite {
-                construct,
-                diagnostic: self.diagnostics.len(),
-            });
-            self.diagnostics.push(crate::Diagnostic {
-                kind: rejection.diagnostic_kind(),
-                span: rejection.span.clone(),
-                origin: rejection.origin.clone(),
-            });
-            if self.rejection.is_none() {
-                self.rejection = Some(rejection);
-            }
-        }
-    }
-
-    /// Publish each site once: a construct noted again with one cause (a
-    /// file two undecided import points both walk, or one file reached
-    /// through two spellings) keeps one diagnostic, its first certain one if
-    /// any was certain, else its first. Done when the walks are over, so that
-    /// what the walk read of its own diagnostics as it went (whether a gate
-    /// raised doubt) is what it pushed.
-    pub(super) fn publish_each_site_once(&mut self) {
-        let diagnostics = &self.diagnostics;
-        let certain = |site: &NotedSite| {
-            matches!(
-                diagnostics[site.diagnostic].kind,
-                DiagnosticKind::Rejected { .. }
-            )
-        };
-        // The diagnostic each construct and cause keeps.
-        let mut kept: HashMap<(&SiteConstruct, &RejectionCause), usize> = HashMap::new();
-        for site in &self.noted_sites {
-            let key = (&site.construct, site.cause(diagnostics));
-            match kept.get(&key) {
-                Some(&first)
-                    if certain(site)
-                        && !matches!(diagnostics[first].kind, DiagnosticKind::Rejected { .. }) =>
-                {
-                    kept.insert(key, site.diagnostic);
-                }
-                Some(_) => {}
-                None => {
-                    kept.insert(key, site.diagnostic);
-                }
-            }
-        }
-        let keep: HashSet<usize> = kept.into_values().collect();
-        let mut dropped = vec![false; self.diagnostics.len()];
-        self.noted_sites.retain(|site| {
-            let stays = keep.contains(&site.diagnostic);
-            if !stays {
-                dropped[site.diagnostic] = true;
-            }
-            stays
-        });
-        if !dropped.contains(&true) {
-            return;
-        }
-        // Each kept diagnostic moves down by the dropped ones before it.
-        let mut before = Vec::with_capacity(dropped.len());
-        let mut removed = 0;
-        for &gone in &dropped {
-            before.push(removed);
-            removed += usize::from(gone);
-        }
-        for site in &mut self.noted_sites {
-            site.diagnostic -= before[site.diagnostic];
-        }
-        let mut index = 0;
-        self.diagnostics.retain(|_| {
-            let keep = !dropped[index];
-            index += 1;
-            keep
-        });
-    }
-
-    /// Each site the evaluation publishes, by construct and cause, where
-    /// `test_support::published_sites` collects: what a sweep counts
-    /// repetitions by, before spans are remapped.
-    #[cfg(feature = "test-support")]
-    pub(super) fn record_published_sites(&self) {
-        crate::test_support::record_published_sites(|| {
-            self.noted_sites
-                .iter()
-                .map(|site| {
-                    let SiteConstruct {
-                        file,
-                        start,
-                        end,
-                        text,
-                    } = &site.construct;
-                    let cause = site.cause(&self.diagnostics);
-                    format!("{file:?}:{start}..{end}#{text} {cause:?}")
-                })
-                .collect()
-        });
     }
 
     /// [`Self::note_rejection`] of a [`RejectionCertainty::Possible`] site.
@@ -437,58 +250,6 @@ impl State<'_> {
             node.range(),
         );
     }
-}
-
-/// A site the rejection judgement noted ([`State::note_rejection`]): the
-/// construct it is about and the index of its diagnostic among the walk's,
-/// which holds its cause. Its construct and cause name it in both walks.
-#[derive(Debug, Clone)]
-pub(super) struct NotedSite {
-    construct: SiteConstruct,
-    diagnostic: usize,
-}
-
-impl NotedSite {
-    /// The site's cause, from its diagnostic in `diagnostics`, the walk's.
-    fn cause<'d>(&self, diagnostics: &'d [crate::Diagnostic]) -> &'d RejectionCause {
-        match &diagnostics[self.diagnostic].kind {
-            DiagnosticKind::Rejected { cause } | DiagnosticKind::MayBeRejected { cause } => cause,
-            other => unreachable!("a noted site's diagnostic is a rejection's, not {other:?}"),
-        }
-    }
-}
-
-/// The construct a site is about, named by the source alone: the entry
-/// project's buffer or the imported file it is in ([`State::site_file`]), its
-/// element's span there (not the import site a
-/// published span names, which every construct of an imported file shares),
-/// and which of the element's texts it is ([`text_at`]).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct SiteConstruct {
-    file: Option<std::rc::Rc<Path>>,
-    start: usize,
-    end: usize,
-    text: u32,
-}
-
-/// Which of `node`'s texts MSBuild expands a site is in, for its
-/// [`SiteConstruct`]: its `attribute`'s place among the attributes, or, for
-/// the element's contents (`None`), after them all.
-pub(super) fn text_at(node: Node<'_, '_>, attribute: Option<&str>) -> u32 {
-    text_place(
-        attribute
-            .and_then(|name| {
-                node.attributes()
-                    .position(|a| a.namespace().is_none() && a.name() == name)
-            })
-            .unwrap_or_else(|| node.attributes().count()),
-    )
-}
-
-/// [`text_at`] of the attribute at `place` among its element's: for a caller
-/// already visiting them in order.
-fn text_place(place: usize) -> u32 {
-    u32::try_from(place).unwrap_or(u32::MAX)
 }
 
 fn certain_if(certain: bool) -> RejectionCertainty {
@@ -664,36 +425,13 @@ impl State<'_> {
                 .keys()
                 .filter(|name| {
                     crate::cost::count(|costs| costs.path_writes_examined += 1);
-                    // Settled as main reads it, in either walk: what the path
-                    // leaves unknown decides only that the judgement tries
-                    // no value there ([`State::speculating`]), which no
-                    // reading of a refused name moves, so it schedules no
-                    // second walk.
+                    // What the path leaves unknown decides only that the
+                    // judgement tries no value there ([`State::speculating`]).
                     !directory_build::is_certain(self, name)
                 })
                 .cloned()
                 .collect();
-            #[cfg(any(test, feature = "test-support"))]
-            if crate::cost::census_requested() {
-                written.writes.borrow_mut().refusal_only = names
-                    .iter()
-                    .filter(|name| directory_build::is_certain_setting_aside_refusal(self, name))
-                    .cloned()
-                    .collect();
-            }
             written.writes.borrow_mut().settled = Some(std::rc::Rc::new(names));
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if !self.second_walk
-            && crate::cost::census_requested()
-            && written
-                .writes
-                .borrow()
-                .refusal_only
-                .iter()
-                .any(|name| written.reaches_uncounted(name))
-        {
-            crate::cost::count(|costs| costs.refusal_paths += 1);
         }
         let saved = self.speculation.replace(Speculation {
             unheld: HashSet::new(),
@@ -781,7 +519,6 @@ pub(super) fn judge_condition_rejection(
     exists_dir: &Path,
     reached: bool,
     span: Range<usize>,
-    text: u32,
 ) {
     let observer = state.observer;
     let exists = |path: &str| condition_exists(observer, path, exists_dir);
@@ -793,9 +530,7 @@ pub(super) fn judge_condition_rejection(
     // judged on the values held ([`State::speculating`]).
     let speculating = state.speculating();
     let doubted = |name: &str| !speculating && !holds_a_value_msbuild_may(state, name);
-    // Which operands MSBuild reaches is main's to decide, in either walk: a
-    // name the second walk holds certain may be one whose value is not the
-    // build's (#1153). What the second walk holds is the path's settlement.
+    // Which operands MSBuild reaches is decided on names read certain.
     let uncertain = |name: &str| !directory_build::is_certain(state, name);
     if matches!(
         outcome,
@@ -837,7 +572,6 @@ pub(super) fn judge_condition_rejection(
                 condition: condition.to_owned(),
             },
             span,
-            text,
         );
     }
 }
@@ -903,7 +637,6 @@ pub(super) fn judge_throwing_expression(
     thrown: Vec<Thrown>,
     reached: bool,
     span: Range<usize>,
-    text: u32,
 ) -> bool {
     // In content the walk does not take no name is unheld: no value is
     // tried there ([`State::speculating`]).
@@ -912,28 +645,16 @@ pub(super) fn judge_throwing_expression(
     let (held, on_unheld): (Vec<Thrown>, Vec<Thrown>) = thrown
         .into_iter()
         .partition(|thrown| !thrown.reads.iter().any(|name| unheld(name)));
-    // The first held throw on names read certain, as each walk reads them:
-    // the second walk sets a rewritten name's refusal aside. Which throw is
-    // named is all that can differ (a second walk's certainty is discarded),
-    // so the first walk schedules the second only where the pick would move.
+    // The first held throw on names read certain.
     let certain = if reached {
-        let first_certain = |certain_of: &dyn Fn(&str) -> bool| {
-            held.iter()
-                .position(|thrown| thrown.reads.iter().all(|name| certain_of(name)))
-        };
-        let relaxed = || {
-            first_certain(&|name| directory_build::is_certain_setting_aside_refusal(state, name))
-        };
-        let pick = if state.second_walk {
-            relaxed()
-        } else {
-            let main = first_certain(&|name| directory_build::is_certain(state, name));
-            if relaxed().unwrap_or(0) != main.unwrap_or(0) {
-                state.second_walk_needed.set(true);
-            }
-            main
-        };
-        pick.map(|index| held[index].clone())
+        held.iter()
+            .find(|thrown| {
+                thrown
+                    .reads
+                    .iter()
+                    .all(|name| directory_build::is_certain(state, name))
+            })
+            .cloned()
     } else {
         None
     };
@@ -966,23 +687,16 @@ pub(super) fn judge_throwing_expression(
             expression: thrown.expression,
         },
         span,
-        text,
     );
     true
 }
 
 /// Judge `text`, at `span`, which MSBuild evaluates as `reached` says and the
 /// walk does not, for an expression MSBuild throws on.
-fn judge_unwalked_text(
-    state: &mut State<'_>,
-    text: &str,
-    reached: bool,
-    span: Range<usize>,
-    at: u32,
-) {
+fn judge_unwalked_text(state: &mut State<'_>, text: &str, reached: bool, span: Range<usize>) {
     let expressions = throwing_expressions(text, state);
     if !expressions.is_empty() {
-        judge_throwing_expression(state, expressions, reached, span, at);
+        judge_throwing_expression(state, expressions, reached, span);
     }
 }
 
@@ -1150,15 +864,7 @@ fn judge_text(
     } else {
         condition::evaluate_at(text, &state.lookup, None, state.condition_site()).outcome
     };
-    judge_condition_rejection(
-        state,
-        text,
-        outcome,
-        exists_dir,
-        reached,
-        node.range(),
-        text_at(node, Some("Condition")),
-    );
+    judge_condition_rejection(state, text, outcome, exists_dir, reached, node.range());
     outcome
 }
 
@@ -1548,14 +1254,13 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
     let step = |state: &mut State<'_>,
                 raw: &str,
                 span: Range<usize>,
-                place: u32,
                 attribute_name: &str,
                 rule: Option<&dyn Fn(&str) -> Registered>|
      -> Option<String> {
         let (expanded, issues) = registration_expansion(raw, state);
         let thrown = throws_in(&issues);
         if !thrown.is_empty() {
-            judge_throwing_expression(state, thrown, reached, span.clone(), place);
+            judge_throwing_expression(state, thrown, reached, span.clone());
         }
         // An attribute no rule judges is read for its throws alone.
         rule?;
@@ -1640,7 +1345,6 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
             state,
             &raw,
             node.range(),
-            text_at(node, Some("TaskName")),
             "TaskName",
             written(&raw).then_some(&non_empty as &dyn Fn(&str) -> Registered),
         );
@@ -1650,7 +1354,6 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
             state,
             &raw,
             node.range(),
-            text_at(node, Some("TaskFactory")),
             "TaskFactory",
             (written(&raw) && (!children.is_empty() || others))
                 .then_some(&factory as &dyn Fn(&str) -> Registered),
@@ -1665,7 +1368,6 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
                 state,
                 &assembly_file_text(&raw),
                 node.range(),
-                text_at(node, Some("AssemblyFile")),
                 "AssemblyFile",
                 Some(&non_empty),
             );
@@ -1675,7 +1377,6 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
                 state,
                 &raw,
                 node.range(),
-                text_at(node, Some("AssemblyName")),
                 "AssemblyName",
                 written(&raw).then_some(&non_empty as &dyn Fn(&str) -> Registered),
             );
@@ -1692,7 +1393,6 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
                     state,
                     &evaluate,
                     body.range(),
-                    text_at(*body, Some("Evaluate")),
                     "Evaluate",
                     (!evaluate.is_empty()).then_some(&boolean as &dyn Fn(&str) -> Registered),
                 );
@@ -1747,7 +1447,6 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
                         state,
                         &raw,
                         parameter.range(),
-                        text_at(parameter, Some(name)),
                         name,
                         (!raw.is_empty()).then_some(rule),
                     );
@@ -1776,14 +1475,7 @@ fn judge_using_task(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
     }
     for name in ["Runtime", "Architecture", "Override"] {
         if let Some(raw) = attribute(node, name) {
-            step(
-                state,
-                &raw,
-                node.range(),
-                text_at(node, Some(name)),
-                name,
-                None,
-            );
+            step(state, &raw, node.range(), name, None);
         }
     }
 }
@@ -1896,20 +1588,19 @@ fn judge_element_contents(
     reached: bool,
     contents: Contents,
 ) {
-    let at = text_at(element, None);
     match (element_inner_contents(element), contents) {
         (Some(text), Contents::Text) => {
-            judge_unwalked_text(state, &text, reached, element.range(), at);
+            judge_unwalked_text(state, &text, reached, element.range());
         }
         (Some(text), Contents::Metadata(of)) => {
-            judge_metadata_text(state, &text, reached, element.range(), at, of);
+            judge_metadata_text(state, &text, reached, element.range(), of);
         }
         (None, contents) => {
             let source = element_content_source(element);
-            if !note_unread_contents(state, source, element.range(), at)
+            if !note_unread_contents(state, source, element.range())
                 && let Contents::Metadata(of) = contents
             {
-                note_metadata_outside_grammar(state, None, source, element.range(), at, of);
+                note_metadata_outside_grammar(state, None, source, element.range(), of);
             }
         }
     }
@@ -1949,7 +1640,7 @@ fn element_content_source<'input>(element: Node<'_, 'input>) -> &'input str {
 /// serialized XML keeps, or may form across the markup an inner text drops,
 /// and across the whitespace nodes it drops with it: any of those in the
 /// source is a possible rejection. Whether it noted one.
-fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>, at: u32) -> bool {
+fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>) -> bool {
     let joined: String = without_markup(source)
         .chars()
         .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\r'))
@@ -1963,7 +1654,6 @@ fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>,
             RejectionCertainty::Possible,
             RejectionCause::ThrowingExpression { expression },
             span,
-            at,
         );
         return true;
     }
@@ -2248,18 +1938,17 @@ fn judge_metadata_attributes(
     state: &mut State<'_>,
     of: MetadataOf,
 ) {
-    for (place, attr) in node.attributes().enumerate() {
+    for attr in node.attributes() {
         if attr.namespace().is_none()
             && item_attribute(node, attr.name()) == ItemAttribute::Metadata
         {
-            let at = text_place(place);
             match metadata_attribute(node, &attr) {
-                Some(text) => judge_metadata_text(state, &text, reached, node.range(), at, of),
+                Some(text) => judge_metadata_text(state, &text, reached, node.range(), of),
                 // An XML fragment the walk does not read as MSBuild does.
                 None => {
                     let value = crate::document::attribute(node, attr.name()).unwrap_or_default();
-                    if !note_unread_contents(state, &value, node.range(), at) {
-                        note_metadata_outside_grammar(state, None, &value, node.range(), at, of);
+                    if !note_unread_contents(state, &value, node.range()) {
+                        note_metadata_outside_grammar(state, None, &value, node.range(), of);
                     }
                 }
             }
@@ -2278,8 +1967,7 @@ fn note_namespace_declaration(node: Node<'_, '_>, state: &mut State<'_>, of: Met
         // Shown as written, with the value it declares, so a diagnostic names
         // the expression.
         let shown = format!("{declaration}=\"{value}\"");
-        let at = text_place(node.attributes().len());
-        note_metadata_outside_grammar(state, None, &shown, node.range(), at, of);
+        note_metadata_outside_grammar(state, None, &shown, node.range(), of);
     }
 }
 
@@ -2373,7 +2061,6 @@ fn judge_metadata_text(
     text: &str,
     reached: bool,
     span: Range<usize>,
-    at: u32,
     of: MetadataOf,
 ) {
     let expressions: Vec<Thrown> = throwing_expressions(text, state)
@@ -2385,9 +2072,9 @@ fn judge_metadata_text(
     // finds in such text is MSBuild's perhaps.
     let reached = reached && !text.contains("%(");
     let noted = !expressions.is_empty()
-        && judge_throwing_expression(state, expressions, reached, span.clone(), at);
+        && judge_throwing_expression(state, expressions, reached, span.clone());
     if !noted {
-        note_metadata_outside_grammar(state, Some(text), text, span, at, of);
+        note_metadata_outside_grammar(state, Some(text), text, span, of);
     }
 }
 
@@ -2403,7 +2090,6 @@ fn note_metadata_outside_grammar(
     text: Option<&str>,
     source: &str,
     span: Range<usize>,
-    at: u32,
     of: MetadataOf,
 ) {
     if state.in_sdk_subtree
@@ -2421,7 +2107,6 @@ fn note_metadata_outside_grammar(
             text: preview(text.unwrap_or(source)).into_owned(),
         },
         span,
-        at,
     );
 }
 
@@ -2545,14 +2230,14 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
         judge_condition(item, &entry_dir, reached, state);
         // Design-time evaluation expands the operation whatever the group's
         // or the item's condition holds.
-        for (place, attr) in item.attributes().enumerate() {
+        for attr in item.attributes() {
             if attr.namespace().is_none()
                 && item_attribute(item, attr.name()) == ItemAttribute::Operation
                 && let Some(text) = attribute(item, attr.name())
             {
                 // MSBuild reads a metadata reference in an operation as
                 // written, as the walk does (`expand_metadata`).
-                judge_unwalked_text(state, &text, reached, item.range(), text_place(place));
+                judge_unwalked_text(state, &text, reached, item.range());
             }
         }
         if let Some(sure) = loader::remove_matching_more_than_items(item) {
@@ -2642,20 +2327,18 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
 /// condition, not metadata text: the condition judgement's, which does not
 /// reach an unapplied `Update` (#1268).
 fn note_unevaluated_update(node: Node<'_, '_>, state: &mut State<'_>) {
-    for (place, attr) in node.attributes().enumerate() {
+    for attr in node.attributes() {
         if attr.namespace().is_none()
             && item_attribute(node, attr.name()) == ItemAttribute::Metadata
         {
             let raw = crate::document::attribute(node, attr.name()).unwrap_or_default();
             let text = metadata_attribute(node, &attr);
             let shown = text.as_deref().unwrap_or(&raw);
-            let at = text_place(place);
             note_metadata_outside_grammar(
                 state,
                 text.as_deref(),
                 shown,
                 node.range(),
-                at,
                 MetadataOf::Item,
             );
         }
@@ -2670,7 +2353,6 @@ fn note_unevaluated_update(node: Node<'_, '_>, state: &mut State<'_>) {
 /// grammar, without judging its throws: for one MSBuild does not evaluate
 /// but whose properties it expands.
 fn note_element_outside_grammar(metadata: Node<'_, '_>, state: &mut State<'_>) {
-    let at = text_at(metadata, None);
     let source = element_content_source(metadata);
     let text = element_inner_contents(metadata);
     let shown = text.as_deref().unwrap_or(source);
@@ -2679,7 +2361,6 @@ fn note_element_outside_grammar(metadata: Node<'_, '_>, state: &mut State<'_>) {
         text.as_deref(),
         shown,
         metadata.range(),
-        at,
         MetadataOf::Item,
     );
 }
