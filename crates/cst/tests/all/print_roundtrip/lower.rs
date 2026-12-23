@@ -6,7 +6,7 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but seven places: the tree has none, and
+//! Parentheses are dropped everywhere but eight places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
 //! `f ((a, b))` to one tuple ([`application`]). Another is an application's
@@ -16,7 +16,9 @@
 //! ([`lambda`]), an annotated name, `((x) : t)` ([`annotated`]), a copied
 //! record's name, `{ (t) with … }` ([`copied`]), and a lambda a `let` binds,
 //! `let x = (fun y -> y)` ([`bound`]). The seventh is a unit parameter: `let f
-//! () = …` has no parameter and `let f (()) = …` has one ([`param`]).
+//! () = …` has no parameter and `let f (()) = …` has one ([`param`]). The
+//! eighth is a member's argument that is an alias, declined as `p as (x)`
+//! ([`argument`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
@@ -53,6 +55,9 @@ type L<T> = Result<T, Decline>;
 fn decline<T>(what: &'static str) -> L<T> {
     Err(Decline(what))
 }
+
+/// What the tree refuses of a pattern after `as` ([`AliasPat::new`]).
+pub const ALIAS_REFUSED: Decline = Decline("pat: an alias the tree refuses");
 
 /// What the tree refuses of a pattern site that binds a name twice (FS0038).
 pub const BOUND_TWICE: Decline = Decline("a pattern binding a name twice");
@@ -591,7 +596,10 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         }
         _ => return decline("static member: named arguments or no name"),
     };
-    let name = Ident::new(name).map_err(|_| Decline("static member: named by an operator"))?;
+    if spells_operator(name) {
+        return decline("static member: named by an operator");
+    }
+    let name = ident(name)?;
     let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
     // FCS keeps the body of a member annotated with a type in a `Typed` of it.
     let (return_type, body) = match (&b.return_type, &b.expr) {
@@ -610,6 +618,37 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
     })
 }
 
+/// Whether `name` is written with an operator's characters alone, those of
+/// `(.[])` and `(.. ..)` included. The normalised AST holds an operator as the
+/// source spells it, as it holds an identifier in double backticks, so it does
+/// not tell a member `(?)`, which F# compiles as `op_Dynamic`, from a member
+/// ` ``?`` `, which it compiles as `?` (#1562).
+pub fn spells_operator(name: &str) -> bool {
+    name.chars().all(|c| "!$%&*+-./:<=>?@^|~[](), ".contains(c))
+}
+
+/// What the lowering declines of a member's argument `p as (x)`: F# makes up
+/// the name of that parameter, and names the parameter of `p as x`, which is
+/// how the tree prints a variable after `as`, `x`.
+pub const MEMBER_ALIAS: Decline = Decline("static member: an argument's alias in parentheses");
+
+/// One argument of a member.
+fn argument<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
+    // F# names a parameter after the pattern under its parentheses and
+    // annotations (`SimplePatOfPat`).
+    let mut named = p;
+    while let NormalisedPat::Paren(inner) | NormalisedPat::Typed { pat: inner, .. } = named {
+        named = inner;
+    }
+    if let NormalisedPat::As { rhs, .. } = named
+        && matches!(**rhs, NormalisedPat::Paren(_))
+        && matches!(as_alias::<V>(rhs)?, AsAlias::Var(_))
+    {
+        return Err(MEMBER_ALIAS);
+    }
+    pat(p)
+}
+
 /// A group of a member's parameters: the outermost parentheses are the
 /// argument list's, and any inside them an argument's own.
 fn param_group<V: Version>(p: &NormalisedPat) -> L<ParamGroup<V>> {
@@ -624,7 +663,7 @@ fn param_group<V: Version>(p: &NormalisedPat) -> L<ParamGroup<V>> {
         },
         alone => std::slice::from_ref(alone),
     };
-    vec1(args, pat).map(ParamGroup::Args)
+    vec1(args, argument).map(ParamGroup::Args)
 }
 
 /// Why `type T with …` has no tree, whatever its members.
@@ -1907,7 +1946,7 @@ fn as_alias<V: Version>(p: &NormalisedPat) -> L<AsAlias<V>> {
         return decline("pat: a pattern after `as` before F# 6");
     };
     // Both constructors refuse a name spelled as an active pattern's.
-    let alias = AliasPat::new(gate, p).map_err(|_| Decline("pat: an alias the tree refuses"))?;
+    let alias = AliasPat::new(gate, p).map_err(|_| ALIAS_REFUSED)?;
     Ok(AsAlias::Pat(alias))
 }
 

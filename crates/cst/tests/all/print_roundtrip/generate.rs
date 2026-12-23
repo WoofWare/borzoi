@@ -27,6 +27,8 @@ use borzoi_print::version::{Gate, Version};
 use proptest::prelude::*;
 use proptest::strategy::BoxedStrategy;
 
+use super::lower::spells_operator;
+
 /// Names worth trying: plain, keyword, reserved, unreserved-but-once-reserved,
 /// non-ASCII, and text only double backticks can hold.
 const WORDS: &[&str] = &[
@@ -920,7 +922,9 @@ fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
 fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
     let member = (
         attributes(expr()),
-        ident(),
+        ident().prop_filter("a name the lowering reads as an operator", |name| {
+            !spells_operator(name.as_str())
+        }),
         member_params(),
         prop::option::of(ty()),
         expr(),

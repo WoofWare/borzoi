@@ -54,8 +54,10 @@ as F# compiles `M (a, b)`, `M ((a, b))` and `M (a) (b)` to three methods with
 no diagnostic. `print_roundtrip::members` holds static members to FCS: a table
 of parameter lists, each spelled several ways, to the signature F# compiles it
 to, and it and a list of programs whose members read their type, each other
-and themselves to the check-level comparison below, overloads
-among them; and the names its parameters may bind to the checker on every list over a pool.
+and themselves, overloads among them, to the check-level comparison below;
+every small argument, with parentheses at any position, to that comparison or
+to being declined; every short operator as a member's name to being declined;
+and the names its parameters may bind to the checker on every list over a pool.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,
