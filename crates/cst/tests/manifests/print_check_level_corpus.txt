@@ -906,11 +906,11 @@ tests/service/data/SyntaxTree/SynType/Named 02.fs	same
 tests/service/data/SyntaxTree/SynType/Named 05.fs	same
 tests/service/data/SyntaxTree/SynType/Named 06.fs	same
 tests/service/data/SyntaxTree/SynType/Named 07.fs	same
-tests/service/data/SyntaxTree/SynType/Typed LetBang 01.fs	differ uses
+tests/service/data/SyntaxTree/SynType/Typed LetBang 01.fs	same
 tests/service/data/SyntaxTree/SynType/Typed LetBang 02.fs	same
 tests/service/data/SyntaxTree/SynType/Typed LetBang 03.fs	same
 tests/service/data/SyntaxTree/SynType/Typed LetBang 19.fs	same
-tests/service/data/SyntaxTree/SynType/Typed LetBang 20.fs	differ uses
+tests/service/data/SyntaxTree/SynType/Typed LetBang 20.fs	same
 tests/service/data/SyntaxTree/Type/Abbreviation 01.fs	same
 tests/service/data/SyntaxTree/Type/Module At Module Level 01.fs	same
 tests/service/data/SyntaxTree/Type/Module At Type Column 01.fs	same

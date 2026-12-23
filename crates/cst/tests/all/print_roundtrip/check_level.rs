@@ -369,6 +369,46 @@ const PAIRS: &[Pair] = &[
         verdict: "printing-errors FS3217",
     },
     Pair {
+        name: "a let! binder's type as the printer writes it",
+        original: "let a = async { let! res: int = async { return 1 } in return res }\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "an and! binder's type, in the binder and in its pattern",
+        original: "\
+type B() =
+    member _.Bind(x: int option, f: int -> int option) = Option.bind f x
+    member _.Bind2(x: int option, y: int option, f: int * int -> int option) =
+        Option.bind f (Option.map2 (fun a b -> a, b) x y)
+    member _.Return(x: int) = Some x
+let b = B()
+let r =
+    b {
+        let! x = Some 1
+        and! y: int = Some 2
+        return x + y
+    }
+",
+        printing: Printing::Text(
+            "\
+type B() =
+    member _.Bind(x: int option, f: int -> int option) = Option.bind f x
+    member _.Bind2(x: int option, y: int option, f: int * int -> int option) =
+        Option.bind f (Option.map2 (fun a b -> a, b) x y)
+    member _.Return(x: int) = Some x
+let b = B()
+let r =
+    b {
+        let! x = Some 1
+        and! (y: int) = Some 2
+        return x + y
+    }
+",
+        ),
+        verdict: "same",
+    },
+    Pair {
         name: "a let's lambda as the printer writes it",
         original: "let x = fun (1.0 | 2.0) -> 1\n",
         printing: Printing::Printer,
@@ -1178,6 +1218,35 @@ fn a_postfix_type_application_keeps_its_form() {
     let angle = lower_whole("type a = list<int>\n", SourceKind::File);
     assert!(postfix.is_some() && angle.is_some());
     assert_ne!(postfix, angle);
+}
+
+/// A `let!` or `and!` binder's type lowers onto its pattern, as F#'s checker
+/// reads it there; a typed `use!` is declined.
+#[test]
+fn a_bang_binders_type_is_kept() {
+    let lower = |text: &str| lower_whole(text, SourceKind::File);
+    let typed = lower("let a = async { let! res: int = async { return 1 } in return res }\n");
+    let in_pattern =
+        lower("let a = async { let! (res: int) = async { return 1 } in return res }\n");
+    let untyped = lower("let a = async { let! res = async { return 1 } in return res }\n");
+    assert!(typed.is_some());
+    assert_eq!(typed, in_pattern);
+    assert_ne!(typed, untyped);
+
+    let and_typed = lower(
+        "let a =\n  async {\n    let! x = async { return 1 }\n    and! y: int = async { return 2 }\n    return x\n  }\n",
+    );
+    let and_in_pattern = lower(
+        "let a =\n  async {\n    let! x = async { return 1 }\n    and! (y: int) = async { return 2 }\n    return x\n  }\n",
+    );
+    assert!(and_typed.is_some());
+    assert_eq!(and_typed, and_in_pattern);
+
+    assert!(
+        lower("let a = async { use! x: System.IDisposable = async { return null } in return 1 }\n")
+            .is_none()
+    );
+    assert!(lower("let a = async { use! x = async { return null } in return 1 }\n").is_some());
 }
 
 /// A binding's lambda is bare, so it runs to the binding's end: an `in`, or

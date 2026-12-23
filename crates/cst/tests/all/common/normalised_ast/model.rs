@@ -919,6 +919,21 @@ pub struct NormalisedBinding {
     pub self_id: Option<String>,
     pub pat: NormalisedPat,
     pub expr: NormalisedExpr,
+    /// A bang binder's return type, `let! x : T = …` — FCS's
+    /// `SynBinding.returnInfo` (field 8). For `let!`, `use!` and `and!` it
+    /// is the only record of the type, as FCS wraps no other binding's body
+    /// in it; every other keyword's return type is the [`NormalisedExpr::Typed`]
+    /// round `expr`, and this is `None`. It is `None` too for a type the
+    /// source omits (`let! x : = …`), which the two parsers recover apart
+    /// ([`bang_return_type`]).
+    pub return_type: Option<NormalisedType>,
+}
+
+/// A bang binder's return type as [`NormalisedBinding::return_type`] keeps
+/// it: `None` where the source omits it and FCS recovers
+/// [`NormalisedType::FromParseError`].
+pub fn bang_return_type(ty: Option<NormalisedType>) -> Option<NormalisedType> {
+    ty.filter(|t| !matches!(t, NormalisedType::FromParseError))
 }
 
 /// Whether `app` is an application the checker reads as an index when its

@@ -6305,7 +6305,7 @@ tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 16.fs	kept=0 dropped
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 17.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 18.fs	parse errors
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 19.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/SynType/Typed UseBang 01.fs	kept=1 dropped=0
+tests/service/data/SyntaxTree/SynType/Typed UseBang 01.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/Typed UseBang 02.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/Typed UseBang 03.fs	parse errors
 tests/service/data/SyntaxTree/SynType/Typed UseBang 04.fs	parse errors

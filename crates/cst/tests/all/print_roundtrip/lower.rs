@@ -1255,6 +1255,32 @@ fn use_name<G: Gate>(b: &NormalisedBinding) -> L<UseName<G>> {
     })
 }
 
+/// A `let!` or `and!` binder's pattern, typed by the binder's type if it has
+/// one: FCS's checker reads `let! p : T = e` as `let! (p : T) = e`
+/// (`mkTypedHeadPat`, `CheckComputationExpressions.fs`).
+fn bang_pat<V: Version>(b: &NormalisedBinding) -> L<Pat<V>> {
+    let p = pat(&b.pat)?;
+    Ok(match &b.return_type {
+        Some(t) => Pat::Typed {
+            pat: Box::new(p),
+            ty: ty(t)?,
+        },
+        None => p,
+    })
+}
+
+/// What the tree has no form for: a `use!` binder's type, `use! x : T = e`.
+pub const TYPED_USE_BANG: Decline = Decline("comp: a typed use! binder");
+
+/// A `use!` binder's name, but that a typed one is declined
+/// ([`TYPED_USE_BANG`]).
+fn use_bang_name<G: Gate>(b: &NormalisedBinding) -> L<UseName<G>> {
+    if b.return_type.is_some() {
+        return Err(TYPED_USE_BANG);
+    }
+    use_name(b)
+}
+
 /// A computation expression's binding group.
 fn comp_binding<V: Version, Ctx: Context>(
     is_rec: bool,
@@ -1275,7 +1301,7 @@ fn comp_binding<V: Version, Ctx: Context>(
         }),
         K::UseBang if !is_rec && others.is_empty() => CompItem::UseBang(UseBang {
             gate: bang::<Ctx>()?,
-            name: use_name(first)?,
+            name: use_bang_name(first)?,
             value: expr(&first.expr)?,
         }),
         K::LetBang => {
@@ -1298,13 +1324,13 @@ fn comp_binding<V: Version, Ctx: Context>(
                     Ok(AndBang {
                         gate: V::AndBang::WITNESS
                             .ok_or(Decline("comp: and! before its version"))?,
-                        pat: pat(&b.pat)?,
+                        pat: bang_pat(b)?,
                         value: expr(&b.expr)?,
                     })
                 })
                 .collect::<L<Vec<_>>>()?;
             CompItem::LetBang(
-                LetBang::new(bang::<Ctx>()?, pat(&first.pat)?, expr(&first.expr)?, ands)
+                LetBang::new(bang::<Ctx>()?, bang_pat(first)?, expr(&first.expr)?, ands)
                     .map_err(|(why, _)| pat_refused(why))?,
             )
         }

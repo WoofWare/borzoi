@@ -820,6 +820,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
             self_id: None,
             pat,
             expr,
+            return_type: None,
         }],
     }
 }
@@ -1342,6 +1343,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 // FCS's synthetic head pattern for a `do` binding.
                 pat: NormalisedPat::Const(NormalisedConst::Unit),
                 expr,
+                return_type: None,
             };
             NormalisedMember::LetBindings {
                 is_rec: false,
@@ -1866,20 +1868,24 @@ fn normalise_binding(
     // A *bang* binder (`let! x : T = …`, `AllowTypedLetUseAndBang`) is the
     // exception: FCS's `ceBindingCore` sets `returnInfo` but does **not** wrap
     // the RHS in `Typed`, so the FCS-side `expr` stays bare. Skip the synthesis
-    // for the bang leading keywords, leaving the return type elided on both
-    // sides (we carry no distinct `returnInfo` field), matching FCS.
+    // for the bang leading keywords and carry the type in `return_type`, as
+    // the FCS side reads `returnInfo` for them.
     let is_bang = matches!(
         leading_keyword,
         NormalisedLeadingKeyword::LetBang
             | NormalisedLeadingKeyword::UseBang
             | NormalisedLeadingKeyword::AndBang
     );
-    let expr = match b.return_type() {
-        Some(ty) if !is_bang => NormalisedExpr::Typed {
-            expr: Box::new(expr),
-            ty: normalise_type(&ty),
-        },
-        _ => expr,
+    let (expr, return_type) = match b.return_type() {
+        Some(ty) if is_bang => (expr, bang_return_type(Some(normalise_type(&ty)))),
+        Some(ty) => (
+            NormalisedExpr::Typed {
+                expr: Box::new(expr),
+                ty: normalise_type(&ty),
+            },
+            None,
+        ),
+        None => (expr, None),
     };
     NormalisedBinding {
         leading_keyword,
@@ -1895,6 +1901,7 @@ fn normalise_binding(
             .map(|t| strip_backticks(t.text()).to_string()),
         pat,
         expr,
+        return_type,
     }
 }
 
