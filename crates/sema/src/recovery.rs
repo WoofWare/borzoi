@@ -100,7 +100,7 @@ impl SyntaxRecovery {
     /// offside code across F# 8. Reading the guess's empty error list as proof
     /// would license exactly the commitment this type exists to withhold.
     ///
-    /// So the source is asked whether its tree and its recovery diagnostics
+    /// So the source is asked whether its tree and its recovery errors
     /// depend on the version across every version the real build may check at
     /// ([`diagnostics_are_invariant_over`](borzoi_cst::parser::diagnostics_are_invariant_over),
     /// which re-parses across that range and is why this is not the default

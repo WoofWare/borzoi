@@ -204,15 +204,15 @@ proptest! {
     /// and the property the LSP's recovery reading trusts when a project's
     /// `LangVersion` provenance is unknowable: an invariant verdict from
     /// `diagnostics_are_invariant_over` must **prove** the tree and the
-    /// recovery errors and warnings are identical at every language version
+    /// recovery errors are identical at every language version
     /// in its range. Every range a guessed reading is held to runs from a
     /// numbered version (the lower of the guess and the compiler's floor) to
     /// [`LanguageVersion::MAX`], so each such range is checked; the lowest is
     /// the whole ladder (`diagnostics_are_version_invariant`).
     ///
     /// This is the guard the shape flag cannot be: a gate can move a recovery
-    /// diagnostic without moving the tree (the nested-type FS0058), and only
-    /// the legality diagnostics, which the verdict leaves out, may differ.
+    /// error without moving the tree, and only the legality diagnostics and
+    /// the warnings, which the verdict leaves out, may differ.
     /// Checking every version rather than the two ends the verdict itself
     /// compares keeps the property independent of the monotonicity argument
     /// that justifies looking at only two.
@@ -254,15 +254,6 @@ proptest! {
                     p.recovery_errors().collect::<Vec<_>>(),
                     baseline.recovery_errors().collect::<Vec<_>>(),
                     "an invariant verdict over {:?} must prove the recovery errors are \
-                     version-invariant, but {:?} differs at {}",
-                    range,
-                    src,
-                    p.lang
-                );
-                prop_assert_eq!(
-                    p.recovery_warnings().collect::<Vec<_>>(),
-                    baseline.recovery_warnings().collect::<Vec<_>>(),
-                    "an invariant verdict over {:?} must prove the recovery warnings are \
                      version-invariant, but {:?} differs at {}",
                     range,
                     src,
@@ -402,5 +393,38 @@ proptest! {
                 );
             }
         }
+    }
+}
+
+/// Warnings are outside the verdict: `#nowarn` / `#warnon` scopes can show a
+/// warning at both ends of a range and hide it between them. Here FS0046 at
+/// `break` is shown below 9.0 (`"FS46"` is no number there), hidden at 9.0
+/// (the scope opens, and the nested `#warnon` is ignored), and shown from
+/// 10.0 (the `#warnon` closes the scope). The verdict is invariant, and what
+/// it proves, the tree and the recovery errors, holds at every version.
+#[test]
+fn a_warning_hidden_between_the_ends_is_outside_the_verdict() {
+    let src = "module M\n#nowarn \"203\"\n#nowarn \"236\"\n#nowarn \"FS46\"\nmodule N =\n#warnon \"46\"\n    let break = 1\n";
+    let fs0046 = |lang| {
+        parse_at(src, lang)
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("break"))
+    };
+    assert!(fs0046(LanguageVersion::V8_0));
+    assert!(!fs0046(LanguageVersion::V9_0));
+    assert!(fs0046(LanguageVersion::V10_0));
+    assert!(fs0046(LanguageVersion::MAX));
+    assert!(borzoi_cst::parser::diagnostics_are_invariant_over(
+        src,
+        &HashSet::new(),
+        FileKind::Impl,
+        LanguageVersion::MIN..=LanguageVersion::MAX,
+    ));
+    let baseline = parse_at(src, LanguageVersion::MAX);
+    for lang in LanguageVersion::NUMBERED {
+        let p = parse_at(src, lang);
+        assert!(p.recovery_errors().eq(baseline.recovery_errors()), "{lang}");
+        assert_eq!(tree_shape(&p), tree_shape(&baseline), "{lang}");
     }
 }

@@ -714,6 +714,15 @@ pub enum Token<'a> {
     Op(&'a str),
 }
 
+/// Whether a block comment's text (from its `(*` to its `*)`) holds `(*)`
+/// where FCS's `comment` rule matches it, outside the comment's strings and
+/// character literals. That is where FCS adds an XML doc grab point at once,
+/// so a `///` block before such a comment documents nothing after it.
+pub(crate) fn block_comment_holds_star_operator(text: &str) -> bool {
+    text.strip_prefix("(*")
+        .is_some_and(|body| callbacks::scan_block_comment(body.as_bytes()).holds_star_operator)
+}
+
 /// Iterate `(Result<Token, LexError>, Span)` over `src`.
 ///
 /// The stream is interp-aware: when the Logos lexer emits

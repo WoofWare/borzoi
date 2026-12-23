@@ -53,8 +53,8 @@ use crate::common::{fcs_all_diagnostics, fcs_ast_batch_at, normalised_ast};
 
 /// FCS's FS3535 warning on a `static abstract` member from F# 7.0 on. We do not
 /// report it: interfaces with static abstract members are routinely declared
-/// under `#nowarn "3535"`, which FCS honours and we do not consume (the
-/// "`#nowarn` / `#warnon` numbers parsed but not consumed" entry in
+/// under a project's `NoWarn` of 3535, which FCS honours and a parse cannot
+/// see (the "FS3535 on `static abstract` is not reported" entry in
 /// `docs/fcs-divergences.md`), so reporting it would flag files the build does
 /// not. It is the only FCS diagnostic the comparison leaves out.
 const FS3535: &str = "Declaring \"interfaces with static abstract methods\" is an advanced \
@@ -842,4 +842,111 @@ fn feature_gates_match_fcs_over_corpus() {
         &manifest,
         &regenerate_ignored("parser_diff_feature_gates"),
     );
+}
+
+/// A file's own `#nowarn` / `#warnon` scopes hide the warnings they turn off
+/// (`WarnScopes.fs`, applied by `AdjustSeverity` to the parse's diagnostics
+/// too). Each fixture uses one warning the parser reports, at every version;
+/// the whole diagnostic set must agree with FCS's, and the trees are not
+/// compared. [`RECOVERING`] fixtures recover from an error, where only the
+/// warnings are compared.
+#[test]
+fn nowarn_scopes_hide_warnings_as_fcs_does() {
+    const NOWARN: &[&str] = &[
+        // FS0046, hidden after the line of its `#nowarn`, and shown again
+        // after the `#warnon` from 10.0 (below it the `#warnon` is an error).
+        "module M\n#nowarn \"46\"\nlet break = 10\n",
+        "module M\nlet break = 10\n#nowarn \"46\"\nlet sealed = 10\n",
+        "module M\n#nowarn \"46\"\nlet break = 10\n#warnon \"46\"\nlet sealed = 10\n",
+        "module M\n#nowarn \"FS46\" \"40\"\nlet break = 10\n",
+        // From 10.0 a `#nowarn` after a closed `#warnon` scope is ignored.
+        "module M\n#warnon \"46\"\n#nowarn \"46\"\n#nowarn \"46\"\nlet break = 10\n",
+        "module M\n#nowarn \"47\"\nlet break = 10\n",
+        // FS0203 from 9.0, a warning below 10.0.
+        "module M\n#nowarn \"203\"\n#nowarn \"abc\"\nlet x = 1\n",
+        // FS0236 below 10.0, and a `#nowarn` in a nested module, which is
+        // ignored there.
+        "module M\n#nowarn \"236\"\nmodule N =\n#nowarn \"41\"\n    let x = 1\nlet y = 2\n",
+        "module M\nmodule N =\n#nowarn \"46\"\n    let x = 1\nlet break = 2\n",
+        // Below 10.0, a nested module's range starts at its doc comment, so
+        // a directive between the two is inside it, and ignored.
+        "module M\n/// doc\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n// c\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n#nowarn \"46\"\n/// more\nmodule N =\n    let x = 1\nlet break = 2\n",
+        // An ordinary comment between two `///` lines ends the first block,
+        // so the range starts at the second, and a directive before that
+        // second block is top-level.
+        "module M\n/// doc\n// c\n#nowarn \"46\"\n/// more\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n//// c\n#nowarn \"46\"\n/// more\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n(* c *)\n#nowarn \"46\"\n/// more\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n#nowarn \"46\"\n// c\n/// more\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n// c\n/// more\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        // A block comment holding `(*)` detaches every `///` line before it,
+        // wherever it lies; one holding `(*)` only in a string does not.
+        "module M\n/// doc\n#nowarn \"46\"\n(* (*) *)\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n(* (*) *)\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n#nowarn \"46\"\n(* \"(*)\" *)\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\n(* (*) *)\n/// more\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        // A `///` line ended by a lone `\r` is no doc line; one ended by
+        // `\r\n` is.
+        "module M\n/// doc\r\r\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\r \n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\r\n#nowarn \"46\"\r\nmodule N =\r\n    let x = 1\r\nlet break = 2\r\n",
+        "module M\n/// doc\n#nowarn \"46\"\n[<AutoOpen>]\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n//// c\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "module M\n/// doc\nlet y = 1\n#nowarn \"46\"\nmodule N =\n    let x = 1\nlet break = 2\n",
+        "namespace rec N\n/// doc\n#nowarn \"46\"\nmodule O =\n    let x = 1\nmodule P =\n    let break = 2\n",
+        // FS3876, a repeated `#warnon`.
+        "module M\n#nowarn \"3876\"\n#nowarn \"40\"\n#warnon \"40\"\n#warnon \"40\"\nlet x = 1\n",
+        // FS1157, a trigraph byte character above 127.
+        "module M\n#nowarn \"1157\"\nlet b = '\\200'B\n",
+        "module M\nlet b = '\\200'B\n#nowarn \"1157\"\nlet c = '\\201'B\n",
+    ];
+    /// FS0058, below 8.0 a warning beside an error that stays, whose message
+    /// is FCS's own; and a warning on a mid-line directive's own line, which
+    /// is shown, beside the FS3874 error FCS starts a byte earlier, at the
+    /// space before the `#`.
+    const RECOVERING: &[&str] = &[
+        "module M\nlet x = 1\n#nowarn \"58\"\nlet f = function\n",
+        "module M\nlet break = 10 #nowarn \"46\"\nlet sealed = 10\n",
+    ];
+    let warnings_only = |diags: BTreeSet<Diagnostic>| -> BTreeSet<Diagnostic> {
+        diags.into_iter().filter(|d| d.3 == "Warning").collect()
+    };
+    let mut failures = Vec::new();
+    /// A signature file's nested module starts at its doc comment too.
+    const SIG_NOWARN: &[&str] = &[
+        "module M\n/// doc\n#nowarn \"46\"\nmodule N =\n    val x : int\nval break : int\n",
+        "module M\n/// doc\n// c\n#nowarn \"46\"\n/// more\nmodule N =\n    val x : int\nval break : int\n",
+    ];
+    let fixtures = NOWARN.iter().map(|s| (s, FileKind::Impl, false));
+    let sig = SIG_NOWARN.iter().map(|s| (s, FileKind::Sig, false));
+    let recovering = RECOVERING.iter().map(|s| (s, FileKind::Impl, true));
+    for (&source, kind, recovering) in fixtures.chain(sig).chain(recovering) {
+        let tmp = source_file(source, kind);
+        for &(lang, lang_text) in VERSIONS {
+            let json = fcs_ast_batch_at(tmp.path(), lang_text);
+            let mut fcs_diags = fcs_diagnostics(&json, source);
+            let ours = parse_at(source, kind, lang);
+            if recovering {
+                assert!(
+                    !ours.errors.is_empty(),
+                    "{source:?} recovers at {lang_text}"
+                );
+            }
+            let mut our_diags = our_diagnostics(&ours);
+            if recovering {
+                fcs_diags = warnings_only(fcs_diags);
+                our_diags = warnings_only(our_diags);
+            }
+            if our_diags != fcs_diags {
+                failures.push(format!(
+                    "diagnostics diverge from FCS at {lang_text} for {source:?}\n  ours: \
+                     {our_diags:?}\n  fcs:  {fcs_diags:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

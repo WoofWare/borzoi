@@ -184,7 +184,7 @@ proptest! {
     }
 }
 
-/// Whether the tree or the *recovery diagnostics* this parse reports could
+/// Whether the tree or the *recovery errors* this parse reports could
 /// differ at another language version — the counterpart to
 /// [`Parse::shape_depends_on_language_version`](borzoi_cst::parser::Parse::shape_depends_on_language_version),
 /// which answers the same question about the tree.
@@ -237,7 +237,7 @@ mod diagnostics_version_dependence {
     /// byte-identical tree, and the shape flag `false`. The error is a legality
     /// one (FCS builds the same tree at every version), so the source is
     /// invariant: a guess on either side of F# 11 reads the same tree and the
-    /// same recovery diagnostics.
+    /// same recovery errors.
     #[test]
     fn an_elif_is_a_legality_error_and_leaves_the_source_invariant() {
         let source = "module M\n#if FOO\nlet a = 1\n#elif BAR\nlet a = 2\n#endif\n";

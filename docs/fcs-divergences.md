@@ -164,10 +164,13 @@ exists.
 
 ## Directives / preprocessor
 
-- **`#nowarn` / `#warnon` numbers parsed but not consumed** — the warning numbers
-  are decoded into structured payloads, but nothing consumes them to suppress
-  diagnostics. (`3c84c65`, structured payloads in PR #157) The directives' own
-  diagnostics are reported (`crates/cst/src/parser/warn_directives.rs`; see
+- **`#nowarn` / `#warnon` scopes hide only the parser's own warnings, by the
+  file's own directives** — a parse leaves out each warning in
+  `Parse::warnings` whose number the file's scopes turn off on its start line,
+  as FCS's `AdjustSeverity` does (`crates/cst/src/parser/warn_directives.rs`,
+  `WarnScopes`). Not applied: a project's `NoWarn` and the compiler's
+  `--nowarn`, and the rule below 10.0 that a script's `#nowarn` covers the
+  whole script. The directives' own diagnostics are reported (see
   [Language-version pinning](#language-version-pinning)).
 - **`#line` request-coordinate inverse mapping remains deferred** — diagnostic
   generated→virtual remapping is implemented through `LineDirectiveStore`, but
@@ -496,9 +499,9 @@ checks it and what we do about it. These remain divergent:
   as 5.0 does.
 - **FS3535 on `static abstract` is not reported.** From F# 7.0 FCS warns on
   every `static abstract` member. Code declaring such interfaces usually
-  silences it with `#nowarn "3535"`, and we do not consume `#nowarn` (see
-  "Directives / preprocessor"), so reporting it would flag what the build does
-  not.
+  silences it with `#nowarn "3535"` or the project's `NoWarn`, and we apply
+  only the file's own directives (see "Directives / preprocessor"), so
+  reporting it would flag what the build does not.
 - **A dotless `float32` literal keeps its value below F# 5.0.** FCS's lexer
   reports FS1153 and substitutes `0.0f`; we report FS1153 and keep the value
   written. The file does not compile at that version either way.

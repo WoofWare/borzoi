@@ -217,6 +217,8 @@ fn parser_diagnostics(
         .errors
         .iter()
         .map(|e| (e, DiagnosticSeverity::ERROR))
+        // The warnings the file's own `#nowarn` scopes turn off are already
+        // left out of `Parse::warnings`.
         .chain(
             parse
                 .warnings
