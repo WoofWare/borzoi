@@ -47,13 +47,22 @@ thread_local! {
     /// [`ALLOCATIONS`], this thread's alone. Const-initialised, so counting
     /// allocates nothing.
     static THREAD_ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    /// The bytes this thread's allocations and growing reallocations have
+    /// asked for, freed or not.
+    static THREAD_ALLOCATED_BYTES: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Count one allocation, process-wide and on this thread.
-fn count_allocation() {
+fn count_allocation(bytes: usize) {
     ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
     // A thread being torn down has no count left to keep.
     let _ = THREAD_ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+    count_thread_bytes(bytes);
+}
+
+/// Count `bytes` more asked for on this thread.
+fn count_thread_bytes(bytes: usize) {
+    let _ = THREAD_ALLOCATED_BYTES.try_with(|n| n.set(n.get().saturating_add(bytes)));
 }
 
 /// Count `bytes` more as live, or refuse if that passes the limit.
@@ -75,7 +84,7 @@ fn release(bytes: usize) {
 // only adds bookkeeping; a refusal returns null, which `GlobalAlloc` permits.
 unsafe impl GlobalAlloc for LimitedAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        count_allocation(layout.size());
         if !reserve(layout.size()) {
             return std::ptr::null_mut();
         }
@@ -88,7 +97,7 @@ unsafe impl GlobalAlloc for LimitedAlloc {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        count_allocation(layout.size());
         if !reserve(layout.size()) {
             return std::ptr::null_mut();
         }
@@ -108,8 +117,11 @@ unsafe impl GlobalAlloc for LimitedAlloc {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let old = layout.size();
-        if new_size > old && !reserve(new_size - old) {
-            return std::ptr::null_mut();
+        if new_size > old {
+            if !reserve(new_size - old) {
+                return std::ptr::null_mut();
+            }
+            count_thread_bytes(new_size - old);
         }
         // SAFETY: forwarded unchanged from our caller.
         let moved = unsafe { System.realloc(ptr, layout, new_size) };
@@ -230,4 +242,12 @@ pub fn allocations() -> usize {
 /// call made, whatever the test runner's other threads do meanwhile.
 pub fn thread_allocations() -> usize {
     THREAD_ALLOCATIONS.with(Cell::get)
+}
+
+/// The bytes the calling thread has asked [`LimitedAlloc`] for since it
+/// began, freed or not: every allocation's size, and what each reallocation
+/// grew a block by. The difference across a call is the work its allocations
+/// did, whatever the test runner's other threads do meanwhile.
+pub fn thread_allocated_bytes() -> usize {
+    THREAD_ALLOCATED_BYTES.with(Cell::get)
 }

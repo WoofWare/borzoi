@@ -36,6 +36,7 @@ mkdir "$scratch/out"
     parser_diff_recovery:: parser_diff_decl_sequence_grid:: \
     parser_diff_module_recover_grid:: parser_diff_unfinished:: \
     lexer_numeric_glued_grid::non_ascii_digit_literals_keep_the_declarations_around_them \
+    parser_diff_glued_ident_suffix_grid::glued_suffixes_keep_the_declarations_around_them \
     >"$scratch/run.log" 2>&1) || true
 
 for checked_in in "$manifests"/*.base.txt; do

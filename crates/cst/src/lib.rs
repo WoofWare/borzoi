@@ -17,6 +17,13 @@ pub mod parser;
 pub mod syntax;
 pub mod tokens;
 
+// The unit tests that bound the bytes a lex allocates read the counting
+// allocator's per-thread count, so it must be this binary's.
+#[cfg(test)]
+#[global_allocator]
+static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
+    borzoi_oracle_harness::alloc_limit::LimitedAlloc;
+
 /// Fails, naming the file, if the temporary directory this run's test trees
 /// are made in has a `temp_root::SEARCHED_NAMES` entry in or above it. An
 /// unfiltered `cargo test -p` runs this library's unit tests first; the

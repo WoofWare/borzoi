@@ -115,9 +115,9 @@ fn reserved_word_followed_by_bang_warns_over_the_whole_lexeme() {
 
 #[test]
 fn reserved_word_glued_to_multichar_bang_op_warns_over_one_bang() {
-    // Logos lexes `break!!` / `break!=` as `Ident("break")` + `Op("!!")` /
-    // `Op("!=")`, but FCS's `ident '!'` consumes exactly one `!`, so FS0046
-    // spans `break!` (cols 8..14) — verified via fcs-dump for `!!`, `!=`, `!+`.
+    // FCS's `ident '!'` consumes exactly one `!`, and so does our identifier
+    // token: `break!!` is `break!` then `!`, so FS0046 spans `break!` (cols
+    // 8..14) — verified via fcs-dump for `!!`, `!=`, `!+`.
     for src in [
         "let y = break!! x\n",
         "let y = break!= x\n",
@@ -127,4 +127,37 @@ fn reserved_word_glued_to_multichar_bang_op_warns_over_one_bang() {
         assert_eq!(warns.len(), 1, "{src:?}: {warns:?}");
         assert_eq!(warns[0].1, 8..14, "{src:?}"); // `break!`, one bang only
     }
+}
+
+/// FCS's `ident '!'` and `ident '#'` rules (`lex.fsl`) take an identifier and
+/// one glued suffix as one lexeme, and report FS1141 over it.
+#[test]
+fn a_glued_suffix_is_part_of_the_identifier_and_reports_fs1141() {
+    let fs1141 = |source: &str| -> Vec<(String, std::ops::Range<usize>)> {
+        parse(source)
+            .errors
+            .into_iter()
+            .filter(|e| e.message.starts_with("Identifiers followed by"))
+            .map(|e| (e.message, e.span))
+            .collect()
+    };
+    let bang = "Identifiers followed by '!' are reserved for future use".to_string();
+    let hash = "Identifiers followed by '#' are reserved for future use".to_string();
+    let parsed = parse("let x = a!p\n");
+    assert_eq!(
+        parsed
+            .errors
+            .iter()
+            .map(|e| (e.message.clone(), e.span.clone()))
+            .collect::<Vec<_>>(),
+        vec![(bang.clone(), 8..10)]
+    );
+    assert_eq!(fs1141("let x = foo#\n"), vec![(hash, 8..12)]);
+    // `break!` is FS1141 and FS0046, both over the whole lexeme.
+    assert_eq!(fs1141("let y = break! x\n"), vec![(bang, 8..14)]);
+    // `let!` is FCS's `BINDER`, not a suffixed identifier.
+    assert_eq!(
+        fs1141("let f () = async {\n    let! x = async { return 1 }\n    return x }\n"),
+        vec![]
+    );
 }

@@ -413,8 +413,20 @@ pub enum Token<'a> {
     /// classes to FCS over every non-ASCII BMP character. We use
     /// `priority = 2` so keyword tokens (literal `#[token("...")]`) win on
     /// length ties.
+    ///
+    /// One `!` or `#` glued to the end is part of the lexeme: `lex.fsl`'s
+    /// `ident '!'` and `ident '#'` rules take the identifier and its suffix as
+    /// one `IDENT` (`foo!`, `foo#`) and report FS1141 over it (the parser's
+    /// `ident_suffix_diagnostics`). The identifier may be a keyword's spelling
+    /// (`if!` is the identifier `if!`), since the longest match wins. The
+    /// spellings FCS reads otherwise are this enum's fixed `!` tokens
+    /// ([`Token::DoBang`] … [`Token::WhileBang`]), which win the length tie;
+    /// among them `let!` and `use!` are FCS's `BINDER`, which its `ident '!'`
+    /// rule makes of `let` and `use`. After a `#` whose `lex.fsl` rule takes
+    /// the letters glued after it (`#ifdef!`), the driver gives the suffix
+    /// back (`crate::directives::driver`'s `split_after_hash`).
     #[regex(
-        r"[[\p{L}\p{Nl}_]&&\x{0}-\x{FFFF}][[\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}']&&\x{0}-\x{FFFF}]*",
+        r"[[\p{L}\p{Nl}_]&&\x{0}-\x{FFFF}][[\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}']&&\x{0}-\x{FFFF}]*[!#]?",
         priority = 2
     )]
     Ident(&'a str),

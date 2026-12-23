@@ -53,7 +53,6 @@
 //!       (`(~++)`): we accept, with FCS's tree (#1639). Where our parser
 //!       rejects such an operator too (`++p`), for a reason of its own, the
 //!       trees are not compared;
-//!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
 //!       rejects; ours reports the checker's error below `preview`
 //!       (`parser::feature_gates`).
