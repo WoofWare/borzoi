@@ -524,11 +524,11 @@ fn annotation_defer_shapes_stay_silent() {
 fn param_with_unmodelled_ascription_used_as_condition_is_not_bool() {
     // The parameter `c` carries an unmodelled ascription `(c : int)` in the
     // body, is *used as a value* (the first tuple element), *and* is used as a
-    // condition. Condition typing grounds only `c`'s private function-type slot
-    // (not its binder var), so:
+    // condition. The ascription ends the prefix before the condition, which
+    // then decides nothing, so:
     //   - the standalone parameter type is never published (`def_type`);
-    //   - the value use `c` reads its binder var, which stays un-ground, so no
-    //     `bool` leaks into the expression `types()` map either;
+    //   - the value use `c` stays un-ground, so no `bool` leaks into the
+    //     expression `types()` map either;
     //   - the ascription element leaves the tuple un-ground, so the function
     //     defers.
     // FCS keeps `c : int` and reports the condition error, so publishing `bool`
@@ -1597,4 +1597,20 @@ fn a_field_read_on_a_generic_record_generalises() {
     );
     // A declined access ends the prefix, so its function publishes nothing.
     assert_eq!(types.get("k"), None);
+}
+
+/// A parameter has one variable, which the function's type is built from:
+/// what a faithful prefix decided of it reaches the function's type even
+/// where an unmodelled construct ends the prefix later. FCS gives `f` the
+/// type `bool -> int` and `p` the type `bool`.
+#[test]
+fn a_parameter_decided_before_the_prefix_ends_types_its_function() {
+    let types = def_types(
+        "module M\nlet mono (b: bool) = 1\nlet f p =\n    let n = mono p\n    let l = [n]\n    2\n",
+    );
+    assert_eq!(
+        types.get("f").map(String::as_str),
+        Some("System.Boolean -> System.Int32")
+    );
+    assert_eq!(types.get("p").map(String::as_str), Some("System.Boolean"));
 }
