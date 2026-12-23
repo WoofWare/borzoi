@@ -33,7 +33,16 @@ pub struct Terminal {
 /// The terminals FCS's parser reads for `source` at `lang`, with no
 /// conditional-compilation symbols defined, ending with `EOF`.
 pub fn terminals(source: &str, lang: LanguageVersion) -> Vec<Terminal> {
-    let raw = lex_full_trivia_at(source, &HashSet::new(), lang).tokens;
+    terminals_under(source, &HashSet::new(), lang)
+}
+
+/// [`terminals`] with the conditional-compilation `symbols` defined.
+pub fn terminals_under(
+    source: &str,
+    symbols: &HashSet<String>,
+    lang: LanguageVersion,
+) -> Vec<Terminal> {
+    let raw = lex_full_trivia_at(source, symbols, lang).tokens;
     let run = filter_collect(&raw, lang);
     terminals_of(&raw, &run, lang)
 }

@@ -1404,3 +1404,47 @@ fn recover_rhs_error_grid_loses_no_declaration() {
     );
     crate::common::corpus_manifest::check_no_worse_than_base("rhs_error_grid", &keys, &[]);
 }
+
+/// FCS's record of `source` as a `.fs` file, our parse of it under
+/// `COMPILED` and `EDITING` (the symbols FCS lexes a `.fs` file with), and
+/// the recovery verdict between them.
+fn graded_as_compiled(source: &str) -> crate::common::recovery::Verdict {
+    let symbols: std::collections::HashSet<String> = ["COMPILED", "EDITING"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let json = {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+        crate::common::fcs_ast_batch(tmp.path())
+    };
+    let parse = borzoi_cst::parser::parse_with_symbols(source, &symbols);
+    crate::common::recovery::grade(&parse, &symbols, &json, source)
+}
+
+/// An expression FCS reads as the tail of a `let … in` body, and ours as a
+/// module-level declaration of its own, stays an offender of the boundary
+/// check: the two sides' `Expr` units are not one declaration.
+#[test]
+fn recover_spilled_let_in_tail_stays_an_offender() {
+    let source = "module B\n    let  = 3 in a + 1 |> ignore\n    a > 4\n";
+    let verdict = graded_as_compiled(source);
+    let tail = source.rfind("a > 4").unwrap();
+    assert!(
+        verdict
+            .offenders
+            .iter()
+            .any(|k| k.kind == "Expr" && k.start == tail),
+        "{verdict:?}"
+    );
+}
+
+/// A declaration opening with an unclosed `begin` inside an active `#if`
+/// branch is keyed alike on both sides: the engine that keys it reads the
+/// file under the same symbols.
+#[test]
+fn recover_unclosed_begin_under_an_active_if_is_keyed_alike() {
+    let source = "#if COMPILED\nbegin x\n#endif\n";
+    let verdict = graded_as_compiled(source);
+    assert_ne!(verdict.relation, Relation::Divergent, "{verdict:?}");
+}

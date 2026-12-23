@@ -649,7 +649,9 @@ fn recovered_trees_match_fcs_under_deletion() {
 #[test]
 #[ignore = "triage tool; set BORZOI_RECOVERY_EXPLAIN=<path>"]
 fn explain_recovered_file() {
-    use crate::common::recovery::{fcs_error_spans, fcs_units, our_units};
+    use crate::common::recovery::{
+        fcs_error_spans, fcs_units, key_alike_by_engine_units, our_units,
+    };
     let Some(path) = std::env::var_os("BORZOI_RECOVERY_EXPLAIN").map(PathBuf::from) else {
         return;
     };
@@ -673,8 +675,10 @@ fn explain_recovered_file() {
             .map(|e| e.span.clone())
             .chain(fcs_errors),
     );
-    let fcs = fcs_units(&json, &src);
-    for (side, units) in [("fcs ", fcs), ("ours", our_units(&parse))] {
+    let symbols = symbols_for(&path);
+    let (mut fcs, mut ours) = (fcs_units(&json, &src), our_units(&parse));
+    key_alike_by_engine_units(&mut ours, &mut fcs, &src, &symbols, parse.root.kind());
+    for (side, units) in [("fcs ", fcs), ("ours", ours)] {
         for u in units {
             let s = u.range.start.min(src.len());
             let e = src.floor_char_boundary(u.range.end.min(src.len()).min(s + 60).max(s));
@@ -691,5 +695,5 @@ fn explain_recovered_file() {
             );
         }
     }
-    eprintln!("{:#?}", grade(&parse, &symbols_for(&path), &json, &src));
+    eprintln!("{:#?}", grade(&parse, &symbols, &json, &src));
 }
