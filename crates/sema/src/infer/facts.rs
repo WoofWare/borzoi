@@ -165,11 +165,18 @@ impl<'a> FileFacts<'a> {
 
     /// The in-file binder a source range resolves to, if any (a cross-file item,
     /// assembly entity/member, deferred, or unresolved use returns `None`, so it
-    /// stays Deferred).
+    /// stays Deferred). A field is no binder a value is read from: a label
+    /// names one, and inference reads no label, so it is `None` too.
     pub(super) fn def_at(&self, range: TextRange) -> Option<DefId> {
-        self.resolved
-            .resolution_at(range)
-            .and_then(|res| self.resolved.resolved_def_id(res))
+        let res = self.resolved.resolution_at(range)?;
+        if self
+            .resolved
+            .resolved_def(res)
+            .is_some_and(|def| def.kind == DefKind::Field)
+        {
+            return None;
+        }
+        self.resolved.resolved_def_id(res)
     }
 
     /// Whether `node` — a `let` declaration or one of its bindings — carries an

@@ -98,8 +98,9 @@ pub enum DeferralShape {
     /// reports the slot it implements; the resolver does not model slots.
     MemberDefinitionName,
     /// A **field label**: a record field in `{ F = … }` / `{ r with F = … }` /
-    /// `{ F = p }`, or a union field named in `Case (field = p)`. Labels are
-    /// not resolved.
+    /// `{ F = p }`, or a union field named in `Case (field = p)`. Only a
+    /// single-segment label in a record expression whose type is written,
+    /// unapplied, as a same-file record or class is resolved.
     FieldLabel,
     /// The name of a **named argument** (`M (Name = v)`, an attribute's
     /// `Name = v`): the resolver deliberately leaves an argument that may be

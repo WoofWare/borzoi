@@ -13,7 +13,7 @@ use borzoi_cst::syntax::TextRange;
 use borzoi_verdict::Lookup;
 
 use crate::assembly_env::{EntityHandle, ManifestSurfacePosition};
-use crate::hash::HashSet;
+use crate::hash::{HashMap, HashSet};
 
 use crate::binders::{BinderRole, pattern_names};
 use crate::def::{Def, DefId, DefKind};
@@ -21,6 +21,7 @@ use crate::def::{Def, DefId, DefKind};
 use super::contributors::RequireQualifiedAccess;
 use super::decls::CaseExport;
 use super::id_text;
+use super::indexes::{FieldOwner, TypeFields};
 use super::model::{
     CaseAttributes, CaseKind, DeclineCause, DeclineSite, DeclineTier, DeferredReason, EarlierType,
     ExportDeclKind, ExportedItem, ItemId, Resolution, SlotClass,
@@ -572,6 +573,108 @@ impl<'a> Resolver<'a> {
                 &case,
                 generation,
             ));
+        }
+    }
+
+    /// Intern the fields of a record (`type R = { F: int }`) and the `val`
+    /// fields of a class as [`DefKind::Field`] binders, each defining
+    /// occurrence resolving to itself, and file a record's fields and a
+    /// class's instance fields under the type
+    /// ([`Indexes::type_fields`](crate::resolve::indexes::Indexes::type_fields)),
+    /// for a label read against it ([`Self::record_written_type_labels`]).
+    ///
+    /// A record declared with a spread (`{ ...B; G: int }`) interns none: the
+    /// spread carries labels, and replaces an explicit field of the same name
+    /// before it.
+    ///
+    /// Filed for no label, though their fields are interned: a record whose
+    /// representation carries an access modifier, which may
+    /// make it inaccessible where a label is written; a type that may carry an
+    /// error-level attribute; and a type that declares a name twice. A field
+    /// that may carry one, and a class's static field, are filed for none.
+    pub(super) fn define_fields(&mut self, defn: &TypeDefn, type_name: &SyntaxToken) {
+        let (owner, fields, certain) = match defn.repr() {
+            Some(TypeDefnRepr::Record(r)) => {
+                let mut fields = Vec::new();
+                let mut spread = false;
+                for item in r.items() {
+                    match item {
+                        // A field FCS may reject a use of names nothing.
+                        RecordReprItem::Field(f) => fields.extend(f.ident().map(|t| {
+                            (
+                                t,
+                                !super::decls::attributes_may_be_error_level(f.attributes()),
+                            )
+                        })),
+                        RecordReprItem::Spread(_) => spread = true,
+                    }
+                }
+                // A spread after an explicit field of its name replaces it
+                // (FCS warns, FS3897), so which declaration is the field is
+                // not read here: none is interned.
+                if spread {
+                    return;
+                }
+                let restricted = r
+                    .syntax()
+                    .children_with_tokens()
+                    .any(|el| el.kind() == SyntaxKind::ACCESS_TOK);
+                (FieldOwner::Record, fields, !restricted)
+            }
+            Some(TypeDefnRepr::ObjectModel(om)) if !om.is_augmentation() => {
+                // A `val` is a field among the representation's own members
+                // alone (FCS's `SplitTyconDefn`).
+                let fields = om
+                    .members()
+                    .filter_map(|m| match m {
+                        // A braces expression sets instance fields alone.
+                        MemberDefn::ValField(v) => v.ident().map(|t| {
+                            (
+                                t,
+                                !v.is_static()
+                                    && !super::decls::attributes_may_be_error_level(v.attributes()),
+                            )
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                (FieldOwner::Class, fields, true)
+            }
+            _ => return,
+        };
+        let type_key = id_text(type_name).to_string();
+        // The type was just defined, so the name's latest binder is it.
+        let own = self
+            .index
+            .type_defs
+            .get(&self.lexical.container_path.id())
+            .and_then(|m| m.get(&type_key))
+            .copied();
+        let mut by_name = HashMap::default();
+        let mut unique = true;
+        let mut seen = HashSet::default();
+        for (ident, settable) in &fields {
+            let def = Def::from_token(self.assemblies.names(), ident, DefKind::Field);
+            let range = def.range;
+            let id = self.intern(def);
+            self.record(range, Resolution::Local(id));
+            // FCS's lookup takes the first of two same-named fields, settable
+            // or not.
+            unique &= seen.insert(id_text(ident).to_string());
+            if *settable {
+                by_name.insert(id_text(ident).to_string(), id);
+            }
+        }
+        // FCS checks the type's attributes where an annotation names it.
+        let attributed = super::decls::attributes_may_be_error_level(defn.attributes());
+        if let Some(own) = own
+            && certain
+            && unique
+            && !attributed
+        {
+            self.index
+                .type_fields
+                .insert(own, TypeFields { of: owner, by_name });
         }
     }
 

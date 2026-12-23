@@ -3,6 +3,8 @@
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all xml_doc_source_diff::corpus:: -- --ignored
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs	compared fcs-clean
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:10:6-10:15	DtbConfig Type def agree-none
+.github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:12:9-12:24	TargetFramework Field def declined UnmodelledDeclaration(Field) fcs-none
+.github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:13:9-13:22	Configuration Field def declined UnmodelledDeclaration(Field) fcs-none
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:16:5-16:18	defaultConfig Value { is_function: false } def agree-none
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:22:10-22:20	fsprojPath Parameter def agree-none
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:22:31-22:37	config Parameter def agree-none
@@ -41,6 +43,7 @@
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:68:48-68:52	args Value { is_function: false } use agree-none
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:69:18-69:20	ex PatternLocal def agree-none
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:70:61-70:63	ex PatternLocal use agree-none
+.github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:8:20-8:32	CompilerArgs Field def declined UnmodelledDeclaration(Field) fcs-none
 .github/skills/fsharp-diagnostics/server/DesignTimeBuild.fs:8:6-8:15	DtbResult Type def agree-none
 buildtools/fslex/fslexpars.fs	skipped fcs-refused
 docs/fcs-samples/FsiExe/fsiserver.fs	compared fcs-check-errors
@@ -257,6 +260,7 @@ src/Compiler/AbstractIL/ILDeltaHandles.fs:246:15-246:19	this Value { is_function
 src/Compiler/AbstractIL/ILDeltaHandles.fs:247:11-247:24	HCA_MethodDef UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:248:11-248:20	HCA_Field UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:249:11-249:22	HCA_TypeRef UnionCase use agree-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:24:9-24:19	TableIndex Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:250:11-250:22	HCA_TypeDef UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:251:11-251:20	HCA_Param UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:252:11-252:28	HCA_InterfaceImpl UnionCase use agree-none
@@ -267,6 +271,7 @@ src/Compiler/AbstractIL/ILDeltaHandles.fs:256:11-256:23	HCA_Property UnionCase u
 src/Compiler/AbstractIL/ILDeltaHandles.fs:257:11-257:20	HCA_Event UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:258:11-258:28	HCA_StandAloneSig UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:259:11-259:24	HCA_ModuleRef UnionCase use agree-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:25:9-25:14	RowId Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:260:11-260:23	HCA_TypeSpec UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:261:11-261:23	HCA_Assembly UnionCase use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:262:11-262:26	HCA_AssemblyRef UnionCase use agree-none
@@ -692,8 +697,10 @@ src/Compiler/AbstractIL/ILDeltaHandles.fs:55:6-55:19	TypeDefHandle Type def agre
 src/Compiler/AbstractIL/ILDeltaHandles.fs:561:24-561:29	token Parameter def agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:561:38-561:49	EntityToken Type use agree-doc
 src/Compiler/AbstractIL/ILDeltaHandles.fs:561:9-561:22	toEntityToken Value { is_function: true } def agree-doc
+src/Compiler/AbstractIL/ILDeltaHandles.fs:563:13-563:23	TableIndex Field use declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:563:26-563:39	getTableIndex Value { is_function: true } use agree-doc
 src/Compiler/AbstractIL/ILDeltaHandles.fs:563:40-563:45	token Parameter use agree-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:564:13-564:18	RowId Field use declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:564:21-564:33	getRowNumber Value { is_function: true } use agree-doc
 src/Compiler/AbstractIL/ILDeltaHandles.fs:564:34-564:39	token Parameter use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:568:26-568:32	entity Parameter def agree-none
@@ -897,6 +904,13 @@ src/Compiler/AbstractIL/ILDeltaHandles.fs:70:46-70:47	v Value { is_function: fal
 src/Compiler/AbstractIL/ILDeltaHandles.fs:70:51-70:55	this Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:70:59-70:60	v Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:711:15-711:36	IlExceptionRegionKind Type use agree-doc
+src/Compiler/AbstractIL/ILDeltaHandles.fs:711:9-711:13	Kind Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:712:9-712:18	TryOffset Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:713:9-713:18	TryLength Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:714:9-714:22	HandlerOffset Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:715:9-715:22	HandlerLength Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ILDeltaHandles.fs:717:9-717:23	CatchTypeToken Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ILDeltaHandles.fs:719:9-719:21	FilterOffset Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/AbstractIL/ILDeltaHandles.fs:73:6-73:17	ParamHandle Type def agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:74:7-74:18	ParamHandle UnionCase def agree-none
 src/Compiler/AbstractIL/ILDeltaHandles.fs:76:12-76:16	this Value { is_function: false } def agree-none
@@ -2091,8 +2105,14 @@ src/Compiler/AbstractIL/ilwrite.fs:1600:6-1600:25	ExceptionClauseSpec Type def a
 src/Compiler/AbstractIL/ilwrite.fs:1604:5-1604:23	CodeBufferCapacity Value { is_function: false } def agree-doc
 src/Compiler/AbstractIL/ilwrite.fs:160:21-160:25	Data Value { is_function: false } def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:1611:6-1611:16	CodeBuffer Type def agree-doc
+src/Compiler/AbstractIL/ilwrite.fs:1613:7-1613:11	code Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:1616:15-1616:27	reqdBrFixups Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:1618:7-1618:20	availBrFixups Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:161:21-161:34	DataResources Value { is_function: false } def agree-none
+src/Compiler/AbstractIL/ilwrite.fs:1621:15-1621:39	reqdStringFixupsInMethod Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:1624:15-1624:18	seh Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/AbstractIL/ilwrite.fs:1624:20-1624:39	ExceptionClauseSpec Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:1626:7-1626:16	seqpoints Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:162:21-162:25	Guid Value { is_function: false } def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:1630:16-1630:20	this Value { is_function: false } def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:1631:14-1631:18	this Value { is_function: false } use agree-none
@@ -5981,6 +6001,7 @@ src/Compiler/AbstractIL/ilwrite.fs:3547:29-3547:36	sorted1 Value { is_function: 
 src/Compiler/AbstractIL/ilwrite.fs:3547:9-3547:18	tablesBuf Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3548:29-3548:36	sorted2 Value { is_function: false } use unpaired-none
 src/Compiler/AbstractIL/ilwrite.fs:3548:9-3548:18	tablesBuf Value { is_function: false } use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:354:26-354:45	EnclosingTyparCount Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:354:6-354:21	ILTypeWriterEnv Type def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3551:13-3551:17	rows PatternLocal def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3551:21-3551:33	sortedTables Value { is_function: false } use agree-none
@@ -6287,6 +6308,7 @@ src/Compiler/AbstractIL/ilwrite.fs:3675:27-3675:28	s PatternLocal use unpaired-n
 src/Compiler/AbstractIL/ilwrite.fs:3676:11-3676:12	i PatternLocal def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3676:20-3676:38	blobsStreamPadding Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3677:11-3677:16	mdbuf Value { is_function: false } use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:367:7-367:11	name Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:3680:35-3680:44	guidStart Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3680:7-3680:12	mdbuf Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3685:24-3685:25	l PatternLocal def agree-none
@@ -6305,6 +6327,7 @@ src/Compiler/AbstractIL/ilwrite.fs:3689:33-3689:46	codeStartAddr PatternLocal us
 src/Compiler/AbstractIL/ilwrite.fs:3689:49-3689:59	codeOffset PatternLocal use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3689:63-3689:68	codep Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:368:24-368:26	'T TypeParam use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:368:7-368:11	dict Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:3690:15-3690:27	checkFixup32 Value { is_function: true } use agree-doc
 src/Compiler/AbstractIL/ilwrite.fs:3690:28-3690:32	code Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3690:33-3690:42	locInCode Value { is_function: false } use agree-none
@@ -6328,6 +6351,7 @@ src/Compiler/AbstractIL/ilwrite.fs:3696:51-3696:55	data Value { is_function: fal
 src/Compiler/AbstractIL/ilwrite.fs:3696:57-3696:66	resources Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3696:68-3696:86	requiredDataFixups Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3696:94-3696:101	pdbData Value { is_function: false } use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:369:15-369:19	rows Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:369:33-369:35	'T TypeParam use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:36:20-36:21	n Parameter use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:36:5-36:8	dw5 Value { is_function: true } def agree-none
@@ -6559,11 +6583,31 @@ src/Compiler/AbstractIL/ilwrite.fs:3859:5-3859:13	pdbBytes Value { is_function: 
 src/Compiler/AbstractIL/ilwrite.fs:385:13-385:14	n Value { is_function: false } def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:385:17-385:20	tbl Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3861:6-3861:13	options Type def agree-none
+src/Compiler/AbstractIL/ilwrite.fs:3862:6-3862:9	ilg Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3863:6-3863:13	outfile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3864:6-3864:13	pdbfile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3865:6-3865:17	portablePDB Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3866:6-3866:17	embeddedPDB Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3867:6-3867:20	embedAllSource Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3868:6-3868:21	embedSourceList Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3869:6-3869:21	allGivenSources Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:386:18-386:19	x Parameter use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:386:24-386:25	n Value { is_function: false } use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:386:9-386:12	tbl Value { is_function: false } use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:3870:6-3870:16	sourceLink Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3871:6-3871:23	checksumAlgorithm Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3872:6-3872:12	signer Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3873:6-3873:19	emitTailcalls Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3874:6-3874:19	deterministic Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3875:6-3875:19	dumpDebugInfo Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3876:6-3876:27	referenceAssemblyOnly Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3877:6-3877:32	referenceAssemblyAttribOpt Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3878:6-3878:36	referenceAssemblySignatureHash Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:3879:6-3879:13	pathMap Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:387:22-387:23	x Parameter use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:387:9-387:12	tbl Value { is_function: false } use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:3882:6-3882:31	moduleCustomDebugInfoRows Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:3885:6-3885:31	methodCustomDebugInfoRows Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/AbstractIL/ilwrite.fs:3887:21-3887:27	stream Parameter def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3887:37-3887:44	options Parameter def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:3887:46-3887:53	options Type use agree-none
@@ -8151,6 +8195,12 @@ src/Compiler/AbstractIL/ilwrite.fs:513:59-513:65	Shared UnionCase use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:513:66-513:67	u PatternLocal def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:513:71-513:72	u PatternLocal use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:517:6-517:10	cenv Type def agree-none
+src/Compiler/AbstractIL/ilwrite.fs:518:7-518:10	ilg Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:520:7-520:20	emitTailcalls Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:522:7-522:20	deterministic Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:524:7-524:29	desiredMetadataVersion Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:526:7-526:25	requiredDataFixups Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:529:15-529:35	requiredStringFixups Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/AbstractIL/ilwrite.fs:52:11-52:20	alignment Parameter def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:52:21-52:22	n Parameter def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:52:27-52:28	n Parameter use agree-none
@@ -8158,24 +8208,51 @@ src/Compiler/AbstractIL/ilwrite.fs:52:31-52:40	alignment Parameter use agree-non
 src/Compiler/AbstractIL/ilwrite.fs:52:48-52:57	alignment Parameter use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:52:5-52:10	align Value { is_function: true } def agree-doc
 src/Compiler/AbstractIL/ilwrite.fs:52:61-52:70	alignment Parameter use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:531:7-531:17	codeChunks Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:533:15-533:27	nextCodeAddr Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:536:15-536:25	moduleGuid Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:538:7-538:18	generatePdb Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:540:7-540:14	pdbinfo Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:542:18-542:31	MetadataTable Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:542:7-542:16	documents Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:545:7-545:11	data Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:548:7-548:16	resources Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:550:15-550:25	entrypoint Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:553:7-553:16	trefCache Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/AbstractIL/ilwrite.fs:556:15-556:28	MetadataTable Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:556:7-556:13	tables Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/AbstractIL/ilwrite.fs:558:21-558:34	MetadataTable Type use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:558:35-558:44	SharedRow Type use agree-doc
+src/Compiler/AbstractIL/ilwrite.fs:558:7-558:19	AssemblyRefs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:560:18-560:31	MetadataTable Type use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:560:32-560:43	FieldDefKey Type use agree-doc
+src/Compiler/AbstractIL/ilwrite.fs:560:7-560:16	fieldDefs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:562:27-562:40	MetadataTable Type use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:562:41-562:53	MethodDefKey Type use agree-doc
+src/Compiler/AbstractIL/ilwrite.fs:562:7-562:25	methodDefIdxsByKey Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:564:7-564:20	methodDefIdxs Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:566:7-566:21	implementsIdxs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:568:21-568:34	MetadataTable Type use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:568:35-568:51	PropertyTableKey Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:568:7-568:19	propertyDefs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:570:18-570:31	MetadataTable Type use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:570:32-570:45	EventTableKey Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:570:7-570:16	eventDefs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:572:17-572:30	MetadataTable Type use agree-none
 src/Compiler/AbstractIL/ilwrite.fs:572:31-572:46	TypeDefTableKey Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:572:7-572:15	typeDefs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:574:14-574:27	MetadataTable Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:574:7-574:12	guids Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:576:14-576:27	MetadataTable Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:576:7-576:12	blobs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:578:16-578:29	MetadataTable Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:578:7-578:14	strings Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:580:20-580:33	MetadataTable Type use agree-none
+src/Compiler/AbstractIL/ilwrite.fs:580:7-580:18	userStrings Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:582:7-582:28	normalizeAssemblyRefs Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:585:7-585:34	hasInternalsVisibleToAttrib Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:588:7-588:28	referenceAssemblyOnly Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/AbstractIL/ilwrite.fs:590:7-590:17	pdbImports Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:592:12-592:16	cenv Value { is_function: false } def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:592:27-592:30	tab Parameter def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:592:45-592:49	cenv Value { is_function: false } use agree-none
@@ -8247,6 +8324,11 @@ src/Compiler/AbstractIL/ilwrite.fs:639:38-639:39	v Parameter def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:639:5-639:37	peOptionalHeaderByteByCLRVersion Value { is_function: true } def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:644:26-644:27	v Parameter use unpaired-none
 src/Compiler/AbstractIL/ilwrite.fs:649:6-649:21	ILTokenMappings Type def agree-none
+src/Compiler/AbstractIL/ilwrite.fs:650:7-650:22	TypeDefTokenMap Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:651:7-651:23	FieldDefTokenMap Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:652:7-652:24	MethodDefTokenMap Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:653:7-653:23	PropertyTokenMap Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/AbstractIL/ilwrite.fs:654:7-654:20	EventTokenMap Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/AbstractIL/ilwrite.fs:656:30-656:48	requiredDataFixups Parameter def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:656:5-656:28	recordRequiredDataFixup Value { is_function: true } def agree-none
 src/Compiler/AbstractIL/ilwrite.fs:656:71-656:74	buf Parameter def agree-none
@@ -9245,6 +9327,10 @@ src/Compiler/Checking/OverloadResolutionRules.fs:196:10-196:13	ty1 Parameter use
 src/Compiler/Checking/OverloadResolutionRules.fs:196:14-196:17	ty2 Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:196:5-196:9	loop Value { is_function: true } use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:199:6-199:34	IncomparableConcretenessInfo Type def agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:201:9-201:25	Method1Signature Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:202:9-202:31	Method1BetterPositions Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:203:9-203:25	Method2Signature Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:204:9-204:31	Method2BetterPositions Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Checking/OverloadResolutionRules.fs:209:43-209:45	'T TypeParam def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:209:5-209:42	explainIncomparableMethodConcreteness Value { is_function: true } def agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:20:6-20:31	OverloadResolutionContext Type def agree-none
@@ -9269,6 +9355,7 @@ src/Compiler/Checking/OverloadResolutionRules.fs:221:53-221:58	meth2 Parameter u
 src/Compiler/Checking/OverloadResolutionRules.fs:221:9-221:14	meth2 Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:229:33-229:46	formalParams2 Value { is_function: false } use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:229:9-229:22	formalParams1 Value { is_function: false } use agree-none
+src/Compiler/Checking/OverloadResolutionRules.fs:22:9-22:10	g Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Checking/OverloadResolutionRules.fs:230:17-230:47	paramsMentionComparableTypeVar Value { is_function: true } use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:230:48-230:51	ctx Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:230:54-230:67	formalParams1 Value { is_function: false } use agree-none
@@ -9293,6 +9380,7 @@ src/Compiler/Checking/OverloadResolutionRules.fs:238:42-238:45	ty1 Parameter use
 src/Compiler/Checking/OverloadResolutionRules.fs:239:17-239:21	sty2 Value { is_function: false } def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:239:36-239:39	ctx Parameter use unpaired-none
 src/Compiler/Checking/OverloadResolutionRules.fs:239:42-239:45	ty2 Parameter use unpaired-none
+src/Compiler/Checking/OverloadResolutionRules.fs:23:9-23:13	amap Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Checking/OverloadResolutionRules.fs:241:19-241:23	sty1 Value { is_function: false } use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:241:25-241:29	sty2 Value { is_function: false } use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:242:101-242:107	tcref2 PatternLocal use unpaired-none
@@ -9321,6 +9409,7 @@ src/Compiler/Checking/OverloadResolutionRules.fs:247:33-247:56	compareTypeConcre
 src/Compiler/Checking/OverloadResolutionRules.fs:247:57-247:60	ctx Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:247:63-247:66	ty1 Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:247:67-247:70	ty2 Parameter use agree-none
+src/Compiler/Checking/OverloadResolutionRules.fs:24:9-24:10	m Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Checking/OverloadResolutionRules.fs:259:13-259:27	allComparisons Value { is_function: false } def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:260:19-260:32	formalParams1 Value { is_function: false } use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:260:34-260:47	formalParams2 Value { is_function: false } use agree-none
@@ -9350,6 +9439,7 @@ src/Compiler/Checking/OverloadResolutionRules.fs:267:54-267:55	c Parameter def a
 src/Compiler/Checking/OverloadResolutionRules.fs:267:63-267:64	c Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:267:79-267:82	pos Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:269:13-269:24	meth2Better Value { is_function: false } def agree-none
+src/Compiler/Checking/OverloadResolutionRules.fs:26:9-26:14	ndeep Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:270:13-270:27	allComparisons Value { is_function: false } use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:270:49-270:52	pos Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:270:54-270:55	c Parameter def agree-none
@@ -9377,6 +9467,7 @@ src/Compiler/Checking/OverloadResolutionRules.fs:287:69-287:71	x2 Parameter use 
 src/Compiler/Checking/OverloadResolutionRules.fs:287:74-287:75	p Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:287:76-287:78	x2 Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:287:79-287:81	x1 Parameter use agree-none
+src/Compiler/Checking/OverloadResolutionRules.fs:28:9-28:23	paramDataCache Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:290:13-290:25	compareTypes Value { is_function: true } def agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:290:27-290:30	ctx Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:290:32-290:57	OverloadResolutionContext Type use agree-none
@@ -9416,6 +9507,7 @@ src/Compiler/Checking/OverloadResolutionRules.fs:305:38-305:41	ty2 Parameter def
 src/Compiler/Checking/OverloadResolutionRules.fs:308:39-308:40	g Value { is_function: false } use unpaired-none
 src/Compiler/Checking/OverloadResolutionRules.fs:308:41-308:44	ty1 Parameter use unpaired-none
 src/Compiler/Checking/OverloadResolutionRules.fs:309:29-309:35	tcref1 PatternLocal def agree-none
+src/Compiler/Checking/OverloadResolutionRules.fs:30:9-30:18	srtpCache Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:310:21-310:27	tcref1 PatternLocal use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:311:31-311:37	tcref1 PatternLocal use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:312:37-312:38	p PatternLocal def agree-none
@@ -9454,12 +9546,15 @@ src/Compiler/Checking/OverloadResolutionRules.fs:339:13-339:27	preferFlagRule Va
 src/Compiler/Checking/OverloadResolutionRules.fs:339:28-339:30	id Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:339:32-339:41	preferred Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:341:14-341:16	id Parameter use agree-none
+src/Compiler/Checking/OverloadResolutionRules.fs:341:9-341:11	Id Field use declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:342:9-342:24	RequiredFeature Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:343:25-343:26	a Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:343:27-343:28	b Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:343:41-343:50	preferred Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:343:51-343:52	a Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:343:55-343:64	preferred Parameter use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:343:65-343:66	b Parameter use agree-none
+src/Compiler/Checking/OverloadResolutionRules.fs:343:9-343:16	Compare Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:346:13-346:22	noTDCRule Value { is_function: false } def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:347:20-347:34	TiebreakRuleId Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:347:20-347:40	NoTDC EnumCase use agree-doc
@@ -9494,6 +9589,9 @@ src/Compiler/Checking/OverloadResolutionRules.fs:370:13-370:34	preciseParamArray
 src/Compiler/Checking/OverloadResolutionRules.fs:370:36-370:48	TiebreakRule Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:372:14-372:28	TiebreakRuleId Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:372:14-372:46	PreciseParamArray EnumCase use agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:372:9-372:11	Id Field use declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:373:9-373:24	RequiredFeature Field use declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:374:9-374:16	Compare Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:375:17-375:20	ctx Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:375:30-375:39	candidate Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:375:57-375:62	other Parameter def agree-none
@@ -9519,6 +9617,9 @@ src/Compiler/Checking/OverloadResolutionRules.fs:388:13-388:28	unnamedArgsRule V
 src/Compiler/Checking/OverloadResolutionRules.fs:388:30-388:42	TiebreakRule Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:390:14-390:28	TiebreakRuleId Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:390:14-390:40	UnnamedArgs EnumCase use agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:390:9-390:11	Id Field use declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:391:9-391:24	RequiredFeature Field use declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:392:9-392:16	Compare Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:393:17-393:20	ctx Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:393:30-393:39	candidate Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:393:57-393:62	other Parameter def agree-none
@@ -9563,6 +9664,9 @@ src/Compiler/Checking/OverloadResolutionRules.fs:422:13-422:34	extensionPriority
 src/Compiler/Checking/OverloadResolutionRules.fs:422:36-422:48	TiebreakRule Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:424:14-424:28	TiebreakRuleId Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:424:14-424:46	ExtensionPriority EnumCase use agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:424:9-424:11	Id Field use declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:425:9-425:24	RequiredFeature Field use declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:426:9-426:16	Compare Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:427:28-427:37	candidate Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:427:55-427:60	other Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:428:20-428:29	candidate Parameter use agree-none
@@ -9621,7 +9725,10 @@ src/Compiler/Checking/OverloadResolutionRules.fs:456:13-456:29	moreConcreteRule 
 src/Compiler/Checking/OverloadResolutionRules.fs:456:31-456:43	TiebreakRule Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:458:14-458:28	TiebreakRuleId Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:458:14-458:41	MoreConcrete EnumCase use agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:458:9-458:11	Id Field use declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:459:9-459:24	RequiredFeature Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:45:7-45:18	NullableTDC EnumCase def agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:460:9-460:16	Compare Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:461:17-461:20	ctx Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:461:30-461:39	candidate Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:461:57-461:62	other Parameter def agree-none
@@ -9663,6 +9770,9 @@ src/Compiler/Checking/OverloadResolutionRules.fs:485:13-485:40	nullableOptionalI
 src/Compiler/Checking/OverloadResolutionRules.fs:485:42-485:54	TiebreakRule Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:487:14-487:28	TiebreakRuleId Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:487:14-487:52	NullableOptionalInterop EnumCase use agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:487:9-487:11	Id Field use declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:488:9-488:24	RequiredFeature Field use declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:489:9-489:16	Compare Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:490:17-490:20	ctx Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:490:30-490:39	candidate Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:490:57-490:62	other Parameter def agree-none
@@ -9678,7 +9788,10 @@ src/Compiler/Checking/OverloadResolutionRules.fs:496:13-496:33	propertyOverrideR
 src/Compiler/Checking/OverloadResolutionRules.fs:496:35-496:47	TiebreakRule Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:498:14-498:28	TiebreakRuleId Type use agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:498:14-498:45	PropertyOverride EnumCase use agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:498:9-498:11	Id Field use declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:499:9-499:24	RequiredFeature Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:49:7-49:19	NoParamArray EnumCase def agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:500:9-500:16	Compare Field use declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:501:17-501:20	ctx Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:501:30-501:39	candidate Parameter def agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:501:57-501:62	other Parameter def agree-none
@@ -9801,6 +9914,9 @@ src/Compiler/Checking/OverloadResolutionRules.fs:67:7-67:30	NullableOptionalInte
 src/Compiler/Checking/OverloadResolutionRules.fs:69:7-69:23	PropertyOverride EnumCase def agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:73:6-73:18	TiebreakRule Type def agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:75:13-75:27	TiebreakRuleId Type use agree-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:75:9-75:11	Id Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Checking/OverloadResolutionRules.fs:78:9-78:24	RequiredFeature Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Checking/OverloadResolutionRules.fs:80:9-80:16	Compare Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:81:13-81:38	OverloadResolutionContext Type use agree-none
 src/Compiler/Checking/OverloadResolutionRules.fs:90:13-90:21	foldMap2 Value { is_function: true } def agree-doc
 src/Compiler/Checking/OverloadResolutionRules.fs:90:23-90:24	f Parameter def agree-none
@@ -14762,6 +14878,13 @@ src/Compiler/Driver/CompilerConfig.fs:329:35-329:61	ResolvedExtensionReference U
 src/Compiler/Driver/CompilerConfig.fs:329:6-329:32	ResolvedExtensionReference Type def agree-none
 src/Compiler/Driver/CompilerConfig.fs:329:74-329:91	AssemblyReference Type use agree-none
 src/Compiler/Driver/CompilerConfig.fs:332:6-332:22	ImportedAssembly Type def agree-none
+src/Compiler/Driver/CompilerConfig.fs:334:9-334:19	ILScopeRef Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:335:9-335:29	FSharpViewOfMetadata Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:336:9-336:35	AssemblyAutoOpenAttributes Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:337:9-337:45	AssemblyInternalsVisibleToAttributes Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:339:9-339:28	IsProviderGenerated Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:340:17-340:30	TypeProviders Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:342:9-342:31	FSharpOptimizationData Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:345:6-345:31	AvailableImportedAssembly Type def agree-none
 src/Compiler/Driver/CompilerConfig.fs:346:35-346:51	ImportedAssembly Type use agree-none
 src/Compiler/Driver/CompilerConfig.fs:346:7-346:31	ResolvedImportedAssembly UnionCase def agree-none
@@ -14787,7 +14910,11 @@ src/Compiler/Driver/CompilerConfig.fs:364:7-364:12	Debug UnionCase def agree-non
 src/Compiler/Driver/CompilerConfig.fs:365:7-365:17	Unfiltered UnionCase def agree-none
 src/Compiler/Driver/CompilerConfig.fs:367:6-367:24	PackageManagerLine Type def agree-none
 src/Compiler/Driver/CompilerConfig.fs:369:20-369:29	Directive Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:369:9-369:18	Directive Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:370:21-370:28	LStatus Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:370:9-370:19	LineStatus Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:371:9-371:13	Line Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:372:9-372:14	Range Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:376:10-376:20	packageKey Parameter def agree-none
 src/Compiler/Driver/CompilerConfig.fs:377:10-377:19	directive Parameter def agree-none
 src/Compiler/Driver/CompilerConfig.fs:377:21-377:30	Directive Type use agree-none
@@ -14866,32 +14993,179 @@ src/Compiler/Driver/CompilerConfig.fs:438:7-438:17	Sequential UnionCase def agre
 src/Compiler/Driver/CompilerConfig.fs:439:7-439:12	Graph UnionCase def agree-none
 src/Compiler/Driver/CompilerConfig.fs:442:6-442:24	TypeCheckingConfig Type def agree-none
 src/Compiler/Driver/CompilerConfig.fs:444:15-444:31	TypeCheckingMode Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:444:9-444:13	Mode Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:445:9-445:18	DumpGraph Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:449:6-449:20	ImportReuseKey Type def agree-none
 src/Compiler/Driver/CompilerConfig.fs:44:5-44:29	FSharpScriptFileSuffixes Value { is_function: false } def agree-none
+src/Compiler/Driver/CompilerConfig.fs:451:9-451:20	LangVersion Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:452:9-452:22	CheckNullness Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:456:6-456:21	TcConfigBuilder Type def agree-none
+src/Compiler/Driver/CompilerConfig.fs:458:17-458:32	primaryAssembly Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:459:17-459:27	noFeedback Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:460:17-460:33	stackReserveSize Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:461:17-461:35	implicitIncludeDir Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:462:17-462:58	openDebugInformationForLaterStaticLinking Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:463:9-463:33	defaultFSharpBinariesDir Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:464:17-464:36	compilingFSharpCore Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:465:17-465:38	useIncrementalBuilder Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:466:17-466:25	includes Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:467:17-467:30	implicitOpens Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:468:17-468:29	useFsiAuxLib Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:469:17-469:52	implicitlyReferenceDotNetAssemblies Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:46:5-46:51	FSharpExperimentalFeaturesEnabledAutomatically Value { is_function: false } def agree-none
+src/Compiler/Driver/CompilerConfig.fs:470:17-470:38	resolutionEnvironment Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:471:17-471:44	implicitlyResolveAssemblies Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:472:17-472:35	conditionalDefines Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:473:17-473:30	loadedSources Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:474:17-474:34	compilerToolPaths Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:475:17-475:31	referencedDLLs Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:475:33-475:50	AssemblyReference Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:476:17-476:36	packageManagerLines Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:476:50-476:68	PackageManagerLine Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:477:17-477:34	projectReferences Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:477:36-477:53	IProjectReference Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:478:17-478:42	knownUnresolvedReferences Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:478:44-478:71	UnresolvedAssemblyReference Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:479:9-479:26	reduceMemoryUsage Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:480:17-480:33	subsystemVersion Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:481:17-481:33	useHighEntropyVA Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:482:17-482:30	inputCodePage Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:483:17-483:34	clearResultsCache Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:484:17-484:31	embedResources Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:485:17-485:35	diagnosticsOptions Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:486:17-486:30	checkNullness Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:487:17-487:30	checkOverflow Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:488:17-488:41	showReferenceResolutions Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:489:17-489:26	outputDir Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:490:17-490:27	outputFile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:491:17-491:25	platform Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:492:17-492:28	prefer32Bit Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:493:17-493:36	useSimpleResolution Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:494:17-494:23	target Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:494:25-494:39	CompilerTarget Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:495:17-495:26	debuginfo Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:496:17-496:43	testFlagEmitFeeFeeAs100001 Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:497:17-497:30	dumpDebugInfo Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:498:17-498:32	debugSymbolFile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:500:17-500:30	typeCheckOnly Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:501:17-501:26	parseOnly Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:502:17-502:40	importAllReferencesOnly Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:503:17-503:34	simulateException Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:504:17-504:25	printAst Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:505:17-505:25	tokenize Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:505:27-505:41	TokenizeOption Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:506:17-506:38	testInteractionParser Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:507:17-507:31	reportNumDecls Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:508:17-508:31	printSignature Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:509:17-509:35	printSignatureFile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:510:17-510:39	printAllSignatureFiles Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:511:17-511:33	xmlDocOutputFile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:512:17-512:22	stats Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:513:17-513:37	generateFilterBlocks Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:516:17-516:23	signer Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:517:17-517:26	container Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:519:17-519:26	delaysign Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:520:17-520:27	publicsign Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:521:17-521:24	version Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:521:26-521:37	VersionFlag Type use agree-doc
+src/Compiler/Driver/CompilerConfig.fs:522:17-522:32	metadataVersion Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:523:17-523:27	standalone Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:524:17-524:37	extraStaticLinkRoots Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:525:17-525:33	compressMetadata Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:526:17-526:32	noSignatureData Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:527:17-527:46	onlyEssentialOptimizationData Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:528:17-528:40	useOptimizationDataFile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:529:17-529:28	jitTracking Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:530:17-530:28	portablePDB Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:531:17-531:28	embeddedPDB Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:532:17-532:31	embedAllSource Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:533:17-533:32	embedSourceList Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:534:17-534:27	sourceLink Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:536:17-536:38	internConstantStrings Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:537:17-537:44	extraOptimizationIterations Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:539:17-539:26	win32icon Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:540:17-540:25	win32res Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:541:17-541:30	win32manifest Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:542:17-542:37	includewin32manifest Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:543:17-543:30	linkResources Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:545:17-545:40	legacyReferenceResolver Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:547:17-547:30	showFullPaths Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:548:17-548:32	diagnosticStyle Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:549:17-549:27	utf8output Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:54:11-54:30	FileNameNotResolved ExceptionCase def agree-none
+src/Compiler/Driver/CompilerConfig.fs:550:17-550:27	flatErrors Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:552:17-552:26	maxErrors Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:553:17-553:29	abortOnError Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:554:17-554:28	baseAddress Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:555:17-555:34	checksumAlgorithm Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:559:17-559:26	showTerms Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:560:17-560:34	writeTermsToFiles Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:561:17-561:26	doDetuple Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:562:17-562:22	doTLR Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:563:17-563:32	doFinalSimplify Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:564:17-564:23	optsOn Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:565:17-565:28	optSettings Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:566:17-566:30	emitTailcalls Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:567:17-567:30	deterministic Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:568:17-568:32	parallelParsing Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:569:17-569:31	parallelIlxGen Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:56:11-56:39	LoadedSourceNotFoundIgnoring ExceptionCase def agree-none
+src/Compiler/Driver/CompilerConfig.fs:570:17-570:37	emitMetadataAssembly Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:570:39-570:65	MetadataAssemblyGeneration Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:571:17-571:32	preferredUiLang Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:572:17-572:21	lcid Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:573:17-573:41	productNameForBannerText Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:575:17-575:27	showBanner Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:578:17-578:26	showTimes Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:579:17-579:33	writeTimesToFile Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:580:17-580:37	showLoadedAssemblies Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:581:17-581:42	continueAfterParseFailure Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:585:17-585:42	showExtensionTypeMessages Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:589:17-589:22	pause Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:592:17-592:31	alwaysCallVirt Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:595:17-595:34	noDebugAttributes Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:598:17-598:41	useReflectionFreeCodeGen Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Driver/CompilerConfig.fs:59:31-59:36	paths Parameter def agree-none
 src/Compiler/Driver/CompilerConfig.fs:59:38-59:39	m Parameter def agree-none
 src/Compiler/Driver/CompilerConfig.fs:59:41-59:49	fileName Parameter def agree-none
 src/Compiler/Driver/CompilerConfig.fs:59:5-59:29	TryResolveFileUsingPaths Value { is_function: true } def agree-doc
+src/Compiler/Driver/CompilerConfig.fs:601:9-601:22	isInteractive Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:603:9-603:32	isInvalidationSupported Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:606:17-606:42	emitDebugInfoInQuotations Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:608:17-608:29	alwaysInline Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:610:17-610:24	exename Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:613:17-613:31	copyFSharpCore Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:613:33-613:51	CopyFSharpCoreFlag Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:616:17-616:37	shadowCopyReferences Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:618:17-618:27	useSdkRefs Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:620:17-620:27	fxResolver Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:622:17-622:28	bufferWidth Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:625:17-625:37	fsiMultiAssemblyEmit Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:628:9-628:23	rangeForErrors Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Driver/CompilerConfig.fs:62:41-62:49	fileName Parameter use unpaired-none
+src/Compiler/Driver/CompilerConfig.fs:631:9-631:23	sdkDirOverride Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:635:17-635:39	tryGetMetadataSnapshot Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Driver/CompilerConfig.fs:637:17-637:47	internalTestSpanStackReferring Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:639:17-639:37	noConditionalErasure Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:63:38-63:39	e PatternLocal def agree-none
+src/Compiler/Driver/CompilerConfig.fs:641:17-641:36	applyLineDirectives Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:643:17-643:24	pathMap Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:645:17-645:28	langVersion Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:647:17-647:41	disabledLanguageFeatures Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:649:17-649:33	xmlDocInfoLoader Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:64:62-64:70	fileName Parameter use unpaired-none
 src/Compiler/Driver/CompilerConfig.fs:64:72-64:73	e PatternLocal use unpaired-none
 src/Compiler/Driver/CompilerConfig.fs:64:84-64:85	m Parameter use unpaired-none
+src/Compiler/Driver/CompilerConfig.fs:651:17-651:23	exiter Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:653:17-653:44	parallelReferenceResolution Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:653:46-653:73	ParallelReferenceResolution Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:655:17-655:40	shareImportedAssemblies Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:657:17-657:46	captureIdentifiersWhenParsing Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:659:17-659:35	typeCheckingConfig Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:659:37-659:55	TypeCheckingConfig Type use agree-none
+src/Compiler/Driver/CompilerConfig.fs:661:17-661:34	dumpSignatureData Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:663:17-663:24	realsig Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Driver/CompilerConfig.fs:665:17-665:32	compilationMode Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Driver/CompilerConfig.fs:66:36-66:44	fileName Parameter use unpaired-none
 src/Compiler/Driver/CompilerConfig.fs:678:12-678:21	tcConfigB Value { is_function: false } def agree-none
 src/Compiler/Driver/CompilerConfig.fs:67:38-67:46	fileName Parameter use unpaired-none
@@ -15772,6 +16046,8 @@ src/Compiler/Service/ExternalSymbol.fs:99:42-99:54	typeVarNames Parameter use ag
 src/Compiler/Service/ExternalSymbol.fs:99:59-99:78	ofOptionList Value { is_function: true } use agree-none
 src/Compiler/Service/ExternalSymbol.fs:99:9-99:16	ilTypes Parameter use agree-none
 src/Compiler/Service/ServiceAnalysis.fs	compared fcs-check-errors
+src/Compiler/Service/ServiceAnalysis.fs:101:13-101:18	Range Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Service/ServiceAnalysis.fs:104:13-104:25	AppliedScope Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Service/ServiceAnalysis.fs:108:28-108:44	openDeclarations Parameter def agree-none
 src/Compiler/Service/ServiceAnalysis.fs:108:73-108:86	OpenStatement Type use agree-doc
 src/Compiler/Service/ServiceAnalysis.fs:108:9-108:26	getOpenStatements Value { is_function: true } def agree-doc
@@ -15972,6 +16248,8 @@ src/Compiler/Service/ServiceAnalysis.fs:341:20-341:34	openStatements Value { is_
 src/Compiler/Service/ServiceAnalysis.fs:344:50-344:60	symbolUses Value { is_function: false } use agree-none
 src/Compiler/Service/ServiceAnalysis.fs:344:61-344:75	openStatements Value { is_function: false } use agree-none
 src/Compiler/Service/ServiceAnalysis.fs:348:10-348:27	SimplifiableRange Type def agree-none
+src/Compiler/Service/ServiceAnalysis.fs:348:32-348:37	Range Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/Service/ServiceAnalysis.fs:348:46-348:58	RelativeName Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Service/ServiceAnalysis.fs:350:24-350:28	plid Parameter def agree-none
 src/Compiler/Service/ServiceAnalysis.fs:350:9-350:22	getPlidLength Value { is_function: true } def agree-none
 src/Compiler/Service/ServiceAnalysis.fs:351:10-351:14	plid Parameter use agree-none
@@ -16168,6 +16446,7 @@ src/Compiler/Service/ServiceAnalysis.fs:74:42-74:48	symbol Parameter def agree-n
 src/Compiler/Service/ServiceAnalysis.fs:74:52-74:67	revealedSymbols Value { is_function: false } use agree-doc
 src/Compiler/Service/ServiceAnalysis.fs:74:85-74:91	symbol Parameter use agree-none
 src/Compiler/Service/ServiceAnalysis.fs:76:10-76:27	OpenedModuleGroup Type def agree-none
+src/Compiler/Service/ServiceAnalysis.fs:78:13-78:26	OpenedModules Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/Service/ServiceAnalysis.fs:78:28-78:40	OpenedModule Type use agree-doc
 src/Compiler/Service/ServiceAnalysis.fs:81:30-81:35	modul Parameter def agree-none
 src/Compiler/Service/ServiceAnalysis.fs:82:21-82:45	getModuleAndItsAutoOpens Value { is_function: true } def agree-none
@@ -16184,6 +16463,7 @@ src/Compiler/Service/ServiceAnalysis.fs:87:66-87:69	ent PatternLocal use agree-n
 src/Compiler/Service/ServiceAnalysis.fs:91:33-91:57	getModuleAndItsAutoOpens Value { is_function: true } use agree-none
 src/Compiler/Service/ServiceAnalysis.fs:91:64-91:69	modul Parameter use agree-none
 src/Compiler/Service/ServiceAnalysis.fs:95:10-95:23	OpenStatement Type def agree-doc
+src/Compiler/Service/ServiceAnalysis.fs:98:13-98:25	OpenedGroups Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Service/ServiceAnalysis.fs:98:27-98:44	OpenedModuleGroup Type use agree-none
 src/Compiler/Service/ServiceXmlDocParser.fs	compared fcs-check-errors
 src/Compiler/Service/ServiceXmlDocParser.fs:100:37-100:44	binding PatternLocal def agree-none
@@ -16830,6 +17110,7 @@ src/Compiler/SyntaxTree/LexHelpers.fs:418:31-418:37	lexbuf Parameter def agree-n
 src/Compiler/SyntaxTree/LexHelpers.fs:418:48-418:49	s Parameter def agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:418:9-418:24	IdentifierToken Value { is_function: true } def agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:419:36-419:37	s Parameter use unpaired-none
+src/Compiler/SyntaxTree/LexHelpers.fs:41:9-41:27	conditionalDefines Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/SyntaxTree/LexHelpers.fs:420:86-420:92	lexbuf Parameter use unpaired-none
 src/Compiler/SyntaxTree/LexHelpers.fs:422:52-422:53	s Parameter use agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:422:9-422:13	args Parameter use agree-none
@@ -16845,6 +17126,7 @@ src/Compiler/SyntaxTree/LexHelpers.fs:429:101-429:107	lexbuf Parameter use unpai
 src/Compiler/SyntaxTree/LexHelpers.fs:429:26-429:41	ReservedKeyword ExceptionCase use unpaired-none
 src/Compiler/SyntaxTree/LexHelpers.fs:429:97-429:98	s Parameter use unpaired-none
 src/Compiler/SyntaxTree/LexHelpers.fs:42:26-42:44	LexResourceManager Type use agree-doc
+src/Compiler/SyntaxTree/LexHelpers.fs:42:9-42:24	resourceManager Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/SyntaxTree/LexHelpers.fs:430:17-430:32	IdentifierToken Value { is_function: true } use agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:430:33-430:37	args Parameter use agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:430:38-430:44	lexbuf Parameter use agree-none
@@ -16859,7 +17141,13 @@ src/Compiler/SyntaxTree/LexHelpers.fs:437:20-437:35	IdentifierToken Value { is_f
 src/Compiler/SyntaxTree/LexHelpers.fs:437:36-437:40	args Parameter use agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:437:41-437:47	lexbuf Parameter use agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:437:48-437:49	s Parameter use agree-none
+src/Compiler/SyntaxTree/LexHelpers.fs:43:9-43:26	diagnosticsLogger Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/SyntaxTree/LexHelpers.fs:441:5-441:19	StringCapacity Value { is_function: false } def agree-doc
+src/Compiler/SyntaxTree/LexHelpers.fs:44:9-44:28	applyLineDirectives Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/SyntaxTree/LexHelpers.fs:45:9-45:16	pathMap Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/SyntaxTree/LexHelpers.fs:46:17-46:27	ifdefStack Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/SyntaxTree/LexHelpers.fs:47:17-47:27	stringNest Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/SyntaxTree/LexHelpers.fs:48:17-48:45	interpolationDelimiterLength Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/SyntaxTree/LexHelpers.fs:53:6-53:26	LongUnicodeLexResult Type def agree-doc
 src/Compiler/SyntaxTree/LexHelpers.fs:54:7-54:20	SurrogatePair UnionCase def agree-none
 src/Compiler/SyntaxTree/LexHelpers.fs:55:7-55:17	SingleChar UnionCase def agree-none
@@ -17005,6 +17293,7 @@ src/Compiler/TypedTree/GeneratedNames.fs:197:37-197:41	name Parameter use agree-
 src/Compiler/TypedTree/GeneratedNames.fs:197:5-197:36	TryNormalizeHotReloadReplayName Value { is_function: true } use agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:198:24-198:34	replayName Parameter def agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:199:13-199:20	ordinal Value { is_function: false } def agree-none
+src/Compiler/TypedTree/GeneratedNames.fs:19:9-19:28	NormalizedBasicName Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/TypedTree/GeneratedNames.fs:200:17-200:28	markerIndex Value { is_function: false } def agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:200:31-200:35	name Parameter use agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:201:17-201:25	baseName Value { is_function: false } def agree-none
@@ -17021,6 +17310,7 @@ src/Compiler/TypedTree/GeneratedNames.fs:207:55-207:62	ordinal Value { is_functi
 src/Compiler/TypedTree/GeneratedNames.fs:207:9-207:23	positionalName Value { is_function: true } use agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:209:13-209:40	tryNormalizeLineOrdinalName Value { is_function: true } def agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:209:42-209:46	name Parameter def agree-none
+src/Compiler/TypedTree/GeneratedNames.fs:20:9-20:16	Ordinal Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/TypedTree/GeneratedNames.fs:210:19-210:23	name Parameter use agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:210:9-210:16	atIndex Value { is_function: false } def agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:212:24-212:31	atIndex Value { is_function: false } use agree-none
@@ -17074,7 +17364,12 @@ src/Compiler/TypedTree/GeneratedNames.fs:246:63-246:72	basicName Parameter use a
 src/Compiler/TypedTree/GeneratedNames.fs:247:12-247:22	normalized PatternLocal def agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:247:26-247:36	normalized PatternLocal use agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:248:15-248:24	basicName Parameter use agree-none
+src/Compiler/TypedTree/GeneratedNames.fs:25:9-25:28	NormalizedBasicName Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/TypedTree/GeneratedNames.fs:26:9-26:22	ReplayOrdinal Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/TypedTree/GeneratedNames.fs:29:6-29:29	HotReloadGenerationName Type def agree-none
+src/Compiler/TypedTree/GeneratedNames.fs:31:9-31:28	NormalizedBasicName Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/TypedTree/GeneratedNames.fs:32:9-32:19	Generation Field def declined UnmodelledDeclaration(Field) fcs-none
+src/Compiler/TypedTree/GeneratedNames.fs:33:9-33:26	OccurrenceOrdinal Field def declined UnmodelledDeclaration(Field) fcs-none
 src/Compiler/TypedTree/GeneratedNames.fs:36:13-36:31	debugPipeNameRegex Value { is_function: false } def agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:39:13-39:35	tryParseNonNegativeInt Value { is_function: true } def agree-none
 src/Compiler/TypedTree/GeneratedNames.fs:39:37-39:41	text Parameter def agree-none
@@ -17596,7 +17891,10 @@ src/Compiler/Utilities/illib.fs:1141:31-1141:40	undefined Value { is_function: f
 src/Compiler/Utilities/illib.fs:1147:22-1147:24	'T TypeParam def agree-none
 src/Compiler/Utilities/illib.fs:1147:26-1147:31	'Ctxt TypeParam def agree-none
 src/Compiler/Utilities/illib.fs:1147:6-1147:21	LazyWithContext Type def agree-doc
+src/Compiler/Utilities/illib.fs:1150:17-1150:22	value Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Utilities/illib.fs:1150:24-1150:26	'T TypeParam use agree-none
+src/Compiler/Utilities/illib.fs:1154:17-1154:32	funcOrException Field def declined UnmodelledDeclaration(Field) fcs-doc
+src/Compiler/Utilities/illib.fs:1157:9-1157:30	findOriginalException Field def declined UnmodelledDeclaration(Field) fcs-doc
 src/Compiler/Utilities/illib.fs:1160:26-1160:27	f Parameter def agree-none
 src/Compiler/Utilities/illib.fs:1160:29-1160:34	'Ctxt TypeParam use agree-none
 src/Compiler/Utilities/illib.fs:1160:38-1160:40	'T TypeParam use agree-none
@@ -20837,7 +21135,9 @@ src/FSharp.Core/tasks.fs:275:9-275:13	task Value { is_function: false } def agre
 src/FSharp.Core/tasks.fs:276:9-276:23	backgroundTask Value { is_function: false } def agree-none
 src/FSharp.Core/tasks.fs:27:27-27:29	'T TypeParam def agree-none
 src/FSharp.Core/tasks.fs:27:6-27:26	TaskStateMachineData Type def agree-doc
+src/FSharp.Core/tasks.fs:30:17-30:23	Result Field def declined UnmodelledDeclaration(Field) fcs-none
 src/FSharp.Core/tasks.fs:30:25-30:27	'T TypeParam use agree-none
+src/FSharp.Core/tasks.fs:33:17-33:30	MethodBuilder Field def declined UnmodelledDeclaration(Field) fcs-none
 src/FSharp.Core/tasks.fs:33:55-33:57	'T TypeParam use agree-none
 src/FSharp.Core/tasks.fs:35:22-35:31	'TOverall TypeParam def agree-none
 src/FSharp.Core/tasks.fs:35:5-35:21	TaskStateMachine Type def agree-none
@@ -21590,6 +21890,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/Accessibil
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/Basic/InternalMethodsWorkCorrectly.fs:9:34-9:35	x Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs	compared fcs-check-errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs:10:17-10:26	SpecMulti Type use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs:10:9-10:14	Inner Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs:12:16-12:17	t Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs:12:27-12:30	arg Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs:13:17-13:19	fn Value { is_function: true } def agree-none
@@ -21600,6 +21901,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/Accessibil
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs:8:24-8:25	t Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/OnTypeMembers/E_AccessPrivateMember01.fs:9:10-9:17	SpecSet Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_accessibilityOnRecords.fs	compared fcs-check-errors
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_accessibilityOnRecords.fs:10:28-10:32	Name Field def declined ParseErrors fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_accessibilityOnRecords.fs:11:30-11:33	Age Field def declined ParseErrors fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_accessibilityOnRecords.fs:12:29-12:31	ID Field def declined ParseErrors fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/PermittedLocations/E_accessibilityOnRecords.fs:9:6-9:12	Person Type def declined ParseErrors fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/AttributeInheritance/InheritedAttribute_002.fs	compared fcs-clean
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/AttributeInheritance/InheritedAttribute_002.fs:10:13-10:17	name Parameter def agree-none
@@ -22217,7 +22521,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs	compared fcs-check-errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:10:14-10:15	x Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:10:17-10:18	y Parameter def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:10:24-10:27	m_X Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:10:30-10:31	x Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:10:33-10:36	m_Y Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:10:39-10:40	y Parameter use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:12:16-12:20	this Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:12:37-12:41	this Value { is_function: false } use agree-none
@@ -22247,6 +22553,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:21:15-21:17	p1 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:21:5-21:7	p2 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:5:6-5:13	MyPoint Type def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:7:29-7:32	m_X Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:8:29-8:32	m_Y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/NoWarningWhenOverloadingInSubClass01.fs	compared fcs-clean
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/NoWarningWhenOverloadingInSubClass01.fs:11:13-11:14	x Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/NoWarningWhenOverloadingInSubClass01.fs:11:19-11:20	y Parameter def agree-none
@@ -22500,13 +22808,16 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:10:30-10:42	firstEggEver Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:12:6-12:9	Egg Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:13:15-13:22	Chicken Type use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:13:6-13:12	Mother Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:16:6-16:14	Omelette Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:17:12-17:15	Egg Type use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:17:6-17:9	Egg Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:22:5-22:6	o Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:22:54-22:61	Chicken Type use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:22:54-22:70	FirstEgg Member use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:24:15-24:16	o Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:3:6-3:13	Chicken Type def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:4:6-4:10	Eggs Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/RecursiveRecords.fs:6:16-6:28	firstEggEver Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/UnionOrderOfExecution.fs	compared fcs-clean
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/StaticLet/UnionOrderOfExecution.fs:10:9-10:14	Case2 UnionCase use agree-none
@@ -22858,6 +23169,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/Que
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs:76:51-76:53	c1 PatternLocal use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs:78:5-78:9	cdb1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs:79:5-79:9	cdb2 Value { is_function: false } def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs:81:20-81:24	Name Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs:81:6-81:15	RCustomer Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs:82:5-82:9	rdb1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/JoinsWithInterveningExpressions01.fs:83:5-83:9	rdb2 Value { is_function: false } def agree-none
@@ -23093,10 +23405,13 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotation
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/AddressSet.fs:20:9-20:11	r2 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/AddressSet.fs:8:6-8:7	S Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/AddressSet.fs:8:8-8:9	z Parameter def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/AddressSet.fs:9:34-9:35	x Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs	compared fcs-check-errors
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:10:34-10:35	i Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:10:37-10:38	s Parameter def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:10:43-10:45	_i Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:10:48-10:49	i Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:10:51-10:53	_s Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:10:56-10:57	s Parameter use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:11:36-11:37	t Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:11:42-11:43	t Value { is_function: false } use agree-none
@@ -23106,6 +23421,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotation
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:13:54-13:55	t Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:13:61-13:62	t Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:7:6-7:14	MyStruct Type def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:8:17-8:19	_i Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/E_StructQuote.fs:9:17-9:19	_s Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs	compared fcs-check-errors
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:10:13-10:14	x Parameter use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:10:5-10:8	nrf Value { is_function: true } def agree-none
@@ -23240,6 +23557,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotation
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions09.fs:22:16-22:17	z Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions09.fs:23:23-23:24	z Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions09.fs:25:5-25:7	t2 Value { is_function: false } def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions09.fs:29:20-29:21	X Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions09.fs:29:6-29:7	R Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions09.fs:30:6-30:11	Test3 Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions09.fs:31:8-31:9	r Value { is_function: false } def agree-none
@@ -23314,6 +23632,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Diags/E_AdjustUses01a.fs:8:6-8:8	DU Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Diags/E_AdjustUses01a.fs:9:7-9:8	A UnionCase def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs	compared fcs-check-errors
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:11:15-11:16	X Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:11:8-11:9	R Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:12:7-12:9	r1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:13:7-13:9	r2 Value { is_function: false } def agree-none
@@ -23349,6 +23668,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:18:11-18:13	v1 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:18:17-18:19	v2 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:18:23-18:25	v3 Value { is_function: false } use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:8:15-8:16	X Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:8:8-8:9	R Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:9:7-9:9	r1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs	compared fcs-check-errors
@@ -23364,6 +23684,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:17:19-17:21	v2 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:19:12-19:14	v2 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:19:6-19:8	v1 Value { is_function: false } use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:9:15-9:16	X Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:9:8-9:9	R Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs	compared fcs-check-errors
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:10:7-10:9	r2 Value { is_function: false } def agree-none
@@ -23382,6 +23703,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:18:11-18:13	v1 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:18:17-18:19	v2 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:18:23-18:25	v3 Value { is_function: false } use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:8:15-8:16	X Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:8:8-8:9	R Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:9:7-9:9	r1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/E_ExceptionsNoComparison.fs	compared fcs-check-errors
@@ -23602,6 +23924,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolut
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:16:11-16:12	v Parameter use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:19:5-19:15	newChoice2 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:4:10-4:11	R Type def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:4:16-4:17	a Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:5:10-5:16	Choice Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:5:21-5:22	R UnionCase def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:5:26-5:27	R Type use agree-none
@@ -23609,7 +23932,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolut
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:9:13-9:14	v Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs:9:5-9:12	choice1 Value { is_function: true } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs	compared fcs-clean
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:10:7-10:13	field1 Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:11:16-11:25	ClassType Type use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:11:7-11:13	field2 Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:12:12-12:16	self Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:12:31-12:35	self Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:14:5-14:14	UnionType Type def agree-none
@@ -24366,7 +24691,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/S
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/E_NoDefaultCtor.fs:6:6-6:9	Foo Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs	compared fcs-clean
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:11:10-11:12	S2 Type def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:13:21-13:22	m Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:14:14-14:15	i Parameter def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:14:27-14:28	m Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:14:29-14:30	i Parameter use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:20:17-20:20	res Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:22:17-22:18	a Value { is_function: false } def agree-none
@@ -24836,6 +25163,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxin
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:10:5-10:7	t2 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:12:11-12:13	t2 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:12:5-12:7	t1 Value { is_function: false } use agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:4:12-4:13	A Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:4:21-4:22	B Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:4:6-4:7	R Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:6:5-6:7	r1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:7:5-7:7	r2 Value { is_function: false } def agree-none
@@ -24873,6 +25202,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordC
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:24:28-24:30	t3 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:24:4-24:6	t4 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:6:17-6:24	RecType Type def agree-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:6:29-6:30	A Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:6:38-6:39	B Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:6:50-6:51	C Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:6:61-6:62	D Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:6:65-6:72	RecType Type use agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:8:5-8:7	t1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingSyntacticTypes/E_CannotInlineVirtualMethod2.fs	compared fcs-check-errors
@@ -25955,6 +26288,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:11:5-11:6	a Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:12:1-12:2	a Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:7:6-7:7	T Type def agree-none
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:8:23-8:24	i Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:9:18-9:22	this Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:9:27-9:28	i Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/StructsAsArrayElements01.fs:9:31-9:35	this Value { is_function: false } use agree-none
@@ -26224,12 +26558,17 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Anonymous_NoOv
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Anonymous_NoOverlap_Spread_Explicit.fs:3:5-3:7	r2 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Anonymous_NoOverlap_Spread_Explicit.fs:3:51-3:53	r1 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs	compared fcs-clean
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs:2:13-2:14	A Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs:2:22-2:23	B Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs:2:6-2:8	R1 Type def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs:4:5-4:7	r1 Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs:5:23-5:25	r1 Value { is_function: false } use agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_SpreadShadowsExplicit.fs:5:5-5:8	r1' Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs	compared fcs-clean
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs:2:13-2:14	A Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs:2:22-2:23	B Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs:2:6-2:8	R1 Type def agree-none
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs:4:13-4:14	A Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs:4:6-4:8	R2 Type def agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs:6:16-6:18	R1 Type use agree-none
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_SpreadShadowsSpread.fs:6:23-6:25	R2 Type use agree-none
@@ -26766,6 +27105,7 @@ tests/FSharp.Compiler.ComponentTests/Language/MultiDimensionalArrayTests.fs:44:1
 tests/FSharp.Compiler.ComponentTests/Language/MultiDimensionalArrayTests.fs:49:24-49:35	commaString Value { is_function: false } use unpaired-none
 tests/FSharp.Compiler.ComponentTests/Language/Nullness/positive-defaultValue-bug.fs	compared fcs-check-errors
 tests/FSharp.Compiler.ComponentTests/Language/Nullness/positive-defaultValue-bug.fs:11:6-11:9	C4b Type def agree-none
+tests/FSharp.Compiler.ComponentTests/Language/Nullness/positive-defaultValue-bug.fs:13:17-13:23	Whoops Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Language/Nullness/positive-defaultValue-bug.fs:5:13-5:14	x Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/Language/Nullness/positive-defaultValue-bug.fs:5:9-5:11	f3 Value { is_function: true } def agree-none
 tests/FSharp.Compiler.ComponentTests/Language/Nullness/positive-defaultValue-bug.fs:6:14-6:16	f3 Value { is_function: true } use agree-none
@@ -27099,6 +27439,7 @@ tests/FSharp.Compiler.ComponentTests/Scripting/TypeCheckOnlyTests.fs:9:32-9:36	t
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs	compared fcs-clean
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs:10:18-10:25	Context Type use agree-none
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs:10:29-10:36	Context Type use agree-none
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs:3:18-3:24	Events Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs:3:6-3:13	Context Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs:5:15-5:31	ColMultilineItem Type def agree-none
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs:6:7-6:23	ColMultilineItem UnionCase def agree-none
@@ -27757,8 +28098,12 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElem
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:11:6-11:21	SequentialPoint Type def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:12:10-12:11	x Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:12:13-12:14	y Parameter def agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:12:20-12:21	X Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:12:24-12:25	x Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:12:27-12:28	Y Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:12:31-12:32	y Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:13:9-13:10	X Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:14:9-14:10	Y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:19:6-19:19	ExplicitPoint Type def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:10-22:12	x1 Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:14-22:16	x2 Parameter def agree-none
@@ -27766,21 +28111,41 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElem
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:22-22:24	y2 Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:26-22:28	y3 Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:30-22:32	y4 Parameter def agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:38-22:40	X1 Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:43-22:45	x1 Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:47-22:49	X2 Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:52-22:54	x2 Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:56-22:58	Y1 Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:61-22:63	y1 Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:65-22:67	Y2 Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:70-22:72	y2 Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:74-22:76	Y3 Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:79-22:81	y3 Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:83-22:85	Y4 Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:22:88-22:90	y4 Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:25:9-25:11	Y1 Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:27:9-27:11	Y4 Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:29:9-29:11	X2 Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:31:9-31:11	Y2 Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:33:9-33:11	Y3 Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:35:9-35:11	X1 Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:40:6-40:18	ExplicitRect Type def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:10-41:11	l Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:13-41:14	r Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:16-41:17	t Parameter def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:19-41:20	b Parameter def agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:26-41:30	left Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:33-41:34	l Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:36-41:39	top Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:42-41:43	t Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:45-41:50	right Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:53-41:54	r Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:56-41:62	bottom Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:41:65-41:66	b Parameter use agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:43:16-43:20	left Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:45:16-45:19	top Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:47:16-47:21	right Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:49:16-49:22	bottom Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:76:16-76:31	SequentialPoint Type use declined ConstructorCall fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:76:5-76:9	seqA Value { is_function: false } def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:77:16-77:31	SequentialPoint Type use declined ConstructorCall fcs-none
@@ -27810,6 +28175,8 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationF
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:10:7-10:13	Flower UnionCase def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:11:7-11:11	Weed UnionCase def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:13:15-13:31	InternalBuilding Type def agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:15:9-15:13	Name Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:16:9-16:16	Purpose Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:19:19-19:23	Tree UnionCase use agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:19:32-19:36	Tree UnionCase use agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:19:5-19:15	vegetation Value { is_function: false } def agree-none
@@ -27950,6 +28317,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/Sign
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:14:23-14:24	Z Type use agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:7:15-7:16	Z Type def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:7:28-7:29	x Value { is_function: false } def agree-none
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:8:13-8:18	field Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:8:21-8:22	Z Type use agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:8:6-8:8	Q1 Type def agree-none
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs:9:11-9:14	ABC UnionCase def agree-none
@@ -28606,6 +28974,10 @@ tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:246:11-246:39	c
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:247:29-247:30	c PatternLocal def unpaired-none
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:248:15-248:16	c PatternLocal use unpaired-none
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:256:14-256:21	Project Type def agree-none
+tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:256:26-256:36	ModuleName Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:256:46-256:54	FileName Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:256:64-256:71	Options Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:256:95-256:102	DllName Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:258:14-258:36	ManyProjectsStressTest Type def agree-none
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:260:9-260:33	numProjectsForStressTest Value { is_function: false } def agree-none
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:262:9-262:17	projects Value { is_function: false } def agree-none
@@ -30810,8 +31182,12 @@ tests/FSharp.Test.Utilities/ILVerifierModule.fs:69:43-69:62	systemDllReferences 
 tests/FSharp.Test.Utilities/ILVerifierModule.fs:69:9-69:24	verifyPEFileAux Value { is_function: true } use agree-none
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs	compared fcs-check-errors
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:11:6-11:13	MyPoint Type def agree-none
+tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:12:9-12:10	X Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:13:9-13:10	Y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:14:12-14:13	y Parameter def agree-none
+tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:14:19-14:20	X Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:14:23-14:24	x Parameter use agree-none
+tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:14:26-14:27	Y Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:14:30-14:31	y Parameter use agree-none
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:14:9-14:10	x Parameter def agree-none
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:15:14-15:18	this Value { is_function: false } def agree-none
@@ -30909,6 +31285,8 @@ tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:128:9-
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:132:42-132:60	nonexistingElement Value { is_function: false } use agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:132:9-132:14	array Value { is_function: false } use agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:13:3-13:9	Struct Type use declined ConstructorCall fcs-none
+tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:14:17-14:18	V Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:14:25-14:26	U Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:14:6-14:12	Record Type def agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:16:3-16:9	Struct Type use declined ConstructorCall fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:17:20-17:22	'T TypeParam def agree-none
@@ -30920,7 +31298,9 @@ tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:18:18-
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:19:18-19:19	u Parameter use agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:21:3-21:9	Struct Type use declined ConstructorCall fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:22:20-22:22	'T TypeParam def agree-none
+tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:22:28-22:29	V Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:22:31-22:33	'T TypeParam use agree-none
+tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:22:35-22:36	U Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:22:6-22:19	GenericRecord Type def agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:24:3-24:9	Struct Type use declined ConstructorCall fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:25:19-25:21	'T TypeParam def agree-none
@@ -30935,6 +31315,7 @@ tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:31:3-3
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:32:18-32:27	TinyUnion UnionCase def agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:32:6-32:15	TinyUnion Type def agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:34:3-34:9	Struct Type use declined ConstructorCall fcs-none
+tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:35:21-35:22	V Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:35:6-35:16	TinyRecord Type def agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:38:6-38:31	ExactEquals_EqualityTests Type def agree-none
 tests/benchmarks/CompiledCodeBenchmarks/MicroPerf/Equality/ExactEquals.fs:46:24-46:29	Union UnionCase use agree-none
@@ -32212,6 +32593,8 @@ tests/fsharp/Compiler/CodeGen/EmittedIL/ComputedListExpressions.fs:94:30-94:38	v
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs	compared fcs-check-errors
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:11:9-11:12	tmp Value { is_function: false } def agree-none
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:13:10-13:15	Flags Type def agree-none
+tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:13:20-13:48	includeMergeSourcesOverloads Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:13:56-13:79	includeBindReturnExtras Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:14:26-14:30	opts Parameter def agree-none
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:14:32-14:37	Flags Type use agree-none
 tests/fsharp/Compiler/Conformance/DataExpressions/ComputationExpressions.fs:14:9-14:23	applicativeLib Value { is_function: true } def agree-none
@@ -32905,6 +33288,8 @@ tests/fsharp/typecheck/sigs/neg07.fs:33:14-33:15	X Type use agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:33:9-33:10	g Value { is_function: true } def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:34:15-34:16	x Parameter use agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:39:10-39:11	R Type def agree-none
+tests/fsharp/typecheck/sigs/neg07.fs:40:11-40:23	RecordLabel1 Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/typecheck/sigs/neg07.fs:40:31-40:43	RecordLabel2 Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg07.fs:42:19-42:20	x Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:43:19-43:20	x Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:43:32-43:33	y Parameter def agree-none
@@ -32915,6 +33300,8 @@ tests/fsharp/typecheck/sigs/neg07.fs:47:59-47:60	a Parameter use unpaired-none
 tests/fsharp/typecheck/sigs/neg07.fs:47:63-47:64	b Parameter use unpaired-none
 tests/fsharp/typecheck/sigs/neg07.fs:4:5-4:9	test Value { is_function: true } def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:50:13-50:14	R Type use agree-none
+tests/fsharp/typecheck/sigs/neg07.fs:50:19-50:31	RecordLabel1 Field use declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/typecheck/sigs/neg07.fs:50:37-50:49	RecordLabel2 Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg07.fs:50:9-50:11	xR Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:57:10-57:17	MyUnion Type def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:58:11-58:13	A1 UnionCase def agree-none
@@ -32926,6 +33313,7 @@ tests/fsharp/typecheck/sigs/neg07.fs:66:11-66:12	A UnionCase def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:70:10-70:18	MyUnion3 Type def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:71:11-71:13	A1 UnionCase def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:75:10-75:19	MyRecord3 Type def agree-none
+tests/fsharp/typecheck/sigs/neg07.fs:75:24-75:25	x Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg07.fs:79:10-79:18	MyClass4 Type def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:81:18-81:19	x Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg07.fs:86:10-86:22	MyInterface5 Type def agree-none
@@ -32935,7 +33323,9 @@ tests/fsharp/typecheck/sigs/neg07.fs:95:19-95:21	__ Value { is_function: false }
 tests/fsharp/typecheck/sigs/neg07.fs:95:26-95:27	x Parameter use agree-none
 tests/fsharp/typecheck/sigs/neg11.fs	compared fcs-clean
 tests/fsharp/typecheck/sigs/neg11.fs:3:6-3:16	Gaussian1D Type def agree-none
+tests/fsharp/typecheck/sigs/neg11.fs:5:11-5:12	p Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg11.fs:6:12-6:25	precisionMean Parameter def agree-none
+tests/fsharp/typecheck/sigs/neg11.fs:6:34-6:35	p Field use declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg122.fs	compared fcs-check-errors
 tests/fsharp/typecheck/sigs/neg122.fs:13:12-13:18	parser Value { is_function: true } def agree-none
 tests/fsharp/typecheck/sigs/neg122.fs:13:20-13:23	fmt Parameter def agree-none
@@ -32988,6 +33378,7 @@ tests/fsharp/typecheck/sigs/neg24.fs:182:9-182:11	s6 Value { is_function: false 
 tests/fsharp/typecheck/sigs/neg24.fs:185:9-185:11	s7 Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:189:10-189:11	L Type def agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:189:12-189:14	'T TypeParam def agree-none
+tests/fsharp/typecheck/sigs/neg24.fs:189:20-189:24	Make Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg24.fs:189:35-189:37	'T TypeParam use agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:190:11-190:12	f Parameter def agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:190:24-190:25	f Parameter use agree-none
@@ -33075,6 +33466,7 @@ tests/fsharp/typecheck/sigs/neg24.fs:312:9-312:11	s5 Value { is_function: false 
 tests/fsharp/typecheck/sigs/neg24.fs:313:9-313:11	s8 Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:316:10-316:11	L Type def agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:316:12-316:14	'T TypeParam def agree-none
+tests/fsharp/typecheck/sigs/neg24.fs:316:20-316:24	Make Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg24.fs:316:35-316:37	'T TypeParam use agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:317:11-317:12	f Parameter def agree-none
 tests/fsharp/typecheck/sigs/neg24.fs:317:24-317:25	f Parameter use agree-none
@@ -33179,6 +33571,8 @@ tests/fsharp/typecheck/sigs/neg50.fs:25:37-25:38	i PatternLocal use unpaired-non
 tests/fsharp/typecheck/sigs/neg50.fs:25:9-25:10	v Value { is_function: true } def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:28:7-28:13	Struct Type use declined ConstructorCall fcs-none
 tests/fsharp/typecheck/sigs/neg50.fs:30:10-30:16	Struct Type def agree-none
+tests/fsharp/typecheck/sigs/neg50.fs:31:13-31:14	x Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/typecheck/sigs/neg50.fs:32:13-32:14	y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg50.fs:34:10-34:12	En Type def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:35:16-35:17	x Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:36:16-36:17	x Value { is_function: false } def agree-none
@@ -33190,6 +33584,8 @@ tests/fsharp/typecheck/sigs/neg50.fs:42:35-42:36	i PatternLocal use unpaired-non
 tests/fsharp/typecheck/sigs/neg50.fs:42:9-42:10	t Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:46:7-46:13	Struct Type use declined ConstructorCall fcs-none
 tests/fsharp/typecheck/sigs/neg50.fs:48:10-48:16	Struct Type def agree-none
+tests/fsharp/typecheck/sigs/neg50.fs:49:13-49:14	x Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/typecheck/sigs/neg50.fs:50:13-50:14	y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg50.fs:52:10-52:12	En Type def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:53:16-53:17	x Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:53:36-53:37	v Parameter def agree-none
@@ -33202,6 +33598,8 @@ tests/fsharp/typecheck/sigs/neg50.fs:60:35-60:36	i PatternLocal use unpaired-non
 tests/fsharp/typecheck/sigs/neg50.fs:60:9-60:10	t Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:63:7-63:13	Struct Type use declined ConstructorCall fcs-none
 tests/fsharp/typecheck/sigs/neg50.fs:65:10-65:16	Struct Type def agree-none
+tests/fsharp/typecheck/sigs/neg50.fs:66:13-66:14	x Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/typecheck/sigs/neg50.fs:67:13-67:14	y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg50.fs:69:10-69:12	En Type def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:70:16-70:17	x Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:71:16-71:17	x Value { is_function: false } def agree-none
@@ -33212,6 +33610,8 @@ tests/fsharp/typecheck/sigs/neg50.fs:77:23-77:24	i PatternLocal def unpaired-non
 tests/fsharp/typecheck/sigs/neg50.fs:77:35-77:36	i PatternLocal use unpaired-none
 tests/fsharp/typecheck/sigs/neg50.fs:77:9-77:10	t Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg50.fs:7:10-7:16	Struct Type def agree-none
+tests/fsharp/typecheck/sigs/neg50.fs:8:13-8:14	x Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/typecheck/sigs/neg50.fs:9:13-9:14	y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg61.fs	compared fcs-check-errors
 tests/fsharp/typecheck/sigs/neg61.fs:100:5-100:8	x13 Value { is_function: false } def agree-none
 tests/fsharp/typecheck/sigs/neg61.fs:101:17-101:18	c PatternLocal def unpaired-none
@@ -33376,6 +33776,8 @@ tests/fsharp/typecheck/sigs/neg97.fs:31:23-31:25	'T TypeParam use agree-none
 tests/fsharp/typecheck/sigs/neg97.fs:32:10-32:11	X Type use agree-none
 tests/fsharp/typecheck/sigs/neg97.fs:32:12-32:14	'U TypeParam def agree-none
 tests/fsharp/typecheck/sigs/neg97.fs:5:6-5:18	StructRecord Type def agree-none
+tests/fsharp/typecheck/sigs/neg97.fs:7:9-7:10	X Field def declined UnmodelledDeclaration(Field) fcs-none
+tests/fsharp/typecheck/sigs/neg97.fs:8:17-8:18	Y Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/fsharp/typecheck/sigs/neg_byref_16.fs	compared fcs-check-errors
 tests/fsharp/typecheck/sigs/neg_byref_16.fs:2:14-2:15	x Parameter def agree-none
 tests/fsharp/typecheck/sigs/neg_byref_16.fs:2:16-2:17	y Parameter def agree-none
@@ -34351,6 +34753,7 @@ tests/service/data/SyntaxTree/ModuleOrNamespace/Namespace 09.fs	compared fcs-che
 tests/service/data/SyntaxTree/ModuleOrNamespace/Nested module 12.fs	compared fcs-check-errors
 tests/service/data/SyntaxTree/Nullness/ExplicitField.fs	compared fcs-clean
 tests/service/data/SyntaxTree/Nullness/ExplicitField.fs:1:6-1:14	MyStruct Type def agree-none
+tests/service/data/SyntaxTree/Nullness/ExplicitField.fs:3:21-3:29	myString Field def declined UnmodelledDeclaration(Field) fcs-none
 tests/service/data/SyntaxTree/Nullness/MatchWithTypeCastParens.fs	compared fcs-check-errors
 tests/service/data/SyntaxTree/Nullness/TypeAbbreviationAddingWithNull.fs	compared fcs-clean
 tests/service/data/SyntaxTree/Nullness/TypeAbbreviationAddingWithNull.fs:1:6-1:18	MyFlatOption Type def agree-none
@@ -34419,12 +34822,14 @@ tests/service/data/SyntaxTree/Type/Module After Static Members 01.fs:4:6-4:12	My
 tests/service/data/SyntaxTree/Type/Module After Static Members 01.fs:8:13-8:14	x Value { is_function: false } def declined ParseErrors fcs-none
 tests/service/data/SyntaxTree/Type/Module Inside Record 01.fs	compared fcs-check-errors
 tests/service/data/SyntaxTree/Type/Module Inside Record 01.fs:4:6-4:7	R Type def declined ParseErrors fcs-none
+tests/service/data/SyntaxTree/Type/Module Inside Record 01.fs:5:7-5:8	A Field def declined ParseErrors fcs-none
 tests/service/data/SyntaxTree/Type/Module Inside Record 01.fs:7:13-7:14	f Value { is_function: true } def declined ParseErrors fcs-none
 tests/service/data/SyntaxTree/Type/Open Inside Type 01.fs	compared fcs-check-errors
 tests/service/data/SyntaxTree/Type/Open Inside Type 01.fs:4:6-4:7	A Type def declined ParseErrors fcs-unpaired
 tests/service/data/SyntaxTree/Type/Open Inside Type 01.fs:5:7-5:8	A UnionCase def declined ParseErrors fcs-unpaired
 tests/service/data/SyntaxTree/Type/Record - Mutable 02.fs	compared fcs-check-errors
 tests/service/data/SyntaxTree/Type/Record - Mutable 02.fs:3:6-3:7	R Type def declined ParseErrors fcs-none
+tests/service/data/SyntaxTree/Type/Record - Mutable 02.fs:5:9-5:11	F1 Field def declined ParseErrors fcs-none
 tests/service/data/SyntaxTree/Type/SynMemberDefnInterfaceContainsTheRangeOfTheWithKeyword.fs	compared fcs-check-errors
 tests/service/data/SyntaxTree/Type/SynMemberDefnInterfaceContainsTheRangeOfTheWithKeyword.fs:2:6-2:9	Foo Type def agree-none
 tests/service/data/SyntaxTree/Type/TupleTypeExtensionRecovery 03.fs	compared fcs-check-errors
@@ -34899,6 +35304,9 @@ vsintegration/src/FSharp.Editor/CodeFixes/ChangeEqualsInFieldTypeToColon.fs:56:2
 vsintegration/src/FSharp.Editor/CodeFixes/ChangeEqualsInFieldTypeToColon.fs:63:43-63:50	codeFix Value { is_function: false } use unpaired-none
 vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs	compared fcs-check-errors
 vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs:10:6-10:19	FSharpCodeFix Type def agree-none
+vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs:12:9-12:13	Name Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs:13:9-13:16	Message Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs:14:9-14:16	Changes Field def declined UnmodelledDeclaration(Field) fcs-none
 vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs:18:6-18:28	IFSharpCodeFixProvider Type def agree-doc
 vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs:19:90-19:103	FSharpCodeFix Type use unpaired-none
 vsintegration/src/FSharp.Editor/CodeFixes/IFSharpCodeFix.fs:22:6-22:33	IFSharpMultiCodeFixProvider Type def agree-doc
@@ -36176,6 +36584,14 @@ vsintegration/src/FSharp.LanguageService/FSharpSource.fs:93:21-93:31	isDisposed 
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:94:13-94:29	lastDependencies Value { is_function: false } def agree-none
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:95:13-95:28	fileChangeFlags Value { is_function: false } def agree-none
 vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs	compared fcs-check-errors
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:11:9-11:20	WaitCaption Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:12:9-12:20	WaitMessage Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:13:9-13:21	ProgressText Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:14:9-14:22	StatusBmpAnim Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:15:9-15:22	StatusBarText Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:16:9-16:30	DelayToShowDialogSecs Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:17:9-17:21	IsCancelable Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:18:9-18:28	ShowMarqueeProgress Field def declined UnmodelledDeclaration(Field) fcs-none
 vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:23:16-23:18	sp Parameter def agree-none
 vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:23:40-23:47	options Parameter def agree-none
 vsintegration/src/FSharp.ProjectSystem.FSharp/WaitDialog.fs:23:50-23:67	WaitDialogOptions Type use agree-none
@@ -36572,6 +36988,8 @@ vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:186:19
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:187:29-187:35	actual Parameter use agree-none
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:189:13-189:18	split Value { is_function: true } def agree-none
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:189:20-189:21	s Parameter def agree-none
+vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:18:22-18:29	Message Field def declined UnmodelledDeclaration(Field) fcs-none
+vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:18:39-18:48	FixedCode Field def declined UnmodelledDeclaration(Field) fcs-none
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:18:6-18:17	TestCodeFix Type def agree-none
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:190:13-190:14	s Parameter use agree-none
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/CodeFixTestFramework.fs:192:13-192:26	expectedLines Value { is_function: false } def agree-none

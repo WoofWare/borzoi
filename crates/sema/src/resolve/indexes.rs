@@ -244,6 +244,10 @@ pub(super) struct Indexes {
     /// field only when `x` is one of these; otherwise `x = e` is an equality
     /// passed positionally ([`Resolver::resolve_method_args`](crate::resolve::Resolver::resolve_method_args)).
     pub(super) case_field_names: HashMap<DefId, Option<Vec<String>>>,
+    /// The fields of each in-file record and class whose fields a label may
+    /// name, by the type's [`DefId`] ([`Resolver::define_fields`](crate::resolve::Resolver::define_fields)).
+    /// A type that is absent has fields a label is not read against.
+    pub(super) type_fields: HashMap<DefId, TypeFields>,
     /// How many type declarations the walk has passed under each simple name
     /// and arity, per container — keyed like [`Self::type_defs`], which keeps
     /// only the latest of them. Summed along the container chain at one
@@ -353,4 +357,21 @@ pub(super) struct Indexes {
     /// [`Resolver::member_declarations`](crate::resolve::Resolver::member_declarations), kept beside the list by its one writer
     /// ([`Resolver::push_export_decl`](crate::resolve::Resolver::push_export_decl)).
     pub(super) member_decl_counts: PathMap<usize>,
+}
+
+/// The fields of an in-file record or class, each by its name, for a label
+/// read against the type ([`Indexes::type_fields`]).
+#[derive(Debug, Clone)]
+pub(crate) struct TypeFields {
+    /// A record's fields or a class's `val` fields.
+    pub(super) of: FieldOwner,
+    pub(super) by_name: HashMap<String, DefId>,
+}
+
+/// What declares a [`TypeFields`]: a record builds from braces anywhere its
+/// type is known, a class only in its own explicit constructor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldOwner {
+    Record,
+    Class,
 }

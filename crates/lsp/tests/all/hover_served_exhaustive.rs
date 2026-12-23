@@ -157,6 +157,7 @@ fn kind_label(kind: DefKind) -> &'static str {
         DefKind::EnumCase => "enum case",
         DefKind::Member => "static member",
         DefKind::TypeParam => "type parameter",
+        DefKind::Field => "field",
     }
 }
 

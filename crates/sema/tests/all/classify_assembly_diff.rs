@@ -168,8 +168,10 @@ fn fcs_compatible(class: SemanticClass, u: &CensusUse) -> bool {
         | SemanticClass::ExceptionCase
         | SemanticClass::ActivePattern
         | SemanticClass::Member
-        // A type parameter is in-file only, never reached cross-assembly.
-        | SemanticClass::TypeParameter => false,
+        // A type parameter and an in-file field are never reached
+        // cross-assembly.
+        | SemanticClass::TypeParameter
+        | SemanticClass::Field => false,
     }
 }
 

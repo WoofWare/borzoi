@@ -168,6 +168,14 @@ pub enum DefKind {
     /// sigil* (the `TYPAR_DECL` node range), matching FCS, which reports the
     /// declaring occurrence and every `'T` use at the apostrophe-inclusive span.
     TypeParam,
+    /// A **field** of a type definition: a record's field (`type R = { F:
+    /// int }`) or a class's `val` field. Its defining occurrence resolves to
+    /// itself, and a label in a record expression names it where the
+    /// expression's type is written (a return annotation, `(e : R)`, or the
+    /// type's own explicit constructor), as FCS's `ResolveFieldPrim` looks a
+    /// label up in the expected type first. Like an enum case it is reachable
+    /// only through its type, never bare: it is in no value frame.
+    Field,
 }
 
 /// What *sort of thing* a resolved name refers to, at the granularity a
@@ -225,6 +233,8 @@ pub enum SemanticClass {
     /// A type parameter (`'T` / `^T`) declared by a `type` / `let` / `member`
     /// header — see [`DefKind::TypeParam`].
     TypeParameter,
+    /// A field of an in-file record or class — see [`DefKind::Field`].
+    Field,
     /// A module or namespace-like entity in a referenced assembly (an F#
     /// `module`), the head a qualified assembly path roots at.
     Module,
@@ -253,6 +263,7 @@ impl DefKind {
             DefKind::EnumCase => SemanticClass::EnumCase,
             DefKind::Member => SemanticClass::Member,
             DefKind::TypeParam => SemanticClass::TypeParameter,
+            DefKind::Field => SemanticClass::Field,
         }
     }
 }

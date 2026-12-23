@@ -59,11 +59,14 @@ use crate::FcsRange as _;
 use crate::hash::{HashMap, HashSet};
 
 use borzoi_cst::syntax::{
-    AstNode, NestedModuleDecl, RecordReprItem, SyntaxToken, TextRange, TypeDefn, TypeDefnRepr,
+    AstNode, Binding, Expr, LetOrUseExpr, MemberLeading, MemberMethod, NestedModuleDecl,
+    RecordExpr, RecordExprItem, RecordReprItem, SyntaxKind, SyntaxNode, SyntaxToken, TextRange,
+    Type, TypeDefn, TypeDefnRepr, TypedExpr,
 };
 
 use super::contributors::RequireQualifiedAccess;
-use super::model::{FieldLabel, FieldLabelEntry};
+use super::indexes::FieldOwner;
+use super::model::{FieldLabel, FieldLabelEntry, OpaqueRegion, Resolution};
 use super::state::Resolver;
 use crate::def::{DefId, id_text};
 use crate::names::PathId;
@@ -277,5 +280,187 @@ impl Resolver<'_> {
             return decided.then_some(entry.label);
         }
         None
+    }
+}
+
+/// The record expressions whose value is `expr`'s, which FCS checks against
+/// the type it expects of `expr`: through parentheses, a `let`'s body, a
+/// sequence's last expression (not `e1 then e2`'s), and each branch of an `if` with an `else` and
+/// of a `match`. Any other expression gives its parts types of their own.
+fn result_records(expr: &Expr, out: &mut Vec<RecordExpr>) {
+    match expr {
+        Expr::Record(r) => out.push(r.clone()),
+        Expr::Paren(p) => {
+            if let Some(inner) = p.inner() {
+                result_records(&inner, out);
+            }
+        }
+        Expr::LetOrUse(l) if !l.is_bang() => {
+            if let Some(body) = l.body() {
+                result_records(&body, out);
+            }
+        }
+        // `e1 then e2` is `e1`'s value, and only a constructor's: declined.
+        Expr::Sequential(s)
+            if !s
+                .syntax()
+                .children_with_tokens()
+                .any(|el| el.kind() == SyntaxKind::THEN_TOK) =>
+        {
+            if let Some(last) = s.statements().last() {
+                result_records(&last, out);
+            }
+        }
+        Expr::IfThenElse(i) if i.has_else() => {
+            for branch in [i.then_branch(), i.else_branch()].into_iter().flatten() {
+                result_records(&branch, out);
+            }
+        }
+        Expr::Match(m) => {
+            for result in m.clauses().filter_map(|c| c.result()) {
+                result_records(&result, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The in-file type a written type names when it is that type alone and
+/// unapplied (`R`, `(R)`), read from what the walk recorded at its name. A
+/// type that contains it (`R list`, `R * int`) is not it, and nor is an
+/// application `R<T>`: FCS checks the arguments with the head, and one it
+/// rejects (a name it cannot resolve, a violated constraint) turns the whole
+/// annotation into an error type, under which the label table decides.
+fn written_type_name(ty: &Type) -> Option<SyntaxToken> {
+    match ty {
+        Type::LongIdent(t) => t.long_ident()?.idents().last(),
+        Type::Paren(t) => written_type_name(&t.inner()?),
+        _ => None,
+    }
+}
+
+impl Resolver<'_> {
+    /// Name each single-segment label in a record expression whose type is
+    /// written, as FCS's `ResolveFieldPrim` looks a label up in the type it
+    /// expects first: the field of that name the type declares
+    /// ([`Indexes::type_fields`](crate::resolve::indexes::Indexes::type_fields)).
+    ///
+    /// The type is written by the return annotation of a `let` or a member
+    /// over the binding's [result records](result_records), by `(e : R)` over
+    /// `e`'s, or, for a class, by being the braces of its own explicit
+    /// constructor `new (…) = { … }`. A record's type is read from the
+    /// resolution the walk recorded at the annotation's name, so only a name
+    /// the walk resolved to an in-file record or class counts: an
+    /// abbreviation, an earlier file's type or an assembly's declines. The
+    /// braces decline whole for `inherit`, a spread (`{ ...e; … }`), a
+    /// dotted label, or a label the type does not declare.
+    ///
+    /// Run once the walk is done, over the whole file, so every annotation's
+    /// resolution is recorded; braces in a part of the file the walk does not
+    /// walk ([`OpaqueRegion`]) name nothing.
+    pub(super) fn record_written_type_labels(&mut self, root: &SyntaxNode) {
+        let mut found: Vec<(RecordExpr, SyntaxToken, FieldOwner)> = Vec::new();
+        for node in root.descendants() {
+            let (annotation, body, owner) = if let Some(b) = Binding::cast(node.clone()) {
+                // A `let!` annotates the value the computation yields, not
+                // the expression bound.
+                if node
+                    .parent()
+                    .and_then(LetOrUseExpr::cast)
+                    .is_some_and(|l| l.is_bang())
+                {
+                    continue;
+                }
+                let Some(name) = b.return_type().as_ref().and_then(written_type_name) else {
+                    continue;
+                };
+                (name, b.expr(), FieldOwner::Record)
+            } else if let Some(t) = TypedExpr::cast(node.clone()) {
+                let Some(name) = t.ty().as_ref().and_then(written_type_name) else {
+                    continue;
+                };
+                (name, t.expr(), FieldOwner::Record)
+            } else if let Some(m) = MemberMethod::cast(node.clone())
+                && m.leading_keyword() == MemberLeading::New
+            {
+                let Some(name) = node
+                    .ancestors()
+                    .find_map(TypeDefn::cast)
+                    .and_then(|d| d.long_id())
+                    .and_then(|li| li.idents().last())
+                else {
+                    continue;
+                };
+                // The braces themselves, through parentheses.
+                let mut body = m.binding().and_then(|b| b.expr());
+                while let Some(Expr::Paren(p)) = &body {
+                    body = p.inner();
+                }
+                if !matches!(body, Some(Expr::Record(_))) {
+                    continue;
+                }
+                (name, body, FieldOwner::Class)
+            } else {
+                continue;
+            };
+            let mut records = Vec::new();
+            if let Some(body) = &body {
+                result_records(body, &mut records);
+            }
+            found.extend(records.into_iter().map(|r| (r, annotation.clone(), owner)));
+        }
+        for (record, name, owner) in found {
+            // A part of the file the walk does not walk (a declaration FCS
+            // drops) is one where FCS answers nothing.
+            let span = record.syntax().text_range();
+            let opaque = self.out.opaque_regions.iter().any(|region| match region {
+                OpaqueRegion::WholeFile => true,
+                OpaqueRegion::Range(r) => r.contains_range(span),
+            });
+            if opaque {
+                continue;
+            }
+            let Some(Resolution::Local(ty)) = self.out.resolutions.get(&name.fcs_range()).copied()
+            else {
+                continue;
+            };
+            let Some(fields) = self.index.type_fields.get(&ty).filter(|f| f.of == owner) else {
+                continue;
+            };
+            if record.inherit().is_some() {
+                continue;
+            }
+            let mut labels = Vec::new();
+            for item in record.items() {
+                let RecordExprItem::Field(field) = item else {
+                    labels.clear();
+                    break;
+                };
+                let idents: Vec<SyntaxToken> = field
+                    .field_name()
+                    .map(|li| li.idents().collect())
+                    .unwrap_or_default();
+                let [label] = idents.as_slice() else {
+                    labels.clear();
+                    break;
+                };
+                labels.push(label.clone());
+            }
+            // Braces holding a label the type does not declare are ill-typed,
+            // and decline whole.
+            let resolved: Option<Vec<(TextRange, DefId)>> = labels
+                .iter()
+                .map(|label| {
+                    fields
+                        .by_name
+                        .get(&*id_text(label))
+                        .map(|&field| (label.fcs_range(), field))
+                })
+                .collect();
+            let resolved = resolved.unwrap_or_default();
+            for (range, field) in resolved {
+                self.record(range, Resolution::Local(field));
+            }
+        }
     }
 }

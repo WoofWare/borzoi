@@ -133,8 +133,8 @@ impl Hl {
     /// exception case) all read as `enumMember`; an active pattern as a
     /// `function`; an in-file member — whose method-vs-property flavour
     /// [`SemanticClass::Member`] does not carry — defaults to `method`; and a
-    /// referenced-assembly field is folded into `property` (no `field` in the
-    /// standard legend). An F# `module` reads as a `namespace`.
+    /// referenced-assembly field, like an in-file one, is folded into
+    /// `property` (no `field` in the standard legend). An F# `module` reads as a `namespace`.
     fn of_class(class: SemanticClass) -> Hl {
         match class {
             SemanticClass::Function | SemanticClass::ActivePattern => Hl::Function,
@@ -145,7 +145,7 @@ impl Hl {
                 Hl::EnumMember
             }
             SemanticClass::Member | SemanticClass::Method => Hl::Method,
-            SemanticClass::Property => Hl::Property,
+            SemanticClass::Property | SemanticClass::Field => Hl::Property,
             SemanticClass::Event => Hl::Event,
             SemanticClass::Module => Hl::Namespace,
             SemanticClass::TypeParameter => Hl::TypeParameter,

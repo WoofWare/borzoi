@@ -671,7 +671,9 @@ fn record_labels_agree_with_fcs() {
 }
 
 /// Our answer at every site of the table, with no FCS: the walk over the
-/// same files, read as [`crate::common::use_grade`] reads it.
+/// same files, read as [`crate::common::use_grade`] reads it. Every answer
+/// must be the table's, and the labels under a type written as a same-file
+/// record or class declaring them must be answered.
 #[test]
 fn record_labels_agree_with_the_table() {
     let t = table();
@@ -708,6 +710,30 @@ fn record_labels_agree_with_the_table() {
         .collect();
     let proj = resolve_project_files(&project, &AssemblyEnv::default());
     let mut failures = Vec::new();
+    // Where the expression's type is written and is a same-file record or
+    // class declaring the label, we answer.
+    let must_commit = [
+        "pos/letAnnotation/F",
+        "pos/letAnnotation/G",
+        "pos/typedExpr/F",
+        "pos/ifThen/F",
+        "pos/ifElse/F",
+        "pos/matchFirst/F",
+        "pos/matchLast/F",
+        "pos/letBodySequence/F",
+        "pos/parenthesised/F",
+        "pos/memberAnnotation/F",
+        "pos/propertyAnnotation/F",
+        "pos/explicitConstructor/F",
+        "form/copyAndUpdate/F",
+        "share/none/F",
+        "share/all/P",
+        "name/nonGenericArity/F",
+        "name/outerAfterNested/F",
+        "notResult/afterPattern/F",
+        "notResult/afterScrutinee/F",
+        "kind/requireQualifiedAccess/F",
+    ];
     for (site, expect) in &t.uses {
         let res = proj.file(site.file).resolution_at(site.range);
         let def = match res {
@@ -721,6 +747,9 @@ fn record_labels_agree_with_the_table() {
             _ => None,
         };
         let ours = our_answer(def, &t.decls);
+        if ours.is_none() && must_commit.contains(&site.label.as_str()) {
+            failures.push(format!("[{}] we decline where we must answer", site.label));
+        }
         if ours.is_some() && ours != expected(expect) {
             failures.push(format!(
                 "[{}] the table expects {:?} | we gave {ours:?}",

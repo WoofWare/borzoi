@@ -587,3 +587,208 @@ fn private_collision_does_not_evict_a_public_auto_open_shadow() {
     let rf = resolve(src);
     assert_shadowable_type(&rf, src, "int64", 2);
 }
+
+/// The label at occurrence `use_idx` of `needle` names the field declared at
+/// occurrence `def_idx`, a [`DefKind::Field`].
+fn assert_field_use(src: &str, needle: &str, use_idx: usize, def_idx: usize) {
+    let rf = resolve(src);
+    let res = rf
+        .resolution_at(nth(src, needle, use_idx))
+        .unwrap_or_else(|| panic!("no resolution at {needle:?} ({use_idx}) in {src:?}"));
+    let def = rf
+        .resolved_def(res)
+        .unwrap_or_else(|| panic!("{needle:?} ({use_idx}) names no in-file def: {res:?}"));
+    assert_eq!(
+        def.range,
+        nth(src, needle, def_idx),
+        "{needle:?} ({use_idx}) names the wrong field in {src:?}"
+    );
+    assert_eq!(def.kind, DefKind::Field, "{needle:?} should name a field");
+}
+
+/// The label at occurrence `idx` of `needle` is not committed.
+fn assert_label_declines(src: &str, needle: &str, idx: usize) {
+    let rf = resolve(src);
+    let res = rf.resolution_at(nth(src, needle, idx));
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))),
+        "{needle:?} ({idx}) should decline in {src:?}, got {res:?}"
+    );
+}
+
+/// FCS looks a label up in the type the expression is known to have first
+/// (`ResolveFieldPrim`), so a written annotation names its own field though a
+/// later record declares the label too.
+#[test]
+fn a_label_under_a_return_annotation_names_the_annotated_records_field() {
+    let src = "type R = { F : int }\ntype S = { F : int }\nlet r : R = { F = 1 }\n";
+    assert_field_use(src, "F", 2, 0);
+}
+
+/// A field's declaration resolves to itself.
+#[test]
+fn a_record_field_declaration_resolves_to_itself() {
+    let src = "type R = { F : int; G : string }\n";
+    assert_field_use(src, "F", 0, 0);
+    assert_field_use(src, "G", 0, 0);
+}
+
+/// A spread after an explicit field of its name replaces it, FCS's field
+/// then declared at the spread's type: a spread record's fields are not
+/// interned.
+#[test]
+fn a_spread_records_field_declarations_decline() {
+    let src = "type B = { F : int }\ntype R = { F : int; ...B }\n";
+    assert_label_declines(src, "F", 1);
+}
+
+/// Every position the result of an annotated binding reaches, and the other
+/// ways a type is written.
+#[test]
+fn a_label_in_each_result_position_names_the_written_types_field() {
+    let records = "type R = { F : int; G : int }\ntype S = { F : int; H : int }\n";
+    for (body, uses) in [
+        ("let a : R = ({ F = 1; G = 2 })\n", 1),
+        (
+            "let a (c: bool) : R = if c then { F = 1; G = 2 } else { F = 3; G = 4 }\n",
+            2,
+        ),
+        (
+            "let a (n: int) : R = match n with 0 -> { F = 1; G = 2 } | _ -> { F = 3; G = 4 }\n",
+            2,
+        ),
+        (
+            "let a (n: int) : R =\n    let y = n\n    ignore y\n    { F = y; G = 2 }\n",
+            1,
+        ),
+        ("let a = ({ F = 1; G = 2 } : R)\n", 1),
+        ("type C() =\n    member _.M() : R = { F = 1; G = 2 }\n", 1),
+        ("let a (r: R) : R = { r with F = 3 }\n", 1),
+    ] {
+        let src = format!("{records}{body}");
+        for u in 0..uses {
+            assert_field_use(&src, "F", 2 + u, 0);
+        }
+    }
+}
+
+/// Inside a class's own explicit constructor, the braces build that class.
+#[test]
+fn a_label_in_an_explicit_constructor_names_the_classs_field() {
+    let src = "type K =\n    val F : int\n    new (n: int) = { F = n }\ntype S = { F : int }\n";
+    assert_field_use(src, "F", 1, 0);
+}
+
+/// What the claim leaves out declines.
+#[test]
+fn a_label_outside_the_claim_declines() {
+    let records = "type R = { F : int; G : int }\ntype S = { F : int; H : int }\n";
+    for (body, idx) in [
+        // No written type.
+        ("let a = { F = 1; G = 2 }\n", 2),
+        // The annotated record lacks the label.
+        ("let a : R = { F = 1; H = 2 }\n", 1),
+        // A dotted label.
+        ("let a : R = { R.F = 1; G = 2 }\n", 2),
+        // An abbreviation of the record.
+        ("type A = R\nlet a : A = { F = 1; G = 2 }\n", 2),
+        // Not the binding's result.
+        ("let a : R = id { F = 1; G = 2 }\n", 2),
+        // A pattern in the result, which FCS checks against the scrutinee.
+        (
+            "let a (r: S) : R = match r with { F = x; H = y } -> { F = x; G = y }\n",
+            2,
+        ),
+        // `e1 then e2` is `e1`'s value.
+        ("let a : R = { F = 1; G = 2 } then { F = 3; G = 4 }\n", 3),
+    ] {
+        let src = format!("{records}{body}");
+        let needle = if body.contains("{ F = 1; H") {
+            "H"
+        } else {
+            "F"
+        };
+        assert_label_declines(&src, needle, idx);
+        if needle == "H" {
+            // Braces holding a label the type lacks decline whole.
+            assert_label_declines(&src, "F", 2);
+        }
+    }
+    // A record declared with a spread, whose labels the spread may carry or
+    // replace: an update writing only its own label declines too.
+    assert_label_declines(
+        "type B = { F : int }\ntype R = { ...B; G : int }\nlet a : R = { F = 1; G = 2 }\n",
+        "G",
+        1,
+    );
+    assert_label_declines(
+        "type B = { F : int }\ntype R = { ...B; G : int }\nlet a (r: R) : R = { r with G = 2 }\n",
+        "G",
+        1,
+    );
+    // A representation with an access modifier, which may be inaccessible
+    // where a label is written: declined wherever it is, here where it is
+    // accessible too.
+    assert_label_declines(
+        "module M =\n    type R = private { F : int }\n    let b : R = { F = 2 }\n",
+        "F",
+        1,
+    );
+    // `inherit` in the braces.
+    assert_label_declines(
+        "type B() = class end\ntype K =\n    inherit B\n    val F : int\n    new (n: int) = { inherit B(); F = n }\n",
+        "F",
+        1,
+    );
+}
+
+/// The guards a label's type passes: what FCS may reject, what is no
+/// record expression of the type, and a type whose labels are not one each.
+#[test]
+fn a_label_whose_type_or_field_may_be_rejected_declines() {
+    let later = "type S = { F : int; G : int }\n";
+    for (src, idx) in [
+        // An error-level attribute on the type, then on the field.
+        (
+            "[<System.Obsolete(\"x\", true)>]\ntype R = { F : int; G : int }\n",
+            1,
+        ),
+        (
+            "type R = { [<System.Obsolete(\"x\", true)>] F : int; G : int }\n",
+            1,
+        ),
+    ] {
+        let src = format!("{src}{later}let a : R = {{ F = 1; G = 2 }}\n");
+        let idx = idx + 1;
+        assert_label_declines(&src, "F", idx);
+    }
+    // A label declared twice.
+    assert_label_declines(
+        "type R = { F : int; F : int }\ntype S = { F : int }\nlet a : R = { F = 1 }\n",
+        "F",
+        3,
+    );
+    // A class's braces outside its constructor, and a static field.
+    assert_label_declines(
+        "type K =\n    val F : int\n    new (n: int) = { F = n }\ntype S = { F : int }\nlet k : K = { F = 1 }\n",
+        "F",
+        3,
+    );
+    assert_label_declines(
+        "type K =\n    static val mutable private F : int\n    new (n: int) = { F = n }\n",
+        "F",
+        1,
+    );
+    // A `let!` annotates the value the computation yields.
+    assert_label_declines(
+        "type R = { F : int; G : int }\ntype S = { F : int; G : int }\nlet c = async { let! r : R = { F = 1; G = 2 } in return r }\n",
+        "F",
+        2,
+    );
+    // A name declared twice, once by a field no label is filed for.
+    assert_label_declines(
+        "type K =\n    static val mutable private F : int\n    val F : int\n    new (n: int) = { F = n }\n",
+        "F",
+        2,
+    );
+}
