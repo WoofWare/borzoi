@@ -1125,10 +1125,10 @@ fn resume_live(stack: &mut Vec<Frame>) {
 /// Whether `lex.fsl`'s dead-code rule (`ifdefSkip`) reads the line at
 /// `line_start` as the directive `result`, rather than as text. Its
 /// directive rules compete there with `[^ ' ' '\n' '\r']+`, the longest
-/// match winning and a tie going to the directive. Only an `#else` /
-/// `#endif` with trailing text can lose: a glued `#endif!`, or `#endif<TAB>X`,
-/// is one word, unless spaces indent the line, which the word cannot start
-/// with.
+/// match winning and a tie going to the directive. An `#else` / `#endif` with
+/// trailing text can lose: a glued `#endif!`, or `#endif<TAB>X`, is one word,
+/// unless spaces indent the line, which the word cannot start with. An `#if` /
+/// `#elif` with no white space after it matches no directive rule there.
 fn dead_code_takes(
     source: &str,
     line_start: usize,
@@ -1137,8 +1137,12 @@ fn dead_code_takes(
     let Err(e) = result else {
         return true;
     };
-    if e.kind != DirectiveErrorKind::UnexpectedTokensAfterDirective {
-        return true;
+    match e.kind {
+        DirectiveErrorKind::MissingSeparator => return false,
+        DirectiveErrorKind::MissingExpression | DirectiveErrorKind::ExpressionParse(_) => {
+            return true;
+        }
+        DirectiveErrorKind::UnexpectedTokensAfterDirective => {}
     }
     let word = source.as_bytes()[line_start..]
         .iter()

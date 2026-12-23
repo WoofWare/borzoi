@@ -126,19 +126,18 @@ fn diff_ast_ifdef_nested_both_defined() {
 ///
 /// The grid crosses the two keywords, what follows them (each operator
 /// character but `~`, whose token the harness names otherwise (#1321), `#`, a
-/// bracket, a spaced word, a word after a tab), what comes
+/// bracket, a spaced word, a word after a tab, and non-ASCII characters that
+/// are no part of an identifier), what comes
 /// before the `#` (nothing, spaces, a tab), and four states: no `#if` open, a
 /// live branch, a dead branch at depth 0, and a dead branch nested one deeper.
 /// `#if` and `#elif` with the same text after them are controls, graded on
 /// the tokens and the verdict alone: the spans of their own diagnostics
 /// differ from FCS's (an indented one starts at the line, FCS's at the `#`
-/// or the condition), a divergence of their rules, not this one's. So does
-/// two more controls, pinned as known and required still to diverge: an
-/// `#elif` glued to what follows it in a dead branch at depth 0, which FCS's
-/// dead-code rules read as text (they need white space after `#elif`) and we
-/// report as an `#elif` with no separator; and an `#elif` whose condition
-/// does not parse in a branch nested in dead code, which FCS still evaluates
-/// and reports, and we do not. Each is a verdict alone: the tokens agree.
+/// or the condition), a divergence of their rules, not this one's. One more
+/// control is pinned as known and required still to diverge: an `#elif` whose
+/// condition does not parse in a branch nested in dead code, which FCS still
+/// evaluates and reports, and we do not. It is a verdict alone: the tokens
+/// agree.
 ///
 /// By `lex.fsl`: with no `#if` open the keyword (with its white space) is an
 /// error and lexing goes on after it; with a frame open the rest of the line
@@ -177,6 +176,9 @@ fn diff_else_endif_with_trailing_text_grid() {
     const FOLLOWING: &[&str] = &[
         "!", "$", "%", "&", "*", "+", "-", ".", "/", "<", "=", ">", "?", "@", "^", "|", ":", "#",
         "(", "[", "{", " X", " (", "\tX", " X Y",
+        // A symbol, a space, a digit that is no decimal digit, an enclosing
+        // mark, a line separator and a supplementary-plane character.
+        "→", "\u{a0}", "²", "\u{20dd}", "\u{2028}", "😀",
     ];
     const INDENTS: &[&str] = &["", "  ", "\t"];
     // `@` is the line under test; nothing is defined, so `#if !U` is live.
@@ -214,6 +216,9 @@ fn diff_else_endif_with_trailing_text_grid() {
                     start: span.start,
                     end: span.end,
                 }),
+                // A non-ASCII character lexed after the keyword is its own
+                // lex error, whose span the lexer's grids grade.
+                Err(PreprocError::Lex(_)) if !source[span.clone()].is_ascii() => {}
                 Err(PreprocError::Lex(e)) => return Err(format!("{source:?}: lex error {e:?}")),
                 Err(e) => {
                     let r = e.reporting_span(span);
@@ -252,17 +257,9 @@ fn diff_else_endif_with_trailing_text_grid() {
     }
     // Whether we reject a source on whose verdict FCS is known to differ.
     let known = |source: &str| -> Option<bool> {
-        let glued_elif = line_after(source, STATES[2]).is_some_and(|line| {
-            line.strip_prefix("#elif")
-                .is_some_and(|rest| !rest.starts_with([' ', '\t']))
-        });
-        let bad_nested_elif = line_after(source, STATES[3])
-            .is_some_and(|line| line.starts_with("#elif (") || line.starts_with("#elif X Y"));
-        match (glued_elif, bad_nested_elif) {
-            (true, _) => Some(true),
-            (_, true) => Some(false),
-            (false, false) => None,
-        }
+        line_after(source, STATES[3])
+            .is_some_and(|line| line.starts_with("#elif (") || line.starts_with("#elif X Y"))
+            .then_some(false)
     };
     let failures: Vec<String> = par_map(cells.len(), |i| -> Result<(), String> {
         let (source, control) = &cells[i];
@@ -276,6 +273,107 @@ fn diff_else_endif_with_trailing_text_grid() {
                 "{source:?}: we reject: {ours}, FCS rejects: {fcs}, known: {expected:?}"
             ))
         }
+    })
+    .into_iter()
+    .filter_map(Result::err)
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cells diverge from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n")
+    );
+}
+
+/// A line-start directive keyword with an identifier character glued after it
+/// is no directive but a longer word, ASCII or not: graded against FCS on the
+/// verdict and on the tokens after the line. (FCS's token for the line itself,
+/// `HASH_IDENT`, is ours in two pieces and has no public kind.) The line is
+/// indented only in dead code, whose rules turn on it: in live code, what an
+/// indented unknown directive does to the layout is not about where its word
+/// ends.
+///
+/// Pinned as known, and required still to diverge: `#else` and `#endif`
+/// indented by spaces in a dead branch. FCS's dead-code rules have no such
+/// longer word, so there the keyword acts, and the rest is FS1171: it reads
+/// the lines after it that we leave dead, and rejects the source we accept.
+#[test]
+fn diff_directive_keyword_with_glued_identifier_character() {
+    use crate::common::{
+        NormalisedToken, fcs_ast_batch, fcs_parse_had_errors, fcs_tokens_raw_batch, fmt_token,
+        is_trivia, par_map, parse_fcs_dump, rust_kind_name,
+    };
+    use borzoi_cst::directives::lex_with_symbols;
+    use std::collections::HashSet;
+    use std::io::Write;
+
+    const FOLLOWING: &[&str] = &["5", "_", "'", "é", "\u{301}", "\u{663}", "\u{203f}"];
+    // Each state's text before the line, whether the line is dead, and the
+    // text after it.
+    const STATES: &[(&str, bool, &str)] = &[
+        ("", false, "let x = 1\n"),
+        ("#if !U\n", false, "let x = 1\n#endif\nlet y = 2\n"),
+        ("#if U\n", true, "let x = 1\n#endif\nlet y = 2\n"),
+        (
+            "#if U\n#if A\n",
+            true,
+            "let x = 1\n#endif\n#endif\nlet y = 2\n",
+        ),
+    ];
+    let mut cells: Vec<(String, usize, bool)> = Vec::new();
+    for (before, dead, after) in STATES {
+        for keyword in ["#else", "#endif", "#if", "#elif"] {
+            for following in FOLLOWING {
+                let indents: &[&str] = if *dead { &["", "  ", "\t"] } else { &[""] };
+                for &indent in indents {
+                    let head = format!("{before}{indent}{keyword}{following}\n");
+                    let known = *dead && indent == "  " && matches!(keyword, "#else" | "#endif");
+                    cells.push((format!("{head}{after}"), head.len(), known));
+                }
+            }
+        }
+    }
+    let grade = |source: &str, from: usize, known: bool| -> Result<(), String> {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let mut fcs = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), source);
+        fcs.retain(|t| t.start >= from);
+        let ours: Vec<NormalisedToken> = lex_with_symbols(source, &HashSet::new())
+            .filter(|(_, span)| span.start >= from)
+            .filter_map(|(tok, span)| {
+                let tok = tok.ok().filter(|t| !is_trivia(t))?;
+                Some(NormalisedToken {
+                    kind: rust_kind_name(&tok),
+                    start: span.start,
+                    end: span.end,
+                })
+            })
+            .collect();
+        let we_reject = !borzoi_cst::parser::parse(source).errors.is_empty();
+        let fcs_rejects = fcs_parse_had_errors(&fcs_ast_batch(tmp.path()));
+        let as_expected = if known {
+            let read_the_dead_lines = fcs.first().is_some_and(|t| t.start == from)
+                && ours.first().is_some_and(|t| t.start > from)
+                && fcs.ends_with(&ours);
+            read_the_dead_lines && fcs_rejects && !we_reject
+        } else {
+            ours == fcs && we_reject == fcs_rejects
+        };
+        if as_expected {
+            return Ok(());
+        }
+        let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
+        Err(format!(
+            "{source:?} (known to diverge: {known})\n  rust: rejects: {we_reject}, {}\n  \
+             fcs:  rejects: {fcs_rejects}, {}",
+            show(&ours),
+            show(&fcs)
+        ))
+    };
+    let failures: Vec<String> = par_map(cells.len(), |i| {
+        let (source, from, known) = &cells[i];
+        grade(source, *from, *known)
     })
     .into_iter()
     .filter_map(Result::err)
