@@ -43,7 +43,7 @@ use std::time::Duration;
 
 use borzoi_msbuild::observed::Observer;
 use borzoi_msbuild::observed::host_fs;
-use borzoi_msbuild::{ProjectFile, SdkResolver, resolve_sdk_in};
+use borzoi_msbuild::{ProjectFile, RollForward, SdkResolver, SdkVersion, VersionSpec, resolve_sdk};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::manifest::{self, Manifest};
 use borzoi_oracle_harness::msbuild_oracle::{
@@ -592,13 +592,18 @@ fn committed_defines(
         "MSBuildUserExtensionsPath".to_string(),
         msbuild_user_extensions_path(&install.environment).to_string(),
     );
-    let running = install.root.join("sdk").join(&install.version);
+    // The `global.json` beside the project pins this version alone.
+    let pinned = VersionSpec::with_version(
+        SdkVersion::parse(&install.version).expect("an installed SDK's version parses"),
+        RollForward::Disable,
+        true,
+    );
     let resolver = |name: &str, observer: &Observer| {
-        resolve_sdk_in(
+        resolve_sdk(
             &install.root,
-            &running,
             None,
             name,
+            Some(&pinned),
             None,
             &borzoi_msbuild::workloads::WorkloadEnvironment {
                 user_dotnet_root: user_dotnet_root.as_deref(),

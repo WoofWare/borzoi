@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use borzoi::observed::HostfxrCounts;
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
 use borzoi::sdk_host::{HostfxrAnswer, HostfxrAsker, Recorder, ResultKey, ask_hostfxr};
 use borzoi::vfs::Nanos;
@@ -133,18 +134,23 @@ enum Entry {
     WithoutDll,
     /// A directory named `dotnet.dll`.
     DllDirectory,
-    /// A link to a directory outside `sdk` holding a `dotnet.dll`.
+    /// A link to the `sdk` entry of the same name in another install, as each
+    /// of Nix's is.
     LinkOut,
+    /// A link to a directory of another version's name, holding a
+    /// `dotnet.dll`.
+    LinkRenamed,
     /// A file of the entry's name.
     File,
 }
 
-const ENTRIES: [Entry; 6] = [
+const ENTRIES: [Entry; 7] = [
     Entry::Absent,
     Entry::WithDll,
     Entry::WithoutDll,
     Entry::DllDirectory,
     Entry::LinkOut,
+    Entry::LinkRenamed,
     Entry::File,
 ];
 
@@ -351,7 +357,7 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
     let highest = (0..NAMES.len() - 1).rev().find(|index| {
         matches!(
             layout.entries[*index],
-            Entry::WithDll | Entry::DllDirectory | Entry::LinkOut
+            Entry::WithDll | Entry::DllDirectory | Entry::LinkOut | Entry::LinkRenamed
         )
     });
     let entry = match highest {
@@ -452,7 +458,7 @@ impl Tree {
         host(&tree.other());
         sdk_dir(&tree.other().join("sdk"), "11.0.100");
         sdk_dir(&s.join("alt-sdk"), "10.0.400");
-        sdk_dir(&s.join("outside"), "10.0.500");
+        sdk_dir(&s.join("outside/sdk"), "10.0.500");
         for level in 0..LEVELS {
             sdk_dir(&tree.alt(level).join("sdk"), "10.0.600");
             std::os::unix::fs::symlink(tree.other().join("dotnet"), tree.alt(level).join("dotnet"))
@@ -519,7 +525,12 @@ impl Tree {
                 std::fs::create_dir_all(path.join("dotnet.dll")).unwrap();
             }
             Entry::LinkOut => {
-                std::os::unix::fs::symlink(self.scratch.join("outside").join("10.0.500"), &path)
+                let outside = self.scratch.join("outside/sdk");
+                sdk_dir(&outside, NAMES[index]);
+                std::os::unix::fs::symlink(outside.join(NAMES[index]), &path).unwrap()
+            }
+            Entry::LinkRenamed => {
+                std::os::unix::fs::symlink(self.scratch.join("outside/sdk/10.0.500"), &path)
                     .unwrap()
             }
             Entry::File => std::fs::write(&path, "").unwrap(),
@@ -780,7 +791,9 @@ fn must_commit_own() -> Vec<Layout> {
 /// choice is; with none, hostfxr is not asked); a linked `sdk`, which
 /// leaves the install for a directory with no runtime, so the host would run
 /// the build on another root's frameworks (#1295) and the model declines
-/// before hostfxr is asked; and a launcher that does not run from the
+/// before hostfxr is asked; a linked entry whose target has another version's
+/// name, which a build takes for the SDK's (#1296), so the model declines there
+/// too; and a launcher that does not run from the
 /// install, where the install's own would commit: every [`must_commit_own`]
 /// layout with its launcher a link to the other install's, and the base with
 /// no launcher, a directory in its place, or a link to a launcher of another
@@ -797,6 +810,20 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
         (
             Layout {
                 sdk_linked: true,
+                ..base()
+            },
+            "declined by the model",
+        ),
+        (
+            Layout {
+                entries: [
+                    Entry::Absent,
+                    Entry::WithDll,
+                    Entry::Absent,
+                    Entry::Absent,
+                    Entry::LinkRenamed,
+                    Entry::Absent,
+                ],
                 ..base()
             },
             "declined by the model",
@@ -1006,9 +1033,9 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
         let Ok(committed) = resolved else { continue };
         let working = host_fs::canonicalize(tree.project_dir()).unwrap();
         let answer = fresh_answer(&tree.root(), &working).unwrap();
-        // The committed directory, spelt as hostfxr spells a pick: through
-        // the real path of the `sdk` directory of whichever root it lies in.
-        let expected = host_fs::canonicalize(committed.parent().unwrap())
+        // The entry of the committed directory's name, spelt as hostfxr spells
+        // a pick: through the real path of the host root's `sdk` directory.
+        let expected = host_fs::canonicalize(tree.root().join("sdk"))
             .unwrap()
             .join(committed.file_name().unwrap());
         assert_eq!(
@@ -1019,7 +1046,7 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
         );
         assert_eq!(
             the_launcher_resolves(&tree),
-            Ok(Some(host_fs::canonicalize(&committed).unwrap())),
+            Ok(Some(committed.clone())),
             "{layout:?}: discovery committed to {}, which the install's launcher does not run",
             committed.display()
         );
@@ -1580,6 +1607,14 @@ fn a_generation_asks_each_question_once() {
             asks,
             "every ask is answered in the server"
         );
+        assert_eq!(
+            counts.hostfxr,
+            HostfxrCounts {
+                asks,
+                answered_in_server: asks
+            },
+            "the generation's counts are its asker's"
+        );
         (counts.evaluations.evaluated, asks)
     };
     assert_eq!(generation(&mut workspace), (2, 2), "two evaluations");
@@ -1588,6 +1623,65 @@ fn a_generation_asks_each_question_once() {
     }
     assert_eq!((asker.spawns(), asker.fallbacks()), (1, 0));
     assert_eq!(asker.answered_in_server() as u64, asker.asks());
+}
+
+/// Two workspaces with askers of their own count their own asks: a
+/// generation of one that asks moves none of the other's counts. And the
+/// in-server count is its own column: `a`'s install holds the devshell's
+/// hostfxr, a listed version in its layout, whose asks the server answers in
+/// its own process; `b`'s holds a higher, unlisted version beside it (a link
+/// to the same library), which the cross-check asks and the server answers
+/// in a fork.
+#[test]
+fn the_ask_counts_of_two_workspaces_do_not_mix() {
+    let tree_a = Tree::build(&base());
+    let mut forked = base();
+    forked.fxr = Fxr::HigherWithLibrary;
+    let tree_b = Tree::build(&forked);
+    let asker_a = HostfxrAsker::new(helper().to_path_buf());
+    let asker_b = HostfxrAsker::new(helper().to_path_buf());
+    let mut a = crate::common::workspace(env(&tree_a.root(), &asker_a));
+    let mut b = crate::common::workspace(env(&tree_b.root(), &asker_b));
+    let generation = |workspace: &mut Workspace, project: Option<&Path>| {
+        workspace.begin_generation(Nanos::of(SystemTime::now()));
+        if let Some(project) = project {
+            assert!(served_pick(workspace, project).is_some(), "{project:?}");
+        }
+        workspace.end_generation().hostfxr
+    };
+    b.begin_generation(Nanos::of(SystemTime::now()));
+    let a_counts = generation(&mut a, Some(&tree_a.project()));
+    assert!(a_counts.asks > 0, "the generation asked");
+    assert_eq!(
+        a_counts,
+        HostfxrCounts {
+            asks: asker_a.asks(),
+            answered_in_server: asker_a.asks()
+        }
+    );
+    assert_eq!(
+        b.end_generation().hostfxr,
+        HostfxrCounts::default(),
+        "a's asks are not b's, though b's generation was open around them"
+    );
+    let b_counts = generation(&mut b, Some(&tree_b.project()));
+    assert!(b_counts.asks > 0, "the generation asked");
+    assert_eq!(
+        b_counts,
+        HostfxrCounts {
+            asks: asker_b.asks(),
+            answered_in_server: 0
+        },
+        "an unlisted version is answered in a fork"
+    );
+    // By the server's fork, not by the fresh helper it falls back to.
+    assert_eq!((asker_b.spawns(), asker_b.fallbacks()), (1, 0));
+    assert_eq!(generation(&mut a, None), HostfxrCounts::default());
+    assert_eq!(
+        asker_a.asks(),
+        a_counts.asks,
+        "b asked nothing through a's asker"
+    );
 }
 
 /// A `global.json` replaced by a FIFO between generations is never opened:

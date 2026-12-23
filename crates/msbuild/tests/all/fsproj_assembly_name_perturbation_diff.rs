@@ -46,6 +46,8 @@ use borzoi_oracle_harness::msbuild_oracle::{
     BUILD_ENVIRONMENT_NAMES, BuildEnvironment, BuildInputs, FscArgsDecline, FscArgsRequest,
     INPUT_NAMES, InputError, fsc_args, msbuild_command, msbuild_user_extensions_path,
 };
+#[cfg(unix)]
+use borzoi_oracle_harness::sdk_layout::ENTRY_ASSEMBLIES;
 use common::SplitMix64;
 use common::assembly_name::{self, Sdks};
 
@@ -2716,52 +2718,52 @@ fn deep_every_perturbation() {
     }
 }
 
-/// `from`'s tree copied to `to`, links followed.
-fn copy_tree(from: &Path, to: &Path) {
+/// The SDK at `from` laid at `to`: its files copied, but for the assemblies no
+/// build starts from, 250 MB that no evaluation reads, which are linked.
+#[cfg(unix)]
+fn copy_sdk(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in host_fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
-        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let (source, name) = (entry.path(), entry.file_name());
+        let target = to.join(&name);
         if host_fs::metadata(&source).unwrap().is_dir() {
-            copy_tree(&source, &target);
+            copy_sdk(&source, &target);
+        } else if source.extension().is_some_and(|ext| ext == "dll")
+            && !ENTRY_ASSEMBLIES.iter().any(|assembly| name == *assembly)
+        {
+            std::os::unix::fs::symlink(&source, &target).unwrap();
         } else {
-            std::fs::write(&target, host_fs::read(&source).unwrap()).unwrap();
+            std::fs::copy(&source, &target).unwrap();
         }
     }
 }
 
-/// A merged .NET install can keep `sdk-manifests` in another tree than its
-/// SDKs. Its manifests are still the install's, not user-local ones: the
-/// plain project commits under an install whose `sdk-manifests` is a copy
-/// and whose every other entry links into the devshell's. Its `sdk/` is a
-/// directory of the root's own, each SDK in it a link, as in a Nix-merged
-/// install: a linked `sdk/` moves the root the .NET host derives, which the
-/// resolver declines (#1295).
+/// A .NET install can keep `sdk-manifests` in another tree than its SDKs. Its
+/// manifests are still the install's, not user-local ones: the plain project
+/// commits under an install that holds the SDK itself and whose every other
+/// entry, `sdk-manifests` among them, links into the devshell's. (An SDK that
+/// is itself a link is the other install's, its manifests with it.)
 #[cfg(unix)]
 #[test]
 fn a_split_install_s_manifests_are_its_own() {
     let tmp = tempfile::TempDir::new().unwrap();
     let base = host_fs::canonicalize(tmp.path()).unwrap();
-    let real = common::dotnet_root_from_env();
+    let (sdk, manifests) = devshell_sdk();
+    assert!(!manifests.is_empty(), "the SDK {sdk} loads no manifest");
+    let real =
+        host_fs::canonicalize(common::dotnet_root_from_env().join("sdk").join(&sdk)).unwrap();
     let split = base.join("dotnet");
-    std::fs::create_dir(&split).unwrap();
-    for entry in host_fs::read_dir(&real).unwrap() {
+    copy_sdk(&real, &split.join("sdk").join(&sdk));
+    for entry in host_fs::read_dir(real.ancestors().nth(2).unwrap()).unwrap() {
         let entry = entry.unwrap();
-        if entry.file_name() == "sdk-manifests" {
-            copy_tree(&entry.path(), &split.join("sdk-manifests"));
-        } else if entry.file_name() == "sdk" {
-            std::fs::create_dir(split.join("sdk")).unwrap();
-            for sdk in host_fs::read_dir(entry.path()).unwrap() {
-                let sdk = sdk.unwrap();
-                std::os::unix::fs::symlink(sdk.path(), split.join("sdk").join(sdk.file_name()))
-                    .unwrap();
-            }
-        } else {
+        if entry.file_name() != "sdk" {
             std::os::unix::fs::symlink(entry.path(), split.join(entry.file_name())).unwrap();
         }
     }
     let dir = base.join("project");
     std::fs::create_dir(&dir).unwrap();
+    assert_eq!(plain_sdk(&split), (sdk, manifests));
     let (project, inputs) = lay_out(&plain_case(), &dir).expect("the plain project lays out");
     restore(&project, &inputs);
     assert_eq!(
@@ -2771,7 +2773,7 @@ fn a_split_install_s_manifests_are_its_own() {
 }
 
 /// An F# project on the Razor SDK imports files the register holds unreached
-/// ([`Gate::NotImported`]), and declines however the resolver spells the .NET
+/// ([`Gate::NotImported`]), and declines however the resolver is given the .NET
 /// install: as the environment names it, canonically, and through a link of
 /// the test's own. Under each spelling the plain project commits, so the
 /// declines are the gate's.
@@ -2824,19 +2826,20 @@ fn not_imported_files_decline_however_the_install_is_spelled() {
 
 /// The SDK the devshell's `dotnet` resolves for a plain project, the one the
 /// sweep grades, and the workload manifest files the project loads with it.
-fn devshell_sdk() -> (String, std::collections::BTreeSet<String>) {
+fn devshell_sdk() -> (String, BTreeSet<String>) {
+    plain_sdk(&common::dotnet_root_from_env())
+}
+
+/// The SDK a plain project resolves from the .NET install at `dotnet_root`, and
+/// the workload manifest files it loads with it.
+fn plain_sdk(dotnet_root: &Path) -> (String, BTreeSet<String>) {
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = host_fs::canonicalize(tmp.path()).unwrap();
     let (project, _) = lay_out(&plain_case(), &dir).expect("the plain project lays out");
     let globals: HashMap<String, String> = HashMap::new();
     let environment = grading_environment();
-    let parsed = assembly_name::evaluate(
-        &project,
-        &globals,
-        &environment,
-        &common::dotnet_root_from_env(),
-    )
-    .expect("the plain project evaluates");
+    let parsed = assembly_name::evaluate(&project, &globals, &environment, dotnet_root)
+        .expect("the plain project evaluates");
     let sdk = resolved_sdk_version(&parsed).expect("the plain project resolves an SDK");
     (sdk, parsed.workload_manifest_files)
 }

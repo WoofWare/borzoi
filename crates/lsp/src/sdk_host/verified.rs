@@ -10,8 +10,10 @@
 //! and the list is exactly that set's versions
 //! (`the_verified_list_is_the_graded_set`). The list has no platform
 //! dimension: each gate run grades the set on its own OS and holds the one
-//! list to what it graded. Every other library is answered in a fork, as
-//! before.
+//! list to what it graded. So a listed version is answered in-process only
+//! on a target that grading set is graded on ([`GRADED_TARGETS`]: the
+//! systems `nix/hostfxr-grading.nix` names); on any other target, and for
+//! every other library, the server answers in a fork.
 //!
 //! Why a server's own process can answer as a fresh helper does, for these
 //! versions: `hostfxr_resolve_sdk2` builds its resolver afresh on each call,
@@ -45,11 +47,64 @@ pub fn verified_hostfxr_versions() -> impl Iterator<Item = &'static str> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-/// Whether the server answers for `library` in its own process: where its
-/// path ends `host/fxr/<version>/` and [`HOSTFXR_LIBRARY`], byte for byte,
-/// with `<version>` a canonical version on the verified list. Read from the
-/// path alone; see the module docs for what that trusts.
+/// A compilation target, as far as the grading set tells targets apart:
+/// its architecture and OS (`std::env::consts`), and its C library
+/// (`target_env`, empty where the target names none).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    pub(crate) arch: &'static str,
+    pub(crate) os: &'static str,
+    pub(crate) env: &'static str,
+}
+
+impl Target {
+    /// The target this crate is built for.
+    const THIS: Target = Target {
+        arch: std::env::consts::ARCH,
+        os: std::env::consts::OS,
+        env: if cfg!(target_env = "gnu") {
+            "gnu"
+        } else if cfg!(target_env = "musl") {
+            "musl"
+        } else {
+            ""
+        },
+    };
+}
+
+/// The targets the grading set is graded on: the systems
+/// `nix/hostfxr-grading.nix` names (`aarch64-darwin` and `x86_64-linux`, the
+/// latter glibc), held to that file by `the_graded_targets_are_the_nix_systems`.
+pub(crate) const GRADED_TARGETS: [Target; 2] = [
+    Target {
+        arch: "aarch64",
+        os: "macos",
+        env: "",
+    },
+    Target {
+        arch: "x86_64",
+        os: "linux",
+        env: "gnu",
+    },
+];
+
+/// Whether the server answers for `library` in its own process: where this
+/// crate's target is one the grading set is graded on (`GRADED_TARGETS`:
+/// aarch64 macOS and x86_64 glibc Linux), and `library` is a listed version
+/// in its layout (`answered_in_server_on`). Read from the path alone; see
+/// the module docs for what that trusts.
 pub fn answered_in_server(library: &HostfxrPath) -> bool {
+    answered_in_server_on(Target::THIS, library)
+}
+
+/// Whether a server built for `target` answers for `library` in its own
+/// process: where `target` is one of [`GRADED_TARGETS`] and `library`'s
+/// path ends `host/fxr/<version>/` and [`HOSTFXR_LIBRARY`], byte for byte,
+/// with `<version>` a canonical version on the verified list.
+fn answered_in_server_on(target: Target, library: &HostfxrPath) -> bool {
+    if !GRADED_TARGETS.contains(&target) {
+        return false;
+    }
     // The layout is read from the bytes, so a `.`, a `..` or a doubled `/`
     // inside it is away from it: such a library is answered in a fork.
     let mut components = library.as_c_str().to_bytes().rsplit(|&b| b == b'/');

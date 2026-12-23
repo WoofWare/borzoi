@@ -2171,7 +2171,8 @@ impl<'r> State<'r> {
     ///
     /// Values verified against `dotnet msbuild -getProperty:…` (10.0.300):
     /// the three path properties equal the version directory —
-    /// `MSBuildExtensionsPath` *with* a trailing separator, the others
+    /// `MSBuildExtensionsPath` *with* a trailing separator, on most SDKs
+    /// ([`toolset_extensions_path_ends_in_a_separator`]), the others
     /// without — `MSBuildSDKsPath` is its `Sdks` child, and
     /// `MSBuildToolsVersion`/`MSBuildRuntimeType` are the fixed strings
     /// `Current`/`Core`. `MSBuildAssemblyVersion` is the toolset's product
@@ -2324,7 +2325,11 @@ impl<'r> State<'r> {
         if !self.lookup.is_bound("MSBuildExtensionsPath")
             && self.trust_of("MSBuildExtensionsPath").is_certain()
         {
-            let toolset_value = format!("{dir}/");
+            let toolset_value = if toolset_extensions_path_ends_in_a_separator(&version_dir) {
+                format!("{dir}/")
+            } else {
+                dir
+            };
             match (
                 &self.env_extensions_path,
                 toolset_honours_env_extensions_path(&version_dir),
@@ -5680,6 +5685,24 @@ enum EnvExtensionsPath {
     Unspecified,
 }
 
+/// Whether the `MSBuildExtensionsPath` of the .NET SDK in `version_dir`, which is
+/// that directory, ends in a separator. The SDK's CLI hands it to MSBuild: as the
+/// app's base directory, which ends in one, before 11.0.100-rc.1, and as the
+/// SDK's directory, which does not, from there on. (Read in dotnet/sdk at the tag
+/// of each prerelease of 11.0.100, and probed under 8.0.131, 8.0.425, 10.0.112,
+/// 10.0.401, 11.0.100-rc.1.26425.128 and 11.0.100. `sdk_directory_probe_diff`
+/// holds the value to a build of every SDK the devshell installs.)
+///
+/// A directory whose name is no version is taken for an earlier SDK's.
+fn toolset_extensions_path_ends_in_a_separator(version_dir: &Path) -> bool {
+    let since = crate::SdkVersion::parse("11.0.100-rc.1").expect("an SDK version");
+    version_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(crate::SdkVersion::parse)
+        .is_none_or(|sdk| sdk < since)
+}
+
 /// Whether this toolset lets an *environment-supplied* `MSBuildExtensionsPath`
 /// stand, keyed on the major version of a canonical .NET SDK version directory
 /// (`…/sdk/<version>`). `None` when the directory does not name a version we
@@ -7951,7 +7974,8 @@ fn collect_element_text(node: Node<'_, '_>) -> Option<String> {
 #[cfg(test)]
 mod toolset_tests {
     use super::{
-        toolset_assembly_version, toolset_sorts_compile_items, toolset_visual_studio_version,
+        toolset_assembly_version, toolset_extensions_path_ends_in_a_separator,
+        toolset_sorts_compile_items, toolset_visual_studio_version,
     };
     use std::path::Path;
 
@@ -7975,6 +7999,28 @@ mod toolset_tests {
             ("/dotnet/sdk/current", true),
         ] {
             assert_eq!(toolset_sorts_compile_items(Path::new(dir)), sorts, "{dir}");
+        }
+    }
+
+    #[test]
+    fn the_extensions_path_loses_its_separator_from_sdk_11_0_100_rc_1() {
+        for (dir, ends) in [
+            ("/dotnet/sdk/8.0.131", true),
+            ("/dotnet/sdk/8.0.425", true),
+            ("/dotnet/sdk/10.0.112", true),
+            ("/dotnet/sdk/10.0.401", true),
+            ("/dotnet/sdk/11.0.100-preview.7.26381.103", true),
+            ("/dotnet/sdk/11.0.100-rc.1.26425.128", false),
+            ("/dotnet/sdk/11.0.100-rc.3.26522.148", false),
+            ("/dotnet/sdk/11.0.100", false),
+            ("/dotnet/sdk/12.0.100", false),
+            ("/dotnet/sdk/current", true),
+        ] {
+            assert_eq!(
+                toolset_extensions_path_ends_in_a_separator(Path::new(dir)),
+                ends,
+                "{dir}"
+            );
         }
     }
 
