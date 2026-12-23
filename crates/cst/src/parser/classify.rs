@@ -685,6 +685,10 @@ pub(super) fn raw_after_lparen_starts_expr(tok: &Token<'_>) -> bool {
 ///   see [`raw_after_lparen_starts_expr`]'s `Op("*")` arm). The *glued* `(*)`
 ///   multiply operator-value is the lexer's dedicated [`Token::LParenStarRParen`]
 ///   token, handled separately.
+/// * **`Amp` (`&`) is included**, but FCS's `operatorName` takes it only as
+///   the `ADJACENT_PREFIX_OP` LexFilter makes of an `&` the next token touches,
+///   so [`super::Parser::paren_op_value_len_at`] also requires the `)` to
+///   start at the `&`'s end: `(&)` and `( &)` name it, `( & )` does not.
 /// * **`DotDot` (`..`) is included** — `(..)` is `op_Range`, but the
 ///   immediate-`)` check keeps `(..3)` an open-ended `IndexRange`.
 /// * `DotDotHat` (`..^`), single `Bar` (`|`), `QMarkQMark` (`??`) and
@@ -702,8 +706,7 @@ pub(super) fn raw_after_lparen_starts_expr(tok: &Token<'_>) -> bool {
 ///   divergence: `(or)` is valid, shipped FSharp.Core source (via SourceLink),
 ///   parses warn-only (FS0086) under FsAutoComplete, and an LSP serving real
 ///   source must read it. See the `Token::Or` arm below and
-///   `docs/fcs-divergences.md`. (`(&)` needs no special arm — `Token::Amp` is
-///   already admitted above; `and` was never an FCS operator name.)
+///   `docs/fcs-divergences.md`. (`and` was never an FCS operator name.)
 pub(super) fn is_paren_operator_name(tok: &Token<'_>) -> bool {
     matches!(
         tok,
