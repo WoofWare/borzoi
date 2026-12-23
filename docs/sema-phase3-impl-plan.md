@@ -1381,8 +1381,8 @@ detailed sub-plan yet, so writing one is the first step of each:
   sequenced ahead of the sound overload slice). **IW-0–IW-2 landed** (interface
   data members + methods + Object for an interface-typed receiver, via the new
   `interface_member_chain`; class/struct receivers unchanged — FCS does not walk
-  their interfaces); **IW-3 (re-declaration hiding, qualified-path precision,
-  inherited dot-completion) is the optional remainder.** Sub-plan (scope, the
+  their interfaces); **IW-3 (re-declaration hiding, qualified-path precision)
+  is the optional remainder.** Sub-plan (scope, the
   interface-DAG soundness rule, and the IW-0–IW-3 staging):
   [`interface-walk-plan.md`](interface-walk-plan.md).
 - **Extension members** — currently out of scope for all of 3.3.
@@ -1393,5 +1393,3 @@ detailed sub-plan yet, so writing one is the first step of each:
   generic args, F# argument-group recovery, attribute projection):
   [`ce-desugaring-plan.md`](ce-desugaring-plan.md).
 - **Units of measure.**
-- **Dot-completion of inherited members** — completion is still exact-entity
-  only and does not offer members reached via the 3.x-inh base-class walk.

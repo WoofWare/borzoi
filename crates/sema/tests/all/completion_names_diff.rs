@@ -133,11 +133,14 @@ fn every_offered_name_is_in_fcs_list_over_the_reference_pack() {
     let offered = offered(ref_pack_env(), None);
     let names: usize = offered.values().map(BTreeSet::len).sum();
     assert!(
-        offered.len() > 2_000 && names > 10_000,
+        offered.len() > 2_000 && names > 30_000,
         "too little is offered to compare: {names} names on {} types",
         offered.len()
     );
-    assert!(offered["System.IO.DirectoryInfo"].contains("Parent"));
+    // Its own, its base's, and `System.Object`'s.
+    for name in ["Parent", "FullName", "GetType"] {
+        assert!(offered["System.IO.DirectoryInfo"].contains(name), "{name}");
+    }
     // All of the pack: FCS's script check references only some of it.
     let bcl = ensure_system_runtime_dll();
     let pack: Vec<PathBuf> = std::fs::read_dir(bcl.parent().expect("reference pack"))

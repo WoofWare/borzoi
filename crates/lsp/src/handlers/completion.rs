@@ -2,10 +2,9 @@
 //!
 //! Stage 3.3b: when the cursor sits **after a dot** in a member access
 //! (`s.`, mid-`s.Le`, `"hi".Le`), offer the **receiver type's public instance
-//! members** — fields, non-indexer readable properties, *and* methods. A
-//! completion list is a set of genuinely-callable candidates, not a type
-//! assertion, so methods belong even though inference (Stage 3.3a) only *types*
-//! data members. The receiver type comes from inference: the receiver's type
+//! members** — fields, non-indexer readable properties, *and* methods. Every
+//! name offered is one F#'s own completion list has, which does not mean that
+//! F# accepts every use of it. The receiver type comes from inference: the receiver's type
 //! *at the access*, where FCS looks the member up
 //! ([`InferredFile::receiver_type_at`]); its [`borzoi_sema::TyKind::Named`] head
 //! is resolved through the project's [`AssemblyEnv`] to the entity's member list.
@@ -17,8 +16,11 @@
 //! the type a later use gives it (`(x.Le, g x)` is FS0072 in FCS, #662's D4).
 //! Only *public instance* members are offered; static members (`Empty`)
 //! need a type-qualified path, not a value receiver, so they are excluded, and
-//! a `private get` / write-only property is excluded (unreadable). No base-class
-//! walk yet — exact-entity members only (as Stage 3.3a).
+//! a `private get` / write-only property is excluded (unreadable). Inherited
+//! members are offered where the receiver's base chain (or, for an interface,
+//! the interfaces it extends) is wholly known, each name from the nearest
+//! level declaring it, and of `System.Object`'s only `GetType` and `ToString`
+//! ([`AssemblyEnv::public_instance_member_names`]).
 //!
 //! **Parse-shape coverage** (probed against the CST — see
 //! `docs/sema-phase3-impl-plan.md` §3.3b). The two *partial-member* shapes parse
