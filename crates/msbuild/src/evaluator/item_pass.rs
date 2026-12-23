@@ -89,9 +89,9 @@ pub(crate) fn item_expression_span(text: &str, from: usize) -> Option<std::ops::
 /// An expanded `Include` as MSBuild spells it before splitting it into items
 /// ([`item_spec::include_spelling`]): on Unix, a Windows-authored
 /// `..\X\X.fsproj` becomes `../X/X.fsproj`. Where that spelling turns on
-/// MSBuild's working directory, the expansion is kept as is, and the backslash
-/// it keeps is what tells an identity's consumers that they cannot know which
-/// path MSBuild holds.
+/// MSBuild's working directory, the expansion is kept as is: a backslash it
+/// keeps is MSBuild's own spelling in a build started in the project's folder,
+/// which the expansion asked, and the walk still declines to hand it on.
 ///
 /// The respelling rewrites separators only, in the escaped domain, as MSBuild
 /// does: an escaped `%5c` stays data.
@@ -1781,9 +1781,9 @@ fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
         .project_references
         .iter()
         .map(|ordered| {
-            // A backslash left in an identity is one whose spelling turns on
-            // MSBuild's working directory (`msbuild_spelling`), or an escaped
-            // one; neither is handed on.
+            // A backslash left in an identity is one MSBuild keeps in a build
+            // started in the project's folder (`msbuild_spelling`), or an
+            // escaped one; neither is handed on.
             let identity = ordered.identity.as_ref().filter(|id| !id.contains('\\'))?;
             Some(EvaluatedItem {
                 identity: identity.clone(),

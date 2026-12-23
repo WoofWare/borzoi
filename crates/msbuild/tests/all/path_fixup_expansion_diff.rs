@@ -15,30 +15,26 @@
 //! A segment named by an absolute path is probed under the root, so the
 //! answer is a fact of the file system. One named relatively is probed under
 //! MSBuild's startup directory (its working directory), for the entry project
-//! and every project it builds alike. No evaluation the LSP serves knows that
-//! directory; the restore cone's does. So each project is evaluated by MSBuild
-//! started from three directories: its own directory, an unrelated directory
+//! and every project it builds alike. So each project is evaluated by MSBuild
+//! started from several directories: its own directory, an unrelated directory
 //! holding none of the generated relative segments (`cwd-empty`), one
 //! holding all of them (`cwd-full`), and one holding each alone (`cwd-seg`,
 //! `cwd-obj`), since each segment is its own question. There are two projects:
-//! `proj-full`,
-//! whose directory holds the segments (a restored project's `obj/`), and
-//! `proj-empty`, whose directory holds none. The contract, for each value we
-//! commit:
+//! `proj-full`, whose directory holds the segments (a restored project's
+//! `obj/`), and `proj-empty`, whose directory holds none. The contract, for
+//! each value we commit:
 //!
 //! - **Served** (no startup directory), with imports (`wi`) or through the
 //!   read probe (`rd`): it equals MSBuild's value started in the project's own
-//!   folder, the start a build of the project takes ([`served_start`]).
+//!   folder, the start a build of the project takes ([`served_start`]), where
+//!   the walk asks each relative probe.
 //! - **Supplied** (the startup directory given, as the restore cone gives it,
 //!   `s:<start>`): it equals MSBuild's value from that directory.
 //! - **The walk that reads no disk** (`pu`, `parse_fsproj`): it equals
-//!   MSBuild's value started in `cwd-empty`, which holds none of the segments.
+//!   MSBuild's value started in `cwd-empty`, which holds none of the segments,
+//!   and it commits nothing a seed's `\` moves.
 //!
-//! The served walk does not meet that contract yet (#993): it takes a
-//! relative probe of project text to miss, which is MSBuild's answer from a
-//! directory holding none of the segments, so where the project's folder
-//! holds the segment it commits the value MSBuild spells otherwise, the SDK's
-//! own `obj\` among them. Two gates therefore stand on it:
+//! Two gates stand on it:
 //!
 //! - **The fixed-seed sweep**
 //!   ([`fixed_seed_sweep_regresses_nothing_main_answers`]) draws every site
@@ -47,10 +43,7 @@
 //!   pinned, point by point, in `tests/manifests/path_fixup_pins.txt`; any
 //!   other wrong claim fails it.
 //! - **The fresh-seed soak** ([`expansions_hold_msbuilds_path_fixup`]) holds
-//!   each claim to the part of the contract the walk meets: MSBuild's value
-//!   where the start it is held to holds no segment ([`Start::all_absent`]),
-//!   and no served commit where MSBuild's value moves while only a seed holds
-//!   a backslash ([`check_all_absent`]).
+//!   each claim to the whole contract too ([`check`]).
 //!
 //! The values are read in property bodies, conditions (on a value read
 //! inline, or through properties that copy it), `Exists`, property functions
@@ -58,8 +51,7 @@
 //! how many points each side commits and how many move with the working
 //! directory, and floors the commits, so a walk that declined every backslash
 //! cannot pass. `sdk_output_paths_moved_by_the_startup_directory_are_pinned`
-//! holds the SDK's own `obj\` and `bin\` to the whole contract and pins what
-//! the walk gets wrong there.
+//! holds the SDK's own `obj\` and `bin\` to the whole contract.
 
 #![cfg(unix)]
 
@@ -222,9 +214,6 @@ const ENVIRONMENT_VALUES: usize = 24;
 struct Start {
     label: &'static str,
     dir: PathBuf,
-    /// Whether the directory holds none of the probed names: the start
-    /// whose answer the walk assumes for every relative probe.
-    all_absent: bool,
     oracle: Oracle,
 }
 
@@ -368,12 +357,11 @@ impl World {
         assert!(!fixture.layout.is_empty(), "the fixture is furnished");
         let starts = STARTS
             .into_iter()
-            .map(|(label, holds)| {
+            .map(|(label, _)| {
                 let dir = fixture.root.join(label);
                 Start {
                     label,
                     oracle: Oracle::spawn_in_dir_with_env(&dir, &fixture.environment),
-                    all_absent: matches!(holds, Holds::Nothing),
                     dir,
                 }
             })
@@ -1052,8 +1040,9 @@ struct Seen {
     theirs: Vec<Option<Vec<String>>>,
     /// Each mode whose claim MSBuild contradicts from some start.
     violations: Vec<Violation>,
-    /// The served modes that commit where MSBuild's answer moves while the
-    /// document's own text holds no `\`, so that only a seed's can move it.
+    /// The walk that reads no disk (`pu`), where it commits while MSBuild's
+    /// answer moves and the document's own text holds no `\`, so that only a
+    /// seed's can move it.
     seed_guesses: Vec<&'static str>,
 }
 
@@ -1094,34 +1083,13 @@ impl GlobCoverage {
     }
 }
 
-/// [`grade`], holding every claim to the whole contract.
+/// [`grade`], holding every claim to the whole contract, and the walk that
+/// reads no disk to no commit where MSBuild's answer moves while only a seed
+/// holds a backslash.
 fn check(world: &mut World, point: &Point) -> Seen {
     let seen = grade(world, point);
     if let Some(violation) = seen.violations.first() {
         panic!("{}", violation.message);
-    }
-    seen
-}
-
-/// [`grade`], holding every claim to the part of the contract the walk meets
-/// while it takes a relative probe of project text to miss (#993): MSBuild's
-/// answer where the start the claim is held to holds no segment
-/// ([`Start::all_absent`]), or wherever MSBuild's answer does not move with
-/// the start, and no served commit where MSBuild's answer moves while only a
-/// seed holds a backslash. A claim contradicted only where its start holds a
-/// segment is the fixed-seed sweep's to pin.
-fn check_all_absent(world: &mut World, point: &Point) -> Seen {
-    let seen = grade(world, point);
-    for violation in &seen.violations {
-        let all_absent = violation.starts.iter().any(|label| {
-            world
-                .starts
-                .iter()
-                .any(|start| start.label == *label && start.all_absent)
-        });
-        if all_absent || !seen.moved {
-            panic!("{}", violation.message);
-        }
     }
     if let Some(mode) = seen.seed_guesses.first() {
         panic!(
@@ -1359,7 +1327,9 @@ fn grade(world: &mut World, point: &Point) -> Seen {
         if mode == counted {
             served = true;
         }
-        if moved && !own_backslash {
+        // The served walks ask the file system where MSBuild would; the walk
+        // that reads none can only decline what a seed's `\` moves.
+        if key == "pu" && moved && !own_backslash {
             seed_guesses.push(key);
         }
         let held_to = [served_start(world, point, key)];
@@ -1443,57 +1413,15 @@ fn the_user_extensions_path_read_into_a_body_commits_msbuilds_value() {
     }
 }
 
-/// The modes MSBuild contradicts at `seen`, each with the starts it is
-/// contradicted from, in a form two runs compare.
-fn wrong_claims(seen: &Seen) -> Vec<(String, Vec<&'static str>)> {
-    seen.violations
-        .iter()
-        .map(|violation| (violation.mode.clone(), violation.starts.clone()))
-        .collect()
-}
-
-/// What the walk claims wrongly where it takes a probe of `segment` to miss
-/// (#993): each mode whose start ([`held_labels`]) holds `segment`, every
-/// served mode at its start and the supplied mode of each of the point's.
-fn wrong_where_present(
-    world: &World,
-    point: &Point,
-    segment: &str,
-) -> Vec<(String, Vec<&'static str>)> {
-    let holds = |label: &str| {
-        world.starts.iter().any(|start| {
-            start.label == label
-                && host_fs::metadata(start.dir.join(segment)).is_ok_and(|m| m.is_dir())
-        })
-    };
-    let supplied = point
-        .starts
-        .iter()
-        .map(|&start| format!("s:{}", world.starts[start].label));
-    MODES
-        .iter()
-        .map(|mode| (*mode).to_owned())
-        .chain(supplied)
-        .filter_map(|mode| {
-            let held = held_labels(world, point, &mode);
-            held.iter()
-                .all(|label| holds(label))
-                .then_some((mode, held))
-        })
-        .collect()
-}
-
 /// #993's shape: a relative `obj\` in project text, compared in a condition
 /// and copied into a property. MSBuild started in a directory holding `obj/`
-/// stores `obj/`; started anywhere else, `obj\`. The walk takes the probe to
-/// miss, so it commits `obj\` and the condition's `FALSE` in every mode, and
-/// MSBuild contradicts both where the start a mode is held to holds `obj/`:
-/// the served walk's, the project's own folder, and each such supplied one.
-/// What does not
-/// move, a path combined from the value and a condition that agrees either
-/// way, it commits rightly. Pinned, so that a fix of #993 shows here.
+/// stores `obj/`; started anywhere else, `obj\`. The walk asks where each
+/// mode's start is: the served walk in the project's folder, which holds
+/// `obj/`, a supplied one in its start, and the walk that reads no disk takes
+/// the probe to miss, as MSBuild in `cwd-empty` does. So every mode commits
+/// MSBuild's value from its start, the moving `P` and `R` among them.
 #[test]
-fn a_relative_backslash_in_project_text_is_committed_as_if_its_probe_missed() {
+fn a_relative_backslash_in_project_text_is_asked_where_each_mode_starts() {
     let mut world = World::for_hand_written(1);
     let xml = "<Project>\n  <PropertyGroup>\n    <P>obj\\</P>\n    <R>FALSE</R>\n    \
                <R Condition=\"'$(P)'=='obj/'\">TRUE</R>\n    <N>$([System.IO.Path]::Combine('$(P)', 'x.dll'))</N>\n    \
@@ -1511,32 +1439,20 @@ fn a_relative_backslash_in_project_text_is_committed_as_if_its_probe_missed() {
             value: "obj\\".to_owned(),
             probes: Vec::new(),
         };
-        let seen = check_all_absent(&mut world, &point);
+        let seen = check(&mut world, &point);
         assert!(seen.served, "{name}: the served walk commits");
         assert_eq!(seen.supplied, 5, "{name}: every supplied start commits");
-        let expected = if seen.moved {
+        if seen.moved {
             moved.push(name);
-            wrong_where_present(&world, &point, "obj")
-        } else {
-            Vec::new()
-        };
-        assert_eq!(
-            wrong_claims(&seen),
-            expected,
-            "{name}: the claims MSBuild contradicts, and from where"
-        );
+        }
     }
     assert_eq!(moved, ["P", "R"], "what moves with the working directory");
 }
 
-/// Grade `xml`, in `proj-full`, read through `read`, and return the claims
-/// MSBuild contradicts there. Every served mode commits, and MSBuild's answer
-/// moves with the start.
-fn wrong_claims_in_project_full(
-    world: &mut World,
-    xml: &str,
-    read: Read,
-) -> Vec<(String, Vec<&'static str>)> {
+/// Grade `xml`, in `proj-full`, read through `read`, holding every claim to
+/// the whole contract: the served walk commits, and MSBuild's answer moves
+/// with the start.
+fn right_in_project_full(world: &mut World, xml: &str, read: Read) {
     let point = Point {
         source: Source::Literal,
         site: Site::Condition,
@@ -1548,56 +1464,40 @@ fn wrong_claims_in_project_full(
         value: "obj\\".to_owned(),
         probes: Vec::new(),
     };
-    let seen = check_all_absent(world, &point);
+    let seen = check(world, &point);
     assert!(seen.served, "{read:?}: the served walk commits\n{xml}");
     assert!(
         seen.moved,
         "{read:?}: MSBuild's answer moves: {:?}\n{xml}",
         seen.theirs
     );
-    let wrong = wrong_claims(&seen);
-    assert_eq!(
-        wrong,
-        wrong_where_present(world, &point, "obj"),
-        "{read:?}: the claims MSBuild contradicts, and from where\n{xml}"
-    );
-    wrong
 }
 
 /// #80's first consumer: `DefineConstants` set under a condition on a
 /// relative `obj\`, read through [`ParsedProject::define_constants`]. MSBuild
-/// started in the project's folder, which holds `obj/`, has `B`; the walk
-/// takes the probe to miss and publishes the certain list `[A]`. Pinned as a
-/// wrong claim, so that a fix of #993 shows here.
+/// started in the project's folder, which holds `obj/`, has `B`, and so does
+/// the served walk, which asks there.
 #[test]
-fn define_constants_under_a_condition_on_a_relative_backslash_is_pinned() {
+fn define_constants_under_a_condition_on_a_relative_backslash_are_msbuilds() {
     let mut world = World::for_hand_written(3);
     let xml = "<Project>\n  <PropertyGroup>\n    <P>obj\\</P>\n    \
                <DefineConstants>A</DefineConstants>\n    \
                <DefineConstants Condition=\"'$(P)'=='obj/'\">B</DefineConstants>\n  \
                </PropertyGroup>\n</Project>\n";
-    let wrong = wrong_claims_in_project_full(&mut world, xml, Read::DefineConstants);
-    assert!(
-        wrong.iter().any(|(mode, _)| mode == "wi"),
-        "the served walk's [A] is wrong from the project's folder: {wrong:?}"
-    );
+    right_in_project_full(&mut world, xml, Read::DefineConstants);
 }
 
 /// #80's second consumer: `AssemblyName` set under a condition on a relative
 /// `obj\`, read through [`ParsedProject::target_name`]. MSBuild started in
-/// the project's folder names the output `Moved`; the walk takes the probe to
-/// miss and names it after the project file. Pinned as a wrong claim.
+/// the project's folder names the output `Moved`, and so does the served
+/// walk.
 #[test]
-fn an_assembly_name_under_a_condition_on_a_relative_backslash_is_pinned() {
+fn an_assembly_name_under_a_condition_on_a_relative_backslash_is_msbuilds() {
     let mut world = World::for_hand_written(4);
     let xml = "<Project>\n  <PropertyGroup>\n    <P>obj\\</P>\n    \
                <AssemblyName Condition=\"'$(P)'=='obj/'\">Moved</AssemblyName>\n  \
                </PropertyGroup>\n</Project>\n";
-    let wrong = wrong_claims_in_project_full(&mut world, xml, Read::TargetName);
-    assert!(
-        wrong.iter().any(|(mode, _)| mode == "wi"),
-        "the served walk's default name is wrong from the project's folder: {wrong:?}"
-    );
+    right_in_project_full(&mut world, xml, Read::TargetName);
 }
 
 /// A `<When>` after one the walk cannot decide (MSBuild compares `É` and `Ê`
@@ -1673,11 +1573,11 @@ fn the_first_when_is_undecided(world: &World) {
 
 /// Each segment is its own question: a condition reading two of them is true
 /// from the start holding one and not the other, which a start holding all or
-/// none never shows. The walk takes both probes to miss and commits `FALSE`,
-/// which MSBuild contradicts from that start alone: the supplied mode given
-/// it. The project's folder holds neither, so the served walk is right.
+/// none never shows. The walk given that start asks both probes there and
+/// commits `TRUE`; the served walk asks in the project's folder, which holds
+/// neither, and commits `FALSE`, as MSBuild started there does.
 #[test]
-fn a_condition_reading_two_segments_is_wrong_only_where_one_is_present() {
+fn a_condition_reading_two_segments_is_asked_of_each_segment() {
     let mut world = World::for_hand_written(2);
     let xml = "<Project>\n  <PropertyGroup>\n    <P>obj\\x</P>\n    <Q>seg\\y</Q>\n    \
                <R>FALSE</R>\n    <R Condition=\"'$(P)'=='obj/x' And '$(Q)'!='seg/y'\">TRUE</R>\n  \
@@ -1707,16 +1607,10 @@ fn a_condition_reading_two_segments_is_wrong_only_where_one_is_present() {
         .map(|(label, _)| *label)
         .collect();
     assert_eq!(truthy, ["cwd-obj"], "MSBuild's answers: {answers:?}");
-    let seen = check_all_absent(&mut world, &point);
+    let seen = check(&mut world, &point);
     assert!(seen.moved);
     assert!(seen.served, "the served walk commits");
     assert_eq!(seen.supplied, 5, "every supplied start commits");
-    let expected: Vec<(String, Vec<&str>)> = vec![("s:cwd-obj".to_owned(), vec!["cwd-obj"])];
-    assert_eq!(
-        wrong_claims(&seen),
-        expected,
-        "the claims MSBuild contradicts"
-    );
 }
 
 /// The deepest climb the generator can compose, a value climbing four levels
@@ -1810,7 +1704,7 @@ fn a_copied_value_is_compared_through_its_copy_template() {
         value: "seg\\a".to_owned(),
         probes: Vec::new(),
     };
-    let seen = check_all_absent(&mut world, &point);
+    let seen = check(&mut world, &point);
     let hit: Vec<&str> = point
         .starts
         .iter()
@@ -1854,7 +1748,7 @@ fn a_glob_that_finds_files_is_graded() {
             value: include.to_owned(),
             probes: Vec::new(),
         };
-        let seen = check_all_absent(&mut world, &point);
+        let seen = check(&mut world, &point);
         let mut globs = GlobCoverage::default();
         globs.count(&point, &seen);
         assert_eq!(globs.found, 1, "{include}{exclude}: graded and found");
@@ -1892,7 +1786,7 @@ fn expansions_hold_msbuilds_path_fixup() {
     let mut census: BTreeMap<(Source, Site), Census> = BTreeMap::new();
     for point in &points {
         let (source, site) = (point.source, point.site);
-        let seen = check_all_absent(&mut world, point);
+        let seen = check(&mut world, point);
         let entry = census.entry((source, site)).or_default();
         entry.points += 1;
         entry.served += usize::from(seen.served);
@@ -1957,7 +1851,7 @@ fn assert_coverage(census: &BTreeMap<(Source, Site), Census>) {
         // the `Exists` arguments; an identity's spelling moves with the
         // working directory, and a quarter of those points commit at least.
         // What the walk claims where a body or a condition moves is pinned by
-        // `a_relative_backslash_in_project_text_is_committed_as_if_its_probe_missed`.
+        // `a_relative_backslash_in_project_text_is_asked_where_each_mode_starts`.
         // What moves at a property function is a result holding a `\`, which
         // the expression evaluator declines whatever the startup directory
         // (`expr::has_unix_backslash`).
@@ -2353,46 +2247,15 @@ fn fixed_seed_sweep_regresses_nothing_main_answers() {
     );
 }
 
-/// What the walk claims wrongly about an SDK project's output paths
-/// ([`sdk_output_paths_moved_by_the_startup_directory_are_pinned`]), as
-/// (mode, name, the start MSBuild contradicts it from). It takes a relative
-/// probe to miss (#993), so it commits `obj\` and `bin\` as MSBuild spells
-/// them from a directory holding neither, served and supplied alike, and the
-/// conditions on them in the project as decided there, so the assembly name
-/// one of them gates, and the target names composed from it, too. The served
-/// walk is held to the project's own folder, a supplied one to its start.
-const SDK_WRONG_CLAIMS: &[(&str, &str, &str)] = &[
-    ("served", "BaseIntermediateOutputPath", "project"),
-    ("supplied", "BaseIntermediateOutputPath", "project"),
-    ("served", "_InitialBaseIntermediateOutputPath", "project"),
-    ("supplied", "_InitialBaseIntermediateOutputPath", "project"),
-    ("served", "BaseOutputPath", "project"),
-    ("supplied", "BaseOutputPath", "project"),
-    ("served", "AssemblyName", "project"),
-    ("supplied", "AssemblyName", "project"),
-    ("served", "TargetName", "project"),
-    ("supplied", "TargetName", "project"),
-    ("served", "TargetFileName", "project"),
-    ("supplied", "TargetFileName", "project"),
-    ("served", "Moved", "project"),
-    ("supplied", "Moved", "project"),
-    ("supplied", "BaseIntermediateOutputPath", "full"),
-    ("supplied", "_InitialBaseIntermediateOutputPath", "full"),
-    ("supplied", "BaseOutputPath", "full"),
-    ("supplied", "AssemblyName", "full"),
-    ("supplied", "TargetName", "full"),
-    ("supplied", "TargetFileName", "full"),
-    ("supplied", "Moved", "full"),
-];
-
 /// The SDK's own `obj\` and `bin\`, held to the whole contract: an SDK project
 /// whose directory holds `obj/` and `bin/` (a restored, built one), evaluated
 /// by MSBuild started in that directory, in one holding neither, and in one
 /// holding both. The served walk is held to the first, and the walk with each
-/// start supplied to that start. `BaseIntermediateOutputPath` and the paths composed from it
-/// move; a condition on one in the project moves with it, and so does the
-/// assembly name it gates. Every claim MSBuild contradicts is pinned in
-/// [`SDK_WRONG_CLAIMS`], the trusted `obj\` among them.
+/// start supplied to that start. `BaseIntermediateOutputPath` and the paths
+/// composed from it move; a condition on one in the project moves with it,
+/// and so does the assembly name it gates. The walk asks where each build
+/// starts, so MSBuild contradicts no claim, and the walk commits
+/// `BaseIntermediateOutputPath` and the assembly name from every start.
 #[test]
 fn sdk_output_paths_moved_by_the_startup_directory_are_pinned() {
     const NAMES: &[&str] = &[
@@ -2461,6 +2324,7 @@ fn sdk_output_paths_moved_by_the_startup_directory_are_pinned() {
     let names: Vec<String> = NAMES.iter().map(|n| (*n).to_owned()).collect();
     let mut answers: Vec<(&str, HashMap<String, String>)> = Vec::new();
     let mut wrong: Vec<(&str, &str, &str)> = Vec::new();
+    let mut committed = Vec::new();
     for (label, dir) in [
         ("project", &project_dir),
         ("elsewhere", &elsewhere),
@@ -2495,11 +2359,36 @@ fn sdk_output_paths_moved_by_the_startup_directory_are_pinned() {
                 }
             }
         }
+        committed.push((
+            label,
+            ["BaseIntermediateOutputPath", "AssemblyName"]
+                .map(|name| claim(&supplied, None, Read::Property(name))),
+        ));
         answers.push((label, answer));
     }
     assert_eq!(
-        wrong, SDK_WRONG_CLAIMS,
+        wrong,
+        [],
         "the claims MSBuild contradicts, by mode, name and start"
+    );
+    let certain = |values: [&str; 2]| values.map(|value| Some(vec![value.to_owned()]));
+    assert_eq!(
+        ["BaseIntermediateOutputPath", "AssemblyName"].map(|name| claim(
+            &served,
+            None,
+            Read::Property(name)
+        )),
+        certain(["obj/", "Moved"]),
+        "what the served walk commits"
+    );
+    assert_eq!(
+        committed,
+        [
+            ("project", certain(["obj/", "Moved"])),
+            ("elsewhere", certain(["obj\\", "App"])),
+            ("full", certain(["obj/", "Moved"])),
+        ],
+        "what the walk supplied with each start commits"
     );
     // The fixture moves what it means to: MSBuild's `obj\` depends on where it
     // starts.

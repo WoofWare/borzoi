@@ -1777,6 +1777,16 @@ pub fn parse_fsproj(
 /// The evaluation asks each file-system query once (see [`observed`]), and
 /// parses every file it imports; [`parse_fsproj_with_imports_reusing`]
 /// reuses the parses of an earlier evaluation.
+///
+/// **Where the build starts.** The evaluation is of a build started in the
+/// project's own folder: MSBuild's Unix path adjustment asks whether a
+/// relative first segment (`obj` of `obj\`) is a directory under its working
+/// directory, and the evaluation asks it there, recording the answer in the
+/// read set. It makes no claim about a build started elsewhere, such as a
+/// solution's folder or a referencing project's: MSBuild uses one start
+/// folder for a whole build, so a reference evaluated in such a build is
+/// asked from the referencing project's folder, not its own.
+/// `$(MSBuildStartupDirectory)` stays undecided all the same.
 pub fn parse_fsproj_with_imports(
     project: &ProjectFile,
     extra_properties: &HashMap<String, String>,
@@ -1912,6 +1922,14 @@ fn parse_fsproj_observed(
         return (Err(error), observer.finish_with_documents().2);
     }
     let project_path = project.path();
+    // The build is taken to start in the folder its caller names, or else in
+    // the project's own: MSBuild's Unix path adjustment asks there whether a
+    // relative first segment is a directory. A build started elsewhere (a
+    // solution's folder, a referencing project's) is outside the claim.
+    let observer = match startup_directory.or_else(|| project_path.parent()) {
+        Some(start) => observer.started_in(start),
+        None => observer,
+    };
     // Detection only: the walk follows the SDK's own imports of the
     // props/targets files, and holds the files found here as the ones the
     // SDK's discovery names by default. The per-kind `ImplicitImportPresent`

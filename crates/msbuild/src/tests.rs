@@ -10852,12 +10852,6 @@ fn msbuild_project_extensions_path_normalises_the_obj_default() {
     // The exact-value gate commits ⇒ MSBPEP is a single determinate, trusted
     // world — the whole point of the keystone (see rationale above).
     assert_eq!(p.properties.get("Marker").map(String::as_str), Some("yes"));
-    // NB `BaseIntermediateOutputPath` stays genuinely fixup-divergent
-    // (`obj\` vs `obj/` by cwd) and is *not* asserted here: it is never consumed
-    // as an exact string in this chain. Its property-table degradation needs a
-    // *two-cwd* table differential that does not yet exist (today's
-    // `fsproj_property_table_diff.rs` is single-cwd); building it is part of
-    // milestone 1 — see `docs/msbuild-unix-path-fixup-plan.md` P3.
 }
 
 /// The leaf-boundary regressions codex found after E1 landed the escaped

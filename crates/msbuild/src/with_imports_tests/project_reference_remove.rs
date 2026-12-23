@@ -194,9 +194,9 @@ fn a_windows_spelling_under_a_parent_segment_is_probed_as_msbuild_respells_it() 
 
 #[test]
 fn a_backslash_spelling_that_turns_on_the_working_directory_declines() {
-    // `A\..\..\A\A.fsproj` is respelled only when `A/` exists under
-    // MSBuild's working directory, so which path `->Exists()` probes is not
-    // the project's to say.
+    // MSBuild respells `A\..\..\A\A.fsproj` only where the folder the build
+    // starts in holds `A/`. The project's own does not, so MSBuild keeps each
+    // `\`, a spelling the walk declines to use.
     let (_tmp, _root, parsed) = layout(&format!(
         r#"  <ItemGroup>
     <ProjectReference Include="A\..\..\A\A.fsproj" />

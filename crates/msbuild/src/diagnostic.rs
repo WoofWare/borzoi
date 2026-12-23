@@ -106,9 +106,9 @@ pub enum DiagnosticKind {
     /// left literal in the substituted output.
     UnsupportedPropertyExpression { expression: String },
     /// MSBuild's Unix path adjustment of an expanded value turns on what the
-    /// evaluation does not know: whether a directory exists relative to the
-    /// directory MSBuild runs in, or (on the path that asks no file system)
-    /// under the root. `value` is the escaped text adjusted: one piece of the
+    /// evaluation does not ask: whether a directory exists relative to the
+    /// directory MSBuild runs in, where the evaluation names none or asks no
+    /// file system, or (on the path that asks none) under the root. `value` is the escaped text adjusted: one piece of the
     /// expansion (a literal run or a reference's value), or the whole of it.
     /// A backslash a reserved, toolset, environment or global property holds
     /// meets the adjustment when it is read, so declining it is what keeps a
