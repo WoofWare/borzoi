@@ -42,8 +42,9 @@
 //! `Bind` called by `let!`), so the uses a text holds cannot be read without
 //! the conversion. Those cells are marked (`converts` of
 //! [`Expected::Refused`]), counted ([`CONVERTIBLE_AND_REFUSED`]), and each is
-//! shown to convert by the oracle's `types` kind, which walks the same tree
-//! and refuses nothing. That a body of every other refused cell uses the
+//! shown to convert by the oracle's test-only `walk-typed-tree` kind, which
+//! walks the same tree as `types` and refuses nothing (`types` refuses what
+//! `check-currencies` does, #1704). That a body of every other refused cell uses the
 //! member is how the cell is built, and is not checked: the walk that would
 //! show it does not return.
 //!
@@ -914,19 +915,22 @@ fn grade(child: &mut BatchChild, directory: &Path, cell: &Cell) -> Option<String
     if !matches!(cell.expected, Expected::Refused { converts: true, .. }) {
         return None;
     }
-    // `types` walks every body of the same tree and refuses nothing, so its
-    // answer shows that FCS converts the text whole.
-    let types: Value = serde_json::from_str(&ask(child, "types", &path, cell))
-        .unwrap_or_else(|e| panic!("{}: the oracle's `types` answer is no JSON: {e}", cell.name));
-    let whole = types["Errors"].as_array().is_some_and(Vec::is_empty)
-        && types["Unconverted"].as_array().is_some_and(Vec::is_empty)
-        && types["Exprs"]
-            .as_array()
-            .is_some_and(|exprs| !exprs.is_empty());
+    // `walk-typed-tree` walks every body of the same tree and refuses
+    // nothing, so its answer shows that FCS converts the text whole.
+    let walk: Value = serde_json::from_str(&ask(child, "walk-typed-tree", &path, cell))
+        .unwrap_or_else(|e| {
+            panic!(
+                "{}: the oracle's `walk-typed-tree` answer is no JSON: {e}",
+                cell.name
+            )
+        });
+    let whole = walk["Errors"].as_array().is_some_and(Vec::is_empty)
+        && walk["Unconverted"].as_array().is_some_and(Vec::is_empty)
+        && walk["Nodes"].as_u64().is_some_and(|nodes| nodes > 0);
     (!whole).then(|| {
-        let shown: String = types.to_string().chars().take(400).collect();
+        let shown: String = walk.to_string().chars().take(400).collect();
         format!(
-            "{}: the cell is built as one FCS converts whole, and `types` does not show it: {shown}",
+            "{}: the cell is built as one FCS converts whole, and `walk-typed-tree` does not show it: {shown}",
             cell.name
         )
     })

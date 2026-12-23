@@ -931,6 +931,20 @@ fn fcs_file_batch_pool() -> &'static BatchPool {
     })
 }
 
+/// Runs `f` with a resident `file-batch` child of the current oracle of its
+/// own, which gives each request `within` and one attempt, for a caller that
+/// must learn soon that a request has no answer: a pool's child waits out the
+/// run's whole child bound, twice. The child holds a count of [`CHILDREN`]
+/// while `f` runs and is ended after it.
+pub fn with_bounded_file_batch_child<T>(
+    within: Duration,
+    f: impl FnOnce(&mut BatchChild) -> T,
+) -> T {
+    let _permit = CHILDREN.permit(evict_an_idle_child);
+    let mut child = spawn_fcs_batch_child(Oracle::Current, "file-batch", within, 1);
+    f(&mut child)
+}
+
 /// [`fcs_file_batch_pool`] over the legacy oracle, for the checks pinned below
 /// [`ORACLE_SUPPORT_FLOOR`].
 fn legacy_file_batch_pool() -> &'static BatchPool {
