@@ -2285,8 +2285,13 @@ impl<'r> State<'r> {
             // `toolset_honours_env_extensions_path`), so it is one of the
             // environment's values, not the toolset's path. The slot stays
             // empty and reads decline.
+            //
+            // Nor is a slot a refused or undecided write emptied the toolset's,
+            // as for `VisualStudioVersion` above: the build holds that write's
+            // value, and one bound here would read as a value.
             if !self.lookup.is_bound(name)
                 && !self.env_property_names.contains(&name.to_ascii_lowercase())
+                && self.trust_of(name).is_certain()
             {
                 // Same provenance as the reserved seeds above: our own paths.
                 self.lookup.insert_computed(name, value);
@@ -2302,7 +2307,11 @@ impl<'r> State<'r> {
         // environment model whose answer depends on the toolset version: see
         // `toolset_honours_env_extensions_path`. Now that an SDK has named the
         // toolset, the value parked in `State::new` can be adjudicated.
-        if !self.lookup.is_bound("MSBuildExtensionsPath") {
+        // So does one a refused or undecided write emptied, as for the names
+        // above.
+        if !self.lookup.is_bound("MSBuildExtensionsPath")
+            && self.trust_of("MSBuildExtensionsPath").is_certain()
+        {
             let toolset_value = format!("{dir}/");
             match (
                 &self.env_extensions_path,
