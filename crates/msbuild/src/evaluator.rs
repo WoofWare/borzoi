@@ -1364,10 +1364,8 @@ struct State<'r> {
     /// certain values, so that its failure to load is MSBuild's
     /// ([`rejection`]). Set for each explicit import, and `false` for any other.
     taken_import_path_certain: bool,
-    /// The kind of group the item pass replays, while it runs: its
-    /// conditions are judged group by group ([`rejection::judge_deferred`]),
-    /// not where the walk evaluates them, and each kind's conditions are
-    /// evaluated at its own [`condition::Site`].
+    /// The kind of group the item pass replays, while it runs: each kind's
+    /// conditions are evaluated at its own [`condition::Site`].
     item_pass: Option<DeferredGroupKind>,
     /// The root each root-surfacing diagnostic stood for, by its index in
     /// `diagnostics`, captured when it was pushed. A diagnostic carries only a

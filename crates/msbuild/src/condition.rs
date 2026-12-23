@@ -226,7 +226,7 @@ impl Reject {
         Judgement::of(None, throws, true)
     }
 
-    /// What the walk's rejection judgement ([`may_throw_on_held`]) makes of a
+    /// What the judgement makes of a
     /// leaf that fails on a value the walk holds and MSBuild need not hold
     /// (`""` for a write the walk refused to compute, or a reserved name it
     /// does not seed). A leaf of a type that rejects that value (a relational
@@ -529,10 +529,8 @@ impl Judgement {
 /// Leaves are judged one at a time, so a contradiction spread across leaves
 /// (`'$(U)' == 'a' And '$(U)' != 'a'`) is unknown. That only ever declines.
 ///
-/// The walk calls [`decide_without`], [`throws_whatever`] and
-/// [`may_throw_on_held`], which answer one question each and walk no further
-/// than it needs; this, the whole judgement the first two and `may_throw`
-/// are held to, is for tests.
+/// The walk calls [`decide_without`], which answers one question and walks
+/// no further than it needs; this, the whole judgement, is for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub fn judge(
     source: &str,

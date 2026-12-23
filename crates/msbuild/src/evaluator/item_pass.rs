@@ -163,9 +163,7 @@ enum DeferredFileKey {
 /// Which construct a [`DeferredItemGroup`] is, deciding both its replay
 /// order and its handler. MSBuild evaluates ALL `<ItemDefinitionGroup>`s
 /// (its pass 2) before ANY `<ItemGroup>` (pass 3), so the replay runs the
-/// definition groups first regardless of document interleaving. A
-/// `<UsingTask>` is MSBuild's pass 4, after every item: only its condition is
-/// judged ([`rejection::judge_deferred`]).
+/// definition groups first regardless of document interleaving.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DeferredGroupKind {
     ItemDefinitionGroup,
