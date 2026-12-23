@@ -44,7 +44,8 @@
 //!
 //! `#else` / `#endif` take no expression. They allow trailing horizontal
 //! whitespace and an optional `// ...` line comment; anything else after
-//! the keyword is `UnexpectedTokensAfterDirective`.
+//! the keyword is `UnexpectedTokensAfterDirective`, over that text. What it
+//! means depends on the `#if` state, so the driver decides it.
 //!
 //! `#nowarn` / `#warnon` swallow the whole line regardless of body shape
 //! (FCS rule is `anywhite* ("#nowarn"|"#warnon") anystring`). There is *no*
@@ -224,6 +225,9 @@ pub enum DirectiveErrorKind {
     /// The expression body parsed unsuccessfully.
     ExpressionParse(ExprParseError),
     /// `#else` / `#endif` had trailing tokens other than a `// ...` comment.
+    /// The error's range is that trailing text, to the line's end: FCS's
+    /// FS1171 span. FCS's lexeme for the directive is the line from its
+    /// start to there.
     UnexpectedTokensAfterDirective,
 }
 
@@ -423,10 +427,12 @@ pub fn recognise_directive(
                     range,
                 }))
             } else {
+                // FCS's lexeme is the keyword with its white space; what is
+                // left of the line is the driver's to read, by the state.
                 Some(Err(DirectiveError {
                     keyword: directive_kind,
                     kind: DirectiveErrorKind::UnexpectedTokensAfterDirective,
-                    range,
+                    range: pos..line_end,
                 }))
             }
         }
@@ -878,6 +884,8 @@ mod tests {
         let err = recognise_directive("#else FOO", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::Else);
         assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
+        // The trailing text, FCS's FS1171 span.
+        assert_eq!(err.range, 6..9);
     }
 
     #[test]
@@ -885,6 +893,7 @@ mod tests {
         let err = recognise_directive("#endif x", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::EndIf);
         assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
+        assert_eq!(err.range, 7..8);
     }
 
     // ---- CRLF and BOM ----
@@ -1575,6 +1584,16 @@ mod tests {
         })
     }
 
+    /// An `#else` / `#endif` line with text after it that no identifier runs
+    /// on into, then arbitrary source.
+    fn arb_trailing_text_line() -> impl Strategy<Value = String> {
+        (
+            "[ \t]{0,2}(#else|#endif)([ \t]{1,2}X|[!(#])[a-z !]{0,4}(\n|\r|\r\n|)",
+            arb_source(),
+        )
+            .prop_map(|(line, rest)| line + &rest)
+    }
+
     proptest! {
         /// Totality: the recogniser never panics on arbitrary input or offset.
         #[test]
@@ -1586,16 +1605,34 @@ mod tests {
         /// within the source and does not cross a line terminator. This is
         /// the structural guarantee Stage 4's driver relies on: it can resume
         /// tokenisation at `range.end` without having stepped over a line
-        /// boundary, regardless of which line ending the source uses.
+        /// boundary, regardless of which line ending the source uses. It starts
+        /// where the line does, but for the text after an `#else` / `#endif`,
+        /// which runs from after the keyword to the line's end.
         #[test]
-        fn range_is_within_line(s in arb_source(), offset in 0usize..80) {
+        fn range_is_within_line(
+            (s, offset) in prop_oneof![
+                (arb_source(), 0usize..80),
+                (arb_trailing_text_line(), Just(0usize)),
+            ],
+        ) {
             if let Some(r) = recognise_directive(&s, offset) {
                 let range = match &r {
                     Ok(ok) => ok.range.clone(),
                     Err(err) => err.range.clone(),
                 };
-                prop_assert_eq!(range.start, offset);
                 prop_assert!(range.end <= s.len());
+                match &r {
+                    Err(e) if e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective => {
+                        let head = s[offset..range.start].trim_matches([' ', '\t']);
+                        prop_assert!(matches!(head, "#else" | "#endif"), "{:?}", head);
+                        prop_assert!(range.start < range.end);
+                        prop_assert!(matches!(
+                            s.as_bytes().get(range.end),
+                            None | Some(b'\n' | b'\r')
+                        ));
+                    }
+                    _ => prop_assert_eq!(range.start, offset),
+                }
                 prop_assert!(range.start <= range.end);
                 prop_assert!(!s[range.start..range.end].contains('\n'));
                 prop_assert!(!s[range.start..range.end].contains('\r'));
