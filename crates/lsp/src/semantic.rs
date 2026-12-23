@@ -5257,8 +5257,14 @@ fn canonicalise_directory(path: &Path, observer: &Observer) -> PathBuf {
 ///
 /// Every per-project cache is keyed by this, and the project is evaluated by
 /// [`Self::as_path`], so a key always names exactly the evaluation it holds.
-/// Lexical normalisation loses nothing, since MSBuild normalises a project's
-/// path the same way (`..` is textual, as in [`lexically_normalize`]).
+/// Normalisation loses nothing where MSBuild takes the spelling
+/// ([`borzoi_msbuild::full_path`]: `..` is textual, as in
+/// [`lexically_normalize`]). A spelling it refuses (on Unix: a backslash, a
+/// NUL, a name that is not UTF-8, a trailing separator, the root) is kept
+/// byte for byte, under a key no spelling it takes can share
+/// ([`crate::paths::PathKey::spelt`]), so its evaluation reaches
+/// [`borzoi_msbuild::ProjectFile::read`], which refuses it, rather than
+/// another project's.
 ///
 /// Equality folds case where the platform does
 /// ([`crate::paths::path_dedup_key`]), matching
@@ -5287,20 +5293,19 @@ impl std::hash::Hash for ProjectId {
 
 impl ProjectId {
     pub fn new(path: &Path) -> Self {
-        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        // On Unix a `\` in the spelling makes the file MSBuild loads depend on
-        // the host (`dotnet msbuild` reads it as `/` before resolving a `..`,
-        // the API after), so such a spelling is kept as it is, where the
-        // project's read refuses it ([`borzoi_msbuild::ProjectFileError::Backslash`]),
-        // rather than collapsed onto another project's identity.
-        let path = if cfg!(unix) && absolute.as_os_str().as_encoded_bytes().contains(&b'\\') {
-            absolute
-        } else {
-            lexically_normalize(&absolute)
-        };
-        ProjectId {
-            identity: crate::paths::path_dedup_key(&path),
-            path,
+        let absolute = absolute_as_spelt(path);
+        match borzoi_msbuild::full_path(&absolute) {
+            Ok(_) => {
+                let path = lexically_normalize(&absolute);
+                ProjectId {
+                    identity: crate::paths::path_dedup_key(&path),
+                    path,
+                }
+            }
+            Err(_) => ProjectId {
+                identity: crate::paths::PathKey::spelt(&absolute),
+                path: absolute,
+            },
         }
     }
 
@@ -5313,6 +5318,22 @@ impl ProjectId {
     pub fn as_path(&self) -> &Path {
         &self.path
     }
+}
+
+/// `path` made absolute with its bytes otherwise kept: on Unix a relative
+/// path is joined to the working directory as written, since
+/// `std::path::absolute` drops a `.` segment there, which could hide a
+/// spelling MSBuild refuses.
+fn absolute_as_spelt(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    if cfg!(unix)
+        && let Ok(cwd) = std::path::absolute(".")
+    {
+        return cwd.join(path);
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 impl std::fmt::Display for ProjectId {
@@ -5433,6 +5454,69 @@ mod tests {
             ProjectId::new(Path::new("/w/App.fsproj"))
         );
         assert_eq!(ProjectId::new(spelt).as_path(), spelt);
+    }
+
+    /// A spelling MSBuild refuses (`borzoi_msbuild::full_path`) keeps its own
+    /// identity: a trailing separator, or a NUL segment a `..` would collapse,
+    /// is not another project's spelling.
+    #[test]
+    fn a_spelling_msbuild_refuses_is_not_collapsed_onto_another_project() {
+        let app = ProjectId::new(Path::new("/w/App.fsproj"));
+        for spelt in ["/w/App.fsproj/", "/w/\0/../App.fsproj", "/w/App.fsproj//"] {
+            let id = ProjectId::new(Path::new(spelt));
+            assert_ne!(id, app, "{spelt:?}");
+            assert_eq!(
+                id.as_path().as_os_str(),
+                std::ffi::OsStr::new(spelt),
+                "{spelt:?} is kept as spelt"
+            );
+        }
+    }
+
+    proptest::proptest! {
+        /// On Unix, two spellings share a project identity only if MSBuild
+        /// takes both (`borzoi_msbuild::full_path`) or they are the same
+        /// bytes; two it takes share one exactly when their full paths are
+        /// equal, and each is evaluated by its full path.
+        #[cfg(unix)]
+        #[test]
+        fn only_spellings_msbuild_takes_share_an_identity(
+            a in proptest::collection::vec(0usize..8, 0..6),
+            b in proptest::collection::vec(0usize..8, 0..6),
+        ) {
+            use std::os::unix::ffi::OsStrExt;
+            const SEGMENTS: [&[u8]; 8] = [
+                b"w", b"App.fsproj", b"..", b".", b"", b"a\\b", b"n\0l", b"\xff",
+            ];
+            let spell = |parts: &[usize]| {
+                let mut bytes = b"/".to_vec();
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 {
+                        bytes.push(b'/');
+                    }
+                    bytes.extend_from_slice(SEGMENTS[*part]);
+                }
+                PathBuf::from(std::ffi::OsStr::from_bytes(&bytes))
+            };
+            let (a, b) = (spell(&a), spell(&b));
+            let (full_a, full_b) = (borzoi_msbuild::full_path(&a), borzoi_msbuild::full_path(&b));
+            if ProjectId::new(&a) == ProjectId::new(&b) {
+                proptest::prop_assert!(
+                    (full_a.is_ok() && full_b.is_ok()) || a.as_os_str() == b.as_os_str(),
+                    "{a:?} and {b:?} share an identity"
+                );
+            }
+            if let Ok(full) = &full_a {
+                let id = ProjectId::new(&a);
+                proptest::prop_assert_eq!(id.as_path(), full.as_path());
+            }
+            if let (Ok(full_a), Ok(full_b)) = (&full_a, &full_b) {
+                proptest::prop_assert_eq!(
+                    full_a == full_b,
+                    ProjectId::new(&a) == ProjectId::new(&b)
+                );
+            }
+        }
     }
 
     /// A project reached through a symlinked directory is not the project at
