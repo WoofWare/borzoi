@@ -45,7 +45,9 @@
 //!   served the degraded single-file note.
 //! - **references**: every location is a use of the same symbol according to
 //!   FCS — ending where FCS's use ends and within it, since FCS spans `A.b`
-//!   from `A` where the handler marks `b` — and no location twice.
+//!   from `A` where the handler marks `b` — and no location twice. A refusal
+//!   with `RequestFailed` is a decline (`grade_error`); every other protocol
+//!   error, and any error to definition or hover, is a divergence.
 //! - **the comparator's word**: where the comparator matched a record in the
 //!   project, go-to-definition at its last character serves that match. If it
 //!   did not, the comparator would be grading an answer no user is shown.
@@ -118,7 +120,7 @@ use std::sync::Arc;
 use borzoi::uri::UriExt as _;
 use serde_json::{Value, json};
 
-use crate::lsp_client::{LspClient, file_uri};
+use crate::lsp_client::{LspClient, ServerError, file_uri};
 use crate::perturb::Perturbed;
 use crate::utf16::{line_starts, offset_of, position_of};
 use crate::{
@@ -238,7 +240,8 @@ impl Expectation {
 /// What a probe's answer came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Outcome {
-    /// Nothing: `null`, or an empty list.
+    /// Nothing: `null`, an empty list, or a references request refused with
+    /// `RequestFailed` (`grade_error`).
     Declined,
     /// definition: FCS's declaration.
     Located,
@@ -717,36 +720,44 @@ fn run_copy(
                 if handler == Handler::References {
                     params["context"] = json!({ "includeDeclaration": true });
                 }
-                let value = match client.request(handler.method(), params) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        report.divergences.push(divergence(
-                            (handler, probe),
-                            format!("the server answered with an error: {error}"),
-                        ));
-                        continue;
-                    }
-                };
                 let mut type_grade = None;
-                let graded = match handler {
-                    Handler::Definition => grade_definition(copy, u, &value),
-                    Handler::Hover => {
-                        grade_hover(copy, target.file, u, byte, &value).map(|(outcome, grade)| {
-                            type_grade = Some(grade);
-                            outcome
-                        })
-                    }
-                    Handler::References => {
-                        grade_references(copy, u, &value).map(|(outcome, locations)| {
-                            if locations.is_empty()
-                                || same_as_first_answer(&mut references_by_symbol, u, locations)
-                            {
-                                outcome
-                            } else {
-                                Outcome::ReferencedDifferently
+                let (graded, answer) = match client.request(handler.method(), params) {
+                    Ok(value) => {
+                        let graded = match handler {
+                            Handler::Definition => grade_definition(copy, u, &value),
+                            Handler::Hover => grade_hover(copy, target.file, u, byte, &value).map(
+                                |(outcome, grade)| {
+                                    type_grade = Some(grade);
+                                    outcome
+                                },
+                            ),
+                            Handler::References => {
+                                grade_references(copy, u, &value).map(|(outcome, locations)| {
+                                    if locations.is_empty()
+                                        || same_as_first_answer(
+                                            &mut references_by_symbol,
+                                            u,
+                                            locations,
+                                        )
+                                    {
+                                        outcome
+                                    } else {
+                                        Outcome::ReferencedDifferently
+                                    }
+                                })
                             }
-                        })
+                        };
+                        (graded, normalise(handler, value))
                     }
+                    Err(error) => match grade_error(handler, &error) {
+                        Ok(outcome) => (Ok(outcome), error_answer(&error)),
+                        Err(detail) => {
+                            report
+                                .divergences
+                                .push(divergence((handler, probe), detail));
+                            continue;
+                        }
+                    },
                 };
                 let outcome = graded.unwrap_or_else(|detail| {
                     report
@@ -796,10 +807,7 @@ fn run_copy(
                             .to_string(),
                     ));
                 }
-                answers.insert(
-                    (target.key.clone(), handler, probe),
-                    normalise(handler, value),
-                );
+                answers.insert((target.key.clone(), handler, probe), answer);
                 report.probes.push(ProbeItem {
                     variant: copy.variant,
                     file: copy.paths[target.file].clone(),
@@ -1227,6 +1235,27 @@ fn grade_hover(
         }
     }
     final_(Outcome::Described, verdict)
+}
+
+/// What a protocol error in answer to `handler` comes to: a decline where it
+/// is a references request refused with `RequestFailed`, by which the server
+/// says it cannot list the symbol's uses, and `Err` (a divergence) for every
+/// other code and every other method.
+fn grade_error(handler: Handler, error: &ServerError) -> Result<Outcome, String> {
+    match handler {
+        Handler::References if error.code == lsp_server::ErrorCode::RequestFailed as i32 => {
+            Ok(Outcome::Declined)
+        }
+        Handler::Definition | Handler::Hover | Handler::References => {
+            Err(format!("the server answered with an error: {error}"))
+        }
+    }
+}
+
+/// A refusal as it is kept among a copy's answers, so the perturbed run holds
+/// its code and text to the original's like any other answer.
+fn error_answer(error: &ServerError) -> Value {
+    json!({ "error": { "code": error.code, "message": error.message } })
 }
 
 /// Grade a references answer, returning its locations for the
@@ -1723,6 +1752,39 @@ mod tests {
             let doubled = records.iter().chain(&records).map(|(s, e, n)| (*s, *e, n.as_str()));
             let once = records.iter().map(|(s, e, n)| (*s, *e, n.as_str()));
             prop_assert_eq!(sample("Teq.fs", doubled, stride), sample("Teq.fs", once, stride));
+        }
+    }
+
+    /// Only a references request refused with `RequestFailed` is a decline:
+    /// another code, or the same code from another handler, is a divergence.
+    #[test]
+    fn only_a_references_request_failed_is_a_decline() {
+        let error = |code: lsp_server::ErrorCode| ServerError {
+            code: code as i32,
+            message: "no list".to_string(),
+        };
+        let request_failed = error(lsp_server::ErrorCode::RequestFailed);
+        assert_eq!(
+            grade_error(Handler::References, &request_failed),
+            Ok(Outcome::Declined)
+        );
+        for code in [
+            lsp_server::ErrorCode::InternalError,
+            lsp_server::ErrorCode::InvalidParams,
+            lsp_server::ErrorCode::ContentModified,
+            lsp_server::ErrorCode::RequestCanceled,
+            lsp_server::ErrorCode::ServerCancelled,
+        ] {
+            assert!(
+                grade_error(Handler::References, &error(code)).is_err(),
+                "references refused with {code:?}"
+            );
+        }
+        for handler in [Handler::Hover, Handler::Definition] {
+            assert!(
+                grade_error(handler, &request_failed).is_err(),
+                "{handler:?} refused with RequestFailed"
+            );
         }
     }
 

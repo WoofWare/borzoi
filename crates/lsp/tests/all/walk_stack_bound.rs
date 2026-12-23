@@ -188,7 +188,9 @@ struct Client {
 
 impl Client {
     /// Send a request and wait for its result, skipping the notifications the
-    /// server sends meanwhile.
+    /// server sends meanwhile. Find-references refusing to list a symbol's
+    /// uses ([`crate::common::is_references_refusal`]) answers `null`; any
+    /// other error fails the test.
     fn request<R: RequestTrait>(&mut self, params: R::Params) -> serde_json::Value {
         let id = RequestId::from(self.next_id);
         self.next_id += 1;
@@ -204,9 +206,15 @@ impl Client {
         loop {
             match self.conn.receiver.recv_timeout(REQUEST_TIMEOUT) {
                 Ok(Message::Response(resp)) if resp.id == id => {
-                    return resp.response_result.unwrap_or_else(|error| {
-                        panic!("{} answered with an error: {error:?}", R::METHOD)
-                    });
+                    return match resp.response_result {
+                        Ok(result) => result,
+                        Err(error)
+                            if crate::common::is_references_refusal(R::METHOD, error.code) =>
+                        {
+                            serde_json::Value::Null
+                        }
+                        Err(error) => panic!("{} answered with an error: {error:?}", R::METHOD),
+                    };
                 }
                 Ok(Message::Response(resp)) => panic!("unexpected response {resp:?}"),
                 Ok(Message::Request(_) | Message::Notification(_)) => {}
