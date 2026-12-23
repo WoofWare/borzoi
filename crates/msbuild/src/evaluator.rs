@@ -1276,12 +1276,13 @@ struct State<'r> {
     package_reference_uncertainties: Vec<PackageReferenceUncertaintyCause>,
     /// The preprocessor-symbol analogue of [`Self::compile_context`]: `true`
     /// while resolving a `<DefineConstants>` write or the `<PropertyGroup>`
-    /// condition gating one, in the project's files and the SDK's, or a
-    /// `<When>` of the project's that decides one. A diagnostic
+    /// condition or `<When>` gating one, in the project's files and the
+    /// SDK's. A diagnostic
     /// [`Self::push`]ed here means the evaluated `$(DefineConstants)` may
     /// diverge from MSBuild, so files would parse under the wrong `#if`
     /// branches. The one write tolerated is the SDK's of `TRACE`, in a
-    /// `<Choose>` the walk leaves undecided ([`handle_choose`]). Content the
+    /// `<Choose>` the walk leaves undecided ([`is_the_sdk_choose_of_trace`]).
+    /// Content the
     /// walk did not enter is not: [`Self::latch_walk_opaque`] withdraws the set
     /// for it.
     define_context: bool,
@@ -4528,6 +4529,11 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
         suffix
     };
     let defines_still_possible = writes_after(&property_group_writes_define_constants);
+    // The SDK adds `TRACE` in a `<Choose>` on whether the list is empty, which
+    // the walk leaves undecided in every project: the list it publishes is
+    // without that symbol, not in doubt for it
+    // ([`crate::ParsedProject::define_constants_uncertain`]).
+    let adds_trace = state.in_sdk_subtree && is_the_sdk_choose_of_trace(node);
     let cpm_still_possible = writes_after(&property_group_writes_cpm_flag);
     let prev_define = state.define_context;
     let prev_package = state.package_context;
@@ -4550,12 +4556,7 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
             choice_stale = attribute(*when, "Condition")
                 .and_then(|condition| state.trust_for_raw(&condition).stale().cloned());
         }
-        // The SDK adds `TRACE` in a `<Choose>` on whether the list is empty,
-        // which the walk leaves undecided in every project: the list it
-        // publishes is without that symbol, not in doubt for it
-        // ([`crate::ParsedProject::define_constants_uncertain`]).
-        state.define_context =
-            prev_define || (!state.in_sdk_subtree && defines_still_possible[index]);
+        state.define_context = prev_define || (defines_still_possible[index] && !adds_trace);
         state.package_context = prev_package || cpm_still_possible[index];
         if cpm_still_possible[index] {
             state.note_package_uncertain_if_condition_uses_sdk_taint(*when);
@@ -4849,6 +4850,49 @@ fn choose_branch_writes(branch: Node<'_, '_>, pred: &dyn Fn(Node<'_, '_>) -> boo
                 .any(|nested| choose_branch_writes(nested, pred)),
             _ => false,
         })
+}
+
+/// Whether `choose` is the F# SDK's write of `TRACE`
+/// (`Microsoft.FSharp.NetSdk.props`), told by all it holds:
+///
+/// ```xml
+/// <Choose>
+///   <When Condition="'$(DefineConstants)' == '' ">
+///     <PropertyGroup><DefineConstants>TRACE</DefineConstants></PropertyGroup>
+///   </When>
+///   <Otherwise>
+///     <PropertyGroup><DefineConstants>$(DefineConstants);TRACE</DefineConstants></PropertyGroup>
+///   </Otherwise>
+/// </Choose>
+/// ```
+///
+/// Whichever branch MSBuild takes, the list gains `TRACE` and nothing else.
+fn is_the_sdk_choose_of_trace(choose: Node<'_, '_>) -> bool {
+    /// The one child element of `node`, if it is a `name`.
+    fn only_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+        let mut children = node.children().filter(Node::is_element);
+        let child = children.next()?;
+        (children.next().is_none() && child.tag_name().name() == name).then_some(child)
+    }
+    let writes = |branch: Node<'_, '_>, value: &str| {
+        only_child(branch, "PropertyGroup")
+            .filter(|group| group.attributes().next().is_none())
+            .and_then(|group| only_child(group, "DefineConstants"))
+            .filter(|write| write.attributes().next().is_none())
+            .and_then(collect_element_text)
+            .is_some_and(|text| text == value)
+    };
+    let branches: Vec<Node<'_, '_>> = choose.children().filter(Node::is_element).collect();
+    let [when, otherwise] = branches[..] else {
+        return false;
+    };
+    when.tag_name().name() == "When"
+        && otherwise.tag_name().name() == "Otherwise"
+        && when.attributes().len() == 1
+        && attribute(when, "Condition")
+            .is_some_and(|condition| condition.trim() == "'$(DefineConstants)' == ''")
+        && writes(when, "TRACE")
+        && writes(otherwise, "$(DefineConstants);TRACE")
 }
 
 /// Taint every property write in an undecided `<Choose>` branch (the

@@ -361,3 +361,93 @@ fn a_doubted_list_is_reported_once_however_often_it_is_read() {
     };
     assert_eq!(causes(2), causes(200));
 }
+
+/// The one undecided write of the list an SDK may make without doubting it is
+/// the F# SDK's of `TRACE`, told by its whole shape. Any other `<Choose>` that
+/// may write the list, in an SDK's files as in a project's, doubts it: MSBuild
+/// may add a symbol the walk does not hold.
+#[test]
+fn only_the_sdk_s_own_choose_of_trace_leaves_the_list_certain() {
+    // Verbatim from `Microsoft.FSharp.NetSdk.props`, SDK 10.0.401.
+    const TRACE: &str = r#"<Choose>
+    <When Condition="'$(DefineConstants)' == '' ">
+      <PropertyGroup>
+        <DefineConstants>TRACE</DefineConstants>
+      </PropertyGroup>
+    </When>
+    <Otherwise>
+      <PropertyGroup>
+        <DefineConstants>$(DefineConstants);TRACE</DefineConstants>
+      </PropertyGroup>
+    </Otherwise>
+  </Choose>"#;
+    let otherwise = "<DefineConstants>$(DefineConstants);TRACE</DefineConstants>";
+    let gate = "'$(DefineConstants)' == '' ";
+    let variants = [
+        (TRACE.to_string(), true),
+        // Another symbol, in either branch.
+        (TRACE.replace(">TRACE<", ">CHECKED<"), false),
+        (TRACE.replace(";TRACE<", ";CHECKED<"), false),
+        (TRACE.replace(";TRACE<", ";TRACE;CHECKED<"), false),
+        // The list dropped, or another write beside it.
+        (TRACE.replace("$(DefineConstants);TRACE", "TRACE"), false),
+        (
+            TRACE.replace(otherwise, &format!("{otherwise}<Other>x</Other>")),
+            false,
+        ),
+        (
+            TRACE.replace(otherwise, &format!("{otherwise}{otherwise}")),
+            false,
+        ),
+        // Another gate, on the group, the write or the branch, or another
+        // branch.
+        (
+            TRACE.replace(gate, "$(DefineConstants.Contains('DEBUG'))"),
+            false,
+        ),
+        (
+            TRACE.replacen(
+                "<PropertyGroup>",
+                "<PropertyGroup Condition=\"'$(Configuration)' == 'Debug'\">",
+                1,
+            ),
+            false,
+        ),
+        (
+            TRACE.replace(
+                "<DefineConstants>TRACE",
+                "<DefineConstants Condition=\"'$(Configuration)' == 'Debug'\">TRACE",
+            ),
+            false,
+        ),
+        (
+            TRACE.replace(
+                "<Otherwise>",
+                "<When Condition=\"'$(Configuration)' == 'Debug'\"><PropertyGroup>\
+                 <DefineConstants>CHECKED</DefineConstants></PropertyGroup></When><Otherwise>",
+            ),
+            false,
+        ),
+        (
+            TRACE[..TRACE.find("<Otherwise>").expect("the block has one")].to_string()
+                + "</Choose>",
+            false,
+        ),
+    ];
+    for (choose, certain) in &variants {
+        for (props, targets) in [(choose.as_str(), ""), ("", choose.as_str())] {
+            let parsed = parse_project(
+                &format!("<Project>{props}</Project>"),
+                &format!("<Project>{targets}</Project>"),
+                &[],
+                &[],
+                "<PropertyGroup><DefineConstants>$(DefineConstants);MINE</DefineConstants>\
+                 </PropertyGroup>",
+            );
+            assert_eq!(!parsed.define_constants_uncertain, *certain, "{choose}");
+        }
+    }
+    // The same block of the project's own is a write of the project's.
+    let parsed = parse_project("<Project/>", "<Project/>", &[], &[], TRACE);
+    assert!(parsed.define_constants_uncertain);
+}

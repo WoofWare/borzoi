@@ -903,8 +903,9 @@ pub struct ParsedProject {
     /// resolution) should refuse and fall back when this is set, since the
     /// wrong branches would otherwise be taken.
     ///
-    /// A `<PropertyGroup>` write in the SDK's own files counts as a project's
-    /// does: one whose gate or value the walk cannot pin raises this. So the
+    /// A write in an SDK's own files counts as a project's does: one whose gate
+    /// or value the walk cannot pin raises this, but for the write of `TRACE`
+    /// below. So the
     /// configuration's symbol (`DEBUG`) is in the list, or the list is doubted.
     ///
     /// **Not in the list, and not flagged** (#1250,
