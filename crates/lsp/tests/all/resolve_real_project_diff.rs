@@ -589,7 +589,10 @@ fn project_resolution_matches_fcs() {
                             // A nested entity named in full — an adjudicated
                             // match, not a rendering gap.
                             tally.asm_match += 1;
-                        } else if &ours.assembly == asm && nested_rendering_gap(&ours, full) {
+                        } else if &ours.assembly == asm
+                            && rendered
+                            && nested_rendering_gap(&ours, full)
+                        {
                             tally.gaps += 1;
                         } else {
                             tally.divergences.push(site(
