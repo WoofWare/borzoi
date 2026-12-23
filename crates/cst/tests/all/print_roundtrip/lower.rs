@@ -520,11 +520,25 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
             BindingHead::Pattern(linear(p)?)
         }
     };
+    // FCS wraps the body of a binding with a return type in an annotation
+    // of that type, which the tree's printing of the return type gives back.
+    let (return_type, body) = match (&b.return_type, &b.expr) {
+        (None, body) => (None, body),
+        (
+            Some(t),
+            NormalisedExpr::Typed {
+                expr: body,
+                ty: wrapped,
+            },
+        ) if wrapped == t => (Some(ty(t)?), &**body),
+        (Some(_), _) => return decline("return type not round the body"),
+    };
     Ok(Binding::new(
         attributes_of(&b.attributes)?,
         b.is_inline,
         head,
-        expr(&b.expr)?,
+        return_type,
+        expr(body)?,
     ))
 }
 

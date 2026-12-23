@@ -379,7 +379,7 @@ fn probe_child() {
         Walk::Print => {
             let pat = shape.nest(leaf("y"), depth);
             let head = BindingHead::Pattern(LinearPat::new(pat));
-            let binding = Binding::new(Vec::new(), false, head, y());
+            let binding = Binding::new(Vec::new(), false, head, None, y());
             let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)));
             let file: ImplFile<DefaultVersion> = ImplFile::AnonModule(
                 ModuleDecls::new(vec![ModuleDecl::Let(bindings)]).expect("one declaration"),
@@ -407,7 +407,7 @@ fn probe_child() {
                 }
                 Site::Decls => {
                     let head = head.expect("the binding's head");
-                    let binding = Binding::new(Vec::new(), false, head, y());
+                    let binding = Binding::new(Vec::new(), false, head, None, y());
                     let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)));
                     // `push` hands a refused declaration back, to be dropped
                     // off the measured stack.

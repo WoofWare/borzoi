@@ -803,7 +803,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 kind: SynStringKind::Regular,
             })),
         }),
-        ty: ret_ty,
+        ty: ret_ty.clone(),
     };
 
     NormalisedDecl::Let {
@@ -820,6 +820,9 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
             self_id: None,
             pat,
             expr,
+            // FCS's `cPrototype` gives `mkSynBinding` the return type as its
+            // `returnInfo`, as well as wrapping the body in it.
+            return_type: written_return_type(Some(ret_ty)),
         }],
     }
 }
@@ -1342,6 +1345,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 // FCS's synthetic head pattern for a `do` binding.
                 pat: NormalisedPat::Const(NormalisedConst::Unit),
                 expr,
+                return_type: None,
             };
             NormalisedMember::LetBindings {
                 is_rec: false,
@@ -1856,18 +1860,17 @@ fn normalise_binding(
         None => NormalisedExpr::Error,
     };
     // A return-type annotation (`let x : T = …`) lives in a sibling
-    // `BINDING_RETURN_INFO` node, but FCS records it by *also* wrapping the
-    // RHS in `SynExpr.Typed(rhs, T)` (`mkSynBindingRhs`, `SyntaxTreeOps.fs:747`)
-    // with the same type — and our FCS-side projector reads only that wrapped
-    // `expr` field. Reconstruct the same wrapper here so both sides agree
-    // without modelling `returnInfo` as a distinct field. The type carries no
-    // `fun`-lambdas, so it doesn't perturb the shared `_argN` counter.
+    // `BINDING_RETURN_INFO` node, FCS's `returnInfo`
+    // ([`NormalisedBinding::return_type`]), and FCS *also* wraps the RHS in
+    // `SynExpr.Typed(rhs, T)` (`mkSynBindingRhs`, `SyntaxTreeOps.fs:791`)
+    // with the same type. Reconstruct the same wrapper here. The type carries
+    // no `fun`-lambdas, so it doesn't perturb the shared `_argN` counter.
     //
     // A *bang* binder (`let! x : T = …`, `AllowTypedLetUseAndBang`) is the
     // exception: FCS's `ceBindingCore` sets `returnInfo` but does **not** wrap
-    // the RHS in `Typed`, so the FCS-side `expr` stays bare. Skip the synthesis
-    // for the bang leading keywords, leaving the return type elided on both
-    // sides (we carry no distinct `returnInfo` field), matching FCS.
+    // the RHS in `Typed`, so the FCS-side `expr` stays bare and the type is
+    // in `return_type` alone.
+    let return_type = written_return_type(b.return_type().map(|ty| normalise_type(&ty)));
     let is_bang = matches!(
         leading_keyword,
         NormalisedLeadingKeyword::LetBang
@@ -1895,6 +1898,7 @@ fn normalise_binding(
             .map(|t| strip_backticks(t.text()).to_string()),
         pat,
         expr,
+        return_type,
     }
 }
 

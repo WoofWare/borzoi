@@ -3071,13 +3071,16 @@ pub fn bindings<V: Version>(
     .boxed()
 }
 
+/// A binding's head, its return type, its body, and what it binds.
+type HeadAndBody<V> = (BindingHead<V>, Option<Type>, Expr<V>, Vec<Var>);
+
 /// One binding, and what it binds.
 fn binding<V: Version>(
     sc: &Sc,
     d: u32,
     module_level: bool,
 ) -> BoxedStrategy<(Binding<V>, Vec<Var>)> {
-    let head_and_body = move |s: Sc| -> BoxedStrategy<(BindingHead<V>, Expr<V>, Vec<Var>)> {
+    let head_and_body = move |s: Sc| -> BoxedStrategy<HeadAndBody<V>> {
         prop_oneof![
         // `let [mutable] [access] x = e`
         2 => (arb_ty(1), any::<bool>(), access(), binder()).prop_flat_map({
@@ -3097,6 +3100,7 @@ fn binding<V: Version>(
                             access,
                             name: ValueName::Ident(name.clone()),
                         },
+                        None,
                         body,
                         vec![var.clone()],
                     )
@@ -3104,10 +3108,11 @@ fn binding<V: Version>(
             }
         }),
         // `let [access] f p q = e`
-        2 => (prop::collection::vec(arb_ty(1), 1..=2), arb_ty(1), access(), binder())
+        // with the return type written on the head or not
+        2 => (prop::collection::vec(arb_ty(1), 1..=2), arb_ty(1), access(), binder(), any::<bool>())
             .prop_flat_map({
                 let s = s.clone();
-                move |(params, ret, access, name)| {
+                move |(params, ret, access, name, typed)| {
                     let parts: Vec<_> = params.iter().map(|t| param::<V>(t, &s, 1)).collect();
                     let parts = parts
                         .prop_filter("a name bound twice", |ps| {
@@ -3133,6 +3138,7 @@ fn binding<V: Version>(
                             ..local(&name, fty.clone())
                         };
                         let name = name.clone();
+                        let return_type = typed.then(|| type_of(&ret));
                         expr::<V>(&ret, &inner, d)
                             .prop_map(move |body| {
                                 (
@@ -3141,6 +3147,7 @@ fn binding<V: Version>(
                                         name: ValueName::Ident(name.clone()),
                                         params: admitted_params(pats.clone()),
                                     },
+                                    return_type.clone(),
                                     body,
                                     vec![var.clone()],
                                 )
@@ -3155,7 +3162,7 @@ fn binding<V: Version>(
                 value::<V>(&t, &s, d, module_level)
                     .prop_map(|body| {
                         let wildcard = LinearPat::new(Pat::Wildcard);
-                        (BindingHead::Pattern(wildcard), body, Vec::new())
+                        (BindingHead::Pattern(wildcard), None, body, Vec::new())
                     })
             }
         }),
@@ -3173,7 +3180,7 @@ fn binding<V: Version>(
                     .prop_flat_map(move |((p, bound), t)| {
                     let vs = vars(&bound);
                     value::<V>(&t, &s, d, module_level)
-                        .prop_map(move |body| (BindingHead::Pattern(p.clone()), body, vs.clone()))
+                        .prop_map(move |body| (BindingHead::Pattern(p.clone()), None, body, vs.clone()))
                 })
             }
         }),
@@ -3195,9 +3202,13 @@ fn binding<V: Version>(
             let attributes = attributes.clone();
             head_and_body(scope).prop_filter_map(
                 "CompiledName on a binding of several values",
-                move |(head, body, vs)| {
-                    compiled_name_fits(&attributes, &head)
-                        .then(|| (Binding::new(attributes.clone(), is_inline, head, body), vs))
+                move |(head, return_type, body, vs)| {
+                    compiled_name_fits(&attributes, &head).then(|| {
+                        (
+                            Binding::new(attributes.clone(), is_inline, head, return_type, body),
+                            vs,
+                        )
+                    })
                 },
             )
         })

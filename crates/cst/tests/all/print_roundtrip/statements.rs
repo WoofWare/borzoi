@@ -921,6 +921,7 @@ fn attribute_table<V: Version>() -> Vec<(&'static str, ImplFile<V>)> {
                 access: None,
                 name: ValueName::Ident(ident(n)),
             },
+            None,
             body,
         )
     };
@@ -942,6 +943,7 @@ fn attribute_table<V: Version>() -> Vec<(&'static str, ImplFile<V>)> {
                 name: ValueName::Ident(ident(n)),
                 params: Params::new(Vec1::new(var("p"), Vec::new())).expect("a parameter"),
             },
+            None,
             name("p"),
         )
     };

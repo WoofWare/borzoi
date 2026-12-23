@@ -380,11 +380,17 @@ impl<V: Version> LocalBindings<V> {
 /// getter, FS2014, which #1554 probed by hand), and compiles it when they
 /// have different types, giving both getters the one name. No test here
 /// writes an assembly.
+///
+/// A return type is written on the head, `let f x : T = e`, which F# reads
+/// otherwise than the same type on the body, `let f x = (e : T)`: in a
+/// recursive group the checker gives the value its return type before it
+/// checks any body, and the annotation on a body only as it checks that body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding<V: Version> {
     attributes: Vec<Attribute<V>>,
     is_inline: bool,
     head: BindingHead<V>,
+    return_type: Option<Type>,
     body: Expr<V>,
 }
 
@@ -394,12 +400,14 @@ impl<V: Version> Binding<V> {
         attributes: Vec<Attribute<V>>,
         is_inline: bool,
         head: BindingHead<V>,
+        return_type: Option<Type>,
         body: Expr<V>,
     ) -> Self {
         Binding {
             attributes,
             is_inline,
             head,
+            return_type,
             body,
         }
     }
@@ -414,6 +422,11 @@ impl<V: Version> Binding<V> {
 
     pub fn head(&self) -> &BindingHead<V> {
         &self.head
+    }
+
+    /// The type written after the head, `let f x : T = …`.
+    pub fn return_type(&self) -> Option<&Type> {
+        self.return_type.as_ref()
     }
 
     pub fn body(&self) -> &Expr<V> {

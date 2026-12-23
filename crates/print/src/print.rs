@@ -221,7 +221,7 @@ impl Printer {
         }
     }
 
-    /// A binding after its `let`/`and` keyword: ` [attrs] [inline] head = body`.
+    /// A binding after its `let`/`and` keyword: ` [attrs] [inline] head [: (T)] = body`.
     fn binding<V: Version>(&mut self, b: &Binding<V>) {
         self.attributes(b.attributes());
         if b.is_inline() {
@@ -260,6 +260,10 @@ impl Printer {
                 self.out.push(' ');
                 self.pat(p.pat());
             }
+        }
+        if let Some(t) = b.return_type() {
+            self.out.push_str(" : ");
+            self.ty(t);
         }
         self.out.push_str(" = ");
         self.expr(b.body());
@@ -1325,7 +1329,7 @@ mod tests {
     }
 
     fn binding(head: BindingHead, body: Expr) -> Binding {
-        Binding::new(Vec::new(), false, head, body)
+        Binding::new(Vec::new(), false, head, None, body)
     }
 
     fn value(n: &str, body: Expr) -> Binding {
