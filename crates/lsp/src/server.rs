@@ -195,6 +195,15 @@ pub struct State {
     /// removed, so one that is fixed and later re-broken reports again. See
     /// [`report_deferral`].
     warned_uncertain_projects: HashMap<crate::paths::PathKey, ProjectReport>,
+    /// What each in-scope project's last deferral refresh was computed from
+    /// ([`DeferralInputs`]): a refresh whose inputs equal these computes
+    /// nothing. Kept apart from [`Self::warned_uncertain_projects`], which
+    /// holds no entry for a project with nothing to report; dropped with it
+    /// when the project leaves scope.
+    deferral_inputs: HashMap<crate::paths::PathKey, DeferralInputs>,
+    /// How many times a project's deferrals have been computed: what
+    /// [`DeferralInputs`] saves, counted.
+    deferral_computations: u64,
     /// Which project each open source buffer belongs to — the scope
     /// [`refresh_project_deferrals`] reports on, as a per-document map so it can
     /// be maintained **incrementally**.
@@ -247,6 +256,8 @@ impl State {
             client_capabilities: None,
             workspace_roots: Vec::new(),
             warned_uncertain_projects: HashMap::new(),
+            deferral_inputs: HashMap::new(),
+            deferral_computations: 0,
             doc_projects: HashMap::new(),
             server_request_seq: 0,
             wants_diagnostic_refresh: false,
@@ -2057,7 +2068,10 @@ struct ProjectReport {
 /// **Everything here is a cached read**, which is what makes per-dispatch
 /// refreshing affordable: the project evaluation is the workspace's memo and the
 /// fold outcome is whatever the last fold recorded, both looked up by an
-/// already-derived [`ProjectId`]. Nothing is evaluated, parsed, or folded to
+/// already-derived [`ProjectId`]. A project whose evaluation and fold outcome
+/// are those its explanation was last computed from ([`DeferralInputs`]) is
+/// not explained again: the explanation is a function of them, so the diff
+/// would find nothing. Nothing is evaluated, parsed, or folded to
 /// answer a question nothing has asked — in particular the fold is never
 /// *provoked* here, so a project's
 /// refusal is reported on the first request that genuinely needs the Compile
@@ -2080,26 +2094,104 @@ fn refresh_project_deferrals(state: &mut State, conn: &Connection) {
             .get(project.identity())
             .map(|report| report.record.clone())
             .unwrap_or_default();
-        let reconciled = {
+        let (reconciled, inputs) = {
             // Read, never provoke: recomputing the fold here would fold every
             // project on every keystroke. `SemanticState::fold` records the
             // outcome wherever it does run, which is whenever a request
-            // actually needs the Compile order.
+            // actually needs the Compile order. The evaluation is read first
+            // whatever happens next: it evaluates a project with no cached
+            // entry.
             let (evaluation, evaluation_id) = state
                 .workspace
                 .project_evaluation_and_id_as_last_confirmed(&project);
             let fold = state.semantic.fold_outcome(&project, evaluation_id);
+            // The deferrals are a function of the evaluation and the fold
+            // outcome alone, and with equal inputs `reconcile` gives back the
+            // record it stored, which `report_deferral` neither resends nor
+            // changes: so a project whose inputs have not moved has nothing
+            // to compute.
+            if state
+                .deferral_inputs
+                .get(project.identity())
+                .is_some_and(|last| last.are(evaluation_id, fold))
+            {
+                continue;
+            }
+            state.deferral_computations += 1;
             // Per capability, not per project: the evaluation always settles the
             // reference-edge verdict, while an unfolded project's *fold* verdict
             // is genuinely unknown and its last one stands.
-            project_deferral::reconcile(
+            let reconciled = project_deferral::reconcile(
                 project_deferral::deferrals(evaluation, fold),
                 &previous,
                 evaluation,
                 fold,
-            )
+            );
+            (reconciled, DeferralInputs::of(evaluation_id, fold))
+        };
+        match inputs {
+            Some(inputs) => state
+                .deferral_inputs
+                .insert(project.identity().clone(), inputs),
+            None => state.deferral_inputs.remove(project.identity()),
         };
         report_deferral(conn, state, &project, reconciled);
+    }
+}
+
+/// What a project's deferrals were computed from: the identity of the
+/// evaluation ([`crate::workspace::EvaluationId`], which no two cached
+/// evaluations share) and the fold outcome, owned, since a refusal can change
+/// under one evaluation id.
+#[derive(Debug)]
+struct DeferralInputs {
+    evaluation: crate::workspace::EvaluationId,
+    fold: FoldInputs,
+}
+
+/// A [`project_deferral::FoldOutcome`], owned.
+#[derive(Debug)]
+enum FoldInputs {
+    Succeeded,
+    Refused(project_deferral::FoldRefusal),
+    Unknown,
+}
+
+impl DeferralInputs {
+    /// The inputs of a computation, or `None` for an evaluation with no
+    /// identity, which no later refresh can be told equal to.
+    fn of(
+        evaluation: Option<crate::workspace::EvaluationId>,
+        fold: project_deferral::FoldOutcome<'_>,
+    ) -> Option<Self> {
+        Some(DeferralInputs {
+            evaluation: evaluation?,
+            fold: match fold {
+                project_deferral::FoldOutcome::Succeeded => FoldInputs::Succeeded,
+                project_deferral::FoldOutcome::Refused(refusal) => {
+                    FoldInputs::Refused(refusal.clone())
+                }
+                project_deferral::FoldOutcome::Unknown => FoldInputs::Unknown,
+            },
+        })
+    }
+
+    /// Whether these are the inputs `evaluation` and `fold` would give,
+    /// compared without cloning.
+    fn are(
+        &self,
+        evaluation: Option<crate::workspace::EvaluationId>,
+        fold: project_deferral::FoldOutcome<'_>,
+    ) -> bool {
+        evaluation == Some(self.evaluation)
+            && match (&self.fold, fold) {
+                (FoldInputs::Succeeded, project_deferral::FoldOutcome::Succeeded)
+                | (FoldInputs::Unknown, project_deferral::FoldOutcome::Unknown) => true,
+                (FoldInputs::Refused(last), project_deferral::FoldOutcome::Refused(now)) => {
+                    last == now
+                }
+                _ => false,
+            }
     }
 }
 
@@ -2162,6 +2254,9 @@ fn forget_projects_out_of_scope(state: &mut State) {
         .collect();
     state
         .warned_uncertain_projects
+        .retain(|identity, _| in_scope.contains(identity));
+    state
+        .deferral_inputs
         .retain(|identity, _| in_scope.contains(identity));
 }
 
@@ -3589,6 +3684,98 @@ mod tests {
     /// nothing. Which a URI is goes by the path it decodes to, the one the
     /// folds and [`Vfs::request_text`] key it by, so an escape in the
     /// extension (`B%2Efs`, path-equal to `B.fs`) changes nothing.
+    /// A deferral refresh recomputes a project's deferrals only when the
+    /// evaluation it is served or its fold outcome moved, or it came back
+    /// into scope (#1212), and every message it sends is the one computing
+    /// them afresh would send.
+    #[test]
+    fn deferrals_are_recomputed_only_when_what_they_read_moved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let project = root.join("Demo.fsproj");
+        let uncertain = |expression: &str| {
+            format!(
+                "<Project>\n  <ItemGroup Condition=\"'$([System.DateTime]::{expression})' != ''\">\n    <Compile Include=\"A.fs\" />\n  </ItemGroup>\n</Project>"
+            )
+        };
+        std::fs::write(&project, uncertain("Now")).unwrap();
+        std::fs::write(root.join("A.fs"), "module A\nlet a = 1\n").unwrap();
+        let a = Uri::from_file_path(root.join("A.fs")).unwrap();
+        let (server, client) = Connection::memory();
+        let mut state = State::default();
+        let sync = |state: &mut State, method: &str, params: serde_json::Value| {
+            handle_notification(
+                state,
+                &server,
+                Notification {
+                    method: method.to_string(),
+                    params,
+                },
+            );
+        };
+        let open = |state: &mut State| {
+            sync(
+                state,
+                DidOpenTextDocument::METHOD,
+                serde_json::json!({ "textDocument": {
+                    "uri": a.as_str(), "languageId": "fsharp", "version": 1,
+                    "text": "module A\nlet a = 1\n",
+                }}),
+            );
+        };
+        // The deferral messages sent since the last call.
+        let shown = || -> Vec<String> {
+            client
+                .receiver
+                .try_iter()
+                .filter_map(|message| match message {
+                    Message::Notification(n) if n.method == ShowMessage::METHOD => {
+                        let params: ShowMessageParams = serde_json::from_value(n.params).unwrap();
+                        Some(params.message)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        open(&mut state);
+        refresh_project_deferrals(&mut state, &server);
+        assert_eq!(state.deferral_computations, 1);
+        let first = shown();
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].contains("Now"), "{}", first[0]);
+        refresh_project_deferrals(&mut state, &server);
+        refresh_project_deferrals(&mut state, &server);
+        assert_eq!(state.deferral_computations, 1, "nothing moved");
+        assert_eq!(shown(), Vec::<String>::new());
+
+        // The project is rewritten, its watch event delivered, and it is
+        // evaluated again, as a request inside a generation would.
+        std::fs::write(&project, uncertain("UtcNow")).unwrap();
+        state.begin_generation();
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(Uri::from_file_path(&project).unwrap())],
+        );
+        state.workspace.symbols_for(&root.join("A.fs"));
+        state.end_generation();
+        refresh_project_deferrals(&mut state, &server);
+        assert_eq!(state.deferral_computations, 2, "the evaluation moved");
+        let moved = shown();
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        assert!(moved[0].contains("UtcNow"), "{}", moved[0]);
+
+        sync(
+            &mut state,
+            DidCloseTextDocument::METHOD,
+            serde_json::json!({ "textDocument": { "uri": a.as_str() } }),
+        );
+        refresh_project_deferrals(&mut state, &server);
+        open(&mut state);
+        refresh_project_deferrals(&mut state, &server);
+        assert_eq!(state.deferral_computations, 3, "back in scope");
+        assert_eq!(shown(), moved, "a project back in scope is told again");
+    }
+
     #[test]
     fn every_source_sync_notification_owes_a_refresh() {
         let (server, _client) = Connection::memory();
