@@ -78,6 +78,9 @@
 //! - **Project-rooted.** The command's working directory is the project
 //!   directory, so `dotnet` resolves the SDK from the project's `global.json`
 //!   (rather than the LSP process's cwd) — the same SDK the evaluator saw.
+//! - **The host's `dotnet`.** The command is the launcher SDK discovery asked
+//!   which SDK a build runs ([`HostLauncher`]), whichever root the project's
+//!   reference packs are read from. Where there is none, nothing is restored.
 //! - **Only from a real directory.** A project whose directory is reached
 //!   through a symlink is declined. MSBuild runs a project's targets with the
 //!   process's working directory set to the project's directory, which the OS
@@ -145,7 +148,7 @@ use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
     ResolvedAssemblies, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
 };
-use crate::sdk_discovery::{ObservedSettings, SdkDiscoveryEnv};
+use crate::sdk_discovery::{HostLauncher, ObservedSettings, SdkDiscoveryEnv};
 use crate::workspace::ServedTfm;
 use borzoi_nuget::dgspec::NuGetIdentity;
 use shadow::{RestoreRecord, ShadowVerdict};
@@ -237,13 +240,15 @@ impl Drop for ScratchDir {
 /// `restore_env` is `None` for callers that must not restore (the observability
 /// / differential surface, which assumes an already-restored project); then this
 /// declines. `Some(env)` supplies the SDK-discovery environment the subprocess
-/// runs under (cache root, dotnet root, PATH, MSBuild-visible variables).
+/// runs under (cache root, dotnet root, PATH, MSBuild-visible variables), whose
+/// host root's `dotnet` it runs ([`HostLauncher`]). `dotnet_root` is the root
+/// the result's reference packs are read from.
 ///
 /// What deciding whether and how to restore reads (the project's real
 /// directory, a `packages.lock.json` beside it, NuGet's settings as far as
-/// the global packages folder, and where that folder lies) is asked through
-/// `observer` (`restore_inputs`). What the `dotnet restore` child reads is
-/// not: the caller records that a restore answered
+/// the global packages folder, where that folder lies, and the launcher) is
+/// asked through `observer` (`restore_inputs`). What the `dotnet restore`
+/// child reads is not: the caller records that a restore answered
 /// (`semantic::EnvReads::unrecorded`).
 pub fn restore_to_scratch_assemblies(
     project: &Path,
@@ -352,13 +357,7 @@ pub fn restore_to_scratch(
         return outcome(RestoreOutcome::TransientFailure);
     };
 
-    let succeeded = match run_offline_restore(
-        &inputs.project,
-        &scratch.path,
-        dotnet_root,
-        &inputs.packages.folder,
-        env,
-    ) {
+    let succeeded = match run_offline_restore(&inputs, &scratch.path, env) {
         RunResult::Succeeded => true,
         RunResult::Declined => false,
         RunResult::Transient => return outcome(RestoreOutcome::TransientFailure),
@@ -529,6 +528,8 @@ fn served_outcome(
 struct RestoreInputs {
     /// The project.
     project: PathBuf,
+    /// The `dotnet` that restores it.
+    launcher: HostLauncher,
     /// The global packages folder NuGet would use for the project, which the
     /// restore is pinned to, and the config files it was computed from.
     packages: GlobalPackagesFolder,
@@ -618,8 +619,20 @@ fn restore_inputs(
         );
         return None;
     }
+    let launcher = match HostLauncher::find(env, observer) {
+        Ok(launcher) => launcher,
+        Err(why) => {
+            tracing::info!(
+                project = %project.display(),
+                why,
+                "on-demand restore declined: there is no `dotnet` to restore with"
+            );
+            return None;
+        }
+    };
     Some(RestoreInputs {
         project: project.to_path_buf(),
+        launcher,
         packages,
     })
 }
@@ -776,10 +789,11 @@ pub enum RestoreGraphSource {
     Restored,
 }
 
-/// The dependency-graph spec of an offline restore of `project`, obtained the
-/// way `source` says, under exactly the SDK, environment and global properties
-/// [`restore_to_scratch_assemblies`] restores with. This is the half-A oracle
-/// of `docs/nuget-dgspec-boundary-plan.md`; the LSP itself never calls it.
+/// The dependency-graph spec of an offline restore of `project` under `env`,
+/// obtained the way `source` says, under exactly the SDK, environment and
+/// global properties [`restore_to_scratch_assemblies`] restores with. This is
+/// the half-A oracle of `docs/nuget-dgspec-boundary-plan.md`; the LSP itself
+/// never calls it.
 ///
 /// It declines what [`restore_to_scratch_assemblies`] declines, including a
 /// project whose directory is reached through a symlink: NuGet drops such a
@@ -787,7 +801,6 @@ pub enum RestoreGraphSource {
 /// would disagree.
 pub fn restore_graph(
     project: &Path,
-    dotnet_root: &Path,
     env: &SdkDiscoveryEnv,
     source: RestoreGraphSource,
 ) -> RestoreGraph {
@@ -816,14 +829,7 @@ pub fn restore_graph(
             (Verb::Restore, written)
         }
     };
-    let Some(cmd) = offline_restore_command(
-        verb,
-        project,
-        &scratch.path,
-        dotnet_root,
-        &inputs.packages.folder,
-        env,
-    ) else {
+    let Some(cmd) = offline_restore_command(verb, &inputs, &scratch.path, env) else {
         return RestoreGraph::TransientFailure;
     };
     match (run_bounded(project, cmd), source) {
@@ -851,24 +857,11 @@ enum RunResult {
 }
 
 /// Run the bounded, offline, entry-only, scratch-redirected restore.
-fn run_offline_restore(
-    project: &Path,
-    scratch: &Path,
-    dotnet_root: &Path,
-    packages_folder: &Path,
-    env: &SdkDiscoveryEnv,
-) -> RunResult {
-    let Some(cmd) = offline_restore_command(
-        Verb::Restore,
-        project,
-        scratch,
-        dotnet_root,
-        packages_folder,
-        env,
-    ) else {
+fn run_offline_restore(inputs: &RestoreInputs, scratch: &Path, env: &SdkDiscoveryEnv) -> RunResult {
+    let Some(cmd) = offline_restore_command(Verb::Restore, inputs, scratch, env) else {
         return RunResult::Transient;
     };
-    run_bounded(project, cmd)
+    run_bounded(&inputs.project, cmd)
 }
 
 fn run_bounded(project: &Path, cmd: Command) -> RunResult {
@@ -893,19 +886,18 @@ enum Verb {
 
 /// The one way this module invokes `dotnet` against a project, whatever the
 /// verb, so every invocation runs under the same SDK, working directory,
-/// environment and global properties: an offline, entry-only restore whose
-/// output lands in `scratch`. The dependency-graph oracle ([`restore_graph`])
-/// relies on that sameness, since what it generates is only restore's input if
-/// MSBuild evaluated the project identically. `None` if the scratch layout
-/// could not be created.
+/// environment and global properties: an offline, entry-only restore of
+/// `inputs` whose output lands in `scratch`. The dependency-graph oracle
+/// ([`restore_graph`]) relies on that sameness, since what it generates is only
+/// restore's input if MSBuild evaluated the project identically. `None` if the
+/// scratch layout could not be created.
 fn offline_restore_command(
     verb: Verb,
-    project: &Path,
+    inputs: &RestoreInputs,
     scratch: &Path,
-    dotnet_root: &Path,
-    packages_folder: &Path,
     env: &SdkDiscoveryEnv,
 ) -> Option<Command> {
+    let project = inputs.project.as_path();
     // An empty local folder used as the *only* restore source. As an MSBuild
     // property this overrides the project's `<RestoreSources>` and the ambient
     // config's feeds alike (the property takes precedence over config sources),
@@ -917,21 +909,7 @@ fn offline_restore_command(
     // directory property) redirects the whole restore output tree into scratch.
     let ext_path = with_trailing_slash(scratch);
 
-    // Invoke the muxer from the discovered SDK root when we can: setting
-    // `DOTNET_ROOT` on the child does not make a `PATH`-resolved muxer use that
-    // root for SDK lookup, so a `dotnet` from a different install could pick the
-    // wrong SDK (or none). Fall back to `PATH` only when the root has no muxer.
-    let dotnet_exe_name = if cfg!(windows) {
-        "dotnet.exe"
-    } else {
-        "dotnet"
-    };
-    let dotnet_exe = dotnet_root.join(dotnet_exe_name);
-    let mut cmd = if Unobserved::Restore.is_file(&dotnet_exe) {
-        Command::new(dotnet_exe)
-    } else {
-        Command::new(dotnet_exe_name)
-    };
+    let mut cmd = Command::new(inputs.launcher.dotnet());
     match verb {
         Verb::Restore => {
             cmd.arg("restore").arg(project).arg("-nologo");
@@ -969,7 +947,7 @@ fn offline_restore_command(
     // use (see the module docs).
     .arg(property_arg(
         "RestorePackagesPath",
-        packages_folder.as_os_str(),
+        inputs.packages.folder.as_os_str(),
     ))
     .arg("-p:RestoreRecursive=false")
     .arg(property_arg("RestoreSources", empty_source.as_os_str()))
@@ -1135,15 +1113,16 @@ mod tests {
         //! `packages.lock.json`; `NuGet.Config` files in the project's
         //! directory, the repository's and the user's, each choosing a global
         //! packages folder inside the repository, outside it, relative to
-        //! itself, or none; and `NUGET_PACKAGES` set inside the repository,
-        //! outside it, or not at all), the read-set soundness sweep perturbs
-        //! every file and link under the tree one at a time, and creates each
-        //! config and lock file the probe looks for. Whenever every answer in
-        //! the read set still stands, probing again decides the same: the
-        //! same project, folder, origin and config files, or the same
-        //! decline. An env built through an on-demand restore carries this
-        //! read set, so a change to any of these with no watch event reaches
-        //! it.
+        //! itself, or none; `NUGET_PACKAGES` set inside the repository,
+        //! outside it, or not at all; and a host root holding its `dotnet`),
+        //! the read-set soundness sweep perturbs every file and link under the
+        //! tree one at a time, creates each config and lock file the probe
+        //! looks for, and links the `dotnet` to another install's. Whenever
+        //! every answer in the read set still stands, probing again decides
+        //! the same: the same project, launcher, folder, origin and config
+        //! files, or the same decline. An env built through an on-demand
+        //! restore carries this read set, so a change to any of these with no
+        //! watch event reaches it.
         use super::super::restore_inputs;
         use crate::sdk_discovery::SdkDiscoveryEnv;
         use borzoi_msbuild::observed::Observer;
@@ -1249,6 +1228,8 @@ mod tests {
             }
             let home = root.join("home");
             std::fs::create_dir_all(&home).unwrap();
+            let dotnet_root = root.join("dotnet");
+            write(&dotnet_root.join("dotnet"), "");
             std::fs::create_dir_all(dir.join("pkgs")).unwrap();
             std::os::unix::fs::symlink(dir.join("pkgs"), root.join("linked-cache")).unwrap();
             for (folder, path) in [
@@ -1267,6 +1248,7 @@ mod tests {
                 dir.join("App.fsproj")
             };
             let env = SdkDiscoveryEnv {
+                dotnet_root: Some(dotnet_root),
                 home_dir: Some(home),
                 nuget_packages_dir: tree.environment.map(|inside| {
                     if inside {
@@ -1356,6 +1338,16 @@ mod tests {
             }
         }
 
+        /// The edits that make the host root's `dotnet` a link to another
+        /// install's.
+        fn another_install_s_dotnet(root: &Path) -> Vec<Edit> {
+            let (ours, theirs) = (root.join("dotnet/dotnet"), root.join("other/dotnet"));
+            vec![
+                Edit::Write(theirs.clone(), Vec::new()),
+                Edit::Link(ours, theirs),
+            ]
+        }
+
         /// Sweep the probe's read set over `tree` (see the module docs).
         fn sweep(tree: &Tree) {
             {
@@ -1366,7 +1358,7 @@ mod tests {
                 let compute = || {
                     let observer = Observer::new();
                     let decided = restore_inputs(&project, &env, &observer)
-                        .map(|inputs| (inputs.project, inputs.packages));
+                        .map(|inputs| (inputs.project, inputs.launcher, inputs.packages));
                     (decided, observer.finish().0)
                 };
                 let created = |path: PathBuf, text: String| Perturbation {
@@ -1405,6 +1397,10 @@ mod tests {
                             Edit::Link(root.join("linked-cache"), root.join("outside")),
                         ],
                     },
+                    Perturbation {
+                        why: Why::Extra,
+                        edits: another_install_s_dotnet(&root),
+                    },
                     // The project's directory made a symlink to a copy
                     // elsewhere, or, through the link, made a real one.
                     if tree.linked {
@@ -1439,8 +1435,9 @@ mod tests {
 
         /// Each input the probe decides by, moved on its own, moves the
         /// decision (so the generated sweep's agreement is not vacuous): a
-        /// lock file created, and a project config choosing a folder inside
-        /// the project's directory.
+        /// lock file created, a project config choosing a folder inside the
+        /// project's directory, and the host root's `dotnet` linked to another
+        /// install's, or gone.
         #[test]
         fn the_probes_inputs_move_its_decision() {
             let tmp = tempfile::TempDir::new().unwrap();
@@ -1467,6 +1464,14 @@ mod tests {
                 !decide(),
                 "a folder inside the project's directory declines"
             );
+            std::fs::remove_file(dir.join("NuGet.Config")).unwrap();
+            assert!(decide(), "precondition: restored again");
+            let ours = root.join("dotnet/dotnet");
+            write(&root.join("other/dotnet"), "");
+            std::fs::remove_file(&ours).unwrap();
+            assert!(!decide(), "no `dotnet` to restore with declines");
+            std::os::unix::fs::symlink(root.join("other/dotnet"), &ours).unwrap();
+            assert!(!decide(), "another install's `dotnet` declines");
         }
     }
 

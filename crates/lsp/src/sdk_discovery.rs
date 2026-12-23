@@ -47,10 +47,9 @@
 //! or no canonical version in `R/host/fxr`.
 //!
 //! hostfxr is asked as the launcher `R/dotnet` asks it, and that is the
-//! launcher a build is started with (the LSP's own on-demand restore and C#
-//! sidecar start it). But the muxer finds its install from its own real
-//! path, not from R: a `R/dotnet` that links to another install's launcher
-//! runs that install's hostfxr and SDKs (#1620). So before asking, the
+//! launcher a build is started with. But the muxer finds its install from its
+//! own real path, not from R: a `R/dotnet` that links to another install's
+//! launcher runs that install's hostfxr and SDKs (#1620). So before asking, the
 //! cross-check declines unless `R/dotnet`'s real path is a regular file named
 //! `dotnet` whose directory is R's real path (a copy or a hard link placed in
 //! R runs from R, and so does R itself reached through a link); a launcher
@@ -59,16 +58,17 @@
 //! file does. Where the launcher runs from another install, discovery does
 //! not ask that install: it declines.
 //!
-//! The LSP's builds for a pick start the launcher of the install root the
-//! pick lies in (`crate::workspace::Workspace::dotnet_root_for_project`),
-//! or the `dotnet` on `PATH` where that root has none. hostfxr's answer is a
-//! build's only where that launcher is the one asked about, so the
-//! cross-check also declines every pick whose root is not R (#1622): a pick
-//! from another root a `global.json`'s `sdk.paths` lists would be built with
-//! that root's `dotnet` or the `PATH` one, either of which may run another
-//! install's SDKs. A root spelt as R is R, with no read; any other is
-//! compared with R by real path, read through the observer. So every pick
-//! discovery commits lies in R, whose launcher runs from R.
+//! The LSP starts every build it runs (the on-demand restore, the C# sidecar)
+//! with that launcher, under the same condition ([`HostLauncher`]), and with
+//! no other: not with the `dotnet` of the root a project's reference packs are
+//! read from, nor with one on `PATH`, either of which may run another
+//! install's SDKs (#1622). So hostfxr's answer is those builds' too.
+//!
+//! The cross-check also declines every pick whose root is not R, one from
+//! another root a `global.json`'s `sdk.paths` lists, though R's launcher would
+//! run it (#1664). A root spelt as R is R, with no read; any other is compared
+//! with R by real path, read through the observer. So every pick discovery
+//! commits lies in R, whose launcher runs from R.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -952,13 +952,10 @@ impl SdkDiscovery {
                 picked.display()
             );
         };
-        // A build of the pick is started with the launcher of the root it lies
-        // in, or the `PATH` one where that root has none: hostfxr's answer
-        // about R is known to be the build's only where that root is R
-        // (#1622). With no host root, `ask_hostfxr` declines. This also
-        // declines a pick that build would run (a root listed before
-        // `$host$`, one whose own launcher reads `$host$` as itself, or one
-        // with no launcher where the `PATH` one is R's), which is #1664's.
+        // Only the host root's picks are committed. A build is started with
+        // R's launcher whichever root the pick lies in, and would run one from
+        // another root, so this declines more than it must (#1664). With no
+        // host root, `ask_hostfxr` declines.
         if let Some(host) = self.host_root.as_deref()
             && let Err(why) = is_the_host_root(root, host, observer)
         {
@@ -969,10 +966,8 @@ impl SdkDiscovery {
             );
             return Err(SdkResolveError::UnsupportedLayout {
                 reason: format!(
-                    "the SDK {} lies outside the .NET host's install, whose hostfxr is \
-                     the one asked about it; a build of it starts that root's own `dotnet`, \
-                     or the `PATH` one, and discovery cannot confirm that launcher runs this \
-                     SDK: {why}",
+                    "the SDK {} lies outside the .NET host's install, and only that \
+                     install's own SDKs are served: {why}",
                     picked.display()
                 ),
             });
@@ -1251,14 +1246,52 @@ fn resolve_dotnet_root(env: &SdkDiscoveryEnv, observer: &Observer) -> Option<Pat
     })
 }
 
+/// The launcher every build the LSP runs is started with (the on-demand
+/// restore, the C# sidecar): the host root's own `dotnet`, where it runs from
+/// that root.
+///
+/// It is the launcher the host cross-check asks hostfxr about (the module
+/// documentation), so a build started with it runs the SDK hostfxr names. It
+/// says nothing of where that SDK, or the reference packs a build reads, lie,
+/// and neither of those chooses it: another root's `dotnet`, or one found on
+/// `PATH`, may run another install's SDKs (#1622).
+///
+/// It is named by the real path of the install it runs from, so two are equal
+/// only where they run from the same one: a link that names the host root can
+/// come to lead to another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostLauncher {
+    install: PathBuf,
+}
+
+impl HostLauncher {
+    /// The launcher under `env`, or why there is none to start a build with:
+    /// `env` names no host root (`resolve_dotnet_root`), or the root's `dotnet`
+    /// does not run from it (`launcher_runs_from`). Every query goes through
+    /// `observer`.
+    pub fn find(env: &SdkDiscoveryEnv, observer: &Observer) -> Result<Self, String> {
+        let root = resolve_dotnet_root(env, observer).ok_or(
+            "no .NET install is named: `DOTNET_ROOT` is unset, and no `dotnet` on `PATH` lies \
+             beside an `sdk` directory",
+        )?;
+        let install = launcher_runs_from(&root, observer)?;
+        Ok(Self { install })
+    }
+
+    /// The install root it runs from, by its real path.
+    pub fn install(&self) -> &Path {
+        &self.install
+    }
+
+    /// The program to start.
+    pub fn dotnet(&self) -> PathBuf {
+        self.install.join(DOTNET_BIN)
+    }
+}
+
 /// `Ok` where `root`, an `sdk.paths` root discovery picked an SDK in, is the
 /// host root `host`: the same spelling, or, read through `observer`, the
 /// same real path. Otherwise why it is not, or why that cannot be said.
-///
-/// A build of a pick in `root` starts `root/dotnet`, or the `dotnet` on
-/// `PATH` where that is no file. Where `root` is `host`, `root/dotnet` is
-/// `host/dotnet`, which [`launcher_runs_from`] then holds to running from
-/// `host`; anywhere else it is a launcher hostfxr was not asked about.
 fn is_the_host_root(root: &Path, host: &Path, observer: &Observer) -> Result<(), String> {
     use borzoi_msbuild::observed;
     if root == host {
@@ -1284,8 +1317,9 @@ fn is_the_host_root(root: &Path, host: &Path, observer: &Observer) -> Result<(),
     }
 }
 
-/// `Ok` where the launcher the host root `root` names, `root/dotnet`, runs
-/// from `root`; otherwise why it does not, or why that cannot be said.
+/// The real path of the host root `root`, where the launcher it names,
+/// `root/dotnet`, runs from it; otherwise why it does not, or why that cannot
+/// be said.
 ///
 /// The muxer finds its install from its own real path, not from the path it
 /// was started by: it loads the hostfxr of that directory, which resolves
@@ -1298,7 +1332,7 @@ fn is_the_host_root(root: &Path, host: &Path, observer: &Observer) -> Result<(),
 ///
 /// Every query goes through `observer`: the launcher's real path, what it
 /// is, and `root`'s real path.
-fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<(), String> {
+fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<PathBuf, String> {
     use borzoi_msbuild::observed::{self, EntryKind};
     let launcher = root.join(DOTNET_BIN);
     let real = observed::canonicalize(observer, &launcher).map_err(|failure| {
@@ -1339,7 +1373,7 @@ fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<(), String> {
             real.display()
         ));
     }
-    Ok(())
+    Ok(real_root)
 }
 
 /// Lexical normalisation: drop `.`, pop on `..`, preserve everything

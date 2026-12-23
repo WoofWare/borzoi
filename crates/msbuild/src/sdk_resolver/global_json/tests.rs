@@ -1806,3 +1806,24 @@ fn a_pin_is_accepted_exactly_when_its_spelling_is_modelled() {
     );
     assert!(refused.get() >= 20, "few pins refused: {}", refused.get());
 }
+
+#[test]
+fn the_refusal_of_a_pin_states_the_lower_case_rule() {
+    let err = parse_global_json(r#"{"sdk":{"version":"11.0.100-RC.10"}}"#).unwrap_err();
+    assert_eq!(
+        err,
+        GlobalJsonError::UnmodelledVersion("11.0.100-RC.10".to_owned())
+    );
+    let message = err.to_string();
+    assert!(message.contains("lower case"), "{message}");
+    assert!(message.contains("prerelease identifier"), "{message}");
+}
+
+#[test]
+fn the_refusal_of_a_pin_states_the_ascii_digit_rule() {
+    let version = "11.0.\u{ff11}\u{ff10}\u{ff10}";
+    let err = parse_global_json(&format!(r#"{{"sdk":{{"version":"{version}"}}}}"#)).unwrap_err();
+    assert_eq!(err, GlobalJsonError::UnmodelledVersion(version.to_owned()));
+    let message = err.to_string();
+    assert!(message.contains("each number ASCII digits"), "{message}");
+}

@@ -12,7 +12,9 @@ MSBuild targets). One native call needs no opt-in: `sdk_host` asks the
 install root SDK discovery found which SDK its own `libhostfxr` resolves,
 loading that library in a helper child (or in a resident one,
 `__hostfxr-serve`, which `sdk_host::ResidentHostfxr` keeps one of, asking a
-fresh helper wherever it does not answer). The resident one forks for each
+fresh helper wherever it does not answer, within one 10 s budget for the
+whole ask's waits, so a server that spends it gets no fallback and gives no
+answer). The resident one forks for each
 call, except for a hostfxr version on `sdk_host/verified_hostfxr.txt`, which
 it calls in its own process: a version reaches that list only by being
 graded against fresh helpers (`tests/all/sdk_host_verified.rs`), and the
@@ -31,11 +33,11 @@ guard there is out of domain. What is checked is that the root's own
 `dotnet` runs from the root (its real path a regular file named `dotnet` in
 the root's real directory): the muxer finds its install from its own real
 path, so discovery declines every pick of a root whose launcher links to
-another install's (#1620). The LSP's builds start the launcher of the root
-the pick lies in, so discovery also declines every pick outside the host
-root: one from another `sdk.paths` root would be built with that root's
-`dotnet` or the `PATH` one, which the cross-check cannot confirm runs it
-(#1622).
+another install's (#1620). Every build the LSP runs is started with that
+launcher or not at all (`sdk_discovery::HostLauncher`), whichever root the
+project's reference packs are read from (#1622). Discovery also declines
+every pick outside the host root, one from another `sdk.paths` root, though
+that launcher would run it (#1664).
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

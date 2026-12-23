@@ -279,12 +279,10 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
 fn sdk_paths_repo_local_sdk_outside_the_host_root_declines() {
     // The fixture of `sdk_paths_resolves_repo_local_sdk_for_defines` with
     // its own host, `<tmp>/dotnet`, which holds no SDK: the pick is the
-    // repo-local install's, outside the host root, which a build would
-    // start with its own launcher, which the host cross-check cannot
-    // confirm runs it (#1622). Discovery declines it as outside the host
-    // root, so FROM_LOCAL is absent. The host holds no SDK, so the verdict is
-    // asserted itself: a resolver that skipped the relative entry would
-    // answer `NotFound` and drop FROM_LOCAL too.
+    // repo-local install's, which discovery declines as outside the host
+    // root (#1664), so FROM_LOCAL is absent. The host holds no SDK, so the
+    // verdict is asserted itself: a resolver that skipped the relative entry
+    // would answer `NotFound` and drop FROM_LOCAL too.
     let tmp = TempDir::new().unwrap();
     let (file, env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
     let resolved = SdkDiscovery::for_project(

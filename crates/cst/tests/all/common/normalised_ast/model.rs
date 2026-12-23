@@ -962,6 +962,21 @@ pub enum NormalisedArgPats {
     NamePatPairs(Vec<(String, NormalisedPat)>),
 }
 
+/// The explicit type-parameter list of a value or member, `<'a, 'b, .. when
+/// …>` — FCS's `SynValTyparDecls(Some typars, canInfer)`. One that declares
+/// nothing, `let f< > x = x`, is a list and not the absence of one: F# gives
+/// `f` no type parameter it did not declare, where it generalises `let f x =
+/// x`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalisedValTypars {
+    pub typars: Vec<NormalisedTypar>,
+    /// The `when` constraints inside the brackets.
+    pub constraints: Vec<NormalisedTypeConstraint>,
+    /// Whether the list ends in `..`, so that F# may infer more — FCS's
+    /// `canInfer`.
+    pub infer: bool,
+}
+
 /// A `SynPat` — currently the [`Named`] form (`let x = …`), the
 /// [`LongIdent`] form (`let f x y = …`), the [`Wildcard`] form (`_`,
 /// either as a value-form head or a function-form arg), the three
@@ -1002,16 +1017,14 @@ pub enum NormalisedPat {
     /// projected at the binding level ([`NormalisedBinding::access`]), not here.
     /// `head` is the path segments of `longDotId`
     /// (single-segment for a bare value/function head, multi-segment for a
-    /// dotted union-case path). `typars` is FCS's `typars: SynValTyparDecls
-    /// option` (field 2) flattened to the typar list — non-empty for an
-    /// explicit-generic head (`let f<'a> …`, `let h<'a> = …`), empty otherwise
-    /// (including FCS's synthetic `noInferredTypars` ctor-head marker, which
-    /// carries no real decls). `args` is FCS's `SynArgPats` — either the
+    /// dotted union-case path). `typars` is the explicit type-parameter list
+    /// written after the head, if one is ([`NormalisedValTypars`]). `args` is
+    /// FCS's `SynArgPats` — either the
     /// curried `Pats` list or the named-field `NamePatPairs` group (see
     /// [`NormalisedArgPats`]).
     LongIdent {
         head: Vec<String>,
-        typars: Vec<NormalisedTypar>,
+        typars: Option<NormalisedValTypars>,
         args: NormalisedArgPats,
     },
     /// `SynPat.Wild(range)` — the wildcard `_`. Carries no payload; the

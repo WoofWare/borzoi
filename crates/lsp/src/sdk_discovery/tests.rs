@@ -221,6 +221,44 @@ fn dotnet_root_returns_none_when_path_has_no_dotnet() {
     assert!(resolve_dotnet_root(&env, &Observer::new()).is_none());
 }
 
+/// The host root's launcher is named by the real path of the install it runs
+/// from, however the root is spelt. So a build, which is started in its
+/// project's directory, starts the same one where the root is named by a path
+/// relative to this process's; and where the root is a link that has come to
+/// lead to another install, its launcher is another one.
+#[cfg(unix)]
+#[test]
+fn a_launcher_is_named_by_the_install_it_runs_from() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new().unwrap();
+    let real = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let [one, other] = ["one", "other"].map(|name| {
+        let install = real.join(name);
+        fs::create_dir(&install).unwrap();
+        fs::write(install.join(DOTNET_BIN), "").unwrap();
+        install
+    });
+    let find = |root: &Path| {
+        let env = env_with(|e| e.dotnet_root = Some(root.to_path_buf()));
+        HostLauncher::find(&env, &Observer::new()).unwrap()
+    };
+    let here = crate::observed::host_fs::canonicalize(".").unwrap();
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let relative = up.join(one.strip_prefix("/").unwrap());
+    let link = real.join("link");
+    symlink(&one, &link).unwrap();
+    for root in [&one, &relative, &link] {
+        let launcher = find(root);
+        assert_eq!(launcher.install(), one, "{}", root.display());
+        assert_eq!(launcher.dotnet(), one.join(DOTNET_BIN));
+    }
+
+    fs::remove_file(&link).unwrap();
+    symlink(&other, &link).unwrap();
+    assert_eq!(find(&link), find(&other));
+    assert_ne!(find(&link), find(&one));
+}
+
 /// Lay down a `dotnet` shim in `dir`: an executable whose real location
 /// has no `sdk/` beside it (the asdf/mise/Nix-wrapper shape). Executing it
 /// creates `sentinel`, then prints a well-formed `dotnet --info` payload

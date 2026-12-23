@@ -39,6 +39,7 @@ mod handlers_references_corpus_diff;
 mod handlers_references_diff;
 mod handlers_semantic_tokens;
 mod handlers_workspace_symbol;
+mod host_launcher;
 mod hover_curried_signatures;
 mod hover_measure_labels;
 mod hover_served_exhaustive;
