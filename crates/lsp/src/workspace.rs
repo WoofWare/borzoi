@@ -4814,6 +4814,20 @@ mod tests {
         assert_eq!(ws.target_framework_for_project(&proj), None);
     }
 
+    /// A spelling MSBuild refuses is not served another project's
+    /// evaluation: `App.fsproj/` names no file, and its read refuses it.
+    #[test]
+    fn a_refused_spelling_is_not_served_another_projects_evaluation() {
+        let tmp = TempDir::new().unwrap();
+        let proj = tmp.path().join("App.fsproj");
+        write_file(&proj, "<Project></Project>");
+        let mut ws = Workspace::default();
+        assert!(ws.project(&proj).is_some(), "evaluates");
+        let mut trailing = proj.clone().into_os_string();
+        trailing.push("/");
+        assert!(ws.project(Path::new(&trailing)).is_none());
+    }
+
     #[test]
     fn caller_supplied_target_framework_key_is_case_insensitive() {
         // MSBuild property names compare OrdinalIgnoreCase; a differently-cased
