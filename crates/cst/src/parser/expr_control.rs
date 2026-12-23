@@ -997,8 +997,9 @@ impl<'src> Parser<'src> {
         self.bump_into(kw_kind);
 
         // Condition. `parse_expr` stops at the `Virtual::Do` (no expr
-        // production consumes it) — the `match`-scrutinee/`Virtual::With`
-        // pattern.
+        // production consumes it, unless the condition ends in an infix
+        // operator, whose operand the `do` then is) — the
+        // `match`-scrutinee/`Virtual::With` pattern.
         if self.peek_is_expr_start() {
             self.parse_expr();
         } else {
@@ -1103,7 +1104,9 @@ impl<'src> Parser<'src> {
         }
 
         // Enumerable collection. `parse_expr` stops at the `Virtual::Do` (no
-        // expr production consumes it) — the `while`-condition pattern.
+        // expr production consumes it, unless the collection ends in an infix
+        // operator, whose operand the `do` then is) — the `while`-condition
+        // pattern.
         if self.peek_is_expr_start() {
             self.parse_expr();
         } else {

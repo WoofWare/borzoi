@@ -1386,7 +1386,7 @@ impl<'src> Parser<'src> {
     /// `fun`/… — i.e. exactly what [`Self::parse_seq_block_body`] would accept as
     /// a leading expression. It is deliberately *wider* than the infix-RHS
     /// [`Self::is_expr_start_at`] (which excludes `declExpr`-only leaves like a
-    /// leading `..` or `do`). Used by the module let-in dispatch
+    /// leading `..`). Used by the module let-in dispatch
     /// ([`Self::parse_module_let`]) to decide whether a body follows the `in`.
     pub(super) fn expr_start_at(&self, offset: usize) -> bool {
         match self.filtered.tokens().get(offset) {
@@ -1467,10 +1467,12 @@ impl<'src> Parser<'src> {
             // the virtual surfaces, so recognise `do e` as an expression starter
             // (a module-level decl via `EXPR_DECL`, a sequence/CE-body element,
             // a paren body). Dispatched in `parse_minus_expr`. The `do` of a
-            // `while`/`for` loop never reaches this predicate: that condition is
+            // `while`/`for` loop does not reach this predicate: that condition is
             // parsed by `parse_expr`, which terminates *before* the `do` (the
             // `do` is no tuple/range/infix/app-arg continuation), and the loop's
-            // own `parse_do_block_body` then claims the `Virtual::Do`.
+            // own `parse_do_block_body` then claims the `Virtual::Do` — unless
+            // the condition ends in an infix operator, whose operand the `do`
+            // then is.
             Some((Ok(FilteredToken::Virtual(Virtual::Do)), _)) => true,
             // `Virtual::Binder` — LexFilter's rewrite of `Token::LetBang`/
             // `UseBang` in a block-let `CtxtLetDecl`. Like `do!`, only the
