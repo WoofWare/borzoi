@@ -14,7 +14,8 @@
 //! This harness generates small projects over the constructs those marks
 //! guard (literal, `$(…)` and escaped identities, `@(…)` copies, `Remove`,
 //! metadata as attributes and as child elements, conditions on either,
-//! `%(…)` and `@(…)` in metadata, item definitions) and holds every clean
+//! `%(…)` and `@(…)` in metadata, item definitions, a namespace declaration on
+//! an item or a definition) and holds every clean
 //! read to MSBuild's evaluation, through the oracle's `itemsMeta` op:
 //! - a list neither tainted nor untracked has MSBuild's identities, in order;
 //! - on such a list, every metadatum not marked uncertain reads as MSBuild's
@@ -130,6 +131,14 @@ const CONDITIONS: [&str; 7] = [
     // Undecidable for the walk, and false in MSBuild: an item it skips
     // without knowing.
     "'$(Gated)' == ''",
+];
+
+/// What a namespace declaration on an item or an item definition declares:
+/// an attribute to MSBuild, and so a metadatum, which `roxmltree` keeps out of
+/// the attributes.
+const NAMESPACES: [&str; 2] = [
+    "http://schemas.microsoft.com/developer/msbuild/2003",
+    "urn:x",
 ];
 
 /// The file a generated project may import.
@@ -313,6 +322,8 @@ struct Tally {
     rows: usize,
     spelled: usize,
     spelled_apart: usize,
+    /// Projects declaring a namespace on an item or a definition.
+    namespaced: usize,
     /// Clean [`PATH_ITEM`] lists, by the project path's spelling.
     path_items_clean: BTreeMap<String, usize>,
 }
@@ -320,6 +331,34 @@ struct Tally {
 /// An item type every project declares last, from the project's own path, so
 /// the project-path spelling axis reaches an identity and a metadatum.
 const PATH_ITEM: &str = "Spelt";
+
+/// `xml`, one time in twelve, with a namespace declaration from [`NAMESPACES`]
+/// on one of its items or item definitions.
+fn with_namespace_declaration(xml: &str, rng: &mut SplitMix64) -> String {
+    let starts: Vec<usize> = xml
+        .match_indices("\n    <")
+        .map(|(at, found)| at + found.len())
+        .filter(|at| {
+            ITEM_TYPES
+                .iter()
+                .any(|item_type| xml[*at..].starts_with(&format!("{item_type} ")))
+        })
+        .collect();
+    if starts.is_empty() || rng.below(12) != 0 {
+        return xml.to_owned();
+    }
+    let start = *rng.pick(&starts);
+    let name_end = start
+        + xml[start..]
+            .find([' ', '/', '>'])
+            .expect("an element's start tag closes");
+    format!(
+        "{} xmlns=\"{}\"{}",
+        &xml[..name_end],
+        rng.pick(&NAMESPACES),
+        &xml[name_end..]
+    )
+}
 
 /// `xml` with a [`PATH_ITEM`] whose identity is `$(MSBuildProjectFullPath)` and
 /// whose metadatum `Dir` is `$(MSBuildProjectDirectory)`, declared last.
@@ -359,17 +398,29 @@ fn check(oracle: &mut Oracle, xml: &str, gated: bool, tally: &mut Tally) {
         targets: Vec::new(),
         execute: None,
     };
-    let (_, reads) = parse_fsproj_reads(
-        &borzoi_msbuild::ProjectFile::read(&path, &borzoi_msbuild::observed::Observer::new())
-            .expect("the project reads back from its full path"),
-        &HashMap::new(),
-        &common::oracle_environment(),
-        None,
-        None,
-        None,
-        &probe,
-    )
-    .unwrap();
+    let walk = || {
+        parse_fsproj_reads(
+            &borzoi_msbuild::ProjectFile::read(&path, &borzoi_msbuild::observed::Observer::new())
+                .expect("the project reads back from its full path"),
+            &HashMap::new(),
+            &common::oracle_environment(),
+            None,
+            None,
+            None,
+            &probe,
+        )
+        .unwrap()
+    };
+    // The rejection judgement withdraws every list beside a namespace
+    // declaration as a possible rejection, so such a project is graded with
+    // it switched off: the walk the item tables answer from once it goes
+    // (#1779).
+    let (_, reads) = if xml.contains(" xmlns=") {
+        tally.namespaced += 1;
+        borzoi_msbuild::test_support::without_judged_rejections(walk)
+    } else {
+        walk()
+    };
     for item_type in ITEM_TYPES.into_iter().chain([PATH_ITEM]) {
         // Every name the generator writes, the structural `Label` among them,
         // and every name our table holds: a name we hold that MSBuild does not
@@ -377,6 +428,8 @@ fn check(oracle: &mut Oracle, xml: &str, gated: bool, tally: &mut Tally) {
         let read = &reads.items[item_type];
         let mut names: Vec<String> = METADATA.iter().map(|n| (*n).to_owned()).collect();
         names.push("Label".to_owned());
+        // A namespace declaration is a metadatum to MSBuild.
+        names.push("xmlns".to_owned());
         // The path item's metadatum is asked of MSBuild whether or not the
         // walk holds it, so a value the walk drops is graded too.
         if item_type == PATH_ITEM {
@@ -455,8 +508,11 @@ fn sweep(seed: u64, cases: usize) -> Tally {
     let mut rng = SplitMix64(seed);
     let mut oracle = Oracle::spawn();
     let mut tally = Tally::default();
+    // Drawn apart, so that the projects are the ones the seed drew without it.
+    let mut namespaces = SplitMix64(seed ^ 0x6e5d_ec1a);
     for _ in 0..cases {
         let (xml, gated) = project(&mut rng);
+        let xml = with_namespace_declaration(&xml, &mut namespaces);
         check(&mut oracle, &xml, gated, &mut tally);
     }
     tally
@@ -492,6 +548,10 @@ fn most_lists_are_clean() {
             tally.cases
         );
     }
+    assert!(
+        tally.namespaced > 0,
+        "no project declared a namespace on an item or a definition"
+    );
     assert!(
         tally.clean_with_gated > 0,
         "no clean list was checked in a project writing the untrusted property"
@@ -603,5 +663,88 @@ fn a_body_with_line_ends_or_references_is_compared() {
         let mut tally = Tally::default();
         check(&mut oracle, &xml, false, &mut tally);
         assert_eq!(tally.rejected, 0, "{body:?}");
+    }
+}
+
+/// MSBuild reads a namespace declaration on an item, or on an item
+/// definition, as a metadatum holding what it declares, which the walk does
+/// not read: it lists the name as uncertain, with the rejection judgement
+/// switched off (with it on, the declaration withdraws every item list as a
+/// possible rejection).
+#[test]
+fn a_namespace_declaration_is_a_metadatum_msbuild_holds() {
+    let mut oracle = Oracle::spawn();
+    for namespace in NAMESPACES {
+        for (body, item_type) in [
+            (
+                format!("<ItemGroup><Helper Include=\"a\" xmlns=\"{namespace}\" /></ItemGroup>"),
+                "Helper",
+            ),
+            (
+                format!(
+                    "<ItemDefinitionGroup><Helper xmlns=\"{namespace}\" /></ItemDefinitionGroup>\
+                     <ItemGroup><Helper Include=\"a\" /></ItemGroup>"
+                ),
+                "Helper",
+            ),
+            (
+                format!(
+                    "<ItemGroup><ProjectReference Include=\"a.fsproj\" xmlns=\"{namespace}\" /></ItemGroup>"
+                ),
+                "ProjectReference",
+            ),
+            // A copy takes its type's definitions beneath what it carries.
+            (
+                format!(
+                    "<ItemDefinitionGroup><PackageReference xmlns=\"{namespace}\" /></ItemDefinitionGroup>\
+                     <ItemGroup><Helper Include=\"a\" Version=\"1.0\" />\
+                     <PackageReference Include=\"@(Helper)\" /></ItemGroup>"
+                ),
+                "PackageReference",
+            ),
+        ] {
+            let xml = format!("<Project>{body}</Project>");
+            let dir = tempfile::tempdir().unwrap();
+            let path = host_fs::canonicalize(dir.path()).unwrap().join("p.fsproj");
+            std::fs::write(&path, &xml).unwrap();
+            let theirs = oracle
+                .items_meta(&xml, &path, item_type, &["xmlns"])
+                .unwrap_or_else(|| panic!("MSBuild evaluates {xml}"));
+            assert_eq!(theirs.len(), 1, "{xml}");
+            assert_eq!(
+                theirs[0].1.get("xmlns").map(String::as_str),
+                Some(namespace),
+                "{xml}"
+            );
+            let probe = ReadProbe {
+                properties: Vec::new(),
+                item_types: vec![item_type.to_owned()],
+                targets: Vec::new(),
+                execute: None,
+            };
+            let (_, reads) = borzoi_msbuild::test_support::without_judged_rejections(|| {
+                parse_fsproj_reads(
+                    &borzoi_msbuild::ProjectFile::buffer(&path, &xml)
+                        .expect("a project path spelt as its full path"),
+                    &HashMap::new(),
+                    &common::oracle_environment(),
+                    None,
+                    None,
+                    None,
+                    &probe,
+                )
+                .unwrap()
+            });
+            let read = &reads.items[item_type];
+            let rows = read.items.as_deref().unwrap_or_default();
+            assert_eq!(rows.len(), 1, "{xml}: {read:?}");
+            assert!(
+                rows[0]
+                    .uncertain_metadata
+                    .iter()
+                    .any(|name| name == "xmlns"),
+                "{xml}: {read:?}"
+            );
+        }
     }
 }
