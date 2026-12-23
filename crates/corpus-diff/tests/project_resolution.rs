@@ -1674,14 +1674,13 @@ fn project_use(name: &str, at: (usize, usize), decl: DeclSite) -> ProjectUse {
 /// A qualifier is graded at the answer the LSP **serves** there, not at the
 /// answer recorded at its exact range.
 ///
-/// In `Shared.foo` the resolver records `Item(foo)` over the whole path and a
-/// deferral over `Shared`. FCS reports module `Shared` at the qualifier's token
-/// and `foo` over the whole path — the shape [`tiny_project_matches_fcs`] pins
-/// against the real oracle. Read at the exact range, the qualifier's answer is
-/// a deferral and can never diverge; a cursor on it, though, is served whatever
-/// the LSP's containment rule picks, and serving `foo` there is a wrong target.
-/// This grades the served answer, so that wrong target is a divergence, and the
-/// correct one — the qualifier's own deferral — is a deferral.
+/// In `Shared.foo` the resolver records `Item(foo)` over the whole path and
+/// the earlier file's module over `Shared`. FCS reports module `Shared` at the
+/// qualifier's token and `foo` over the whole path — the shape
+/// [`tiny_project_matches_fcs`] pins against the real oracle. A cursor on the
+/// qualifier is served whatever the LSP's containment rule picks, and serving
+/// `foo` there is a wrong target. This grades the served answer, so that wrong
+/// target is a divergence, and the correct one — the module — is a match.
 #[test]
 fn a_qualifier_is_graded_at_the_answer_served_there() {
     let lib = "module Shared\nlet foo = 1\n";
@@ -1722,8 +1721,11 @@ fn a_qualifier_is_graded_at_the_answer_served_there() {
 
     assert_eq!(comparison.divergences, Vec::new());
     assert_eq!(comparison.uses_considered, 2, "both records are graded");
-    assert_eq!(comparison.matches, 1, "the leaf is served `foo`");
-    assert_eq!(comparison.deferrals, 1, "the qualifier is served nothing");
+    assert_eq!(
+        comparison.matches, 2,
+        "the leaf is served `foo`, the qualifier the module"
+    );
+    assert_eq!(comparison.deferrals, 0, "nothing is served a deferral");
     assert_eq!(comparison.skipped_uses.ambiguous_oracle_range, 0);
 }
 
@@ -1955,12 +1957,11 @@ fn the_manifest_lists_each_verdict_and_every_non_match() {
             // oracle (given nothing for `A.fs`) is silent about.
             "Synthetic.fsproj A.fs:1:8-14 \"Shared\"\tunoracled-definition",
             "Synthetic.fsproj A.fs:2:5-8 \"foo\"\tunoracled-definition",
-            // Three records: `bar`'s definition, the deferred `Shared` listed
-            // below, and `foo`, which is unlisted and so a match.
+            // Three records: `bar`'s definition, and `Shared` and `foo`, which
+            // are unlisted and so matches.
             "Synthetic.fsproj B.fs\tcompared records=3 definitions=1",
             // The module header, which the oracle given here does not record.
             "Synthetic.fsproj B.fs:1:8-13 \"Other\"\tunoracled-definition",
-            "Synthetic.fsproj B.fs:2:11-17 \"Shared\"\tproject-deferral qualified-access qualifier",
             "Uncertain/Uncertain.fsproj\tskipped load project-evaluation-failed",
         ]
         .map(String::from)

@@ -318,6 +318,9 @@ impl DeclaredType {
 pub(super) enum PlacedDecl {
     /// A type definition.
     Type(DeclaredType),
+    /// A named module ([`DefKind::Module`](crate::DefKind::Module)) with a
+    /// real path: its def in the file's arena and its full path.
+    Module { def: DefId, path: Vec<String> },
 }
 
 impl PlacedDecl {
@@ -325,6 +328,7 @@ impl PlacedDecl {
     pub(super) fn def(&self) -> DefId {
         match self {
             PlacedDecl::Type(t) => t.def,
+            PlacedDecl::Module { def, .. } => *def,
         }
     }
 
@@ -332,6 +336,7 @@ impl PlacedDecl {
     pub(super) fn as_type(&self) -> Option<&DeclaredType> {
         match self {
             PlacedDecl::Type(t) => Some(t),
+            PlacedDecl::Module { .. } => None,
         }
     }
 }
@@ -349,8 +354,16 @@ pub(super) struct LaterFileType<'a> {
     access_root: Option<usize>,
 }
 
+/// What a later file reads of one placed declaration: a type's
+/// [`LaterFileType`], or a module's path.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LaterFileDecl<'a> {
+    Type(LaterFileType<'a>),
+    Module(&'a [String]),
+}
+
 /// A file's placed declarations ([`FileSurface::placed_decls`]) seen only
-/// as what later files read of them ([`LaterFileType`] for a type), in walk
+/// as what later files read of them ([`LaterFileDecl`]), in walk
 /// order: [`Self::iter`] is the one way to read them, and equality is
 /// equality of what it yields, so a declaration's def is neither read nor
 /// compared through this.
@@ -361,11 +374,12 @@ impl<'a> LaterFileDecls<'a> {
     /// What later files read of each placed declaration, in walk order,
     /// with its position among them: the `index` a later file's
     /// [`Resolution::EarlierFileDecl`] names it by.
-    fn iter(self) -> impl Iterator<Item = (u32, LaterFileType<'a>)> {
+    fn iter(self) -> impl Iterator<Item = (u32, LaterFileDecl<'a>)> {
         self.0.iter().enumerate().map(|(index, decl)| {
             let index = u32::try_from(index).expect("more than u32::MAX declarations in a file");
             match decl {
-                PlacedDecl::Type(t) => (index, t.for_later_files()),
+                PlacedDecl::Type(t) => (index, LaterFileDecl::Type(t.for_later_files())),
+                PlacedDecl::Module { path, .. } => (index, LaterFileDecl::Module(path)),
             }
         })
     }
@@ -514,6 +528,14 @@ pub struct ProjectItems {
     /// a type an earlier file declares is the **only** project type of its
     /// name ([`Resolver::earlier_file_type`](super::state::Resolver)).
     pub(super) earlier_types: HashMap<String, Vec<Option<EarlierType>>>,
+    /// Every earlier file's placed modules ([`PlacedDecl::Module`]), by full
+    /// path: each declaring file and the module's position among its placed
+    /// declarations, or `None` for a module of an implementation a signature
+    /// screens.
+    pub(super) earlier_modules: HashMap<Vec<String>, Vec<Option<(usize, u32)>>>,
+    /// The declaration path of each earlier file's exported item, by its
+    /// handle: what a later file reads a committed item's container from.
+    pub(super) item_paths: HashMap<ItemId, PathId>,
     /// Every earlier file's type declarations' generic arities, by simple
     /// name: `Some` for each the declaring file placed, a signature-screened
     /// one included (a signature must declare a type at its
@@ -1832,6 +1854,7 @@ impl ProjectItems {
             // is kept, so a query can pick the latest *accessible* one (the value /
             // constructor namespaces read this same history through different
             // predicates; no export is lost to a shadow).
+            self.item_paths.insert(record.id, path.id());
             self.value_exports
                 .update_id(names, path.id(), |history| history.push(record));
         }
@@ -1908,7 +1931,20 @@ impl ProjectItems {
         // A signature screens its implementation: what a later file sees is
         // the signature's declaration, which may differ, so the
         // implementation's placements are withheld.
-        for (index, t) in placed_decls.iter() {
+        for (index, decl) in placed_decls.iter() {
+            let t = match decl {
+                LaterFileDecl::Type(t) => t,
+                LaterFileDecl::Module(path) => {
+                    // A screened implementation's modules are the
+                    // signature's to place.
+                    let entry = paired_screen.is_none().then_some((file_idx, index));
+                    self.earlier_modules
+                        .entry(path.to_vec())
+                        .or_default()
+                        .push(entry);
+                    continue;
+                }
+            };
             let name = t.path.last().expect("a placed type has a name");
             let entry = paired_screen.is_none().then(|| EarlierType {
                 file: file_idx,
