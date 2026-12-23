@@ -27,6 +27,23 @@ single-file fallback for every SDK project. That trade-off still holds, which
 is why this plan **models** the symbols rather than flagging them. What does not
 hold is the doc comment's claim that the divergence is bounded and harmless.
 
+### What the LSP declines until the symbols are modelled
+
+Under a `Certain` list, the single-file paths (every handler that reads
+`State::parse_buffer`, and the syntactic diagnostics) do not take a name the
+SDK's targets or its `Fsc` task may add or remove as decided, unless the list
+holds it; `TRACE`
+is never decided, as `_DisableDiagnosticTracing` can remove it
+(`workspace::SdkDefines`, #1250). A file whose `#if` reads such a name gets no
+answer from them, and its syntactic diagnostics are replaced by the withheld
+notice. The names are spelt by the targets' own rule, from the served
+evaluation's `Configuration`, `TargetFrameworkIdentifier` and
+`TargetPlatformIdentifier`; where one of those is not trusted, only the listed
+names are decided. The project fold still parses under the evaluated list: it
+waits for the single-file handlers' env to stop reading as complete (#1600),
+or refusing it would send every file of the project to answers that are wrong
+today. Stages 3 to 6 re-admit the names by modelling them.
+
 ### Why no oracle saw it
 
 - `fsproj_msbuild_corpus_diff` reads MSBuild's **evaluation-time**
@@ -40,8 +57,9 @@ hold is the doc comment's claim that the divergence is bounded and harmless.
   gated by the separate user-authored-only flag.
 
 The general lesson: **the oracle must observe the value at the point the
-consumer's counterpart consumes it.** Here that point is the `Fsc` task's
-`DefineConstants`, not the evaluation.
+consumer's counterpart consumes it.** Here that point is the `--define`s
+the `Fsc` task passes fsc, not the evaluation: its `DefineConstants`, plus
+the `NULLABLE` the task adds of its own when `$(Nullable)` is `enable`.
 
 ## Where the symbols come from (SDK 10.0.301)
 
@@ -50,6 +68,7 @@ consumer's counterpart consumes it.** Here that point is the `Fsc` task's
 | `TRACE` | `FSharp/Microsoft.FSharp.NetSdk.props`, a `Choose` on `'$(DefineConstants)' == ''`. It is imported through `$(FSharpPropsShim)` from `Microsoft.NET.Sdk.FSharp.props`, gated on `UseBundledFSharpTargets`. | evaluation, before the project body |
 | `DEBUG` / `RELEASE` / any `$(Configuration)` | `Microsoft.NET.Sdk.FSharpTargetsShim.targets`: `$(Configuration.ToUpperInvariant())` with `-` and `.` mapped to `_`, gated on `DisableImplicitConfigurationDefines` and `UseBundledFSharpTargets` | evaluation, after the project body |
 | `NET`, `NETx_y`, `NETCOREAPP`, `NETSTANDARD…`, `…_OR_GREATER`, platform symbols | `Microsoft.NET.Sdk.BeforeCommon.targets`: the targets `GenerateTargetFrameworkDefineConstants`, `GenerateTargetPlatformDefineConstants`, `GenerateNETCompatibleDefineConstants`, `GeneratePlatformCompatibleDefineConstants` and `AddImplicitDefineConstants` (`AfterTargets="PrepareForBuild"`, depending on all four plus `_DisableDiagnosticTracing`) | **target execution** |
+| `NULLABLE` | the `Fsc` task (`FSharp.Build/Fsc.fs`), given `Nullable="$(Nullable)"` by `FSharp/Microsoft.FSharp.Targets`: `--define:NULLABLE` beside `--checknulls+` when it is `enable` (SDK 9 on) | **task execution**, outside `DefineConstants` |
 | removal of `TRACE` | `_DisableDiagnosticTracing` (`BeforeTargets="CoreCompile"`), gated on `DisableDiagnosticTracing` | target execution |
 
 The target-phase inputs are:
@@ -77,7 +96,9 @@ Stage 3 settles it.
 1. **Oracle: the defines fsc receives.** Add a `defines` op to
    `tools/msbuild-condition-oracle`. It builds a `ProjectInstance` under the
    given globals, runs `AddImplicitDefineConstants;_DisableDiagnosticTracing`,
-   and reads `DefineConstants` back, split the way `Fsc` splits it.
+   and reads `DefineConstants` back, split the way `Fsc` splits it, adding
+   `NULLABLE` where the task would (`$(Nullable)` is `enable` on an SDK whose
+   `Fsc` passes it), or leaving `NULLABLE` undecided until it does.
    - This is cheap: evaluation plus four targets, with no restore.
    - Because it runs only a subset of the build, it needs its own oracle. That
      is the design-time `FscCommandLineArgs` (`-t:Build
@@ -86,7 +107,9 @@ Stage 3 settles it.
 2. **One consumed value, one comparison.** `ParsedProject::define_constants`
    becomes the value `Fsc` receives. It is the sum of:
    - the evaluation-time value (Stage 3);
-   - the modelled target phase (Stage 4).
+   - the modelled target phase (Stage 4);
+   - the `Fsc` task's own `NULLABLE`, read off `$(Nullable)` (until it is
+     modelled, `NULLABLE` stays undecided).
 
    It is certain only when both layers are certain. Every harness compares
    exactly that field against the `defines` op, and the leniency is deleted.

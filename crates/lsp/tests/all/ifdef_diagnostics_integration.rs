@@ -374,3 +374,52 @@ fn file_outside_any_project_uses_default_symbol_set() {
         "{diags:#?}"
     );
 }
+
+/// In a project whose `DefineConstants` are `Certain`, a file whose `#if`
+/// reads a name the SDK's targets may add at build time
+/// (`NET8_0_OR_GREATER`, which fsc is passed for a net8.0 SDK project) has
+/// its syntactic diagnostics withheld, with a notice naming the name: the
+/// evaluated list does not decide which branch the build compiles (#1250).
+#[test]
+fn a_name_the_sdk_may_add_withholds_the_syntax_diagnostics() {
+    use borzoi::handlers::diagnostic;
+    use lsp_types::{
+        DocumentDiagnosticParams, DocumentDiagnosticReport, DocumentDiagnosticReportResult,
+        PartialResultParams, TextDocumentIdentifier, Uri, WorkDoneProgressParams,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let dir = crate::common::host_fs::canonicalize(tmp.path()).unwrap();
+    write(&dir.join("Sample.fsproj"), &fsproj("FOO"));
+    let text = "let value = 1\n#if NET8_0_OR_GREATER\nlet y = \"unterminated\n#endif\n";
+    let file = dir.join("Lib.fs");
+    write(&file, text);
+    let mut state = crate::common::state().with_ownership_ceiling(&dir);
+    let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
+    state.docs.insert(uri.clone(), text.to_string());
+    let (report, _) = diagnostic::handle(
+        &mut state,
+        DocumentDiagnosticParams {
+            text_document: TextDocumentIdentifier { uri },
+            identifier: None,
+            previous_result_id: None,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        },
+    );
+    let items = match report {
+        DocumentDiagnosticReportResult::Report(DocumentDiagnosticReport::Full(full)) => {
+            full.full_document_diagnostic_report.items
+        }
+        other => panic!("not a full report: {other:?}"),
+    };
+    assert!(
+        matches!(
+            items.as_slice(),
+            [only] if only.message.starts_with("syntax diagnostics withheld")
+                && only.message.contains("NET8_0_OR_GREATER")
+                && only.message.contains("SDK's build targets")
+        ),
+        "expected only the withheld notice naming NET8_0_OR_GREATER, got {items:#?}"
+    );
+}
