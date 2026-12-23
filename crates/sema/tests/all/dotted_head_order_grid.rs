@@ -21,7 +21,8 @@
 //! declares that the walk does not know, a cell with one provider that FCS
 //! binds and we do not commit unless [`SINGLE_PROVIDER_DECLINES`] records it,
 //! an answer of either side that is not exactly one of the cell's
-//! declarations of `Leaf`, and a commit recorded at a range no consumer reads.
+//! declarations of `Leaf`, a claim of ours that `Leaf` is unbound, and a commit
+//! recorded at a range no consumer reads.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -329,7 +330,13 @@ fn our_verdict(
     let mut committed = Vec::new();
     for (range, res) in &answers {
         match res {
-            Resolution::Deferred(_) | Resolution::Unresolved => {}
+            Resolution::Deferred(_) => {}
+            // A claim that nothing is bound here, which no line of the
+            // manifest can hold.
+            Resolution::Unresolved => failures.push(format!(
+                "{}: we claim `Leaf` is unbound, where FCS binds {fcs:?}",
+                cell.head
+            )),
             _ if *range == read_at => committed.push(*res),
             _ => failures.push(format!(
                 "{}: we commit {res:?} at {range:?}, where no consumer looks for it",
