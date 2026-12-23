@@ -815,6 +815,19 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
+    // A list of type parameters that declares none is not the absence of one.
+    Pair {
+        name: "a function's empty list of type parameters removed",
+        original: "let f< > x = x\n",
+        printing: Printing::Text("let f x = x\n"),
+        verdict: "differ uses definitions binders exprs",
+    },
+    Pair {
+        name: "an inline value's open list of type parameters removed",
+        original: "let inline z< .. > = 1\n",
+        printing: Printing::Text("let inline z = 1\n"),
+        verdict: "printing-errors FS0832",
+    },
     // FCS's checker tells the two texts of each of the seven that follow
     // apart, and no currency does: each is pinned `same`, so a currency that
     // comes to hold what it shows moves it. The first two differ in what no
@@ -1158,6 +1171,48 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
         .map(|(text, _)| *text)
         .collect();
     assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// No binding or pattern whose head has a list of type parameters lowers, an
+/// empty list included: the tree has none, and F# generalises a binding that
+/// has no list as it does not one whose list declares nothing.
+#[test]
+fn the_lowering_declines_a_list_of_type_parameters() {
+    // A place for a head, and a head with no list there.
+    const PLACES: &[(&str, &str, &str)] = &[
+        ("let ", "f", " x = x\n"),
+        ("let ", "f", " = 1\n"),
+        ("let inline ", "f", " x = x\n"),
+        ("let rec ", "f", " x = x\nand g y = f y\n"),
+        ("let y = let ", "f", " x = x in f 1\n"),
+        ("let y = async { let ", "f", " x = x in return f 1 }\n"),
+        ("let f x = match x with | ", "Some", " y -> y\n"),
+        ("let f x = match x with | ", "None", " -> 1\n"),
+        ("let f (", "Some", " x) = x\n"),
+    ];
+    const LISTS: &[&str] = &[
+        "< >",
+        "< .. >",
+        "<'a>",
+        "<'a, .. >",
+        "<'a, 'b>",
+        "<'a when 'a : equality>",
+        "<'a, .. when 'a : equality>",
+    ];
+    let mut wrong = Vec::new();
+    for (before, head, after) in PLACES {
+        let text = format!("{before}{head}{after}");
+        if lower_whole(&text, SourceKind::File).is_none() {
+            wrong.push(format!("declined: {text}"));
+        }
+        for list in LISTS {
+            let text = format!("{before}{head}{list}{after}");
+            if lower_whole(&text, SourceKind::File).is_some() {
+                wrong.push(format!("lowered: {text}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join(""));
 }
 
 /// Which spellings of a lambda whose body is a function lower: the printer

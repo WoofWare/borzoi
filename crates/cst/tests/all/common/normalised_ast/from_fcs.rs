@@ -1064,23 +1064,28 @@ fn fcs_typar_form(v: &Value) -> Option<NormalisedTyparForm> {
     })
 }
 
-/// Project `SynPat.LongIdent.typars` (`SynValTyparDecls option`, field 2) to the
-/// flat typar list. `null` (None) → empty. Otherwise unwrap the `Some` to the
-/// `SynValTyparDecls(typarDecls: SynTyparDecls option, canInfer)` record and
-/// reuse [`fcs_typar_decls`] on its inner `SynTyparDecls option` (field 0).
-/// FCS's synthetic `noInferredTypars` ctor-head marker has `typarDecls = None`,
-/// so it projects to empty — matching our side, which emits no `TYPAR_DECLS`
-/// node for a non-generic head. `canInfer` is elided.
-fn fcs_pat_typar_decls(v: &Value) -> Vec<NormalisedTypar> {
+/// Project `SynPat.LongIdent.typars` (`SynValTyparDecls option`, field 2) to
+/// the list the source writes, or `None` where it writes none. That is where
+/// the option is `None`, and where it holds a `SynValTyparDecls(typarDecls:
+/// SynTyparDecls option, canInfer)` whose `typarDecls` is `None`: FCS's
+/// synthetic `noInferredTypars` marker on an explicit constructor's head.
+fn fcs_pat_typar_decls(v: &Value) -> Option<NormalisedValTypars> {
     if v.is_null() {
-        return Vec::new();
+        return None;
     }
-    let syn_val_typar_decls = match case_name(v) {
-        "Some" => &fields(v)[0],
-        "None" => return Vec::new(),
+    let decls = match case_name(v) {
+        "Some" => fields(&fields(v)[0]),
+        "None" => return None,
         other => panic!("unexpected SynPat.LongIdent typars Option case {other:?}"),
     };
-    fcs_typar_decls(&fields(syn_val_typar_decls)[0])
+    if decls[0].is_null() || case_name(&decls[0]) == "None" {
+        return None;
+    }
+    Some(NormalisedValTypars {
+        typars: fcs_typar_decls(&decls[0]),
+        constraints: fcs_type_defn_constraints(&decls[0], &Value::Null),
+        infer: decls[1].as_bool().expect("canInfer is a bool"),
+    })
 }
 
 /// Project one `SynTyparDecl(attributes, typar: SynTypar, intersection, trivia)`
@@ -2114,11 +2119,9 @@ fn fcs_pat(v: &Value) -> NormalisedPat {
             }
             // `typars: SynValTyparDecls option` — explicit value-typar
             // declarations on the head (`let f<'a> …`, `let h<'a> = …`).
-            // Projected to the flat typar list via [`fcs_pat_typar_decls`]; the
-            // synthetic `noInferredTypars` marker an explicit constructor head
-            // (phase 9.10b) carries — `Some(SynValTyparDecls(None, _))` — holds
-            // no real decls, so it flattens to empty, matching our side (no
-            // `TYPAR_DECLS` node).
+            // The synthetic `noInferredTypars` marker an explicit constructor
+            // head (phase 9.10b) carries is no written list
+            // ([`fcs_pat_typar_decls`]).
             let typars = fcs_pat_typar_decls(&f[2]);
             // `accessibility: SynAccess option`. An access-modified explicit
             // constructor head (phase 9.10b — `private new(…)`) carries

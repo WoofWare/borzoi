@@ -1718,8 +1718,8 @@ fn diff_ast_let_generic_spaced_typars() {
 /// diagnostics, producing `Some(SynValTyparDecls(Some(PostfixList [])))`),
 /// unlike a *type definition*'s `postfixTyparDecls` where `T<>` is an error.
 /// The head must parse the empty `< >` into a (typar-less) `TYPAR_DECLS` node
-/// without the spurious "expected a type parameter" diagnostic — both sides
-/// project an empty typar list, so the diff matches. (Regression guard for the
+/// without the spurious "expected a type parameter" diagnostic, and both sides
+/// project a list that declares nothing. (Regression guard for the
 /// `permit_empty` flag threaded into `parse_typar_decls_postfix`.)
 #[test]
 fn diff_ast_let_generic_empty_typars() {
