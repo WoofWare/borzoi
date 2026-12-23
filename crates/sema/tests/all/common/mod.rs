@@ -2461,6 +2461,28 @@ pub fn ensure_contributor_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the **unread-reference** fixture (`tests/fixtures/unread_open_env`,
+/// `SemaUnreadOpenFixture.dll`) once per test binary and return its `.dll`
+/// path: one namespace, `Ns`, declaring a name of every kind
+/// `unread_reference_grid`'s programs declare. Behind the shared
+/// [`BUILD_LOCK`] like the other fixtures.
+pub fn ensure_unread_open_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unread_open_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build unread-reference fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaUnreadOpenFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **computation-expression extension** fixture
 /// (`tests/fixtures/ce_extension_env`, `SemaCeExtensionFixture.dll`) once per
 /// test binary and return its `.dll` path: extension members adding custom
