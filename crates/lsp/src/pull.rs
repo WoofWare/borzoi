@@ -76,9 +76,12 @@ pub fn diagnostic_result_id(
     // Which names the set decides is a key too: it decides whether the
     // parse's diagnostics are published at all (#1176), so a verdict that
     // moves with the set unchanged must not read as an unchanged result.
+    // Each variant hashes under its own tag, so the SDK rule's key cannot
+    // collide with an implicit-only one.
     let decided = match &file_symbols.decided {
-        crate::workspace::DecidedSymbols::Every => None,
-        crate::workspace::DecidedSymbols::Only(names) => Some(sorted(names)),
+        crate::workspace::DecidedSymbols::Every => (0u8, None, None),
+        crate::workspace::DecidedSymbols::AllButSdk(sdk) => (1, None, Some(sdk)),
+        crate::workspace::DecidedSymbols::Only(names) => (2, Some(sorted(names)), None),
     };
     let hash_with = |salt: u8| {
         let mut hasher = DefaultHasher::new();
@@ -432,6 +435,22 @@ mod tests {
             diagnostic_result_id("let x = 1\n", &syms(&["COMPILED", "FOO"]), LANG),
             diagnostic_result_id("let x = 1\n", &only, LANG),
         );
+        // A `Certain` list's SDK rule is a key of its own too (#1250): the
+        // same set read with and without it, and under two rules, differs.
+        let sdk = |listed: &[&str]| crate::workspace::FileSymbols {
+            decided: crate::workspace::DecidedSymbols::AllButSdk(
+                crate::workspace::SdkDefines::listed_only(listed),
+            ),
+            ..syms(&["COMPILED", "FOO"])
+        };
+        let ids = [
+            diagnostic_result_id("let x = 1\n", &syms(&["COMPILED", "FOO"]), LANG),
+            diagnostic_result_id("let x = 1\n", &only, LANG),
+            diagnostic_result_id("let x = 1\n", &sdk(&["COMPILED", "FOO"]), LANG),
+            diagnostic_result_id("let x = 1\n", &sdk(&["COMPILED"]), LANG),
+        ];
+        let distinct: HashSet<&String> = ids.iter().collect();
+        assert_eq!(distinct.len(), ids.len(), "{ids:?}");
     }
 
     const LANG: LanguageVersion = LanguageVersion::DEFAULT;

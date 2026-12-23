@@ -2437,29 +2437,37 @@ pub(crate) fn grouped_for_uri_linked(
 /// The one diagnostic a source file gets when its parse diagnostics are
 /// withheld ([`crate::workspace::DecidedSymbols::decides`]): information at
 /// the file's start, naming the `#if` symbols the parse read that its
-/// project's defines verdict leaves undecided.
+/// project's defines verdict leaves undecided, and why: the list is not known
+/// exactly, or the SDK's build may add or remove those names (#1250).
 fn withheld_notice(
     decided: &crate::workspace::DecidedSymbols,
     queried: Option<&std::collections::BTreeSet<String>>,
 ) -> lsp_types::Diagnostic {
-    let reads = match (decided, queried) {
-        (crate::workspace::DecidedSymbols::Only(names), Some(queried)) => {
+    let reads = match queried {
+        Some(queried) => {
             let undecided: Vec<&str> = queried
                 .iter()
-                .filter(|name| !names.contains(*name))
+                .filter(|name| !decided.decides_name(name))
                 .map(String::as_str)
                 .collect();
             format!("its `#if` directives read {}", undecided.join(", "))
         }
-        _ => "the parser failed, so which `#if` symbols it read is not known".to_string(),
+        None => "the parser failed, so which `#if` symbols it read is not known".to_string(),
+    };
+    let why = match decided {
+        crate::workspace::DecidedSymbols::AllButSdk(_) => {
+            "the SDK's build (its targets and its Fsc task) adds or removes such names after DefineConstants is evaluated"
+        }
+        crate::workspace::DecidedSymbols::Every | crate::workspace::DecidedSymbols::Only(_) => {
+            "the project's DefineConstants are not known exactly"
+        }
     };
     lsp_types::Diagnostic {
         range: lsp_types::Range::default(),
         severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
         source: Some("borzoi".to_string()),
         message: format!(
-            "syntax diagnostics withheld: {reads}, which the build may define or not, because \
-             the project's DefineConstants are not known exactly"
+            "syntax diagnostics withheld: {reads}, which the build may define or not, because {why}"
         ),
         ..Default::default()
     }
@@ -5180,11 +5188,6 @@ mod tests {
             }
         }
 
-        /// Whether the served verdict decides every symbol.
-        fn decides_every_symbol(self) -> bool {
-            matches!(self, DefinesState::NoProject | DefinesState::Certain)
-        }
-
         /// Whether `evaluation` is in this state.
         fn reached_by(self, evaluation: crate::project_deferral::ProjectEvaluation<'_>) -> bool {
             use crate::project_deferral::{DefinesUnknown, ProjectEvaluation};
@@ -5212,28 +5215,70 @@ mod tests {
         }
     }
 
+    /// The class of `#if` name a file's directives read.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Reads {
+        /// Nothing, or only the implicit `COMPILED`, which the build always
+        /// defines.
+        Implicit,
+        /// `FOO`, which the `Certain` project lists.
+        Listed,
+        /// `NET8_0_OR_GREATER`, which the SDK's targets add to a net8.0
+        /// project at build time, outside every evaluated list.
+        SdkMayAdd,
+    }
+
+    impl Reads {
+        /// Whether a file reading this class is decided under `state`: with
+        /// no project every name is; under a `Certain` list every name but
+        /// one the SDK's build may add or remove; under any other verdict
+        /// only the implicit symbols.
+        fn decided_under(self, state: DefinesState) -> bool {
+            match state {
+                DefinesState::NoProject => true,
+                DefinesState::Certain => self != Reads::SdkMayAdd,
+                DefinesState::Evaluation
+                | DefinesState::InnerBuildDiscarded
+                | DefinesState::Failed => self == Reads::Implicit,
+            }
+        }
+    }
+
     /// A source file's parse diagnostics are published only where its parse
-    /// read no `#if` symbol its project's defines verdict leaves undecided:
-    /// under a verdict that decides every symbol (no project, `Certain`)
-    /// always, and under any other only for a file whose directives read the
-    /// implicit symbols alone. Every file holds a syntax error in active code,
-    /// so a published set is never empty.
+    /// read no `#if` symbol its project's defines verdict leaves undecided
+    /// ([`Reads::decided_under`]). Every file holds a syntax error in active
+    /// code, so a published set is never empty. The `Certain` project has no
+    /// `Sdk`, so nothing really adds `NET8_0_OR_GREATER` to it, and its
+    /// withholding there is a safe over-decline (#1250).
     #[test]
     fn parse_diagnostics_are_published_only_where_the_verdict_decides_the_parse() {
-        // Every class of what a file's directives read: nothing, only the
-        // implicit `COMPILED`, only the undecided `FOO`, and both.
-        let files = [
-            ("reads nothing", "let a = 1\nlet = \n", true),
+        // Every class of what a file's directives read, each with the
+        // non-implicit names it reads.
+        let files: [(&str, &str, Reads, &[&str]); 5] = [
+            ("reads nothing", "let a = 1\nlet = \n", Reads::Implicit, &[]),
             (
                 "reads only COMPILED",
                 "#if COMPILED\nlet a = 1\n#endif\nlet = \n",
-                true,
+                Reads::Implicit,
+                &[],
             ),
-            ("reads FOO", "#if FOO\nlet a = 1\n#endif\nlet = \n", false),
+            (
+                "reads FOO",
+                "#if FOO\nlet a = 1\n#endif\nlet = \n",
+                Reads::Listed,
+                &["FOO"],
+            ),
             (
                 "reads COMPILED and FOO",
                 "#if COMPILED\nlet a = 1\n#endif\n#if FOO\nlet b = 1\n#endif\nlet = \n",
-                false,
+                Reads::Listed,
+                &["FOO"],
+            ),
+            (
+                "reads NET8_0_OR_GREATER",
+                "#if NET8_0_OR_GREATER\nlet a = 1\n#endif\nlet = \n",
+                Reads::SdkMayAdd,
+                &["NET8_0_OR_GREATER"],
             ),
         ];
         let mut failures = Vec::new();
@@ -5244,7 +5289,7 @@ mod tests {
             DefinesState::InnerBuildDiscarded,
             DefinesState::Failed,
         ] {
-            for (label, text, only_implicit) in files {
+            for (label, text, reads, undecided) in files {
                 let tmp = TempDir::new().unwrap();
                 let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
                 let project = dir.join("App.fsproj");
@@ -5260,8 +5305,8 @@ mod tests {
                 }
                 let groups = grouped(&Uri::from_file_path(&file).unwrap(), text, &mut ws)
                     .expect("a source file is diagnosed");
-                let expected = state.decides_every_symbol() || only_implicit;
-                if let Err(why) = published_as_expected(&groups, expected, &["FOO"]) {
+                let expected = reads.decided_under(state);
+                if let Err(why) = published_as_expected(&groups, expected, undecided) {
                     failures.push(format!("{state:?}, a file that {label}: {why}"));
                 }
             }

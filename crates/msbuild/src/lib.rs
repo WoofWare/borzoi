@@ -907,14 +907,13 @@ pub struct ParsedProject {
     /// we never run SDK targets, the standard SDK F# defines (`DEBUG`/`TRACE`,
     /// set via `Choose`/property-function syntax in `Microsoft.FSharp.NetSdk.props`
     /// / the FSharp targets shim, and the per-TFM `NET6_0`/`NETCOREAPP…` family)
-    /// are absent and **not** flagged here. This is the same incompleteness the
-    /// single-file resolution path already has — `#if DEBUG`/`#if NET6_0` resolve
-    /// to the branch taken when those symbols are *undefined*. Modelling them
-    /// would require replicating the SDK's per-config/per-TFM implicit-define
-    /// logic; flagging them would force single-file fallback for **every** SDK
-    /// project (they all set these), defeating cross-file resolution. We
-    /// deliberately accept the bounded divergence instead — it is consistent
-    /// across single-file and cross-file resolution. Only *user-authored*
+    /// are absent and **not** flagged here. Modelling them would require
+    /// replicating the SDK's per-config/per-TFM implicit-define logic; flagging
+    /// them would force single-file fallback for **every** SDK project (they all
+    /// set these), defeating cross-file resolution. A consumer that must not
+    /// read them as undefined leaves them undecided itself, as the LSP's
+    /// single-file paths do (`workspace::SdkDefines` in the `borzoi` crate);
+    /// its project fold still reads them as undefined. Only *user-authored*
     /// define uncertainty (an unevaluable condition, an unsupported/`@()`/`%()`
     /// value reference) and hidden content are flagged.
     pub(crate) define_constants_uncertain: bool,

@@ -57,7 +57,7 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
+    GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown, PropertyRead, ResolvedItem,
     SdkResolution, SdkResolveError, SdkResolver, SdkVersion, parse_fsproj_with_imports_reusing,
     target_frameworks,
 };
@@ -112,14 +112,13 @@ pub struct FileSymbols {
 /// project's served defines verdict (#1176).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecidedSymbols {
-    /// Every name the evaluation decides: the file has no project, so its set
-    /// is its kind's implicit one, or the project's served defines are
-    /// `Certain`, read as the project fold reads them
-    /// (`semantic::ParseInputs::of`). Not claimed: the symbols the SDK's
-    /// targets add at build time (`DEBUG`, `TRACE`, `NET8_0_OR_GREATER`),
-    /// which a `Certain` list does not cover and neither reader models
-    /// (#1250).
+    /// Every name: the file has no project, so its set is its kind's implicit
+    /// one.
     Every,
+    /// The project's served defines are `Certain`: every name but those the
+    /// SDK's own F# build may add or remove after the evaluated list is read
+    /// ([`SdkDefines`], #1250).
+    AllButSdk(SdkDefines),
     /// Only these names, the file kind's implicit symbols, which the build
     /// defines whatever its `DefineConstants` hold: the served defines are
     /// unknown, or the project does not evaluate, so the build may define any
@@ -136,11 +135,179 @@ impl DecidedSymbols {
     pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::Only(decided) => {
-                queried.is_some_and(|queried| queried.iter().all(|name| decided.contains(name)))
+            DecidedSymbols::AllButSdk(_) | DecidedSymbols::Only(_) => {
+                queried.is_some_and(|queried| queried.iter().all(|name| self.decides_name(name)))
             }
         }
     }
+
+    /// Whether this decides `name`.
+    pub fn decides_name(&self, name: &str) -> bool {
+        match self {
+            DecidedSymbols::Every => true,
+            DecidedSymbols::AllButSdk(sdk) => sdk.decides_name(name),
+            DecidedSymbols::Only(decided) => decided.contains(name),
+        }
+    }
+}
+
+/// The `#if` names a `Certain` `DefineConstants` list leaves undecided,
+/// because the SDK's own F# build adds or removes them after the list is
+/// evaluated (#1250). The rule is the one the SDK's targets use
+/// (`Microsoft.NET.Sdk.FSharpTargetsShim.targets`,
+/// `Microsoft.NET.Sdk.BeforeCommon.targets`), and its `Fsc` task's own
+/// (`FSharp.Build/Fsc.fs`):
+///
+/// - `TRACE` in any case, which `_DisableDiagnosticTracing` removes (its
+///   item `Remove` ignores case), so it is never decided, listed or not;
+/// - `DEBUG`, `RELEASE` and `$(Configuration)` in upper case with `-` and `.`
+///   as `_` (`ImplicitConfigurationDefine`);
+/// - the `NET`, `NETCOREAPP`, `NETSTANDARD` and `NETFRAMEWORK` families, and
+///   the project's own `TargetFrameworkIdentifier` (dots removed) and
+///   `TargetPlatformIdentifier`, in upper case, each bare, with a version
+///   (ASCII digits in `_`-separated runs), and with a version and
+///   `_OR_GREATER` (also with `İ` for `I`: one platform target upper-cases
+///   in the build machine's culture);
+/// - `CSWINRT3_0`;
+/// - `NULLABLE`, which the `Fsc` task passes as `--define:NULLABLE` when
+///   `$(Nullable)` is `enable` (SDK 9 on).
+///
+/// Every other name, and a name of the evaluated list's other than `TRACE`,
+/// is decided. Where one of those three properties is not trusted, the rule
+/// cannot be spelled, and where a listed entry holds a wildcard (`*`, `?`),
+/// which `_DisableDiagnosticTracing`'s item include expands against the file
+/// system, the build may gain any name: in both cases only the listed names
+/// (bar `TRACE`) are decided.
+/// Not covered: symbols a user's own target writes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SdkDefines {
+    /// The names the file's set holds: its implicit symbols and the evaluated
+    /// list. Decided, bar `TRACE`.
+    listed: BTreeSet<String>,
+    /// The names the SDK may add, where the properties that spell them are
+    /// trusted; `None` where one is not, so no unlisted name is decided.
+    may_add: Option<SdkAddable>,
+}
+
+/// The project-dependent part of [`SdkDefines`]'s rule.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SdkAddable {
+    /// `$(Configuration)` as the SDK spells its define.
+    configuration: String,
+    /// The families the project's identifiers add, beside the fixed ones.
+    families: BTreeSet<String>,
+}
+
+/// The families every project may be given, whatever it targets.
+const SDK_DEFINE_FAMILIES: [&str; 4] = ["NET", "NETCOREAPP", "NETSTANDARD", "NETFRAMEWORK"];
+
+/// The names every project may be given, whatever it targets.
+const SDK_DEFINE_NAMES: [&str; 5] = ["TRACE", "DEBUG", "RELEASE", "CSWINRT3_0", "NULLABLE"];
+
+impl SdkDefines {
+    /// The rule for a project whose served list is `listed` (with the file's
+    /// implicit symbols), read off the served evaluation's
+    /// `Configuration`, `TargetFrameworkIdentifier` and
+    /// `TargetPlatformIdentifier`.
+    pub fn of(listed: &HashSet<String>, parsed: &ParsedProject) -> SdkDefines {
+        let read = |name: &str| trusted_spelling(&parsed.property(name));
+        // `_DisableDiagnosticTracing` makes the list into items, and an item
+        // include expands a wildcard against the file system, which may add
+        // any name, so a list holding one decides only its own names.
+        let globs = listed.iter().any(|name| name.contains(['*', '?']));
+        let may_add = match (
+            globs,
+            read("Configuration"),
+            read("TargetFrameworkIdentifier"),
+            read("TargetPlatformIdentifier"),
+        ) {
+            (false, Some(configuration), Some(framework), Some(platform)) => Some(SdkAddable {
+                configuration: configuration.to_ascii_uppercase().replace(['-', '.'], "_"),
+                families: [framework.replace('.', ""), platform]
+                    .into_iter()
+                    .map(|family| family.to_ascii_uppercase())
+                    .filter(|family| !family.is_empty())
+                    .collect(),
+            }),
+            _ => None,
+        };
+        SdkDefines {
+            listed: listed.iter().cloned().collect(),
+            may_add,
+        }
+    }
+
+    /// The rule where the properties that spell it are not trusted: only
+    /// `listed` names, bar `TRACE`, are decided.
+    #[cfg(test)]
+    pub(crate) fn listed_only(listed: &[&str]) -> SdkDefines {
+        SdkDefines {
+            listed: listed.iter().map(|name| name.to_string()).collect(),
+            may_add: None,
+        }
+    }
+
+    /// Whether `name` is decided: not `TRACE` in any case (the target's
+    /// item `Remove` ignores case), and listed or never added.
+    pub fn decides_name(&self, name: &str) -> bool {
+        if name.to_uppercase() == "TRACE" {
+            return false;
+        }
+        if self.listed.contains(name) {
+            return true;
+        }
+        match &self.may_add {
+            None => false,
+            Some(addable) => !addable.may_add(name),
+        }
+    }
+}
+
+impl SdkAddable {
+    /// Whether the SDK's build (its targets or its `Fsc` task) may add `name`
+    /// to this project's compilation. The
+    /// platform's `_OR_GREATER` names are upper-cased in the build machine's
+    /// culture (`ToUpper`), which under Turkish rules spells `I` as `İ`, so a
+    /// name is also tried with each `İ` read as `I`.
+    fn may_add(&self, name: &str) -> bool {
+        let dotless = name.replace('İ', "I");
+        SDK_DEFINE_NAMES.contains(&name)
+            || name == self.configuration
+            || SDK_DEFINE_FAMILIES
+                .iter()
+                .copied()
+                .chain(self.families.iter().map(String::as_str))
+                .any(|family| in_define_family(name, family) || in_define_family(&dotless, family))
+    }
+}
+
+/// Whether `name` is `family` bare, with a version, or with a version and
+/// `_OR_GREATER`, a version being runs of ASCII digits joined by `_`.
+fn in_define_family(name: &str, family: &str) -> bool {
+    let Some(rest) = name.strip_prefix(family) else {
+        return false;
+    };
+    let version = rest.strip_suffix("_OR_GREATER").unwrap_or(rest);
+    rest.is_empty()
+        || (!version.is_empty()
+            && version
+                .split('_')
+                .all(|run| !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// A property's value as the SDK's rule may spell a define from it: a trusted
+/// value (an exact unset reads as empty) holding only ASCII letters, digits,
+/// `.`, `-` and `_`; `None` for anything else, which the rule cannot spell.
+fn trusted_spelling(read: &PropertyRead) -> Option<String> {
+    let value = match read {
+        PropertyRead::Value(value) => value.as_str(),
+        PropertyRead::Unset => "",
+        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => return None,
+    };
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        .then(|| value.to_string())
 }
 
 /// Whether `file` is an F# script (`.fsx`), which FCS parses with
@@ -2330,17 +2497,19 @@ impl Workspace {
     }
 
     /// [`Self::symbols_for_project`], with which names it decides: every name
-    /// where the served defines are `Certain`, and otherwise only the implicit
-    /// ones ([`DecidedSymbols`]).
+    /// but those the SDK may add or remove where the served defines are
+    /// `Certain` ([`SdkDefines`]), and otherwise only the implicit ones
+    /// ([`DecidedSymbols`]).
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
         let mut symbols = implicit_symbols(false);
         let decided = match self.project_evaluation(project_path) {
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Certain(defines),
+                parsed,
                 ..
             } => {
                 symbols.extend(defines.iter().cloned());
-                DecidedSymbols::Every
+                DecidedSymbols::AllButSdk(SdkDefines::of(&symbols, parsed))
             }
             ProjectEvaluation::Evaluated {
                 defines: Verdict::Unknown(_),
@@ -8785,6 +8954,152 @@ mod tests {
                 seen.confirmed > 20 && seen.rewalked > 20 && seen.moved > 10,
                 "{seen:?}"
             );
+        }
+    }
+
+    /// Which names a `Certain` list decides: every name but those the SDK's
+    /// build may add or remove, unless listed, and never `TRACE`; where a
+    /// property that spells the rule is not trusted, the listed names alone
+    /// (#1250).
+    mod sdk_defines {
+        use super::*;
+
+        /// The decided set of a no-`Sdk` project with these properties,
+        /// whose served list is `FOO;trace;NET8_0`: `trace` is the SDK's
+        /// `TRACE` to the target that removes it.
+        fn decided_under(properties: &str) -> DecidedSymbols {
+            let tmp = TempDir::new().unwrap();
+            let proj = tmp.path().join("App.fsproj");
+            write_file(
+                &proj,
+                &format!(
+                    "<Project><PropertyGroup>{properties}\
+                     <DefineConstants>FOO;trace;NET8_0</DefineConstants>\
+                     </PropertyGroup></Project>"
+                ),
+            );
+            let mut ws = Workspace::default().with_ownership_ceiling(tmp.path());
+            let decided = ws.file_symbols_for_project(&proj).decided;
+            assert!(
+                matches!(decided, DecidedSymbols::AllButSdk(_)),
+                "a Certain list: {decided:?}"
+            );
+            decided
+        }
+
+        #[test]
+        fn a_certain_list_leaves_undecided_exactly_what_the_sdk_may_add() {
+            let decided = decided_under(
+                "<TargetFrameworkIdentifier>.MyFramework</TargetFrameworkIdentifier>\
+                 <TargetPlatformIdentifier>Windows</TargetPlatformIdentifier>",
+            );
+            let decides = [
+                "COMPILED",
+                "FOO",
+                "NET8_0",
+                "BAR",
+                "NETX",
+                "NET_OR_GREATER",
+                "NET8_0_OR_LESS",
+                "NET8__0",
+                "NET8_",
+                "net8_0",
+                "WINDOWSX",
+                "MYFRAMEWORKX",
+                "CSWINRT3_1",
+            ];
+            let declines = [
+                "TRACE",
+                "trace",
+                "Trace",
+                "WİNDOWS10_0_17763_0_OR_GREATER",
+                "DEBUG",
+                "RELEASE",
+                "CSWINRT3_0",
+                "NULLABLE",
+                "NET",
+                "NET9_0",
+                "NET8_0_OR_GREATER",
+                "NET472",
+                "NETCOREAPP",
+                "NETCOREAPP3_1_OR_GREATER",
+                "NETSTANDARD2_0",
+                "NETFRAMEWORK",
+                "WINDOWS",
+                "WINDOWS10_0_19041_0",
+                "WINDOWS10_0_17763_0_OR_GREATER",
+                "MYFRAMEWORK",
+                "MYFRAMEWORK1_0",
+            ];
+            for name in decides {
+                assert!(decided.decides_name(name), "{name} is decided");
+            }
+            for name in declines {
+                assert!(!decided.decides_name(name), "{name} is not decided");
+            }
+        }
+
+        /// The configuration's own define, spelt as the SDK spells it.
+        #[test]
+        fn the_configuration_spells_its_own_define() {
+            let tmp = TempDir::new().unwrap();
+            let proj = tmp.path().join("App.fsproj");
+            write_file(
+                &proj,
+                "<Project TreatAsLocalProperty=\"Configuration\"><PropertyGroup>\
+                 <Configuration>My-Config.1</Configuration>\
+                 <DefineConstants>FOO</DefineConstants></PropertyGroup></Project>",
+            );
+            let mut ws = Workspace::default().with_ownership_ceiling(tmp.path());
+            let decided = ws.file_symbols_for_project(&proj).decided;
+            assert!(!decided.decides_name("MY_CONFIG_1"), "{decided:?}");
+            assert!(decided.decides_name("MY-CONFIG.1"), "{decided:?}");
+            assert!(decided.decides_name("BAR"), "{decided:?}");
+        }
+
+        /// A wildcard in the list may expand to any file's name, so it
+        /// leaves only the listed names, bar `TRACE`, decided.
+        #[test]
+        fn a_wildcard_in_the_list_decides_only_the_listed_names() {
+            for list in ["FOO;B*", "FOO;B?R"] {
+                let tmp = TempDir::new().unwrap();
+                let proj = tmp.path().join("App.fsproj");
+                write_file(
+                    &proj,
+                    &format!(
+                        "<Project><PropertyGroup>\
+                         <DefineConstants>{list}</DefineConstants>\
+                         </PropertyGroup></Project>"
+                    ),
+                );
+                let mut ws = Workspace::default().with_ownership_ceiling(tmp.path());
+                let decided = ws.file_symbols_for_project(&proj).decided;
+                assert!(
+                    matches!(decided, DecidedSymbols::AllButSdk(_)),
+                    "{list}: {decided:?}"
+                );
+                assert!(decided.decides_name("FOO"), "{list}");
+                assert!(!decided.decides_name("BAR"), "{list}");
+            }
+        }
+
+        /// A property the rule cannot spell from leaves only the listed
+        /// names, bar `TRACE`, decided.
+        #[test]
+        fn an_untrusted_spelling_decides_only_the_listed_names() {
+            for properties in [
+                "<TargetPlatformIdentifier>$([System.String]::Copy('x'))</TargetPlatformIdentifier>",
+                "<TargetPlatformIdentifier>Win dows</TargetPlatformIdentifier>",
+                "<TargetFrameworkIdentifier>.NÉT</TargetFrameworkIdentifier>",
+            ] {
+                let decided = decided_under(properties);
+                for name in ["COMPILED", "FOO", "NET8_0"] {
+                    assert!(decided.decides_name(name), "{properties}: {name}");
+                }
+                for name in ["TRACE", "BAR", "NET9_0"] {
+                    assert!(!decided.decides_name(name), "{properties}: {name}");
+                }
+            }
         }
     }
 
