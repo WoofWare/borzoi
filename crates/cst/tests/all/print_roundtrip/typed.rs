@@ -4204,8 +4204,11 @@ fn every_admitted_case_initial_checks() {
 /// Every alias the tree admits must be one FCS accepts after `as`: each name
 /// [`VarName::new`] admits, as `match x with _ as v -> ()` at F# 5 (where
 /// only a variable may stand there) and at preview, and each name
-/// [`AliasPat::new`] admits as a pattern, at preview; and each must round-trip,
-/// our parser reading it as FCS does.
+/// [`AliasPat::new`] admits as a pattern, at preview, but one spelled as an
+/// active pattern's, which FCS refuses there (FS1209); and each must
+/// round-trip, our parser reading it as FCS does. A name whose initial our
+/// parser and FCS read differently (#1053) is left out, bare and annotated
+/// alike, such as `ʕ` and U+A7CF.
 #[test]
 fn every_admitted_alias_checks() {
     use borzoi_print::version::{Available, Preview, V5_0};
@@ -4274,7 +4277,17 @@ fn every_admitted_alias_checks() {
         vars.iter().any(|v| v.as_str() == "a|b"),
         "`a|b`, which FCS reads as a variable, refused"
     );
-    // Each name alone, and typed, `(n : int)`, a name inside a pattern.
+    // Each name alone, and typed, `(n : int)`, a name inside a pattern, but
+    // an active pattern's spelling, FCS's to refuse from F# 8.0 (FS1209), and
+    // an uncertain initial, on which our parser and FCS disagree (#1053).
+    // `left_to_fcs` holds rows of the first and of the initial `Ā` only.
+    let reads_alike = |n: &Ident| {
+        let s = n.as_str();
+        !borzoi_print::names::is_active_pattern_spelling(s)
+            && (s.starts_with(|c: char| c.is_ascii())
+                || VarName::new(n.clone()).is_ok()
+                || borzoi_print::names::leads_stably_uppercase(s))
+    };
     let pats: Vec<AliasPat<Preview>> = names
         .iter()
         .flat_map(|n| {
@@ -4283,7 +4296,11 @@ fn every_admitted_alias_checks() {
                 pat: Box::new(bare.clone()),
                 ty: named("int"),
             };
-            [bare, typed]
+            if reads_alike(n) {
+                vec![bare, typed]
+            } else {
+                vec![]
+            }
         })
         .filter_map(|p| AliasPat::new(Available, p).ok())
         .collect();

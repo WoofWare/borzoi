@@ -441,6 +441,14 @@ fn rows() -> Vec<Row> {
             "let f (v: int) = match v with _ as ((|A|_|) : int) -> 0\n",
         ),
         row(
+            "AliasPat: an active pattern's spelling, alone",
+            "let f v = match v with _ as (|A|_|) -> 0\n",
+        ),
+        row(
+            "AliasPat: an active pattern's spelling, alone, in parentheses",
+            "let f v = match v with _ as ((|A|_|)) -> 0\n",
+        ),
+        row(
             "AliasPat: an active pattern's spelling, nested",
             "let f v = match v with _ as (y, (|A|_|)) -> 0\n",
         ),
@@ -624,6 +632,18 @@ fn rows() -> Vec<Row> {
         row(
             "silent alias, curried: fresh",
             "let f a (Some x) (Some y as z) = y\n",
+        ),
+        row(
+            "bare alias outside VarName: in a tuple parameter",
+            "let g (ō, (Some y as ō)) = ō\n",
+        ),
+        row(
+            "bare alias outside VarName: in parentheses",
+            "let g (ō, (Some y as (ō))) = ō\n",
+        ),
+        row(
+            "bare alias outside VarName: alone",
+            "let g (Some y as ō) = ō\n",
         ),
         row(
             "silent op_Addition: captured",
@@ -1233,6 +1253,10 @@ fn ours_match_the_manifest() {
     shows("UnmodelledName: op_", lower::OP_PREFIXED_VALUE);
     shows("issue 1463: _arg1 alone", lower::GENERATED_PARAMETER_NAME);
     shows("silent alias: captured", lower::ALIAS_SPELLED_ELSEWHERE);
+    shows(
+        "bare alias outside VarName: in a tuple parameter",
+        lower::BARE_ALIAS_NOT_A_VARIABLE,
+    );
     shows(
         "silent alias, curried: captured",
         lower::ALIAS_SPELLED_ELSEWHERE,

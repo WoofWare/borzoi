@@ -173,7 +173,11 @@ and F# refuses them there (FS0792 in a builder, but from F# 5.0 between a
 `let!` and a last `return` of a builder with `BindReturn`; FS0793 in a list
 before F# 4.7), which is the compiler's to report; so is an `if` that yields nothing
 among a list's elements before F# 4.7 (FS0035): `ListComp` refuses only a
-body that would read back as a literal's elements. A constructor pattern
+body that would read back as a literal's elements. A pattern after `as` (`AliasPat`)
+takes any pattern but a single name a variable takes (`VarName::new`), which
+reads back as a variable (`AsAlias::Var`); it does not look inside a
+pattern, so an active pattern's spelling there is, from F# 8.0, FCS's to
+refuse (FS1209). A constructor pattern
 (`Pat::Ctor`) takes any pattern as any argument: whether F# reads one as a
 pattern or as an expression is name resolution's business, and an argument
 with no reading as an expression is FCS's to refuse (FS0723 for an active
