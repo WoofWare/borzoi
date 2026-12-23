@@ -231,19 +231,29 @@ struct Observed {
     /// The SDK `R/dotnet` evaluates the entry project with, from its
     /// directory.
     entry_sdk: String,
-    /// Every `dotnet` root a process under the sidecar ran from.
-    roots: BTreeSet<PathBuf>,
     /// Every SDK directory a host under the sidecar resolved: a muxer's, or
     /// one asked in process (`hostfxr_resolve_sdk2`, as MSBuildLocator asks).
     sdk_dirs: BTreeSet<PathBuf>,
-    /// The file name of the app each traced `dotnet` process ran, in order.
-    apps: Vec<String>,
+    /// Each `dotnet` process the trace saw, in order.
+    processes: Vec<Process>,
 }
 
-/// The file name of the `.dll` each `--- Invoked dotnet` block of the trace
-/// names among its arguments, in order: one per process the trace saw.
-fn traced_apps(trace: &str) -> Vec<String> {
-    let mut apps = Vec::new();
+/// One `dotnet` process of the trace.
+#[derive(Debug, PartialEq, Eq)]
+struct Process {
+    /// The file name of the app it ran.
+    app: String,
+    /// The `dotnet` root its host said it runs from: one, where the trace
+    /// holds what it should.
+    roots: Vec<PathBuf>,
+}
+
+/// The processes of the trace, one per `--- Invoked dotnet` block, in order:
+/// the file name of the `.dll` the block names among its arguments, and the
+/// root line its host writes before the next block. A host writes its own
+/// before its app runs, so before anything its app starts writes any.
+fn traced_processes(trace: &str) -> Vec<Process> {
+    let mut processes: Vec<Process> = Vec::new();
     let mut lines = trace.lines();
     while let Some(line) = lines.next() {
         if line.starts_with("--- Invoked dotnet [") {
@@ -258,10 +268,19 @@ fn traced_apps(trace: &str) -> Vec<String> {
                         .to_string_lossy()
                         .into_owned()
                 });
-            apps.push(app.unwrap_or_default());
+            processes.push(Process {
+                app: app.unwrap_or_default(),
+                roots: Vec::new(),
+            });
+        } else if let Some(root) = bracketed(line, "Using dotnet root path [") {
+            processes
+                .last_mut()
+                .expect("a root line follows an invocation")
+                .roots
+                .push(root);
         }
     }
-    apps
+    processes
 }
 
 /// The sidecar and the build host it starts for the producer's evaluation,
@@ -271,17 +290,10 @@ const SIDECAR_AND_BUILD_HOST: [&str; 2] = [
     "Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll",
 ];
 
-/// The values of every trace line `prefix[...]`, canonicalised where they
-/// resolve.
-fn traced(trace: &str, prefix: &str) -> BTreeSet<PathBuf> {
-    trace
-        .lines()
-        .filter_map(|line| line.strip_prefix(prefix)?.strip_suffix(']'))
-        .map(|path| {
-            let path = PathBuf::from(path);
-            common::host_fs::canonicalize(&path).unwrap_or(path)
-        })
-        .collect()
+/// The value of a trace line `prefix...]`, canonicalised where it resolves.
+fn bracketed(line: &str, prefix: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(line.strip_prefix(prefix)?.strip_suffix(']')?);
+    Some(common::host_fs::canonicalize(&path).unwrap_or(path))
 }
 
 /// Restore the producer with `R/dotnet`, ask the sidecar for its metadata
@@ -364,9 +376,11 @@ fn observe(fixture: &Fixture, versions: &[String], launch: &Launch) -> Observed 
     Observed {
         producer_sdk: (*producer_sdk).clone(),
         entry_sdk,
-        roots: traced(&trace, "Using dotnet root path ["),
-        sdk_dirs: traced(&trace, "SDK path resolved to ["),
-        apps: traced_apps(&trace),
+        sdk_dirs: trace
+            .lines()
+            .filter_map(|line| bracketed(line, "SDK path resolved to ["))
+            .collect(),
+        processes: traced_processes(&trace),
     }
 }
 
@@ -380,22 +394,22 @@ fn runs_from(launcher: &Path) -> PathBuf {
 }
 
 /// Hold `observed` to the row's measured answer: the producer's SDK, the
-/// entry build's, and the roots every process under the sidecar ran from.
+/// entry build's, and the one root each process under the sidecar ran from.
 /// Whether the two SDKs agree is read off the pair.
-fn pin_row(row: &str, observed: &Observed, producer_sdk: &str, entry_sdk: &str, roots: &[PathBuf]) {
+fn pin_row(row: &str, observed: &Observed, producer_sdk: &str, entry_sdk: &str, root: PathBuf) {
     assert_eq!(
         (observed.producer_sdk.as_str(), observed.entry_sdk.as_str()),
         (producer_sdk, entry_sdk),
         "{row}: {observed:#?}"
     );
     assert_eq!(
-        observed.apps, SIDECAR_AND_BUILD_HOST,
-        "{row}: the trace saw the sidecar and its build host, and no other process"
-    );
-    assert_eq!(
-        observed.roots,
-        roots.iter().cloned().collect::<BTreeSet<_>>(),
-        "{row}: {observed:#?}"
+        observed.processes,
+        SIDECAR_AND_BUILD_HOST.map(|app| Process {
+            app: app.to_owned(),
+            roots: vec![root.clone()],
+        }),
+        "{row}: the trace saw the sidecar and its build host, each running from the root, and no \
+         other process: {observed:#?}"
     );
 }
 
@@ -445,7 +459,7 @@ fn one_global_json_pins_the_lower_sdk() {
     );
     let (low, high) = low_and_high();
     let r = runs_from(&host_root().join("dotnet"));
-    pin_row("row 1", &observed, &high, &low, std::slice::from_ref(&r));
+    pin_row("row 1", &observed, &high, &low, r.clone());
     // The sidecar started in the entry's directory, under the pin: every
     // SDK hostfxr resolves under it is the pin's, and the producer is still
     // evaluated by the highest, so the working directory did not steer it.
@@ -464,7 +478,7 @@ fn one_global_json_pins_the_lower_sdk() {
         &control,
         &high,
         &low,
-        &[r],
+        r,
     );
     assert!(
         !control.sdk_dirs.is_empty() && control.sdk_dirs.iter().all(|dir| dir.ends_with(&low)),
@@ -496,7 +510,7 @@ fn the_producer_under_its_own_global_json() {
         &observed,
         &high,
         &low,
-        &[runs_from(&host_root().join("dotnet"))],
+        runs_from(&host_root().join("dotnet")),
     );
 }
 
@@ -525,7 +539,7 @@ fn a_path_dotnet_that_is_not_r_s() {
         &observed,
         &high,
         &high,
-        &[runs_from(&host_root().join("dotnet"))],
+        runs_from(&host_root().join("dotnet")),
     );
 }
 
@@ -585,6 +599,6 @@ fn a_pick_in_alt_whose_launcher_links_to_a_third_install() {
         &observed,
         &low_and_high().1,
         &low,
-        &[runs_from(&other_root().join("dotnet"))],
+        runs_from(&other_root().join("dotnet")),
     );
 }
