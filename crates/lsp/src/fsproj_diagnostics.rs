@@ -1786,15 +1786,20 @@ mod tests {
 
     #[test]
     fn missing_sdk_emits_warning() {
-        // DOTNET_ROOT is set but no SDK is installed under it. The
-        // resolver returns `NotFound`, surfacing as `SdkNotFound`.
+        // DOTNET_ROOT is set but no SDK is installed under it, and its
+        // hostfxr agrees. The resolver returns `NotFound`, surfacing as
+        // `SdkNotFound`.
         let tmp = TempDir::new().unwrap();
         let project = tmp.path().join("App.fsproj");
         let text = r#"<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup><Compile Include="Library.fs" /></ItemGroup>
 </Project>"#;
 
-        let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-dotnet")));
+        // The install's own hostfxr confirms it resolves no SDK.
+        let dotnet = tmp.path().join("empty-dotnet");
+        fs::create_dir_all(dotnet.join("sdk")).unwrap();
+        crate::sdk_host::hosted::host(&dotnet);
+        let env = env_with(|e| e.dotnet_root = Some(dotnet));
         let diags = diagnostics_for(text, &project, &env, &default_extras());
 
         // At minimum one SdkNotFound warning; the exact count depends

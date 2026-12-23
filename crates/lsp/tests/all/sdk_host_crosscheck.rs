@@ -78,6 +78,16 @@ fn fresh_answer(root: &Path, working: &Path) -> Result<HostfxrAnswer, String> {
     )
 }
 
+/// `hostfxr_resolve_sdk2`'s return code where it resolves no SDK
+/// (`StatusCode::SdkResolveFailure`).
+const SDK_RESOLVE_FAILURE: i32 = 0x8000_809b_u32 as i32;
+
+/// Whether `answer` is hostfxr's finding of no SDK: that failure, naming no
+/// directory. A success, or another failure, naming none says something else.
+fn finds_no_sdk(answer: &HostfxrAnswer) -> bool {
+    answer.returned == SDK_RESOLVE_FAILURE && resolved_dirs(answer).is_empty()
+}
+
 /// The `resolved_sdk_dir` values of `answer`.
 fn resolved_dirs(answer: &HostfxrAnswer) -> Vec<&[u8]> {
     answer
@@ -1323,7 +1333,9 @@ fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
 /// directory's real path, resolves: a success naming that directory alone,
 /// spelt through the real path of its root's `sdk`; and it is the directory
 /// the install's launcher resolves when run there
-/// ([`the_launcher_resolves`]). Every [`must_commit`] layout commits and
+/// ([`the_launcher_resolves`]). Where it commits to no SDK (`NotFound` or
+/// `VersionNotSatisfied`), hostfxr resolves none and the launcher runs none.
+/// Every [`must_commit`] layout commits and
 /// every [`must_decline`] one declines with its pinned verdict, so the
 /// property is held neither vacuously by declines nor by commits alone; the
 /// drawn layouts' verdicts are printed. Where a declined layout's launcher
@@ -1405,8 +1417,30 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
         if index < must.len() {
             assert!(resolved.is_ok(), "{layout:?} must commit: {resolved:?}");
         }
-        let Ok(committed) = resolved else { continue };
         let working = host_fs::canonicalize(tree.project_dir()).unwrap();
+        if matches!(
+            resolved,
+            Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. })
+        ) {
+            // No SDK, committed: hostfxr resolves none, failing as it does
+            // where it finds none, and the install's launcher runs none.
+            let answer = fresh_answer(&tree.root(), &working).unwrap();
+            assert!(
+                finds_no_sdk(&answer),
+                "{layout:?}: discovery found no SDK, and hostfxr answers {:#x} with {:?}: \
+                 {resolved:?}",
+                answer.returned,
+                resolved_dirs(&answer)
+            );
+            assert_eq!(
+                the_launcher_resolves(&tree),
+                Ok(None),
+                "{layout:?}: discovery found no SDK, and the install's launcher runs one: \
+                 {resolved:?}"
+            );
+            continue;
+        }
+        let Ok(committed) = resolved else { continue };
         let answer = fresh_answer(&tree.root(), &working).unwrap();
         // The entry of the committed directory's name, spelt as hostfxr spells
         // a pick: through the real path of the `sdk` directory of the root it
@@ -1567,6 +1601,83 @@ impl StandIn {
         };
         std::fs::write(path, bytes).unwrap();
     }
+}
+
+/// On an install holding no SDK, discovery's finding of no SDK is committed,
+/// as `NotFound`, only where the install's hostfxr gives the answer it gives
+/// there, [`finds_no_sdk`]: over a stand-in helper handing back each return
+/// code crossed with no directory, one, or two, or no answer, or bytes that
+/// are none, every other answer declines, naming that the host did not
+/// confirm the finding. The genuine hostfxr's answer there is the one that
+/// commits, and [`finds_no_sdk`] holds of it and of nothing else on the grid.
+#[test]
+fn only_the_hosts_own_failure_confirms_an_absence() {
+    let (_dir, scratch) = scratch();
+    let stand_in = stand_in(&scratch);
+    let root = scratch.join("install");
+    host(&root);
+    std::fs::create_dir_all(root.join("sdk")).unwrap();
+    let app = scratch.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let project = app.join("App.fsproj");
+    std::fs::write(&project, r#"<Project Sdk="Microsoft.NET.Sdk" />"#).unwrap();
+    let working = host_fs::canonicalize(&app).unwrap();
+    let genuine = fresh_answer(&root, &working).unwrap();
+    assert!(finds_no_sdk(&genuine), "{genuine:?}");
+    assert_eq!(
+        resolve(
+            &project,
+            &env(&root, &HostfxrAsker::new(helper().to_path_buf()))
+        ),
+        Err(SdkResolveError::NotFound)
+    );
+    let env = env(&root, &HostfxrAsker::new(stand_in));
+    let path = answer_file(&root);
+    let some = root.join("sdk/10.0.200");
+    let some = some.as_os_str().as_encoded_bytes();
+    let directories: [&[&[u8]]; 3] = [&[], &[some], &[some, some]];
+    // The finding of no SDK, success, a generic failure, and another of
+    // hostfxr's own (`FrameworkMissingFailure`).
+    let codes = [SDK_RESOLVE_FAILURE, 0, 1, 0x8000_8096_u32 as i32];
+    let mut answers: Vec<(String, Option<Vec<u8>>)> = codes
+        .iter()
+        .flat_map(|&code| {
+            directories.iter().map(move |dirs| {
+                (
+                    format!("{code:#x} with {} directories", dirs.len()),
+                    Some(forged_bytes(dirs, code)),
+                )
+            })
+        })
+        .collect();
+    answers.push(("nothing".to_owned(), None));
+    answers.push(("garbage".to_owned(), Some(b"no answer".to_vec())));
+    let mut committed = 0;
+    for (name, bytes) in answers {
+        remove(&path);
+        if let Some(bytes) = &bytes {
+            std::fs::write(&path, bytes).unwrap();
+        }
+        let resolved = resolve(&project, &env);
+        let confirms = bytes
+            .as_deref()
+            .and_then(|bytes| borzoi::sdk_host::parse_answer(bytes).ok())
+            .is_some_and(|answer| finds_no_sdk(&answer));
+        if confirms {
+            committed += 1;
+            assert_eq!(resolved, Err(SdkResolveError::NotFound), "{name}");
+        } else {
+            assert!(
+                matches!(
+                    &resolved,
+                    Err(SdkResolveError::UnsupportedLayout { reason })
+                        if reason.contains("which the .NET host did not confirm")
+                ),
+                "{name}: {resolved:?}"
+            );
+        }
+    }
+    assert_eq!(committed, 1, "one answer on the grid is the host's own");
 }
 
 /// A pick is committed only for an answer that is a success naming exactly

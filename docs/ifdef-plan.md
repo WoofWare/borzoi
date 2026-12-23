@@ -32,8 +32,11 @@ so the LSP reads the branches the build compiles.
 **Empty-roots semantics** (referenced by
 `crates/lsp/tests/all/ifdef_diagnostics_integration.rs`): if `global.json`
 `sdk.paths` resolves to zero usable roots (an explicit `paths: []`, or the sole
-`$host$` token failing to resolve), `SdkDiscovery::resolve` returns `NotFound`
-and the msbuild walker emits `SdkNotFound`. Body `<DefineConstants>` still
+`$host$` token failing to resolve), `SdkDiscovery::resolve` returns `NotFound`,
+and the msbuild walker emits `SdkNotFound`, only where the host root's hostfxr
+(a release of 10 or later, which reads `sdk.paths`) confirms that it resolves no
+SDK; otherwise it declines (`UnsupportedLayout`, and the walker emits
+`SdkResolutionUnsupported`). Where it returns `NotFound`, body `<DefineConstants>` still
 surface; a compiled file's `#if` symbols are then `{COMPILED} ∪
 body_defines` (scripts `{INTERACTIVE}`). This is the strict reading of
 the .NET host: omitting `$host$` opts out of the host install, and the LSP must
