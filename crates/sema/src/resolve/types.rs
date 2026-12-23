@@ -191,7 +191,11 @@ impl<'a> Resolver<'a> {
             .entry(self.lexical.container_path.id())
             .or_default()
             .insert((key.to_string(), arity), id);
-        self.record(range, Resolution::Local(id));
+        // A head spelled as the raw marker is FS0883 in FCS, which records no
+        // use of the type there.
+        if !super::rooting::is_marker_text(name.text()) {
+            self.record(range, Resolution::Local(id));
+        }
         *self
             .index
             .type_decl_counts

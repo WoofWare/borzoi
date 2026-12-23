@@ -17,7 +17,7 @@ use super::model::{
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
 use super::path_set::PathSet;
-use super::rooting::{BareMarker, Rooting, relative_single, split_root};
+use super::rooting::{BareMarker, Rooting, augmentation_head_names, relative_single, split_root};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
@@ -598,8 +598,11 @@ impl<'a> Resolver<'a> {
                     // value-namespace-only `TypeAugmentation` decl instead.
                     let genuine = !augmentation && defn.long_id().and_then(single_ident).is_some();
                     if let Some(li) = defn.long_id() {
-                        let segs: Vec<String> =
-                            li.idents().map(|t| id_text(&t).to_string()).collect();
+                        let segs: Vec<String> = if augmentation {
+                            augmentation_head_names(li.idents())
+                        } else {
+                            li.idents().map(|t| id_text(&t).to_string()).collect()
+                        };
                         let rooted = augmentation.then(|| rooted_head_path(&li)).flatten();
                         if augmentation {
                             self.record_augmentation_head_shadow(segs.clone());
@@ -652,6 +655,9 @@ impl<'a> Resolver<'a> {
                                 false,
                             );
                         }
+                    }
+                    if !augmentation && !genuine {
+                        self.decline_head_cases(defn);
                     }
                     if !augmentation && let Some(name) = defn.long_id().and_then(single_ident) {
                         // `[<AutoOpen>]` on a TYPE (not just a module) is real F#:
@@ -794,7 +800,15 @@ impl<'a> Resolver<'a> {
                         // Where the attribute is neither certain nor certainly
                         // absent, every name the cases could take declines.
                         let rqa = self.require_qualified_access(defn.attributes());
-                        self.define_union_cases(defn, &name, rqa);
+                        // A union headed by the marker is FS0883: FCS keeps its
+                        // cases out of the defining module's bare scope and
+                        // exports them, so they decline here and from later
+                        // files alike.
+                        if super::rooting::is_marker_text(name.text()) {
+                            self.decline_head_cases(defn);
+                        } else {
+                            self.define_union_cases(defn, &name, rqa);
+                        }
                         if matches!(rqa, RequireQualifiedAccess::Unknown { .. }) {
                             self.unproven_bare_cases(
                                 defn,
@@ -2160,7 +2174,7 @@ impl<'a> Resolver<'a> {
                 let Some(li) = defn.long_id() else {
                     continue;
                 };
-                let segs: Vec<String> = li.idents().map(|t| id_text(&t).to_string()).collect();
+                let segs = augmentation_head_names(li.idents());
                 if !segs.is_empty() {
                     heads.insert(names, &segs);
                 }
@@ -2265,6 +2279,46 @@ impl Resolver<'_> {
         self.push_contribution(&contribution, u32::from(pos));
         let path = self.decl_path(&[text]);
         self.push_export_decl(path, pos, ExportDeclKind::OpaqueCase);
+    }
+
+    /// The cases of a union the walk does not define them under: one whose
+    /// head is a dotted path (`type A.B = | C …`), where FCS defines them and
+    /// the walk interns no type to hang them on, or the marker (`type global =
+    /// | C …`), where FCS keeps them out of the defining module's scope. Each
+    /// is an [opaque binder](super::ResolvedFile::opaque_binders), and, unless
+    /// the union certainly requires qualified access, a declining mark for its
+    /// name enters scope here, in both namespaces a case occupies, and an
+    /// `open` of the container, here or in a later file, declines it.
+    fn decline_head_cases(&mut self, defn: &TypeDefn) {
+        let Some(TypeDefnRepr::Union(union)) = defn.repr() else {
+            return;
+        };
+        let rqa = self.require_qualified_access(defn.attributes());
+        let pos = defn.syntax().text_range().start();
+        for case in union.cases() {
+            let (name, range) = if let Some(ident) = case.ident() {
+                (id_text(&ident).into_owned(), ident.fcs_range())
+            } else if let Some((name, range)) = case.operator_name() {
+                (name.to_string(), range)
+            } else {
+                continue;
+            };
+            self.out.opaque_binders.insert(range);
+            let decl = self.mark_decl(&name);
+            decl.union_case |= rqa != RequireQualifiedAccess::Certain;
+            decl.qualified_case |= rqa != RequireQualifiedAccess::CertainlyNot;
+            if rqa == RequireQualifiedAccess::Certain {
+                continue;
+            }
+            let contribution = Contribution {
+                names: std::iter::once(name.clone()).collect(),
+                ..Contribution::default()
+            };
+            self.push_contribution(&contribution, u32::from(pos));
+            self.record_project_name_shadow(vec![name.clone()]);
+            let path = self.decl_path(&[name]);
+            self.push_export_decl(path, pos, ExportDeclKind::OpaqueCase);
+        }
     }
 
     /// `type T = X` where `X` may be a union case rather than a type: FCS's
