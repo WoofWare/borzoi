@@ -94,9 +94,8 @@
 //!   [`an_expression_of_an_active_pattern_with_no_result_is_counted`]).
 //!
 //! The alphabets apply `Ap` and `Ap2` to every pattern, and hold each
-//! application the tree builds: one with an argument before its last that F#
-//! does not read as an expression is no pattern of the tree's
-//! ([`ExprArg::new`], which [`super::expr_args`] holds to FCS).
+//! application whose arguments before its last F# reads as expressions
+//! ([`reads_as_expression`]).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -341,18 +340,40 @@ fn name(text: &str) -> P {
     Pat::Name(LongIdent::single(id(text)))
 }
 
-/// `head` applied to `args`, if the tree reads each of them before the last
-/// as an expression.
+/// `head` applied to `args`, if F# reads each of them before the last as an
+/// expression ([`reads_as_expression`]).
 fn ctor(head: &str, mut args: Vec<P>) -> Option<P> {
     let last = args.pop().expect("one");
+    if !args.iter().all(reads_as_expression) {
+        return None;
+    }
     Some(Pat::Ctor {
         name: LongIdent::single(id(head)),
-        exprs: args
-            .into_iter()
-            .map(|e| ExprArg::new(e).ok())
-            .collect::<Option<_>>()?,
+        exprs: args.into_iter().map(ExprArg::new).collect(),
         last: Box::new(last),
     })
+}
+
+/// Whether F# reads `pat` as an expression where an active pattern takes
+/// one (FCS's `ConvSynPatToSynExpr`): a name, a constant and `null`; a
+/// tuple, a list, an array and a type annotation of such; and a
+/// constructor applied to arguments whose last is one. Every other pattern
+/// it refuses (FS0723).
+fn reads_as_expression(pat: &P) -> bool {
+    match pat {
+        Pat::Name(_) | Pat::Const(_) | Pat::Null => true,
+        Pat::Tuple(ps) => ps.as_slice().iter().all(reads_as_expression),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().all(reads_as_expression),
+        Pat::Typed { pat, .. } => reads_as_expression(pat),
+        Pat::Ctor { last, .. } => reads_as_expression(last),
+        Pat::Wildcard
+        | Pat::Cons { .. }
+        | Pat::As { .. }
+        | Pat::Or(..)
+        | Pat::Ands(_)
+        | Pat::Record(_)
+        | Pat::IsInst(_) => false,
+    }
 }
 
 fn two(ps: Vec<P>) -> Vec2<P> {

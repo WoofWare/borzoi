@@ -3525,7 +3525,7 @@ tests/FSharp.Compiler.ComponentTests/ErrorMessages/ConstructorTests.fs	kept=9 dr
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/DiagnosticRegressionTests.fs	kept=10 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/DontSuggestTests.fs	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/DuplicateExtensionMemberTests.fs	kept=8 dropped=0
-tests/FSharp.Compiler.ComponentTests/ErrorMessages/E_UnionCaseTakesNoArguments.fs	kept=21 dropped=1
+tests/FSharp.Compiler.ComponentTests/ErrorMessages/E_UnionCaseTakesNoArguments.fs	kept=22 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/ElseBranchHasWrongTypeTests.fs	kept=12 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/ErrorOnInvalidDeclsInTypeDefinitions.fs	kept=48 dropped=0
 tests/FSharp.Compiler.ComponentTests/ErrorMessages/ExtendedDiagnosticDataTests.fs	kept=44 dropped=2

@@ -1893,7 +1893,7 @@ fn an_argument_no_file_holds_is_undrawn() {
 fn arguments_are_read_off_the_pattern() {
     type P = Pat<V8_0>;
     let name = |s: &str| P::Name(path(s));
-    let arg = |p: P| ExprArg::new(p).expect("an expression");
+    let arg = |p: P| ExprArg::new(p);
     let ctor = |head: &str, exprs: Vec<P>, last: P| P::Ctor {
         name: path(head),
         exprs: exprs.into_iter().map(arg).collect(),

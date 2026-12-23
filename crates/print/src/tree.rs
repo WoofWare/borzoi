@@ -1551,7 +1551,10 @@ pub enum Pat<V: Version> {
     Name(LongIdent),
     /// `A.B e1 e2 p`: a union case, an exception or an active pattern
     /// applied to its arguments, an active pattern's before its last
-    /// (`exprs`) apart from the last.
+    /// (`exprs`) apart from the last. Whether F# reads an argument, the last
+    /// included, as a pattern or as an expression is name resolution's
+    /// business, as it is of a single name: what the name resolves to, and
+    /// what an active pattern gives.
     Ctor {
         name: LongIdent,
         exprs: Vec<ExprArg<V>>,
@@ -1684,52 +1687,23 @@ impl<V: Version> Pat<V> {
 
 /// An argument a constructor pattern takes before its last, `e` in `A e p`:
 /// an active pattern's, which F# reads as an expression written in a
-/// pattern's syntax. [`ExprArg::new`] refuses a pattern F# does not read as
-/// one (FS0723), and reads no scope to do so: of everything the name of a
-/// constructor pattern of two arguments or more is known to resolve to, F#
-/// accepts only an active pattern.
+/// pattern's syntax. It holds any pattern. Whether F# reads an argument as
+/// a pattern or as an expression is name resolution's business, as it is of
+/// a single name ([`Pat::Ctor`]); one with no reading as an expression (`_`,
+/// `p | q`, a record, …) FCS refuses, with FS0723 for an active pattern and
+/// another error for any other head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExprArg<V: Version>(Pat<V>);
 
 impl<V: Version> ExprArg<V> {
-    /// `pat` as an argument before the last, or `pat` back if F# does not
-    /// read it as an expression.
-    pub fn new(pat: Pat<V>) -> Result<Self, Box<Pat<V>>> {
-        if reads_as_expression(&pat) {
-            Ok(ExprArg(pat))
-        } else {
-            Err(Box::new(pat))
-        }
+    /// `pat` as an argument before the last.
+    pub fn new(pat: Pat<V>) -> Self {
+        ExprArg(pat)
     }
 
     /// The argument, in the pattern's syntax it is written in.
     pub fn pat(&self) -> &Pat<V> {
         &self.0
-    }
-}
-
-/// Whether F# reads `pat` as an expression where an active pattern takes
-/// one. FCS parses the argument as a pattern and converts it
-/// (`ConvSynPatToSynExpr`): a name, a constant and `null` are each an
-/// expression; a tuple, a list, an array and a type annotation are one of
-/// their parts, each converted; a constructor applied to arguments is an
-/// application of them all, the last included; and every other pattern is
-/// refused.
-fn reads_as_expression<V: Version>(pat: &Pat<V>) -> bool {
-    match pat {
-        Pat::Name(_) | Pat::Const(_) | Pat::Null => true,
-        Pat::Tuple(ps) => ps.as_slice().iter().all(reads_as_expression),
-        Pat::List(ps) | Pat::Array(ps) => ps.iter().all(reads_as_expression),
-        Pat::Typed { pat, .. } => reads_as_expression(pat),
-        // The arguments before the last are read so already.
-        Pat::Ctor { last, .. } => reads_as_expression(last),
-        Pat::Wildcard
-        | Pat::Cons { .. }
-        | Pat::As { .. }
-        | Pat::Or(..)
-        | Pat::Ands(_)
-        | Pat::Record(_)
-        | Pat::IsInst(_) => false,
     }
 }
 
