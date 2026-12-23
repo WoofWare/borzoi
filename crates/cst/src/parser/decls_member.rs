@@ -11,6 +11,35 @@
 
 use super::*;
 
+/// What a member's head is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemberHead {
+    /// A name alone: `this.P`.
+    Name,
+    /// A name with type parameters or arguments: `this.M<'a> x`.
+    Applied,
+    /// A pattern in parentheses, `(x : int)`, which names a value.
+    Pattern,
+}
+
+impl MemberHead {
+    /// A name, which `applied` says has type parameters or arguments.
+    fn named(applied: bool) -> Self {
+        if applied {
+            MemberHead::Applied
+        } else {
+            MemberHead::Name
+        }
+    }
+}
+
+/// Which accessor of a property: `get` or `set`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AccessorKind {
+    Get,
+    Set,
+}
+
 impl<'src> Parser<'src> {
     /// `true` iff the type-definition body (positioned just after the opening
     /// `OBLOCKBEGIN`) begins an *object model* — i.e. the cursor is at a real
@@ -1218,7 +1247,8 @@ impl<'src> Parser<'src> {
         } else {
             false
         };
-        let paren_value_head = self.parse_member_head_pat(access_consumed);
+        let head_start = self.peek().map_or(self.source.len(), |(_, s)| s.start);
+        let head = self.parse_member_head_pat(access_consumed);
         // A `with` after the head (OWITH, the `WithAsLet` context) is the explicit
         // get/set property form `member this.P with get() = … [and set …]` (9.14)
         // — distinct from a regular member's `=`. The head `LONG_IDENT_PAT` stays
@@ -1226,14 +1256,22 @@ impl<'src> Parser<'src> {
         // paren-pattern value head (`member (y)`) is *not* a property name, so a
         // `with` after it is an FCS parse error, not a get/set clause: decline here
         // so the `with` falls into `parse_let_equals_rhs`'s "expected `=`" recovery.
-        if !paren_value_head
-            && matches!(
-                self.peek(),
-                Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
-            )
+        if head != MemberHead::Pattern
+            && let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) =
+                self.peek().cloned()
         {
+            // FCS takes the property's name from its head and refuses one that
+            // holds more (FS0554).
+            if head == MemberHead::Applied {
+                self.errors.push(ParseError {
+                    message: "a property with accessors takes no type parameters or arguments \
+                              before its `with`"
+                        .to_string(),
+                    span: head_start..with_span.start,
+                });
+            }
             self.builder.start_node_at(cp, SyntaxKind::GET_SET_MEMBER);
-            self.parse_get_set_clause();
+            self.parse_get_set_clause(access_consumed);
             self.builder.finish_node(); // GET_SET_MEMBER
             true
         } else {
@@ -1265,7 +1303,11 @@ impl<'src> Parser<'src> {
     /// contextual identifier on each drives its slot. Both inline and offside
     /// accessor bodies are handled (the per-accessor block-close drain below); the
     /// indexer setter `set i v` (FCS bundles its args as a `Tuple`) is deferred.
-    fn parse_get_set_clause(&mut self) {
+    ///
+    /// `property_has_access` is whether the property itself has an access
+    /// modifier, which an accessor then may not (FS0558). Two accessors of one
+    /// kind are an error (FS0555), and so is a third.
+    fn parse_get_set_clause(&mut self, property_has_access: bool) {
         // `with` — `Virtual::With` (OWITH) is LexFilter's relabel of a raw
         // `Token::With` at the same span (the `parse_auto_property_at` idiom).
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
@@ -1279,11 +1321,20 @@ impl<'src> Parser<'src> {
         // so the loop guard looks *past* those prefixes for the `get`/`set`
         // contextual identifier — otherwise a `… and private set …` would exit the
         // clause early and strand the setter.
+        let mut before: Vec<Option<AccessorKind>> = Vec::new();
         loop {
             if !self.peek_is_get_set_accessor() {
                 break;
             }
-            self.parse_get_set_accessor();
+            let start = self.peek().map_or(self.source.len(), |(_, s)| s.start);
+            let kind = self.parse_get_set_accessor(property_has_access);
+            if before.len() >= 2 || (kind.is_some() && before.contains(&kind)) {
+                self.errors.push(ParseError {
+                    message: "a property has at most one `get` and one `set`".to_string(),
+                    span: start..self.raw_consumed_end,
+                });
+            }
+            before.push(kind);
             // Drain the accessor body's RHS-block close(s). A non-atomic body
             // (`get() = if …`, or an offside `get() =⏎  e`) opens an `OBLOCKBEGIN`;
             // its `OBLOCKEND`(s) are emitted *before* the clause's `OEND` (inner
@@ -1364,7 +1415,10 @@ impl<'src> Parser<'src> {
     /// all elided), the `get`/`set` keyword (the binding's `extraId`), the accessor
     /// argument patterns (swept like a member head's curried args), and the
     /// `= <expr>` body. Caller has verified [`Self::peek_is_get_set_accessor`].
-    fn parse_get_set_accessor(&mut self) {
+    ///
+    /// Returns which accessor it is, or `None` if recovery left it with no
+    /// keyword. `property_has_access` is [`Self::parse_get_set_clause`]'s.
+    fn parse_get_set_accessor(&mut self, property_has_access: bool) -> Option<AccessorKind> {
         self.builder.start_node(SyntaxKind::GET_SET_ACCESSOR);
         // Optional leading prefixes, in any order (FCS's `opt_attributes
         // opt_access opt_inline`) — all elided by the normaliser.
@@ -1375,8 +1429,17 @@ impl<'src> Parser<'src> {
                 }
                 Some((
                     Ok(FilteredToken::Raw(Token::Private | Token::Internal | Token::Public)),
-                    _,
+                    span,
                 )) => {
+                    if property_has_access {
+                        let span = span.clone();
+                        self.errors.push(ParseError {
+                            message: "an accessor of a property that has an access modifier \
+                                      takes none of its own"
+                                .to_string(),
+                            span,
+                        });
+                    }
                     self.bump_into(SyntaxKind::ACCESS_TOK);
                 }
                 Some((Ok(FilteredToken::Raw(Token::Inline)), _)) => {
@@ -1395,10 +1458,15 @@ impl<'src> Parser<'src> {
                 (text, span.clone())
             })
             .unwrap_or((None, self.source.len()..self.source.len()));
-        let is_getter = !matches!(accessor, Some("set"));
-        match accessor {
-            Some("set") => self.bump_into(SyntaxKind::SET_TOK),
-            Some("get") => self.bump_into(SyntaxKind::GET_TOK),
+        let kind = match accessor {
+            Some("set") => {
+                self.bump_into(SyntaxKind::SET_TOK);
+                AccessorKind::Set
+            }
+            Some("get") => {
+                self.bump_into(SyntaxKind::GET_TOK);
+                AccessorKind::Get
+            }
             // The head lookahead saw `get`/`set` on the raw stream, but the
             // prefixes left the filtered cursor elsewhere: on a layout virtual
             // an attribute argument's own layout carried past the `>]`, which
@@ -1409,35 +1477,34 @@ impl<'src> Parser<'src> {
                     span: get_span,
                 });
                 self.builder.finish_node(); // GET_SET_ACCESSOR
-                return;
+                return None;
             }
-        }
-        // A getter must be a function — `get()` or `get(index)`. A bare `get`
-        // with no argument pattern (`with get = e`, missing the `()`) is FCS's
-        // FS0557 parse error ("A getter property is expected to be a function").
-        // The arg sweep below would otherwise silently accept it as an arg-less
-        // accessor; detect the absence of any argument (the sweep's own start
-        // condition) and flag it. Recovery is unchanged — the accessor still
-        // parses (lossless) — so only the diagnostic is added. (A setter takes a
-        // value parameter, so it is never subject to this check.)
-        if is_getter
-            && !self
-                .next_non_trivia_raw_at_pos()
-                .as_ref()
-                .is_some_and(raw_starts_atomic_pat)
-            && !self.folded_signed_literal_at_cursor()
-        {
+        };
+        // Accessor argument patterns (`get()` / `get(i)` / `set v`) — the shared
+        // curried-arg sweep, which also handles the adjacent-paren
+        // `HighPrecedenceParenApp` virtual. FCS takes any number and then refuses
+        // a getter of none (FS0557: `get` must be a function) or of more than one
+        // (FS1184), and a setter of none or of more than two, an index and the
+        // value (FS1185). The accessor parses whole either way.
+        let args = self.sweep_curried_arg_pats();
+        let refused = match (kind, args) {
+            (AccessorKind::Get, 0) => Some(
+                "A getter property is expected to be a function, e.g. 'get() = ...' or \
+                 'get(index) = ...'",
+            ),
+            (AccessorKind::Get, 1) | (AccessorKind::Set, 1 | 2) => None,
+            (AccessorKind::Get, _) => Some("a getter takes at most one argument group"),
+            (AccessorKind::Set, 0) => {
+                Some("a setter takes the value it sets, e.g. 'set value = ...'")
+            }
+            (AccessorKind::Set, _) => Some("a setter takes at most two argument groups"),
+        };
+        if let Some(message) = refused {
             self.errors.push(ParseError {
-                message: "A getter property is expected to be a function, e.g. 'get() = ...' \
-                          or 'get(index) = ...'"
-                    .to_string(),
+                message: message.to_string(),
                 span: get_span,
             });
         }
-        // Accessor argument patterns (`get()` / `get(i)` / `set v`) — the shared
-        // curried-arg sweep, which also handles the adjacent-paren
-        // `HighPrecedenceParenApp` virtual.
-        self.sweep_curried_arg_pats();
         // An optional `: T` return type on the accessor (`get() : int = …`).
         // FCS models each accessor as a `SynBinding`, so this is that binding's
         // `returnInfo` — the same `BINDING_RETURN_INFO` node as a `let`/member
@@ -1464,7 +1531,7 @@ impl<'src> Parser<'src> {
                     span,
                 });
                 self.builder.finish_node(); // GET_SET_ACCESSOR
-                return;
+                return Some(kind);
             }
         }
         // Optional offside-block opener (a non-atomic body), consumed as a
@@ -1477,6 +1544,7 @@ impl<'src> Parser<'src> {
         }
         self.parse_seq_block_body("expected an expression after `=` in a get/set accessor");
         self.builder.finish_node(); // GET_SET_ACCESSOR
+        Some(kind)
     }
 
     /// Parse a member binding's head pattern (phase 9.7) into a
@@ -1501,10 +1569,9 @@ impl<'src> Parser<'src> {
     /// `access_consumed` reports whether the caller already bumped a name-position
     /// access modifier (`member private …`); it gates the paren-pattern value-head
     /// route, which FCS's `opt_access nameop` grammar does *not* reach (`member
-    /// private (y)` is a parse error). Returns `true` iff a paren-pattern value
-    /// head was emitted — the caller uses that to reject a following property
-    /// `with get,set` clause (`member (y) with get` is likewise an FCS error).
-    fn parse_member_head_pat(&mut self, access_consumed: bool) -> bool {
+    /// private (y)` is a parse error). Returns what the head is, by which the
+    /// caller decides whether accessors (`with get () = …`) may follow it.
+    fn parse_member_head_pat(&mut self, access_consumed: bool) -> MemberHead {
         // A property-style value member whose name is a *lowercase* single
         // identifier with no self-id and no curried arguments is a `SynPat.Named`,
         // not a `SynPat.LongIdent` — FCS routes the member name through the same
@@ -1521,7 +1588,7 @@ impl<'src> Parser<'src> {
             self.builder.start_node(SyntaxKind::NAMED_PAT);
             self.bump_into(SyntaxKind::IDENT_TOK);
             self.builder.finish_node(); // NAMED_PAT
-            return false;
+            return MemberHead::Name;
         }
         // An active-pattern-named member head — `static member (|Foo|Bar|) (x, y)
         // = …`, `member (|Foo|_|) y = …` (FCS's `opName` active-pattern member
@@ -1532,8 +1599,8 @@ impl<'src> Parser<'src> {
         // typars) as a value binding's, with the `ACTIVE_PAT_NAME` node as the
         // head segment. The dotted self-id form (`member x.(|Foo|_|)`) keeps a
         // plain ident head and is a later slice (like the operator member head).
-        if self.try_emit_active_pat_head() {
-            return false;
+        if let Some(applied) = self.emit_active_pat_head() {
+            return MemberHead::named(applied);
         }
         // An operator-named member head — `static member (+) (a, b) = …`,
         // `member (?<-) (a, b, c) = …` (FCS's `opName`, reached through the same
@@ -1555,7 +1622,7 @@ impl<'src> Parser<'src> {
             );
             let has_args = Self::op_head_args_follow(after.as_ref(), raw_after);
             self.emit_operator_head(is_star, has_typars, has_args);
-            return false;
+            return MemberHead::named(has_typars || has_args);
         }
         // A *dotted self-id* operator / active-pattern member head — `member
         // x.(+) …`, `member _.(|Foo|_|) …` (FCS folds the self-id and the `opName`
@@ -1566,12 +1633,13 @@ impl<'src> Parser<'src> {
             self.open_dotted_opname_pat_head(kind);
             // The same tails as the plain member head: explicit value-typar decls
             // (`member x.(+)<'T> …`), then the curried argument patterns.
-            if self.at_pat_typar_decls() {
+            let has_typars = self.at_pat_typar_decls();
+            if has_typars {
                 self.parse_typar_decls_postfix(true);
             }
-            self.sweep_curried_arg_pats();
+            let args = self.sweep_curried_arg_pats();
             self.builder.finish_node(); // LONG_IDENT_PAT
-            return false;
+            return MemberHead::named(has_typars || args > 0);
         }
         // A parenthesised-*pattern* member head — `static member (y) = 0`,
         // `static member (y: int) = 0`, `member (Some x) = 0` (the `neg133.fs`
@@ -1594,9 +1662,7 @@ impl<'src> Parser<'src> {
         // `defnBindings` member, which has no `opt_access` — `member private (y)`
         // is a parse error there. When an access modifier *was* bumped, decline so
         // the head falls through to the `LONG_IDENT_PAT` path, which rejects the
-        // leading `(` exactly as before this route existed. Returns `true` so the
-        // caller rejects a following property `with get,set` (equally an error on a
-        // value binding).
+        // leading `(` exactly as before this route existed.
         if !access_consumed
             && matches!(
                 self.peek(),
@@ -1604,7 +1670,7 @@ impl<'src> Parser<'src> {
             )
         {
             self.parse_head_binding_pat();
-            return true;
+            return MemberHead::Pattern;
         }
         // A self-id with nothing after its dot (`member this.`, `member _.`):
         // FCS's `pathOp: ident DOT %prec prec_recover` /
@@ -1612,7 +1678,7 @@ impl<'src> Parser<'src> {
         // one-segment path, which reads as the variable it names.
         if self.member_head_is_trailing_dot_self_id() {
             self.emit_trailing_dot_named_pat();
-            return false;
+            return MemberHead::Name;
         }
         self.builder.start_node(SyntaxKind::LONG_IDENT_PAT);
         self.parse_long_ident_path_with("member", true);
@@ -1623,14 +1689,15 @@ impl<'src> Parser<'src> {
         // active-pattern head accept. The adjacent form is preceded by
         // LexFilter's `HighPrecedenceTyApp` virtual, the spaced one by a bare
         // `Less`; either at the post-name cursor opens the typar list.
-        if matches!(
+        let has_typars = matches!(
             self.peek(),
             Some((
                 Ok(FilteredToken::Virtual(Virtual::HighPrecedenceTyApp)
                     | FilteredToken::Raw(Token::Less(_))),
                 _,
             ))
-        ) {
+        );
+        if has_typars {
             // `permit_empty = true`: a value binding's `explicitValTyparDeclsCore`
             // accepts an empty `< >`.
             self.parse_typar_decls_postfix(true);
@@ -1639,9 +1706,9 @@ impl<'src> Parser<'src> {
         // handles an adjacent paren arg `member this.M(x)` via the
         // `HighPrecedenceParenApp` virtual). The raw lookahead stops at `=` (not
         // an atomic-pat start) for an arg-less member.
-        self.sweep_curried_arg_pats();
+        let args = self.sweep_curried_arg_pats();
         self.builder.finish_node(); // LONG_IDENT_PAT
-        false
+        MemberHead::named(has_typars || args > 0)
     }
 
     /// `true` iff the member head at the cursor is a self-id — `_` or a

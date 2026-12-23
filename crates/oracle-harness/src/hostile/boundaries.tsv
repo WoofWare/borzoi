@@ -77,6 +77,7 @@ crates/cst/tests/all/lexer_numeric_glued_grid.rs	not-applicable	its domain is cl
 crates/cst/tests/all/line_index.rs	pending	3
 crates/cst/tests/all/line_table_reference.rs	pending	3
 crates/cst/tests/all/nullness_gate.rs	pending	3
+crates/cst/tests/all/parser_diff_accessor_rules.rs	not-applicable	a closed grid of F# texts, a property's heads against its accessors' modifiers, argument groups and types, one accessor or two, each held to FCS's verdict and tree; the forms are the dimensions and every name in them is fixed, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_app_nesting.rs	pending	3
 crates/cst/tests/all/parser_diff_arg_name_generator.rs	pending	3
 crates/cst/tests/all/parser_diff_bare_member_grid.rs	pending	3
