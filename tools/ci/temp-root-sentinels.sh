@@ -40,18 +40,25 @@ if [[ -n "$untested" ]]; then
   exit 1
 fi
 
+# Cargo's output goes to a file, not into `$(...)`: building `borzoi` leaves a
+# C# compiler server running for ten idle minutes, and `$(...)` waits until
+# every process that inherited its pipe has gone.
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+
 missing=()
 while IFS= read -r package; do
   echo "=== $package ==="
   # A package's features are the ones `cargo test -p` gives it, so one build
   # per package.
-  output="$(nix develop --command cargo test -p "$package" --lib -- --exact "$sentinel" </dev/null)" || {
-    printf '%s\n' "$output"
+  nix develop --command cargo test -p "$package" --lib -- --exact "$sentinel" \
+    </dev/null >"$log" || {
+    cat "$log"
     echo "temp-root-sentinels.sh: $package's run of $sentinel failed" >&2
     exit 1
   }
-  printf '%s\n' "$output"
-  grep -q '^test result: ok\. 1 passed;' <<<"$output" || missing+=("$package")
+  cat "$log"
+  grep -q '^test result: ok\. 1 passed;' "$log" || missing+=("$package")
 done <<<"$packages"
 
 if [[ ${#missing[@]} -gt 0 ]]; then
