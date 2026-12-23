@@ -885,3 +885,60 @@ fn an_uncomputed_path_under_its_exists_guard_may_reject() {
         parsed.rejection
     );
 }
+
+/// The environment names a point's path in two spellings that disagree:
+/// `State::new` drops the name from the table, and MSBuild holds one of the
+/// values, and may import the file it names (`a.props` or `b.props`, as the
+/// spelling it picks). No such file is on disk, but the point is one some
+/// write touched: what the file may write is doubted, a property written
+/// before the point included, and so is the Compile list. Checked with the
+/// rejection judgement switched off, which is the walk that will ship, for
+/// the props and the targets point.
+#[test]
+fn a_path_the_environment_spells_two_ways_is_touched() {
+    for (path_name, props_holds) in [
+        ("DirectoryBuildPropsPath", true),
+        ("DirectoryBuildTargetsPath", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let point = format!(
+            "<Project>\n  <PropertyGroup>\n    <Before>1</Before>\n  </PropertyGroup>\n  \
+             <Import Project=\"$({path_name})\" Condition=\"exists('$({path_name})')\" />\n</Project>\n"
+        );
+        let (props, targets) = if props_holds {
+            (point, "<Project />\n".to_owned())
+        } else {
+            ("<Project />\n".to_owned(), point)
+        };
+        let resolver = custom_sdk(tmp.path(), &props, &targets, &[]);
+        let project = write_at(
+            tmp.path(),
+            "p.fsproj",
+            "<Project Sdk=\"Custom\">\n  <ItemGroup>\n    <Compile Include=\"A.fs\" />\n  \
+             </ItemGroup>\n</Project>\n",
+        );
+        let environment: HashMap<String, String> = [
+            (path_name.to_owned(), "a.props".to_owned()),
+            (path_name.to_ascii_uppercase(), "b.props".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        let parsed = crate::test_support::without_judged_rejections(|| {
+            parse_file_with_sdk_env(&project, &resolver, HashMap::new(), environment)
+        });
+        assert!(
+            parsed.rejection.is_none(),
+            "{path_name}: {:?}",
+            parsed.rejection
+        );
+        assert!(
+            untrusted(&parsed, "Before"),
+            "{path_name}: `Before` is served as {:?}",
+            property(&parsed, "Before")
+        );
+        assert!(
+            parsed.items_uncertain,
+            "{path_name}: the Compile list is served"
+        );
+    }
+}

@@ -36,8 +36,9 @@
 //! unpinned, the walk latches opacity, and every item facet and the define set
 //! are withdrawn; the file the path names (or the one discovered by default) is
 //! then walked doubted, so that what it writes is doubted too. When nothing
-//! would be imported by default (no write touched the path and no
-//! `Directory.Build.*` file exists above the project), and the point's
+//! would be imported by default (no write touched the path, the environment
+//! does not name it, and no `Directory.Build.*` file exists above the
+//! project), and the point's
 //! condition is false whenever `Exists` of its path is (or the walk never
 //! reached the point), the walk's doubt is about a file only content it could
 //! not see would name, which is that content's doubt like any other, and
@@ -604,10 +605,14 @@ fn fallback(
     guarded: bool,
     state: &mut State<'_>,
 ) {
-    // A path some write touched (bound, or left doubted by a write the walk
-    // skipped or refused) may name a file the walk cannot see from here.
+    // A path some write touched may name a file the walk cannot see from
+    // here: one bound, or one whose absence is no fact but for the walk's
+    // opacity (left doubted by a write the walk skipped or refused, or named
+    // by the environment in spellings whose values disagree, which
+    // `State::new` leaves unbound though MSBuild holds one of them).
     let path_name = kind.path_name();
-    let path_touched = state.lookup.is_bound(path_name) || !state.trust_of(path_name).is_certain();
+    let path_touched = state.lookup.is_bound(path_name)
+        || !state.undefined_read_is_exact_but_for_opacity(path_name);
     let file = named.or_else(|| state.directory_build.discovered[kind.index()].clone());
     if guarded && !path_touched && file.is_none() {
         return;
