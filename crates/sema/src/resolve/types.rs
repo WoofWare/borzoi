@@ -3999,7 +3999,10 @@ impl<'a> Resolver<'a> {
                     }
                     // A bare applied head the walk committed to nothing may
                     // still be, to FCS, a case or exception whose attributes it
-                    // rejects, abandoning the pattern under the head.
+                    // rejects, abandoning the pattern under the head: one whose
+                    // attributes are recorded, or one the walk declines as a
+                    // contributor it does not model, whose attributes it never
+                    // reads.
                     if applied
                         && !undecided
                         && let [single] = segs.as_slice()
@@ -4010,7 +4013,8 @@ impl<'a> Resolver<'a> {
                             .is_none_or(|r| {
                                 matches!(r, Resolution::Deferred(_) | Resolution::Unresolved)
                             })
-                        && self.case_named_may_reject_use(&id_text(single))
+                        && (self.case_named_may_reject_use(&id_text(single))
+                            || self.case_head_is_declined(&id_text(single)))
                     {
                         undecided = true;
                     }
