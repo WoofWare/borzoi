@@ -254,7 +254,9 @@ fn fsc_option(token: &str) -> bool {
 pub const ALLOWED_PROPERTIES: &[(&str, Grammar)] = &[
     ("AssemblyName", Grammar::FileName),
     ("Authors", Grammar::Text),
+    ("Company", Grammar::Text),
     ("Configuration", Grammar::DottedIdentifier),
+    ("Copyright", Grammar::Text),
     (
         "DebugType",
         Grammar::OneOf(&["portable", "embedded", "full", "pdbonly", "none"]),
@@ -270,10 +272,18 @@ pub const ALLOWED_PROPERTIES: &[(&str, Grammar)] = &[
     ("Optimize", Grammar::Bool),
     ("OtherFlags", Grammar::FscOptions),
     ("OutputType", Grammar::OneOf(&["Exe", "Library", "WinExe"])),
+    ("PackageIcon", Grammar::Text),
+    ("PackageId", Grammar::FileName),
+    ("PackageLicenseExpression", Grammar::Text),
+    ("PackageReadmeFile", Grammar::Text),
+    ("PackageTags", Grammar::Text),
     (
         "Platform",
         Grammar::OneOf(&["AnyCPU", "x64", "x86", "arm64"]),
     ),
+    ("Product", Grammar::Text),
+    ("RepositoryType", Grammar::Text),
+    ("RepositoryUrl", Grammar::Text),
     ("RootNamespace", Grammar::DottedIdentifier),
     ("TargetFramework", Grammar::Framework),
     ("TargetFrameworks", Grammar::Frameworks),
@@ -2371,13 +2381,47 @@ mod tests {
         "WarningsAsErrors",
     ];
 
-    /// The allow-list moves no property: production's allowed property names
-    /// are the baseline's, so a property added or removed is a change this
-    /// claim does not make, and fails here.
+    /// The properties `ALLOWED_PROPERTIES` may hold beyond
+    /// [`OLD_PROPERTIES`], each a stated widening graded by
+    /// `fsproj_assembly_name_perturbation_diff` (#1067: the pack-time
+    /// properties, which feed packing and the generated assembly-info source,
+    /// never fsc's `-o:`).
+    const WIDENED_PROPERTIES: &[&str] = &[
+        "Company",
+        "Copyright",
+        "PackageIcon",
+        "PackageId",
+        "PackageLicenseExpression",
+        "PackageReadmeFile",
+        "PackageTags",
+        "Product",
+        "RepositoryType",
+        "RepositoryUrl",
+    ];
+
+    /// Whether `name` is one of the stated property widenings, compared
+    /// without case (as `ALLOWED_PROPERTIES` is).
+    fn widened_property(name: &str) -> bool {
+        WIDENED_PROPERTIES
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case(name))
+    }
+
+    /// The allow-list moves no property but the stated widenings:
+    /// production's allowed property names are the baseline's and
+    /// [`WIDENED_PROPERTIES`], so a property added or removed otherwise is a
+    /// change no claim makes, and fails here.
     #[test]
     fn the_allowed_properties_are_the_baseline_s() {
-        let production: Vec<&str> = ALLOWED_PROPERTIES.iter().map(|(name, _)| *name).collect();
-        assert_eq!(production, OLD_PROPERTIES);
+        let production: std::collections::BTreeSet<&str> =
+            ALLOWED_PROPERTIES.iter().map(|(name, _)| *name).collect();
+        let stated: std::collections::BTreeSet<&str> = OLD_PROPERTIES
+            .iter()
+            .chain(WIDENED_PROPERTIES)
+            .copied()
+            .collect();
+        assert_eq!(production, stated);
+        assert_eq!(ALLOWED_PROPERTIES.len(), stated.len());
     }
 
     /// `ALLOWED_ENVIRONMENT` as it stood before the allow-list (#1064 PR 1),
@@ -2576,7 +2620,9 @@ mod tests {
                 if !shaped(*shape, value) {
                     out.push(NameDecline::ToolchainValue(name.clone(), *shape));
                 }
-            } else if (declined_before(name) && !widened(name)) || moved(name, value) {
+            } else if (declined_before(name) && !widened(name) && !widened_property(name))
+                || moved(name, value)
+            {
                 out.push(NameDecline::Environment(name.clone()));
             }
             let promoted = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
