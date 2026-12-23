@@ -60,6 +60,7 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 
 use crate::document::attribute;
+use crate::{HiddenContent, HidingConstruct};
 
 use super::condition;
 use super::diagnostic::{
@@ -1364,6 +1365,9 @@ struct State<'r> {
     /// `Some` carries what made it so (the first such construct), which is
     /// how a user learns why a name that reads as unset might not be.
     walk_opaque: Option<OpacityCause>,
+    /// The construct [`Self::walk_opaque`] is about, with its span and origin as
+    /// a diagnostic's.
+    walk_opaque_at: Option<(HidingConstruct, Range<usize>, DiagnosticOrigin)>,
     /// The first construct that may make MSBuild reject the whole project
     /// ([`rejection`]); [`Self::into_project`] withdraws what the walk publishes
     /// when it is set.
@@ -1986,6 +1990,7 @@ impl<'r> State<'r> {
             using_task_names: Vec::new(),
             env_property_names,
             walk_opaque: None,
+            walk_opaque_at: None,
             rejection: None,
             noted_sites: Vec::new(),
             second_walk: false,
@@ -2378,7 +2383,13 @@ impl<'r> State<'r> {
         let hidden_content = self
             .walk_opaque
             .as_ref()
-            .map(crate::UntrustedCause::of_opacity);
+            .zip(self.walk_opaque_at.clone())
+            .map(|(cause, (construct, span, origin))| HiddenContent {
+                cause: crate::UntrustedCause::of_opacity(cause),
+                construct,
+                span,
+                origin,
+            });
         let State {
             lookup,
             protected: _,
@@ -2484,6 +2495,7 @@ impl<'r> State<'r> {
                 using_task_names: _,
             env_property_names: _,
             walk_opaque: _,
+            walk_opaque_at: _,
             rejection,
             noted_sites: _,
             second_walk: _,
@@ -2586,8 +2598,11 @@ impl<'r> State<'r> {
                 origin,
             });
             project_references_uncertain = true;
-            hidden_content.get_or_insert_with(|| {
-                crate::UntrustedCause::Rejected(Box::new(rejection.clone()))
+            hidden_content.get_or_insert_with(|| HiddenContent {
+                cause: crate::UntrustedCause::Rejected(Box::new(rejection.clone())),
+                construct: HidingConstruct::Reported(rejection.diagnostic_kind()),
+                span: rejection.span.clone(),
+                origin: rejection.origin.clone(),
             });
         }
         let is_partial = !diagnostics.is_empty();
@@ -2749,6 +2764,7 @@ impl<'r> State<'r> {
     fn mark_package_structural_skip(
         &mut self,
         kind: StructuralPackageReferenceUncertainty,
+        skipped: StructuralCompileItemUncertainty,
         span: Range<usize>,
     ) {
         self.package_references_uncertain = true;
@@ -2759,6 +2775,7 @@ impl<'r> State<'r> {
         // writes are enumerated per name instead.
         self.latch_walk_opaque(
             OpacityCause::Unentered(format!("{kind:?}").into()),
+            HidingConstruct::Skipped(skipped),
             span.clone(),
         );
         self.record_package_reference_uncertainty(
@@ -2794,6 +2811,7 @@ impl<'r> State<'r> {
         self.items_uncertain = true;
         self.mark_package_structural_skip(
             package_structural_uncertainty_from_compile(&kind),
+            kind.clone(),
             span.clone(),
         );
         self.record_compile_item_uncertainty(
@@ -2856,6 +2874,7 @@ impl<'r> State<'r> {
         if is_structural_compile_risk(&kind) {
             self.latch_walk_opaque(
                 OpacityCause::Unentered(format!("{kind:?}").into()),
+                HidingConstruct::Reported(kind.clone()),
                 span.clone(),
             );
         }
@@ -3214,19 +3233,26 @@ impl<'r> State<'r> {
     /// The first latch also withdraws the define set, in an SDK file as
     /// anywhere, recording the construct at `span` as the cause
     /// ([`DefineConstantsUncertaintyCauseKind::HiddenContent`] says why).
-    fn latch_walk_opaque(&mut self, cause: OpacityCause, span: Range<usize>) {
+    fn latch_walk_opaque(
+        &mut self,
+        cause: OpacityCause,
+        construct: HidingConstruct,
+        span: Range<usize>,
+    ) {
         self.lookup
             .go_stale(&std::sync::Arc::new(cause.clone()), &self.reserved);
         if self.walk_opaque.is_none() {
             self.define_constants_uncertain = true;
+            let (span, origin) = (self.effective_span(span), self.current_origin());
             self.define_constants_uncertainties
                 .push(DefineConstantsUncertaintyCause {
                     kind: DefineConstantsUncertaintyCauseKind::HiddenContent(
                         crate::UntrustedCause::of_opacity(&cause),
                     ),
-                    span: self.effective_span(span),
-                    origin: self.current_origin(),
+                    span: span.clone(),
+                    origin: origin.clone(),
                 });
+            self.walk_opaque_at = Some((construct, span, origin));
             self.walk_opaque = Some(cause);
         }
         // Content the walk could not see may hold the root that settles
@@ -3438,7 +3464,11 @@ impl<'r> State<'r> {
                         .into(),
                 )
             });
-        self.latch_walk_opaque(OpacityCause::Gate(root.clone()), node.range());
+        self.latch_walk_opaque(
+            OpacityCause::Gate(root.clone()),
+            HidingConstruct::Gate,
+            node.range(),
+        );
         root
     }
 
@@ -4304,7 +4334,11 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                             })
                             .any(|import| !state.ruled_out(import, current_file_dir));
                         if any_may_run {
-                            state.latch_walk_opaque((*cause).clone(), node.range());
+                            state.latch_walk_opaque(
+                                (*cause).clone(),
+                                HidingConstruct::Gate,
+                                node.range(),
+                            );
                         }
                     }
                 }
@@ -6256,7 +6290,7 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
             }
             // The file the walk did not see may run.
             if let Some(cause) = stale_gate {
-                state.latch_walk_opaque((*cause).clone(), node.range());
+                state.latch_walk_opaque((*cause).clone(), HidingConstruct::Gate, node.range());
             }
             return;
         }
@@ -6290,7 +6324,7 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
         });
     });
     if let Some(cause) = path_stale {
-        state.latch_walk_opaque((*cause).clone(), node.range());
+        state.latch_walk_opaque((*cause).clone(), HidingConstruct::Gate, node.range());
     }
     state.reach_doubted -= usize::from(!path_certain);
     state.taken_import_path_certain = saved_path_certain;
