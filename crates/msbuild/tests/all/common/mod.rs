@@ -36,7 +36,9 @@ use std::sync::OnceLock;
 use borzoi_oracle_harness::msbuild_oracle;
 use borzoi_oracle_harness::{BatchChild, BoundedCommand, default_timeout};
 
-use borzoi_msbuild::test_support::{Issue, Outcome, PropertyMap, evaluate, substitute};
+use borzoi_msbuild::test_support::{
+    Issue, Outcome, PropertyMap, evaluate, property_references, substitute,
+};
 use borzoi_msbuild::{
     GlobResolver, ParseError, ParsedProject, ProjectReferencesUnknown, ResolvedItem, SdkResolver,
 };
@@ -64,54 +66,24 @@ pub fn parse_fsproj_with_imports(
     sdk_resolver: Option<&SdkResolver<'_>>,
     glob_resolver: Option<&GlobResolver<'_>>,
 ) -> Result<ParsedProject, ParseError> {
-    parse_fsproj_with_imports_costed(
+    let reference = borzoi_msbuild::parse_fsproj_with_imports_asking_every_time(
         project,
         extra_properties,
         environment,
         sdk_resolver,
         glob_resolver,
-    )
-    .0
-}
-
-/// [`parse_fsproj_with_imports`], and the work of the one evaluation it
-/// publishes, the reused one ([`borzoi_msbuild::test_support::WalkCosts`]):
-/// the reference evaluation's is not counted.
-#[allow(dead_code)]
-pub fn parse_fsproj_with_imports_costed(
-    project: &borzoi_msbuild::ProjectFile,
-    extra_properties: &HashMap<String, String>,
-    environment: &HashMap<String, String>,
-    sdk_resolver: Option<&SdkResolver<'_>>,
-    glob_resolver: Option<&GlobResolver<'_>>,
-) -> (
-    Result<ParsedProject, ParseError>,
-    borzoi_msbuild::test_support::WalkCosts,
-) {
-    // The reference evaluation checks the reused one; only the reused one's
-    // sites and costs are the evaluation's.
-    let reference = borzoi_msbuild::test_support::outside_second_walk_sites(|| {
-        borzoi_msbuild::parse_fsproj_with_imports_asking_every_time(
+    );
+    let reused = DOCUMENTS.with(|documents| {
+        borzoi_msbuild::parse_fsproj_with_imports_reusing(
             project,
             extra_properties,
             environment,
             sdk_resolver,
             glob_resolver,
+            &mut documents.borrow_mut(),
         )
     });
-    let (reused, costs) = borzoi_msbuild::test_support::count_walk_costs(|| {
-        DOCUMENTS.with(|documents| {
-            borzoi_msbuild::parse_fsproj_with_imports_reusing(
-                project,
-                extra_properties,
-                environment,
-                sdk_resolver,
-                glob_resolver,
-                &mut documents.borrow_mut(),
-            )
-        })
-    });
-    let parsed = match (reference, reused) {
+    match (reference, reused) {
         (Ok(reference), Ok(reused)) => Ok(borzoi_msbuild::observed::reuse::same_as_reference(
             reference, reused,
         )),
@@ -122,8 +94,7 @@ pub fn parse_fsproj_with_imports_costed(
         (reference, reused) => panic!(
             "reuse changed whether the evaluation fails:\nreference: {reference:?}\nreused: {reused:?}"
         ),
-    };
-    (parsed, costs)
+    }
 }
 
 /// Root of the F# corpus the differential tests walk, taken from the
@@ -1217,21 +1188,18 @@ pub fn check_expand_certain_implies_exact(
         map.insert(k.clone(), v.clone());
     }
     let (ours, issues) = substitute(value, &map);
-    // A throw we claim is a claim: the walk withdraws the whole project on
-    // it, so MSBuild must error expanding the value. On the names it read
-    // from `props`: one MSBuild defines itself (`MSBuildVersion`) it holds,
-    // where `props` leaves it undefined, as the walk holds no value of one it
-    // does not seed.
-    let on_props = |reads: &[String]| {
-        reads.iter().all(|read| {
-            props
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case(read))
-        })
-    };
-    if issues
-        .iter()
-        .any(|issue| matches!(issue, Issue::Throws { reads, .. } if on_props(reads)))
+    // A throw we claim is a claim: MSBuild must error expanding the value,
+    // where every name it reads is one of `props`. One MSBuild defines itself
+    // (`MSBuildVersion`) it holds, where `props` leaves it undefined.
+    let on_props = property_references(value).iter().all(|read| {
+        props
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(read))
+    });
+    if on_props
+        && issues
+            .iter()
+            .any(|issue| matches!(issue, Issue::Throws { .. }))
     {
         assert!(
             oracle.expand(&format!("|{value}|"), props).is_none(),

@@ -40,9 +40,7 @@ use crate::common;
 use std::collections::HashMap;
 
 use crate::common::parse_fsproj_with_imports;
-use borzoi_msbuild::{
-    LoadTimeError, ParsedProject, RejectionCause, RejectionCertainty, resolve_sdk, workloads,
-};
+use borzoi_msbuild::{LoadTimeError, ParsedProject, RejectionCause, resolve_sdk, workloads};
 use tempfile::TempDir;
 
 /// Parse `body` with the real SDK resolver, so `seed_toolset_properties` runs.
@@ -134,7 +132,6 @@ fn a_write_to_a_reserved_toolset_name_rejects_the_project() {
         .rejection
         .as_ref()
         .expect("MSB4004 rejects the project");
-    assert_eq!(rejection.certainty, RejectionCertainty::Certain);
     assert!(
         matches!(
             &rejection.cause,

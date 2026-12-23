@@ -33,6 +33,7 @@ use crate::common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use borzoi_msbuild::PropertyRead;
 use borzoi_oracle_harness::hostile::{self, Dimension, coverage, name, value};
@@ -125,11 +126,20 @@ fn alphabet(plain: &str, writes: Writes) -> Vec<hostile::Entry<String>> {
 /// values in (`mixes`), a hostile one of a property's last write, with the
 /// dimensions it carries.
 fn draw_value(rng: &mut SplitMix64, mixes: bool) -> hostile::Drawn<String> {
-    let plain = *rng.pick(PLAIN);
+    // The alphabet around each plain value, rendered once: some of its entries
+    // are long.
+    static ALPHABETS: LazyLock<Vec<Vec<hostile::Entry<String>>>> = LazyLock::new(|| {
+        PLAIN
+            .iter()
+            .map(|plain| alphabet(plain, Writes::Last))
+            .collect()
+    });
+    let index = rng.below(PLAIN.len());
+    let plain = PLAIN[index];
     if mixes && rng.below(2) == 0 {
         // A value a later write puts back is a witness's alone: only there is
         // it sure to be read before its reset.
-        hostile::Drawn::of(rng.pick(&alphabet(plain, Writes::Last)))
+        hostile::Drawn::of(rng.pick(&ALPHABETS[index]))
     } else {
         hostile::Drawn::plain(plain.to_owned())
     }

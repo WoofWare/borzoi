@@ -46,7 +46,7 @@
 ///     contents (`ProjectPropertyElement.Value`, `ProjectMetadataElement.Value`,
 ///     `ProjectUsingTaskBodyElement.TaskBody`: an element's inner text or
 ///     inner XML, `Utilities.GetXmlNodeInnerContents`), in document order,
-///     for the rejection judgement's reading of them to be held to.
+///     for the walk's reading of them to be held to.
 ///
 ///   {"op":"itemsMeta","xml":s,"path":s,"itemType":s,"metadata":[name, ..]}
 ///     -> {"ok":true,"items":[{"identity":s,"escaped":s,"metadata":{name:value, ..}}, ..]}
