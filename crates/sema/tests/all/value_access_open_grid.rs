@@ -191,7 +191,9 @@ const PATTERNS: &[&str] = &[
     "let t :: @ = [ 1 ]",
     "let [ t; @ ] = [ 0; 1 ]",
     "let (@ as t) = 1",
+    "let (t as @) = 1",
     "let (Some (@)) = Some 1",
+    "let (Some @) = Some 1",
     "let (@ & t) = 1",
     "let (0, @ | @, _) = 0, 1",
     "let (0, @ | secret, _) = 0, 1",
@@ -205,6 +207,7 @@ const OTHERS_MODIFIED: &[&str] = &[
     "let secret, @t = 1, 0",
     "let (@t :: secret) = [ 1 ]",
     "let (secret as t), @u = 1, 0",
+    "let (secret as @t) = 1",
 ];
 
 /// One value cell: its definitions and same-file sites appended to `defs`, its
