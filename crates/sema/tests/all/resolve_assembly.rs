@@ -3417,7 +3417,16 @@ fn duplicating_a_type_perturbs_only_paths_that_root_at_it() {
                                         // `one_contestant_supplying_the_tail_defers_rather_than_binds`
                                         // for the trade. Only the
                                         // no-wrong-target half below binds it.)
-                                        if before == after {
+                                        // Two answers that name nothing — a
+                                        // deferral, or no record — claim
+                                        // nothing to perturb.
+                                        let names_nothing = |res: Option<Resolution>| {
+                                            matches!(res, None | Some(Resolution::Deferred(_)))
+                                        };
+                                        if before == after
+                                            || (names_nothing(before_res)
+                                                && names_nothing(after_res))
+                                        {
                                             continue;
                                         }
                                         let context = format!(
@@ -6769,5 +6778,583 @@ fn an_undecidable_carrier_reaches_a_renderer_but_is_never_classified_a_case() {
         None,
         "nothing says whether this nested type is a case carrier or the generated \
          `Tags` class, so no consumer may commit either reading"
+    );
+}
+
+/// `namespace Lib / module A = type B() … / module B = …`, the module's
+/// `ModuleSuffix` implied by the type beside it: module `A` holding a class
+/// `B` (members `type_members`) and a module compiled `BModule` that source
+/// spells `B` (members `module_members`). Returns the env and the handles of
+/// the class and the module.
+fn pair_below_a_module(
+    type_members: &[&str],
+    module_members: &[&str],
+) -> (AssemblyEnv, EntityHandle, EntityHandle) {
+    pair_below_a_module_nesting(type_members, module_members, |_| None, |_| None)
+}
+
+/// [`pair_below_a_module`], with a type nested in the class and in the
+/// module, each built from a fixture class by its closure when it returns
+/// one.
+fn pair_below_a_module_nesting(
+    type_members: &[&str],
+    module_members: &[&str],
+    type_nested: impl Fn(&Entity) -> Option<Entity>,
+    module_nested: impl Fn(&Entity) -> Option<Entity>,
+) -> (AssemblyEnv, EntityHandle, EntityHandle) {
+    let calc = fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc in fixture");
+    let method_tpl = calc
+        .members
+        .iter()
+        .find_map(|m| match m {
+            Member::Method(mm) if mm.name == "Zero" => Some(mm.clone()),
+            _ => None,
+        })
+        .expect("Demo.Calc.Zero");
+    let value = |name: &str| {
+        let mut m = method_tpl.clone();
+        m.name = name.to_string();
+        m.source_name = Some(name.to_string());
+        m.module_value = Some(ModuleValue { is_mutable: false });
+        Member::Method(m)
+    };
+    let static_member = |name: &str| {
+        let mut m = method_tpl.clone();
+        m.name = name.to_string();
+        m.source_name = None;
+        Member::Method(m)
+    };
+    let lib = vec!["Lib".to_string()];
+    let mut class = calc.clone();
+    class.namespace = lib.clone();
+    class.name = "B".to_string();
+    class.source_name = None;
+    class.kind = EntityKind::Class;
+    class.members = type_members.iter().map(|n| static_member(n)).collect();
+    class.nested_types = type_nested(&calc).into_iter().collect();
+    let mut module = calc.clone();
+    module.namespace = lib.clone();
+    module.name = "BModule".to_string();
+    module.source_name = Some("B".to_string());
+    module.kind = EntityKind::Module;
+    module.members = module_members.iter().map(|n| value(n)).collect();
+    module.nested_types = module_nested(&calc).into_iter().collect();
+    let mut outer = calc;
+    outer.namespace = lib;
+    outer.name = "A".to_string();
+    outer.source_name = None;
+    outer.kind = EntityKind::Module;
+    outer.members = vec![];
+    outer.nested_types = vec![class, module];
+    let env = AssemblyEnv::from_entities(vec![outer]);
+    let a = env
+        .lookup_type(&["Lib".to_string()], "A", 0)
+        .expect("Lib.A");
+    let child = |module: bool| {
+        env.children(a)
+            .iter()
+            .copied()
+            .find(|&h| env.is_module(h) == module)
+            .expect("a child of Lib.A")
+    };
+    let (class, module) = (child(false), child(true));
+    (env, class, module)
+}
+
+/// Below the head, a module beside a type that lacks the tail holds it:
+/// FCS binds the module (#1336) unless a static extension of the name on the
+/// type is in scope, which the walk does not read, so the segment declines
+/// rather than commit either, and `v` is not committed.
+#[test]
+fn a_module_beside_a_type_lacking_the_tail_below_the_head_declines() {
+    let (env, class, module) = pair_below_a_module(&[], &["v"]);
+    let src = "let x = Lib.A.B.v\n";
+    let rf = resolve(src, &env);
+    let b = rf.resolution_at(at(src, "B"));
+    assert!(
+        b != Some(Resolution::Entity(class)) && b != Some(Resolution::Entity(module)),
+        "`B` commits neither of the pair, got {b:?}"
+    );
+    assert!(
+        !matches!(
+            rf.resolution_at(at(src, "Lib.A.B.v")),
+            Some(Resolution::Member { .. })
+        ),
+        "`v` is not committed, got {:?}",
+        rf.resolution_at(at(src, "Lib.A.B.v"))
+    );
+}
+
+/// Below the head a type goes first: where both of the pair hold the tail,
+/// the type's member is the reading.
+#[test]
+fn a_type_beside_its_module_below_the_head_goes_first() {
+    let (env, class, _) = pair_below_a_module(&["v"], &["v"]);
+    let src = "let x = Lib.A.B.v\n";
+    let rf = resolve(src, &env);
+    assert_eq!(
+        rf.resolution_at(at(src, "B")),
+        Some(Resolution::Entity(class))
+    );
+    assert!(
+        matches!(
+            rf.resolution_at(at(src, "Lib.A.B.v")),
+            Some(Resolution::Member { parent, .. }) if parent == class
+        ),
+        "`v` is the type's member, got {:?}",
+        rf.resolution_at(at(src, "Lib.A.B.v"))
+    );
+}
+
+/// Neither of the pair holds the tail: the segment names neither.
+#[test]
+fn a_pair_below_the_head_holding_no_tail_names_neither() {
+    let (env, class, module) = pair_below_a_module(&["w"], &["u"]);
+    let src = "let x = Lib.A.B.v\n";
+    let rf = resolve(src, &env);
+    let b = rf.resolution_at(at(src, "B"));
+    assert!(
+        b != Some(Resolution::Entity(class)) && b != Some(Resolution::Entity(module)),
+        "`B` commits neither of the pair, got {b:?}"
+    );
+}
+
+/// The type of the pair holds the tail as an overload set, which the walk
+/// cannot name: whether FCS's search of the type supplies the path is not
+/// provable here, so the segment names neither, and the module's `v` is not
+/// committed in the type's place.
+#[test]
+fn a_pair_below_the_head_whose_type_is_undecidable_names_neither() {
+    let (env, class, module) = pair_below_a_module(&["v", "v"], &["v"]);
+    let src = "let x = Lib.A.B.v\n";
+    let rf = resolve(src, &env);
+    let b = rf.resolution_at(at(src, "B"));
+    assert!(
+        b != Some(Resolution::Entity(class)) && b != Some(Resolution::Entity(module)),
+        "`B` commits neither of the pair, got {b:?}"
+    );
+    assert!(
+        !matches!(
+            rf.resolution_at(at(src, "Lib.A.B.v")),
+            Some(Resolution::Member { parent, .. }) if parent == module
+        ),
+        "the module's `v` must not stand in for the type's overloads"
+    );
+}
+
+/// A nested class `Tail` built from the fixture class `template`, or an
+/// abbreviation `Tail` whose target cannot be chased.
+fn nested_tail(template: &Entity, opaque_alias: bool) -> Entity {
+    let mut tail = template.clone();
+    tail.namespace = vec!["Lib".to_string()];
+    tail.name = "Tail".to_string();
+    tail.source_name = None;
+    tail.members = vec![];
+    tail.nested_types = vec![];
+    if opaque_alias {
+        tail.kind = EntityKind::Abbreviation;
+        tail.abbreviation_target = Some(AbbreviationTarget::Named {
+            ccu: None,
+            path: vec!["Nowhere".to_string(), "Missing".to_string()],
+            args: Vec::new(),
+        });
+    } else {
+        tail.kind = EntityKind::Class;
+    }
+    tail
+}
+
+/// In type position, the type of the pair holds `Tail` as an abbreviation
+/// the walk cannot chase: whether it supplies the path is not provable, so
+/// the module's `Tail` is not committed in its place.
+#[test]
+fn a_pair_below_the_head_in_type_position_whose_type_is_undecidable_names_neither() {
+    let (env, class, module) = pair_below_a_module_nesting(
+        &[],
+        &[],
+        |t| Some(nested_tail(t, true)),
+        |t| Some(nested_tail(t, false)),
+    );
+    let src = "let f (x: Lib.A.B.Tail) = ()\n";
+    let rf = resolve(src, &env);
+    let b = rf.resolution_at(at(src, "B"));
+    assert!(
+        b != Some(Resolution::Entity(class)) && b != Some(Resolution::Entity(module)),
+        "`B` commits neither of the pair, got {b:?}"
+    );
+    let module_tail = env
+        .children(module)
+        .first()
+        .copied()
+        .expect("the module's Tail");
+    assert_ne!(
+        rf.resolution_at(at(src, "Tail")),
+        Some(Resolution::Entity(module_tail)),
+        "the module's `Tail` must not stand in for the type's"
+    );
+}
+
+/// The control: with no `Tail` on the type, the module's is the reading.
+#[test]
+fn a_module_beside_its_type_below_the_head_supplies_a_type_path() {
+    let (env, _, module) =
+        pair_below_a_module_nesting(&[], &[], |_| None, |t| Some(nested_tail(t, false)));
+    let src = "let f (x: Lib.A.B.Tail) = ()\n";
+    let rf = resolve(src, &env);
+    assert_eq!(
+        rf.resolution_at(at(src, "B")),
+        Some(Resolution::Entity(module))
+    );
+    let module_tail = env
+        .children(module)
+        .first()
+        .copied()
+        .expect("the module's Tail");
+    assert_eq!(
+        rf.resolution_at(at(src, "Tail")),
+        Some(Resolution::Entity(module_tail))
+    );
+}
+
+/// In type position the walk finds a `Tail` nested in the type of the pair
+/// (in an F# assembly, a class the compiler emitted, which FCS does not see
+/// in the type) as well as the module's: the type is never the reading, and
+/// the module is not provably FCS's either, so the segment names neither.
+#[test]
+fn a_pair_below_the_head_in_type_position_whose_type_holds_the_tail_names_neither() {
+    let (env, class, module) = pair_below_a_module_nesting(
+        &[],
+        &[],
+        |t| Some(nested_tail(t, false)),
+        |t| Some(nested_tail(t, false)),
+    );
+    let src = "let f (x: Lib.A.B.Tail) = ()\n";
+    let rf = resolve(src, &env);
+    let b = rf.resolution_at(at(src, "B"));
+    assert!(
+        b != Some(Resolution::Entity(class)) && b != Some(Resolution::Entity(module)),
+        "`B` commits neither of the pair, got {b:?}"
+    );
+}
+
+/// `namespace Lib / type H … / module H …`, the module's suffix implied:
+/// the class `H` (static members `type_members`) and the module `HModule`
+/// that source spells `H` (values `module_members`), both top-level.
+fn pair_in_a_namespace(
+    type_members: &[&str],
+    module_members: &[&str],
+) -> (AssemblyEnv, EntityHandle, EntityHandle) {
+    let (env, class, module) = pair_below_a_module(type_members, module_members);
+    let entity = |h: EntityHandle, name: &str| {
+        let mut e = env.entity(h).clone();
+        e.name = name.to_string();
+        e.nested_types = vec![];
+        e
+    };
+    let mut class = entity(class, "H");
+    class.source_name = None;
+    let mut module = entity(module, "HModule");
+    module.source_name = Some("H".to_string());
+    let env = AssemblyEnv::from_entities(vec![class, module]);
+    let top = |module: bool| {
+        env.public_entities_named(&["Lib".to_string()], "H")
+            .into_iter()
+            .find(|&h| env.is_module(h) == module)
+            .expect("a top-level H")
+    };
+    let (class, module) = (top(false), top(true));
+    (env, class, module)
+}
+
+/// Through a written namespace qualifier the type of a pair goes first, but
+/// a type that owns the path only through an overload set the walk cannot
+/// name is no proof that FCS takes it, so neither of the pair is committed.
+#[test]
+fn a_qualified_pair_whose_type_owns_the_path_undecidably_names_neither() {
+    let (env, class, module) = pair_in_a_namespace(&["t", "t"], &["t"]);
+    let src = "let x = Lib.H.t\n";
+    let rf = resolve(src, &env);
+    let h = rf.resolution_at(at(src, "H"));
+    assert!(
+        h != Some(Resolution::Entity(class)) && h != Some(Resolution::Entity(module)),
+        "`H` commits neither of the pair, got {h:?}"
+    );
+    assert!(
+        !matches!(
+            rf.resolution_at(at(src, "Lib.H.t")),
+            Some(Resolution::Member { .. })
+        ),
+        "`t` is not committed"
+    );
+}
+
+/// The control: where both of the pair supply `t`, the type's is the
+/// reading through a written namespace qualifier.
+#[test]
+fn a_qualified_pair_both_supplying_takes_the_type() {
+    let (env, class, _) = pair_in_a_namespace(&["t"], &["t"]);
+    let src = "let x = Lib.H.t\n";
+    let rf = resolve(src, &env);
+    assert_eq!(
+        rf.resolution_at(at(src, "H")),
+        Some(Resolution::Entity(class))
+    );
+    assert!(matches!(
+        rf.resolution_at(at(src, "Lib.H.t")),
+        Some(Resolution::Member { parent, .. }) if parent == class
+    ));
+}
+
+/// Below a module, a generic union `G<'T>` with a case `GOther` beside a
+/// module `G` holding a module `GOther`: FCS's search of the type reads the
+/// case first, at any depth of the path, so `Lib.A.G.GOther.w` binds the
+/// case, and the module's answer the arity-0 lookup gave must not stand.
+#[test]
+fn a_generic_union_whose_case_names_the_next_segment_keeps_the_module_out() {
+    let ents = fixture_entities();
+    let generic = ents
+        .iter()
+        .find(|e| {
+            e.namespace == ["Demo"]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.len() == 1
+        })
+        .expect("an arity-1 Demo class in the fixture")
+        .clone();
+    let calc = ents
+        .iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc")
+        .clone();
+    let w = {
+        let mut m = calc
+            .members
+            .iter()
+            .find_map(|m| match m {
+                Member::Method(mm) if mm.name == "Zero" => Some(mm.clone()),
+                _ => None,
+            })
+            .expect("Demo.Calc.Zero");
+        m.name = "w".to_string();
+        m.source_name = Some("w".to_string());
+        m.module_value = Some(ModuleValue { is_mutable: false });
+        Member::Method(m)
+    };
+    let lib = vec!["Lib".to_string()];
+    let module_named = |name: &str, compiled: &str| {
+        let mut m = calc.clone();
+        m.namespace = lib.clone();
+        m.name = compiled.to_string();
+        m.source_name = (name != compiled).then(|| name.to_string());
+        m.kind = EntityKind::Module;
+        m.members = vec![];
+        m.nested_types = vec![];
+        m
+    };
+    let mut union = generic;
+    union.namespace = lib.clone();
+    union.name = "G".to_string();
+    union.source_name = None;
+    union.kind = EntityKind::Union;
+    union.members = vec![];
+    union.nested_types = vec![];
+    union.union_cases = UnionCases::Known(vec![
+        UnionCase::unread("GSome", 0),
+        UnionCase::unread("GOther", 1),
+    ]);
+    let mut inner = module_named("GOther", "GOther");
+    inner.members = vec![w];
+    let mut module = module_named("G", "G");
+    module.nested_types = vec![inner];
+    let mut outer = module_named("A", "A");
+    outer.nested_types = vec![union, module];
+    let env = AssemblyEnv::from_entities(vec![outer]);
+    let a = env.lookup_type(&lib, "A", 0).expect("Lib.A");
+    let module = env
+        .children(a)
+        .iter()
+        .copied()
+        .find(|&h| env.is_module(h))
+        .expect("the module G");
+    let src = "let x = Lib.A.G.GOther.w\n";
+    let rf = resolve(src, &env);
+    assert_ne!(
+        rf.resolution_at(span(src.find("A.G.").expect("the path") + 2, 1)),
+        Some(Resolution::Entity(module)),
+        "`G` is not the module: FCS reads the union's case `GOther`"
+    );
+    assert!(
+        !matches!(
+            rf.resolution_at(at(src, "Lib.A.G.GOther.w")),
+            Some(Resolution::Member { .. })
+        ),
+        "the module's `w` is not committed"
+    );
+}
+
+/// `module M = <nested>` in namespace `ns` (the root where empty), built
+/// from the fixture's `Demo.Calc`.
+fn module_m_in(calc: &Entity, ns: &[&str], nested: Vec<Entity>) -> Entity {
+    let mut m = calc.clone();
+    m.namespace = ns.iter().map(|s| s.to_string()).collect();
+    m.name = "M".to_string();
+    m.source_name = None;
+    m.kind = EntityKind::Module;
+    m.members = vec![];
+    m.nested_types = nested;
+    m
+}
+
+/// `open High / let x = M.G.S`, where `High.M` holds only a class `G`
+/// (generic or not, per `generic`) lacking `S`, and a root-level `M` holds a
+/// class `G` with a static `S`. FCS reads `High.M` first, and its search of
+/// `G` falls back to the static extensions of the name in scope, which the
+/// walk does not read: with `type M.G<'T> with static member S` in an
+/// opened AutoOpen module of `High`, FCS binds the extension. So the `High`
+/// reading owns the path and declines, and the root's `G` and `S` are not
+/// committed. With `High.M` empty, FCS goes on to the root's, and so do we.
+fn a_class_alone_below_an_opened_module(high_g: Option<bool>) {
+    let ents = fixture_entities();
+    let calc = ents
+        .iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc")
+        .clone();
+    let generic = ents
+        .iter()
+        .find(|e| {
+            e.namespace == ["Demo"]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.len() == 1
+        })
+        .expect("an arity-1 Demo class in the fixture")
+        .clone();
+    let s = {
+        let mut m = calc
+            .members
+            .iter()
+            .find_map(|m| match m {
+                Member::Method(mm) if mm.name == "Zero" => Some(mm.clone()),
+                _ => None,
+            })
+            .expect("Demo.Calc.Zero");
+        m.name = "S".to_string();
+        m.source_name = None;
+        Member::Method(m)
+    };
+    let class_g = |template: &Entity, ns: &[&str], members: Vec<Member>| {
+        let mut g = template.clone();
+        g.namespace = ns.iter().map(|s| s.to_string()).collect();
+        g.name = "G".to_string();
+        g.source_name = None;
+        g.kind = EntityKind::Class;
+        g.members = members;
+        g.nested_types = vec![];
+        g
+    };
+    let high_nested = match high_g {
+        None => vec![],
+        Some(true) => vec![class_g(&generic, &["High"], vec![])],
+        Some(false) => vec![class_g(&calc, &["High"], vec![])],
+    };
+    let env = AssemblyEnv::from_entities(vec![
+        module_m_in(&calc, &[], vec![class_g(&calc, &[], vec![s])]),
+        module_m_in(&calc, &["High"], high_nested),
+    ]);
+    let root_m = env.lookup_type(&[], "M", 0).expect("the root's M");
+    let root_g = env.children(root_m).first().copied().expect("M.G");
+    let src = "open High\nlet x = M.G.S\n";
+    let rf = resolve(src, &env);
+    let path = src.find("M.G.S").expect("the path");
+    let (m, g, s) = (
+        rf.resolution_at(span(path, 1)),
+        rf.resolution_at(span(path + 2, 1)),
+        rf.resolution_at(at(src, "M.G.S")),
+    );
+    if high_g.is_none() {
+        assert_eq!(m, Some(Resolution::Entity(root_m)));
+        assert_eq!(g, Some(Resolution::Entity(root_g)));
+        assert!(
+            matches!(s, Some(Resolution::Member { parent, .. }) if parent == root_g),
+            "`S` is the root's, got {s:?}"
+        );
+        return;
+    }
+    assert_ne!(m, Some(Resolution::Entity(root_m)), "`M` is not the root's");
+    assert_ne!(g, Some(Resolution::Entity(root_g)), "`G` is not the root's");
+    assert!(
+        !matches!(s, Some(Resolution::Member { .. })),
+        "`S` is not committed, got {s:?}"
+    );
+}
+
+#[test]
+fn a_generic_class_alone_below_an_opened_module_lacking_the_tail_owns_the_path() {
+    a_class_alone_below_an_opened_module(Some(true));
+}
+
+#[test]
+fn a_class_alone_below_an_opened_module_lacking_the_tail_owns_the_path() {
+    a_class_alone_below_an_opened_module(Some(false));
+}
+
+/// The control: an opened module without `G` hands the path on.
+#[test]
+fn an_opened_module_without_the_class_hands_the_path_on() {
+    a_class_alone_below_an_opened_module(None);
+}
+
+/// Through a written namespace qualifier, `namespace Lib / type H = C | D /
+/// type H<'T>() = static member C / module H = let C`, used as
+/// `Lib.H.C.ToString()`. FCS searches the types of the name by ascending
+/// arity, so the non-generic union goes first and binds its case `C`. The
+/// walk reads a case only at the path's end, so the union's reading is
+/// partial here, and the module's one companion type that owns the path,
+/// `H<'T>`, must not be taken: with a second type of the name the choice is
+/// not one the walk can make.
+#[test]
+fn a_qualified_pair_beside_a_second_type_of_the_name_names_neither() {
+    let (env, class, module) = pair_in_a_namespace(&["C"], &["C"]);
+    let ents = fixture_entities();
+    let generic = ents
+        .iter()
+        .find(|e| {
+            e.namespace == ["Demo"]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.len() == 1
+        })
+        .expect("an arity-1 Demo class in the fixture")
+        .clone();
+    let mut generic_class = env.entity(class).clone();
+    generic_class.generic_parameters = generic.generic_parameters;
+    let mut union = env.entity(class).clone();
+    union.kind = EntityKind::Union;
+    union.members = vec![];
+    union.union_cases =
+        UnionCases::Known(vec![UnionCase::unread("C", 0), UnionCase::unread("D", 0)]);
+    let env = AssemblyEnv::from_entities(vec![union, generic_class, env.entity(module).clone()]);
+    let generic_class = env
+        .public_entities_named(&["Lib".to_string()], "H")
+        .into_iter()
+        .find(|&h| !env.entity(h).generic_parameters.is_empty())
+        .expect("H<'T>");
+    let src = "let x = Lib.H.C.ToString()\n";
+    let rf = resolve(src, &env);
+    let h = rf.resolution_at(at(src, "H"));
+    assert_ne!(
+        h,
+        Some(Resolution::Entity(generic_class)),
+        "`H` is not the generic class"
+    );
+    assert!(
+        !matches!(
+            rf.resolution_at(at(src, "Lib.H.C")),
+            Some(Resolution::Member { parent, .. }) if parent == generic_class
+        ),
+        "`C` is not the generic class's member, got {:?}",
+        rf.resolution_at(at(src, "Lib.H.C"))
     );
 }
