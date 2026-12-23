@@ -552,6 +552,10 @@ fn item_full_path(path: &Path) -> PathBuf {
 ///     diagnostic matching the [`SdkResolveError`] variant (see
 ///     [`crate::SdkResolver`] for the mapping) and returns `None`.
 ///
+/// A resolver error or a locator-style resolution notes the SDK as unseen
+/// ([`State::unseen_root_sdk`]) for the [`walk_doc_body`] that follows, which
+/// treats an attribute with no resolver as unseen on its own.
+///
 /// Fall-back semantics let an unknown SDK degrade gracefully rather
 /// than producing a project with no imports at all: the real build
 /// would fail outright, but as a parser we'd rather still surface a
@@ -607,10 +611,12 @@ fn resolve_project_sdk(root: Node<'_, '_>, state: &mut State<'_>) -> Option<SdkP
                 },
                 root.range(),
             );
+            state.note_unseen_root_sdk(sdk, root.range());
             None
         }
         Err(err) => {
             state.push(sdk_error_to_diagnostic(sdk, err), root.range());
+            state.note_unseen_root_sdk(sdk, root.range());
             None
         }
     }
@@ -789,12 +795,14 @@ fn collect_local_overrides(root: Node<'_, '_>) -> HashSet<String> {
 /// per-file state is `current_file_dir`, which becomes the base for
 /// relative `<Import Project="...">` resolution.
 ///
-/// The `Sdk` attribute on the project root is handled by the callers
+/// The `Sdk` attribute on the project root is resolved by the callers
 /// ([`walk`] and [`walk_with_imports`]), not here — those know
-/// whether IO and an SDK resolver are available. `walk_doc_body` is
-/// also invoked on external files via [`walk_external_file`], and SDK
-/// props/targets stubs aren't expected to carry an `Sdk` attribute of
-/// their own.
+/// whether IO and an SDK resolver are available. Where the SDK went
+/// unseen ([`State::unseen_root_sdk`], or an attribute with no resolver to
+/// ask) this latches the walk opaque after the body, where the SDK's
+/// `Sdk.targets` runs, as it does for a top-level `<Sdk>` element.
+/// `walk_doc_body` is also invoked on external files via
+/// [`walk_external_file`].
 fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
     // The executor does not run `InitialTargets` yet; it declines a project
     // any of whose files names some.
@@ -813,9 +821,20 @@ fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     // not modelled, so degrade — as a pre-scan, before walking any child,
     // or a name the un-imported SDK chain defines would be read as
     // exactly-undefined by properties earlier in the document.
+    // An `Sdk` attribute the caller could not resolve, or one no resolver
+    // can (the pure walk has none), imports `Sdk.targets` after this body
+    // too, unseen.
+    let mut unseen_sdk = state.unseen_root_sdk.take().or_else(|| {
+        let sdk = attribute(root, "Sdk")?;
+        state
+            .sdk_resolver
+            .is_none()
+            .then(|| (unseen_root_sdk_cause(&sdk), root.range()))
+    });
     for child in root.children().filter(Node::is_element) {
         if child.tag_name().name() == "Sdk" {
             let sdk = attribute(child, "Name").unwrap_or_default().to_string();
+            unseen_sdk.get_or_insert_with(|| (unseen_root_sdk_cause(&sdk), child.range()));
             state.push(
                 DiagnosticKind::UnsupportedConstruct {
                     element: format!("Sdk (Name={sdk:?})"),
@@ -831,6 +850,17 @@ fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     for child in root.children().filter(Node::is_element) {
         walk_top_level(child, current_file_dir, state);
     }
+    // The unseen `Sdk.targets` runs after everything this document bound,
+    // and may rewrite any of it; the latch before the body marked only what
+    // was bound then.
+    if let Some((cause, span)) = unseen_sdk {
+        state.latch_walk_opaque(cause, span);
+    }
+}
+
+/// The opacity an SDK named `sdk` leaves when the walk cannot enter it.
+fn unseen_root_sdk_cause(sdk: &str) -> OpacityCause {
+    OpacityCause::Unentered(format!("the unseen Sdk.targets of SDK {sdk:?}").into())
 }
 
 /// Try to canonicalise `path` (through `observer`); on failure (file doesn't exist yet,
@@ -1173,6 +1203,11 @@ struct State<'r> {
     /// same byte offset inside `Directory.Build.props` or `Sdk.props`
     /// is never accidentally matched.
     hoisted_sdk_imports: HashSet<Range<usize>>,
+    /// Why the root `Sdk` of the document about to be walked went unseen,
+    /// and where: set by [`resolve_project_sdk`] when the walk cannot enter
+    /// the SDK, taken by the [`walk_doc_body`] that follows it, which latches
+    /// opacity again after the body, where the unseen `Sdk.targets` runs.
+    unseen_root_sdk: Option<(OpacityCause, Range<usize>)>,
     /// The two `Directory.Build.*` import points: what the walk discovered,
     /// reached and could not decide ([`directory_build`]).
     directory_build: directory_build::Bookkeeping,
@@ -1944,6 +1979,7 @@ impl<'r> State<'r> {
             glob_resolver,
             observer,
             hoisted_sdk_imports: HashSet::new(),
+            unseen_root_sdk: None,
             directory_build: directory_build::Bookkeeping::default(),
             enclosing_condition_stale: None,
             resolved_sdk_root: None,
@@ -2432,6 +2468,7 @@ impl<'r> State<'r> {
             glob_resolver: _,
             observer: _,
             hoisted_sdk_imports: _,
+            unseen_root_sdk: _,
             directory_build: _,
             enclosing_condition_stale: _,
             resolved_sdk_root,
@@ -3192,6 +3229,12 @@ impl<'r> State<'r> {
                 .map(|cause| UndefinedBecause::Opacity(cause.clone())),
         };
         UnpinnedRoot::undefined(name, because)
+    }
+
+    /// Record that the root `Sdk` named `sdk`, at `span`, went unseen, for
+    /// the [`walk_doc_body`] that follows.
+    fn note_unseen_root_sdk(&mut self, sdk: &str, span: Range<usize>) {
+        self.unseen_root_sdk = Some((unseen_root_sdk_cause(sdk), span));
     }
 
     /// Latch [`Self::walk_opaque`], keeping the first cause.
