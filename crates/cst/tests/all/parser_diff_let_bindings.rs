@@ -7,9 +7,10 @@ use std::io::Write;
 use borzoi_cst::parser::parse;
 use tempfile::NamedTempFile;
 
+use crate::common::normalised_ast::{self, NormalisedDecl, NormalisedPat, NormalisedRoot};
 use crate::common::{
     assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting, fcs_ast_batch,
-    fcs_parse_had_errors, normalised_ast, par_map,
+    fcs_parse_had_errors, par_map,
 };
 
 /// Phase 4.1 — top-level `let x = 1`. FCS produces
@@ -600,23 +601,38 @@ fn diff_ast_let_single_char_uppercase_value_head() {
 /// Phase 5 SimplePatsOfPat 5.X.1 — Unicode `Nl` (Letter_Number) head:
 /// `Ⅷ` (U+2167 ROMAN NUMERAL EIGHT) is in Unicode general category
 /// `Nl` and has the `Other_Uppercase` property. FCS's classifier uses
-/// `Char.IsLetter` (`illib.fs:740`) which restricts to `Lu|Ll|Lt|Lm|Lo`
-/// and thus returns `false` for `Nl`, so FCS lowers to `Named "Ⅷ"`.
-/// Rust's `is_uppercase()` returns `true` for `Ⅷ` (because of
-/// `Other_Uppercase`), so the naïve `is_alphabetic()` fallback would
-/// misclassify as `LongIdent`. Pins the .NET-aligned letter check.
+/// `Char.IsUpper` (`Lu` only) and `Char.IsLetter` (`Lu|Ll|Lt|Lm|Lo`),
+/// both false for `Nl`, so FCS lowers to `Named "Ⅷ"`, though Unicode's
+/// derived `Uppercase` property holds for it.
 #[test]
 fn diff_ast_let_nl_roman_numeral_value_head() {
     assert_asts_match("let \u{2167} = 0\n");
 }
 
+/// `ʕ` (U+0295 LATIN LETTER PHARYNGEAL VOICED FRICATIVE) is `Ll` in the
+/// Unicode 16.0 tables of the .NET runtime FCS runs on, so
+/// `String.isLeadingIdentifierCharacterUpperCase` is false and the binding is
+/// `Named`. Unicode 17.0 makes it `Lo`, a letter that is neither upper nor
+/// lower case, so a classifier reading a toolchain's newer tables gives
+/// `LongIdent` (#1053).
+#[test]
+fn diff_ast_let_quoted_unicode_16_lower_letter_value_head() {
+    assert_asts_match("let ``\u{0295}`` = 0\n");
+}
+
+/// U+A7CE is unassigned in Unicode 16.0, so .NET's `Char.IsLetter` is false
+/// for it and FCS gives `Named`; Unicode 17.0 assigns it an upper-case letter
+/// (#1053).
+#[test]
+fn diff_ast_let_quoted_unicode_16_unassigned_value_head() {
+    assert_asts_match("let ``\u{A7CE}`` = 0\n");
+}
+
 /// Phase 5 SimplePatsOfPat 5.X.1 — uncased `Nl` head: `ᛮ` (U+16EE
-/// RUNIC ARLAUG SYMBOL) is in `Nl` and not cased at all. Rust's
-/// `is_alphabetic()` returns `true` (`Nl` is part of the Unicode
-/// `Alphabetic` property) so the bicameral fallback misclassifies as
-/// uppercase; .NET's `Char.IsLetter` returns `false`, so FCS lowers
-/// to `Named "ᛮ"`. Complements the Roman-numeral case for the
-/// not-cased branch of the `Nl` exclusion.
+/// RUNIC ARLAUG SYMBOL) is in `Nl` and not cased at all. It is in
+/// Unicode's derived `Alphabetic` property, but .NET's `Char.IsLetter`
+/// returns `false`, so FCS lowers to `Named "ᛮ"`. Complements the
+/// Roman-numeral case for an uncased `Nl` character.
 #[test]
 fn diff_ast_let_nl_runic_value_head() {
     assert_asts_match("let \u{16EE} = 0\n");
@@ -624,11 +640,9 @@ fn diff_ast_let_nl_runic_value_head() {
 
 /// Phase 5 SimplePatsOfPat 5.X.1 — quoted `Other_Alphabetic`
 /// non-letter head: `U+0345` COMBINING GREEK YPOGEGRAMMENI is `Mn`
-/// with the derived `Other_Alphabetic` property. Rust's
-/// `char::is_alphabetic()` returns `true`, but .NET's `Char.IsLetter`
-/// returns `false`, so FCS lowers to `Named`. This must stay classified
-/// from the Unicode general category, not Rust's derived alphabetic
-/// predicate.
+/// with the derived `Other_Alphabetic` property, but .NET's
+/// `Char.IsLetter` returns `false`, so FCS lowers to `Named`: the
+/// general category decides, not the derived alphabetic property.
 #[test]
 fn diff_ast_let_quoted_other_alphabetic_mark_value_head() {
     assert_asts_match("let ``\u{0345}`` = 0\n");
@@ -647,11 +661,8 @@ fn diff_ast_let_quoted_other_alphabetic_symbol_value_head() {
 /// `Other_Lowercase`: `ᵃ` (U+1D43 MODIFIER LETTER SMALL A) is in
 /// general category `Lm`. .NET's `Char.IsLower` is `Ll`-only, so
 /// `IsLower(ᵃ) = false`; FCS falls through to `IsLetter(ᵃ) = true`
-/// (Lm is a letter) and classifies as uppercase → `LongIdent`.
-/// Rust's `is_lowercase()` returns `true` because Lm modifier
-/// letters in the `1D2C..1D6A` block carry the `Other_Lowercase`
-/// derived property. Without subtracting `Other_Lowercase` from the
-/// case check we would emit `Named` instead.
+/// (Lm is a letter) and classifies as uppercase → `LongIdent`,
+/// though Unicode's derived `Lowercase` property holds for it.
 #[test]
 fn diff_ast_let_lm_modifier_value_head() {
     assert_asts_match("let \u{1D43} = 0\n");
@@ -661,10 +672,9 @@ fn diff_ast_let_lm_modifier_value_head() {
 /// `Other_Lowercase`: `ª` (U+00AA FEMININE ORDINAL INDICATOR) is in
 /// general category `Lo`. .NET's `Char.IsLower` returns `false`
 /// (Ll-only); FCS classifies via the `IsLetter` fallback as
-/// uppercase → `LongIdent`. Rust's `is_lowercase()` returns `true`
-/// (`Other_Lowercase` includes `00AA`). Complements
-/// [`diff_ast_let_lm_modifier_value_head`] for the `Lo` branch of
-/// the `Other_Lowercase` subtraction.
+/// uppercase → `LongIdent`, though `Other_Lowercase` includes `00AA`.
+/// Complements [`diff_ast_let_lm_modifier_value_head`] for an `Lo`
+/// character.
 #[test]
 fn diff_ast_let_lo_ordinal_value_head() {
     assert_asts_match("let \u{00AA} = 0\n");
@@ -672,23 +682,19 @@ fn diff_ast_let_lo_ordinal_value_head() {
 
 /// Phase 5 SimplePatsOfPat 5.X.1 — singleton `Other_Lowercase`
 /// codepoint: `ꭩ` (U+AB69 MODIFIER LETTER SMALL TURNED W) is `Lm`
-/// with `Other_Lowercase`. Pins that the table includes the
-/// detached `AB69` singleton (separate from the `AB5C..AB5F` block
-/// just above it), not just the contiguous runs.
+/// with `Other_Lowercase`, so FCS gives `LongIdent`: a lone `Lm`
+/// code point between `AB5C..AB5F` and the letters after it.
 #[test]
 fn diff_ast_let_lm_modifier_turned_w_value_head() {
     assert_asts_match("let \u{AB69} = 0\n");
 }
 
 /// Phase 5 SimplePatsOfPat 5.X.1 — non-BMP quoted-ident head: `𐐀`
-/// (U+10400 DESERET CAPITAL LETTER LONG I) is `Lu` and would be
-/// reported uppercase by Rust's `char::is_uppercase`. FCS reads
+/// (U+10400 DESERET CAPITAL LETTER LONG I) is `Lu`, but FCS reads
 /// `s[0]` of the .NET string, which is the UTF-16 high surrogate
 /// (`U+D801`); `Char.IsUpper`/`IsLower`/`IsLetter` all return
 /// `false` for a lone surrogate, so FCS classifies the binder as
-/// `Named "𐐀"`. We mirror by short-circuiting on codepoint >=
-/// `0x10000` (the BMP boundary) before consulting Rust's character
-/// predicates.
+/// `Named "𐐀"`. Every head at or past `0x10000` classifies so.
 #[test]
 fn diff_ast_let_quoted_nonbmp_value_head() {
     assert_asts_match("let ``\u{10400}`` = 0\n");
@@ -2343,4 +2349,87 @@ fn diff_let_body_without_in_at_every_column() {
         accepted > 0 && accepted < cells.len(),
         "FCS gives every cell one verdict, so the columns grade nothing"
     );
+}
+
+/// The binding `let ``{c}`` = 0` for every BMP character a quoted identifier
+/// can hold (all but `` ` ``, `\n`, `\r` and `\t`), FCS's tree against ours,
+/// binding by binding. Whether the head is `Named` or `LongIdent` is
+/// `String.isLeadingIdentifierCharacterUpperCase` of `c` as the .NET runtime
+/// FCS runs on decides it, so this holds the parser's leading-upper-case
+/// table to that runtime over the whole BMP (#1053).
+#[test]
+fn diff_ast_let_quoted_head_every_bmp_character() {
+    let chars: Vec<char> = (0u32..=0xFFFF)
+        .filter_map(char::from_u32)
+        .filter(|c| !matches!(c, '`' | '\n' | '\r' | '\t'))
+        .collect();
+    // In sources of a bounded size, so no one oracle request nears its
+    // deadline, and graded in parallel across the oracle pool.
+    let chunks: Vec<&[char]> = chars.chunks(2048).collect();
+    let graded = crate::common::par_map(chunks.len(), |i| quoted_heads(chunks[i]));
+    let mut divergent = Vec::new();
+    let mut long_ident = 0usize;
+    for (c, fcs, ours) in graded.into_iter().flatten() {
+        long_ident += usize::from(matches!(
+            &fcs,
+            NormalisedDecl::Let { bindings, .. }
+                if matches!(bindings.as_slice(), [b] if matches!(b.pat, NormalisedPat::LongIdent { .. }))
+        ));
+        if fcs != ours {
+            divergent.push(format!(
+                "U+{:04X}\n  rust: {ours:?}\n  fcs:  {fcs:?}",
+                c as u32
+            ));
+        }
+    }
+    assert!(
+        divergent.is_empty(),
+        "{} of {} quoted binding heads parse differently from FCS (first 20):\n{}",
+        divergent.len(),
+        chars.len(),
+        divergent[..divergent.len().min(20)].join("\n")
+    );
+    // Both arms are reached: the sweep is not vacuous on either side.
+    assert!(
+        long_ident > 0 && long_ident < chars.len(),
+        "{long_ident} of {} heads are LongIdent",
+        chars.len()
+    );
+}
+
+/// FCS's declaration and ours for `let ``{c}`` = 0`, for each of `chars`, from
+/// one source holding a binding per line.
+fn quoted_heads(chars: &[char]) -> Vec<(char, NormalisedDecl, NormalisedDecl)> {
+    let source: String = chars.iter().map(|c| format!("let ``{c}`` = 0\n")).collect();
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    assert!(
+        !fcs_parse_had_errors(&json),
+        "FCS reports a parse error on a chunk from U+{:04X}",
+        chars[0] as u32
+    );
+    let parse = parse(&source);
+    assert!(
+        parse.errors.is_empty(),
+        "our parser reports errors on a chunk from U+{:04X}: {:?}",
+        chars[0] as u32,
+        parse.errors
+    );
+    let decls = |root: NormalisedRoot| match root {
+        NormalisedRoot::Impl(file) => {
+            let [module] = <[_; 1]>::try_from(file.modules).expect("one anonymous module");
+            module.decls
+        }
+        NormalisedRoot::Sig(_) => panic!("a .fs file projects to an implementation file"),
+    };
+    let fcs = decls(normalised_ast::normalise_fcs_dump(&json));
+    let ours = decls(normalised_ast::normalise_parse(&parse));
+    assert_eq!(fcs.len(), chars.len(), "FCS: one declaration per binding");
+    assert_eq!(ours.len(), chars.len(), "ours: one declaration per binding");
+    chars
+        .iter()
+        .zip(fcs.into_iter().zip(ours))
+        .map(|(&c, (fcs, ours))| (c, fcs, ours))
+        .collect()
 }
