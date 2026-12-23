@@ -183,13 +183,6 @@ fn non_ascii_bmp() -> Vec<char> {
     (0x80u32..=0xFFFF).filter_map(char::from_u32).collect()
 }
 
-/// The one non-ASCII character our lexer reads as trivia: `Token::Whitespace`
-/// takes a byte-order mark anywhere, where FCS's lexer takes it only as the
-/// file's first character (the reader strips it there) and elsewhere reads it
-/// as `\Cf`: an identifier character, and before an identifier an unexpected
-/// one (#1381).
-const MID_FILE_BOM: char = '\u{feff}';
-
 /// Every non-ASCII BMP character after an identifier's letter continues the
 /// identifier, or ends it, and before an identifier's letter starts it, or
 /// does not, exactly where FCS's lexer does: each line's tokens are FCS's, and
@@ -201,11 +194,8 @@ const MID_FILE_BOM: char = '\u{feff}';
 /// `Int32` at the line's start over a character FCS also continues an
 /// identifier with.
 ///
-/// One kind of line diverges for a reason other than the identifier class,
-/// and on it our side is pinned instead and must still diverge from FCS, so
-/// the exception cannot outlive the defect: [`MID_FILE_BOM`] before the
-/// letter, where our tokens are FCS's, and we report no lex error where FCS
-/// reports its unexpected character.
+/// A byte-order mark is graded like any other `\Cf` character: no line is the
+/// file's first character, where alone it is trivia.
 #[test]
 fn diff_identifier_class_every_bmp_character() {
     // In sources of a bounded size, so no one oracle request nears its
@@ -239,22 +229,8 @@ fn diff_identifier_class_every_bmp_character() {
                 .first()
                 .is_some_and(|t| t.kind == "Int32" && t.start == l.line.start);
         numeric += usize::from(fcs_numeric);
-        let pinned = if start && l.c == MID_FILE_BOM {
-            Some(l.ours == l.fcs && l.our_errors.is_empty())
-        } else {
-            None
-        };
-        match (agrees, pinned) {
-            (true, None) | (false, Some(true)) => {}
-            (false, None) => divergent.push(l.show()),
-            (false, Some(false)) => divergent.push(format!(
-                "{}\n  (a known divergence, where our side is not what it is pinned to)",
-                l.show()
-            )),
-            (true, Some(_)) => divergent.push(format!(
-                "{}\n  (listed as divergent, but now lexes as FCS does)",
-                l.show()
-            )),
+        if !agrees {
+            divergent.push(l.show());
         }
     }
     assert!(
@@ -460,4 +436,67 @@ fn diff_identifier_class_by_category() {
          of {}",
         cells.len(),
     );
+}
+
+/// A byte-order mark at each place it can stand, on tokens and lex failures:
+/// as the file's first character it is trivia, and anywhere else in active code
+/// outside a comment or string it lexes as every other `\Cf` character does,
+/// part of an identifier it follows and otherwise an unexpected character
+/// (#1381).
+#[test]
+fn diff_byte_order_mark_at_every_position() {
+    const BOM: &str = "\u{feff}";
+    let sources: Vec<String> = [
+        "@let x = 1\n",
+        "@  let x = 1\n",
+        "@\nlet x = 1\n",
+        "@@let x = 1\n",
+        "@#if X\nlet y = 2\n#endif\nlet x = 1\n",
+        "let a = 1\n@x\n",
+        "let a = 1\n  @x\n",
+        "let a = 1 @ 2\n",
+        "let a = 1@\n",
+        "let a@b = 1\n",
+        "let a = 1 // @\n",
+        "let a = 1 (* @ *)\n",
+        "let a = \"@\"\n",
+        "let a = '@'\n",
+        "#if NEVER\n@x\n#endif\nlet a = 1\n",
+        "@",
+        "@\tlet x = 1\n",
+        "@#!x\nlet x = 1\n",
+        "@let x = 1\r\n@y\r\n",
+        "let s = $\"{@x}\"\n",
+        "let s = $\"a{1}@b{2}\"\n",
+        "let s = $\"{1}\"@\n",
+        "let s = $\"\"\"{1}\"\"\"@x\n",
+        // The directive driver lexes on from just after a directive's line.
+        "#if NEVER\n#endif\n@x\n",
+        "#nowarn \"40\"\n@x\n",
+    ]
+    .iter()
+    .map(|s| s.replace('@', BOM))
+    .collect();
+    let mut divergent = Vec::new();
+    for source in &sources {
+        let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let fcs = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), source);
+        let fcs_failures: Vec<Range<usize>> =
+            parse_fcs_dump(&fcs_tokens_parser_stream_batch(tmp.path()), source)
+                .into_iter()
+                .filter(|t| t.kind == "LEX_FAILURE")
+                .map(|t| t.start..t.end)
+                .collect();
+        let (ours, our_errors) = rust_tokens_and_errors(source);
+        if ours != fcs || our_errors != fcs_failures {
+            let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>();
+            divergent.push(format!(
+                "{source:?}\n  rust: {:?} errors {our_errors:?}\n  fcs:  {:?} failures {fcs_failures:?}",
+                show(&ours),
+                show(&fcs),
+            ));
+        }
+    }
+    assert!(divergent.is_empty(), "{}", divergent.join("\n"));
 }

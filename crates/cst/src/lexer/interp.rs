@@ -97,6 +97,13 @@ pub(crate) struct Frame {
     style: InterpStyle,
 }
 
+/// Whether an [`InterpDriver`]'s source starts at the start of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileStart {
+    Here,
+    Earlier,
+}
+
 /// State machine wrapping a [`SpannedIter`]. See module docs.
 pub struct InterpDriver<'a> {
     source: &'a str,
@@ -107,6 +114,9 @@ pub struct InterpDriver<'a> {
     /// Absolute byte offset where `inner` was constructed. Inner spans are
     /// relative; add `base` to get absolute.
     base: usize,
+    /// The end of the file-start byte-order mark's whitespace token, until
+    /// it is emitted.
+    leading_bom: Option<usize>,
     /// Stack of active interp frames. Empty ⇒ not inside any fill ⇒
     /// transparent pass-through over `inner`.
     frames: Vec<Frame>,
@@ -127,8 +137,9 @@ pub struct InterpDriver<'a> {
 }
 
 impl<'a> InterpDriver<'a> {
+    /// The driver over a whole file, `source`.
     pub fn new(source: &'a str) -> Self {
-        Self::new_with_frames(source, Vec::new(), true)
+        Self::new_with_frames(source, Vec::new(), true, FileStart::Here)
     }
 
     /// Construct an `InterpDriver` over `source` with a pre-populated frame
@@ -137,15 +148,29 @@ impl<'a> InterpDriver<'a> {
     /// before invalidation, hand them back here on the rebuild so the
     /// closing `}` of a straddling fill is still recognised as
     /// [`InterpKind::End`] rather than a stray `RBrace`.
+    ///
+    /// `file_start` says whether `source` starts where the file does: only
+    /// there is a byte-order mark whitespace.
     pub(crate) fn new_with_frames(
         source: &'a str,
         frames: Vec<Frame>,
         extended_interpolation: bool,
+        file_start: FileStart,
     ) -> Self {
+        // A file-start mark and the spaces and tabs after it are one
+        // whitespace token, emitted first.
+        let leading_bom = match file_start {
+            FileStart::Here => source
+                .strip_prefix('\u{FEFF}')
+                .map(|rest| source.len() - rest.trim_start_matches([' ', '\t']).len()),
+            FileStart::Earlier => None,
+        };
+        let base = leading_bom.unwrap_or(0);
         Self {
             source,
-            inner: Token::lexer(source).spanned(),
-            base: 0,
+            inner: Token::lexer(&source[base..]).spanned(),
+            base,
+            leading_bom,
             frames,
             extended_interpolation,
             no_operator_before: 0,
@@ -322,6 +347,9 @@ impl<'a> Iterator for InterpDriver<'a> {
     type Item = (Result<Token<'a>, LexError>, Span);
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(end) = self.leading_bom.take() {
+            return Some((Ok(Token::Whitespace), 0..end));
+        }
         let (tok, rel_span) = self.inner.next()?;
         let abs: Range<usize> = (rel_span.start + self.base)..(rel_span.end + self.base);
 
