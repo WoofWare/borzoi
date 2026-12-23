@@ -34,7 +34,8 @@ use borzoi_sema::{
 use crate::assembly_cache::{AssemblyCache, Served};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
-    resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
+    AssetsFile, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
+    resolve_transitive_project_tfms,
 };
 use crate::project_deferral::{FoldOutcome, FoldRefusal};
 use crate::project_graph::{NodeTfm, ProjectGraph, ProjectKind};
@@ -3877,8 +3878,8 @@ fn resolve_reference_dlls(
         );
         return ReferenceSet::declined(ReferencesDeclined::NoDotnetRoot, ref_targets);
     };
-    let assets_path = match project.parent() {
-        Some(dir) => dir.join("obj").join("project.assets.json"),
+    let assets_file = match project.parent() {
+        Some(dir) => AssetsFile::under_obj(dir),
         None => {
             tracing::info!(
                 project = %project.display(),
@@ -3895,7 +3896,7 @@ fn resolve_reference_dlls(
     // cases. A cold cache / timeout / no restore environment declines to today's
     // empty env.
     let mut unrecorded = Vec::new();
-    let resolved = if msbuild_observed::is_file(observer, &assets_path) {
+    let resolved = if msbuild_observed::is_file(observer, &assets_file.path) {
         // Root-only enumeration: the assets file supplies only *artifacts* here
         // (package/framework DLLs and per-producer TFMs — the edges are
         // `ref_targets`'), and chasing the transitive closure would error on a
@@ -3913,8 +3914,8 @@ fn resolve_reference_dlls(
             // `Untrusted` returned empty above, so `as_deref` is `None` exactly
             // for `NoneDeclared` here.
             match target_framework.as_deref() {
-                Some(tfm) => resolve_assemblies_for_tfm(&assets_path, dotnet_root, tfm, observer),
-                None => resolve_assemblies_root_only(&assets_path, dotnet_root, observer),
+                Some(tfm) => resolve_assemblies_for_tfm(&assets_file, dotnet_root, tfm, observer),
+                None => resolve_assemblies_root_only(&assets_file, dotnet_root, observer),
             }
         };
         match resolve_result {
@@ -3922,7 +3923,7 @@ fn resolve_reference_dlls(
             Err(err) => {
                 tracing::warn!(
                     project = %project.display(),
-                    assets = %assets_path.display(),
+                    assets = %assets_file.path.display(),
                     error = %err,
                     "resolve_assemblies_root_only failed; assembly env defaults to empty"
                 );
@@ -3954,7 +3955,7 @@ fn resolve_reference_dlls(
             RestoreOutcome::Declined => {
                 tracing::info!(
                     project = %project.display(),
-                    assets = %assets_path.display(),
+                    assets = %assets_file.path.display(),
                     "no project.assets.json and the on-demand restore declined; \
                      assembly env defaults to empty"
                 );

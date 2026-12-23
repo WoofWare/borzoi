@@ -146,7 +146,7 @@ use borzoi_nuget::settings::{FolderOrigin, GlobalPackagesFolder, global_packages
 
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
-    ResolvedAssemblies, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
+    AssetsFile, ResolvedAssemblies, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
 };
 use crate::sdk_discovery::{HostLauncher, ObservedSettings, SdkDiscoveryEnv};
 use crate::workspace::ServedTfm;
@@ -472,7 +472,10 @@ fn served_outcome(
         return RestoreOutcome::Declined;
     }
 
-    let assets_path = scratch.path.join("project.assets.json");
+    let assets_file = AssetsFile {
+        path: scratch.path.join("project.assets.json"),
+        project_dir: project.parent().unwrap_or(Path::new("")).to_path_buf(),
+    };
     let Some(assets) = assets else {
         tracing::info!(
             project = %project.display(),
@@ -491,7 +494,8 @@ fn served_outcome(
         return RestoreOutcome::Declined;
     }
 
-    // Read the scratch assets exactly as an `obj/project.assets.json` would be:
+    // Read the scratch assets exactly as an `obj/project.assets.json` would be,
+    // the project's directory still the base for the projects it names:
     // a chosen TFM selects its target (plan E3); `NoneDeclared` (⇒ `as_deref` is
     // `None`) falls back to requiring a single-target restore. `Untrusted` never
     // reaches here (the caller returns empty first).
@@ -500,8 +504,8 @@ fn served_outcome(
     // restore answered it instead (`semantic::EnvReads::unrecorded`).
     let observer = Unobserved::Restore.msbuild_observer();
     let resolved = match target_framework.as_deref() {
-        Some(tfm) => resolve_assemblies_for_tfm(&assets_path, dotnet_root, tfm, &observer),
-        None => resolve_assemblies_root_only(&assets_path, dotnet_root, &observer),
+        Some(tfm) => resolve_assemblies_for_tfm(&assets_file, dotnet_root, tfm, &observer),
+        None => resolve_assemblies_root_only(&assets_file, dotnet_root, &observer),
     };
     match resolved {
         Ok(resolved) => {

@@ -65,17 +65,16 @@ pub enum Reference {
 
 /// Pure enumeration of one parsed `project.assets.json`.
 ///
-/// `assets_file_dir` is the directory containing the assets file. Project
-/// reference relative paths in `libraries[..].path` are resolved against
-/// the directory one level above (the project's own directory — i.e.
-/// `obj/`'s parent), matching how MSBuild writes those paths from the
-/// project's perspective. No filesystem access is performed.
+/// `project_dir` is the directory of the project the assets file belongs to.
+/// Project reference relative paths in `libraries[..].path` are resolved
+/// against it, as NuGet writes them relative to the project file. No
+/// filesystem access is performed.
 pub fn enumerate_one(
     assets: &RawAssets,
-    assets_file_dir: &Path,
+    project_dir: &Path,
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     let (tfm, target) = single_target(assets)?;
-    enumerate_target(assets, assets_file_dir, tfm, target)
+    enumerate_target(assets, project_dir, tfm, target)
 }
 
 /// [`enumerate_one`] for a caller-chosen TFM (fsproj 3.3c, plan E3): selects
@@ -87,11 +86,11 @@ pub fn enumerate_one(
 /// never cross-resolve).
 pub fn enumerate_one_for_tfm(
     assets: &RawAssets,
-    assets_file_dir: &Path,
+    project_dir: &Path,
     tfm: &str,
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     let target = lookup_target_for_tfm(assets, tfm)?;
-    enumerate_target(assets, assets_file_dir, tfm, target)
+    enumerate_target(assets, project_dir, tfm, target)
 }
 
 /// Shared body of [`enumerate_one`] / [`enumerate_one_for_tfm`]: walk the
@@ -100,15 +99,13 @@ pub fn enumerate_one_for_tfm(
 /// the frameworks key just yields no framework references (under-resolve).
 fn enumerate_target(
     assets: &RawAssets,
-    assets_file_dir: &Path,
+    project_dir: &Path,
     tfm: &str,
     target: &std::collections::BTreeMap<String, crate::project_assets::raw::RawTargetEntry>,
 ) -> Result<Vec<Reference>, ProjectAssetsError> {
     if assets.package_folders.is_empty() {
         return Err(ProjectAssetsError::PackageFolderMissing);
     }
-
-    let project_dir = assets_file_dir.parent().unwrap_or(assets_file_dir);
 
     let mut out = Vec::new();
 
@@ -505,7 +502,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/tmp/obj")).expect("enumerates");
+        let refs = enumerate_one(&assets, Path::new("/tmp")).expect("enumerates");
         let frameworks: Vec<(&str, Option<&str>)> = refs
             .iter()
             .filter_map(|r| match r {
@@ -559,7 +556,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/tmp/obj")).expect("enumerates");
+        let refs = enumerate_one(&assets, Path::new("/tmp")).expect("enumerates");
         assert!(
             !refs
                 .iter()
@@ -578,7 +575,7 @@ mod tests {
         targets.insert("netstandard2.0".to_string(), BTreeMap::new());
         let assets = build_assets(targets);
 
-        let refs = enumerate_one(&assets, Path::new("/tmp/obj")).expect("enumerates");
+        let refs = enumerate_one(&assets, Path::new("/tmp")).expect("enumerates");
         assert!(
             !refs
                 .iter()
@@ -856,7 +853,7 @@ mod tests {
         );
 
         // Project dir is one level above the assets file dir.
-        let refs = enumerate_one(&assets, Path::new("/repo/MyProj/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/MyProj")).unwrap();
         assert_eq!(
             refs,
             vec![Reference::ProjectRef {
@@ -895,7 +892,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/repo/MyProj/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/MyProj")).unwrap();
         assert_eq!(
             refs,
             vec![Reference::ProjectRef {
@@ -939,7 +936,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/repo/MyProj/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/MyProj")).unwrap();
         assert_eq!(
             refs,
             vec![Reference::ProjectRef {
@@ -1018,7 +1015,7 @@ mod tests {
             },
         );
 
-        match enumerate_one(&assets, Path::new("/repo/MyProj/obj")) {
+        match enumerate_one(&assets, Path::new("/repo/MyProj")) {
             Err(ProjectAssetsError::ProjectRefUnresolved { name_version }) => {
                 assert_eq!(name_version, "Other/1.0.0");
             }
@@ -1064,7 +1061,7 @@ mod tests {
             },
         );
 
-        let refs = enumerate_one(&assets, Path::new("/repo/App/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/App")).unwrap();
         match refs.as_slice() {
             [Reference::ProjectRef { tfm, .. }] => {
                 assert_eq!(
@@ -1082,7 +1079,7 @@ mod tests {
         // is `.NETStandard,Version=v2.0`. After enumeration the
         // ProjectRef must carry the short alias.
         let assets = load_fixture("multi_tfm_proj_ref.json");
-        let refs = enumerate_one(&assets, Path::new("/repo/Consumer/obj")).unwrap();
+        let refs = enumerate_one(&assets, Path::new("/repo/Consumer")).unwrap();
         let project_refs: Vec<&Reference> = refs
             .iter()
             .filter(|r| matches!(r, Reference::ProjectRef { .. }))

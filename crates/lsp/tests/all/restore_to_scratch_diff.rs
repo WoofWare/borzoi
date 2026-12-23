@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use borzoi::project_assets::resolve_assemblies_for_tfm;
+use borzoi::project_assets::{AssetsFile, ResolvedAssemblies, resolve_assemblies_for_tfm};
 use borzoi::restore::shadow::ShadowVerdict;
 use borzoi::restore::{RestoreOutcome, restore_to_scratch};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
@@ -56,23 +56,27 @@ fn canonical_set(dlls: &[PathBuf]) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-/// The compile DLL set read from the project's own `obj/project.assets.json`
-/// after a normal restore — what the LSP's assets-present path yields.
-fn obj_dll_set(project: &Path, root: &Path, tfm: &str) -> BTreeSet<PathBuf> {
-    let assets = project
-        .parent()
-        .expect("project has a parent")
-        .join("obj")
-        .join("project.assets.json");
-    let resolved = resolve_assemblies_for_tfm(
-        &assets,
+/// What is read from the project's own `obj/project.assets.json` after a normal
+/// restore: what the LSP's assets-present path yields.
+fn obj_assemblies(project: &Path, root: &Path, tfm: &str) -> ResolvedAssemblies {
+    let project_dir = project.parent().expect("project has a parent");
+    resolve_assemblies_for_tfm(
+        &AssetsFile::under_obj(project_dir),
         root,
         tfm,
         &borzoi_msbuild::observed::Observer::new(),
     )
-    .expect("restored project.assets.json resolves");
-    let mut dlls = resolved.package_dlls;
-    dlls.extend(resolved.framework_dlls);
+    .expect("restored project.assets.json resolves")
+}
+
+/// The compile DLLs of `resolved`, as a set.
+fn dll_set(resolved: &ResolvedAssemblies) -> BTreeSet<PathBuf> {
+    let dlls: Vec<PathBuf> = resolved
+        .package_dlls
+        .iter()
+        .chain(&resolved.framework_dlls)
+        .cloned()
+        .collect();
     canonical_set(&dlls)
 }
 
@@ -110,8 +114,9 @@ fn write_project(tag: &str, item_group: &str) -> PathBuf {
 }
 
 /// Assert the scratch restore reproduces the `obj/` restore's DLL set exactly,
-/// and never wrote the project's `obj/`.
-fn assert_scratch_matches_obj(project: &Path) {
+/// and never wrote the project's `obj/`. `references` are the projects it
+/// references, by real path.
+fn assert_scratch_matches_obj(project: &Path, references: &[PathBuf]) {
     // Both restores run under the host's own environment.
     crate::common::assert_host_has_a_user_nuget_config();
     let root = dotnet_root();
@@ -147,9 +152,7 @@ fn assert_scratch_matches_obj(project: &Path) {
         RestoreOutcome::Declined => panic!("the scratch restore declined a warm-cache project"),
         RestoreOutcome::TransientFailure => panic!("the scratch restore failed transiently"),
     };
-    let mut scratch_dlls = scratch.package_dlls;
-    scratch_dlls.extend(scratch.framework_dlls);
-    let scratch_set = canonical_set(&scratch_dlls);
+    let scratch_set = dll_set(&scratch);
     assert!(
         !project.parent().unwrap().join("obj").host_exists(),
         "the scratch restore must not create the project's obj/"
@@ -157,7 +160,8 @@ fn assert_scratch_matches_obj(project: &Path) {
 
     // obj/ side: a real restore into the project, read the way the LSP reads it.
     restore_to_obj(project);
-    let obj_set = obj_dll_set(project, &root, &tfm);
+    let obj = obj_assemblies(project, &root, &tfm);
+    let obj_set = dll_set(&obj);
     assert!(
         !obj_set.is_empty(),
         "restore should have produced compile DLLs"
@@ -170,6 +174,21 @@ fn assert_scratch_matches_obj(project: &Path) {
          only in scratch: {:?}\n only in obj: {:?}",
         scratch_set.difference(&obj_set).collect::<Vec<_>>(),
         obj_set.difference(&scratch_set).collect::<Vec<_>>(),
+    );
+    // The projects it references, which each restore records relative to the
+    // project and not to the assets file.
+    assert_eq!(
+        (
+            &scratch.project_ref_tfms,
+            &scratch.project_ref_assembly_names
+        ),
+        (&obj.project_ref_tfms, &obj.project_ref_assembly_names),
+        "scratch-restore project references must equal the obj/-restore's"
+    );
+    assert_eq!(
+        obj.project_ref_tfms.keys().cloned().collect::<Vec<_>>(),
+        references,
+        "the project's references"
     );
 }
 
@@ -228,7 +247,8 @@ fn multi_project_entry_reads_its_own_assets_not_a_dependencys() {
     // FSharp.Core, the referenced project does not, so reading the reference's
     // assets instead of the entry's would drop FSharp.Core and fail the match.
     let entry = write_multi_project("refs");
-    assert_scratch_matches_obj(&entry);
+    let lib = entry.with_file_name("lib").join("Lib.fsproj");
+    assert_scratch_matches_obj(&entry, &[lib]);
     std::fs::remove_dir_all(entry.parent().unwrap()).ok();
 }
 
@@ -237,7 +257,7 @@ fn default_fsharp_project_matches_obj_restore() {
     // The common case: the SDK's implicit FSharp.Core reference, no explicit
     // package items.
     let project = write_project("default", "");
-    assert_scratch_matches_obj(&project);
+    assert_scratch_matches_obj(&project, &[]);
     std::fs::remove_dir_all(project.parent().unwrap()).ok();
 }
 
@@ -257,6 +277,6 @@ fn explicit_pinned_reference_matches_obj_restore() {
          <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>",
         );
     std::fs::write(&project, text).unwrap();
-    assert_scratch_matches_obj(&project);
+    assert_scratch_matches_obj(&project, &[]);
     std::fs::remove_dir_all(project.parent().unwrap()).ok();
 }
