@@ -163,6 +163,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "postcard",
+ "proc-macro2",
  "proptest",
  "pulldown-cmark",
  "roxmltree",

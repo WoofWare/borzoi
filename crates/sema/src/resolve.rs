@@ -2538,7 +2538,7 @@ impl<'a> Resolver<'a> {
     ///
     /// Every consumer of the union relies on it: the LSP chains the maps to
     /// navigate an attribute name (and `borzoi-corpus-diff` grades exactly what
-    /// that chain serves), and [`ResolvedFile::committed_resolution_at`] answers
+    /// that chain serves), and `ResolvedFile::committed_resolution_at` answers
     /// from whichever map holds a range. A collision would make any one's
     /// verdict depend on which map it happened to look in first — a wrong
     /// answer, arrived at silently.
@@ -2641,7 +2641,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// Record **why** the occurrence at `range` declined, for the census
-    /// ([`ResolvedFile::decline_site`](model::ResolvedFile::decline_site)).
+    /// (`ResolvedFile::decline_site`).
     ///
     /// First writer wins. A decline is often reached through several guards in
     /// sequence — the tiered walk declines, then a downstream fallback declines
@@ -2828,7 +2828,7 @@ impl<'a> Resolver<'a> {
     /// Record an **or-pattern alias**: a later alternative spelling a name the
     /// first alternative binds. It resolves exactly like a use of that binder,
     /// and is additionally remembered as an alias — see
-    /// [`ResolvedFile::is_or_pattern_alias`].
+    /// `ResolvedFile::is_or_pattern_alias`.
     fn record_or_pattern_alias(&mut self, range: TextRange, res: Resolution) {
         self.record(range, res);
         self.out.or_pattern_aliases.insert(range);

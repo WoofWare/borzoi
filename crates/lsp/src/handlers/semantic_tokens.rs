@@ -6,7 +6,7 @@
 //! overriding the editor's own grammar is always an improvement. The
 //! **semantic** layer classifies the one thing the lexer cannot tell apart,
 //! *identifiers*: it asks name resolution
-//! ([`classification_at`](borzoi_sema::ResolvedFile::classification_at)) what
+//! ([`token_classifier`](borzoi_sema::ResolvedFile::token_classifier)) what
 //! each identifier occurrence refers to — a function, a type, a parameter, a
 //! union case, … — and maps that [`SemanticClass`] to a token type. An
 //! identifier resolution declines to classify (a cross-file / referenced-assembly

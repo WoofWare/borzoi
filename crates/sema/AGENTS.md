@@ -72,6 +72,12 @@ reference list) are all built from it. `tests/all/referenced_oracle.rs`
 tests the oracle itself: an inventory of producers with each verdict
 pinned, a trigger and a near miss for each way a producer goes ungraded,
 and a probe that a cache planted across requests is caught.
+A `pub` method taking `&self` on `AssemblyEnv`, `ResolvedFile`,
+`ResolvedProject`, `InferredFile` or `InferredProject` needs a reader in the
+product (sema's or the LSP's `src`, test code and `test_support` aside) in
+the same change, or a gate on `any(test, feature = "test-support")`, or a
+written exception: the LSP's `published_facts` group names any that has none.
+It matches readers by name, so a common name can hide an unread method.
 
 ## Working here
 

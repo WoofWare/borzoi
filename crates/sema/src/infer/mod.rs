@@ -244,7 +244,7 @@
 //!   ends, each with its census reason ([`Incomplete::IndeterminateReceiver`]
 //!   and its siblings). Arrays' `.Length` is intrinsic, out of scope.
 //! - **Lookup + bridge.** [`AssemblyEnv::lookup_type`] (the receiver type, arity 0)
-//!   then `AssemblyEnv::instance_data_member_ty` (a *single unambiguous* public
+//!   then [`AssemblyEnv::instance_data_member`] (a *single unambiguous* public
 //!   instance field / non-indexer property, resolved across the receiver's base
 //!   chain — a property + method group of the same name, an indexer, a method, an
 //!   event, or a static all defer), bridged to a [`Ty`] by [`crate::member_ty`] (primitives,
@@ -742,6 +742,7 @@ impl InferredFile {
 
     /// The largest type walks the file's inference made: a measurement, for
     /// how far real code sits below the type budget.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn type_walks(&self) -> TypeWalks {
         self.type_walks
     }
@@ -750,11 +751,13 @@ impl InferredFile {
     /// bound a variable whose type FCS may know and inference does not (a
     /// tainted one) to a term: a measurement of the invariant that only a
     /// decision binds such a variable, which expects none.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn refused_equalities(&self) -> usize {
         self.refused_equalities
     }
 
     /// The inferred type of the expression at `range`, if one was assigned.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn type_at(&self, range: TextRange) -> Option<&Ty> {
         self.types.get(&range)
     }
@@ -774,6 +777,7 @@ impl InferredFile {
     /// keyed by its [`DefId`] (whose defining range is
     /// [`ResolvedFile::def`](crate::ResolvedFile::def)`(id).range`). Used by the
     /// binder-type differential.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn def_types(&self) -> &HashMap<DefId, Ty> {
         &self.def_types
     }
@@ -784,6 +788,7 @@ impl InferredFile {
     /// path — so the LSP can hand it to the identical hover / go-to-definition
     /// path. `None` when nothing was resolved at that range (deferred / ambiguous
     /// / open receiver): D5 silence.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn member_resolution_at(&self, range: TextRange) -> Option<Resolution> {
         self.member_resolutions.get(&range).copied()
     }
@@ -809,7 +814,7 @@ impl InferredFile {
     /// FS0072 on a receiver it does not know at the access (`(x.Le, g x)`),
     /// so `None` there, though `g x` fixes `x` afterwards. It is deliberately
     /// not an expression node: FCS keeps no node inside the receiver of an
-    /// access it rejects, so [`Self::type_at`] withholds the receiver until
+    /// access it rejects, so `Self::type_at` withholds the receiver until
     /// the access resolves. A receiver is never coerced, so its synthesized
     /// type is its type either way.
     pub fn receiver_type_at(&self, dot: TextRange) -> Option<&Ty> {
@@ -830,6 +835,7 @@ impl InferredFile {
     }
 
     /// Every `(dot range, receiver type)` pair of [`Self::receiver_type_at`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn receiver_types(&self) -> impl Iterator<Item = (TextRange, &Ty)> + '_ {
         self.receiver_types.iter().map(|(&dot, ty)| (dot, ty))
     }

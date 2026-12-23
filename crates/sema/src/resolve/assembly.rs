@@ -1636,7 +1636,7 @@ impl<'a> Resolver<'a> {
     /// the walk would be a *wrong target*, not a deferral: with `open Prefix` in scope,
     /// `open M` where `Prefix.M` is RQA and a root `M` exists would bind the root `M`'s
     /// values where FCS binds `Prefix.M`'s. Reporting FS0892 is a Phase-4 concern
-    /// ([`AssemblyEnv::is_require_qualified_access`](crate::AssemblyEnv::is_require_qualified_access) is the signal).
+    /// (the entity's `is_require_qualified_access` is the signal).
     pub(super) fn opened_assembly_module(&self, path: &[String]) -> Option<EntityHandle> {
         self.opened_assembly_modules(path).into_iter().next()
     }

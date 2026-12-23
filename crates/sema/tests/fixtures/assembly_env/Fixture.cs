@@ -28,7 +28,7 @@ namespace Demo
     public class Other { }
 
     // Instance-data-member shapes for the Stage-3.3a member-access filter
-    // (`AssemblyEnv::instance_data_member_ty`, tests/all/assembly_env.rs). Each pins
+    // (`AssemblyEnv::instance_data_member`, tests/all/assembly_env.rs). Each pins
     // one arm of "a *single unambiguous public instance readable data member*
     // resolves; everything else defers":
     //   - `Count`      public instance field                → resolves

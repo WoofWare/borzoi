@@ -613,7 +613,7 @@ while those two share `PathSet`, so 5c lands first.
   (`Segments`) and extend the reading's id by them (`extend_ids`), so each
   rooting position's namespace is probed by id. `value_slot`'s assembly probe,
   `namespace_could_supply_slot_type`, the auto-open shadow and
-  `declares_type_at_any_arity` go by id the same way.
+  `declares_type_at_any_arity_at` go by id the same way.
 - **The dropped-type gate** asks `any_split_under_has_a_dropped_type(prefix,
   tail)`: the splits are the prefix's ancestors (by `NameTable::split`) and
   its extensions by the tail (by `child`), each probed by id, and an empty set

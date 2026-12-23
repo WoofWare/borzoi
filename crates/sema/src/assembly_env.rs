@@ -673,7 +673,7 @@ pub enum OpenFoldTarget {
     /// authoritative, nested type names (FCS's unqualified constructor slot —
     /// modelled only as a contestant), an auto-open *type*'s statics, an
     /// overload set, a cross-assembly collision. Carries why, for the decline
-    /// census ([`crate::ResolvedFile::decline_site`]) at the use the entry
+    /// census (`ResolvedFile::decline_site`) at the use the entry
     /// declines.
     Opaque(DeclineCause),
 }
@@ -3077,12 +3077,6 @@ impl AssemblyEnv {
     /// all. A *non*-authoritative `Module` kind stays in: that classification is
     /// an IL heuristic FCS does not share, so excluding on it would be a guess
     /// in the direction that manufactures denials.
-    pub fn declares_type_at_any_arity(&self, namespace: &[String], name: &str) -> bool {
-        let names = self.names();
-        self.declares_type_at_any_arity_at(PathKey::of(names, namespace), NameKey::of(names, name))
-    }
-
-    /// [`Self::declares_type_at_any_arity`] by keys the caller already holds.
     pub(crate) fn declares_type_at_any_arity_at(
         &self,
         namespace: PathKey<'_>,
@@ -4619,15 +4613,6 @@ impl AssemblyEnv {
                 unreachable!("a UnionCaseIndex is only made over a Known case list")
             }
         }
-    }
-
-    /// Whether the entity is `[<RequireQualifiedAccess>]`. Opening such a module is
-    /// an **error** in FCS (FS0892 — "This declaration opens the module …, which is
-    /// marked as 'RequireQualifiedAccess'") and imports nothing, so an `open` of it
-    /// contributes no bare names (fsi-verified; `docs/assembly-module-open-plan.md`
-    /// Q5).
-    pub fn is_require_qualified_access(&self, handle: EntityHandle) -> bool {
-        self.entity(handle).is_require_qualified_access
     }
 
     /// Whether an `open` of `handle` could hide a **nested module** from us — so a later
@@ -6821,17 +6806,6 @@ impl AssemblyEnv {
         }
     }
 
-    /// The uniquely-selectable public static named `name`, or `None` when the lookup
-    /// is [`StaticLookup::Absent`] or [`StaticLookup::Uncertain`]. Callers that must
-    /// distinguish those two — a qualified-path walk deciding whether a lower tier
-    /// may own the path — want [`Self::static_lookup`] instead.
-    pub fn static_member(&self, handle: EntityHandle, name: &str) -> Option<MemberIndex> {
-        match self.static_lookup(handle, name) {
-            StaticLookup::Resolved(idx) => Some(idx),
-            StaticLookup::Absent | StaticLookup::Uncertain => None,
-        }
-    }
-
     /// The bare names an `open type T` / an `open` of a module — including the
     /// implicit auto-open fold — brings into unqualified scope, each paired with
     /// its unique [`MemberIndex`] or `None` when the name is not uniquely
@@ -6847,7 +6821,7 @@ impl AssemblyEnv {
     /// - **F#-native** augmentations, instance and static: bare `Force`/`Create` out
     ///   of FSharp.Core's auto-open `LazyExtensions`. FCS filters them with
     ///   `AddValRefsToItems`'s `not vref.IsMember`. Unlike the C#-style case these
-    ///   are not reachable qualified either, so [`Self::static_member`] drops them.
+    ///   are not reachable qualified either, so [`Self::static_lookup`] drops them.
     /// - **C#-style** `[<Extension>]` statics: bare `Select` after
     ///   `open type System.Linq.Enumerable`. FCS filters them with
     ///   `ChooseMethInfosForNameEnv`.
@@ -7266,8 +7240,9 @@ impl AssemblyEnv {
         !matches!(entity.kind, EntityKind::Record | EntityKind::Union)
     }
 
-    /// The type of the **single unambiguous public instance field / non-indexer
-    /// property** named `name` on `handle` — the one member kind a member-access
+    /// The **declaring [`EntityHandle`], [`MemberIndex`], and type** of the
+    /// **single unambiguous public instance field / non-indexer property** named
+    /// `name` reachable from `handle` — the one member kind a member-access
     /// (`recv.Name`) discharges in Stage 3.3a. `None` (defer) whenever the lookup
     /// is not that exact shape:
     ///
@@ -7282,24 +7257,14 @@ impl AssemblyEnv {
     ///   none is a *readable* plain data member this stage types (`recv.Name` is a
     ///   read, so a setter-only property cannot be read).
     ///
-    /// Returns the member's signature [`TypeRef`] (borrowed), which the caller
+    /// The declaring handle and index let a consumer name the member
+    /// (`Resolution::Member { parent, idx }`, which the LSP renders and
+    /// navigates). The member's signature [`TypeRef`] (borrowed), which the caller
     /// (Stage 3.3a's `HasMember` wake) bridges into a [`Ty`](crate::Ty); that
     /// bridge may itself decline (a generic member type), in which case the access
     /// still defers. A method group of the same name is deliberately caught by the
     /// count check, so `s.ToString` (an overloaded method) defers here, not in the
     /// bridge.
-    pub fn instance_data_member_ty(&self, handle: EntityHandle, name: &str) -> Option<&TypeRef> {
-        self.instance_data_member(handle, name).map(|(_, _, ty)| ty)
-    }
-
-    /// The **declaring [`EntityHandle`], [`MemberIndex`], and type** of the single
-    /// unambiguous public instance field / non-indexer property named `name`
-    /// reachable from `handle` — exactly the member [`Self::instance_data_member_ty`]
-    /// selects, but also returning *which* member it is, on *which* (possibly base)
-    /// entity, so a consumer can name it (`Resolution::Member { parent, idx }` — the
-    /// LSP member-resolution enrichment in Stage 3.3b renders/navigates it). The
-    /// selection rules (single unambiguous public instance readable non-indexer data
-    /// member) are identical; see [`Self::instance_data_member_ty`].
     ///
     /// **Inheritance (Stage 3.x-inh).** The lookup walks `handle`'s base-type chain
     /// nearest first (`base_chain`), so an *inherited* field / property
@@ -7493,6 +7458,7 @@ impl AssemblyEnv {
     /// count matching this parameter count exactly (a conservative check — it also
     /// defers calls that omit `[<Optional>]` / `params` arguments, whose modelling is
     /// a later slice, but never emits a wrong type).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn instance_method(
         &self,
         handle: EntityHandle,
@@ -7545,7 +7511,7 @@ impl AssemblyEnv {
     /// nearest level. It may still contain a constructor or generic method (the
     /// engine's own [`AssemblyEnv::may_apply`] / [`AssemblyEnv::must_apply`]
     /// handle those), and — the whole point — may be a genuine overload set of
-    /// **≥ 2** distinct members. See [`Self::instance_method`] for the
+    /// **≥ 2** distinct members. See `Self::instance_method` for the
     /// single-candidate typing wrapper and the semantics prose the two share.
     ///
     /// Public because the group *is* the overload engine's input, and the OV-9
@@ -8097,7 +8063,7 @@ impl AssemblyEnv {
     /// (which *types* an access) admits only data members. Static members are
     /// excluded (they need a type-qualified path, not a value receiver); an
     /// overloaded name appears once (deduplicated, first occurrence kept).
-    /// Exact-entity only — unlike the *typing* path ([`Self::instance_method`] /
+    /// Exact-entity only — unlike the *typing* path (`Self::instance_method` /
     /// [`Self::instance_data_member`], which walk the base chain), completion does
     /// not yet offer inherited members; a follow-up slice can reuse
     /// `base_chain` here.
@@ -8151,6 +8117,7 @@ impl AssemblyEnv {
     /// when the IL name was rewritten (`printfn`, not the compiled
     /// `PrintFormatLine`); for fields, properties, and events the IL name *is*
     /// the source name. The LSP renders this in hovers.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn member_display_name(&self, handle: EntityHandle, idx: MemberIndex) -> &str {
         member_name(self.member_at(handle, idx))
     }

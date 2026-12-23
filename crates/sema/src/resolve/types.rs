@@ -96,7 +96,7 @@ pub(super) enum TypePathResolution {
     ///
     /// The payload is **which** of those it was, and the ladder tier it spoke
     /// from — the decline census
-    /// ([`ResolvedFile::decline_site`](super::model::ResolvedFile::decline_site)).
+    /// (`ResolvedFile::decline_site`).
     /// Carrying it here rather than recording it at each guard is what keeps
     /// the census total: a decline site added later cannot compile without
     /// naming its cause. Diagnostic only — every caller branches on the

@@ -213,7 +213,7 @@ fn members_resolve_by_name() {
 }
 
 #[test]
-fn instance_data_member_ty_resolves_only_readable_data_members() {
+fn instance_data_member_resolves_only_readable_data_members() {
     // The Stage-3.3a member-access filter: a *single unambiguous public instance
     // readable data member* (field / public-getter non-indexer property) resolves;
     // a write-only property, a *private-getter* property, an indexer, a static, a
@@ -230,8 +230,8 @@ fn instance_data_member_ty_resolves_only_readable_data_members() {
         ("Name", "System.String"),
         ("ReadOnly", "System.Int32"),
     ] {
-        let member_ty = env
-            .instance_data_member_ty(widget, name)
+        let (_, _, member_ty) = env
+            .instance_data_member(widget, name)
             .unwrap_or_else(|| panic!("{name} should resolve"));
         assert_eq!(render_type_ref(member_ty), ty, "{name}");
     }
@@ -251,7 +251,7 @@ fn instance_data_member_ty_resolves_only_readable_data_members() {
         "Absent",
     ] {
         assert!(
-            env.instance_data_member_ty(widget, name).is_none(),
+            env.instance_data_member(widget, name).is_none(),
             "{name} must defer"
         );
     }
@@ -259,10 +259,9 @@ fn instance_data_member_ty_resolves_only_readable_data_members() {
 
 #[test]
 fn instance_data_member_returns_index_and_type() {
-    // Stage 3.3b: `instance_data_member` selects exactly the same member as
-    // `instance_data_member_ty` (a single unambiguous public instance readable
-    // data member) and additionally returns its `MemberIndex`, round-tripping to
-    // the named member so a consumer can build a `Resolution::Member`.
+    // Stage 3.3b: `instance_data_member` returns the selected member's
+    // declaring handle and `MemberIndex` beside its type, round-tripping to the
+    // named member so a consumer can build a `Resolution::Member`.
     let env = fixture_env();
     let widget = env
         .lookup_type(&ns(&["Demo"]), "Widget", 0)
@@ -275,8 +274,6 @@ fn instance_data_member_returns_index_and_type() {
     assert_eq!(decl, widget);
     // The index names the `Count` member.
     assert_eq!(env.member_display_name(widget, idx), "Count");
-    // A member that `instance_data_member_ty` declines (a method) declines here too.
-    assert!(env.instance_data_member(widget, "Go").is_none());
 }
 
 #[test]
@@ -923,9 +920,12 @@ fn open_static_entries_are_distinct_and_public_only() {
 
     // The same names round-trip through the *qualified* lookups, which differ only
     // in their extension rules (`Demo.Calc` declares none).
-    assert!(env.static_member(calc, "Zero").is_some());
-    assert!(env.static_member(calc, "Answer").is_some());
-    assert!(env.static_member(calc, "Twice").is_none());
+    for name in ["Zero", "Answer"] {
+        assert!(
+            matches!(env.static_lookup(calc, name), StaticLookup::Resolved(_)),
+            "`{name}` is selectable through a qualified path"
+        );
+    }
     assert_eq!(
         env.static_lookup(calc, "Twice"),
         StaticLookup::Uncertain,
@@ -957,10 +957,6 @@ fn static_lookup_occupies_a_name_it_cannot_select() {
             StaticLookup::Uncertain,
             "`{name}` is an instance member: unselectable through a qualified path, \
              but it occupies the name, so the path is owned and defers"
-        );
-        assert!(
-            env.static_member(thing, name).is_none(),
-            "`{name}` is still not *selectable* as a static"
         );
     }
 
@@ -1361,7 +1357,6 @@ fn an_undecidable_dotted_module_member_defers_rather_than_hides_or_resolves() {
         StaticLookup::Uncertain,
         "a module-qualified undecidable member is occupied-but-undecidable, not absent"
     );
-    assert_eq!(env.static_member(handle, "Mangled"), None);
 }
 
 /// Review round 3 (Slice A): a **nested** module has no namespace of its own — a nested
@@ -1502,8 +1497,8 @@ fn option_is_some_is_an_instance_property() {
         .lookup_type(&ns(&["Microsoft", "FSharp", "Core"]), "Option", 1)
         .expect("`Option<'T>`, indexed by its F# name");
     for name in ["IsSome", "IsNone"] {
-        let ty = env
-            .instance_data_member_ty(option, name)
+        let (_, _, ty) = env
+            .instance_data_member(option, name)
             .unwrap_or_else(|| panic!("`o.{name}` resolves as an instance property"));
         assert_eq!(ty, &TypeRef::Primitive(Primitive::Bool), "{name}");
         assert!(

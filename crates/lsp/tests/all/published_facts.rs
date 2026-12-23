@@ -23,10 +23,23 @@
 //! table is prose a reviewer reads. The checks are that every scanned item
 //! has exactly one row, every row names a scanned item, and a `raw` row
 //! names the issue (`#NNNN`) that converts it.
+//!
+//! A second scan holds sema's published surface to its readers: every `pub`
+//! method taking `&self` in an inherent impl of [`READ_BY_PRODUCT`] is named
+//! by the product, or exists only under `test` or `test-support`, or has a
+//! written exception in [`UNREAD_EXCEPTIONS`]. The product is the `src` of
+//! sema and the LSP, without test-only code (an item, impl or module behind a
+//! `cfg` that holds only under `test` or `test-support`) and without sema's
+//! `test_support` modules; corpus-diff is test-only. A reader is a method
+//! call's name, a path's last segment, or a name after `.` or `::` inside a
+//! macro's tokens. Readers are matched by name alone, so a common name read
+//! elsewhere (or a method calling itself) hides an unread method. Nothing is
+//! claimed about msbuild's facts, or about which facts a differential grades.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use syn::ext::IdentExt as _;
 use syn::visit::Visit;
 
 use crate::common::host_fs;
@@ -159,14 +172,9 @@ const ROWS: &[(&str, Class, &str)] = &[
         "`true` only where the surface demonstrably declares the name; the name-blind uncertainty is a separate `may`.",
     ),
     (
-        "AssemblyEnv::declares_type_at_any_arity",
-        Raw,
-        "Public top-level types the index read, at any arity; a dropped type is not seen (#1778).",
-    ),
-    (
         "AssemblyEnv::declares_type_at_any_arity_at",
         Raw,
-        "`declares_type_at_any_arity` by keys; read under `resolve/` (#1778).",
+        "Public top-level types the index read, at any arity, by keys; a dropped type is not seen. Read under `resolve/` (#1778).",
     ),
     (
         "AssemblyEnv::declares_type_below_arity",
@@ -244,11 +252,6 @@ const ROWS: &[(&str, Class, &str)] = &[
         "`None` (defer) unless exactly one public instance field or property is reachable through a complete base chain.",
     ),
     (
-        "AssemblyEnv::instance_data_member_ty",
-        Decline,
-        "The type `instance_data_member` selects; `None` defers.",
-    ),
-    (
         "AssemblyEnv::instance_method",
         Decline,
         "`None` unless the method is the single non-overloaded, non-generic public instance one.",
@@ -317,11 +320,6 @@ const ROWS: &[(&str, Class, &str)] = &[
         "AssemblyEnv::is_public",
         Held,
         "The held handle's accessibility.",
-    ),
-    (
-        "AssemblyEnv::is_require_qualified_access",
-        Held,
-        "The held handle's attribute.",
     ),
     (
         "AssemblyEnv::lookup_type",
@@ -467,11 +465,6 @@ const ROWS: &[(&str, Class, &str)] = &[
         "AssemblyEnv::sole_type_referenced",
         Decline,
         "Read through the reference's own scope, and `None` where any other type could have the path.",
-    ),
-    (
-        "AssemblyEnv::static_member",
-        Decline,
-        "`None` for both `StaticLookup::Absent` and `Uncertain`; a caller telling them apart reads `static_lookup`.",
     ),
     (
         "AssemblyEnv::static_method_group",
@@ -1239,5 +1232,575 @@ fn each_class_is_used() {
             ROWS.iter().any(|(_, c, _)| *c == class),
             "no row is {class:?}"
         );
+    }
+}
+
+// The unread-method scan.
+
+/// The types whose `pub` methods taking `&self` need a reader in the product.
+const READ_BY_PRODUCT: &[&str] = &[
+    "AssemblyEnv",
+    "ResolvedFile",
+    "ResolvedProject",
+    "InferredFile",
+    "InferredProject",
+];
+
+/// The `pub` methods of [`READ_BY_PRODUCT`] the product does not name, with
+/// why each stays public. Sorted by key.
+const UNREAD_EXCEPTIONS: &[(&str, &str)] = &[
+    (
+        "AssemblyEnv::implicit_open_namespace_paths",
+        "The manifest-derived auto-open list, which the env's public docs link to \
+         as the base of `effective_implicit_open_namespace_paths`; tests read it.",
+    ),
+    (
+        "AssemblyEnv::may_apply",
+        "The overload matcher's over-approximation: the matcher's docs link to it \
+         throughout, and its `_in` twin is what the product calls.",
+    ),
+    (
+        "AssemblyEnv::must_apply",
+        "The overload matcher's under-approximation: the matcher's docs link to it \
+         throughout, and its `_in` twin is what the product calls.",
+    ),
+    (
+        "InferredFile::deepest_expression_walk",
+        "A measurement of the walk the stack-bound tests and the corpus dump read; \
+         gating it would leave the walk's depth counter unread in the product build.",
+    ),
+    (
+        "InferredFile::incompleteness",
+        "Why the file's inference declined, which `Incomplete`'s public docs link \
+         to; tests and corpus-diff read it.",
+    ),
+    (
+        "InferredFile::type_budget_exceeded",
+        "The type budget's verdict, which the public docs of `infer_file`, the \
+         `TypeBudget` gap and `MAX_TYPE_NODES` link to; tests read it.",
+    ),
+    (
+        "ResolvedFile::opaque_binders",
+        "The binders the walk declines, which `OpaqueBinder`'s public docs link \
+         to; binder completeness in `test_support` reads it.",
+    ),
+    (
+        "ResolvedFile::resolution_trace",
+        "The resolution-explain trace the corpus-diff tool and sema's tests read; \
+         gating it would leave the trace the walk records unread in the product build.",
+    ),
+];
+
+/// The features no serving build turns on: `test-support`; `walk-audit`,
+/// which implies it; and `surface-reference`, which sema's manifest keeps to
+/// tests and the whole-project gate.
+const TEST_FEATURES: &[&str] = &["test-support", "walk-audit", "surface-reference"];
+
+/// Whether the configuration predicate `meta` can hold only under `test` or
+/// one of [`TEST_FEATURES`].
+fn cfg_is_test_only(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::NameValue(nv) => {
+            nv.path.is_ident("feature")
+                && matches!(
+                    &nv.value,
+                    syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. })
+                        if TEST_FEATURES.contains(&s.value().as_str())
+                )
+        }
+        syn::Meta::List(list) => {
+            let Ok(args) = list.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            ) else {
+                return false;
+            };
+            if list.path.is_ident("all") {
+                args.iter().any(cfg_is_test_only)
+            } else if list.path.is_ident("any") {
+                !args.is_empty() && args.iter().all(cfg_is_test_only)
+            } else {
+                false
+            }
+        }
+    }
+}
+
+/// Whether `attrs` hold a `cfg` that can hold only under `test` or the
+/// `test-support` feature.
+fn is_test_only(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|meta| cfg_is_test_only(&meta))
+    })
+}
+
+/// Whether `f` takes `&self`.
+/// `&self`, `&'a self`, `self: &Self` and `self: &'a Self` all do; `self`,
+/// `&mut self` and `self: Box<Self>` do not.
+fn takes_shared_self(f: &syn::ImplItemFn) -> bool {
+    matches!(
+        f.sig.inputs.first(),
+        Some(syn::FnArg::Receiver(r))
+            if matches!(&*r.ty, syn::Type::Reference(t) if t.mutability.is_none())
+    )
+}
+
+/// The `pub` methods taking `&self` in inherent impls of
+/// [`READ_BY_PRODUCT`], outside test-only code.
+#[derive(Default)]
+struct PublicMethods {
+    methods: BTreeSet<String>,
+}
+
+impl<'ast> Visit<'ast> for PublicMethods {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if !is_test_only(&item.attrs) {
+            syn::visit::visit_item_mod(self, item);
+        }
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if is_test_only(&item.attrs) {
+            return;
+        }
+        if let Some(ty) = listed_self(item).filter(|ty| READ_BY_PRODUCT.contains(&ty.as_str())) {
+            for member in &item.items {
+                if let syn::ImplItem::Fn(f) = member
+                    && !is_test_only(&f.attrs)
+                    && matches!(f.vis, syn::Visibility::Public(_))
+                    && takes_shared_self(f)
+                {
+                    self.methods.insert(format!("{ty}::{}", f.sig.ident));
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, item);
+    }
+}
+
+/// The names the product calls a method or function by, outside test-only
+/// code: a method call's name, a path's last segment, and, inside a macro's
+/// tokens, a name after `.` or `::`. A definition's own name is not a read.
+#[derive(Default)]
+struct Readers {
+    names: BTreeSet<String>,
+}
+
+impl Readers {
+    /// A name after `::`, or after `.` and before a parenthesised group (a
+    /// method call, not a field).
+    fn tokens(&mut self, tokens: proc_macro2::TokenStream) {
+        let trees: Vec<proc_macro2::TokenTree> = tokens.into_iter().collect();
+        for (i, tree) in trees.iter().enumerate() {
+            match tree {
+                proc_macro2::TokenTree::Group(group) => self.tokens(group.stream()),
+                proc_macro2::TokenTree::Ident(ident) => {
+                    let before = i.checked_sub(1).and_then(|j| trees.get(j));
+                    let after = trees.get(i + 1);
+                    let after_colon = matches!(
+                        before,
+                        Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == ':'
+                    );
+                    let called_after_dot = matches!(
+                        before,
+                        Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '.'
+                    ) && matches!(
+                        after,
+                        Some(proc_macro2::TokenTree::Group(g))
+                            if g.delimiter() == proc_macro2::Delimiter::Parenthesis
+                    );
+                    if after_colon || called_after_dot {
+                        self.names.insert(ident.to_string());
+                    }
+                }
+                proc_macro2::TokenTree::Punct(_) | proc_macro2::TokenTree::Literal(_) => {}
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Readers {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        let attrs = match item {
+            syn::Item::Mod(m) => &m.attrs,
+            syn::Item::Impl(i) => &i.attrs,
+            syn::Item::Fn(f) => &f.attrs,
+            syn::Item::Const(c) => &c.attrs,
+            syn::Item::Static(s) => &s.attrs,
+            syn::Item::Struct(s) => &s.attrs,
+            syn::Item::Enum(e) => &e.attrs,
+            syn::Item::Trait(t) => &t.attrs,
+            syn::Item::Use(u) => &u.attrs,
+            syn::Item::Macro(m) => &m.attrs,
+            _ => return syn::visit::visit_item(self, item),
+        };
+        if !is_test_only(attrs) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        let attrs = match item {
+            syn::ImplItem::Fn(f) => &f.attrs,
+            syn::ImplItem::Const(c) => &c.attrs,
+            syn::ImplItem::Type(t) => &t.attrs,
+            syn::ImplItem::Macro(m) => &m.attrs,
+            _ => return syn::visit::visit_impl_item(self, item),
+        };
+        if !is_test_only(attrs) {
+            syn::visit::visit_impl_item(self, item);
+        }
+    }
+
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        let attrs: &[syn::Attribute] = match stmt {
+            syn::Stmt::Local(local) => &local.attrs,
+            syn::Stmt::Macro(mac) => &mac.attrs,
+            syn::Stmt::Expr(expr, _) => expr_attrs(expr),
+            syn::Stmt::Item(_) => &[],
+        };
+        if !is_test_only(attrs) {
+            syn::visit::visit_stmt(self, stmt);
+        }
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.names.insert(call.method.to_string());
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        // A one-segment path is a local, a field shorthand or a free
+        // function, never a method.
+        if path.path.segments.len() >= 2
+            && let Some(last) = path.path.segments.last()
+        {
+            self.names.insert(last.ident.to_string());
+        }
+        syn::visit::visit_expr_path(self, path);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.tokens(mac.tokens.clone());
+        syn::visit::visit_macro(self, mac);
+    }
+}
+
+/// The attributes of the expression kinds a statement-level `cfg` sits on;
+/// none for the rest, whose readers then count as product.
+fn expr_attrs(expr: &syn::Expr) -> &[syn::Attribute] {
+    match expr {
+        syn::Expr::MethodCall(e) => &e.attrs,
+        syn::Expr::Call(e) => &e.attrs,
+        syn::Expr::Macro(e) => &e.attrs,
+        syn::Expr::Block(e) => &e.attrs,
+        syn::Expr::If(e) => &e.attrs,
+        syn::Expr::Assign(e) => &e.attrs,
+        syn::Expr::ForLoop(e) => &e.attrs,
+        syn::Expr::Match(e) => &e.attrs,
+        syn::Expr::Path(e) => &e.attrs,
+        syn::Expr::Unsafe(e) => &e.attrs,
+        _ => &[],
+    }
+}
+
+/// The `pub` methods named in `definitions` that nothing in `readers`
+/// names, less `exceptions`.
+fn unread_methods(definitions: &[String], readers: &[String], exceptions: &[&str]) -> Vec<String> {
+    let mut methods = PublicMethods::default();
+    for source in definitions {
+        methods.visit_file(&syn::parse_file(source).expect("a source file parses"));
+    }
+    let mut read = Readers::default();
+    for source in readers {
+        read.visit_file(&syn::parse_file(source).expect("a source file parses"));
+    }
+    methods
+        .methods
+        .into_iter()
+        .filter(|key| {
+            let name = key.rsplit("::").next().expect("a key has a name");
+            !read.names.contains(name) && !exceptions.contains(&key.as_str())
+        })
+        .collect()
+}
+
+/// The directory a file's out-of-line child modules live in.
+fn child_module_dir(file: &Path) -> PathBuf {
+    let parent = file.parent().expect("a source file has a directory");
+    let stem = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .expect("source file names are UTF-8");
+    if matches!(stem, "mod" | "lib" | "main") {
+        parent.to_owned()
+    } else {
+        parent.join(stem)
+    }
+}
+
+/// The out-of-line modules `file` declares behind a test-only `cfg`, each as
+/// the path its file would have with no extension (`dir/name`): its file is
+/// that path with `.rs` or `/mod.rs`, and its descendants live under it.
+/// Panics on a `#[path]` attribute, which the scan does not follow.
+fn test_only_module_stems(file: &Path, source: &str) -> Vec<PathBuf> {
+    fn walk(items: &[syn::Item], dir: &Path, in_test: bool, out: &mut Vec<PathBuf>) {
+        for item in items {
+            let syn::Item::Mod(m) = item else { continue };
+            assert!(
+                !m.attrs.iter().any(|a| a.path().is_ident("path")),
+                "the scan does not follow `#[path]` on `mod {}`",
+                m.ident
+            );
+            let here = dir.join(m.ident.unraw().to_string());
+            let test = in_test || is_test_only(&m.attrs);
+            match &m.content {
+                None if test => out.push(here),
+                None => {}
+                Some((_, inner)) => walk(inner, &here, test, out),
+            }
+        }
+    }
+    let parsed = syn::parse_file(source).expect("a source file parses");
+    let mut out = Vec::new();
+    walk(&parsed.items, &child_module_dir(file), false, &mut out);
+    out
+}
+
+/// The text of every `.rs` file under `dir`, but those under `skip`
+/// (relative to `dir`) and the files of modules declared behind a test-only
+/// `cfg`, with their descendants.
+fn sources_under(dir: &Path, skip: &[&str]) -> Vec<String> {
+    let mut files = Vec::new();
+    rust_files(dir, &mut files);
+    files.sort();
+    let texts: Vec<(PathBuf, String)> = files
+        .into_iter()
+        .map(|file| {
+            let text = host_fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+            (file, text)
+        })
+        .collect();
+    let test_stems: Vec<PathBuf> = texts
+        .iter()
+        .flat_map(|(file, text)| test_only_module_stems(file, text))
+        .collect();
+    let is_test_module = |file: &Path| {
+        test_stems
+            .iter()
+            .any(|stem| file == stem.with_extension("rs") || file.starts_with(stem))
+    };
+    texts
+        .into_iter()
+        .filter(|(file, _)| {
+            let relative = file.strip_prefix(dir).expect("walked under dir");
+            !skip.iter().any(|s| relative.starts_with(s)) && !is_test_module(file)
+        })
+        .map(|(_, text)| text)
+        .collect()
+}
+
+#[test]
+fn a_test_only_module_file_is_not_product() {
+    let stems = test_only_module_stems(
+        Path::new("/src/infer/mod.rs"),
+        r#"
+        #[cfg(test)]
+        mod tests;
+        mod live;
+        #[cfg(any(test, feature = "test-support"))]
+        mod support;
+        mod inline {
+            #[cfg(test)]
+            mod deep;
+        }
+        #[cfg(test)]
+        mod tested {
+            mod fixtures;
+        }
+        "#,
+    );
+    assert_eq!(
+        stems,
+        [
+            PathBuf::from("/src/infer/tests"),
+            PathBuf::from("/src/infer/support"),
+            PathBuf::from("/src/infer/inline/deep"),
+            PathBuf::from("/src/infer/tested/fixtures"),
+        ]
+    );
+    let stems = test_only_module_stems(Path::new("/src/ty.rs"), "#[cfg(test)] mod reference;");
+    assert_eq!(stems, [PathBuf::from("/src/ty/reference")]);
+    // The tree's own test modules are found: `infer/tests.rs` is one.
+    let sema = crate_src("sema");
+    let product = sources_under(&sema, &[]);
+    let tests = host_fs::read_to_string(sema.join("infer/tests.rs")).expect("infer/tests.rs");
+    assert!(
+        !product.contains(&tests),
+        "infer/tests.rs is read as product"
+    );
+}
+
+/// Sema's product sources: its `src` without the `test-support` modules.
+fn sema_product_sources() -> Vec<String> {
+    sources_under(&crate_src("sema"), &["test_support.rs", "test_support"])
+}
+
+#[test]
+fn every_public_sema_method_has_a_product_reader() {
+    let definitions = sema_product_sources();
+    let mut readers = definitions.clone();
+    readers.extend(sources_under(&crate_src("lsp"), &[]));
+    let exceptions: Vec<&str> = UNREAD_EXCEPTIONS.iter().map(|(key, _)| *key).collect();
+    assert!(
+        UNREAD_EXCEPTIONS.windows(2).all(|w| w[0].0 < w[1].0),
+        "UNREAD_EXCEPTIONS is not sorted"
+    );
+    let unread = unread_methods(&definitions, &readers, &exceptions);
+    assert!(
+        unread.is_empty(),
+        "these public sema methods have no reader in the product (sema's and the \
+         LSP's src, test code and `test_support` aside): delete each, gate it on \
+         `any(test, feature = \"test-support\")`, or write an exception:\n{}",
+        unread.join("\n")
+    );
+    // Every exception is a method that exists and is still unread: one that
+    // gained a reader, or went, needs its row removed.
+    let all = unread_methods(&definitions, &readers, &[]);
+    for key in &exceptions {
+        assert!(
+            all.iter().any(|m| m == key),
+            "the exception {key} names no unread public method"
+        );
+    }
+}
+
+/// An unread method is named, as is one read only by test-only code (an
+/// item, an impl's function, a statement) and one taking `self: &Self`; a
+/// called one, one called inside a macro or through a path, a test-only
+/// one, a `pub(crate)` one, one taking `self` or `&mut self`, a trait
+/// impl's, and one of a type outside [`READ_BY_PRODUCT`] are not.
+#[test]
+fn the_unread_scan_sees_what_it_claims() {
+    let definitions = vec![
+        r#"
+        impl ResolvedFile {
+            pub fn unread(&self) -> Vec<u8> { Vec::new() }
+            pub fn called(&self) -> u8 { 0 }
+            pub fn in_macro(&self) -> u8 { 0 }
+            pub fn by_path(&self) -> u8 { 0 }
+            pub fn only_in_tests(&self) -> u8 { 0 }
+            pub fn only_under_test_support(&self) -> u8 { 0 }
+            #[cfg(any(test, feature = "test-support"))]
+            pub fn gated(&self) -> u8 { 0 }
+            pub(crate) fn crate_only(&self) -> u8 { 0 }
+            pub fn owned(self) -> u8 { 0 }
+            pub fn mutable(&mut self) -> u8 { 0 }
+            pub fn typed(self: &Self) -> u8 { 0 }
+            pub fn excepted(&self) -> u8 { 0 }
+            pub fn only_in_gated_impl_fn(&self) -> u8 { 0 }
+            pub fn only_in_test_statement(&self) -> u8 { 0 }
+            pub fn shorthand(&self) -> u8 { 0 }
+            pub fn local(&self) -> u8 { 0 }
+            pub fn field_in_macro(&self) -> u8 { 0 }
+        }
+        #[cfg(test)]
+        impl ResolvedFile {
+            pub fn test_impl(&self) -> u8 { 0 }
+        }
+        #[cfg(test)]
+        mod tests {
+            impl super::ResolvedFile {
+                pub fn test_mod(&self) -> u8 { 0 }
+            }
+        }
+        impl Default for ResolvedFile {
+            pub fn default(&self) -> u8 { 0 }
+        }
+        impl ExistenceSet {
+            pub fn listed_but_not_read_by_product(&self) -> u8 { 0 }
+        }
+        impl Unlisted {
+            pub fn other(&self) -> u8 { 0 }
+        }
+        "#
+        .to_owned(),
+    ];
+    let readers = vec![
+        r#"
+        fn product(f: &ResolvedFile) {
+            f.called();
+            assert!(f.in_macro() == 0);
+            let _ = [f].map(ResolvedFile::by_path);
+        }
+        #[cfg(test)]
+        mod tests {
+            fn t(f: &ResolvedFile) { f.only_in_tests(); }
+        }
+        #[cfg(feature = "test-support")]
+        fn support(f: &ResolvedFile) { f.only_under_test_support(); }
+        impl Other {
+            #[cfg(any(test, feature = "test-support"))]
+            fn gated(f: &ResolvedFile) { f.only_in_gated_impl_fn(); }
+            fn live(f: &ResolvedFile) {
+                #[cfg(test)]
+                f.only_in_test_statement();
+                let local = 1;
+                let _ = Built { shorthand: 0, local };
+                let shorthand = 2;
+                let _ = Built { shorthand };
+                assert!(f.field_in_macro == 0);
+            }
+        }
+        "#
+        .to_owned(),
+    ];
+    assert_eq!(
+        unread_methods(&definitions, &readers, &["ResolvedFile::excepted"]),
+        [
+            "ResolvedFile::field_in_macro",
+            "ResolvedFile::local",
+            "ResolvedFile::only_in_gated_impl_fn",
+            "ResolvedFile::only_in_test_statement",
+            "ResolvedFile::only_in_tests",
+            "ResolvedFile::only_under_test_support",
+            "ResolvedFile::shorthand",
+            "ResolvedFile::typed",
+            "ResolvedFile::unread",
+        ]
+    );
+}
+
+/// A `cfg` is test-only when it cannot hold without `test` or
+/// `test-support`.
+#[test]
+fn test_only_cfgs() {
+    let only = [
+        "test",
+        "feature = \"test-support\"",
+        "any(test, feature = \"test-support\")",
+        "all(test, unix)",
+        "all(test, not(feature = \"otel\"))",
+        "feature = \"walk-audit\"",
+        "feature = \"surface-reference\"",
+    ];
+    let not_only = [
+        "unix",
+        "not(test)",
+        "any(test, debug_assertions)",
+        "feature = \"fold-counts\"",
+        "not(feature = \"test-support\")",
+    ];
+    for cfg in only {
+        let meta: syn::Meta = syn::parse_str(cfg).expect("a cfg parses");
+        assert!(cfg_is_test_only(&meta), "{cfg} is test-only");
+    }
+    for cfg in not_only {
+        let meta: syn::Meta = syn::parse_str(cfg).expect("a cfg parses");
+        assert!(!cfg_is_test_only(&meta), "{cfg} is not test-only");
     }
 }

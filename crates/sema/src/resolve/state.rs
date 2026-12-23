@@ -160,7 +160,7 @@ pub(super) struct ScopeEntry {
     /// [`Resolution::Deferred`] the open put in scope to shadow by position
     /// while naming nothing — why it declines. A bare use that lands on it
     /// records this as its decline site
-    /// ([`ResolvedFile::decline_site`](super::model::ResolvedFile::decline_site)).
+    /// (`ResolvedFile::decline_site`).
     /// `None` for every entry that commits.
     pub(super) decline: Option<DeclineCause>,
     /// `Some` for a **contributor mark**: a name a contributor the walk does
@@ -681,7 +681,7 @@ pub(super) enum ShadowVeto {
     /// that an invisible same-named one is absent.
     ///
     /// The payload names *which* of those it was, for the decline census
-    /// ([`ResolvedFile::decline_site`](super::model::ResolvedFile::decline_site)).
+    /// (`ResolvedFile::decline_site`).
     /// It is diagnostic only: the walk branches on `Vetoed` versus
     /// [`None`](Self::None) and never on the cause.
     Vetoed(DeclineCause),
@@ -724,7 +724,7 @@ pub(super) enum TieredResolution<R> {
     ///
     /// The payload names which guard spoke and the tier it spoke from, for the
     /// decline census
-    /// ([`ResolvedFile::decline_site`](super::model::ResolvedFile::decline_site)).
+    /// (`ResolvedFile::decline_site`).
     /// Diagnostic only — every caller branches on the variant, never on the
     /// site.
     ShadowDeferred(DeclineSite),

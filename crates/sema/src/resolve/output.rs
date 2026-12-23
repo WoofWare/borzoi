@@ -27,7 +27,7 @@ pub(super) struct Output {
     pub(super) items: Vec<ExportedItem>,
     pub(super) resolutions: HashMap<TextRange, Resolution>,
     /// The subset of [`Self::resolutions`] recorded for an **or-pattern
-    /// alias** — see [`ResolvedFile::is_or_pattern_alias`](super::ResolvedFile).
+    /// alias** — see `ResolvedFile::is_or_pattern_alias`.
     pub(super) or_pattern_aliases: HashSet<TextRange>,
     /// See [`ResolvedFile::opaque_binders`](super::ResolvedFile::opaque_binders).
     pub(super) opaque_binders: HashSet<TextRange>,
@@ -62,7 +62,7 @@ pub(super) struct Output {
     /// name's range — built by `Resolver::resolve_attribute_lists` and carried
     /// into [`ResolvedFile::attribute_resolutions`](super::model::ResolvedFile).
     pub(super) attribute_resolutions: HashMap<TextRange, Resolution>,
-    /// See [`ResolvedFile::field_label_on_unknown_receiver`](super::model::ResolvedFile::field_label_on_unknown_receiver).
+    /// See `ResolvedFile::field_label_on_unknown_receiver`.
     pub(super) field_labels: HashMap<TextRange, FieldLabelEntry>,
     /// The type definitions the walk placed, in walk order, for
     /// [`FileSurface::placed_types`](super::model::FileSurface). Only a

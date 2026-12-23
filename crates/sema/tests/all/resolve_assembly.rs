@@ -787,8 +787,14 @@ fn overloaded_static_via_open_is_not_overridden_by_a_lower_tier() {
         .expect("Demo.Calc");
     let root_calc_h = env.lookup_type(&[], "Calc", 0).expect("root Calc");
     assert_ne!(demo_calc_h, root_calc_h);
-    assert!(env.static_member(demo_calc_h, "Twice").is_none()); // overloaded
-    assert!(env.static_member(root_calc_h, "Twice").is_some()); // unique
+    assert!(!matches!(
+        env.static_lookup(demo_calc_h, "Twice"),
+        borzoi_sema::StaticLookup::Resolved(_)
+    )); // overloaded
+    assert!(matches!(
+        env.static_lookup(root_calc_h, "Twice"),
+        borzoi_sema::StaticLookup::Resolved(_)
+    )); // unique
 
     let src = "module Mod\nopen Demo\nlet x = Calc.Twice\n";
     let rf = resolve_file(
@@ -815,7 +821,7 @@ fn overloaded_static_via_open_is_not_overridden_by_a_lower_tier() {
 #[test]
 fn open_type_internal_static_member_does_not_resolve() {
     // `Hush` is an *internal* static of `Demo.Calc` — inaccessible cross-assembly,
-    // so `open type` does not bring it into scope (`static_member` is public-only).
+    // so `open type` does not bring it into scope (`static_lookup` is public-only).
     let env = fixture_env();
     let src = "open type Demo.Calc\nlet x = Hush()\n";
     let rf = resolve(src, &env);

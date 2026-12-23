@@ -3161,7 +3161,7 @@ impl Resolution {
 /// cannot compile without naming its cause. That is what makes the census
 /// trustworthy as the resolver grows.
 ///
-/// Purely diagnostic — see [`ResolvedFile::decline_site`]. Nothing in the
+/// Purely diagnostic — see `ResolvedFile::decline_site`. Nothing in the
 /// resolver reads a cause back to make a decision, and a `Resolution` is
 /// identical whether or not a cause was recorded beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -3660,7 +3660,7 @@ impl DeclineTier {
 }
 
 /// One recorded decline: the guard that declined, and the ladder position it
-/// spoke from. See [`ResolvedFile::decline_site`].
+/// spoke from. See `ResolvedFile::decline_site`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeclineSite {
     /// Which guard declined.
@@ -4086,7 +4086,7 @@ pub enum OpaqueRegion {
 
 /// A field of an in-file record that FCS's record-label table names for a
 /// label on a receiver of unknown type
-/// ([`ResolvedFile::field_label_on_unknown_receiver`]).
+/// (`ResolvedFile::field_label_on_unknown_receiver`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldLabel {
     /// The record's `type` binder.
@@ -4702,7 +4702,7 @@ pub struct ResolvedFile {
     pub(super) attribute_resolutions: HashMap<TextRange, Resolution>,
     /// What FCS's record-label table answers at each member-access label the
     /// walk could answer for, keyed by the label token's range
-    /// ([`Self::field_label_on_unknown_receiver`]).
+    /// (`Self::field_label_on_unknown_receiver`).
     pub(super) field_labels: HashMap<TextRange, FieldLabelEntry>,
     /// The abbreviation-declared subset of [`FileSurface::own_type_simple_names`] —
     /// a committed [`Resolution::Local`] attribute resolution of such a name
@@ -4755,7 +4755,7 @@ pub struct ResolvedFile {
     /// The **decline census**: which guard declined each declined occurrence,
     /// and the ladder tier it spoke from, keyed by the occurrence's source range
     /// exactly as [`Self::resolutions`] is. Read through
-    /// [`Self::decline_site`].
+    /// `Self::decline_site`.
     ///
     /// Purely diagnostic, on the same terms as [`Self::resolution_trace`]: no
     /// cross-file fold or use-site resolver reads it, so it is excluded from
@@ -5010,6 +5010,7 @@ impl ResolvedFile {
     ///
     /// Purely diagnostic: nothing in the resolver reads a site back, and the
     /// [`Resolution`] at `range` is what it would be were no census kept.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn decline_site(&self, range: TextRange) -> Option<DeclineSite> {
         self.decline_sites.get(&range).copied()
     }
@@ -5021,6 +5022,7 @@ impl ResolvedFile {
 
     /// Every recorded decline, in arbitrary order — for a census that counts
     /// causes over a whole file or corpus rather than asking about one range.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn decline_sites(&self) -> impl Iterator<Item = (TextRange, DeclineSite)> + '_ {
         self.decline_sites.iter().map(|(&r, &s)| (r, s))
     }
@@ -5040,6 +5042,7 @@ impl ResolvedFile {
     /// Not exhaustive over the *crate*: member resolutions are produced by
     /// inference over a separate value (`Inferred::member_resolutions`) and are
     /// not reachable from a `ResolvedFile`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn committed_resolution_at(&self, range: TextRange) -> Option<Resolution> {
         self.resolution_at(range)
             .or_else(|| self.attribute_resolution_at(range))
@@ -5049,7 +5052,8 @@ impl ResolvedFile {
     /// made any claim there (see [`Self::attribute_resolutions`]).
     ///
     /// Answers only the attribute map; a caller asking what the file commits
-    /// anywhere wants [`Self::committed_resolution_at`].
+    /// anywhere wants `Self::committed_resolution_at`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn attribute_resolution_at(&self, range: TextRange) -> Option<Resolution> {
         self.attribute_resolutions.get(&range).copied()
     }
@@ -5069,6 +5073,7 @@ impl ResolvedFile {
     /// looks the label up in that type instead, and this says nothing. Only
     /// a caller that knows the receiver is still a variable at the access may
     /// read it, as inference does.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn field_label_on_unknown_receiver(
         &self,
         label: TextRange,
@@ -5084,7 +5089,7 @@ impl ResolvedFile {
         .then_some(entry.label)
     }
 
-    /// [`Self::field_label_on_unknown_receiver`] against an extension scope
+    /// `Self::field_label_on_unknown_receiver` against an extension scope
     /// the caller has already built for this file.
     pub(crate) fn field_label_under(
         &self,
@@ -5187,6 +5192,7 @@ impl ResolvedFile {
     /// ordinary name and does not for one starting with `_`, so a differential
     /// must read the two the same way — as our claim about a binder, which the
     /// oracle is free to stay silent about.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_or_pattern_alias(&self, range: TextRange) -> bool {
         self.or_pattern_aliases.contains(&range)
     }
@@ -5223,11 +5229,13 @@ impl ResolvedFile {
 
     /// The parts of the file the walk does not walk, so knows every binder in
     /// them declines.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn opaque_regions(&self) -> &[OpaqueRegion] {
         &self.opaque_regions
     }
 
     /// Whether `range` is in a part of the file the walk does not walk.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn in_opaque_region(&self, range: TextRange) -> bool {
         self.opaque_regions.iter().any(|region| match region {
             OpaqueRegion::WholeFile => true,
@@ -5255,6 +5263,7 @@ impl ResolvedFile {
 
     /// The always-sound semantic diagnostics found in this file (today only
     /// `use rec`; see [`SemaDiagnostic`]), in source order.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn diagnostics(&self) -> &[SemaDiagnostic] {
         &self.diagnostics
     }
@@ -5292,6 +5301,7 @@ impl ResolvedFile {
 
     /// The project-global base of this file's items — the [`ItemId`] of its
     /// first export. See [`Self::item_base`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn item_base(&self) -> u32 {
         self.surface.item_base
     }
@@ -5336,6 +5346,7 @@ impl ResolvedFile {
     /// that def through this file's exports. `None` for any other resolution — a
     /// non-active-pattern binder, a **cross-file** item, a referenced-assembly
     /// entity, `Deferred`, `Unresolved`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn active_pattern_shape(&self, res: Resolution) -> Option<ActivePatternShape> {
         match res {
             Resolution::Local(id) => self.active_pattern_shape.get(&id).copied(),
@@ -5367,6 +5378,7 @@ impl ResolvedFile {
     /// against FCS without a decline ever counting against us. Cross-file and
     /// cross-assembly commitments arrive with
     /// [`ResolvedProject`]-level classification in a later stage.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn classification_at(&self, range: TextRange) -> Option<SemanticClass> {
         self.class_of(self.resolution_at(range)?)
     }
@@ -5383,7 +5395,7 @@ impl ResolvedFile {
     /// A token-oriented classifier: given an **identifier token** range, the
     /// [`SemanticClass`] of the (possibly qualified) name occurrence it belongs
     /// to. This is the entry point a semantic-token highlighter wants, and it
-    /// differs from [`Self::classification_at`] in one way that matters: a
+    /// differs from `Self::classification_at` in one way that matters: a
     /// *qualified* reference (`Color.Red`, `C.P`) records its resolution under
     /// the **whole dotted span** — which ends at the tail segment — while the
     /// lexer hands one token per segment. So the tail token (`Red`, `P`) has no
@@ -5397,7 +5409,7 @@ impl ResolvedFile {
     /// (O(n) in the occurrence count); each query is O(1), so classifying a whole
     /// file's tokens stays linear rather than rescanning the map per token. Only
     /// occurrences we classify — an in-file binder, the same commit gate as
-    /// [`Self::classification_at`] — enter it; a cross-file / referenced-assembly
+    /// `Self::classification_at` — enter it; a cross-file / referenced-assembly
     /// tail still declines, exactly as an exact lookup would.
     pub fn token_classifier(&self) -> impl Fn(TextRange) -> Option<SemanticClass> + use<> {
         end_index_classifier(build_end_index(self.resolutions(), |res| {

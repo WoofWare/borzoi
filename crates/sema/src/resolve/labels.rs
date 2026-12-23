@@ -1,5 +1,5 @@
 //! FCS's record-label table, as far as the file's own records decide it
-//! ([`ResolvedFile::field_label_on_unknown_receiver`](super::ResolvedFile::field_label_on_unknown_receiver)).
+//! (`ResolvedFile::field_label_on_unknown_receiver`).
 //!
 //! FCS keeps every record label in scope in one table, `eFieldLabels`, a
 //! multimap whose head is the latest addition (`AddRecdField`,
