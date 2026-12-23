@@ -6857,6 +6857,75 @@ fn an_undecidable_carrier_reaches_a_renderer_but_is_never_classified_a_case() {
     );
 }
 
+/// A value of a module a manifest `[<assembly: AutoOpen>]` names, beside a
+/// referenced class of the same name in the consuming file's own namespace:
+/// FCS opens the own namespace after the assembly-level auto-opens, so the
+/// class takes the unqualified slot and `Host ()` is its constructor. The
+/// walk does not order the two, so the use declines rather than committing
+/// to the value.
+#[test]
+fn manifest_auto_open_module_value_declines_beside_an_own_namespace_class() {
+    let calc = fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc in fixture");
+    let mut value = calc
+        .members
+        .iter()
+        .find_map(|m| match m {
+            Member::Method(mm) => Some(mm.clone()),
+            _ => None,
+        })
+        .expect("a method in Demo.Calc");
+    value.name = "Host".to_string();
+    value.source_name = Some("Host".to_string());
+    value.module_value = Some(ModuleValue { is_mutable: false });
+    let mut ops = calc.clone();
+    ops.namespace = vec!["Lib".to_string()];
+    ops.name = "Ops".to_string();
+    ops.kind = EntityKind::Module;
+    ops.is_auto_open = false;
+    ops.members = vec![Member::Method(value)];
+    ops.nested_types = vec![];
+    let mut host = calc.clone();
+    host.namespace = vec!["Lib".to_string()];
+    host.name = "Host".to_string();
+    host.kind = EntityKind::Class;
+    host.nested_types = vec![];
+    let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
+        borzoi_sema::AssemblyProjectionInput {
+            existence: borzoi_sema::ExistenceInput::Synthetic,
+            path: std::path::PathBuf::from("Test.dll"),
+            roots: vec![ops, host],
+            abbreviation_visibility: AbbreviationVisibility::Modelled,
+            extension_index_unknowable: false,
+            signature_non_authoritative: false,
+            auto_opens: vec!["Lib.Ops".to_string()],
+            manifest_identity: None,
+            type_forwarders: Vec::new(),
+            doc_id_dialect: None,
+            has_assembly_references: None,
+            qualified_names: None,
+        },
+    ]);
+    let src = "namespace Lib\nmodule C =\n    let x = Host ()\n";
+    let rf = resolve(src, &env);
+    let res = rf.resolution_at(at(src, "Host"));
+    assert!(
+        !matches!(res, Some(Resolution::Member { .. })),
+        "the own namespace's class takes the slot over the module's value, got {res:?}"
+    );
+    let control = "module P\nlet x = Host ()\n";
+    let rf = resolve(control, &env);
+    assert!(
+        matches!(
+            rf.resolution_at(at(control, "Host")),
+            Some(Resolution::Member { .. })
+        ),
+        "outside `Lib` the value is the only `Host` in scope and commits"
+    );
+}
+
 /// The modules a manifest `[<assembly: AutoOpen>]` names put their values in
 /// bare scope in every file. A name two such surfaces supply — two named
 /// modules, a named module and an `[<AutoOpen>]` module of an implicitly
@@ -6951,6 +7020,26 @@ fn manifest_auto_open_module_values_commit_only_when_uncontested() {
             !matches!(res, Some(Resolution::Member { .. })),
             "`{name}`, which another surface or an auto-open child supplies, declines — \
              got {res:?}"
+        );
+    }
+    // A capitalised pattern head named like such a value is a variable to
+    // FCS, whose pattern table lists no plain value: the body's use names the
+    // variable, never the module's value.
+    for src in [
+        "module P\nlet f = fun Solo -> Solo\n",
+        "module P\nlet f Solo = Solo\n",
+        "module P\nlet f n = match n with Solo -> Solo\n",
+    ] {
+        let rf = resolve(src, &env);
+        let body = src.rfind("Solo").expect("the body's `Solo`");
+        let body = TextRange::new(
+            u32::try_from(body).unwrap().into(),
+            u32::try_from(body + "Solo".len()).unwrap().into(),
+        );
+        let res = rf.resolution_at(body);
+        assert!(
+            !matches!(res, Some(Resolution::Member { .. })),
+            "{src:?}: the body's `Solo` is the pattern's variable, got {res:?}"
         );
     }
 }

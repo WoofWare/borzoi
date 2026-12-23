@@ -3611,8 +3611,11 @@ impl AssemblyEnv {
     /// before committing a class. It exists because that fallback's precondition
     /// — the value frame missed, so nothing binds this name — is only
     /// *conservative*: the containers below are opened by F# with no source
-    /// `open`, and their values land in no value frame, so `lookup` cannot see
-    /// them.
+    /// `open`, and the implicit seed puts only some of their values in a value
+    /// frame (the named modules' own values and the implicit namespaces'
+    /// `[<AutoOpen>]` modules' statics, not a named module's `[<AutoOpen>]`
+    /// children, the contested surfaces or the root), so `lookup` cannot see
+    /// the rest.
     ///
     /// Answered through [`Self::open_fold_surface`] /
     /// [`Self::open_namespace_fold_surfaces`] rather than a bespoke walk. Those

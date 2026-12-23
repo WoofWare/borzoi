@@ -3443,8 +3443,14 @@ impl<'a> Resolver<'a> {
         // A case behind an entity that may carry an error-level attribute
         // ([`Self::behind_attributed_entity`]) may be out of FCS's reach, and
         // the head a variable to it.
+        // With no case reference, a name some unfolded implicit surface could
+        // supply as a case may be one; but a name the walk holds an entry for
+        // (a seeded manifest-module value, which no pattern table lists) may
+        // still be a variable, so it declines too.
         let a_variable = match res {
-            None => self.unfolded_implicit_surface(name).is_none(),
+            None => {
+                self.unfolded_implicit_surface(name).is_none() || self.lookup_entry(name).is_some()
+            }
             Some(r) => matches!(r, Resolution::Deferred(_)) || self.behind_attributed_entity(r),
         };
         if a_variable {
@@ -7185,6 +7191,20 @@ impl<'a> Resolver<'a> {
             let prefix = PathKey::new(Some(open.id), &open.path);
             for (kind, is_struct) in self.assemblies.public_types_named_at(prefix, head_key) {
                 note(open.pos, assembly_slot_class(kind, is_struct));
+            }
+        }
+        // …and a referenced-assembly type in the enclosing namespace, which
+        // `ImplicitlyOpenOwnNamespace` adds at the block's start, after the
+        // assembly-level auto-opens: unordered against a value that entered
+        // there too.
+        if !namespace.is_empty() {
+            let namespace_id = self.lexical.container_path.prefix_id(namespace.len());
+            let prefix = PathKey::new(Some(namespace_id), namespace);
+            for (kind, is_struct) in self.assemblies.public_types_named_at(prefix, head_key) {
+                let class = assembly_slot_class(kind, is_struct);
+                if class != SlotClass::Keeps {
+                    at_block_start.push((class, None));
+                }
             }
         }
         // The value's slot position. An OPENED value sits at its `open`'s
