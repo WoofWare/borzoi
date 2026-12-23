@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use borzoi_cst::directives::{Preprocessed, preprocess};
+use borzoi_cst::directives::{Preprocessed, preprocess_at};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse};
 
@@ -85,14 +85,15 @@ impl SourceParse {
         self.parse.as_ref()
     }
 
-    /// What the preprocessor reported for the text under the symbols: the
-    /// parse's own record of its lex, or, if the parser panicked, a lex made
-    /// now. Parser panics are not expected (`parser_panic_sweep`), so that
-    /// lex is not remembered.
+    /// What the preprocessor reported for the text under the symbols and the
+    /// language version: the parse's own record of its lex, or, if the parser
+    /// panicked, a lex made now at the same version, which reports the same
+    /// (lexing below F# 8 differs). Parser panics are not expected
+    /// (`parser_panic_sweep`), so that lex is not remembered.
     pub fn preprocessed(&self) -> Cow<'_, Preprocessed> {
         match &self.parse {
             Some(parse) => Cow::Borrowed(&parse.preprocessor),
-            None => Cow::Owned(preprocess(&self.text, &self.symbols)),
+            None => Cow::Owned(preprocess_at(&self.text, &self.symbols, self.lang)),
         }
     }
 
