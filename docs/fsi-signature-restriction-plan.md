@@ -4,8 +4,8 @@
 > correction below — a 2026-07-18 probe refuted one cell of the original
 > Stage-1 matrix; Stage 2 with the implementation notes in its section).
 > Of Stage 3+, the **accessibility slice** is implemented — val/module
-> `internal`/`public`, `val private`, and `module private` (see its
-> notes) — and so is the **open-fold fall-through** (bare names after an
+> `internal`/`public`, `val private`, `module private`, and union/enum
+> `internal`/`public` (see its notes) — and so is the **open-fold fall-through** (bare names after an
 > `open` of a signatured module; see its notes); the rest not started.
 >
 > **Grounded in an FCS `uses-project` probe sweep (2026-07-18), including
@@ -664,6 +664,20 @@ Each an FCS-differential-gated slice; the semantics are pinned by the sweep:
   Unchanged over-deferral classes: the namespace-open arm of the screen
   (strictly-under-the-open, Stage-1 known over-deferral (2)) and
   `open_project_namespace_values`' per-child barriers.
+- **Type and representation accessibility (`internal`/`public`).** A union
+  or enum whose every access token is `internal` or `public`, on the type
+  (`type internal U`) or on a union's representation
+  (`type U = internal | A`), exports its cases exactly as the same type
+  without the keyword does, the `.fsi` idents as identity
+  (`sig_type_access_project_visible` in `resolve.rs`): one project is one
+  assembly, as for `val internal`. A `private` on either, a token anywhere
+  else (a member, a primary constructor), and an access token on an enum's
+  representation (FCS's `parsEnumTypesCannotHaveVisibilityDeclarations`)
+  keep the type skipped, its names screened. Oracles: the FCS-free
+  `signature_type_access_matrix_exports_like_the_unannotated_twin` (type ×
+  representation spelling × representation × container shape) and the
+  FCS-graded `internal_type`, `internal_repr` and `rqa_internal` rows of
+  `sig_namespace_fold_diff`. `private` types and representations stay open.
 - **Active-pattern `val`s** — `val (|Even|Odd|)` / `val (|DivBy|_|)`, wired to the
   Stage-3a active-pattern-case export path (`docs/export-decl-model-plan.md`),
   recognizer span in the `.fsi` as identity.
