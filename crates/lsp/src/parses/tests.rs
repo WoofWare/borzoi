@@ -30,9 +30,11 @@ const PATHS: [Option<&str>; 5] = [
 ];
 
 /// Texts whose parses differ by the symbols (`#if X`), the language version
-/// (`#elif`, the offside rule), the grammar (a signature), and the
-/// preprocessor's report (a lex error, an unclosed `#if`, a `#line`); and one
-/// edit of the first.
+/// (`#elif`, the offside rule, and a `$$"""` string, which lexes otherwise
+/// below F# 8, so the preprocessor's report differs too), the grammar (a
+/// signature), and the preprocessor's report (a lex error, an unclosed `#if`,
+/// a `#line`, and an unclosed `#if` under one, whose error the `#line` moves to
+/// another file); and one edit of the first.
 const TEXTS: &[&str] = &[
     "module A\n\nlet a = 1\n",
     "module A\n\nlet a = 1\n// typed\n",
@@ -41,6 +43,8 @@ const TEXTS: &[&str] = &[
     "#if X\n#elif Y\nlet q = 1\n#endif\n",
     "type T =\n  abstract M : int -> int\nval f : int\n",
     "let f x =\n  match x with\n  | _ ->\n  ()\n",
+    "let s = $$\"\"\"{`}\"\"\"\n",
+    "let x = 1\n#line 7 \"g.fs\"\n#if X\nlet y = (\n",
 ];
 
 fn symbol_set(i: usize) -> HashSet<String> {
@@ -303,5 +307,83 @@ fn the_counts_are_per_generation() {
             parsed: 0,
             reused: 1
         }
+    );
+}
+
+/// A parse the parser panicked on (`parse: None`, which no text in [`TEXTS`]
+/// reaches, so it is built here) reports exactly what a successful parse of
+/// the same inputs records: the preprocessor's errors, `#line` directives and
+/// queried symbols, at the file's own language version (#685). Its syntactic
+/// diagnostics are the preprocessor's alone, grouped by those directives:
+/// those of the successful parse with the parser's own diagnostics removed.
+#[test]
+fn a_panicked_parse_reports_what_the_parse_records() {
+    let mut failures = Vec::new();
+    let mut version_matters = false;
+    let (mut errors, mut line_directives, mut queried) = (false, false, false);
+    let mut remapped = false;
+    for text in TEXTS {
+        for file_kind in [FileKind::Impl, FileKind::Sig] {
+            for symbols in (0..2).map(symbol_set) {
+                let mut reports = Vec::new();
+                for lang in LANGS {
+                    let inputs = format!("{text:?}, {file_kind:?}, {symbols:?}, {lang:?}");
+                    let fresh = SourceParse::new(Arc::from(*text), file_kind, &symbols, lang);
+                    let Some(parse) = fresh.parse() else {
+                        failures.push(format!("{inputs}: the parser panicked"));
+                        continue;
+                    };
+                    let with_parse = |parse: Option<Parse>| SourceParse {
+                        text: Arc::from(*text),
+                        file_kind,
+                        symbols: symbols.clone(),
+                        lang,
+                        parse,
+                    };
+                    let panicked = with_parse(None);
+                    if *panicked.preprocessed() != parse.preprocessor {
+                        failures.push(format!(
+                            "{inputs}: reported {:?}, the parse recorded {:?}",
+                            panicked.preprocessed(),
+                            parse.preprocessor
+                        ));
+                    }
+                    let preprocessor_only = with_parse(Some(Parse {
+                        errors: Vec::new(),
+                        warnings: Vec::new(),
+                        ..parse.clone()
+                    }));
+                    let (got, want) = (
+                        syntactic_diagnostics(&panicked),
+                        syntactic_diagnostics(&preprocessor_only),
+                    );
+                    if got != want {
+                        failures.push(format!("{inputs}: diagnosed {got:?}, not {want:?}"));
+                    }
+                    remapped |= got
+                        .iter()
+                        .any(|g| g.file.is_some() && !g.diagnostics.is_empty());
+                    errors |= !parse.preprocessor.errors.is_empty();
+                    line_directives |= !parse.preprocessor.line_directives.is_empty();
+                    queried |= !parse.preprocessor.queried_symbols.is_empty();
+                    reports.push(parse.preprocessor.clone());
+                }
+                version_matters |= reports.windows(2).any(|pair| pair[0] != pair[1]);
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        remapped,
+        "no panicked parse reports an error under a `#line`'s file"
+    );
+    assert!(
+        version_matters,
+        "no text's preprocessor report differs by language version"
+    );
+    assert!(
+        errors && line_directives && queried,
+        "some report must hold each part: errors {errors}, `#line` directives \
+         {line_directives}, queried symbols {queried}"
     );
 }
