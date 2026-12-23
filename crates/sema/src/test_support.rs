@@ -112,6 +112,30 @@ pub fn member_head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHeadReadi
     MemberHeadReading { name, arms }
 }
 
+/// What the member walks' shared head reader reads off a member head's
+/// long-identifier pattern ([`member_head_parts`]).
+#[cfg(feature = "walk-audit")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberHeadParts {
+    /// The head identifier's segments, as written, and whether an active
+    /// pattern's name sits beside the head identifier or in it.
+    Viewed {
+        segments: Vec<String>,
+        active_pattern: bool,
+    },
+    /// A view refused a child it does not declare.
+    Unviewed,
+}
+
+/// What the head reader the member walks share (the augmentation's member
+/// names, an instance member's self identifier, a type's member emit set)
+/// reads off the member head `l`. `borzoi-corpus-diff`'s walk audit holds it
+/// to reading no node it did not view (#1206).
+#[cfg(feature = "walk-audit")]
+pub fn member_head_parts(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHeadParts {
+    crate::resolve::member_head_parts_verdict(l)
+}
+
 /// Which input of the extension-scope gate declines a call of a method named
 /// `name` in the file `resolved` (`is_static`: a type-qualified call), or
 /// `None` when the gate lets the

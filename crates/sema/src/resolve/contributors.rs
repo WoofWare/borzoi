@@ -26,11 +26,13 @@
 use std::collections::BTreeSet;
 
 use borzoi_cst::syntax::{
-    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, MemberDefn, MemberLeading,
-    ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat, SigFile,
-    SyntaxKind, SyntaxNode, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl, UnionCase,
+    ActivePatName, AstNode, AttributeList, ExceptionDefnDecl, Expr, LongIdentPat, MemberDefn,
+    MemberLeading, ModuleDecl, ModuleOrNamespace, ModuleOrNamespaceKind, NestedModuleDecl, Pat,
+    SigFile, SyntaxKind, SyntaxNode, SyntaxToken, Type, TypeDefn, TypeDefnRepr, TypeDefnsDecl,
+    UnionCase,
 };
 
+use super::extension_names::{MemberHeadRead, read_member_head};
 use super::lexical::Lexical;
 use super::model::SlotClass;
 use super::model::{ProjectItems, ResolvedFile};
@@ -181,19 +183,14 @@ fn augmentation_member_names(defn: &TypeDefn) -> BTreeSet<String> {
                     continue;
                 }
                 mm.binding().and_then(|b| b.pat()).and_then(|p| match p {
-                    Pat::LongIdent(l)
-                        if !l
-                            .syntax()
-                            .children()
-                            .any(|c| ActivePatName::can_cast(c.kind())) =>
-                    {
-                        l.head().and_then(|h| h.idents().last())
-                    }
+                    Pat::LongIdent(l) => member_head_name(&l),
                     Pat::Named(n) if n.active_pat_name().is_none() => n.ident(),
                     _ => None,
                 })
             }
-            MemberDefn::GetSetMember(g) => g.name().and_then(|n| n.idents().last()),
+            // The head pattern, not `GetSetMember::name`, which is the long
+            // identifier alone (the receiver, for `x.(|A|_|)`).
+            MemberDefn::GetSetMember(g) => g.head_pat().as_ref().and_then(member_head_name),
             MemberDefn::AutoProperty(a) => a.ident(),
             MemberDefn::AbstractSlot(s) => s.val_sig().and_then(|v| v.ident()),
             MemberDefn::ValField(v) => v.ident(),
@@ -213,6 +210,15 @@ fn augmentation_member_names(defn: &TypeDefn) -> BTreeSet<String> {
         );
     }
     names
+}
+
+/// The token that names a member whose head is `l`: none for a head an
+/// active pattern names, or one whose views refuse a child.
+fn member_head_name(l: &LongIdentPat) -> Option<SyntaxToken> {
+    match read_member_head(l) {
+        MemberHeadRead::Viewed(parts) => parts.name().cloned(),
+        MemberHeadRead::Unviewed => None,
+    }
 }
 
 /// The compiled names of the operator-named union cases declared in `node`.
