@@ -1324,7 +1324,7 @@ mod tests {
     }
 
     fn binding(head: BindingHead, body: Expr) -> Binding {
-        Binding::new(Vec::new(), false, head, body).expect("a binding")
+        Binding::new(Vec::new(), false, head, body)
     }
 
     fn value(n: &str, body: Expr) -> Binding {

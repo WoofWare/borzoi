@@ -33,7 +33,6 @@ mod binds_once;
 mod check;
 mod check_level;
 mod check_refusal;
-mod compiled_name;
 mod corpus;
 mod expr_args;
 mod fantomas;
@@ -298,7 +297,7 @@ pub fn binding<V: Version>(
     head: BindingHead<V>,
     body: Expr<V>,
 ) -> Binding<V> {
-    Binding::new(attributes, is_inline, head, body).expect("a binding F# admits")
+    Binding::new(attributes, is_inline, head, body)
 }
 
 /// A hand-written pattern at a site of one pattern, which the tree admits.

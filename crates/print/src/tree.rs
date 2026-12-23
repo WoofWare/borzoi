@@ -273,58 +273,6 @@ impl<V: Version> ModuleDecls<V> {
     }
 }
 
-/// The arguments an attribute is passed that may be `CompiledName`'s name or
-/// `CompilationRepresentation`'s flags. Each of the two takes one argument,
-/// by position or by name (`compiledName`, `flags`, which F# matches
-/// exactly), and its one property is
-/// read-only, so an attribute passed two by position, or one by position
-/// and others by name, is neither, and of one passed arguments by name only
-/// the one of those names may be.
-fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
-    let renaming = |name: &Ident| ["compiledName", "flags"].contains(&name.as_str());
-    match &a.args {
-        AttributeArgs::Value(e) => vec![e],
-        AttributeArgs::List(Args::Positional(_)) => Vec::new(),
-        AttributeArgs::List(Args::Named { positional, named }) if positional.is_empty() => named
-            .as_slice()
-            .iter()
-            .filter(|(n, _)| renaming(n))
-            .map(|(_, e)| e)
-            .collect(),
-        AttributeArgs::List(Args::Named { .. }) => Vec::new(),
-    }
-}
-
-/// Whether F# may read one of `attributes` as `CompiledName` naming what
-/// they mark: by [`attribute_names`]'s reading, one is passed a string, or an
-/// argument the tree cannot read, where `CompiledName` takes its name or
-/// `CompilationRepresentation` its flags ([`renaming_args`]). The tree cannot
-/// resolve an attribute's name (an abbreviation may name `CompiledName`
-/// anything), so it reads every attribute so. That reading takes for
-/// `CompiledName` some attributes no name makes it: one passed a string by
-/// the name `flags`, or other arguments by name beside `compiledName`
-/// (#1553).
-fn may_be_compiled_name<V: Version>(attributes: &[Attribute<V>]) -> bool {
-    attribute_names(attributes).is_none_or(|names| !names.is_empty())
-}
-
-/// The names attributes may give what they mark, each a string one is
-/// passed where `CompiledName` takes its name; `None` if one is passed an
-/// argument there that is not a constant, which the tree cannot read.
-fn attribute_names<V: Version>(attributes: &[Attribute<V>]) -> Option<Vec<String>> {
-    let mut out = Vec::new();
-    for a in attributes {
-        for arg in renaming_args(a) {
-            match arg {
-                Expr::Const(Const::String(s)) => out.push(s.clone()),
-                Expr::Const(_) => {}
-                _ => return None,
-            }
-        }
-    }
-    Some(out)
-}
-
 impl<V: Version> ModuleDecl<V> {
     /// A value the declaration binds whose name starts `op_`, by name or in
     /// a pattern, if there is one ([`ModuleDecls`]).
@@ -528,18 +476,16 @@ impl<V: Version> LocalBindings<V> {
     }
 }
 
-/// One binding of a `let` group. F#'s checker refuses `CompiledName` on a
-/// binding that binds several values, which it would give one compiled name
-/// (FS0755), so [`Binding::new`] refuses a pattern that may bind two names or
-/// more (`may_bind_several`) marked by an attribute that may be
-/// `CompiledName` (`may_be_compiled_name`). The tree cannot resolve either
-/// name, so the refusal is sound, not exact: it refuses an attribute that is
-/// not `CompiledName`, passed a string or an argument the tree cannot read
-/// where `may_be_compiled_name` looks for one, and a pattern whose
-/// capitalised name resolves to a union case or a literal, binding nothing
-/// (#1553). It refuses at every version, as the checker's rule reads none,
-/// though the compilers that take a version below 8.0 predate the rule
-/// (#1554).
+/// One binding of a `let` group, with any attributes on any head. The
+/// checker of a recent compiler refuses `CompiledName` on a binding that
+/// binds several values, which it would give one compiled name (FS0755, a
+/// rule of the compiler, not of a language version: the oracle that grades
+/// F# 8.0 and later has it, the one below predates it); that is the
+/// compiler's to report. A compiler without the rule accepts it, then fails
+/// writing the assembly when two of the values have one type (a duplicate
+/// getter, FS2014, which #1554 probed by hand), and compiles it when they
+/// have different types, giving both getters the one name. No test here
+/// writes an assembly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding<V: Version> {
     attributes: Vec<Attribute<V>>,
@@ -549,36 +495,19 @@ pub struct Binding<V: Version> {
 }
 
 impl<V: Version> Binding<V> {
-    /// The binding, or why not and its parts back if F#'s checker refuses
-    /// it.
-    #[allow(clippy::type_complexity)]
+    /// The binding.
     pub fn new(
         attributes: Vec<Attribute<V>>,
         is_inline: bool,
         head: BindingHead<V>,
         body: Expr<V>,
-    ) -> Result<
-        Self,
-        (
-            DeclRefusal,
-            Box<(Vec<Attribute<V>>, bool, BindingHead<V>, Expr<V>)>,
-        ),
-    > {
-        if let BindingHead::Pattern(p) = &head
-            && may_bind_several(p.pat())
-            && may_be_compiled_name(&attributes)
-        {
-            return Err((
-                DeclRefusal::RenamesSeveralValues,
-                Box::new((attributes, is_inline, head, body)),
-            ));
-        }
-        Ok(Binding {
+    ) -> Self {
+        Binding {
             attributes,
             is_inline,
             head,
             body,
-        })
+        }
     }
 
     pub fn attributes(&self) -> &[Attribute<V>] {
@@ -672,10 +601,6 @@ pub enum DeclRefusal {
     /// operator through it, so a program can mean another without an error
     /// ([`ModuleDecls`]).
     UnmodelledName(Ident),
-    /// A pattern binding that may bind several values is marked by an
-    /// attribute that may be `CompiledName`, which can name only one
-    /// (FS0755) ([`Binding::new`]).
-    RenamesSeveralValues,
 }
 
 impl<V: Version> TypeDefn<V> {
@@ -1914,9 +1839,6 @@ enum Counted {
     /// binds is name resolution's business, as whether a name is bound at
     /// all is.
     Bound,
-    /// The names that may bind: every one, as an upper-case one binds unless
-    /// it resolves.
-    MayBeBound,
 }
 
 /// The names `pat` binds as `counted` reads them, or the first it binds
@@ -2018,7 +1940,7 @@ fn bound_apart<'a, V: Version + 'a>(
                     Counted::Bound if crate::names::leads_stably_uppercase(only.as_str()) => {
                         HashSet::new()
                     }
-                    Counted::Bound | Counted::MayBeBound => HashSet::from([only.clone()]),
+                    Counted::Bound => HashSet::from([only.clone()]),
                 },
                 _ => HashSet::new(),
             })),
@@ -2060,15 +1982,6 @@ fn bound_apart<'a, V: Version + 'a>(
     let [bound] = <[_; 1]>::try_from(sets)
         .unwrap_or_else(|sets| unreachable!("{} sets are left of the walk", sets.len()));
     Ok(bound)
-}
-
-/// Whether `pat` may bind several values, whatever is in scope: two or more
-/// of the names that may bind ([`Counted::MayBeBound`]); or one of them
-/// twice, which is a capitalised name bound twice (FS0038) unless it
-/// resolves, and then the pattern's other names may be several, which the
-/// count stopped short of.
-fn may_bind_several<V: Version>(pat: &Pat<V>) -> bool {
-    bound(pat, Counted::MayBeBound).map_or(true, |b| b.names.len() >= 2)
 }
 
 /// `a` and `b` together, or a name both hold. The smaller goes into the
