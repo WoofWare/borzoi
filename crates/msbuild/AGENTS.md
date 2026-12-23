@@ -10,8 +10,8 @@ layout — walks the real `Microsoft.Common.props` → `NuGet.props` chain,
 including the `Directory.Packages.props` central-package import.
 Self-contained: depends only on `roxmltree`, `self_cell` (which holds a
 parsed document beside its text, so the crate forbids `unsafe`) and
-`borzoi-verdict` (the defines and the `<ProjectReference>` list are published
-as its `Verdict`s, the walk's raw values only through
+`borzoi-verdict` (the Compile list, the defines and the `<ProjectReference>`
+list are published as its `Verdict`s, the walk's raw values only through
 `ParsedProject::best_guess`, #1112), and, behind
 `test-support` only, `borzoi-spawn` (the soundness sweep's FIFO watch holds
 the FIFO open while no child is launched). Intended to be reusable outside

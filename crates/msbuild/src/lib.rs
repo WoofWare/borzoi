@@ -1470,14 +1470,31 @@ pub enum ProjectReferencesUnknown<'a> {
     },
 }
 
+/// Why the walk does not commit to its Compile list
+/// ([`ParsedProject::compile_items`]): every cause it recorded, on the two
+/// channels it records them. Both may be empty where the walk doubted the
+/// list at a site that records no cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompileItemsUnknown<'a> {
+    /// The Compile items or groups whose `Condition` the walk could not
+    /// decide ([`ParsedProject::compile_condition_uncertainties`]).
+    pub conditions: &'a [CompileConditionUncertainty],
+    /// Every other recorded event that doubted the list
+    /// ([`ParsedProject::compile_item_uncertainties`]).
+    pub items: &'a [CompileItemUncertaintyCause],
+}
+
 /// The walk's own values for what [`ParsedProject`] publishes as verdicts,
 /// whether or not the build holds them: its best guess, for a consumer that
 /// serves one and says so.
 ///
 /// A consumer deciding anything on these reads the verdicts instead
-/// ([`ParsedProject::define_constants`], [`ParsedProject::project_references`]).
+/// ([`ParsedProject::compile_items`], [`ParsedProject::define_constants`],
+/// [`ParsedProject::project_references`]).
 #[derive(Debug, Clone, Copy)]
 pub struct BestGuess<'a> {
+    /// The Compile items the walk holds, in compile order.
+    pub compile_items: &'a [ResolvedItem],
     /// The `DefineConstants` list the walk holds.
     pub define_constants: &'a [String],
     /// The `<ProjectReference>` items the walk holds.
@@ -1485,6 +1502,30 @@ pub struct BestGuess<'a> {
 }
 
 impl ParsedProject {
+    /// The Compile items in compile order ([`Self::items`]), when the walk
+    /// commits to them; otherwise every cause it recorded for not doing so
+    /// ([`CompileItemsUnknown`]).
+    ///
+    /// `Certain` is the evaluated Compile list of the project's documents,
+    /// in the order the F# targets hand it to the compiler. A `<Target>` that
+    /// adds sources at build time (the SDK's `AssemblyInfo`, generators) is
+    /// out of contract, as [`Self::items_uncertain`] documents.
+    pub fn compile_items(&self) -> Verdict<&[ResolvedItem], CompileItemsUnknown<'_>> {
+        if self.items_uncertain {
+            Verdict::Unknown(CompileItemsUnknown {
+                conditions: &self.compile_condition_uncertainties,
+                items: &self.compile_item_uncertainties,
+            })
+        } else {
+            debug_assert!(
+                self.compile_condition_uncertainties.is_empty()
+                    && self.compile_item_uncertainties.is_empty(),
+                "every recorded Compile cause doubts the list"
+            );
+            Verdict::Certain(&self.items)
+        }
+    }
+
     /// The F# preprocessor symbols of the evaluated `$(DefineConstants)`,
     /// when the walk commits to them; otherwise why it does not (every
     /// recorded cause, never none).
@@ -1536,6 +1577,7 @@ impl ParsedProject {
     /// whether or not the build holds them ([`BestGuess`]).
     pub fn best_guess(&self) -> BestGuess<'_> {
         BestGuess {
+            compile_items: &self.items,
             define_constants: &self.define_constants,
             project_references: &self.project_references,
         }

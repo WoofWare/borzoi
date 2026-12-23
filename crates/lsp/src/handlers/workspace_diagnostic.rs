@@ -51,6 +51,8 @@ use crate::observed::Unobserved;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use borzoi_verdict::Verdict;
+
 use lsp_types::{
     WorkspaceDiagnosticParams, WorkspaceDiagnosticReport, WorkspaceDiagnosticReportResult,
     WorkspaceDocumentDiagnosticReport,
@@ -59,6 +61,7 @@ use lsp_types::{
 use crate::handlers::diagnostic::{FileOutcome, diagnose_file};
 use crate::handlers::preferred_uri;
 use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
+use crate::project_deferral::ProjectEvaluation;
 use crate::pull::{workspace_entry, workspace_unchanged};
 use crate::server::State;
 use crate::workspace::{ProjectsGeneration, ShownBuffers};
@@ -314,8 +317,9 @@ fn diagnose(
 /// spellings of one physical file share a single owner — to the project it was
 /// read out of, for the linked-file symbol refinement
 /// (`Workspace::symbols_for_linked`). Only a project whose `<Compile>` list is
-/// trustworthy (`!items_uncertain`) is recorded — an uncertain list may retain
-/// an item MSBuild would have removed, so it proves nothing about ownership
+/// trustworthy (its served Compile verdict is `Certain`) is recorded — an
+/// uncertain list may retain an item MSBuild would have removed, or be a
+/// discarded inner build's stand-in, so it proves nothing about ownership
 /// (the same gate `Workspace::membership` applies; the consumer re-checks, so
 /// this is a filter, not the soundness boundary). When several such projects
 /// list one file, the first to be enumerated wins; the enumerate pass visits
@@ -328,9 +332,21 @@ fn enumerate_project(
     linking: &mut HashMap<PathKey, PathBuf>,
 ) {
     files.push(lexically_normalize(project));
-    if let Some(parsed) = state.workspace.project(project) {
-        let trustworthy = !parsed.items_uncertain;
-        for item in &parsed.items {
+    if let ProjectEvaluation::Evaluated {
+        parsed, compile, ..
+    } = state.workspace.project_evaluation(project)
+    {
+        let trustworthy = matches!(compile, Verdict::Certain(_));
+        // Every file the walk lists is diagnosed, each on its own account,
+        // whether or not the list is the build's: an uncertain project's
+        // files still want their single-file diagnostics. Only a `Certain`
+        // list links a file to the project.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an uncertain list's files are still diagnosed one by one; only a Certain list links them"
+        )]
+        let listed = parsed.best_guess().compile_items;
+        for item in listed {
             let file = lexically_normalize(&item.include);
             if trustworthy {
                 linking
@@ -614,11 +630,11 @@ mod tests {
 
     /// The linking project's defines apply only when its `<Compile>` list is
     /// trustworthy. Here a skipped item-affecting construct (a `<Compile
-    /// Remove>` behind an unevaluable property-function condition) flips
-    /// `items_uncertain`, so the listed item proves nothing — the file keeps
+    /// Remove>` behind an unevaluable property-function condition) doubts the
+    /// Compile verdict, so the listed item proves nothing — the file keeps
     /// the implicit symbol set, and its `#else` branch errors.
     #[test]
-    fn items_uncertain_linking_project_does_not_donate_defines() {
+    fn an_uncertain_compile_list_does_not_donate_defines() {
         let tmp = TempDir::new().unwrap();
         let shared = tmp.path().join("Shared");
         let proj_a = tmp.path().join("ProjA");
@@ -645,7 +661,7 @@ mod tests {
             !full_items(&result, "Foo.fs")
                 .expect("a report for Foo.fs")
                 .is_empty(),
-            "an items_uncertain project must not donate its defines: {result:?}"
+            "a project with an uncertain Compile list must not donate its defines: {result:?}"
         );
     }
 
@@ -992,9 +1008,17 @@ mod tests {
             let mut linking: HashMap<PathKey, PathBuf> = HashMap::new();
             for proj in projects {
                 files.push(lexically_normalize(proj));
-                if let Some(parsed) = state.workspace.project(proj) {
-                    let trustworthy = !parsed.items_uncertain;
-                    for item in &parsed.items {
+                if let ProjectEvaluation::Evaluated {
+                    parsed, compile, ..
+                } = state.workspace.project_evaluation(proj)
+                {
+                    let trustworthy = matches!(compile, Verdict::Certain(_));
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "the reference enumerates as the sweep does"
+                    )]
+                    let listed = parsed.best_guess().compile_items;
+                    for item in listed {
                         let file = lexically_normalize(&item.include);
                         if trustworthy {
                             linking

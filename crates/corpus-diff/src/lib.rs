@@ -24,14 +24,14 @@ use borzoi_spawn::{BoundedCommand, ChildFailure};
 
 use borzoi::handlers::{served_resolution_with_range, smallest_resolution_with_range};
 use borzoi::project_assets::{resolve_assemblies_for_tfm, resolve_assemblies_root_only};
-use borzoi::project_deferral::ProjectEvaluation;
+use borzoi::project_deferral::{CompileUnknown, ProjectEvaluation};
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscoveryEnv};
 use borzoi::semantic::{ProjectParses, SemanticState};
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::{
     CompileConditionReason, CompileItemUncertaintyCause, CompileItemUncertaintyCauseKind,
-    Diagnostic, DiagnosticKind, DiagnosticOrigin, ImportFailReason, ParsedProject, SdkVersion,
-    StructuralCompileItemUncertainty, VersionSpec,
+    CompileItemsUnknown, Diagnostic, DiagnosticKind, DiagnosticOrigin, ImportFailReason,
+    ParsedProject, SdkVersion, StructuralCompileItemUncertainty, VersionSpec,
 };
 use borzoi_sema::test_support::binder_completeness::{
     OracleBinder, OracleBinderClass, UnmodelledBinder, unmodelled_binders,
@@ -303,13 +303,32 @@ pub fn load_lsp_project_with_options(
         .project(project)
         .cloned()
         .ok_or(LoadSkip::ProjectEvaluationFailed)?;
-    if parsed.items_uncertain {
-        return Err(LoadSkip::ItemsUncertain {
-            details: items_uncertainty_details(&parsed),
-        });
-    }
-    // The served build's defines, as the LSP takes them: the evaluator's
-    // verdict with the served-build facts folded in.
+    // The served build's Compile items and defines, as the LSP takes them:
+    // the evaluator's verdicts with the served-build facts folded in. Never
+    // the evaluator's own verdict on `parsed`, which cannot see an inner
+    // build the workspace discarded.
+    let compile_files = match workspace.project_evaluation(project) {
+        ProjectEvaluation::Evaluated {
+            compile: Verdict::Certain(items),
+            ..
+        } => items.len(),
+        ProjectEvaluation::Evaluated {
+            compile: Verdict::Unknown(unknown),
+            ..
+        } => {
+            let causes = match unknown {
+                CompileUnknown::Evaluation(causes) => causes,
+                CompileUnknown::InnerBuildDiscarded => CompileItemsUnknown {
+                    conditions: &[],
+                    items: &[],
+                },
+            };
+            return Err(LoadSkip::ItemsUncertain {
+                details: items_uncertainty_details(&parsed, causes),
+            });
+        }
+        ProjectEvaluation::Failed => return Err(LoadSkip::ProjectEvaluationFailed),
+    };
     let define_constants = match workspace.project_evaluation(project) {
         ProjectEvaluation::Evaluated {
             defines: Verdict::Certain(defines),
@@ -326,10 +345,10 @@ pub fn load_lsp_project_with_options(
         ProjectEvaluation::Failed => return Err(LoadSkip::ProjectEvaluationFailed),
     };
     if let Some(max_files) = options.limits.max_files
-        && parsed.items.len() > max_files.get()
+        && compile_files > max_files.get()
     {
         return Err(LoadSkip::TooManyFiles {
-            files: parsed.items.len(),
+            files: compile_files,
             max_files,
         });
     }
@@ -447,15 +466,21 @@ fn fcs_extra_refs(
     Ok((refs, status))
 }
 
-fn items_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
-    let causes = parsed
-        .compile_item_uncertainties
+/// The details of a Compile list the LSP does not take: the evaluator's
+/// recorded `causes` (none for a discarded inner build), and otherwise the
+/// diagnostics of `parsed` that may explain it.
+fn items_uncertainty_details(
+    parsed: &ParsedProject,
+    unknown: CompileItemsUnknown<'_>,
+) -> LoadUncertaintyDetails {
+    let causes = unknown
+        .items
         .iter()
         .take(3)
         .map(render_compile_item_uncertainty_cause)
         .collect::<Vec<_>>();
-    let compile_conditions = parsed
-        .compile_condition_uncertainties
+    let compile_conditions = unknown
+        .conditions
         .iter()
         .take(3)
         .map(render_compile_condition_uncertainty)
@@ -479,12 +504,9 @@ fn items_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
         .take(3)
         .map(|diag| render_msbuild_diagnostic(diag))
         .collect();
-    let omitted_details = parsed.compile_item_uncertainties.len().saturating_sub(3)
+    let omitted_details = unknown.items.len().saturating_sub(3)
         + diagnostics_source.len().saturating_sub(3)
-        + parsed
-            .compile_condition_uncertainties
-            .len()
-            .saturating_sub(3);
+        + unknown.conditions.len().saturating_sub(3);
     LoadUncertaintyDetails {
         causes,
         compile_conditions,
