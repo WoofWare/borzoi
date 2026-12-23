@@ -162,7 +162,7 @@ impl<'src> Parser<'src> {
     }
 
     /// The end of the last significant raw token the parser has consumed.
-    fn prev_significant_raw_end(&self) -> Option<usize> {
+    pub(super) fn prev_significant_raw_end(&self) -> Option<usize> {
         self.raw_tokens
             .items(..self.raw_pos)
             .rev()
