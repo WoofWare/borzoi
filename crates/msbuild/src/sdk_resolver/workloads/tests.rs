@@ -1256,12 +1256,15 @@ fn unreadable_band_directory_degrades() {
     manifest(root, "10.0.300", "w.workload", "1.0.0");
     let band_dir = root.join("sdk-manifests/10.0.300");
 
-    let result = with_dir_mode(&band_dir, 0o000, || {
-        resolve_targets(root, &version_dir, &no_user_env())
+    let (unreadable, result) = with_dir_mode(&band_dir, 0o000, || {
+        (
+            host_fs::read_dir(&band_dir).is_err(),
+            resolve_targets(root, &version_dir, &no_user_env()),
+        )
     });
     // Root bypasses permission bits; only assert degrade when the
-    // chmod actually bit (it does everywhere we run tests).
-    if host_fs::read_dir(&band_dir).is_err() {
+    // chmod actually bit.
+    if unreadable {
         assert!(matches!(
             result.unwrap_err(),
             SdkResolveError::UnsupportedLayout { .. }

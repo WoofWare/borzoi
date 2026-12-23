@@ -96,12 +96,9 @@ pub enum SdkResolveError {
         spec: VersionSpec,
         available: Vec<SdkVersion>,
     },
-    /// The SDK is a resolver-backed locator (the workload locators) and
-    /// was recognised, but the on-disk state is outside the layout
-    /// envelope [`workloads`] can resolve *exactly* — a workload set,
-    /// an install-state pin, ambiguous manifest versions, a user-local
-    /// install with no supplied root. Resolving approximately could
-    /// import the wrong file set, so the resolver declines (the
+    /// The resolver recognised the SDK but cannot say exactly what
+    /// MSBuild would load; `reason` says why. Resolving approximately
+    /// could import the wrong file set, so the resolver declines (the
     /// "degrade, don't guess" rule).
     UnsupportedLayout { reason: String },
 }

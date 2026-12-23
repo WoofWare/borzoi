@@ -180,15 +180,11 @@ pub enum DiagnosticKind {
         spec: VersionSpec,
         available: Vec<SdkVersion>,
     },
-    /// A resolver-backed locator SDK (the workload locators) was
-    /// encountered and the resolver recognised it, but the on-disk
-    /// state is outside the layout envelope it can resolve *exactly* —
-    /// a workload set, an install-state pin, ambiguous manifest
-    /// versions, a user-local install we weren't given a root for.
-    /// Resolving approximately could import the wrong file set, so the
-    /// resolver declines instead (the "degrade, don't guess" rule) and
-    /// the walker treats the import like a failed one. `reason` is a
-    /// short human-readable description of the envelope violation.
+    /// The SDK was recognised, but what MSBuild would load from it cannot
+    /// be said exactly; `reason` says why. Resolving approximately could
+    /// import the wrong file set, so the import is declined instead (the
+    /// "degrade, don't guess" rule) and the walker treats it like a
+    /// failed one.
     SdkResolutionUnsupported { name: String, reason: String },
     /// `<Project Sdk="X">` or `<Import Sdk="X" .../>` was encountered and
     /// the caller supplied no SDK resolver: the pure

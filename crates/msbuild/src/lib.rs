@@ -1,21 +1,16 @@
-//! Parser for MSBuild `.fsproj` files, narrowly scoped to extracting the
-//! source-file compile order an F# project would feed to the compiler.
+//! Evaluator for MSBuild `.fsproj` files, scoped to what an F# language
+//! server needs: the source-file compile order, the evaluated properties,
+//! the defines and the `<ProjectReference>` list.
 //!
-//! See `docs/completed/fsproj-parser-plan.md` for design rationale. This module
-//! implements phases 1–3: a two-pass evaluation (properties finalise
-//! before any item evaluates, matching MSBuild's pass ordering) that
-//! pulls out
-//! `<Compile>` / `<CompileBefore>` / `<CompileAfter>` items, applies
-//! F#'s `CompileOrder` metadata ordering, evaluates
-//! `<PropertyGroup>` writes with `$(Name)` substitution, and gates
-//! every condition-bearing construct on the subset of `Condition`
-//! syntax described in plan D5 (string equality with `==` / `!=`,
-//! `And` / `Or`, parens, `true` / `false`, plus `$(...)` substitution
-//! inside string literals). It does NOT expand globs, does NOT follow
-//! `<Import>`, does NOT model property functions
-//! (`$([Type]::Method(...))`), and does NOT resolve item-list or
-//! metadata references. Anything we'd need one of those for emits a
-//! [`Diagnostic`] and sets [`ParsedProject::is_partial`].
+//! See `docs/completed/fsproj-parser-plan.md` for design rationale. An
+//! evaluation runs MSBuild's passes in order (properties finalise before
+//! any item evaluates), follows `<Import>`s (the SDK's too, through a
+//! caller-supplied [`SdkResolver`]), expands globs (through a
+//! [`GlobResolver`]), evaluates the `Condition` syntax and the property
+//! functions it models, and applies F#'s `CompileOrder` metadata. Where it
+//! meets something it does not model it emits a [`Diagnostic`] and declines:
+//! [`ParsedProject::is_partial`] is set, and each answer the construct could
+//! change reads as uncertain rather than as a guess.
 
 // `document`'s self-reference is `self_cell`'s; nothing here needs its own.
 #![forbid(unsafe_code)]
@@ -175,11 +170,10 @@ impl From<SdkPaths> for SdkResolution {
 ///   versions. Remediation: install a matching version, or relax
 ///   the constraint.
 /// - `Err(SdkResolveError::UnsupportedLayout { .. })` →
-///   [`DiagnosticKind::SdkResolutionUnsupported`]: the SDK is a
-///   resolver-backed locator whose on-disk state is outside the
-///   layout envelope we can resolve exactly (workload sets, install
-///   state, ambiguous manifest versions, …). Remediation: none —
-///   this is the deliberate "degrade, don't guess" path.
+///   [`DiagnosticKind::SdkResolutionUnsupported`]: the resolver
+///   recognised the SDK but cannot say exactly what MSBuild would load;
+///   `reason` says why. Remediation: none — this is the deliberate
+///   "degrade, don't guess" path.
 ///
 /// In all error cases the walker walks the body without the SDK's files, so
 /// it reaches none of the SDK's `Directory.Build.*` import points, and
