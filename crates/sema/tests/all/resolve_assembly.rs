@@ -638,8 +638,8 @@ fn bare_constructor_defers_when_shadowed_or_not_constructible() {
     //   - a *provisional* uppercase parameter `(Thing: int)` binds the RHS `Thing`
     //     in FCS, though the resolution pass drops the would-be binder so `lookup`
     //     misses — the binder-name pre-scan still sees it;
-    //   - an `extern` prototype, which has no pattern for the binder walk and is
-    //     deliberately never interned, so the pre-scan reads its name directly.
+    //   - an `extern` prototype, a value the frame holds, whose name the
+    //     pre-scan also reads directly (it has no pattern for the binder walk).
     // `resolve_assembly_diff`'s `bare_constructor_fallback_is_sound_under_every_
     // shadowing_declaration` sweeps these forms against FCS systematically; these
     // arms pin the specific channels without needing the oracle.

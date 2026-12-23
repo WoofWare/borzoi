@@ -713,13 +713,13 @@ fn a_self_open_in_a_later_file_re_adds_an_earlier_files_auto_open_value() {
 }
 
 /// The re-add above after an `open` that raised a generation barrier (`H`'s
-/// `extern`): the replayed fold is written at the explicit `open N`'s
+/// `[<AutoOpen>]` type, whose statics the walk does not list): the replayed fold is written at the explicit `open N`'s
 /// generation, so `A.x` stands over the barrier as it would had `open N`
 /// folded the namespace afresh. Replayed at the generation the block recorded
 /// it at, it would be stale behind the barrier and the use would decline.
 #[test]
 fn a_self_open_after_a_barrier_re_adds_at_its_own_generation() {
-    let src0 = "namespace N\n\n[<AutoOpen>]\nmodule A =\n    let x = 1\n\nmodule H =\n    extern int z(int a)\n";
+    let src0 = "namespace N\n\n[<AutoOpen>]\nmodule A =\n    let x = 1\n\nmodule H =\n    [<AutoOpen>]\n    type T =\n        static member z = 1\n";
     let src1 =
         "namespace N\n\nmodule Client =\n    let x = 2\n    open H\n    open N\n    let y = x\n";
     let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
@@ -751,24 +751,50 @@ fn a_self_open_after_a_barrier_re_adds_at_its_own_generation() {
 }
 
 /// The re-add above when the earlier file's `[<AutoOpen>]` module declares
-/// `x` as an `extern`, a value the walk does not model: the replayed fold
-/// marks the name, so the use must not commit to `Client`'s local `x`. FCS
-/// binds the `extern`.
+/// `x` as an `extern`: the replayed fold brings it over `Client`'s local `x`,
+/// and the use commits to the prototype, as FCS binds it.
 #[test]
 fn a_self_open_re_adds_an_earlier_files_extern_over_a_local() {
     let src0 = "namespace N\n\n[<AutoOpen>]\nmodule B =\n    extern int x(int a)\n";
     let src1 = "namespace N\n\nmodule Client =\n    let x = 2\n    open N\n    let y = x\n";
     let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert_cross_file_use(&proj, 1, src1, "x", 0, src0, "x(");
+}
 
-    let i = src1.rfind('x').expect("`x` use");
+/// `use_text`'s last occurrence in `src` (file `file`) commits to the binder
+/// at `def_text`'s first occurrence in `def_src` (file `def_file`).
+fn assert_cross_file_use(
+    proj: &borzoi_sema::ResolvedProject,
+    file: usize,
+    src: &str,
+    use_text: &str,
+    def_file: usize,
+    def_src: &str,
+    def_text: &str,
+) {
+    let i = src.rfind(use_text).expect("the use");
     let use_range = TextRange::new(
         u32::try_from(i).unwrap().into(),
-        u32::try_from(i + 1).unwrap().into(),
+        u32::try_from(i + use_text.len()).unwrap().into(),
     );
-    let res = proj.file(1).resolution_at(use_range);
-    assert!(
-        !matches!(res, Some(Resolution::Local(_) | Resolution::Item(_))),
-        "the replayed fold's `extern x` must hide Client's earlier `x`, got {res:?}"
+    let res = proj
+        .file(file)
+        .resolution_at(use_range)
+        .unwrap_or_else(|| panic!("no resolution at {use_text:?}"));
+    let (file_idx, def) = proj
+        .item_def(res)
+        .unwrap_or_else(|| panic!("{use_text:?} names no item, got {res:?}"));
+    let di = def_src.find(def_text).expect("the binder");
+    assert_eq!(
+        (file_idx, def.range),
+        (
+            def_file,
+            TextRange::new(
+                u32::try_from(di).unwrap().into(),
+                u32::try_from(di + use_text.len()).unwrap().into(),
+            )
+        ),
+        "{use_text:?} commits to the wrong binder"
     );
 }
 
@@ -979,16 +1005,12 @@ fn a_plain_augmented_member_does_not_shadow_a_direct_case() {
 }
 
 /// An `[<AutoOpen>]` submodule contributes an **`extern`** value `X` in a later
-/// file (file2) — a value-namespace name sema does not intern, so it is invisible
-/// to the straddle fold's per-name file provenance. With an auto-open `A` in
-/// file0 and the namespace's own direct `exception X` in file1, FCS binds file2's
-/// `N.A.X` after `open N` (the latest auto-open value). The fold's `value_slot`
-/// for `X` would understate to file0 (the extern unseen) and wrongly commit
-/// file1's direct exception — so an extern-bearing module is marked hidden,
-/// making the straddle DEFER (codex review of the straddle slice). Sound: FCS
-/// resolves it, we decline; never a wrong target.
+/// file (file2). With an auto-open `A` in file0 and the namespace's own direct
+/// `exception X` in file1, FCS binds file2's `N.A.X` after `open N` (the
+/// latest auto-open value): the extern is a listed value of `A`, so the
+/// straddle fold's per-name file provenance sees it and commits to it.
 #[test]
-fn an_extern_bearing_auto_open_submodule_defers_the_straddle() {
+fn an_extern_bearing_auto_open_submodule_commits_the_straddle_to_the_extern() {
     let src0 = "namespace N\n\n[<AutoOpen>]\nmodule A =\n    let Dummy = 0\n";
     let src1 = "namespace N\n\nexception X of int\n";
     let src2 = "namespace N\n\n[<AutoOpen>]\nmodule A =\n    extern int X()\n";
@@ -1002,18 +1024,7 @@ fn an_extern_bearing_auto_open_submodule_defers_the_straddle() {
         ],
         &AssemblyEnv::default(),
     );
-    let i = src3.rfind("X").expect("`X` use");
-    let use_range = TextRange::new(
-        u32::try_from(i).unwrap().into(),
-        u32::try_from(i + 1).unwrap().into(),
-    );
-    match proj.file(3).resolution_at(use_range) {
-        None | Some(Resolution::Deferred(_)) => {}
-        other => panic!(
-            "an unindexed `extern` in a later auto-open fragment must not let the \
-             straddle commit the direct case — got {other:?}"
-        ),
-    }
+    assert_cross_file_use(&proj, 3, src3, "X", 2, src2, "X(");
 }
 
 /// **S1 in the constructor namespace**: the namespace's own direct `exception
@@ -1503,4 +1514,124 @@ fn a_value_in_a_private_module_is_not_recovered_through_a_collapsed_open() {
              through a collapsed `open` — FCS leaves `X` unbound; got {other:?}"
         ),
     }
+}
+
+/// A named `extern` prototype directly in a module is a value of the module:
+/// a later call resolves to the prototype's name, as FCS binds it
+/// (`binder_site_grid`'s `extern_name` row).
+#[test]
+fn a_call_to_an_extern_resolves_to_its_prototype() {
+    assert_use(
+        "module M\n[<System.Runtime.InteropServices.DllImport(\"x\")>]\nextern int f(int y)\nlet g = f 1\n",
+        "f",
+        1,
+        0,
+    );
+}
+
+/// A later file reaches a module's `extern` through an `open`, as it reaches
+/// a `let` function.
+#[test]
+fn extern_through_an_open() {
+    let src1 =
+        "module Native\n[<System.Runtime.InteropServices.DllImport(\"x\")>]\nextern int f(int y)\n";
+    let src2 = "module Other\nopen Native\nlet g = f 1\n";
+    let proj = resolve_project(&[impl_file(src1), impl_file(src2)], &AssemblyEnv::default());
+    let i = src2.rfind('f').expect("the call");
+    let res = proj
+        .file(1)
+        .resolution_at(TextRange::new(
+            u32::try_from(i).unwrap().into(),
+            u32::try_from(i + 1).unwrap().into(),
+        ))
+        .expect("a resolution at the call");
+    let (file_idx, def) = proj.item_def(res).expect("the call names an item");
+    assert_eq!(file_idx, 0);
+    let di = src1.find("f(").expect("the prototype's name");
+    assert_eq!(
+        def.range,
+        TextRange::new(
+            u32::try_from(di).unwrap().into(),
+            u32::try_from(di + 1).unwrap().into(),
+        )
+    );
+}
+
+/// A `private` extern, whose modifier sits after the return type, is usable in
+/// its own module and reached by no later file's `open`.
+#[test]
+fn a_private_extern_stays_in_its_module() {
+    let src1 = "module Native\n[<System.Runtime.InteropServices.DllImport(\"x\")>]\nextern nativeint private f(int y)\nlet g = f 1\n";
+    let src2 = "module Other\nopen Native\nlet h = f 2\n";
+    let proj = resolve_project(&[impl_file(src1), impl_file(src2)], &AssemblyEnv::default());
+    let own = src1.rfind("f 1").expect("the own call");
+    let own_res = proj
+        .file(0)
+        .resolution_at(TextRange::new(
+            u32::try_from(own).unwrap().into(),
+            u32::try_from(own + 1).unwrap().into(),
+        ))
+        .expect("the own call resolves");
+    assert!(proj.item_def(own_res).is_some(), "the own call commits");
+    let i = src2.rfind('f').expect("the outside call");
+    let res = proj.file(1).resolution_at(TextRange::new(
+        u32::try_from(i).unwrap().into(),
+        u32::try_from(i + 1).unwrap().into(),
+    ));
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))),
+        "a private extern must not commit from outside its module, got {res:?}"
+    );
+}
+
+/// Inference reads an extern's type as unknown: neither the prototype, nor a
+/// call to it, nor a value bound to the call, nor the item a later file reads
+/// is given a type.
+#[test]
+fn inference_types_nothing_through_an_extern() {
+    use borzoi_sema::{infer_project, resolve_project_files};
+    let src1 = "module Native\n[<System.Runtime.InteropServices.DllImport(\"x\")>]\nextern int f(int y)\nlet g = f 1\n";
+    let src2 = "module Other\nopen Native\nlet h = f 2\n";
+    let files =
+        crate::resolve_signatures::project(&[("/p/Native.fs", src1), ("/p/Other.fs", src2)]);
+    let env = AssemblyEnv::default();
+    let resolved = resolve_project_files(&files, &env);
+    let inferred = infer_project(&files, &resolved, &env);
+    for (idx, src, names) in [
+        (0, src1, &["f", "g", "f 1"][..]),
+        (1, src2, &["h", "f 2"][..]),
+    ] {
+        let file = inferred.file(idx).expect("inferred");
+        for name in names {
+            let at = src.rfind(name).expect("present");
+            let range = TextRange::new(
+                u32::try_from(at).unwrap().into(),
+                u32::try_from(at + name.len()).unwrap().into(),
+            );
+            assert!(
+                file.type_at(range).is_none(),
+                "{name:?} in file {idx} is typed {:?}",
+                file.type_at(range)
+            );
+        }
+        if let Some((id, ty)) = file.def_types().iter().next() {
+            panic!(
+                "a binder of file {idx} at {:?} is typed {ty:?}",
+                resolved.file(idx).def(*id).range
+            );
+        }
+    }
+    let at = src2.rfind('f').expect("the call");
+    let res = resolved.file(1).resolution_at(TextRange::new(
+        u32::try_from(at).unwrap().into(),
+        u32::try_from(at + 1).unwrap().into(),
+    ));
+    let Some(Resolution::Item(item)) = res else {
+        panic!("the call commits to the extern's item, got {res:?}");
+    };
+    assert!(
+        inferred.item_type(item).is_err(),
+        "the extern's item is typed {:?}",
+        inferred.item_type(item)
+    );
 }

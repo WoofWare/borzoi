@@ -978,12 +978,7 @@ const ROWS: &[Row] = &[
               let a = Some 1\n\
               let b = None\n",
         probes: &[
-            defer(
-                "Some",
-                1,
-                "proj:UcR29.Some:member",
-                "an extern prototype is a value binder the walk does not intern",
-            ),
+            commit("Some", 1, "proj:UcR29.Some:member"),
             commit("None", 0, NONE),
         ],
     },

@@ -88,10 +88,10 @@ const NAME: &str = "Nn";
 /// How a fold-back fragment contributes [`NAME`].
 ///
 /// Each variant is a distinct *enumerability* class for the fold, which is what
-/// makes it worth a row: [`Member::Value`] is pushed by `open_module_values`,
-/// [`Member::ActivePattern`] and [`Member::Extern`] cannot be pointed at and are
-/// declined by name, [`Member::TypeCtor`] evicts a same-named value from FCS's
-/// unqualified slot, and [`Member::NestedAuto`] arrives through a second fold.
+/// makes it worth a row: [`Member::Value`] and [`Member::Extern`] are pushed by
+/// `open_module_values`, [`Member::ActivePattern`] is a pattern-only item,
+/// [`Member::TypeCtor`] evicts a same-named value from FCS's unqualified slot,
+/// and [`Member::NestedAuto`] arrives through a second fold.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Member {
     /// `let Nn = 1` — the plainly enumerable case.
@@ -105,7 +105,7 @@ enum Member {
     /// no result to bind, so the pattern probe needs no argument. Not a
     /// value at all to FCS, and not interned as a binder by sema.
     ActivePattern,
-    /// `extern int Nn()` — a value-namespace name sema does not intern.
+    /// `extern int Nn()` — a value of the module, as a `let` function is.
     Extern,
     /// `type Nn() = class end` — a constructible type, which takes FCS's
     /// unqualified slot from a same-named value.
