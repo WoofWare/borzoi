@@ -1005,6 +1005,10 @@ fn project_files(written: &[(PathBuf, String)]) -> Vec<ProjectFile> {
     let parsed: Vec<(SourceFile, SyntaxRecovery)> = written
         .iter()
         .map(|(_, src)| {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a test's parse of its own fixture"
+            )]
             let p = parse(src);
             assert!(p.errors.is_empty(), "{src}\n{:?}", p.errors);
             let recovery = SyntaxRecovery::of(&p);

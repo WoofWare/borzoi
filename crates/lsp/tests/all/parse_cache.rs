@@ -8,10 +8,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use borzoi::cst_panic_safe::parse_with_symbols;
+use borzoi::cst_panic_safe::parse_kind_with_symbols;
 use borzoi::semantic::ProjectParses;
 use borzoi::server::State;
 use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::parser::FileKind;
 use borzoi_cst::syntax::Structure;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use lsp_types::Uri;
@@ -67,18 +68,15 @@ fn snapshot(p: &ProjectParses) -> Vec<(PathBuf, String, Structure)> {
 fn syntax_node_equality_is_identity_not_structural() {
     let src = "let a = 1\n";
     let syms = HashSet::new();
-    let f1 = ImplFile::cast(
-        parse_with_symbols(src, &syms, LanguageVersion::DEFAULT)
-            .unwrap()
-            .root,
-    )
-    .unwrap();
-    let f2 = ImplFile::cast(
-        parse_with_symbols(src, &syms, LanguageVersion::DEFAULT)
-            .unwrap()
-            .root,
-    )
-    .unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "two parses of one text, apart from the memo's reuse"
+    )]
+    let [f1, f2] = [(); 2].map(|()| {
+        let parse =
+            parse_kind_with_symbols(src, &syms, LanguageVersion::DEFAULT, FileKind::Impl).unwrap();
+        ImplFile::cast(parse.root).unwrap()
+    });
     assert_ne!(
         f1.syntax(),
         f2.syntax(),

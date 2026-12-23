@@ -731,6 +731,10 @@ mod tests {
     #[test]
     fn qualified_leaf_and_head_are_both_classified() {
         let text = "type Color = Red = 0 | Green = 1\nlet c = Color.Red\n";
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's parse of its own fixture"
+        )]
         let parse = borzoi_cst::parser::parse(text);
         let recovery = SyntaxRecovery::without_inference();
         let file = ImplFile::cast(parse.root).expect("impl file");

@@ -75,6 +75,22 @@ disallowed-methods = [
     # `#[expect(clippy::disallowed_methods, reason = "…")]` saying so.
     { path = "borzoi::vfs::Vfs::get", reason = "the buffer under this exact URI need not be the text a fold read; take Vfs::request_text — see crates/lsp/clippy.toml" },
     { path = "borzoi::vfs::Vfs::document_text", reason = "the buffer under this exact URI need not be the text a fold read; take Vfs::request_text — see crates/lsp/clippy.toml" },
+    # A source is parsed once per text and inputs, and never unwinds into the
+    # request loop: `parses::ParseMemo` is the one place the server parses, and
+    # `cst_panic_safe` the one guard it parses under (#686). The memo's own
+    # parses, a parse at a version other than the file's, and a test's parse
+    # of its fixture carry `#[expect(clippy::disallowed_methods, reason = "…")]`
+    # saying why. These are the functions of `borzoi_cst` that parse a source;
+    # one added there is not banned until it is listed here.
+    { path = "borzoi_cst::parser::parse", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi_cst::parser::parse_sig", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi_cst::parser::parse_with_symbols", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi_cst::parser::parse_sig_with_symbols", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi_cst::parser::parse_with_options", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi_cst::parser::diagnostics_are_version_invariant", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi_cst::parser::diagnostics_are_invariant_over", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi::cst_panic_safe::parse_kind_with_symbols", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
+    { path = "borzoi::parses::SourceParse::new", reason = "parse a source through borzoi::parses::ParseMemo — see crates/lsp/clippy.toml" },
 ]
 
 # `lsp_types::Uri` wraps a `fluent_uri::Uri`, which caches its parsed

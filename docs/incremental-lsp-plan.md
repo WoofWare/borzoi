@@ -2049,7 +2049,9 @@ together) instead of parsing again.
   `SyntaxRecovery::of_guessed_version`'s two endpoint parses inside
   `borzoi-cst`. They run only for an untrusted project's flagged files and
   the single-file hover, their verdict is cached with the fold's entry, and
-  no other reader asks for a parse at those versions.
+  no other reader asks for a parse at those versions. Any other parse the
+  server makes outside the memo fails clippy: the crate's `clippy.toml` bans
+  the functions that parse, and each exempt site says why (#686).
 - **D2's parse key named provenance trust.** Trust is not an input of the
   parse; it decides only what the fold derives from it. So the memo keys on
   the parse's inputs, and the fold's cache adds the trust.

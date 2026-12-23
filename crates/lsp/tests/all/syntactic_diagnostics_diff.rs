@@ -121,6 +121,10 @@ fn census(
         symbols: &symbols_owned,
         lang,
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test's parse of its own fixture"
+    )]
     let raw = borzoi_cst::parser::parse_with_options(src, opts);
     if raw.errors.len() + raw.warnings.len() > parser.len() && !lexical.is_empty() {
         reached.dropped_by_overlap += 1;

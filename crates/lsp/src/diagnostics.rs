@@ -121,19 +121,18 @@ pub fn syntactic_diagnostics(source: &SourceParse) -> Vec<FileDiagnostics> {
     group_by_line_directives(diags, &preprocessed.line_directives)
 }
 
-/// [`syntactic_diagnostics`] of a fresh parse of `text`.
+/// [`syntactic_diagnostics`] of a fresh parse of `text`, for the tests: the
+/// server's own come from the memoised parse.
+#[cfg(any(test, feature = "test-support"))]
 pub fn grouped_diagnostics(
     text: &str,
     symbols: &HashSet<String>,
     kind: SourceKind,
     lang: LanguageVersion,
 ) -> Vec<FileDiagnostics> {
-    syntactic_diagnostics(&SourceParse::new(
-        Arc::from(text),
-        kind.file_kind(),
-        symbols,
-        lang,
-    ))
+    #[expect(clippy::disallowed_methods, reason = "a fresh parse, for the tests")]
+    let source = SourceParse::new(Arc::from(text), kind.file_kind(), symbols, lang);
+    syntactic_diagnostics(&source)
 }
 
 /// The preprocessor's diagnostics for `text` under `symbols` alone, from a
@@ -143,15 +142,17 @@ pub fn diagnostics_for(text: &str, symbols: &HashSet<String>) -> Vec<Diagnostic>
     preprocessor_diagnostics(&preprocess(text, symbols).errors, &LineIndex::new(text))
 }
 
-/// The parser's diagnostics for a fresh parse of `text`: the second of the
-/// two producers [`syntactic_diagnostics`] combines. A parser panic yields
-/// none.
+/// The parser's diagnostics for a fresh parse of `text`, for the tests: the
+/// second of the two producers [`syntactic_diagnostics`] combines. A parser
+/// panic yields none.
+#[cfg(any(test, feature = "test-support"))]
 pub fn parse_diagnostics(
     text: &str,
     symbols: &HashSet<String>,
     kind: SourceKind,
     lang: LanguageVersion,
 ) -> Vec<Diagnostic> {
+    #[expect(clippy::disallowed_methods, reason = "a fresh parse, for the tests")]
     let source = SourceParse::new(Arc::from(text), kind.file_kind(), symbols, lang);
     match source.parse() {
         Some(parse) => parser_diagnostics(parse, &parse.preprocessor.errors, &LineIndex::new(text)),

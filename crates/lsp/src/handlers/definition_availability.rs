@@ -398,6 +398,10 @@ mod tests {
     /// Parse + single-file-resolve `src`, returning the resolved file and its
     /// syntax root (owned, so it outlives the parse).
     fn resolve(src: &str) -> (ResolvedFile, SyntaxNode) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's parse of its own fixture"
+        )]
         let parse = borzoi_cst::parser::parse(src);
         let recovery = SyntaxRecovery::of(&parse);
         let file = ImplFile::cast(parse.root).expect("source parses as an impl file");

@@ -327,6 +327,10 @@ mod tests {
         let sources: Vec<SourceFile> = texts
             .iter()
             .map(|text| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a test's parse of its own fixture"
+                )]
                 let parse = borzoi_cst::parser::parse(text);
                 SourceFile::Impl(ImplFile::cast(parse.root).expect("an implementation file"))
             })
