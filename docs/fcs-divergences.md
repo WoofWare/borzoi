@@ -173,8 +173,6 @@ exists.
   generated→virtual remapping is implemented through `LineDirectiveStore`, but
   request handlers do not yet map virtual positions back to generated source
   coordinates. (`3c84c65`, remap follow-up)
-- **`#if` identifiers are ASCII-only** — FCS accepts Unicode identifiers
-  (letter/digit/`_`/`'`); the corpus is ASCII-only. (`b6c902a`)
 - **Directives are recognised in a dedicated layer**, not swallowed at the lexer
   under `Compiling | SkipTrivia` as FCS does (`#` lexes as `Hash`). (`4c10d1d`)
 

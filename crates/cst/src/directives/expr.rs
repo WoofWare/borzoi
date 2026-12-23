@@ -13,8 +13,9 @@
 //! Precedence (tightest → loosest): `!`, `&&`, `||`.
 //!
 //! The token set, per FCS's `src/Compiler/pplex.fsl`: `ID`, `!`, `&&`, `||`,
-//! `(`, `)`, EOF. Whitespace is space and tab only. A `//` starts a trailing
-//! comment that terminates the token stream. A `(*` anywhere in the
+//! `(`, `)`, EOF. An `ID` is an F# identifier, read by the lexer's own scan
+//! (`lexer::ident`). Whitespace is space and tab only. A `//` starts a
+//! trailing comment that terminates the token stream. A `(*` anywhere in the
 //! expression is a hard error.
 //!
 //! The caller is expected to have stripped the `#if` / `#elif` prefix
@@ -22,6 +23,8 @@
 //! lexer as the synthetic `PRELUDE` token.
 
 use std::fmt;
+
+use crate::lexer::ident::leading_ident;
 
 /// A parsed `#if` / `#elif` expression.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -274,18 +277,13 @@ impl<'a> Tokenizer<'a> {
                     Err(self.invalid_char_here())
                 }
             }
-            _ if is_ident_start(b) => {
-                let mut end = self.pos + 1;
-                while let Some(c) = self.input.as_bytes().get(end).copied()
-                    && is_ident_continue(c)
-                {
-                    end += 1;
+            _ => match leading_ident(self.rest()) {
+                Some(ident) => {
+                    self.pos += ident.len();
+                    Ok((Tok::Ident(ident), start))
                 }
-                let ident = &self.input[self.pos..end];
-                self.pos = end;
-                Ok((Tok::Ident(ident), start))
-            }
-            _ => Err(self.invalid_char_here()),
+                None => Err(self.invalid_char_here()),
+            },
         }
     }
 
@@ -300,19 +298,6 @@ impl<'a> Tokenizer<'a> {
             kind: ParseErrorKind::InvalidChar(ch),
         }
     }
-}
-
-/// F# `#if` identifiers follow F# identifier rules (Unicode letter / digit /
-/// `_` / `'`). Stage 1 restricts to ASCII; the corpus is ASCII-only and real
-/// `#if` symbols are conventionally ASCII (`DEBUG`, `NETSTANDARD`, etc.). If
-/// a later differential test against FCS diverges on a non-ASCII symbol,
-/// extend here with `unicode-ident` or similar.
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_'
-}
-
-fn is_ident_continue(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'\''
 }
 
 // ============================================================================
@@ -691,9 +676,10 @@ mod tests {
 
     // ---- property tests ----
 
-    /// Generates ASCII identifiers per the lexer's accepted shape.
+    /// Identifiers over a few characters of each class `lex.fsl` starts and
+    /// continues one with, ASCII and not.
     fn arb_ident() -> impl Strategy<Value = String> {
-        "[A-Za-z_][A-Za-z0-9_']{0,15}"
+        "[A-Za-z_É中Ⅷ][A-Za-z0-9_'É中Ⅷ\u{301}\u{663}\u{203f}\u{ad}]{0,15}"
     }
 
     fn arb_expr() -> impl Strategy<Value = Expr> {
@@ -763,11 +749,10 @@ mod tests {
             prop_assert_eq!(parsed, e);
         }
 
-        /// Totality: the parser never panics on arbitrary short ASCII input.
-        /// Stage 1 is restricted to ASCII; non-ASCII input is rejected as
-        /// `InvalidChar`, so an ASCII corpus is sufficient.
+        /// Totality: the parser never panics on arbitrary short input, half of
+        /// it drawn from ASCII, where every operator is.
         #[test]
-        fn parser_is_total_on_ascii(s in "[\\x09\\x20-\\x7e]{0,40}") {
+        fn parser_is_total(s in prop_oneof!["[\\x09\\x20-\\x7e]{0,40}", "(?s).{0,40}"]) {
             let _ = parse_if_expr(&s);
         }
 

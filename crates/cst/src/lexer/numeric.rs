@@ -20,9 +20,8 @@
 //! non-ASCII `\Nd` digit is an identifier character here, where FCS continues
 //! the literal with it (#1346).
 
-use logos::Logos;
-
 use super::Token;
+use super::ident::ident_char_run;
 
 /// What [`scan_numeric`] read, by the token it lexes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,25 +50,6 @@ enum NumericKind {
     IntDotDot,
     /// `(int | xint | float) ident_char+`.
     Malformed,
-}
-
-/// A run of `lex.fsl`'s `ident_char`: `letter`, `digit`, `\Pc`, `\Mn`, `\Mc`,
-/// `\Cf` and `'`, BMP only. The class is [`super::Token::Ident`]'s
-/// continuation class, which a unit test holds this one to over every BMP
-/// character.
-#[derive(Logos)]
-enum IdentChars {
-    #[regex(r"[[\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}']&&\x{0}-\x{FFFF}]+")]
-    Run,
-}
-
-/// The byte length of the run of `ident_char`s `text` opens with.
-pub(super) fn ident_char_run(text: &str) -> usize {
-    let mut lexer = IdentChars::lexer(text);
-    match lexer.next() {
-        Some(Ok(IdentChars::Run)) => lexer.span().end,
-        _ => 0,
-    }
 }
 
 /// The numeric lexeme at the start of `text`, which opens with an ASCII digit:
@@ -231,29 +211,9 @@ fn digits_end(b: &[u8], i: usize, is_digit: impl Fn(u8) -> bool) -> Option<usize
 
 #[cfg(test)]
 mod tests {
-    use logos::Logos;
     use proptest::prelude::*;
 
-    use super::{Token, ident_char_run, scan_numeric};
-
-    /// [`ident_char_run`]'s class is [`Token::Ident`]'s continuation class:
-    /// over every scalar value `c`, `x{c}` lexes as one identifier exactly
-    /// when `c` is an identifier character.
-    #[test]
-    fn ident_char_class_is_the_identifier_continuation_class() {
-        let mut differ = Vec::new();
-        for c in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
-            let text = format!("x{c}");
-            let mut lexer = Token::lexer(&text);
-            let continues =
-                matches!(lexer.next(), Some(Ok(Token::Ident(_)))) && lexer.span().end == text.len();
-            let s = c.to_string();
-            if continues != (ident_char_run(&s) == s.len()) {
-                differ.push(format!("U+{:04X}", u32::from(c)));
-            }
-        }
-        assert!(differ.is_empty(), "the classes differ at {differ:?}");
-    }
+    use super::scan_numeric;
 
     /// The scanner [`scan_numeric`] is held to: each rule read as the whole
     /// set of ends its regular expression can reach, and the malformed
