@@ -2,7 +2,7 @@
 //! half of the dispatch loop.
 
 use super::{
-    AddBlockEnd, Context, DummyInner, Filter, Opener, Step, TokenContent, TokenTup, Virtual,
+    AddBlockEnd, Context, DummyInner, Filter, Layout, Opener, Step, TokenContent, TokenTup, Virtual,
 };
 use crate::lexer::TokenKind;
 
@@ -650,15 +650,25 @@ impl<'a> Filter<'a> {
         // `ODUMMY TokenRExprParen` — so a paren-closer dedented past the
         // `let` anchor pops the LetDecl at the closer's range rather than
         // at the next real token. `isSemiSemi` short-circuits indentation
-        // entirely *for block lets only* — FCS L1939 matches
+        // entirely *for block lets only* — FCS L1943 matches
         // `CtxtLetDecl (true, _) :: _`, so a non-block let (the
         // `let x = 1 in x` shape) keeps the binding open through `;;`
         // and only pops via the dedicated IN arm or force-closure.
+        //
+        // FCS's arm matches only `CtxtLetDecl (true, _)`, so under
+        // `Layout::Fcs` an offside token leaves a non-block let open. Under
+        // `Layout::Recovering` it pops the non-block let too, which the
+        // parser's recovery relies on; the run records that the layouts
+        // part there.
         if let Some(Context::LetDecl { block_let, pos }) = self.head().cloned() {
             let is_semi_semi =
                 block_let && matches!(&tt.token, TokenContent::Real(TokenKind::SemiSemi));
-            if is_semi_semi || self.is_offside_of(&tt, Self::is_let_continuator(&tt.token), pos.col)
-            {
+            let offside = is_semi_semi
+                || self.is_offside_of(&tt, Self::is_let_continuator(&tt.token), pos.col);
+            if offside && !block_let {
+                self.layouts_differ = true;
+            }
+            if offside && (block_let || self.layout == Layout::Recovering) {
                 self.pop_ctxt();
                 if block_let {
                     return Step::Emit(self.insert_token(Virtual::DeclEnd, tt));
