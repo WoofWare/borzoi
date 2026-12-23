@@ -832,7 +832,11 @@ Documented early, since closed — listed so readers don't chase ghosts.
   the overlay runs only when the host pickle describes the whole image (a
   single-CCU assembly); when no host pickle decodes, **or** the image is an
   `fsc --standalone` build embedding foreign CCU pickles, projection keeps the
-  IL-name heuristic (`foreign_signature_data_present` is the gate). One narrow
+  IL-name heuristic (`foreign_signature_data_present` is the gate), under which
+  a dotted module method, and a `[<CompiledName>]`-renamed one (it carries a
+  `CompilationSourceNameAttribute`, and the rename removes the dots), reads
+  `Augmentation::Possible`: IL cannot tell either from an ordinary `let`, so
+  name resolution declines on it (#52). One narrow
   residual remains and is out of scope: when an in-module compiled-name collision
   is *also* an arity collision whose vals *disagree* (an instance extension and a
   non-extension `let` sharing both `[<CompiledName>]` and compiled arity), the

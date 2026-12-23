@@ -1347,12 +1347,14 @@ pub enum Augmentation {
         /// type parameter is a unit of measure, which IL erases.
         target_typars: Option<usize>,
     },
-    /// It may be one, and nothing says which. Either only the IL name mangling
-    /// (`Type.Member`) says so, on an image whose pickle did not decode or is
-    /// not authoritative — indistinguishable from a dotted `[<CompiledName>]` —
-    /// or the pickled vals that share the method's compiled name and IL arity
-    /// disagree on being an augmentation, so which method is the augmentation
-    /// is unprovable. Defer: keep the name in scope (so it still shadows by
+    /// It may be one, and nothing says which. Either the image's pickle did not
+    /// decode or is not authoritative, and the IL shows either the name
+    /// mangling (`Type.Member`), indistinguishable from a dotted
+    /// `[<CompiledName>]`, or a `[<CompiledName>]` rename, which removes the
+    /// mangling and may have renamed an augmentation or a `let` alike; or the
+    /// pickled vals that share the method's compiled name and IL arity disagree
+    /// on being an augmentation, so which method is the augmentation is
+    /// unprovable. Defer: keep the name in scope (so it still shadows by
     /// position) but resolve it to nothing.
     Possible,
 }
