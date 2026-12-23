@@ -709,9 +709,9 @@ impl<'a> Filter<'a> {
             return Step::Emit(tt);
         }
 
-        // WHILE → push CtxtWhile, pass WHILE through unchanged.
-        // (LexFilter.fs:2521)
-        if let TokenContent::Real(TokenKind::While) = &tt.token {
+        // WHILE / WHILE_BANG → push CtxtWhile, pass the keyword through
+        // unchanged. (LexFilter.fs:2534)
+        if let TokenContent::Real(TokenKind::While | TokenKind::WhileBang) = &tt.token {
             let pos = tt.start;
             let depth = self.paren_depth;
             self.push_ctxt(tt.span, Context::While { pos, depth });
@@ -932,15 +932,8 @@ impl<'a> Filter<'a> {
         }
 
         // IF / ELIF → push CtxtIf, pass token through unchanged.
-        // (LexFilter.fs:2506)
-        //
-        // Skipped: `isIfBlockContinuator` (THEN/ELSE/ELIF/END/RPAREN +
-        // virtual reprocessed tokens). Our minimal `if c then 1 else 2`
-        // diff only relies on the basic `tokenStartCol <= offsidePos`
-        // guard via the (still-elided) CtxtIf offside-pop, and on the
-        // ELSE/ELIF balance arm. Multi-line `if`/`then`/`else` aligned
-        // at the same column will force the continuator predicate +
-        // CtxtIf offside-pop in.
+        // (LexFilter.fs:2506) The CtxtIf offside-pop, with its
+        // `isIfBlockContinuator` guard, is in `offside_pops.rs`.
         if matches!(
             &tt.token,
             TokenContent::Real(TokenKind::If | TokenKind::Elif)
