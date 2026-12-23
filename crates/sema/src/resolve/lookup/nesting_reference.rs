@@ -214,21 +214,30 @@ impl Resolver<'_> {
                 full.extend_from_slice(rest);
                 out.push((full, false));
             }
-            for prefix in self.scope.open_shortening_prefixes.iter().rev() {
-                for auto in self.auto_open_shortening_prefixes(prefix) {
-                    let mut full = auto;
+            let shortening = |implicit: bool, out: &mut Vec<(Vec<String>, bool)>| {
+                for prefix in self.scope.open_shortening_prefixes.iter().rev() {
+                    if prefix.implicit != implicit {
+                        continue;
+                    }
+                    for auto in self.auto_open_shortening_prefixes(prefix) {
+                        let mut full = auto;
+                        full.extend_from_slice(written);
+                        out.push((full, false));
+                    }
+                    let mut full = prefix.path.clone();
                     full.extend_from_slice(written);
-                    out.push((full, false));
+                    out.push((full, true));
                 }
-                let mut full = prefix.path.clone();
-                full.extend_from_slice(written);
-                out.push((full, true));
-            }
+            };
+            shortening(false, &mut out);
             for k in self.implicitly_open_container_lens().rev() {
                 let mut full = self.lexical.container_path[..k].to_vec();
                 full.extend_from_slice(written);
-                out.push((full, k == self.lexical.namespace_depth));
+                if !self.names_a_module_being_defined(&full) {
+                    out.push((full, k == self.lexical.namespace_depth));
+                }
             }
+            shortening(true, &mut out);
         }
         out.push((written.to_vec(), true));
         out

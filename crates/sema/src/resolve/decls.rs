@@ -1242,7 +1242,10 @@ impl<'a> Resolver<'a> {
                     // like the incomplete-prefix veto. Candidates that did
                     // yield an interpretation are handled per-group below.
                     let names_uncovered_dropped_path = !path.is_empty()
-                        && self.open_names_an_uncovered_dropped_path(&path, rooted, &interps);
+                        && (self.open_names_an_uncovered_dropped_path(&path, rooted, &interps)
+                            || self.open_names_a_module_being_defined_beside_an_assembly_half(
+                                &path, rooted,
+                            ));
                     if names_uncovered_dropped_path {
                         self.scope.opacity.raise_value();
                         self.scope.open_generation += 1;
