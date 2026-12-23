@@ -69,10 +69,17 @@
 //! LSP call (`common::accessor_coverage`), so a consumer that starts reading an
 //! accessor the projection never compares fails `cargo test`.
 //!
+//! # The second corpus
+//!
+//! The same comparison runs over WoofWare.Myriad's sources at a pinned commit
+//! (`common::myriad_corpus_root`): the inputs of its source generators and the
+//! files they write, which is what a generator built on this crate reads. Its
+//! manifest, in the same form, is `tests/manifests/parser_corpus_diff_myriad.txt`.
+//!
 //! `#[ignore]`d like `parser_corpus.rs`: it parses the corpus twice (us + FCS)
 //! and is slow. Run with
 //! `cargo test -p borzoi-cst --test all parser_corpus_diff:: -- --ignored`
-//! under `nix develop` (which sets `BORZOI_CORPUS`).
+//! under `nix develop` (which sets `BORZOI_CORPUS` and `BORZOI_MYRIAD_CORPUS`).
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -90,8 +97,8 @@ use crate::common::corpus_manifest::{
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::recovery::{Relation, grade};
 use crate::common::{
-    ast_ranges_match, collect_fsharp_corpus_files, corpus_root, fcs_ast_batch, par_map,
-    read_corpus_source,
+    ast_ranges_match, collect_fsharp_corpus_files, corpus_root, fcs_ast_batch, myriad_corpus_root,
+    par_map, read_corpus_source,
 };
 
 /// How many paths per bucket to print for investigation.
@@ -330,16 +337,23 @@ fn classify(
     }
 }
 
-#[test]
-#[ignore = "full-corpus differential parse (us + FCS); run with --ignored under nix develop"]
-fn parser_matches_fcs_over_corpus() {
-    let root = corpus_root();
+/// What the differential finds of a corpus.
+struct Sweep {
+    /// The count of the corpus's files, then each file outside the match
+    /// bucket, by its corpus-relative path, with its bucket and verdict.
+    entries: Vec<(String, String)>,
+    /// The accessors our projection read on the files that match.
+    projected: BTreeSet<&'static str>,
+}
 
-    let mut files = collect_fsharp_corpus_files(&root)
+/// Compare our parse of every F# file under `root` with FCS's. Panics if there
+/// is none, or if the oracle's records cannot be graded.
+fn sweep(root: &Path) -> Sweep {
+    let mut files = collect_fsharp_corpus_files(root)
         .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
     assert!(!files.is_empty(), "no .fs/.fsi/.fsx files under {root:?}");
     // Host-independent order, and a loud failure if two files share a key.
-    sort_by_corpus_key(&root, &mut files);
+    sort_by_corpus_key(root, &mut files);
 
     eprintln!(
         "differentially parsing {} files under {}",
@@ -469,17 +483,6 @@ fn parser_matches_fcs_over_corpus() {
         audit_panicked.len(),
     );
 
-    // What the projection compares, pinned exactly so the ordinary suite
-    // (`accessor_coverage::consumers_read_only_compared_accessors`) can hold
-    // the consumers to it without the corpus.
-    projected.extend(fixture_reads());
-    check_manifest(
-        "accessor_coverage",
-        &Manifest::from_entries(projected.iter().map(|a| a.to_string()))
-            .unwrap_or_else(|e| panic!("manifest entry: {e}")),
-        &regenerate_ignored("parser_corpus_diff"),
-    );
-
     // The matches are the unlisted files, so every file must have exactly one
     // outcome for the count to say how many match.
     assert_eq!(
@@ -496,14 +499,48 @@ fn parser_matches_fcs_over_corpus() {
                     Some(token) => format!("{} {token}", b.name()),
                     None => b.name().to_string(),
                 };
-                (corpus_relative(&root, p), value)
+                (corpus_relative(root, p), value)
             }),
     );
+    Sweep {
+        entries: entries.collect(),
+        projected,
+    }
+}
+
+/// Hold a sweep's entries to the manifest `name`.
+fn check_entries(name: &str, entries: Vec<(String, String)>) {
     let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
+    check_manifest(name, &manifest, &regenerate_ignored("parser_corpus_diff"));
+}
+
+#[test]
+#[ignore = "full-corpus differential parse (us + FCS); run with --ignored under nix develop"]
+fn parser_matches_fcs_over_corpus() {
+    let Sweep {
+        entries,
+        mut projected,
+    } = sweep(&corpus_root());
+
+    // What the projection compares, pinned exactly so the ordinary suite
+    // (`accessor_coverage::consumers_read_only_compared_accessors`) can hold
+    // the consumers to it without the corpus.
+    projected.extend(fixture_reads());
     check_manifest(
-        "parser_corpus_diff",
-        &manifest,
+        "accessor_coverage",
+        &Manifest::from_entries(projected.iter().map(|a| a.to_string()))
+            .unwrap_or_else(|e| panic!("manifest entry: {e}")),
         &regenerate_ignored("parser_corpus_diff"),
+    );
+    check_entries("parser_corpus_diff", entries);
+}
+
+#[test]
+#[ignore = "differential parse of Myriad's sources (us + FCS); run with --ignored under nix develop"]
+fn parser_matches_fcs_over_myriad() {
+    check_entries(
+        "parser_corpus_diff_myriad",
+        sweep(&myriad_corpus_root()).entries,
     );
 }
 

@@ -38,9 +38,18 @@
       url = "github:dotnet/fsharp/142fe4e6a0b1cbef6f8e18e473e03b9137644cc0";
       flake = false;
     };
+    # WoofWare.Myriad: the inputs and outputs of the source generators a
+    # borzoi generator is to replace (#1742), which `borzoi-cst`'s tests walk
+    # as a second corpus. `nix develop` exports its store path as
+    # `BORZOI_MYRIAD_CORPUS`. A bump moves `print_roundtrip_myriad.txt`,
+    # `print_census_myriad.txt` and `parser_corpus_diff_myriad.txt`.
+    myriad-src = {
+      url = "github:Smaug123/WoofWare.Myriad/b8c4b0515e3a7ea21e845b9bae4bca1a9d6c9ccb";
+      flake = false;
+    };
   };
 
-  outputs = { nixpkgs, flake-utils, crane, rust-overlay, fsharp-src, ... }:
+  outputs = { nixpkgs, flake-utils, crane, rust-overlay, fsharp-src, myriad-src, ... }:
     let
       inherit (nixpkgs) lib;
 
@@ -507,6 +516,8 @@
             # revision is content-addressed and the tests need no on-disk
             # checkout of the F# compiler.
             export BORZOI_CORPUS=${fsharp-src}
+            # Likewise the `myriad-src` input.
+            export BORZOI_MYRIAD_CORPUS=${myriad-src}
 
             nugetStore=${nugetDeps}/share/nuget/packages
             nugetFarm="''${XDG_CACHE_HOME:-$HOME/.cache}/borzoi/${baseNameOf nugetDeps}"

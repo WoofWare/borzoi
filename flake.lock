@@ -50,6 +50,23 @@
         "type": "github"
       }
     },
+    "myriad-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1776566523,
+        "narHash": "sha256-YUd2G4Q26Fim4Xxi4ym8MU7sdIYjhyn0NiuubqHtrRI=",
+        "owner": "Smaug123",
+        "repo": "WoofWare.Myriad",
+        "rev": "b8c4b0515e3a7ea21e845b9bae4bca1a9d6c9ccb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Smaug123",
+        "repo": "WoofWare.Myriad",
+        "rev": "b8c4b0515e3a7ea21e845b9bae4bca1a9d6c9ccb",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1792773339,
@@ -71,6 +88,7 @@
         "crane": "crane",
         "flake-utils": "flake-utils",
         "fsharp-src": "fsharp-src",
+        "myriad-src": "myriad-src",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }

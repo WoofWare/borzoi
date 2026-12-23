@@ -1,0 +1,21 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
+ConsumePlugin/Generated.fs	kept=2 dropped=0
+ConsumePlugin/Generated2SwaggerGitea.fs	kept=166 dropped=331
+ConsumePlugin/GeneratedArgParserNegationTests.fs	kept=8 dropped=4
+ConsumePlugin/GeneratedArgs.fs	kept=95 dropped=22
+ConsumePlugin/GeneratedCapturingMock.fs	kept=28 dropped=22
+ConsumePlugin/GeneratedCapturingMockNoAttributes.fs	kept=14 dropped=16
+ConsumePlugin/GeneratedCatamorphism.fs	kept=5 dropped=3
+ConsumePlugin/GeneratedCatamorphismNoAttribute.fs	kept=4 dropped=3
+ConsumePlugin/GeneratedFileSystem.fs	kept=8 dropped=4
+ConsumePlugin/GeneratedJson.fs	kept=2 dropped=7
+ConsumePlugin/GeneratedMock.fs	kept=22 dropped=11
+ConsumePlugin/GeneratedMockNoAttributes.fs	kept=8 dropped=8
+ConsumePlugin/GeneratedPureGymDto.fs	kept=2 dropped=15
+ConsumePlugin/GeneratedRecord.fs	kept=2 dropped=0
+ConsumePlugin/GeneratedRestClient.fs	kept=105 dropped=15
+ConsumePlugin/GeneratedSerde.fs	kept=24 dropped=16
+ConsumePlugin/GeneratedSwaggerGitea.fs	kept=1 dropped=166
+ConsumePlugin/GeneratedVault.fs	kept=18 dropped=6

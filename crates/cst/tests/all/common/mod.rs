@@ -481,17 +481,32 @@ pub fn project_dir() -> PathBuf {
 ///
 /// Panics if the variable is unset or does not resolve to a directory.
 pub fn corpus_root() -> PathBuf {
-    let root = match std::env::var_os("BORZOI_CORPUS") {
+    corpus_root_in("BORZOI_CORPUS", "fsharp-src")
+}
+
+/// Root of the second corpus, WoofWare.Myriad's sources with the files its
+/// source generators write: the `myriad-src` flake input, which `nix develop`
+/// points `BORZOI_MYRIAD_CORPUS` at.
+///
+/// Panics if the variable is unset or does not resolve to a directory.
+pub fn myriad_corpus_root() -> PathBuf {
+    corpus_root_in("BORZOI_MYRIAD_CORPUS", "myriad-src")
+}
+
+/// The directory the environment variable `var` names, which `nix develop`
+/// sets to the flake input `input`.
+fn corpus_root_in(var: &str, input: &str) -> PathBuf {
+    let root = match std::env::var_os(var) {
         Some(p) => PathBuf::from(p),
         None => panic!(
-            "BORZOI_CORPUS is not set. Run the corpus tests under \
-             `nix develop` (which points it at the pinned `fsharp-src` flake \
-             input), or set it to a local F# compiler checkout."
+            "{var} is not set. Run the corpus tests under `nix develop` (which \
+             points it at the pinned `{input}` flake input), or set it to a \
+             local checkout."
         ),
     };
     assert!(
         root.is_dir(),
-        "F# corpus root {root:?} (from BORZOI_CORPUS) is not a directory."
+        "F# corpus root {root:?} (from {var}) is not a directory."
     );
     root
 }

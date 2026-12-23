@@ -32,10 +32,19 @@
 //!   everything else; the pairs in [`super::check_level`] hold the comparison
 //!   itself.
 //!
-//! The decline census the round trip prints (not pinned) ranks what to model
-//! next.
+//! The decline census the round trip prints ranks what to model next.
+//!
+//! A second corpus is the files WoofWare.Myriad's source generators write, at
+//! a pinned commit: what a generator built on `borzoi-print` has to print. It
+//! is held to the same invariant, with a manifest of its own per file, and its
+//! census is pinned too: one line per decline reason, with the number of
+//! declarations dropped for it. A declaration counts under the first reason
+//! the lowering meets, so a reason's count is a lower bound. These files name
+//! types of other files, so FCS checks none of them alone and none has a
+//! check-level line.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use borzoi_cst::parser::{Parse, parse};
 use borzoi_cst::syntax::SyntaxKind;
@@ -53,7 +62,8 @@ use crate::common::corpus_manifest::{
 };
 use crate::common::normalised_ast::normalise_parse;
 use crate::common::{
-    catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source,
+    catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, myriad_corpus_root, par_map,
+    read_corpus_source,
 };
 
 enum Outcome {
@@ -137,14 +147,21 @@ fn sweep_file(path: &std::path::Path) -> Outcome {
     }
 }
 
-#[test]
-#[ignore = "full-corpus print round trip (~30 s); run with --ignored under nix develop"]
-fn every_corpus_tree_round_trips() {
-    let root = corpus_root();
-    let mut files = collect_fsharp_corpus_files(&root)
-        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
-    assert!(!files.is_empty(), "no F# files under {root:?}");
-    sort_by_corpus_key(&root, &mut files);
+/// What the round-trip sweep finds of a corpus each of whose trees
+/// round-trips.
+struct RoundTrips {
+    /// Each file, by its corpus-relative path, with its manifest line's value.
+    files: Vec<(String, String)>,
+    /// The number of declarations dropped for each reason.
+    census: BTreeMap<&'static str, usize>,
+}
+
+/// Lower, print and read back each of `files`, which lie under `root`, and
+/// report what was kept and dropped. Panics if there is no file, if no
+/// declaration is kept, or if a tree does not round-trip.
+fn round_trips(root: &Path, mut files: Vec<PathBuf>) -> RoundTrips {
+    assert!(!files.is_empty(), "no F# files to sweep under {root:?}");
+    sort_by_corpus_key(root, &mut files);
 
     let outcomes = par_map(files.len(), |i| sweep_file(&files[i]));
 
@@ -153,7 +170,7 @@ fn every_corpus_tree_round_trips() {
     let mut census: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut kept_total, mut dropped_total) = (0, 0);
     for (path, outcome) in files.iter().zip(outcomes) {
-        let key = corpus_relative(&root, path);
+        let key = corpus_relative(root, path);
         let verdict = match outcome {
             Outcome::Skipped(why) => why.to_owned(),
             Outcome::RoundTripped { kept, dropped } => {
@@ -172,8 +189,8 @@ fn every_corpus_tree_round_trips() {
         entries.push((key, verdict));
     }
 
-    let mut ranked: Vec<_> = census.into_iter().collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut ranked: Vec<_> = census.iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     eprintln!(
         "{} files | {kept_total} declarations printed and round-tripped | {dropped_total} dropped",
         files.len()
@@ -194,11 +211,57 @@ fn every_corpus_tree_round_trips() {
             .collect::<Vec<_>>()
             .join("\n\n")
     );
+    assert!(kept_total > 0, "no declaration under {root:?} was printed");
+    RoundTrips {
+        files: entries,
+        census,
+    }
+}
+
+/// Hold `entries` to the manifest `name`.
+fn check_entries(name: &str, entries: impl IntoIterator<Item = (String, String)>) {
     let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
     check_manifest(
-        "print_roundtrip_corpus",
+        name,
         &manifest,
         &regenerate_ignored("print_roundtrip::corpus"),
+    );
+}
+
+/// The F# files under `root`.
+fn corpus_files(root: &Path) -> Vec<PathBuf> {
+    collect_fsharp_corpus_files(root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()))
+}
+
+#[test]
+#[ignore = "full-corpus print round trip (~30 s); run with --ignored under nix develop"]
+fn every_corpus_tree_round_trips() {
+    let root = corpus_root();
+    let found = round_trips(&root, corpus_files(&root));
+    check_entries("print_roundtrip_corpus", found.files);
+}
+
+/// Whether `path` is a file one of WoofWare.Myriad's generators wrote, which
+/// its projects name `Generated….fs`.
+fn is_generated(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("Generated") && name.ends_with(".fs"))
+}
+
+#[test]
+#[ignore = "print round trip of Myriad's generated files; run with --ignored under nix develop"]
+fn every_generated_tree_round_trips() {
+    let root = myriad_corpus_root();
+    let mut files = corpus_files(&root);
+    files.retain(|path| is_generated(path));
+    let found = round_trips(&root, files);
+    check_entries("print_roundtrip_myriad", found.files);
+    let census = found.census.into_iter();
+    check_entries(
+        "print_census_myriad",
+        census.map(|(why, n)| (why.to_owned(), n.to_string())),
     );
 }
 
