@@ -61,9 +61,16 @@ argument at every version. The model reads a constant's, `null`'s, a type
 test's and an annotation's type as F# does, and a table holds that to the
 checker for each such leaf the generator draws, and an annotation at each of
 fifteen types, against a value of each of those types, at every version.
-Among a function's or a lambda's parameters it
-draws no argument naming what the parameters bind (#1680), and nowhere a
-last argument that F# reads as an expression and the tree as a binder
+Among a function's or a lambda's parameters an
+argument may name what the parameters bind: it keeps such a list exactly
+when the argument has its parameter's type in the scope F# gives it, every
+lone name or `as` name among the parameters and what the patterns before
+it bind (`typed.rs`'s `params_read_as_drawn`, held to FCS by a table at
+every version, as a lambda's parameters and as a function's), and the tree
+admits the list (`Params::new`, which refuses one whose argument names a
+parameter's `as` alias), and `print_roundtrip::reach` holds the
+default run to drawing one (#1680). It
+draws nowhere a last argument that F# reads as an expression and the tree as a binder
 (#1449). A computation expression's body takes the context it sits in (a
 builder's braces or a list's brackets, `tree::Context`), as a tree takes its
 version, because the checker reads the two differently. The trees come from a generator over the

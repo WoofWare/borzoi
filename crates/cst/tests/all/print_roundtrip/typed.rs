@@ -492,22 +492,19 @@ fn linear<V: Version>((p, bound): (Pat<V>, Bound)) -> Option<(LinearPat<V>, Boun
 const OWN_RULE: &str = "the generator's own rule";
 
 /// The tree's parameters `pats`, which the caller has checked that it admits
-/// and that hold no argument naming what they bind
-/// ([`args_clear_of_binders`]): every parameter list the generator draws.
+/// and that F# reads as drawn ([`params_read_as_drawn`]): every parameter
+/// list the generator draws.
 fn admitted_params<V: Version>(pats: Vec<Pat<V>>) -> Params<V> {
-    assert!(
-        args_clear_of_binders(&pats),
-        "{ARGUMENT_NAMES_A_PARAMETER}: {pats:?}"
-    );
     Params::new(Vec1::from_vec(pats).expect("non-empty")).expect(OWN_RULE)
 }
 
-/// Why a draw of parameters is refused by [`args_clear_of_binders`].
-const ARGUMENT_NAMES_A_PARAMETER: &str = "an argument naming what the parameters bind";
+/// Why a draw of parameters is refused by [`params_read_as_drawn`].
+const ARGUMENT_READ_OTHERWISE: &str = "an argument F# reads in the parameters' scope otherwise";
 
-/// Whether `pats` bind apart as one list of parameters ([`binds_apart`]).
+/// Whether `pats` bind apart as one list of parameters ([`binds_apart`]) and
+/// the tree admits them as one ([`Params::new`]).
 fn admits_params<V: Version>(pats: Vec<Pat<V>>) -> bool {
-    binds_apart(&pats)
+    binds_apart(&pats) && Params::new(Vec1::from_vec(pats).expect("non-empty")).is_ok()
 }
 
 /// `pat` annotated with `t` unless it is already: a first clause's pattern
@@ -1472,13 +1469,15 @@ fn simplest<V: Version>(ty: &Ty, sc: &Sc) -> BoxedStrategy<Expr<V>> {
             .boxed(),
         Ty::Fun(a, b) => {
             let inner = sc.clone();
-            let b = (**b).clone();
-            param::<V>(a, sc, 1)
+            let (a, b) = ((**a).clone(), (**b).clone());
+            let outer = sc.clone();
+            let at = a.clone();
+            param::<V>(&a, sc, 1)
                 .prop_filter("a name bound twice", |(p, _)| {
                     admits_params(vec![p.clone()])
                 })
-                .prop_filter(ARGUMENT_NAMES_A_PARAMETER, |(p, _)| {
-                    args_clear_of_binders(std::slice::from_ref(p))
+                .prop_filter(ARGUMENT_READ_OTHERWISE, move |(p, _)| {
+                    params_read_as_drawn(&[(p, &at)], &outer).is_ok()
                 })
                 .prop_flat_map(move |(p, bound)| {
                     let s = Rc::new(inner.with(vars(&bound)));
@@ -2155,16 +2154,18 @@ fn lambda<V: Version>(ty: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
         _ => None,
     };
     let curried = two.is_some();
+    let (at, alone) = (a.clone(), sc.clone());
     (
-        param::<V>(&a, sc, 1)
-            .prop_filter("a name bound twice", |(p, _)| {
-                admits_params(vec![p.clone()])
-            })
-            .prop_filter(ARGUMENT_NAMES_A_PARAMETER, |(p, _)| {
-                args_clear_of_binders(std::slice::from_ref(p))
-            }),
+        param::<V>(&a, sc, 1).prop_filter("a name bound twice", |(p, _)| {
+            admits_params(vec![p.clone()])
+        }),
         any::<bool>(),
     )
+        // A second parameter is read with the first, as it may change the
+        // first's scope.
+        .prop_filter(ARGUMENT_READ_OTHERWISE, move |((p, _), split)| {
+            (*split && curried) || params_read_as_drawn(&[(p, &at)], &alone).is_ok()
+        })
         .prop_flat_map(move |((p, bound), split)| {
             let sc = Rc::new(outer.with(vars(&bound)));
             match (&two, split && curried) {
@@ -2173,12 +2174,13 @@ fn lambda<V: Version>(ty: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
                     let p = p.clone();
                     let first = (p.clone(), bound.clone());
                     let both = p.clone();
-                    param::<V>(b1, &outer, 1)
+                    let (a, b1, around) = (a.clone(), b1.clone(), outer.clone());
+                    param::<V>(&b1, &outer, 1)
                         .prop_filter("a name bound twice", move |(q, _)| {
                             admits_params(vec![first.0.clone(), q.clone()])
                         })
-                        .prop_filter(ARGUMENT_NAMES_A_PARAMETER, move |(q, _)| {
-                            args_clear_of_binders(&[both.clone(), q.clone()])
+                        .prop_filter(ARGUMENT_READ_OTHERWISE, move |(q, _)| {
+                            params_read_as_drawn(&[(&both, &a), (q, &b1)], &around).is_ok()
                         })
                         .prop_flat_map(move |(q, qb)| {
                             let s = Rc::new(sc.with(vars(&qb)));
@@ -3118,9 +3120,13 @@ fn binding<V: Version>(
                         .prop_filter("a name bound twice", |ps| {
                             admits_params(ps.iter().map(|(p, _)| p.clone()).collect())
                         })
-                        .prop_filter(ARGUMENT_NAMES_A_PARAMETER, |ps| {
-                            let pats: Vec<Pat<V>> = ps.iter().map(|(p, _)| p.clone()).collect();
-                            args_clear_of_binders(&pats)
+                        .prop_filter(ARGUMENT_READ_OTHERWISE, {
+                            let (params, s) = (params.clone(), s.clone());
+                            move |ps| {
+                                let typed: Vec<(&Pat<V>, &Ty)> =
+                                    ps.iter().map(|(p, _)| p).zip(&params).collect();
+                                params_read_as_drawn(&typed, &s).is_ok()
+                            }
                         });
                     let s = s.clone();
                     let fty = params
@@ -4034,20 +4040,79 @@ pub fn arg_uses<V: Version>(e: &Pat<V>, out: &mut Vec<String>) {
     }
 }
 
-/// Whether no expression among `pats`' arguments names what `pats` bind.
-/// F# checks a pattern's expressions in the scope around the pattern, but a
-/// function's or a lambda's parameters are not one pattern to it: it makes
-/// each a lambda's argument, matched inside the ones before, so that an
-/// expression in one sees what other parameters bind, by rules this
-/// generator does not model (#1680). Clear of every name the parameters
-/// bind, an expression means what it was drawn to mean.
-fn args_clear_of_binders<V: Version>(pats: &[Pat<V>]) -> bool {
-    let (mut bound, mut used) = (Vec::new(), Vec::new());
-    for p in pats {
-        pat_names(p, &mut bound);
-        pat_uses(p, &mut used);
+/// Whether F# reads every active pattern's argument among `params`, a
+/// function's or a lambda's parameters each with its type, as of the type
+/// the pattern takes there, in the scope F# gives it, `sc` around the
+/// parameters: `Err` saying why not. The scope is FCS's
+/// (`SimplePatsOfPat` and `PushCurriedPatternsToExpr`, SyntaxTreeOps.fs).
+/// F# makes each parameter a lambda's argument, and a parameter that is a
+/// bare tuple one per element; it then matches the parameters that are not
+/// a lone name inside all the lambdas, in order. So an argument sees `sc`,
+/// every parameter that is a lone name or ends in `as` a name (through its
+/// annotation), before it or after, at the parameter's type, and what the
+/// matches before its own bind, an `as` name at the type its match gives it. A tuple annotated whole is one parameter, whose elements do not
+/// see each other. A lone name that starts upper case may name a
+/// constructor, and is bound only if it does not, which this does not
+/// model: `Err` for an argument naming one (`an_argument_is_read_in_the_scope_around_its_pattern`
+/// holds the scope to FCS).
+fn params_read_as_drawn<V: Version>(params: &[(&Pat<V>, &Ty)], sc: &Scope) -> Result<(), String> {
+    /// `p` with its annotations taken off, as `SimplePatOfPat` reads it.
+    fn bare<V: Version>(p: &Pat<V>) -> &Pat<V> {
+        match p {
+            Pat::Typed { pat, .. } => bare(pat),
+            _ => p,
+        }
     }
-    !used.iter().any(|u| bound.contains(u))
+    let mut pieces: Vec<(&Pat<V>, Ty)> = Vec::new();
+    for (p, ty) in params {
+        match (p, ty) {
+            (Pat::Tuple(ps), Ty::Tuple(ts)) if ps.as_slice().len() == ts.len() => {
+                pieces.extend(ps.as_slice().iter().zip(ts.iter().cloned()));
+            }
+            _ => pieces.push((p, (*ty).clone())),
+        }
+    }
+    // The lambdas' arguments, and the names whose binding is undecided.
+    let (mut lambdas, mut undecided): (Bound, BTreeSet<String>) = (Vec::new(), BTreeSet::new());
+    // The pieces matched inside the lambdas, in order.
+    let mut matched = Vec::new();
+    for (p, ty) in &pieces {
+        match bare(p) {
+            Pat::Name(n) => match n.segments() {
+                [only] if only.as_str().starts_with(|c: char| c.is_uppercase()) => {
+                    undecided.insert(only.as_str().to_owned());
+                    matched.push((*p, ty));
+                }
+                [only] => lambdas.push((only.clone(), ty.clone())),
+                _ => matched.push((*p, ty)),
+            },
+            // The lambda's argument is of the parameter's type, which the
+            // match then narrows after a type test, inside the matches
+            // before it.
+            Pat::As {
+                alias: AsAlias::Var(v),
+                ..
+            } => {
+                lambdas.push((v.ident().clone(), ty.clone()));
+                matched.push((*p, ty));
+            }
+            Pat::Wildcard => {}
+            _ => matched.push((*p, ty)),
+        }
+    }
+    let mut scope = sc.with(vars(&lambdas));
+    for (p, ty) in matched {
+        let mut used = BTreeSet::new();
+        let binds = binds_at(p, ty, &scope, &mut used)?;
+        if let Some(n) = used.intersection(&undecided).next() {
+            return Err(format!(
+                "an argument names {n}, which may name a constructor"
+            ));
+        }
+        let binds: Bound = binds.into_iter().map(|(n, t)| (ident(&n), t)).collect();
+        scope = scope.with(vars(&binds));
+    }
+    Ok(())
 }
 
 /// Push the names `p` binds onto `out`. A constructor's arguments before its
@@ -5481,14 +5546,13 @@ fn the_reference_reads_each_active_pattern_as_fcs_does() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The exclusion [`args_clear_of_binders`] makes is of patterns the
-/// generator draws: of the parameters drawn alone in [`argument_scope`], how
-/// many it refuses, and it refuses exactly those with an argument that the
+/// What [`params_read_as_drawn`] refuses of the parameters the generator
+/// draws alone in [`argument_scope`]: only ones with an argument that the
 /// reference ([`binds_at`]) says reads a name the generator says the
-/// parameter binds. The refused are patterns F# may read otherwise than a
-/// `match`'s clause would (#1680).
+/// parameter binds, which F# may read otherwise than a `match`'s clause
+/// would, and it keeps some of those (#1680).
 #[test]
-fn a_parameter_whose_argument_names_its_binder_is_refused() {
+fn a_parameter_whose_argument_names_its_binder_is_read_in_its_scope() {
     use borzoi_print::version::DefaultVersion;
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
@@ -5518,22 +5582,24 @@ fn a_parameter_whose_argument_names_its_binder_is_refused() {
             let names_a_binder = used
                 .iter()
                 .any(|u| bound.iter().any(|(n, _)| n.as_str() == u));
-            let refused = !args_clear_of_binders(std::slice::from_ref(&p));
-            assert_eq!(
-                refused, names_a_binder,
-                "against what the generator says it binds, {bound:?}: {p:?}"
+            let refused = params_read_as_drawn(&[(&p, ty)], &scope).is_err();
+            assert!(
+                !refused || names_a_binder,
+                "refused, naming none of what the generator says it binds, {bound:?}: {p:?}"
             );
-            *census.entry((!used.is_empty(), refused)).or_default() += 1;
+            *census.entry((names_a_binder, refused)).or_default() += 1;
         }
     }
-    eprintln!("(holds an argument that names a value, refused) -> parameters: {census:?}");
-    for key in [(true, false), (true, true)] {
+    eprintln!("(holds an argument that names a binder, refused) -> parameters: {census:?}");
+    // A parameter drawn alone is annotated whole, so only an `as` name at
+    // its top would be read in its own arguments' scope: refusing one is
+    // allowed, not required.
+    for key in [(false, false), (true, false)] {
         assert!(
             census.get(&key).copied().unwrap_or(0) > 0,
             "no parameter drawn {key:?}: {census:?}"
         );
     }
-    assert_eq!(census.get(&(false, true)), None, "refused for no argument");
 }
 
 /// The scope F# reads an active pattern's argument in, which the generator
@@ -5553,11 +5619,11 @@ fn a_parameter_whose_argument_names_its_binder_is_refused() {
 /// A function's or a lambda's parameters are not one pattern to F#: it makes
 /// each simple one a lambda's argument and matches the others inside, so an
 /// argument sees what the other parameters bind. Each row of parameters is
-/// pinned as FCS reads the tree's printing of it, and the generator's filter
-/// ([`args_clear_of_binders`]) must keep each out: it refuses every row FCS
-/// refuses, and the one FCS accepts (#1680). A row the tree refuses
-/// ([`Params::new`], an argument naming its own parameter's alias) is held
-/// to that refusal instead.
+/// pinned as FCS reads the tree's printing of it, as a lambda's and as a
+/// function's, and the generator's model of that scope
+/// ([`params_read_as_drawn`]) must admit exactly the rows FCS accepts
+/// (#1680). A row the tree refuses ([`Params::new`], an argument naming a
+/// parameter's alias) is held to that refusal instead.
 #[test]
 fn an_argument_is_read_in_the_scope_around_its_pattern() {
     use borzoi_print::version::{Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0};
@@ -5658,20 +5724,29 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
         /// FCS's checker refuses them for a type (FS0001): the argument's
         /// `c` is the parameters' `int`.
         Refused,
-        /// The tree refuses them ([`Params::new`]): F# names the parameter
-        /// `p as c` after its alias, so the argument's `c` is the
-        /// parameter, and with the types alike F# would accept the
-        /// capture.
+        /// The tree refuses them ([`Params::new`]): F# names a parameter
+        /// `p as c` after its alias, so an argument's `c` is that
+        /// parameter, read as F# reads no other spelling of `c`. The
+        /// generator draws none ([`admits_params`]), so the model's reading
+        /// of them is not held.
         TreeRefuses,
     }
 
-    /// Parameters whose argument names what they bind, and how they are
-    /// read.
-    fn parameters<V: Version>() -> Vec<(&'static str, Vec<Pat<V>>, Read)> {
-        let int = |p: Pat<V>| Pat::Typed {
-            pat: Box::new(p),
-            ty: named("int"),
+    /// Parameters whose argument names what they bind, each with its type,
+    /// and how they are read.
+    #[expect(clippy::type_complexity, reason = "a table's rows")]
+    fn parameters<V: Version>() -> Vec<(&'static str, Vec<(Pat<V>, Ty)>, Read)> {
+        let typed = |p: Pat<V>, t: Ty| {
+            let ty = type_of(&t);
+            (
+                Pat::Typed {
+                    pat: Box::new(p),
+                    ty,
+                },
+                t,
+            )
         };
+        let int = |p: Pat<V>| typed(p, Ty::Int);
         let c = || Pat::Name(path("c"));
         let keep = || Pat::Ctor {
             name: path("Keep"),
@@ -5679,6 +5754,7 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             last: Box::new(Pat::Name(path("y"))),
         };
         let pair = |a: Pat<V>, b: Pat<V>| Pat::Tuple(Vec2::new(a, b, Vec::new()));
+        let int_pair = || Ty::Tuple(vec![Ty::Int, Ty::Int]);
         vec![
             (
                 "the parameter before",
@@ -5707,7 +5783,7 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             ),
             (
                 "a tuple's other element",
-                vec![pair(int(c()), int(keep()))],
+                vec![(pair(int(c()).0, int(keep()).0), int_pair())],
                 Read::Refused,
             ),
             (
@@ -5720,25 +5796,134 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             ),
             (
                 "the other element of a tuple annotated whole",
-                vec![Pat::Typed {
-                    pat: Box::new(pair(c(), keep())),
-                    ty: type_of(&Ty::Tuple(vec![Ty::Int, Ty::Int])),
-                }],
+                vec![typed(pair(c(), keep()), int_pair())],
+                Read::Accepted,
+            ),
+            (
+                "the parameter before, of the argument's type",
+                vec![typed(c(), Ty::Bool), int(keep())],
+                Read::Accepted,
+            ),
+            (
+                "the parameter after, of the argument's type",
+                vec![int(keep()), typed(c(), Ty::Bool)],
+                Read::Accepted,
+            ),
+            (
+                "a tuple's other element, of the argument's type",
+                vec![(
+                    pair(typed(c(), Ty::Bool).0, int(keep()).0),
+                    Ty::Tuple(vec![Ty::Bool, Ty::Int]),
+                )],
+                Read::Accepted,
+            ),
+            (
+                "the parameter before, of the type of another pattern's argument",
+                vec![
+                    int(Pat::Name(path("y"))),
+                    int(Pat::Ctor {
+                        name: path("DivBy"),
+                        exprs: vec![expr_arg(Pat::Name(path("y")))],
+                        last: Box::new(Pat::Wildcard),
+                    }),
+                ],
+                Read::Accepted,
+            ),
+            (
+                "an `as` name after a type test, after it",
+                vec![
+                    int(Pat::Ctor {
+                        name: path("DivBy"),
+                        exprs: vec![expr_arg(Pat::Name(path("y")))],
+                        last: Box::new(Pat::Wildcard),
+                    }),
+                    typed(
+                        Pat::As {
+                            pat: Box::new(Pat::IsInst(named("int"))),
+                            alias: AsAlias::Var(VarName::new(ident("y")).expect("a variable")),
+                        },
+                        Ty::Obj,
+                    ),
+                ],
+                Read::TreeRefuses,
+            ),
+            (
+                "an `as` name after a type test, before it",
+                vec![
+                    typed(
+                        Pat::As {
+                            pat: Box::new(Pat::IsInst(named("int"))),
+                            alias: AsAlias::Var(VarName::new(ident("y")).expect("a variable")),
+                        },
+                        Ty::Obj,
+                    ),
+                    int(Pat::Ctor {
+                        name: path("DivBy"),
+                        exprs: vec![expr_arg(Pat::Name(path("y")))],
+                        last: Box::new(Pat::Wildcard),
+                    }),
+                ],
+                Read::TreeRefuses,
+            ),
+            (
+                "an earlier pattern's binder",
+                vec![
+                    typed(
+                        Pat::Ctor {
+                            name: path("Some"),
+                            exprs: Vec::new(),
+                            last: Box::new(c()),
+                        },
+                        Ty::Option(Box::new(Ty::Int)),
+                    ),
+                    int(keep()),
+                ],
+                Read::Refused,
+            ),
+            (
+                "a later pattern's binder",
+                vec![
+                    int(keep()),
+                    typed(
+                        Pat::Ctor {
+                            name: path("Some"),
+                            exprs: Vec::new(),
+                            last: Box::new(c()),
+                        },
+                        Ty::Option(Box::new(Ty::Int)),
+                    ),
+                ],
                 Read::Accepted,
             ),
         ]
     }
 
-    /// `ignore (fun pats -> y)`, alone in a file.
-    fn lambda_file<V: Version>(pats: &[Pat<V>]) -> ImplFile<V> {
+    /// `ignore (fun pats -> y)` and `let h pats = y`, each alone in a file.
+    fn files<V: Version>(pats: &[Pat<V>]) -> [ImplFile<V>; 2] {
+        let params = || super::parameters(Vec1::from_vec(pats.to_vec()).expect("non-empty"));
         let lambda = Expr::Lambda {
-            params: super::parameters(Vec1::from_vec(pats.to_vec()).expect("non-empty")),
+            params: params(),
             body: bx(name("y")),
         };
-        ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Expr(Expr::App {
-            func: bx(name("ignore")),
-            arg: bx(lambda),
-        })]))
+        let function = super::binding(
+            Vec::new(),
+            false,
+            BindingHead::Function {
+                access: None,
+                name: ValueName::Ident(ident("h")),
+                params: params(),
+            },
+            name("y"),
+        );
+        [
+            ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Expr(Expr::App {
+                func: bx(name("ignore")),
+                arg: bx(lambda),
+            })])),
+            ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(ModuleBindings::new(
+                LetBindings::NonRec(Box::new(function)),
+            ))])),
+        ]
     }
 
     fn failures<V: Version>() -> Vec<String> {
@@ -5752,13 +5937,22 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             }
         }
         let rows = parameters::<V>();
-        for (names, pats, _) in &rows {
-            if args_clear_of_binders(pats) {
-                out.push(format!("an argument naming {names} is drawn"));
+        let scope = prelude_scope();
+        for (names, params, read) in &rows {
+            if *read == Read::TreeRefuses {
+                continue;
+            }
+            let typed: Vec<(&Pat<V>, &Ty)> = params.iter().map(|(p, t)| (p, t)).collect();
+            let admitted = params_read_as_drawn(&typed, &scope);
+            if admitted.is_ok() != (*read == Read::Accepted) {
+                out.push(format!(
+                    "the model reads an argument naming {names}, pinned as {read:?}, as {admitted:?}"
+                ));
             }
         }
-        for (names, pats, read) in &rows {
-            let refused = Params::new(Vec1::from_vec(pats.clone()).expect("non-empty")).is_err();
+        for (names, params, read) in &rows {
+            let pats: Vec<Pat<V>> = params.iter().map(|(p, _)| p.clone()).collect();
+            let refused = Params::new(Vec1::from_vec(pats).expect("non-empty")).is_err();
             if refused != (*read == Read::TreeRefuses) {
                 out.push(format!(
                     "an argument naming {names}, pinned as {read:?}, refused by the tree: {refused}"
@@ -5768,7 +5962,10 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
         let (files, pinned): (Vec<ImplFile<V>>, Vec<_>) = rows
             .iter()
             .filter(|(_, _, read)| *read != Read::TreeRefuses)
-            .map(|(names, pats, read)| (lambda_file(pats), (names, read)))
+            .flat_map(|(names, params, read)| {
+                let pats: Vec<Pat<V>> = params.iter().map(|(p, _)| p.clone()).collect();
+                files(&pats).map(|f| (f, (names, read)))
+            })
             .unzip();
         let refused_for_a_type =
             |errors: &[(i64, String)]| !errors.is_empty() && errors.iter().all(|(c, _)| *c == 1);
