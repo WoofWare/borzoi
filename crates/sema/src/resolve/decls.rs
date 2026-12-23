@@ -2,8 +2,8 @@
 
 use crate::FcsRange as _;
 use borzoi_cst::syntax::{
-    AstNode, Attribute, Expr, LongIdent, ModuleDecl, NestedModuleDecl, SyntaxToken, Type,
-    TypeAbbrev, TypeDefn, TypeDefnRepr,
+    AstNode, Attribute, ExceptionDefnDecl, Expr, LongIdent, ModuleDecl, NestedModuleDecl,
+    SyntaxToken, Type, TypeAbbrev, TypeDefn, TypeDefnRepr,
 };
 
 use crate::def::{DefId, DefKind};
@@ -900,7 +900,9 @@ impl<'a> Resolver<'a> {
                 //    exception is never `[<RequireQualifiedAccess>]`, so the
                 //    constructor is always added. The abbreviation form
                 //    (`exception Alias = E`) likewise interns its new name
-                //    `Alias` from the same `union_case` slot.
+                //    `Alias` from the same `union_case` slot when its target is
+                //    shown to be an exception case, and declines it otherwise
+                //    ([`Self::decline_exception_abbreviation`]).
                 //
                 // The exception *type* (in the disjoint type namespace) is not
                 // interned yet; the payload-field types are uses left for later
@@ -932,31 +934,40 @@ impl<'a> Resolver<'a> {
                     // at whatever the name resolves to — the in-file exception
                     // when none shadows it, or a later shadowing value (F# then
                     // type-errors, a Phase-4 concern, but the *name* still
-                    // resolves to the value). A multi-segment / assembly target
+                    // resolves to the value, and FCS abandons the abbreviation).
+                    // A multi-segment / assembly target
                     // (`exception E = System.Exception`) is left deferred until
                     // assembly resolution covers it, and a bare `global` names
-                    // nothing ([`split_root`]). FCS's symbol-use dump does not
-                    // emit the target as a use, so this is a navigation bonus
-                    // over the differential oracle (never checked by the
-                    // corpus); direct tests pin it.
-                    if let Some(li) = exn.abbrev_path() {
-                        let idents: Vec<SyntaxToken> = li.idents().collect();
-                        if let Some(target) = relative_single(&idents) {
-                            self.resolve_name_use(target, false);
+                    // nothing ([`split_root`]); either declines the abbreviation.
+                    // FCS's symbol-use dump does not emit the target as a use,
+                    // so the target's resolution is a navigation bonus over the
+                    // differential oracle; direct tests pin it.
+                    let abbreviates_an_exception = match exn.abbrev_path() {
+                        None => true,
+                        Some(li) => {
+                            let idents: Vec<SyntaxToken> = li.idents().collect();
+                            relative_single(&idents).is_some_and(|target| {
+                                self.resolve_name_use(target, false);
+                                self.names_an_exception_case(target)
+                            })
                         }
-                    }
-                    // An abbreviation checks its own attributes, but its
-                    // target's are not read.
-                    let case_attributes = CaseAttributes {
-                        on_type: exn.abbrev_path().is_some()
-                            || attributes_may_be_error_level(exn.attributes()),
-                        on_cases: false,
                     };
-                    self.define_exception_case(
-                        &name,
-                        header_is_private(exn.syntax()),
-                        case_attributes,
-                    );
+                    if abbreviates_an_exception {
+                        // An abbreviation checks its own attributes, but its
+                        // target's are not read.
+                        let case_attributes = CaseAttributes {
+                            on_type: exn.abbrev_path().is_some()
+                                || attributes_may_be_error_level(exn.attributes()),
+                            on_cases: false,
+                        };
+                        self.define_exception_case(
+                            &name,
+                            header_is_private(exn.syntax()),
+                            case_attributes,
+                        );
+                    } else {
+                        self.decline_exception_abbreviation(exn, &name);
+                    }
                 }
             }
             ModuleDecl::Let(let_decl) => self.module_let(let_decl),
@@ -2222,6 +2233,40 @@ impl<'a> Resolver<'a> {
 }
 
 impl Resolver<'_> {
+    /// Whether the use `target` was resolved to an exception case: this
+    /// file's (a [`DefKind::ExceptionCase`] binder, or the export it is
+    /// published as) or an earlier project file's.
+    fn names_an_exception_case(&self, target: &SyntaxToken) -> bool {
+        match self.out.resolutions.get(&target.fcs_range()) {
+            Some(Resolution::Local(id)) => self.out.defs[*id].kind == DefKind::ExceptionCase,
+            Some(Resolution::Item(id)) => self.item_is_exception(*id),
+            _ => false,
+        }
+    }
+
+    /// `exception E = X` where `X` is not shown to be an exception case: FCS
+    /// abandons the definition (`tcNotAnException`, or the error of an
+    /// unresolved `X`) before it records `E`, and checks the abbreviation of a
+    /// dotted or assembly path against what it names, which the walk does
+    /// not resolve. So `E` is an [opaque
+    /// binder](super::ResolvedFile::opaque_binders): a declining mark for it
+    /// enters scope here, in both namespaces an exception constructor
+    /// occupies, and an `open` of the container, here or in a later file,
+    /// declines the name.
+    fn decline_exception_abbreviation(&mut self, exn: &ExceptionDefnDecl, name: &SyntaxToken) {
+        self.out.opaque_binders.insert(name.fcs_range());
+        let text = id_text(name).to_string();
+        self.mark_decl(&text).exception_ctor = true;
+        let contribution = Contribution {
+            names: std::iter::once(text.clone()).collect(),
+            ..Contribution::default()
+        };
+        let pos = exn.syntax().text_range().start();
+        self.push_contribution(&contribution, u32::from(pos));
+        let path = self.decl_path(&[text]);
+        self.push_export_decl(path, pos, ExportDeclKind::OpaqueCase);
+    }
+
     /// `type T = X` where `X` may be a union case rather than a type: FCS's
     /// `TyconCoreAbbrevThatIsReallyAUnion` reads a single-identifier
     /// abbreviation as a single-case union when the identifier names no type

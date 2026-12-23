@@ -634,6 +634,10 @@ pub struct ProjectItems {
     /// to them, unlike an enum case (a literal) or an attributed case
     /// ([`Resolver::namesake_declined_case_head_binds`](super::state::Resolver::namesake_declined_case_head_binds)).
     pub(super) plain_union_case_ids: HashSet<ItemId>,
+    /// The project-global [`ItemId`]s of earlier files' exported **exception**
+    /// constructors ([`CaseKind::Exception`]): what an abbreviation
+    /// `exception E = X` must name to define `E`.
+    pub(super) exception_case_ids: HashSet<ItemId>,
     /// The project-global [`ItemId`]s of earlier files' union, enum and
     /// exception cases that may carry an error-level attribute
     /// ([`ExportedItem::case_attributes`]), with where it may sit.
@@ -1806,6 +1810,7 @@ impl ProjectItems {
             self.case_item_ids.insert(id);
         }
         self.plain_union_case_ids.extend(idx.plain_union_case_ids);
+        self.exception_case_ids.extend(idx.exception_case_ids);
         self.attributed_case_ids.extend(idx.attributed_case_ids);
         self.attributed_module_item_ids
             .extend(idx.attributed_module_item_ids);
@@ -1960,6 +1965,12 @@ impl ProjectItems {
     /// [`Self::case_item_ids`]).
     pub(super) fn is_case_item(&self, id: ItemId) -> bool {
         self.case_item_ids.contains(&id)
+    }
+
+    /// Whether `id` is an earlier file's exported **exception** constructor
+    /// (see [`Self::exception_case_ids`]).
+    pub(super) fn is_exception_item(&self, id: ItemId) -> bool {
+        self.exception_case_ids.contains(&id)
     }
 
     /// Whether `id` is an earlier file's unattributed **union** case (see
@@ -2147,6 +2158,7 @@ struct FileExportIndices {
     type_qualified_cases: Vec<(DeclPath, QualifiedCaseExport)>,
     type_paths: Vec<(DeclPath, ExportedTypeFacts)>,
     plain_union_case_ids: Vec<ItemId>,
+    exception_case_ids: Vec<ItemId>,
     attributed_case_ids: Vec<(ItemId, CaseAttributes)>,
     attributed_module_item_ids: Vec<ItemId>,
     rejecting_case_names: Vec<String>,
@@ -2384,6 +2396,9 @@ impl FileExportIndices {
                             && !it.case_attributes.may_abandon_pattern()
                         {
                             fi.plain_union_case_ids.push(it.id);
+                        }
+                        if it.case == Some(CaseKind::Exception) {
+                            fi.exception_case_ids.push(it.id);
                         }
                         if it.case_attributes != CaseAttributes::default() {
                             fi.attributed_case_ids.push((it.id, it.case_attributes));

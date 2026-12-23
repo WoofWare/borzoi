@@ -2472,9 +2472,10 @@ impl<'a> Resolver<'a> {
     /// incomplete — see that variant for why the uncertainty is wholesale.
     ///
     /// Applied once over the *finished* maps rather than at each recording site.
-    /// The maps are write-only during the walk (nothing reads back what it
-    /// recorded), so sweeping at the end is equivalent to demoting at every
-    /// insert — and it is equivalent by construction, which the per-site version
+    /// The walk reads back none of the assembly-rooted resolutions it recorded
+    /// (an exception abbreviation reads its target's, and only to ask whether
+    /// it is a project exception case), so sweeping at the end is equivalent
+    /// to demoting at every insert — and it is equivalent by construction, which the per-site version
     /// is not: that one holds only while somebody keeps finding all the sites,
     /// and `Resolution` is recorded into two maps here and a third in inference.
     fn seal_assembly_readings(&mut self) {

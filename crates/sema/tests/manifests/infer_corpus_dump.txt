@@ -4136,7 +4136,7 @@ tests/fsharp/typecheck/sigs/neg06.fs	alone 1a500ec8623df09f/8 dir none
 tests/fsharp/typecheck/sigs/neg06_a.fs	alone 92f38ec6e217e152/0 dir none
 tests/fsharp/typecheck/sigs/neg06_b.fs	alone 92f38ec6e217e152/0 dir none
 tests/fsharp/typecheck/sigs/neg07.fs	alone dde266c694799bb0/5 dir none
-tests/fsharp/typecheck/sigs/neg08.fs	alone 7781e08ea9da29c5/3 dir 42ea80fd8522480c/3
+tests/fsharp/typecheck/sigs/neg08.fs	alone 7781e08ea9da29c5/3 dir 38185de003ea5cfe/3
 tests/fsharp/typecheck/sigs/neg09.fs	alone 601bc69b0773a87f/4 dir 9265265b8a03abaf/4
 tests/fsharp/typecheck/sigs/neg10.fs	alone 012d07755b17e4c2/112 dir d5bd006512e9038c/2
 tests/fsharp/typecheck/sigs/neg100.fs	alone 00dbe5adeff20229/12 dir 89d96550a53b50b7/12

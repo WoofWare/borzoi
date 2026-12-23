@@ -3694,6 +3694,20 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether the export behind `id` is an **exception** constructor:
+    /// same-file via this file's export arena, cross-file via
+    /// [`ProjectItems::is_exception_item`](super::model::ProjectItems::is_exception_item).
+    pub(super) fn item_is_exception(&self, id: ItemId) -> bool {
+        match id.index().checked_sub(self.item_base as usize) {
+            Some(local) => self
+                .out
+                .items
+                .get(local)
+                .is_some_and(|it| it.case == Some(CaseKind::Exception)),
+            None => self.preceding.is_exception_item(id),
+        }
+    }
+
     /// Whether the module-level value behind `id` is **attributed** — a
     /// maybe-literal constant-pattern contestant
     /// ([`ExportedItem::attributed`](super::model::ExportedItem)): same-file via
