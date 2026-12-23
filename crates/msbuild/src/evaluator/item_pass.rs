@@ -1915,10 +1915,14 @@ fn compile_order_effect_from_value(order: &str) -> CompileOrderEffect {
 /// `@(Compile)` directly. It re-sorts items by their `CompileOrder` metadata
 /// into `CompileFirst`, `CompileBefore`, empty, `CompileAfter`, and
 /// `CompileLast` buckets, interleaved with the explicit `CompileBefore` /
-/// `CompileAfter` item lists. (An SDK older than 8.0.400 has no such target, and
-/// the buckets are merged again once the walk is over:
-/// `toolset_sorts_compile_items`.) Attribute metadata is the first write and child
+/// `CompileAfter` item lists. Attribute metadata is the first write and child
 /// metadata elements are later writes, so the last condition-true child wins.
+///
+/// The F# targets of some SDKs have no such target, and hand the compiler every
+/// item where the documents put it (`State::toolset_sorts_compile_items`). A
+/// project on one may still import another SDK's (`FSharpTargetsShim`), so there
+/// a written bucket declines: only without one is an item's place the same under
+/// both.
 ///
 /// The outer `Option` is the unsupported/unresolved case. The inner `Option`
 /// distinguishes no effective metadata write from a write of the empty string,
@@ -2018,6 +2022,19 @@ fn read_compile_order_metadata_write(
                 return None;
             }
         }
+    }
+    if let Some(order) = chosen.as_deref().filter(|order| !order.is_empty())
+        && !state.toolset_sorts_compile_items
+    {
+        let operation = format!(
+            "CompileOrder {order}, which this SDK's F# targets do not read (those of SDK 8.0.400 \
+             and later do)"
+        );
+        state.push(
+            DiagnosticKind::UnsupportedItemOperation { operation },
+            node.range(),
+        );
+        return None;
     }
     Some(chosen)
 }

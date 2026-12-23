@@ -1191,12 +1191,11 @@ struct State<'r> {
     /// when it resolved into the canonical .NET layout. A document outside it
     /// has its definitions recorded in [`Self::foreign_definitions`].
     entry_sdk_version_dir: Option<PathBuf>,
-    /// Whether the compiler is handed the Compile items sorted by their
-    /// `CompileOrder` ([`toolset_sorts_compile_items`]). The F# targets an SDK
-    /// project imports are its toolset's, through `$(MSBuildToolsPath)`, so this
-    /// is the toolset's ([`Self::seed_toolset_properties`]); `true` where no
-    /// canonical SDK has resolved.
-    compile_items_are_sorted: bool,
+    /// Whether the toolset's own F# targets sort the Compile items by their
+    /// `CompileOrder` ([`toolset_sorts_compile_items`]); `true` where no canonical
+    /// SDK has resolved. Where they do not, an item that writes one has no order
+    /// we can name (`item_pass`'s `read_compile_order_metadata_write`).
+    toolset_sorts_compile_items: bool,
     /// Surfaced on [`ParsedProject::foreign_definitions`].
     foreign_definitions: crate::ForeignDefinitions,
     /// Surfaced on [`ParsedProject::workload_definitions`].
@@ -1954,7 +1953,7 @@ impl<'r> State<'r> {
             enclosing_condition_stale: None,
             resolved_sdk_root: None,
             entry_sdk_version_dir: None,
-            compile_items_are_sorted: true,
+            toolset_sorts_compile_items: true,
             foreign_definitions: crate::ForeignDefinitions::default(),
             workload_definitions: crate::ForeignDefinitions::default(),
             sdk_files_imported_from_outside: BTreeSet::new(),
@@ -2204,7 +2203,7 @@ impl<'r> State<'r> {
         if first_toolset {
             // An SDK directory holds what the SDK of the name it was selected by
             // shipped. Where it is a link, its real path may have another.
-            self.compile_items_are_sorted = toolset_sorts_compile_items(selected);
+            self.toolset_sorts_compile_items = toolset_sorts_compile_items(selected);
         }
         let mut reserved = vec![
             ("MSBuildToolsPath", dir.clone()),
@@ -2406,7 +2405,7 @@ impl<'r> State<'r> {
             compile_after,
             explicit_compile_after,
             compile_last,
-            compile_excluded,
+            compile_excluded: _,
             next_item_order: _,
             project_references,
             // Already collapsed into `package_references` by the item pass's
@@ -2457,7 +2456,7 @@ impl<'r> State<'r> {
             enclosing_condition_stale: _,
             resolved_sdk_root,
             entry_sdk_version_dir: _,
-            compile_items_are_sorted,
+            toolset_sorts_compile_items: _,
             foreign_definitions,
             workload_definitions,
             sdk_files_imported_from_outside,
@@ -2604,27 +2603,13 @@ impl<'r> State<'r> {
             });
         }
         let is_partial = !diagnostics.is_empty();
-        let mut items = Vec::new();
-        if compile_items_are_sorted {
-            items.extend(into_resolved_items(compile_first));
-            items.extend(into_resolved_items(explicit_compile_before));
-            items.extend(into_resolved_items(compile_before));
-            items.extend(into_resolved_items(compile_main));
-            items.extend(into_resolved_items(compile_after));
-            items.extend(into_resolved_items(explicit_compile_after));
-            items.extend(into_resolved_items(compile_last));
-        } else {
-            let mut compile = compile_main;
-            compile.extend(compile_first);
-            compile.extend(compile_before);
-            compile.extend(compile_after);
-            compile.extend(compile_last);
-            compile.extend(compile_excluded);
-            compile.sort_by_key(|item| item.order);
-            items.extend(into_resolved_items(explicit_compile_before));
-            items.extend(into_resolved_items(compile));
-            items.extend(into_resolved_items(explicit_compile_after));
-        }
+        let mut items = into_resolved_items(compile_first);
+        items.extend(into_resolved_items(explicit_compile_before));
+        items.extend(into_resolved_items(compile_before));
+        items.extend(into_resolved_items(compile_main));
+        items.extend(into_resolved_items(compile_after));
+        items.extend(into_resolved_items(explicit_compile_after));
+        items.extend(into_resolved_items(compile_last));
         let project_references = into_resolved_items(project_references);
         // `properties` is documented as "what the project wrote". Use
         // the project's canonical casing as recorded in `written` for

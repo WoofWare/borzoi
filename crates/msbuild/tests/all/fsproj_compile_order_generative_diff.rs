@@ -389,8 +389,13 @@ type PerSdk<T> = Vec<(&'static SdkOracle, T)>;
 /// Nothing else picks an SDK for a check: [`grade`] grades every SDK, and the
 /// only other readers of [`Shared::sdks`] are tests that loop over every SDK
 /// themselves (the identity tests and the canaries), each saying so.
+///
+/// An SDK whose targets do not read `CompileOrder` is left out: the samples these
+/// checks count nearly all write one, which declines there.
+/// [`certain_compile_order_matches_msbuild`] holds it to a floor of its own.
 fn per_sdk<T>(mut check: impl FnMut(&'static SdkOracle) -> T) -> PerSdk<T> {
-    shared().sdks.iter().map(|sdk| (sdk, check(sdk))).collect()
+    let sorting = shared().sdks.iter().filter(|sdk| sdk.sorts);
+    sorting.map(|sdk| (sdk, check(sdk))).collect()
 }
 
 /// Hold each SDK's count in `counts`, of `total`, to `holds`, printing every
@@ -470,6 +475,12 @@ fn certain_compile_order_matches_msbuild() {
         })
         .unwrap_or_else(|e| panic!("{e}"));
     hits.assert_every_sdk_graded("generated cases reaching the oracle", cases);
+    // Where the targets do not read `CompileOrder`, the cases that write none.
+    for sdk in shared().sdks.iter().filter(|sdk| !sdk.sorts) {
+        let graded = hits.0.borrow().get(&sdk.version).copied().unwrap_or(0);
+        eprintln!("SDK {}: {graded}/{cases} reach the oracle", sdk.version);
+        assert!(graded * 50 >= cases, "SDK {}: {graded}", sdk.version);
+    }
 }
 
 /// An `Update` spec over three files only, so fragments repeat within a spec
@@ -685,7 +696,7 @@ fn most_generated_cases_are_certain() {
 /// luck. It crosses every bucket, an explicit `CompileBefore`, a bucketless
 /// value (dropped), an `Update` in `Sdk.targets` that moves a project item,
 /// and a cleanly-false gate MSBuild must also skip. (An SDK whose targets do not
-/// read `CompileOrder` drops and moves nothing.)
+/// read `CompileOrder` drops and moves nothing, and there the walk declines.)
 #[test]
 fn known_certain_fixture_reaches_oracle_and_matches() {
     let order = |i| OrderMeta {
@@ -769,6 +780,10 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
             "SDK {}'s MSBuild oracle changed",
             sdk.version
         );
+        if !sdk.sorts {
+            assert!(parsed.items_uncertain, "SDK {}", sdk.version);
+            continue;
+        }
         assert!(
             !parsed.items_uncertain,
             "the canary must be certain: {:#?}",
@@ -1931,10 +1946,11 @@ fn stranded_update_prefix_reaches_a_later_include() {
         );
         assert!(parsed.items_uncertain, "{:#?}", parsed.diagnostics);
         assert!(
-            parsed.diagnostics.iter().any(|d| matches!(
-                d.kind,
-                borzoi_msbuild::DiagnosticKind::StrandedUpdatePrefix { .. }
-            )),
+            !sdk.sorts
+                || parsed.diagnostics.iter().any(|d| matches!(
+                    d.kind,
+                    borzoi_msbuild::DiagnosticKind::StrandedUpdatePrefix { .. }
+                )),
             "{:#?}",
             parsed.diagnostics
         );
