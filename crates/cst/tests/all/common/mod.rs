@@ -21,6 +21,7 @@ pub mod corpus_manifest;
 pub mod fcs_record;
 pub mod normalised_ast;
 pub mod oracle;
+pub mod pars_fsy;
 mod range_audit;
 pub mod recovery;
 pub mod swallowed;
@@ -831,6 +832,22 @@ struct FcsAstDiagnostic {
     /// severity, not just span + message.
     #[serde(rename = "Severity")]
     severity: String,
+}
+
+/// The numbers of the errors (not warnings) in an `fcs-dump ast` payload,
+/// sorted, each once.
+pub fn fcs_error_numbers(json: &str) -> Vec<i64> {
+    let dump: FcsAstDiagnostics =
+        serde_json::from_str(json).expect("fcs-dump ast diagnostics shape");
+    let mut numbers: Vec<i64> = dump
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == "Error")
+        .map(|d| d.error_number)
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers
 }
 
 pub fn fcs_parse_had_errors(json: &str) -> bool {

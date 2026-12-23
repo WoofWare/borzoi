@@ -7,8 +7,13 @@
 //! `tests/all/fsyacc_tables.rs` holds [`tables`] to the package's own
 //! (`fcs-dump parser-tables`) and to pars.fsy's productions, and regenerates
 //! it. [`terminals`] rebuilds the terminal stream FCS's parser reads from
-//! ours, which `tests/all/fsyacc_terminals.rs` grades.
+//! ours, which `tests/all/fsyacc_terminals.rs` grades. [`engine`] runs
+//! FsYacc's engine over it, and [`verdict`], generated from pars.fsy's
+//! actions by `tests/all/fsyacc_engine.rs`, says which reductions report.
 
+pub mod engine;
 #[rustfmt::skip]
 pub mod tables;
 pub mod terminals;
+#[rustfmt::skip]
+pub mod verdict;

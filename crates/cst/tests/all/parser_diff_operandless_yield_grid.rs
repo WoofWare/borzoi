@@ -142,27 +142,39 @@ fn fill(template: &str, filler: &str) -> String {
 }
 
 /// Every position with every keyword, in every frame.
-#[test]
-fn diff_operandless_yield_grid_positions() {
-    let cells = FRAMES.iter().flat_map(|frame| {
-        POSITIONS.iter().flat_map(move |position| {
-            KEYWORDS
-                .iter()
-                .map(move |keyword| fill(frame, &fill(position, keyword)))
+pub fn position_cells() -> Vec<String> {
+    FRAMES
+        .iter()
+        .flat_map(|frame| {
+            POSITIONS.iter().flat_map(move |position| {
+                KEYWORDS
+                    .iter()
+                    .map(move |keyword| fill(frame, &fill(position, keyword)))
+            })
         })
-    });
-    sweep("position", cells);
+        .collect()
 }
 
 /// Every context with every keyword as its last token, in every frame.
+pub fn context_cells() -> Vec<String> {
+    FRAMES
+        .iter()
+        .flat_map(|frame| {
+            CONTEXTS.iter().flat_map(move |context| {
+                KEYWORDS
+                    .iter()
+                    .map(move |keyword| fill(frame, &fill(context, keyword)))
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn diff_operandless_yield_grid_positions() {
+    sweep("position", position_cells());
+}
+
 #[test]
 fn diff_operandless_yield_grid_contexts() {
-    let cells = FRAMES.iter().flat_map(|frame| {
-        CONTEXTS.iter().flat_map(move |context| {
-            KEYWORDS
-                .iter()
-                .map(move |keyword| fill(frame, &fill(context, keyword)))
-        })
-    });
-    sweep("context", cells);
+    sweep("context", context_cells());
 }

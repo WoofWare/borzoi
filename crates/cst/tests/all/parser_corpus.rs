@@ -269,3 +269,55 @@ fn swallowed_tokens_partition_the_corpus() {
         failures.join("\n")
     );
 }
+
+/// With no .NET: every implementation file `parser_corpus_diff.txt` does not
+/// list is one both parsers accept with the same tree, so FsYacc's engine
+/// (`crate::fsyacc_engine::run`) must not reject it, where its terminal
+/// stream is FCS's (`fsyacc_terminals_corpus.txt` does not pin it).
+#[test]
+#[ignore = "full-corpus FsYacc engine (~1 min); run with --ignored under nix develop"]
+fn fsyacc_engine_accepts_what_both_parsers_accept() {
+    let keys = |name: &str| -> std::collections::HashSet<String> {
+        let path = crate::common::corpus_manifest::manifest_path(name);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split('\t').next())
+            .map(str::to_string)
+            .collect()
+    };
+    let listed = keys("parser_corpus_diff");
+    let pinned_streams = keys("fsyacc_terminals_corpus");
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+    files.retain(|p| {
+        let key = corpus_relative(&root, p);
+        p.extension().is_some_and(|e| e != "fsi")
+            && !listed.contains(&key)
+            && !pinned_streams.contains(&key)
+    });
+    assert!(files.len() > 1000, "only {} files to grade", files.len());
+    let rejected: Vec<String> = par_map(files.len(), |i| {
+        let path = &files[i];
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return None,
+            Err(err) => panic!("{err}"),
+        };
+        let run = crate::fsyacc_engine::run(&src);
+        run.rejected()
+            .then(|| format!("{}: {:?}", corpus_relative(&root, path), run.rejections))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        rejected.is_empty(),
+        "the engine rejects {} files both parsers accept:\n{}",
+        rejected.len(),
+        rejected.join("\n")
+    );
+}
