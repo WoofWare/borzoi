@@ -446,7 +446,7 @@ fn a_blank_name_defines_a_target() {
         ("<Project><Target Name=\" \" /></Project>", " "),
         ("<Project><Target Name=\" Mine\" /></Project>", " mine"),
     ] {
-        let doc = roxmltree::Document::parse(document).unwrap();
+        let doc = crate::document::parse(document).unwrap();
         let mut foreign = ForeignDefinitions::default();
         foreign.record_document(doc.root_element(), Path::new("/w/x.targets"));
         assert_eq!(names(&foreign.targets), [target]);

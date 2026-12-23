@@ -56,12 +56,12 @@
 ///         "operations":[s, ..],"metadataTexts":[s, ..],"texts":[s, ..]}
 ///      | {"ok":false}                           // MSBuild refuses to load it
 ///     Every definition MSBuild's parse of the document holds, by the name it
-///     reads, whether any element has a condition, and every text it would
-///     expand but the conditions, unexpanded, for `ForeignDefinitions` to be
-///     held to. `attributeMetadata` names the metadata written as attributes,
+///     reads, whether any element has a condition, and every text it could
+///     expand, unexpanded, for `ForeignDefinitions` to be held to. `attributeMetadata` names the metadata written as attributes,
 ///     and `outputs` what each task's output goes to, again. `operations` is
 ///     each item's `Include`, `Exclude`, `Remove` and `Update`;
-///     `metadataTexts`, each metadatum's; `texts`, the rest.
+///     `metadataTexts`, each metadatum's; `texts`, every attribute's value,
+///     each property's and each inline task's body.
 ///
 ///   {"op":"itemsMeta","xml":s,"path":s,"itemType":s,"metadata":[name, ..]}
 ///     -> {"ok":true,"items":[{"identity":s,"escaped":s,"metadata":{name:value, ..}}, ..]}
@@ -589,6 +589,31 @@ let private respondElementContents (root: JsonElement) : string =
     | Some contents -> JsonSerializer.Serialize {| ok = true; contents = contents |}
     | None -> JsonSerializer.Serialize {| ok = false |}
 
+/// The value of every attribute in the document `xml`, but those inside the
+/// project's `ProjectExtensions`, which MSBuild does not read. Which attributes
+/// MSBuild expands differs by element; that is every one it could.
+let private attributeValues (xml: string) : string list =
+    let document = XmlDocument()
+    use reader = projectReader xml
+    document.Load reader
+
+    let rec values (element: XmlElement) : string list =
+        [ for attribute in element.Attributes do
+              attribute.Value
+
+          for child in element.ChildNodes do
+              match child with
+              | :? XmlElement as child when
+                  not (
+                      child.Name = "ProjectExtensions"
+                      && Object.ReferenceEquals(element, document.DocumentElement)
+                  )
+                  ->
+                  yield! values child
+              | _ -> () ]
+
+    values document.DocumentElement
+
 /// The `definitions` op: what MSBuild's parse of the document defines, and the
 /// texts it would expand. The document is written to `path` and opened as that
 /// file, as `elementContents` opens it. `None` when MSBuild refuses to load it.
@@ -599,7 +624,15 @@ let private respondDefinitions (root: JsonElement) : string =
 
     try
         writeProject path xml
-        let project = Microsoft.Build.Construction.ProjectRootElement.Open(path, collection)
+
+        let project =
+            try
+                Microsoft.Build.Construction.ProjectRootElement.Open(path, collection)
+            with :? NullReferenceException ->
+                // MSBuild's parser throws it on an item whose `Remove` is empty
+                // beside an `Include`, and the build ends there.
+                raise (InvalidProjectFileException "MSBuild's parser failed")
+
         let properties = ResizeArray<string>()
         let buildTimeProperties = ResizeArray<string>()
         let items = ResizeArray<string>()
@@ -630,7 +663,7 @@ let private respondDefinitions (root: JsonElement) : string =
         if not (String.IsNullOrWhiteSpace project.InitialTargets) then
             selections.Add "InitialTargets"
 
-        texts.AddRange [ project.DefaultTargets; project.InitialTargets; project.Sdk; project.TreatAsLocalProperty ]
+        texts.AddRange(attributeValues xml)
 
         for child in project.AllChildren do
             match child with
@@ -640,53 +673,19 @@ let private respondDefinitions (root: JsonElement) : string =
             | :? Microsoft.Build.Construction.ProjectItemElement as e ->
                 items.Add e.ItemType
                 operations.AddRange [ e.Include; e.Exclude; e.Remove; e.Update ]
-
-                texts.AddRange
-                    [ e.KeepMetadata
-                      e.RemoveMetadata
-                      e.KeepDuplicates
-                      e.MatchOnMetadata
-                      e.MatchOnMetadataOptions ]
             | :? Microsoft.Build.Construction.ProjectItemDefinitionElement as e -> itemDefinitions.Add e.ItemType
             | :? Microsoft.Build.Construction.ProjectMetadataElement as e ->
                 metadata.Add e.Name
                 if e.ExpressedAsAttribute then attributeMetadata.Add e.Name
                 metadataTexts.Add e.Value
-            | :? Microsoft.Build.Construction.ProjectTargetElement as e ->
-                targets.Add e.Name
-
-                texts.AddRange
-                    [ e.Inputs
-                      e.Outputs
-                      e.Returns
-                      e.DependsOnTargets
-                      e.BeforeTargets
-                      e.AfterTargets
-                      e.KeepDuplicateOutputs ]
-            | :? Microsoft.Build.Construction.ProjectUsingTaskElement as e ->
-                tasks.Add e.TaskName
-
-                texts.AddRange
-                    [ e.AssemblyFile
-                      e.AssemblyName
-                      e.TaskFactory
-                      e.Runtime
-                      e.Architecture ]
-            | :? Microsoft.Build.Construction.ProjectUsingTaskBodyElement as e -> texts.AddRange [ e.TaskBody; e.Evaluate ]
-            | :? Microsoft.Build.Construction.ProjectUsingTaskParameterElement as e ->
-                texts.AddRange [ e.ParameterType; e.Output; e.Required ]
-            | :? Microsoft.Build.Construction.ProjectTaskElement as e ->
-                texts.AddRange e.Parameters.Values
-                texts.Add e.ContinueOnError
+            | :? Microsoft.Build.Construction.ProjectTargetElement as e -> targets.Add e.Name
+            | :? Microsoft.Build.Construction.ProjectUsingTaskElement as e -> tasks.Add e.TaskName
+            | :? Microsoft.Build.Construction.ProjectUsingTaskBodyElement as e -> texts.Add e.TaskBody
             | :? Microsoft.Build.Construction.ProjectOutputElement as e ->
-                // What the output goes to is expanded as the target runs.
-                texts.AddRange [ e.TaskParameter; e.PropertyName; e.ItemType ]
                 outputs.AddRange [ e.PropertyName; e.ItemType ]
 
                 if e.IsOutputProperty then addProperty e e.PropertyName
                 if e.IsOutputItem then items.Add e.ItemType
-            | :? Microsoft.Build.Construction.ProjectImportElement as e -> texts.AddRange [ e.Project; e.Sdk ]
-            | :? Microsoft.Build.Construction.ProjectOnErrorElement as e -> texts.Add e.ExecuteTargetsAttribute
             | _ -> ()
 
         let written (values: ResizeArray<string>) =

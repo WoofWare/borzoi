@@ -1458,36 +1458,46 @@ impl ForeignDefinitions {
                 }
             }
         }
-        let mut property = within == Within::PropertyGroup;
-        let (table, name) = match (within, tag) {
-            (Within::PropertyGroup, _) => (&mut self.properties, Some(tag)),
-            (Within::ItemGroup, _) => (&mut self.items, Some(tag)),
-            (Within::ItemDefinitionGroup, _) => (&mut self.item_definitions, Some(tag)),
-            (Within::Item, _) => (&mut self.item_metadata, Some(tag)),
-            (_, "Output") => match attribute("PropertyName") {
-                Some(name) => {
-                    property = true;
-                    (&mut self.properties, Some(name))
-                }
-                None => (&mut self.items, attribute("ItemName")),
-            },
-            (_, "Target") => (&mut self.targets, attribute("Name")),
-            (_, "UsingTask") => (&mut self.tasks, attribute("TaskName")),
-            _ => return,
+        let record = |table: &mut BTreeMap<String, BTreeSet<PathBuf>>, name: Option<&str>| {
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                table
+                    .entry(name.to_ascii_lowercase())
+                    .or_default()
+                    .insert(file.to_path_buf());
+            }
         };
-        let Some(name) = name.filter(|n| !n.is_empty()) else {
-            return;
+        let property = match (within, tag) {
+            (Within::PropertyGroup, _) => Some(tag),
+            (Within::ItemGroup, _) => {
+                record(&mut self.items, Some(tag));
+                None
+            }
+            (Within::ItemDefinitionGroup, _) => {
+                record(&mut self.item_definitions, Some(tag));
+                None
+            }
+            (Within::Item, _) => {
+                record(&mut self.item_metadata, Some(tag));
+                None
+            }
+            // An output may name both, one of them blank.
+            (_, "Output") => {
+                record(&mut self.items, attribute("ItemName"));
+                attribute("PropertyName")
+            }
+            (_, "Target") => {
+                record(&mut self.targets, attribute("Name"));
+                None
+            }
+            (_, "UsingTask") => {
+                record(&mut self.tasks, attribute("TaskName"));
+                None
+            }
+            _ => None,
         };
-        let name = name.to_ascii_lowercase();
-        table
-            .entry(name.clone())
-            .or_default()
-            .insert(file.to_path_buf());
-        if property && in_target {
-            self.build_time_properties
-                .entry(name)
-                .or_default()
-                .insert(file.to_path_buf());
+        record(&mut self.properties, property);
+        if in_target {
+            record(&mut self.build_time_properties, property);
         }
     }
 }

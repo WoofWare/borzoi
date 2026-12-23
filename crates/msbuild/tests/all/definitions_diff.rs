@@ -444,8 +444,14 @@ impl Case<'_> {
         } else {
             self.some(|case| {
                 let name = case.construct("Output");
-                let to = *case.rng.pick(&["PropertyName", "ItemName"]);
-                let attributes = case.attributes(&["TaskParameter", to], &[]);
+                let (to, other) = *case
+                    .rng
+                    .pick(&[("PropertyName", "ItemName"), ("ItemName", "PropertyName")]);
+                let mut attributes = case.attributes(&["TaskParameter", to], &[]);
+                // MSBuild loads an output naming both where one is blank.
+                if case.rng.below(4) == 0 {
+                    attributes.push_str(&format!(" {other}=\" \""));
+                }
                 Self::element(&name, &attributes, "")
             })
         };
@@ -553,16 +559,37 @@ fn expands(text: &str) -> bool {
         .any(|opening| text.contains(opening))
 }
 
+/// `name` with each `%XX` escape decoded.
+fn unescaped(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(c) = rest.chars().next() {
+        let code = rest
+            .strip_prefix('%')
+            .and_then(|hex| hex.get(..2))
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        let read = match code {
+            Some(code) => {
+                out.push(char::from(code));
+                3
+            }
+            None => {
+                out.push(c);
+                c.len_utf8()
+            }
+        };
+        rest = &rest[read..];
+    }
+    out
+}
+
 /// What MSBuild's parse holds and the record `ours` does not, each said once.
 fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut names = |what: &str, table: &BTreeMap<String, BTreeSet<PathBuf>>, read: &[String]| {
         for name in read {
-            let name = name.to_ascii_lowercase();
-            // MSBuild decodes an escape in a target's name, and the record
-            // holds it as written, which stands for any name.
-            let escaped = || table.keys().any(|key| key.contains('%'));
-            if !table.contains_key(&name) && !escaped() {
+            if !table.contains_key(&name.to_ascii_lowercase()) {
                 out.insert(format!("{what} {name:?}"));
             }
         }
@@ -580,13 +607,24 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
         &theirs.item_definitions,
     );
     names("metadatum", &ours.item_metadata, &theirs.metadata);
-    names("target", &ours.targets, &theirs.targets);
     names("task", &ours.tasks, &theirs.tasks);
     names(
         "target selection",
         &ours.target_selections,
         &theirs.selections,
     );
+    // MSBuild decodes the escapes in a target's name; the record holds it as
+    // written.
+    let targets: BTreeSet<String> = ours
+        .targets
+        .keys()
+        .map(|name| unescaped(name).to_ascii_lowercase())
+        .collect();
+    for name in &theirs.targets {
+        if !targets.contains(&name.to_ascii_lowercase()) {
+            out.insert(format!("target {name:?}"));
+        }
+    }
     if theirs.conditioned && ours.conditioned.is_empty() {
         out.insert("a condition".to_owned());
     }
@@ -618,9 +656,12 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
     out
 }
 
+/// Whether a document exercises something.
+type Reaches = fn(&OracleDefinitions) -> bool;
+
 /// What a graded document may exercise, each read off MSBuild's own answer: a
 /// generator can write what MSBuild then refuses, or never reads.
-const REACHES: &[(&str, fn(&OracleDefinitions) -> bool)] = &[
+const REACHES: &[(&str, Reaches)] = &[
     ("property", |d| !d.properties.is_empty()),
     ("build-time property", |d| {
         !d.build_time_properties.is_empty()
@@ -641,6 +682,9 @@ const REACHES: &[(&str, fn(&OracleDefinitions) -> bool)] = &[
         d.metadata_texts.iter().any(|t| expands(t))
     }),
     ("expanding output", |d| d.outputs.iter().any(|t| expands(t))),
+    ("output to both", |d| {
+        d.outputs.len() > 1 && d.outputs.iter().any(|t| t == " ")
+    }),
     ("other expansion", |d| d.texts.iter().any(|t| expands(t))),
     ("wildcard", |d| {
         d.operations.iter().any(|t| t.contains(['*', '?']))

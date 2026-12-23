@@ -1362,7 +1362,7 @@ pub fn soak_parameters(name: &str, default_cases: usize) -> (u64, usize) {
 }
 
 /// The oracle's `definitions` answer: the name of everything MSBuild's parse of
-/// a document defines, and the texts it would expand.
+/// a document defines, and the texts it could expand.
 #[derive(Debug, Clone)]
 pub struct OracleDefinitions {
     pub properties: Vec<String>,
@@ -1386,7 +1386,7 @@ pub struct OracleDefinitions {
     pub operations: Vec<String>,
     /// Each metadatum's text.
     pub metadata_texts: Vec<String>,
-    /// Every other text MSBuild would expand, but the conditions.
+    /// Every attribute's value, each property's and each inline task's body.
     pub texts: Vec<String>,
 }
 
