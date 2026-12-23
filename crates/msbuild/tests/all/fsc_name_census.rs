@@ -8,7 +8,11 @@
 //! process's environment, as the LSP would run, and under the build's own
 //! environment alone (`BuildEnvironment::inherited`). Printed:
 //!
-//! - each project's verdict under both;
+//! - each project's verdict under both, and for a multi-targeted project each
+//!   inner build's ([`borzoi_msbuild::fsc::inner_builds`]), each evaluated
+//!   under its `TargetFramework`: the project counts as `Known` only where
+//!   every inner build commits, and its facts are the outer evaluation's and
+//!   every inner build's;
 //! - the census by the derivation's first decline cause, per environment;
 //! - the census by *blocking fact*: every domain rule a project breaks that
 //!   its evaluation shows (names off the lists, conditions, expansions, build
@@ -40,7 +44,7 @@ use borzoi_msbuild::fsc::{
 use borzoi_msbuild::observed::host_fs::{self, HostPath};
 use borzoi_msbuild::{ParsedProject, PropertyRead};
 use borzoi_oracle_harness::msbuild_oracle::BuildEnvironment;
-use common::assembly_name::{Sdks, derive_from, evaluate};
+use common::assembly_name::{Sdks, derive_from, evaluate, inner_builds_from, inner_globals};
 
 /// Every `.fsproj` under `dir`, but in `bin/`, `obj/` and hidden directories,
 /// and behind a directory symlink (which could count a project twice, or
@@ -165,6 +169,71 @@ fn property_value_facts(
     facts
 }
 
+/// The census of the outer build `parsed` of `project`, made under
+/// `globals` and `environment`: a verdict that is `Known` (the first inner
+/// build's name) only where every inner build commits, the outer
+/// evaluation's facts and every inner build's, and each inner build's verdict
+/// for the report.
+fn outer_build(
+    project: &Path,
+    parsed: &ParsedProject,
+    globals: &HashMap<String, String>,
+    environment: &HashMap<String, String>,
+    dotnet_root: &Path,
+) -> (CompiledAssemblyName, BTreeSet<(String, String)>, String) {
+    let mut facts: BTreeSet<(String, String)> = blocking_facts(project, parsed)
+        .into_iter()
+        .chain(property_value_facts(globals, environment, parsed))
+        .collect();
+    let frameworks = match inner_builds_from(project, parsed, globals, environment, Sdks::Verified)
+    {
+        Ok(frameworks) => frameworks,
+        Err(why) => {
+            // Any other decline is a rule the outer evaluation's own facts
+            // already show.
+            if matches!(why, NameDecline::TargetFrameworks(_)) {
+                facts.insert(("inner builds not listed".to_string(), String::new()));
+            }
+            return (
+                CompiledAssemblyName::Unknown(why),
+                facts,
+                "none".to_string(),
+            );
+        }
+    };
+    let mut verdicts = Vec::new();
+    for framework in &frameworks {
+        let globals = inner_globals(globals, framework);
+        let verdict = match evaluate(project, &globals, environment, dotnet_root) {
+            Ok(inner) => {
+                facts.extend(blocking_facts(project, &inner));
+                facts.extend(property_value_facts(&globals, environment, &inner));
+                derive_from(project, &inner, &globals, environment, Sdks::Verified)
+            }
+            Err(e) => {
+                facts.insert(("evaluation failed".to_string(), String::new()));
+                CompiledAssemblyName::Unknown(NameDecline::Property(format!(
+                    "our evaluation failed: {e}"
+                )))
+            }
+        };
+        verdicts.push((framework.clone(), verdict));
+    }
+    let report = verdicts
+        .iter()
+        .map(|(framework, verdict)| format!("{framework}: {verdict:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let verdict = verdicts
+        .iter()
+        .map(|(_, verdict)| verdict)
+        .find(|verdict| matches!(verdict, CompiledAssemblyName::Unknown(_)))
+        .or(verdicts.first().map(|(_, verdict)| verdict))
+        .cloned()
+        .expect("an outer build lists at least one inner build");
+    (verdict, facts, report)
+}
+
 /// Every domain rule the evaluation `parsed` of `project` breaks, beyond
 /// its environment's ([`environment_facts`]): `(rule, detail)`, the detail a
 /// name off a list or empty.
@@ -190,8 +259,8 @@ fn blocking_facts(project: &Path, parsed: &ParsedProject) -> BTreeSet<(String, S
     if parsed.hidden_content.is_some() {
         fact("hidden content", "");
     }
-    if parsed.is_outer_build() != Some(false) {
-        fact("multi-targeting (outer build)", "");
+    if parsed.is_outer_build().is_none() {
+        fact("cannot tell whether an outer build", "");
     }
     let foreign = &parsed.foreign_definitions;
     if foreign.defines_build_code() || !foreign.build_time_properties.is_empty() {
@@ -493,6 +562,12 @@ fn census() {
         let mut line = format!("{}\trestored={restored}", project.display());
         for (column, environment) in &columns {
             let (verdict, facts) = match evaluate(project, &globals, environment, &dotnet_root) {
+                Ok(parsed) if parsed.is_outer_build() == Some(true) => {
+                    let (verdict, facts, inner) =
+                        outer_build(project, &parsed, &globals, environment, &dotnet_root);
+                    line.push_str(&format!("\t{column} inner builds: {inner}"));
+                    (verdict, facts)
+                }
                 Ok(parsed) => (
                     derive_from(project, &parsed, &globals, environment, Sdks::Verified),
                     blocking_facts(project, &parsed)

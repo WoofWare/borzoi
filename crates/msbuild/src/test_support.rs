@@ -406,6 +406,23 @@ pub fn compiled_assembly_name_grading(
     )
 }
 
+/// [`crate::fsc::inner_builds`] for a grading run of the SDK `sdk`, as
+/// [`compiled_assembly_name_grading`] is for the name.
+pub fn inner_builds_grading(
+    sdk: &str,
+    project_path: &std::path::Path,
+    parsed: &crate::ParsedProject,
+    inputs: &crate::fsc::NameInputs<'_>,
+) -> Result<Vec<String>, crate::fsc::NameDecline> {
+    crate::fsc::inner_builds_graded(
+        project_path,
+        parsed,
+        inputs,
+        &|version| version == sdk,
+        &|_, _| true,
+    )
+}
+
 /// What the walk reads as the text of the first element in `xml` that
 /// MSBuild reads by its contents (a property, an item's or an item
 /// definition's metadatum written as an element, or a `<UsingTask>`'s

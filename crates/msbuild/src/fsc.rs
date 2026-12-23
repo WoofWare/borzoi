@@ -599,8 +599,18 @@ pub enum NameDecline {
     /// graded against ([`verified_sdks`]): its version directory.
     UngradedSdk(String),
     /// The evaluation is the outer build of a multi-targeted project, which
-    /// compiles nothing itself, or the walk cannot tell whether it is.
+    /// compiles nothing itself ([`inner_builds`] lists the builds that do),
+    /// or the walk cannot tell whether it is.
     OuterBuild,
+    /// [`inner_builds`] was asked of an evaluation that is not the outer build
+    /// of a multi-targeted project, or of which the walk cannot tell whether
+    /// it is.
+    NotOuterBuild,
+    /// The outer build's `TargetFrameworks` is a global, is not a value the
+    /// walk trusts in [`Grammar::Frameworks`], holds whitespace, names no
+    /// framework, names one twice ignoring case, or splits otherwise once its
+    /// escapes are read: its read.
+    TargetFrameworks(String),
     /// The evaluation was made before the project was restored (no trusted
     /// `RestoreSuccess` from NuGet's `obj/*.nuget.g.props`). The build
     /// evaluates the project again after its restore, which may see files
@@ -2001,26 +2011,111 @@ pub(crate) fn compiled_assembly_name_graded(
     graded: &dyn Fn(&str) -> bool,
     manifest_graded: &dyn Fn(&str, &str) -> bool,
 ) -> CompiledAssemblyName {
+    let decided = graded_sdk(parsed, graded, manifest_graded)
+        .and_then(|()| decide(project_path, parsed, inputs));
+    match decided {
+        Ok(name) => CompiledAssemblyName::Known(name),
+        Err(decline) => CompiledAssemblyName::Unknown(decline),
+    }
+}
+
+/// The inner builds the outer evaluation `parsed` of the project at
+/// `project_path` dispatches, as the `TargetFramework` global each is built
+/// under, in its order; or why the derivation cannot list them.
+///
+/// The SDK's outer build (`Microsoft.Common.CrossTargeting.targets`,
+/// `_ComputeTargetFrameworkItems`) builds the project once per entry of
+/// `TargetFrameworks`, split on `;`, each trimmed, the empty ones dropped and
+/// the rest made distinct, with `TargetFramework` set to the entry as a
+/// global. The list is committed only where `TargetFrameworks` is a value the
+/// walk trusts in [`Grammar::Frameworks`], holding no whitespace (a value
+/// holding whitespace is not graded) and no entry twice in any case, and is not a global (a place the grading cannot set it:
+/// a global's value cannot carry a `;`); and the outer evaluation is in the
+/// domain [`compiled_assembly_name`] holds an evaluation to (every name set
+/// from outside the install listed, no build code, an SDK graded), short of
+/// what only an inner build compiles: so nothing outside the install can move
+/// the dispatch.
+///
+/// Evaluate each inner build under the outer evaluation's globals with its
+/// `TargetFramework` added, and ask [`compiled_assembly_name`] of that
+/// evaluation: what it commits to is the name in that inner build's own `Fsc`
+/// invocation.
+pub fn inner_builds(
+    project_path: &Path,
+    parsed: &ParsedProject,
+    inputs: &NameInputs<'_>,
+) -> Result<Vec<String>, NameDecline> {
+    let graded = |version: &str| verified_sdks().any(|sdk| sdk == version);
+    let manifest_graded =
+        |version: &str, manifest: &str| verified_manifests(version).any(|m| m == manifest);
+    inner_builds_graded(project_path, parsed, inputs, &graded, &manifest_graded)
+}
+
+/// [`inner_builds`], with `graded` saying which SDKs count as graded, as
+/// [`compiled_assembly_name_graded`] has it.
+pub(crate) fn inner_builds_graded(
+    project_path: &Path,
+    parsed: &ParsedProject,
+    inputs: &NameInputs<'_>,
+    graded: &dyn Fn(&str) -> bool,
+    manifest_graded: &dyn Fn(&str, &str) -> bool,
+) -> Result<Vec<String>, NameDecline> {
+    graded_sdk(parsed, graded, manifest_graded)?;
+    in_domain(project_path, parsed, inputs, Build::Outer)?;
+    let read = parsed.property("TargetFrameworks");
+    let decline = || NameDecline::TargetFrameworks(format!("{read:?}"));
+    if inputs
+        .globals
+        .keys()
+        .any(|name| name.eq_ignore_ascii_case("TargetFrameworks"))
+    {
+        return Err(decline());
+    }
+    let PropertyRead::Value(value) = &read else {
+        return Err(decline());
+    };
+    if !Grammar::Frameworks.admits(value) || value.contains(char::is_whitespace) {
+        return Err(decline());
+    }
+    let frameworks: Vec<String> = value
+        .split(';')
+        .map(str::trim)
+        .filter(|framework| !framework.is_empty())
+        .map(str::to_string)
+        .collect();
+    // The evaluator splits the escaped text, as MSBuild does: an escaped `;`
+    // is no separator to it, and is to the unescaped value.
+    let repeated = frameworks.iter().enumerate().any(|(at, framework)| {
+        frameworks[..at]
+            .iter()
+            .any(|earlier| earlier.eq_ignore_ascii_case(framework))
+    });
+    if frameworks.is_empty() || repeated || frameworks != parsed.target_frameworks {
+        return Err(decline());
+    }
+    Ok(frameworks)
+}
+
+/// That the SDK `parsed` resolved, and each workload manifest it loaded, is
+/// one the derivation has been graded against.
+fn graded_sdk(
+    parsed: &ParsedProject,
+    graded: &dyn Fn(&str) -> bool,
+    manifest_graded: &dyn Fn(&str, &str) -> bool,
+) -> Result<(), NameDecline> {
     let version = match resolved_sdk_version(parsed) {
         Some(version) if graded(&version) => version,
-        Some(version) => return CompiledAssemblyName::Unknown(NameDecline::UngradedSdk(version)),
-        None => {
-            return CompiledAssemblyName::Unknown(NameDecline::HiddenContent(
-                "no SDK resolved".to_string(),
-            ));
-        }
+        Some(version) => return Err(NameDecline::UngradedSdk(version)),
+        None => return Err(NameDecline::HiddenContent("no SDK resolved".to_string())),
     };
     if let Some(manifest) = parsed
         .workload_manifest_files
         .iter()
         .find(|manifest| !manifest_graded(&version, manifest))
     {
-        return CompiledAssemblyName::Unknown(NameDecline::WorkloadManifest(manifest.clone()));
+        return Err(NameDecline::WorkloadManifest(manifest.clone()));
     }
-    match decide(project_path, parsed, inputs) {
-        Ok(name) => CompiledAssemblyName::Known(name),
-        Err(decline) => CompiledAssemblyName::Unknown(decline),
-    }
+    Ok(())
 }
 
 fn allowed_property(name: &str) -> Option<Grammar> {
@@ -2080,17 +2175,97 @@ fn on_list(list: &[&str], name: &str) -> bool {
         .any(|allowed| allowed.eq_ignore_ascii_case(name))
 }
 
+/// Which build an evaluation is held to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Build {
+    /// A build that compiles: a project that targets one framework, or an
+    /// inner build of one that targets several.
+    Compiling,
+    /// The outer build of a project that targets several frameworks.
+    Outer,
+}
+
 fn decide(
     project_path: &Path,
     parsed: &ParsedProject,
     inputs: &NameInputs<'_>,
 ) -> Result<String, NameDecline> {
+    in_domain(project_path, parsed, inputs, Build::Compiling)?;
+    let NameInputs {
+        files, references, ..
+    } = *inputs;
+    // Every reference fsc is handed is a path it reads as one: absolute (a
+    // targeting pack's inside the install, a package's in the package
+    // folder), with no line break to start an argument of its own and no
+    // start fsc reads as an option.
+    let references = match references {
+        ReferencePaths::Listed(references) => references,
+        ReferencePaths::Unread => {
+            return Err(NameDecline::ReferencePath("not read".to_string()));
+        }
+    };
+    if let Some(path) = references.iter().find(|path| {
+        let text = path.to_string_lossy();
+        !path.is_absolute() || text.chars().any(char::is_control) || may_read_as_option(&text)
+    }) {
+        return Err(NameDecline::ReferencePath(format!("{}", path.display())));
+    }
+
+    // Every file the SDK's default item globs can match has a name the
+    // path grammar admits: their items reach fsc (`--resource:`). A `%` is
+    // an escape MSBuild decodes after the scan (`%0A` a line break), so the
+    // name is checked as written and must hold none.
+    let listed = match files {
+        DefaultItemFiles::Listed(listed) => listed,
+        DefaultItemFiles::Unread => {
+            return Err(NameDecline::FileName("not listed".to_string()));
+        }
+        DefaultItemFiles::Declined(why) => return Err(NameDecline::FileName(why.clone())),
+    };
+    let project_dir = lexical(project_path);
+    let dir = project_dir.parent().unwrap_or(Path::new(""));
+    if let Some(file) = listed.iter().find(|file| {
+        let relative = file.strip_prefix(dir).unwrap_or(file);
+        relative
+            .to_string_lossy()
+            .chars()
+            .any(|c| c.is_control() || c == '%')
+    }) {
+        return Err(NameDecline::FileName(format!("{}", file.display())));
+    }
+
+    // The SDK's own `-o:`: `TargetName` is `AssemblyName`, which the grammar
+    // keeps a plain file name, and `TargetExt` follows `OutputType`.
+    let name = match parsed.property("TargetName") {
+        PropertyRead::Value(name) if Grammar::FileName.admits(&name) => name,
+        _ => return Err(NameDecline::Name),
+    };
+    if !matches!(parsed.property("TargetExt"), PropertyRead::Value(ext) if ext == ".dll" || ext == ".exe")
+    {
+        return Err(NameDecline::Name);
+    }
+    if !sources_read_as_files(project_path, parsed) {
+        return Err(NameDecline::Sources);
+    }
+    Ok(name)
+}
+
+/// That `parsed`, the evaluation of the project at `project_path` held to be
+/// `build`, is in the derivation's domain as far as every build of the
+/// project is: what it reads of the install and of the documents outside
+/// it, and its globals and environment ([`NameInputs`]), but not what only
+/// a compiling build hands fsc.
+fn in_domain(
+    project_path: &Path,
+    parsed: &ParsedProject,
+    inputs: &NameInputs<'_>,
+    build: Build,
+) -> Result<(), NameDecline> {
     let NameInputs {
         environment,
         globals,
-        files,
-        references,
         content,
+        ..
     } = *inputs;
     if let Some(cause) = &parsed.hidden_content {
         return Err(NameDecline::HiddenContent(format!("{cause:?}")));
@@ -2104,8 +2279,10 @@ fn decide(
     if parsed.resolved_sdk_root.is_none() {
         return Err(NameDecline::HiddenContent("no SDK resolved".to_string()));
     }
-    if parsed.is_outer_build() != Some(false) {
-        return Err(NameDecline::OuterBuild);
+    match (build, parsed.is_outer_build()) {
+        (Build::Compiling, Some(false)) | (Build::Outer, Some(true)) => {}
+        (Build::Compiling, _) => return Err(NameDecline::OuterBuild),
+        (Build::Outer, _) => return Err(NameDecline::NotOuterBuild),
     }
     if parsed.auto_response_file != AutoResponseFile::Absent {
         return Err(NameDecline::ResponseFile);
@@ -2130,16 +2307,20 @@ fn decide(
             manifest.display().to_string(),
         ));
     }
-    // The packages' content files reach fsc only through their build action.
-    let content = match content {
-        ContentFiles::Listed(content) => content,
-        ContentFiles::Unread => return Err(NameDecline::ContentFile("not read".to_string())),
-    };
-    if let Some((path, action)) = content
-        .iter()
-        .find(|(_, action)| !on_list(ADMITTED_CONTENT_ACTIONS, action))
-    {
-        return Err(NameDecline::ContentFile(format!("{path} ({action})")));
+    // The packages' content files reach fsc only through their build action,
+    // and only in a build that compiles: the assets file lists them per
+    // framework, and the outer build has none.
+    if build == Build::Compiling {
+        let content = match content {
+            ContentFiles::Listed(content) => content,
+            ContentFiles::Unread => return Err(NameDecline::ContentFile("not read".to_string())),
+        };
+        if let Some((path, action)) = content
+            .iter()
+            .find(|(_, action)| !on_list(ADMITTED_CONTENT_ACTIONS, action))
+        {
+            return Err(NameDecline::ContentFile(format!("{path} ({action})")));
+        }
     }
 
     // The domain: every name set from outside the .NET install is listed.
@@ -2237,60 +2418,7 @@ fn decide(
         }
     }
 
-    // Every reference fsc is handed is a path it reads as one: absolute (a
-    // targeting pack's inside the install, a package's in the package
-    // folder), with no line break to start an argument of its own and no
-    // start fsc reads as an option.
-    let references = match references {
-        ReferencePaths::Listed(references) => references,
-        ReferencePaths::Unread => {
-            return Err(NameDecline::ReferencePath("not read".to_string()));
-        }
-    };
-    if let Some(path) = references.iter().find(|path| {
-        let text = path.to_string_lossy();
-        !path.is_absolute() || text.chars().any(char::is_control) || may_read_as_option(&text)
-    }) {
-        return Err(NameDecline::ReferencePath(format!("{}", path.display())));
-    }
-
-    // Every file the SDK's default item globs can match has a name the
-    // path grammar admits: their items reach fsc (`--resource:`). A `%` is
-    // an escape MSBuild decodes after the scan (`%0A` a line break), so the
-    // name is checked as written and must hold none.
-    let listed = match files {
-        DefaultItemFiles::Listed(listed) => listed,
-        DefaultItemFiles::Unread => {
-            return Err(NameDecline::FileName("not listed".to_string()));
-        }
-        DefaultItemFiles::Declined(why) => return Err(NameDecline::FileName(why.clone())),
-    };
-    let project_dir = lexical(project_path);
-    let dir = project_dir.parent().unwrap_or(Path::new(""));
-    if let Some(file) = listed.iter().find(|file| {
-        let relative = file.strip_prefix(dir).unwrap_or(file);
-        relative
-            .to_string_lossy()
-            .chars()
-            .any(|c| c.is_control() || c == '%')
-    }) {
-        return Err(NameDecline::FileName(format!("{}", file.display())));
-    }
-
-    // The SDK's own `-o:`: `TargetName` is `AssemblyName`, which the grammar
-    // keeps a plain file name, and `TargetExt` follows `OutputType`.
-    let name = match parsed.property("TargetName") {
-        PropertyRead::Value(name) if Grammar::FileName.admits(&name) => name,
-        _ => return Err(NameDecline::Name),
-    };
-    if !matches!(parsed.property("TargetExt"), PropertyRead::Value(ext) if ext == ".dll" || ext == ".exe")
-    {
-        return Err(NameDecline::Name);
-    }
-    if !sources_read_as_files(project_path, parsed) {
-        return Err(NameDecline::Sources);
-    }
-    Ok(name)
+    Ok(())
 }
 
 /// Whether fsc may read a line starting `line` (trimmed) as something other
