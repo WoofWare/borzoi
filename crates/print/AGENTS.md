@@ -61,6 +61,9 @@ every head one or two spellings away from a plain one, over a table of what F#'s
 grammar admits in each slot of it, to that comparison or to being declined for
 the reason the table gives the spelling;
 and the names its parameters may bind to the checker on every list over a pool.
+A record field's attributes are held by a closed list of what may stand before a
+field's name (`print_roundtrip::record_fields`), at the first and the last of a
+record's fields: which field each is on, and the check-level comparison below.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

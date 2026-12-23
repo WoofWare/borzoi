@@ -532,13 +532,10 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
     .map_err(refused)
 }
 
-fn record_field(f: &NormalisedRecordDeclItem) -> L<RecordField> {
+fn record_field<V: Version>(f: &NormalisedRecordDeclItem) -> L<RecordField<V>> {
     let NormalisedRecordDeclItem::Field(f) = f else {
         return decline("record spread in a definition");
     };
-    if !f.attributes.is_empty() {
-        return decline("record field attributes");
-    }
     // No text parses to a record field with either of these.
     if f.access.is_some() {
         return decline("record field access");
@@ -550,6 +547,7 @@ fn record_field(f: &NormalisedRecordDeclItem) -> L<RecordField> {
         return decline("unnamed record field");
     };
     Ok(RecordField {
+        attributes: attributes_of(&f.attributes)?,
         is_mutable: f.is_mutable,
         name: ident(name)?,
         ty: ty(&f.ty)?,

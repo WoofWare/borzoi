@@ -66,7 +66,7 @@ use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
     LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type,
+    NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -237,6 +237,11 @@ fn decls_nodes<'a, V: Version>(decls: &'a [ModuleDecl<V>], in_rec: bool, f: Visi
             ModuleDecl::Types(defs) => {
                 for d in defs.as_slice() {
                     attributes_nodes(d.attributes(), f);
+                    if let TypeRepr::Record { fields, .. } = d.repr() {
+                        for field in fields.as_slice() {
+                            attributes_nodes(&field.attributes, f);
+                        }
+                    }
                 }
             }
             ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } | ModuleDecl::Exception(_) => {}

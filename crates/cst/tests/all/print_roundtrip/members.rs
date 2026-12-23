@@ -60,7 +60,7 @@ fn our_reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
 }
 
 /// `text` as FCS and our parser both read it at `lang`, without error.
-fn reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
+pub(super) fn reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
     let json = fcs_record_at(text, lang);
     assert!(
         !fcs_parse_had_errors(&json),
@@ -72,7 +72,7 @@ fn reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
 }
 
 /// `text`'s tree, which FCS and our parser both give, and which round-trips.
-fn tree_of<V: Version>(text: &str) -> ImplFile<V> {
+pub(super) fn tree_of<V: Version>(text: &str) -> ImplFile<V> {
     let lang = V::LANGUAGE;
     let tree = lower_file_strict::<V>(&reading(text, lang))
         .unwrap_or_else(|why| panic!("does not lower at {lang}: {why:?}\n{text}"));
@@ -81,7 +81,7 @@ fn tree_of<V: Version>(text: &str) -> ImplFile<V> {
 }
 
 /// Fails with each of `texts` FCS's checker rejects at `lang`.
-fn all_check(texts: &[String], lang: LanguageVersion) {
+pub(super) fn all_check(texts: &[String], lang: LanguageVersion) {
     let failures: Vec<String> = texts
         .iter()
         .zip(check_text_errors(texts, lang))
@@ -96,7 +96,7 @@ fn all_check(texts: &[String], lang: LanguageVersion) {
     );
 }
 
-fn clean(text: &str) -> Clean {
+pub(super) fn clean(text: &str) -> Clean {
     match check(text, SourceKind::File) {
         Check::Clean(clean) => clean,
         Check::Rejected(codes) => panic!("FCS's checker reports {codes:?} of:\n{text}"),
@@ -104,7 +104,7 @@ fn clean(text: &str) -> Clean {
 }
 
 /// Fails unless FCS's check of `text`'s printing is its check of `text`.
-fn printing_checks_as(text: &str, of_text: &Clean) -> Result<(), String> {
+pub(super) fn printing_checks_as(text: &str, of_text: &Clean) -> Result<(), String> {
     let printed = print_impl_file(&tree_of::<DefaultVersion>(text));
     let verdict = compare(of_text, &check(&printed, SourceKind::File)).to_string();
     if verdict == "same" {
@@ -114,7 +114,7 @@ fn printing_checks_as(text: &str, of_text: &Clean) -> Result<(), String> {
     }
 }
 
-fn report(failures: Vec<String>) {
+pub(super) fn report(failures: Vec<String>) {
     assert!(
         failures.is_empty(),
         "{} failures:\n{}",

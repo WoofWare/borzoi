@@ -2546,7 +2546,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Signatures/SignatureEnforcedAtt
 tests/FSharp.Compiler.ComponentTests/Conformance/Signatures/Signatures.fs	kept=21 dropped=5
 tests/FSharp.Compiler.ComponentTests/Conformance/SpecialAttributesAndTypes/CallerInfo.fs	kept=13 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/SpecialAttributesAndTypes/ThreadStatic.fs	kept=3 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/Spreads/RecordSpreads.fsx	kept=22 dropped=33
+tests/FSharp.Compiler.ComponentTests/Conformance/Spreads/RecordSpreads.fsx	kept=23 dropped=32
 tests/FSharp.Compiler.ComponentTests/Conformance/Spreads/RecordSpreadsTests.fs	kept=6 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/Spreads/SpreadInlineLib.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/Stress/StressTests.fs	kept=11 dropped=5
@@ -3232,7 +3232,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_Spread
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Expression_Nominal_Structness.fs	kept=4 dropped=10
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/NominalRecordExpressionSpreads.fs	kept=16 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/RecordTypeSpreads.fs	kept=14 dropped=0
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_AttributesAreShadowed.fs	kept=0 dropped=4
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_AttributesAreShadowed.fs	kept=1 dropped=3
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_ExplicitShadowsSpread.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_NoOverlap_Explicit_Spread.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Spreads/Type_NoOverlap_Explicit_Spread_Generics.fs	kept=2 dropped=1
@@ -3669,7 +3669,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimiz
 tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimize/optimize01.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/AlternateGenericTypeSyntax01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/ChainingCtors.fs	kept=6 dropped=5
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/E_ExtraneousFields01.fs	kept=5 dropped=2
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/E_ExtraneousFields01.fs	kept=7 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/E_ImplicitExplicitCTors.fs	kept=0 dropped=2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/E_MissingArgumentForGetterProp01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/E_NoLetBindingsWOObjCtor.fs	kept=1 dropped=1
@@ -4694,7 +4694,7 @@ tests/fsharp/core/array-no-dot-warnings/test-langversion-default.fsx	kept=9 drop
 tests/fsharp/core/array-no-dot/test.fsx	kept=24 dropped=100
 tests/fsharp/core/array/test.fsx	kept=226 dropped=70
 tests/fsharp/core/asyncStackTraces/test.fsx	kept=19 dropped=6
-tests/fsharp/core/attributes/test.fsx	kept=123 dropped=154
+tests/fsharp/core/attributes/test.fsx	kept=124 dropped=153
 tests/fsharp/core/attributes/testlib.fs	kept=16 dropped=11
 tests/fsharp/core/attributes/testlib.fsi	signature file
 tests/fsharp/core/auto-widen/5.0/test.fsx	kept=107 dropped=29

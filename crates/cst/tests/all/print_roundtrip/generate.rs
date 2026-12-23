@@ -946,11 +946,14 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
         ty().prop_map(TypeRepr::Abbrev),
         (
             prop::collection::vec(
-                (any::<bool>(), ident(), ty()).prop_map(|(is_mutable, name, ty)| RecordField {
-                    is_mutable,
-                    name,
-                    ty,
-                }),
+                (attributes(expr()), any::<bool>(), ident(), ty()).prop_map(
+                    |(attributes, is_mutable, name, ty)| RecordField {
+                        attributes,
+                        is_mutable,
+                        name,
+                        ty,
+                    },
+                ),
                 1..=3,
             ),
             members(),

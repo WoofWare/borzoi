@@ -46,6 +46,7 @@ mod members;
 mod names;
 mod prefix_operators;
 mod reach;
+mod record_fields;
 mod sections;
 mod statements;
 mod symbols;

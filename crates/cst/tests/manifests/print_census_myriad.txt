@@ -4,7 +4,6 @@
 expr: dot indexed get	26
 expr: object expression	18
 expr: type application	7
-record field attributes	165
 type extension	371
 type member: interface implementation	38
 type: abstract slots alone	9

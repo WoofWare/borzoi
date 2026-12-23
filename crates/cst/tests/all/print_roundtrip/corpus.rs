@@ -390,8 +390,8 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
             &["type T =\n    abstract A : int\n    abstract B : int -> int\n"],
         ),
         (
-            "record field attributes",
-            &["type T =\n    { X : int\n      [<A>]\n      Y : int }\n"],
+            "attribute target",
+            &["type T =\n    { X : int\n      [<field: A>]\n      Y : int }\n"],
         ),
         (
             "record spread in a definition",

@@ -17,6 +17,6 @@ ConsumePlugin/GeneratedPureGymDto.fs	kept=2 dropped=15
 ConsumePlugin/GeneratedRecord.fs	kept=2 dropped=0
 ConsumePlugin/GeneratedRestClient.fs	kept=105 dropped=15
 ConsumePlugin/GeneratedSerde.fs	kept=24 dropped=16
-ConsumePlugin/GeneratedSwaggerGitea.fs	kept=1 dropped=166
+ConsumePlugin/GeneratedSwaggerGitea.fs	kept=166 dropped=1
 ConsumePlugin/GeneratedVault.fs	kept=18 dropped=6
 ConsumePlugin/ListCata.fs	kept=8 dropped=4
