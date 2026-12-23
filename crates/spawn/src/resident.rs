@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::budget::{Exchange, ExchangeEvent, ExchangeStep};
 use crate::frame::{self, FrameError};
 use crate::spawn_serialised;
 
@@ -110,45 +111,62 @@ impl ResidentChild {
         request: &[u8],
         deadline: Duration,
     ) -> Result<(Self, Vec<u8>), ResidentFailure> {
-        let until = Instant::now() + deadline.min(MOST_DEADLINE);
+        let clock = Exchange::new(Instant::now(), deadline.min(MOST_DEADLINE));
         if deadline > MOST_DEADLINE {
             return Err(failure(format_args!(
                 "the deadline {deadline:?} is over {MOST_DEADLINE:?}"
             )));
         }
-        let response = self.exchange(request, until)?;
+        let response = self.exchange(request, clock)?;
         Ok((self, response))
     }
 
-    /// [`ask`](ResidentChild::ask)'s exchange, which must end by `until`.
-    fn exchange(&mut self, request: &[u8], until: Instant) -> Result<Vec<u8>, ResidentFailure> {
-        let left = || until.saturating_duration_since(Instant::now());
+    /// [`ask`](ResidentChild::ask)'s exchange, whose waits are those
+    /// `clock` gives.
+    fn exchange(
+        &mut self,
+        request: &[u8],
+        mut clock: Exchange,
+    ) -> Result<Vec<u8>, ResidentFailure> {
         let missed = || failure("the deadline passed");
         let framed = frame::encode(request).map_err(failure)?;
         if self.requests.send(framed).is_err() {
             return Err(failure("the child stopped reading"));
         }
-        match self.written.recv_timeout(left()) {
-            Ok(Ok(())) => {}
+        let wait = match clock.now(ExchangeEvent::Sent) {
+            ExchangeStep::AwaitWritten(wait) => wait,
+            step => unreachable!("a sent request is followed by {step:?}"),
+        };
+        let event = match self.written.recv_timeout(wait) {
+            Ok(Ok(())) => ExchangeEvent::Arrived,
             Ok(Err(e)) => {
                 return Err(failure(format_args!(
                     "the request was not written whole: {e}"
                 )));
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => return Err(missed()),
+            Err(mpsc::RecvTimeoutError::Timeout) => ExchangeEvent::Missed,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(failure("the child stopped reading"));
             }
-        }
-        let response = match self.responses.recv_timeout(left()) {
-            Ok(Ok(Some(response))) => response,
+        };
+        let wait = match clock.now(event) {
+            ExchangeStep::AwaitResponse(wait) => wait,
+            ExchangeStep::Missed => return Err(missed()),
+            step => unreachable!("a written request is followed by {step:?}"),
+        };
+        let (response, event) = match self.responses.recv_timeout(wait) {
+            Ok(Ok(Some(response))) => (response, ExchangeEvent::Arrived),
             Ok(Ok(None)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(failure("the child ended before responding"));
             }
             Ok(Err(e)) => return Err(failure(format_args!("the response cannot be read: {e}"))),
-            Err(mpsc::RecvTimeoutError::Timeout) => return Err(missed()),
+            Err(mpsc::RecvTimeoutError::Timeout) => (Vec::new(), ExchangeEvent::Missed),
         };
-        Ok(response)
+        match clock.now(event) {
+            ExchangeStep::Done => Ok(response),
+            ExchangeStep::Missed => Err(missed()),
+            step => unreachable!("a response's wait is followed by {step:?}"),
+        }
     }
 }
 
