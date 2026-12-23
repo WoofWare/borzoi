@@ -29,6 +29,7 @@ mod computed_metadata_diff;
 mod condition_diff;
 mod condition_properties;
 mod deep_nesting;
+mod definitions_diff;
 mod element_contents_diff;
 mod escaping_diff;
 mod fsc_args_oracle_calibration;

@@ -438,3 +438,13 @@ pub fn element_contents(xml: &str) -> Option<String> {
     })?;
     crate::evaluator::element_inner_contents(element)
 }
+
+/// What the document `xml` defines, as [`crate::ForeignDefinitions`] records a
+/// document outside the SDK; `None` where the document does not parse. Held to
+/// what MSBuild's own parse holds by `tests/all/definitions_diff.rs`.
+pub fn document_definitions(xml: &str) -> Option<crate::ForeignDefinitions> {
+    let document = crate::document::parse(xml).ok()?;
+    let mut definitions = crate::ForeignDefinitions::default();
+    definitions.record_document(document.root_element(), std::path::Path::new("document"));
+    Some(definitions)
+}

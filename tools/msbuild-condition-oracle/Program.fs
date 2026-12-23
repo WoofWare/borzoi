@@ -48,6 +48,19 @@
 ///     inner XML, `Utilities.GetXmlNodeInnerContents`), in document order,
 ///     for the rejection judgement's reading of them to be held to.
 ///
+///   {"op":"definitions","xml":s,"path":s}
+///     -> {"ok":true,"properties":[s, ..],"buildTimeProperties":[s, ..],
+///         "items":[s, ..],"itemDefinitions":[s, ..],"metadata":[s, ..],
+///         "targets":[s, ..],"tasks":[s, ..],"selections":[s, ..],
+///         "conditioned":b,"operations":[s, ..],"metadataTexts":[s, ..],
+///         "texts":[s, ..]}
+///      | {"ok":false}                           // MSBuild refuses to load it
+///     Every definition MSBuild's parse of the document holds, by the name it
+///     reads, whether any element has a condition, and every text it would
+///     expand but the conditions, unexpanded, for `ForeignDefinitions` to be
+///     held to: `operations`, each item's `Include`, `Exclude`, `Remove` and
+///     `Update`; `metadataTexts`, each metadatum's; `texts`, the rest.
+///
 ///   {"op":"itemsMeta","xml":s,"path":s,"itemType":s,"metadata":[name, ..]}
 ///     -> {"ok":true,"items":[{"identity":s,"escaped":s,"metadata":{name:value, ..}}, ..]}
 ///      | {"ok":false}                           // MSBuild rejects the project
@@ -573,6 +586,123 @@ let private respondElementContents (root: JsonElement) : string =
     match elementContents path xml with
     | Some contents -> JsonSerializer.Serialize {| ok = true; contents = contents |}
     | None -> JsonSerializer.Serialize {| ok = false |}
+
+/// The `definitions` op: what MSBuild's parse of the document defines, and the
+/// texts it would expand. The document is written to `path` and opened as that
+/// file, as `elementContents` opens it. `None` when MSBuild refuses to load it.
+let private respondDefinitions (root: JsonElement) : string =
+    let xml = root.GetProperty("xml").GetString()
+    let path = root.GetProperty("path").GetString()
+    use collection = new ProjectCollection()
+
+    try
+        writeProject path xml
+        let project = Microsoft.Build.Construction.ProjectRootElement.Open(path, collection)
+        let properties = ResizeArray<string>()
+        let buildTimeProperties = ResizeArray<string>()
+        let items = ResizeArray<string>()
+        let itemDefinitions = ResizeArray<string>()
+        let metadata = ResizeArray<string>()
+        let targets = ResizeArray<string>()
+        let tasks = ResizeArray<string>()
+        let selections = ResizeArray<string>()
+        let operations = ResizeArray<string>()
+        let metadataTexts = ResizeArray<string>()
+        let texts = ResizeArray<string>()
+
+        let addProperty (element: Microsoft.Build.Construction.ProjectElement) (name: string) =
+            properties.Add name
+
+            if
+                element.AllParents
+                |> Seq.exists (fun p -> p :? Microsoft.Build.Construction.ProjectTargetElement)
+            then
+                buildTimeProperties.Add name
+
+        // Whitespace selects nothing: an imported file's own attribute is read.
+        if not (String.IsNullOrWhiteSpace project.DefaultTargets) then
+            selections.Add "DefaultTargets"
+
+        if not (String.IsNullOrWhiteSpace project.InitialTargets) then
+            selections.Add "InitialTargets"
+
+        texts.AddRange [ project.DefaultTargets; project.InitialTargets; project.Sdk; project.TreatAsLocalProperty ]
+
+        for child in project.AllChildren do
+            match child with
+            | :? Microsoft.Build.Construction.ProjectPropertyElement as e ->
+                addProperty e e.Name
+                texts.Add e.Value
+            | :? Microsoft.Build.Construction.ProjectItemElement as e ->
+                items.Add e.ItemType
+                operations.AddRange [ e.Include; e.Exclude; e.Remove; e.Update ]
+
+                texts.AddRange
+                    [ e.KeepMetadata
+                      e.RemoveMetadata
+                      e.KeepDuplicates
+                      e.MatchOnMetadata
+                      e.MatchOnMetadataOptions ]
+            | :? Microsoft.Build.Construction.ProjectItemDefinitionElement as e -> itemDefinitions.Add e.ItemType
+            | :? Microsoft.Build.Construction.ProjectMetadataElement as e ->
+                metadata.Add e.Name
+                metadataTexts.Add e.Value
+            | :? Microsoft.Build.Construction.ProjectTargetElement as e ->
+                targets.Add e.Name
+
+                texts.AddRange
+                    [ e.Inputs
+                      e.Outputs
+                      e.Returns
+                      e.DependsOnTargets
+                      e.BeforeTargets
+                      e.AfterTargets
+                      e.KeepDuplicateOutputs ]
+            | :? Microsoft.Build.Construction.ProjectUsingTaskElement as e ->
+                tasks.Add e.TaskName
+
+                texts.AddRange
+                    [ e.AssemblyFile
+                      e.AssemblyName
+                      e.TaskFactory
+                      e.Runtime
+                      e.Architecture ]
+            | :? Microsoft.Build.Construction.ProjectUsingTaskBodyElement as e -> texts.AddRange [ e.TaskBody; e.Evaluate ]
+            | :? Microsoft.Build.Construction.ProjectUsingTaskParameterElement as e ->
+                texts.AddRange [ e.ParameterType; e.Output; e.Required ]
+            | :? Microsoft.Build.Construction.ProjectTaskElement as e ->
+                texts.AddRange e.Parameters.Values
+                texts.Add e.ContinueOnError
+            | :? Microsoft.Build.Construction.ProjectOutputElement as e ->
+                texts.Add e.TaskParameter
+
+                if e.IsOutputProperty then addProperty e e.PropertyName
+                if e.IsOutputItem then items.Add e.ItemType
+            | :? Microsoft.Build.Construction.ProjectImportElement as e -> texts.AddRange [ e.Project; e.Sdk ]
+            | :? Microsoft.Build.Construction.ProjectOnErrorElement as e -> texts.Add e.ExecuteTargetsAttribute
+            | _ -> ()
+
+        let written (values: ResizeArray<string>) =
+            values |> Seq.filter (String.IsNullOrEmpty >> not) |> Seq.toArray
+
+        JsonSerializer.Serialize
+            {| ok = true
+               properties = written properties
+               buildTimeProperties = written buildTimeProperties
+               items = written items
+               itemDefinitions = written itemDefinitions
+               metadata = written metadata
+               targets = written targets
+               tasks = written tasks
+               selections = written selections
+               conditioned =
+                project.AllChildren
+                |> Seq.exists (fun e -> not (String.IsNullOrEmpty e.Condition))
+               operations = written operations
+               metadataTexts = written metadataTexts
+               texts = written texts |}
+    with :? InvalidProjectFileException ->
+        JsonSerializer.Serialize {| ok = false |}
 
 let private respondItems (root: JsonElement) : string =
     let xml = root.GetProperty("xml").GetString()
@@ -1783,6 +1913,7 @@ let main argv =
                     | "items" -> respondItems root
                     | "itemsMeta" -> respondItemsMeta root
                     | "elementContents" -> respondElementContents root
+                    | "definitions" -> respondDefinitions root
                     | "restoreCone" -> respondRestoreCone root
                     | "evaluated" -> respondEvaluated root
                     | "targetItems" -> respondTargetItems root

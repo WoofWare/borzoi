@@ -337,3 +337,97 @@ fn a_target_selection_is_recorded() {
     assert_eq!(names(&foreign.target_selections), ["defaulttargets"]);
     assert!(foreign.defines_build_code());
 }
+
+/// What an item writes that MSBuild reads otherwise than the names and texts of
+/// its attributes say: a namespace declaration is a metadatum, a prefixed
+/// attribute is one of its whole name, and a metadatum holding markup is parsed
+/// again, which can join an expansion out of what a comment parts. Each is on
+/// record, for a reader that admits only names it knows and literal text
+/// (`fsc::compiled_assembly_name`).
+#[test]
+fn metadata_msbuild_reads_otherwise_than_as_written_are_recorded() {
+    let on = |list: &std::collections::BTreeMap<String, BTreeSet<PathBuf>>, name: &str| {
+        list.contains_key(name)
+    };
+    // Each item, a metadatum it writes, and whether its text is literal.
+    for (item, metadatum, literal) in [
+        ("<Compile Include=\"a.fs\" Link=\"b.fs\" />", "link", true),
+        (
+            "<Compile Include=\"a.fs\"><Link>b<!--c-->.fs</Link></Compile>",
+            "link",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" xmlns=\"urn:x\" />",
+            "xmlns",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" xmlns:p=\"urn:x\" />",
+            "xmlns:p",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" xmlns:p=\"urn:x\" p:Link=\"b.fs\" />",
+            "p:link",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\" Link=\"%&lt;!--c--&gt;(Filename)\" />",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\" Link=\"a&lt;b\" />",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><Link>%<!--c-->(Filename)</Link></Compile>",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><projectextensions>b</projectextensions></Compile>",
+            "projectextensions",
+            true,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><Link>a<b/></Link></Compile>",
+            "link",
+            false,
+        ),
+        (
+            "<Compile Include=\"a.fs\"><Link>a<?b c?></Link></Compile>",
+            "link",
+            false,
+        ),
+    ] {
+        for (open, close) in [
+            ("<ItemGroup>", "</ItemGroup>"),
+            ("<ItemDefinitionGroup>", "</ItemDefinitionGroup>"),
+        ] {
+            let item = if open == "<ItemGroup>" {
+                item.to_owned()
+            } else {
+                item.replace(" Include=\"a.fs\"", "")
+            };
+            let tmp = TempDir::new().unwrap();
+            let project = write_at(
+                tmp.path(),
+                "p.fsproj",
+                &format!("<Project>{open}{item}{close}</Project>"),
+            );
+            let foreign = parse_file(&project).foreign_definitions;
+            assert!(
+                on(&foreign.item_metadata, metadatum),
+                "{item}: {foreign:#?}"
+            );
+            assert_eq!(
+                foreign.expanding.is_empty(),
+                literal,
+                "{item}: {foreign:#?}"
+            );
+        }
+    }
+}

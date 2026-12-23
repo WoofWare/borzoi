@@ -48,6 +48,7 @@ steps=(
   "msbuild sdk-chain-attribution"    # ~1 s
   "msbuild rejection-soak"           # ~1.5 min
   "msbuild element-contents-soak"    # ~10 s
+  "msbuild definitions-soak"         # ~30 s
   "nuget nuget-soak"                 # ~15 s
   "nuget resolver-soak"              # ~50 s
   "sema resolve-corpus"              # ~20 s
@@ -114,6 +115,7 @@ run_step() { # name
     sdk-chain-attribution) ignored --test all sdk_chain_decline_attribution:: ;;
     rejection-soak) ignored --test all rejection_generative_diff:: ;;
     element-contents-soak) ignored --test all element_contents_diff:: ;;
+    definitions-soak) ignored --test all definitions_diff:: ;;
     nuget-soak) ignored --test all soak:: ;;
     resolver-soak) ignored --test all resolver_diff::randomised_soundness_soak ;;
     resolve-corpus) ignored --test all resolve_corpus_diff:: ;;

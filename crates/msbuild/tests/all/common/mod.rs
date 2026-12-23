@@ -682,6 +682,43 @@ impl Oracle {
         )
     }
 
+    /// What MSBuild's parse of `xml`, written to `path`, defines (the
+    /// `definitions` op): `None` where MSBuild refuses to load the document.
+    pub fn definitions(&mut self, xml: &str, path: &Path) -> Option<OracleDefinitions> {
+        let resp = self.request(&serde_json::json!({
+            "op": "definitions",
+            "xml": xml,
+            "path": path.to_string_lossy().into_owned(),
+        }));
+        if resp["ok"].as_bool() != Some(true) {
+            return None;
+        }
+        let strings = |field: &str| -> Vec<String> {
+            resp[field]
+                .as_array()
+                .unwrap_or_else(|| panic!("{field} is an array: {resp}"))
+                .iter()
+                .map(|text| text.as_str().expect("each is a string").to_owned())
+                .collect()
+        };
+        Some(OracleDefinitions {
+            properties: strings("properties"),
+            build_time_properties: strings("buildTimeProperties"),
+            items: strings("items"),
+            item_definitions: strings("itemDefinitions"),
+            metadata: strings("metadata"),
+            targets: strings("targets"),
+            tasks: strings("tasks"),
+            selections: strings("selections"),
+            conditioned: resp["conditioned"]
+                .as_bool()
+                .expect("conditioned is a boolean"),
+            operations: strings("operations"),
+            metadata_texts: strings("metadataTexts"),
+            texts: strings("texts"),
+        })
+    }
+
     pub fn items_meta(
         &mut self,
         xml: &str,
@@ -1320,6 +1357,30 @@ pub fn soak_parameters(name: &str, default_cases: usize) -> (u64, usize) {
     let cases = env_u64("BORZOI_MSBUILD_SOAK_CASES").map_or(default_cases, |n| n as usize);
     println!("{name} soak: BORZOI_MSBUILD_SOAK_SEED={seed} BORZOI_MSBUILD_SOAK_CASES={cases}");
     (seed, cases)
+}
+
+/// The oracle's `definitions` answer: the name of everything MSBuild's parse of
+/// a document defines, and the texts it would expand.
+#[derive(Debug, Clone)]
+pub struct OracleDefinitions {
+    pub properties: Vec<String>,
+    /// The properties a target writes.
+    pub build_time_properties: Vec<String>,
+    pub items: Vec<String>,
+    pub item_definitions: Vec<String>,
+    pub metadata: Vec<String>,
+    pub targets: Vec<String>,
+    pub tasks: Vec<String>,
+    /// `DefaultTargets` and `InitialTargets`, where the project has them.
+    pub selections: Vec<String>,
+    /// Whether any element has a condition.
+    pub conditioned: bool,
+    /// Each item's `Include`, `Exclude`, `Remove` and `Update`.
+    pub operations: Vec<String>,
+    /// Each metadatum's text.
+    pub metadata_texts: Vec<String>,
+    /// Every other text MSBuild would expand, but the conditions.
+    pub texts: Vec<String>,
 }
 
 /// One item of the oracle's `itemsMeta` answer.
