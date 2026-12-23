@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::lexer::Token;
-use borzoi_cst::lexfilter::{FilteredToken, OffsideSeverity, Virtual, filter_collect};
+use borzoi_cst::lexfilter::{FilteredToken, Layout, OffsideSeverity, Virtual, filter_collect_as};
 use borzoi_cst::parser::{
     FileKind, Parse, ParseOptions, parse, parse_sig, parse_with_options, parse_with_symbols,
 };
@@ -2009,23 +2009,26 @@ pub fn assert_filtered_streams_match_from_floor(source: &str) {
     tmp.write_all(source.as_bytes()).expect("write source");
     let mut legacy_diverges = false;
     for &(lang, lang_text) in LEXFILTER_VERSION_BANDS {
-        let (rust, fcs) = filtered_streams_at(tmp.path(), source, lang, lang_text);
-        if lang < oracle::ORACLE_SUPPORT_FLOOR {
-            legacy_diverges |= rust != fcs;
-            continue;
-        }
-        if rust.0 != fcs.0 {
-            report_divergence_at(
-                &format!("<LangVersion> {lang_text}"),
-                source,
-                &rust.0,
-                &fcs.0,
+        let fcs = fcs_filtered_stream_at(tmp.path(), source, lang_text);
+        for layout in LAYOUTS {
+            let rust = rust_filtered_stream_at(source, lang, layout);
+            if lang < oracle::ORACLE_SUPPORT_FLOOR {
+                legacy_diverges |= rust != fcs;
+                continue;
+            }
+            if rust.0 != fcs.0 {
+                report_divergence_at(
+                    &format!("<LangVersion> {lang_text}, {layout:?}"),
+                    source,
+                    &rust.0,
+                    &fcs.0,
+                );
+            }
+            assert_eq!(
+                rust.1, fcs.1,
+                "FS0058 diagnostics diverge at <LangVersion> {lang_text}, {layout:?} for {source:?}",
             );
         }
-        assert_eq!(
-            rust.1, fcs.1,
-            "FS0058 diagnostics diverge at <LangVersion> {lang_text} for {source:?}",
-        );
     }
     assert!(
         legacy_diverges,
@@ -2038,31 +2041,43 @@ pub fn assert_filtered_streams_match_from_floor(source: &str) {
 /// sides of the lex-filter differential compare in.
 type Offside = BTreeSet<(usize, usize, String, String)>;
 
-/// Our lex-filter's stream and FS0058s for `source` at `lang`, and FCS's at
-/// `lang_text`, normalised for comparison.
-fn filtered_streams_at(
-    path: &Path,
-    source: &str,
-    lang: LanguageVersion,
-    lang_text: &str,
-) -> (
-    (Vec<NormalisedToken>, Offside),
-    (Vec<NormalisedToken>, Offside),
-) {
-    if let Err(failures) = swallowed::swallowed_partition(source, lang) {
-        panic!("the swallowed tokens of {source:?} at {lang_text}:\n{failures}");
-    }
+/// Both of the lex-filter's layouts, each graded against the one stream FCS
+/// gives: the recovering one the parser reads, and FCS's own.
+const LAYOUTS: [Layout; 2] = [Layout::Recovering, Layout::Fcs];
+
+/// A filtered stream and its FS0058s, normalised for comparison.
+type FilteredStream = (Vec<NormalisedToken>, Offside);
+
+/// FCS's stream and FS0058s for `source` (at `path`) at `lang_text`.
+fn fcs_filtered_stream_at(path: &Path, source: &str, lang_text: &str) -> FilteredStream {
     let fcs_json = fcs_tokens_parser_stream_batch_at(path, lang_text);
     let fcs_tokens = parse_fcs_parser_stream(&fcs_json, source);
+    let fcs_offside: Offside =
+        fcs_diagnostics_with_severity(&fcs_ast_batch_at(path, lang_text), source, 58)
+            .into_iter()
+            .map(|(s, msg, sev)| (s.start, s.end, sev, msg))
+            .collect();
+    (fcs_tokens, fcs_offside)
+}
 
+/// Our lex-filter's stream and FS0058s for `source` at `lang` under `layout`.
+fn rust_filtered_stream_at(source: &str, lang: LanguageVersion, layout: Layout) -> FilteredStream {
+    // The swallowed-token partition is the recovering layout's, the one the
+    // parser reads.
+    if layout == Layout::Recovering
+        && let Err(failures) = swallowed::swallowed_partition(source, lang)
+    {
+        panic!("the swallowed tokens of {source:?} at {lang}:\n{failures}");
+    }
     // The filter reads the token table the parser reads: the directive
     // driver's, in which a `#nowarn`/`#warnon` line, a `#line` and an
     // inactive `#if` region are trivia, as FCS's lexer skips them. The
     // filter consumes trivia internally (for offside line/column tracking)
     // and never emits it, so no trivia filter is needed on the output.
-    let run = filter_collect(
+    let run = filter_collect_as(
         &lex_full_trivia_at(source, &HashSet::new(), lang).tokens,
         lang,
+        layout,
     );
     let rust_offside: Offside = run
         .diagnostics
@@ -2087,13 +2102,7 @@ fn filtered_streams_at(
             }
         })
         .collect();
-
-    let fcs_offside: Offside =
-        fcs_diagnostics_with_severity(&fcs_ast_batch_at(path, lang_text), source, 58)
-            .into_iter()
-            .map(|(s, msg, sev)| (s.start, s.end, sev, msg))
-            .collect();
-    ((rust_tokens, rust_offside), (fcs_tokens, fcs_offside))
+    (rust_tokens, rust_offside)
 }
 
 /// The byte offset of our token where our lex-filter stream for `source`
@@ -2102,12 +2111,9 @@ fn filtered_streams_at(
 pub fn filtered_stream_divergence_start(source: &str) -> Option<usize> {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
     tmp.write_all(source.as_bytes()).expect("write source");
-    let ((rust_tokens, _), (fcs_tokens, _)) = filtered_streams_at(
-        tmp.path(),
-        source,
-        LanguageVersion::DEFAULT,
-        &LanguageVersion::DEFAULT.to_string(),
-    );
+    let lang = LanguageVersion::DEFAULT;
+    let (fcs_tokens, _) = fcs_filtered_stream_at(tmp.path(), source, &lang.to_string());
+    let (rust_tokens, _) = rust_filtered_stream_at(source, lang, Layout::Recovering);
     if rust_tokens == fcs_tokens {
         return None;
     }
@@ -2120,23 +2126,31 @@ pub fn filtered_stream_divergence_start(source: &str) -> Option<usize> {
 }
 
 /// How our lex-filter's output at [`LanguageVersion::DEFAULT`] first differs
-/// from FCS's for `source`: `stream@<i>` at the first differing token, else
-/// `fs0058` when the offside diagnostics differ, else `None`. For a sweep that
-/// pins each divergent cell rather than stopping at the first, as
+/// from FCS's for `source`, under the recovering layout and under FCS's, both
+/// graded against one FCS reply: `stream@<i>` at the first differing token,
+/// else `fs0058` when the offside diagnostics differ, else `None`. For a sweep
+/// that pins each divergent cell rather than stopping at the first, as
 /// [`assert_filtered_streams_match`] does.
-pub fn filtered_stream_divergence(source: &str) -> Option<String> {
+pub fn filtered_stream_divergences(source: &str) -> (Option<String>, Option<String>) {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
     tmp.write_all(source.as_bytes()).expect("write source");
-    let ((rust_tokens, rust_offside), (fcs_tokens, fcs_offside)) = filtered_streams_at(
-        tmp.path(),
-        source,
-        LanguageVersion::DEFAULT,
-        &LanguageVersion::DEFAULT.to_string(),
-    );
+    let lang = LanguageVersion::DEFAULT;
+    let fcs = fcs_filtered_stream_at(tmp.path(), source, &lang.to_string());
+    let [recovering, fcs_layout] = LAYOUTS
+        .map(|layout| stream_divergence(&rust_filtered_stream_at(source, lang, layout), &fcs));
+    (recovering, fcs_layout)
+}
+
+/// How `rust` first differs from `fcs`, as [`filtered_stream_divergences`]
+/// spells it.
+fn stream_divergence(
+    (rust_tokens, rust_offside): &FilteredStream,
+    (fcs_tokens, fcs_offside): &FilteredStream,
+) -> Option<String> {
     if rust_tokens != fcs_tokens {
         let at = rust_tokens
             .iter()
-            .zip(&fcs_tokens)
+            .zip(fcs_tokens.iter())
             .position(|(r, f)| r != f)
             .unwrap_or(rust_tokens.len().min(fcs_tokens.len()));
         return Some(format!("stream@{at}"));
@@ -2150,30 +2164,33 @@ fn filtered_streams_match(source: &str, parser: ParserFs0058) {
     tmp.write_all(source.as_bytes()).expect("write source");
 
     for &(lang, lang_text) in LEXFILTER_VERSION_BANDS {
-        let ((rust_tokens, rust_offside), (fcs_tokens, fcs_offside)) =
-            filtered_streams_at(tmp.path(), source, lang, lang_text);
+        let (fcs_tokens, fcs_offside) = fcs_filtered_stream_at(tmp.path(), source, lang_text);
+        for layout in LAYOUTS {
+            let (rust_tokens, rust_offside) = rust_filtered_stream_at(source, lang, layout);
+            if rust_tokens != fcs_tokens {
+                report_divergence_at(
+                    &format!("<LangVersion> {lang_text}, {layout:?}"),
+                    source,
+                    &rust_tokens,
+                    &fcs_tokens,
+                );
+            }
 
-        if rust_tokens != fcs_tokens {
-            report_divergence_at(
-                &format!("<LangVersion> {lang_text}"),
-                source,
-                &rust_tokens,
-                &fcs_tokens,
-            );
-        }
-
-        if parser == ParserFs0058::None {
-            assert_eq!(
-                rust_offside, fcs_offside,
-                "FS0058 diagnostics diverge at <LangVersion> {lang_text} for {source:?}",
-            );
-        } else {
-            assert!(
-                rust_offside.is_subset(&fcs_offside),
-                "FS0058 diagnostics FCS lacks at <LangVersion> {lang_text} for {source:?}: {:?}",
-                rust_offside.difference(&fcs_offside).collect::<Vec<_>>(),
-            );
-            parser_only_seen |= fcs_offside.len() > rust_offside.len();
+            if parser == ParserFs0058::None {
+                assert_eq!(
+                    rust_offside, fcs_offside,
+                    "FS0058 diagnostics diverge at <LangVersion> {lang_text}, {layout:?} for \
+                     {source:?}",
+                );
+            } else {
+                assert!(
+                    rust_offside.is_subset(&fcs_offside),
+                    "FS0058 diagnostics FCS lacks at <LangVersion> {lang_text}, {layout:?} for \
+                     {source:?}: {:?}",
+                    rust_offside.difference(&fcs_offside).collect::<Vec<_>>(),
+                );
+                parser_only_seen |= fcs_offside.len() > rust_offside.len();
+            }
         }
     }
     assert!(

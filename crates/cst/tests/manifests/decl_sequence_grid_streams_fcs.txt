@@ -1,0 +1,352 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all parser_diff_decl_sequence_grid:: -- --ignored
+"[<AutoOpen>]\n module N = let y = 2\n  [<Literal>]\n let L = 1\n"	stream@17
+"[<AutoOpen>]\n module N = let y = 2\n [<Literal>]\n let L = 1\n"	stream@17
+"[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	stream@14
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1 in ()\n"	stream@14
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1 in\n"	stream@14
+"[<AutoOpen>]\n module N = let y = 2\n let x = 1\n"	stream@14
+"[<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream@8
+"[<Literal>] let L = 1 module N = let y = 2\n"	stream@8
+"[<Literal>] let L = 1 open type System.String\n"	stream@9
+"[<Literal>] let L = 1 type T = class end\n"	stream@8
+"[<Literal>] let L = 1 type T = int\n"	stream@8
+"[<assembly: A>] do () module N = begin let y = 1 end\n"	stream@8
+"[<assembly: A>] do () module N = let y = 2\n"	stream@8
+"[<assembly: A>] do () open type System.String\n"	stream@9
+"[<assembly: A>] do () type T = class end\n"	stream@8
+"[<assembly: A>] do () type T = int\n"	stream@8
+"do () module N = begin let y = 1 end\n"	stream@3
+"do () module N = let y = 2\n"	stream@3
+"do () open type System.String\n"	stream@4
+"do () type T = class end\n"	stream@3
+"do () type T = int\n"	stream@3
+"do ()\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@6
+"do ()\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@6
+"do ()\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@6
+"do ()\n    module N = begin let y = 1 end\n"	stream@3
+"do ()\n    module N = let y = 2\n"	stream@3
+"do ()\n    module N =\n        let y = 2\n"	stream@3
+"do ()\n    open type System.String\n"	stream@4
+"do ()\n    type T = class end\n"	stream@3
+"do ()\n    type T = int\n"	stream@3
+"do ()\n    type T with\n        member x.M = 1\n"	stream@3
+"do ()\n    type U =\n        | A\n        | B\n"	stream@3
+"exception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@17
+"exception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@17
+"exception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@18
+"exception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream@14
+"exception E with\n    member x.M = 1\n    module N = let y = 2\n"	stream@14
+"exception E with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream@14
+"exception E with\n    member x.M = 1\n    open type System.String\n"	stream@15
+"exception E with\n    member x.M = 1\n    type T = class end\n"	stream@14
+"exception E with\n    member x.M = 1\n    type T = int\n"	stream@14
+"exception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream@14
+"exception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream@14
+"let f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@10
+"let f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@10
+"let f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@11
+"let f () =\n    1\n    module N = begin let y = 1 end\n"	stream@7
+"let f () =\n    1\n    module N = let y = 2\n"	stream@7
+"let f () =\n    1\n    module N =\n        let y = 2\n"	stream@7
+"let f () =\n    1\n    open type System.String\n"	stream@8
+"let f () =\n    1\n    type T = class end\n"	stream@7
+"let f () =\n    1\n    type T = int\n"	stream@7
+"let f () =\n    1\n    type T with\n        member x.M = 1\n"	stream@7
+"let f () =\n    1\n    type U =\n        | A\n        | B\n"	stream@7
+"let x = 1 module N = begin let y = 1 end\n"	stream@5
+"let x = 1 module N = let y = 2\n"	stream@5
+"let x = 1 open type System.String\n"	stream@6
+"let x = 1 type T = class end\n"	stream@5
+"let x = 1 type T = int\n"	stream@5
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n      [<Literal>]\n     let L = 1\n"	stream@20
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     [<Literal>]\n     let L = 1\n"	stream@20
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let f () =\n         1\n"	stream@17
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1 in ()\n"	stream@17
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1 in\n"	stream@17
+"module M =\n    [<AutoOpen>]\n     module N = let y = 2\n     let x = 1\n"	stream@17
+"module M =\n    [<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream@11
+"module M =\n    [<Literal>] let L = 1 module N = let y = 2\n"	stream@11
+"module M =\n    [<Literal>] let L = 1 open type System.String\n"	stream@12
+"module M =\n    [<Literal>] let L = 1 type T = class end\n"	stream@11
+"module M =\n    [<Literal>] let L = 1 type T = int\n"	stream@11
+"module M =\n    [<assembly: A>] do () module N = begin let y = 1 end\n"	stream@11
+"module M =\n    [<assembly: A>] do () module N = let y = 2\n"	stream@11
+"module M =\n    [<assembly: A>] do () open type System.String\n"	stream@12
+"module M =\n    [<assembly: A>] do () type T = class end\n"	stream@11
+"module M =\n    [<assembly: A>] do () type T = int\n"	stream@11
+"module M =\n    do () module N = begin let y = 1 end\n"	stream@6
+"module M =\n    do () module N = let y = 2\n"	stream@6
+"module M =\n    do () open type System.String\n"	stream@7
+"module M =\n    do () type T = class end\n"	stream@6
+"module M =\n    do () type T = int\n"	stream@6
+"module M =\n    do ()\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream@9
+"module M =\n    do ()\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream@9
+"module M =\n    do ()\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream@9
+"module M =\n    do ()\n        module N = begin let y = 1 end\n"	stream@6
+"module M =\n    do ()\n        module N = let y = 2\n"	stream@6
+"module M =\n    do ()\n        module N =\n            let y = 2\n"	stream@6
+"module M =\n    do ()\n        open type System.String\n"	stream@7
+"module M =\n    do ()\n        type T = class end\n"	stream@6
+"module M =\n    do ()\n        type T = int\n"	stream@6
+"module M =\n    do ()\n        type T with\n            member x.M = 1\n"	stream@6
+"module M =\n    do ()\n        type U =\n            | A\n            | B\n"	stream@6
+"module M =\n    exception E with\n        member x.M = 1\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream@20
+"module M =\n    exception E with\n        member x.M = 1\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream@20
+"module M =\n    exception E with\n        member x.M = 1\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream@21
+"module M =\n    exception E with\n        member x.M = 1\n        module N = begin let y = 1 end\n"	stream@17
+"module M =\n    exception E with\n        member x.M = 1\n        module N = let y = 2\n"	stream@17
+"module M =\n    exception E with\n        member x.M = 1\n        module N =\n            let y = 2\n"	stream@17
+"module M =\n    exception E with\n        member x.M = 1\n        open type System.String\n"	stream@18
+"module M =\n    exception E with\n        member x.M = 1\n        type T = class end\n"	stream@17
+"module M =\n    exception E with\n        member x.M = 1\n        type T = int\n"	stream@17
+"module M =\n    exception E with\n        member x.M = 1\n        type T with\n            member x.M = 1\n"	stream@17
+"module M =\n    exception E with\n        member x.M = 1\n        type U =\n            | A\n            | B\n"	stream@17
+"module M =\n    let f () =\n        1\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream@13
+"module M =\n    let f () =\n        1\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream@13
+"module M =\n    let f () =\n        1\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream@14
+"module M =\n    let f () =\n        1\n        module N = begin let y = 1 end\n"	stream@10
+"module M =\n    let f () =\n        1\n        module N = let y = 2\n"	stream@10
+"module M =\n    let f () =\n        1\n        module N =\n            let y = 2\n"	stream@10
+"module M =\n    let f () =\n        1\n        open type System.String\n"	stream@11
+"module M =\n    let f () =\n        1\n        type T = class end\n"	stream@10
+"module M =\n    let f () =\n        1\n        type T = int\n"	stream@10
+"module M =\n    let f () =\n        1\n        type T with\n            member x.M = 1\n"	stream@10
+"module M =\n    let f () =\n        1\n        type U =\n            | A\n            | B\n"	stream@10
+"module M =\n    let x = 1 module N = begin let y = 1 end\n"	stream@8
+"module M =\n    let x = 1 module N = let y = 2\n"	stream@8
+"module M =\n    let x = 1 open type System.String\n"	stream@9
+"module M =\n    let x = 1 type T = class end\n"	stream@8
+"module M =\n    let x = 1 type T = int\n"	stream@8
+"module M =\n    module N = let y = 2 module N = begin let y = 1 end\n"	stream@11
+"module M =\n    module N = let y = 2 module N = let y = 2\n"	stream@11
+"module M =\n    module N = let y = 2 open type System.String\n"	stream@12
+"module M =\n    module N = let y = 2 type T = class end\n"	stream@11
+"module M =\n    module N = let y = 2 type T = int\n"	stream@11
+"module M =\n    type T = class end module N = begin let y = 1 end\n"	stream@10
+"module M =\n    type T = class end module N = let y = 2\n"	stream@10
+"module M =\n    type T = class end open type System.String\n"	stream@11
+"module M =\n    type T = class end type T = class end\n"	stream@10
+"module M =\n    type T = class end type T = int\n"	stream@10
+"module M =\n    type T = int module N = begin let y = 1 end\n"	stream@7
+"module M =\n    type T = int module N = let y = 2\n"	stream@7
+"module M =\n    type T = int open type System.String\n"	stream@8
+"module M =\n    type T = int type T = class end\n"	stream@7
+"module M =\n    type T = int type T = int\n"	stream@7
+"module M =\n    type T with\n        member x.M = 1\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream@19
+"module M =\n    type T with\n        member x.M = 1\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream@19
+"module M =\n    type T with\n        member x.M = 1\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream@20
+"module M =\n    type T with\n        member x.M = 1\n        module N = begin let y = 1 end\n"	stream@16
+"module M =\n    type T with\n        member x.M = 1\n        module N = let y = 2\n"	stream@16
+"module M =\n    type T with\n        member x.M = 1\n        module N =\n            let y = 2\n"	stream@16
+"module M =\n    type T with\n        member x.M = 1\n        open type System.String\n"	stream@17
+"module M =\n    type T with\n        member x.M = 1\n        type T = class end\n"	stream@16
+"module M =\n    type T with\n        member x.M = 1\n        type T = int\n"	stream@16
+"module M =\n    type T with\n        member x.M = 1\n        type T with\n            member x.M = 1\n"	stream@16
+"module M =\n    type T with\n        member x.M = 1\n        type U =\n            | A\n            | B\n"	stream@16
+"module M =\n    type U =\n        | A\n        | B\n         [<AutoOpen>]\n        module N = let y = 2\n"	stream@14
+"module M =\n    type U =\n        | A\n        | B\n        [<AutoOpen>]\n         module N = let y = 2\n"	stream@14
+"module M =\n    type U =\n        | A\n        | B\n        [<AutoOpen>]\n        module N = let y = 2\n"	stream@15
+"module M =\n    type U =\n        | A\n        | B\n        module N = begin let y = 1 end\n"	stream@11
+"module M =\n    type U =\n        | A\n        | B\n        module N = let y = 2\n"	stream@11
+"module M =\n    type U =\n        | A\n        | B\n        module N =\n            let y = 2\n"	stream@11
+"module M =\n    type U =\n        | A\n        | B\n        open type System.String\n"	stream@12
+"module M =\n    type U =\n        | A\n        | B\n        type T = class end\n"	stream@11
+"module M =\n    type U =\n        | A\n        | B\n        type T = int\n"	stream@11
+"module M =\n    type U =\n        | A\n        | B\n        type T with\n            member x.M = 1\n"	stream@11
+"module M =\n    type U =\n        | A\n        | B\n        type U =\n            | A\n            | B\n"	stream@11
+"module M\n[<AutoOpen>]\n module N = let y = 2\n  [<Literal>]\n let L = 1\n"	stream@19
+"module M\n[<AutoOpen>]\n module N = let y = 2\n [<Literal>]\n let L = 1\n"	stream@19
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	stream@16
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1 in ()\n"	stream@16
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1 in\n"	stream@16
+"module M\n[<AutoOpen>]\n module N = let y = 2\n let x = 1\n"	stream@16
+"module M\n[<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream@10
+"module M\n[<Literal>] let L = 1 module N = let y = 2\n"	stream@10
+"module M\n[<Literal>] let L = 1 open type System.String\n"	stream@11
+"module M\n[<Literal>] let L = 1 type T = class end\n"	stream@10
+"module M\n[<Literal>] let L = 1 type T = int\n"	stream@10
+"module M\n[<assembly: A>] do () module N = begin let y = 1 end\n"	stream@10
+"module M\n[<assembly: A>] do () module N = let y = 2\n"	stream@10
+"module M\n[<assembly: A>] do () open type System.String\n"	stream@11
+"module M\n[<assembly: A>] do () type T = class end\n"	stream@10
+"module M\n[<assembly: A>] do () type T = int\n"	stream@10
+"module M\ndo () module N = begin let y = 1 end\n"	stream@5
+"module M\ndo () module N = let y = 2\n"	stream@5
+"module M\ndo () open type System.String\n"	stream@6
+"module M\ndo () type T = class end\n"	stream@5
+"module M\ndo () type T = int\n"	stream@5
+"module M\ndo ()\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@8
+"module M\ndo ()\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@8
+"module M\ndo ()\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@8
+"module M\ndo ()\n    module N = begin let y = 1 end\n"	stream@5
+"module M\ndo ()\n    module N = let y = 2\n"	stream@5
+"module M\ndo ()\n    module N =\n        let y = 2\n"	stream@5
+"module M\ndo ()\n    open type System.String\n"	stream@6
+"module M\ndo ()\n    type T = class end\n"	stream@5
+"module M\ndo ()\n    type T = int\n"	stream@5
+"module M\ndo ()\n    type T with\n        member x.M = 1\n"	stream@5
+"module M\ndo ()\n    type U =\n        | A\n        | B\n"	stream@5
+"module M\nexception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@19
+"module M\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@19
+"module M\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@20
+"module M\nexception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream@16
+"module M\nexception E with\n    member x.M = 1\n    module N = let y = 2\n"	stream@16
+"module M\nexception E with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream@16
+"module M\nexception E with\n    member x.M = 1\n    open type System.String\n"	stream@17
+"module M\nexception E with\n    member x.M = 1\n    type T = class end\n"	stream@16
+"module M\nexception E with\n    member x.M = 1\n    type T = int\n"	stream@16
+"module M\nexception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream@16
+"module M\nexception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream@16
+"module M\nlet f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@12
+"module M\nlet f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@12
+"module M\nlet f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@13
+"module M\nlet f () =\n    1\n    module N = begin let y = 1 end\n"	stream@9
+"module M\nlet f () =\n    1\n    module N = let y = 2\n"	stream@9
+"module M\nlet f () =\n    1\n    module N =\n        let y = 2\n"	stream@9
+"module M\nlet f () =\n    1\n    open type System.String\n"	stream@10
+"module M\nlet f () =\n    1\n    type T = class end\n"	stream@9
+"module M\nlet f () =\n    1\n    type T = int\n"	stream@9
+"module M\nlet f () =\n    1\n    type T with\n        member x.M = 1\n"	stream@9
+"module M\nlet f () =\n    1\n    type U =\n        | A\n        | B\n"	stream@9
+"module M\nlet x = 1 module N = begin let y = 1 end\n"	stream@7
+"module M\nlet x = 1 module N = let y = 2\n"	stream@7
+"module M\nlet x = 1 open type System.String\n"	stream@8
+"module M\nlet x = 1 type T = class end\n"	stream@7
+"module M\nlet x = 1 type T = int\n"	stream@7
+"module M\nmodule N = let y = 2 module N = begin let y = 1 end\n"	stream@10
+"module M\nmodule N = let y = 2 module N = let y = 2\n"	stream@10
+"module M\nmodule N = let y = 2 open type System.String\n"	stream@11
+"module M\nmodule N = let y = 2 type T = class end\n"	stream@10
+"module M\nmodule N = let y = 2 type T = int\n"	stream@10
+"module M\ntype T = class end module N = begin let y = 1 end\n"	stream@9
+"module M\ntype T = class end module N = let y = 2\n"	stream@9
+"module M\ntype T = class end open type System.String\n"	stream@10
+"module M\ntype T = class end type T = class end\n"	stream@9
+"module M\ntype T = class end type T = int\n"	stream@9
+"module M\ntype T = int module N = begin let y = 1 end\n"	stream@6
+"module M\ntype T = int module N = let y = 2\n"	stream@6
+"module M\ntype T = int open type System.String\n"	stream@7
+"module M\ntype T = int type T = class end\n"	stream@6
+"module M\ntype T = int type T = int\n"	stream@6
+"module M\ntype T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@18
+"module M\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@18
+"module M\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@19
+"module M\ntype T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream@15
+"module M\ntype T with\n    member x.M = 1\n    module N = let y = 2\n"	stream@15
+"module M\ntype T with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream@15
+"module M\ntype T with\n    member x.M = 1\n    open type System.String\n"	stream@16
+"module M\ntype T with\n    member x.M = 1\n    type T = class end\n"	stream@15
+"module M\ntype T with\n    member x.M = 1\n    type T = int\n"	stream@15
+"module M\ntype T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream@15
+"module M\ntype T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream@15
+"module M\ntype U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@13
+"module M\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@13
+"module M\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@14
+"module M\ntype U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	stream@10
+"module M\ntype U =\n    | A\n    | B\n    module N = let y = 2\n"	stream@10
+"module M\ntype U =\n    | A\n    | B\n    module N =\n        let y = 2\n"	stream@10
+"module M\ntype U =\n    | A\n    | B\n    open type System.String\n"	stream@11
+"module M\ntype U =\n    | A\n    | B\n    type T = class end\n"	stream@10
+"module M\ntype U =\n    | A\n    | B\n    type T = int\n"	stream@10
+"module M\ntype U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	stream@10
+"module M\ntype U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	stream@10
+"module N = let y = 2 module N = begin let y = 1 end\n"	stream@8
+"module N = let y = 2 module N = let y = 2\n"	stream@8
+"module N = let y = 2 open type System.String\n"	stream@9
+"module N = let y = 2 type T = class end\n"	stream@8
+"module N = let y = 2 type T = int\n"	stream@8
+"namespace N\n[<AutoOpen>]\n module N = let y = 2\n let f () =\n     1\n"	stream@17
+"namespace N\n[<Literal>] let L = 1 module N = begin let y = 1 end\n"	stream@11
+"namespace N\n[<Literal>] let L = 1 module N = let y = 2\n"	stream@11
+"namespace N\n[<Literal>] let L = 1 open type System.String\n"	stream@12
+"namespace N\n[<Literal>] let L = 1 type T = class end\n"	stream@11
+"namespace N\n[<Literal>] let L = 1 type T = int\n"	stream@11
+"namespace N\nexception E with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@20
+"namespace N\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@20
+"namespace N\nexception E with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@21
+"namespace N\nexception E with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream@17
+"namespace N\nexception E with\n    member x.M = 1\n    module N = let y = 2\n"	stream@17
+"namespace N\nexception E with\n    member x.M = 1\n    open type System.String\n"	stream@18
+"namespace N\nexception E with\n    member x.M = 1\n    type T = class end\n"	stream@17
+"namespace N\nexception E with\n    member x.M = 1\n    type T = int\n"	stream@17
+"namespace N\nexception E with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream@17
+"namespace N\nexception E with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream@17
+"namespace N\nlet f () =\n    1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@13
+"namespace N\nlet f () =\n    1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@13
+"namespace N\nlet f () =\n    1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@14
+"namespace N\nlet f () =\n    1\n    module N = begin let y = 1 end\n"	stream@10
+"namespace N\nlet f () =\n    1\n    module N = let y = 2\n"	stream@10
+"namespace N\nlet f () =\n    1\n    open type System.String\n"	stream@11
+"namespace N\nlet f () =\n    1\n    type T = class end\n"	stream@10
+"namespace N\nlet f () =\n    1\n    type T = int\n"	stream@10
+"namespace N\nlet f () =\n    1\n    type T with\n        member x.M = 1\n"	stream@10
+"namespace N\nlet f () =\n    1\n    type U =\n        | A\n        | B\n"	stream@10
+"namespace N\nmodule N = let y = 2 module N = begin let y = 1 end\n"	stream@11
+"namespace N\nmodule N = let y = 2 module N = let y = 2\n"	stream@11
+"namespace N\nmodule N = let y = 2 open type System.String\n"	stream@12
+"namespace N\nmodule N = let y = 2 type T = class end\n"	stream@11
+"namespace N\nmodule N = let y = 2 type T = int\n"	stream@11
+"namespace N\ntype T = class end module N = begin let y = 1 end\n"	stream@10
+"namespace N\ntype T = class end module N = let y = 2\n"	stream@10
+"namespace N\ntype T = class end open type System.String\n"	stream@11
+"namespace N\ntype T = class end type T = class end\n"	stream@10
+"namespace N\ntype T = class end type T = int\n"	stream@10
+"namespace N\ntype T = int module N = begin let y = 1 end\n"	stream@7
+"namespace N\ntype T = int module N = let y = 2\n"	stream@7
+"namespace N\ntype T = int open type System.String\n"	stream@8
+"namespace N\ntype T = int type T = class end\n"	stream@7
+"namespace N\ntype T = int type T = int\n"	stream@7
+"namespace N\ntype T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@19
+"namespace N\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@19
+"namespace N\ntype T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@20
+"namespace N\ntype T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream@16
+"namespace N\ntype T with\n    member x.M = 1\n    module N = let y = 2\n"	stream@16
+"namespace N\ntype T with\n    member x.M = 1\n    open type System.String\n"	stream@17
+"namespace N\ntype T with\n    member x.M = 1\n    type T = class end\n"	stream@16
+"namespace N\ntype T with\n    member x.M = 1\n    type T = int\n"	stream@16
+"namespace N\ntype T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream@16
+"namespace N\ntype T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream@16
+"namespace N\ntype U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@14
+"namespace N\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@14
+"namespace N\ntype U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@15
+"namespace N\ntype U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	stream@11
+"namespace N\ntype U =\n    | A\n    | B\n    module N = let y = 2\n"	stream@11
+"namespace N\ntype U =\n    | A\n    | B\n    open type System.String\n"	stream@12
+"namespace N\ntype U =\n    | A\n    | B\n    type T = class end\n"	stream@11
+"namespace N\ntype U =\n    | A\n    | B\n    type T = int\n"	stream@11
+"namespace N\ntype U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	stream@11
+"namespace N\ntype U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	stream@11
+"type T = class end module N = begin let y = 1 end\n"	stream@7
+"type T = class end module N = let y = 2\n"	stream@7
+"type T = class end open type System.String\n"	stream@8
+"type T = class end type T = class end\n"	stream@7
+"type T = class end type T = int\n"	stream@7
+"type T = int module N = begin let y = 1 end\n"	stream@4
+"type T = int module N = let y = 2\n"	stream@4
+"type T = int open type System.String\n"	stream@5
+"type T = int type T = class end\n"	stream@4
+"type T = int type T = int\n"	stream@4
+"type T with\n    member x.M = 1\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@16
+"type T with\n    member x.M = 1\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@16
+"type T with\n    member x.M = 1\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@17
+"type T with\n    member x.M = 1\n    module N = begin let y = 1 end\n"	stream@13
+"type T with\n    member x.M = 1\n    module N = let y = 2\n"	stream@13
+"type T with\n    member x.M = 1\n    module N =\n        let y = 2\n"	stream@13
+"type T with\n    member x.M = 1\n    open type System.String\n"	stream@14
+"type T with\n    member x.M = 1\n    type T = class end\n"	stream@13
+"type T with\n    member x.M = 1\n    type T = int\n"	stream@13
+"type T with\n    member x.M = 1\n    type T with\n        member x.M = 1\n"	stream@13
+"type T with\n    member x.M = 1\n    type U =\n        | A\n        | B\n"	stream@13
+"type U =\n    | A\n    | B\n     [<AutoOpen>]\n    module N = let y = 2\n"	stream@11
+"type U =\n    | A\n    | B\n    [<AutoOpen>]\n     module N = let y = 2\n"	stream@11
+"type U =\n    | A\n    | B\n    [<AutoOpen>]\n    module N = let y = 2\n"	stream@12
+"type U =\n    | A\n    | B\n    module N = begin let y = 1 end\n"	stream@8
+"type U =\n    | A\n    | B\n    module N = let y = 2\n"	stream@8
+"type U =\n    | A\n    | B\n    module N =\n        let y = 2\n"	stream@8
+"type U =\n    | A\n    | B\n    open type System.String\n"	stream@9
+"type U =\n    | A\n    | B\n    type T = class end\n"	stream@8
+"type U =\n    | A\n    | B\n    type T = int\n"	stream@8
+"type U =\n    | A\n    | B\n    type T with\n        member x.M = 1\n"	stream@8
+"type U =\n    | A\n    | B\n    type U =\n        | A\n        | B\n"	stream@8

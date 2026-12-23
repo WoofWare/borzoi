@@ -36,6 +36,8 @@ mod pushes;
 mod typars_close_op;
 
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod position_tests;
 #[cfg(test)]
 mod swallowed_tests;
@@ -813,8 +815,35 @@ where
 /// inactive code by kind, and reads a token's text from the source only for
 /// the rules that inspect it.
 pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> FilterRun<'src> {
+    filter_collect_as(tokens, lang, Layout::Recovering)
+}
+
+/// How the filter lays out a decision where FCS's own rule and the rule the
+/// parser's error recovery is built on part company.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// The rule [`filter_collect`] and the parser use: a token offside of a
+    /// non-block `let`'s `CtxtLetDecl` pops it, as it pops a block `let`'s.
+    /// The parser's recovery from broken files is built on the stream this
+    /// gives: with the pop, the contexts beneath close and insert their
+    /// separators.
+    Recovering,
+    /// FCS's rule (LexFilter.fs:1943): offside pops only a block `let`'s
+    /// `CtxtLetDecl`; a non-block `let`'s stays until its `in` or a
+    /// force-closure.
+    Fcs,
+}
+
+/// [`filter_collect`] under `layout`. Where the run reaches a decision the
+/// two [`Layout`]s take differently, it sets [`FilterRun::layouts_differ`].
+pub fn filter_collect_as<'src>(
+    tokens: &RawTokens<'src>,
+    lang: LanguageVersion,
+    layout: Layout,
+) -> FilterRun<'src> {
     let lines = LineStarts::new(tokens.source());
     let mut f = Filter::new(tokens, &lines, lang);
+    f.layout = layout;
     let mut table = FilteredTokens::new(tokens.source());
     while let Some((kind, span)) = f.next_filtered() {
         table.push_kind(kind, span);
@@ -852,6 +881,7 @@ pub fn filter_collect<'src>(tokens: &RawTokens<'src>, lang: LanguageVersion) -> 
         diagnostics: f.diagnostics,
         gates: f.gates,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
+        layouts_differ: f.layouts_differ,
     }
 }
 
@@ -967,6 +997,13 @@ pub struct FilterRun<'a> {
     /// [`LanguageVersion::SHAPE_REPRESENTATIVES`] (the gates above are the
     /// only shape inputs, so one version per band decides) before acting.
     pub shape_depends_on_language_version: bool,
+    /// Whether this run reached a decision the two [`Layout`]s take
+    /// differently: a token offside of a non-block `let`'s `CtxtLetDecl`.
+    /// `false` proves that a run of the same table under the other layout
+    /// produces the identical stream and diagnostics: the two runs are in the
+    /// same state until that decision, and it is the only rule that reads the
+    /// layout.
+    pub layouts_differ: bool,
 }
 
 /// The kinds of token [`FilterRun::swallowed`] records.
@@ -1142,6 +1179,10 @@ struct Filter<'a> {
     /// [`FilterRun::shape_depends_on_language_version`] for the full
     /// soundness argument (`false` proves version-independence).
     shape_depends_on_language_version: bool,
+    /// The rule this run lays a non-block `let` out by.
+    layout: Layout,
+    /// [`FilterRun::layouts_differ`].
+    layouts_differ: bool,
     /// The `CtxtMatch` that the two sides of the F# 6.0 boundary disagree
     /// about, from the moment its `CtxtMatchClauses` is popped until the next
     /// token settles it: popped with the clauses from 6.0, left on the stack
@@ -1288,6 +1329,8 @@ impl<'a> Filter<'a> {
             lexbuf_range: 0..0,
             lexeme_continues_at: None,
             shape_depends_on_language_version: false,
+            layout: Layout::Recovering,
+            layouts_differ: false,
             match_ghost: None,
             pushes: None,
             long_ident_scratch: Vec::new(),

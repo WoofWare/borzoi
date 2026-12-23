@@ -191,31 +191,41 @@ fn every_declaration_pair_in_every_layout() {
 /// stream divergence is local and exact where the verdict is neither. Each
 /// divergent cell is pinned, keyed by its source, in
 /// `tests/manifests/decl_sequence_grid_streams.txt` (`stream@<i>` at the first
-/// differing token, or `fs0058`). Ignored for its cost (one FCS round trip per
-/// cell for the stream and one for the diagnostics); CI runs it. The cells
-/// are independent, so they are graded on every core (and every child of the
-/// two `fcs-dump` pools), and come back in cell order.
+/// differing token, or `fs0058`), and under the filter's FCS layout
+/// ([`borzoi_cst::lexfilter::Layout::Fcs`]), graded against the same FCS
+/// reply, in `decl_sequence_grid_streams_fcs.txt`. Ignored for its cost (one
+/// FCS round trip per cell for the stream and one for the diagnostics); CI
+/// runs it. The cells are independent, so they are graded on every core (and
+/// every child of the two `fcs-dump` pools), and come back in cell order.
 #[test]
 #[ignore]
 fn every_declaration_pair_streams() {
     use crate::common::corpus_manifest::{check_manifest, regenerate_ignored};
-    use crate::common::{filtered_stream_divergence, par_map};
+    use crate::common::{filtered_stream_divergences, par_map};
     use borzoi_oracle_harness::manifest::Manifest;
     let cells = cells();
-    let divergent: Vec<(String, String)> = par_map(cells.len(), |i| {
+    let graded = par_map(cells.len(), |i| {
         let source = &cells[i];
-        let how = filtered_stream_divergence(source)?;
-        Some((format!("{source:?}"), how))
-    })
-    .into_iter()
-    .flatten()
-    .collect();
-    let actual = Manifest::from_keyed(divergent).expect("one entry per cell");
-    check_manifest(
-        "decl_sequence_grid_streams",
-        &actual,
-        &regenerate_ignored("parser_diff_decl_sequence_grid"),
-    );
+        let (recovering, fcs) = filtered_stream_divergences(source);
+        let key = format!("{source:?}");
+        (
+            recovering.map(|how| (key.clone(), how)),
+            fcs.map(|how| (key, how)),
+        )
+    });
+    let (recovering, fcs): (Vec<_>, Vec<_>) = graded.into_iter().unzip();
+    for (name, divergent) in [
+        ("decl_sequence_grid_streams", recovering),
+        ("decl_sequence_grid_streams_fcs", fcs),
+    ] {
+        let actual =
+            Manifest::from_keyed(divergent.into_iter().flatten()).expect("one entry per cell");
+        check_manifest(
+            name,
+            &actual,
+            &regenerate_ignored("parser_diff_decl_sequence_grid"),
+        );
+    }
 }
 
 /// The same cells graded at the parser's input: the terminal stream
