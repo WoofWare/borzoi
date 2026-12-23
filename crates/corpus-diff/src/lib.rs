@@ -40,9 +40,9 @@ use borzoi_sema::test_support::inference_demand::{
     inference_demand_closures, whole_prefix_facts_divergence,
 };
 use borzoi_sema::test_support::{
-    AssemblyDecl, assembly_answer_agrees, assembly_full_name_agrees, assembly_names_agree,
+    AssemblyDecl, assembly_answer_agrees, assembly_full_name_agrees_for, assembly_names_agree,
     assembly_resolution_decl, certified_expected as certified_structural, kind_admits,
-    logical_full_name,
+    logical_full_name, logical_leaf,
 };
 use borzoi_sema::{
     AssemblyEnv, DeclineCause, DeclineTier, Def, DeferredReason, InferredFile, InferredProject,
@@ -4579,6 +4579,7 @@ fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
             // Our names are logical (`op_Addition`), FCS's rendering is not
             // (`Operators.(+)`): compare in our domain.
             full_name: logical_full_name(full_name, &use_.name, use_.logical_name.as_deref()),
+            leaf: logical_leaf(full_name, &use_.name, use_.logical_name.as_deref()),
             structural: use_.declaring.as_ref().map(|declaring| StructuralName {
                 declaring: declaring.clone(),
                 leaf: use_.name.clone(),
@@ -4824,21 +4825,17 @@ fn assembly_resolution_confirms_decl(
     if !assembly_names_agree(env, res, &actual, expected) {
         return false;
     }
-    // The oracle's rendered name and the structural one it certifies are both
-    // accepted, and neither replaces the other (see
-    // [`assembly_full_name_agrees_for`]).
+    // An exact name names the record's own declaration, so the record must be
+    // of our answer's sort ([`kind_admits`]) and name it identifier by
+    // identifier ([`assembly_full_name_agrees_for`]).
+    let exact = kind_admits(env, res, expected)
+        && assembly_full_name_agrees_for(env, res, &actual.full_name, expected);
+    // The prefix rule: FCS naming a declaration *below* the entity we
+    // resolved, whatever its sort. The oracle's rendered name and the
+    // structural one it certifies are both candidates, since the rendering is
+    // exactly where the arity decoration would break it.
     let mut candidates = vec![expected.full_name.clone()];
     candidates.extend(certified_expected(env, res, expected));
-    // An exact name names the record's own declaration, so the record must be
-    // of our answer's sort ([`kind_admits`]).
-    let exact = kind_admits(env, res, expected)
-        && candidates
-            .iter()
-            .any(|expected_full| assembly_full_name_agrees(&actual.full_name, expected_full));
-    // The prefix rule: FCS naming a declaration *below* the entity we
-    // resolved, whatever its sort. It applies to each candidate in turn,
-    // since the rendering is exactly where the arity decoration would break
-    // it.
     let below = match res {
         Resolution::Entity(_) => candidates.iter().any(|expected_full| {
             expected_full
@@ -5777,7 +5774,7 @@ fn temp_root_holds_no_searched_file() {
 mod tests {
     use super::*;
     use borzoi_assembly::{EntityKind, UnionCases};
-    use borzoi_sema::test_support::{assembly_full_name_agrees_for, canonical_assembly};
+    use borzoi_sema::test_support::{assembly_full_name_agrees, canonical_assembly};
     use borzoi_sema::{DeclineSite, EntityHandle};
     use proptest::prelude::*;
     use std::ffi::OsString;
@@ -6118,6 +6115,7 @@ mod tests {
             kind: Some("member".to_string()),
             is_constructor,
             full_name: rendered.to_string(),
+            leaf: leaf.to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
                     namespace: vec!["Demo".to_string()],
@@ -6373,6 +6371,7 @@ mod tests {
             kind: Some("member".to_string()),
             is_constructor: true,
             full_name: "Demo.Outer`2.Inner".to_string(),
+            leaf: "Inner".to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
                     namespace: vec!["Demo".to_string()],
@@ -6412,6 +6411,7 @@ mod tests {
             kind: Some("member".to_string()),
             is_constructor: false,
             full_name: "Demo.SourceHolder<_>.Case".to_string(),
+            leaf: "Case".to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
                     namespace: vec!["Demo".to_string()],
@@ -6512,6 +6512,7 @@ mod tests {
                 kind: kind.map(str::to_string),
                 is_constructor,
                 full_name: rendered.clone(),
+                leaf: ours.rsplit('.').next().expect("a leaf").to_string(),
                 structural,
             };
             let want = admitted.contains(&(kind, is_constructor));
@@ -6653,6 +6654,7 @@ mod tests {
                 kind: Some(kind.to_string()),
                 is_constructor: false,
                 full_name: "Demo.Holder.Empty".to_string(),
+                leaf: "Empty".to_string(),
                 structural: None,
             };
             assert!(
@@ -6736,6 +6738,7 @@ mod tests {
             kind: Some("type".to_string()),
             is_constructor: false,
             full_name: "Demo.Outer<_>.Inner".to_string(),
+            leaf: "Inner".to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
                     namespace: vec!["Demo".to_string()],
@@ -6795,6 +6798,269 @@ mod tests {
         );
     }
 
+    /// `Demo.M` holding a value spelt ``Nested.f`` beside a nested module
+    /// `Nested` holding a value `f`: two declarations whose rendered full names
+    /// agree once the quotes are dropped (#1344).
+    fn quoted_dot_env() -> AssemblyEnv {
+        let mut m = fixture_entity("M", EntityKind::Module, 0, &["Nested.f"]);
+        m.nested_types = vec![fixture_entity("Nested", EntityKind::Module, 0, &["f"])];
+        AssemblyEnv::from_entities(vec![m])
+    }
+
+    /// A member record of `Demo`, as `uses` reports it: `rendered` beside the
+    /// declaring path and the display leaf.
+    fn member_record(rendered: &str, path: &[(&str, usize)], leaf: &str) -> AssemblyDecl {
+        AssemblyDecl {
+            kind: Some("member".to_string()),
+            ..oracle_decl(rendered, path, leaf, false)
+        }
+    }
+
+    /// Identifier boundaries are compared, not dotted strings (#1344): the
+    /// value ``Nested.f`` of `M` and the value `f` of `M.Nested` render alike
+    /// without their quotes, and each agrees with its own record only.
+    #[test]
+    fn a_quoted_dotted_name_agrees_only_with_its_own_record() {
+        let env = quoted_dot_env();
+        let m = fixture_handle(&env, "M", 0, true);
+        let nested = env
+            .children(m)
+            .iter()
+            .copied()
+            .find(|h| env.entity(*h).name == "Nested")
+            .expect("module M.Nested");
+        let quoted = Resolution::Member {
+            parent: m,
+            idx: env.member(m, "Nested.f").expect("M.``Nested.f``"),
+        };
+        let plain = Resolution::Member {
+            parent: nested,
+            idx: env.member(nested, "f").expect("M.Nested.f"),
+        };
+        let quoted_record = member_record("Demo.M.``Nested.f``", &[("M", 0)], "``Nested.f``");
+        let plain_record = member_record("Demo.M.Nested.f", &[("M", 0), ("Nested", 0)], "f");
+        for (res, own, other) in [
+            (quoted, &quoted_record, &plain_record),
+            (plain, &plain_record, &quoted_record),
+        ] {
+            assert!(assembly_answer_agrees(&env, res, own), "{own:?}");
+            assert!(assembly_resolution_confirms_decl(&env, res, own), "{own:?}");
+            assert!(!assembly_answer_agrees(&env, res, other), "{other:?}");
+            assert!(
+                !assembly_resolution_confirms_decl(&env, res, other),
+                "{other:?}"
+            );
+        }
+    }
+
+    /// A module whose one name holds a dot, `M.Nested`, beside a module `M`
+    /// holding a module `Nested`: each holds a value `f`. FCS prints enclosing
+    /// modules unquoted, so both values render `Demo.M.Nested.f` and have the
+    /// same leaf; only the count of enclosing identifiers tells them apart.
+    #[test]
+    fn a_dotted_module_name_agrees_only_with_its_own_records() {
+        let mut m = fixture_entity("M", EntityKind::Module, 0, &[]);
+        m.nested_types = vec![fixture_entity("Nested", EntityKind::Module, 0, &["f"])];
+        let dotted = fixture_entity("M.Nested", EntityKind::Module, 0, &["f"]);
+        let env = AssemblyEnv::from_entities(vec![m, dotted]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let nested = env
+            .children(m)
+            .iter()
+            .copied()
+            .find(|h| env.entity(*h).name == "Nested")
+            .expect("module M.Nested");
+        let dotted = fixture_handle(&env, "M.Nested", 0, true);
+        let value = |parent| Resolution::Member {
+            parent,
+            idx: env.member(parent, "f").expect("f"),
+        };
+        let nested_record = member_record("Demo.M.Nested.f", &[("M", 0), ("Nested", 0)], "f");
+        let dotted_record = member_record("Demo.M.Nested.f", &[("M.Nested", 0)], "f");
+        for (res, own, other) in [
+            (value(nested), &nested_record, &dotted_record),
+            (value(dotted), &dotted_record, &nested_record),
+        ] {
+            assert!(assembly_answer_agrees(&env, res, own), "{own:?}");
+            assert!(assembly_resolution_confirms_decl(&env, res, own), "{own:?}");
+            assert!(!assembly_answer_agrees(&env, res, other), "{other:?}");
+            assert!(
+                !assembly_resolution_confirms_decl(&env, res, other),
+                "{other:?}"
+            );
+        }
+    }
+
+    /// The dot inside the leaf, ``` ``B.f`` ``` in module `A`, against the dot
+    /// inside the enclosing module's name, `f` in module `A.B`: both render
+    /// `Demo.A.B.f` under two identifiers, so only the leaf tells them apart.
+    #[test]
+    fn a_dot_in_the_leaf_is_not_a_dot_in_the_module() {
+        let env = AssemblyEnv::from_entities(vec![
+            fixture_entity("A", EntityKind::Module, 0, &["B.f"]),
+            fixture_entity("A.B", EntityKind::Module, 0, &["f"]),
+        ]);
+        let value = |module, name| {
+            let parent = fixture_handle(&env, module, 0, true);
+            Resolution::Member {
+                parent,
+                idx: env.member(parent, name).expect("a value"),
+            }
+        };
+        let quoted_record = member_record("Demo.A.``B.f``", &[("A", 0)], "``B.f``");
+        let dotted_record = member_record("Demo.A.B.f", &[("A.B", 0)], "f");
+        for (res, own, other) in [
+            (value("A", "B.f"), &quoted_record, &dotted_record),
+            (value("A.B", "f"), &dotted_record, &quoted_record),
+        ] {
+            assert!(assembly_answer_agrees(&env, res, own), "{own:?}");
+            assert!(assembly_resolution_confirms_decl(&env, res, own), "{own:?}");
+            assert!(!assembly_answer_agrees(&env, res, other), "{other:?}");
+            assert!(
+                !assembly_resolution_confirms_decl(&env, res, other),
+                "{other:?}"
+            );
+        }
+    }
+
+    /// On the structural route an *encloser* of our member's type certifies,
+    /// so the member ``` ``Nested.f`` ``` of a class `C` would certify for the
+    /// member `f` of its nested class `C.Nested`, whose name with the quotes
+    /// dropped is the same. The leaf is compared as one identifier instead.
+    #[test]
+    fn an_enclosing_type_certifies_no_member_of_another_name() {
+        let mut c = fixture_entity("C", EntityKind::Class, 0, &["Nested.f"]);
+        c.nested_types = vec![fixture_entity("Nested", EntityKind::Class, 0, &["f"])];
+        let env = AssemblyEnv::from_entities(vec![c]);
+        let c = fixture_handle(&env, "C", 0, false);
+        let nested = env
+            .children(c)
+            .iter()
+            .copied()
+            .find(|h| env.entity(*h).name == "Nested")
+            .expect("C.Nested");
+        let res = Resolution::Member {
+            parent: nested,
+            idx: env.member(nested, "f").expect("C.Nested.f"),
+        };
+        // A rendering no name of ours matches, so that only the structural
+        // route is asked.
+        let quoted_record = member_record("Demo.C<>.``Nested.f``", &[("C", 0)], "``Nested.f``");
+        assert!(!assembly_answer_agrees(&env, res, &quoted_record));
+        assert!(!assembly_resolution_confirms_decl(
+            &env,
+            res,
+            &quoted_record
+        ));
+        let own_record = member_record("Demo.C<>.Nested.f", &[("C", 0), ("Nested", 0)], "f");
+        assert!(assembly_answer_agrees(&env, res, &own_record));
+        assert!(assembly_resolution_confirms_decl(&env, res, &own_record));
+    }
+
+    /// What the identifier comparison must keep accepting: a value FCS renders
+    /// quoted (`Operators.``not```), an operator, whose display leaf the
+    /// record's logical name replaces, and a constructor, whose full name
+    /// (`Demo..ctor`, or its type's through an abbreviation) and leaf need not
+    /// be those of the type we answer.
+    #[test]
+    fn quoted_operator_and_constructor_records_still_agree() {
+        let env = AssemblyEnv::from_entities(vec![fixture_entity(
+            "Operators",
+            EntityKind::Module,
+            0,
+            &["not", "op_Addition"],
+        )]);
+        let operators = fixture_handle(&env, "Operators", 0, true);
+        let value = |name| Resolution::Member {
+            parent: operators,
+            idx: env.member(operators, name).expect("an Operators value"),
+        };
+        let record = |rendered: &str, display: &str, logical: Option<&str>| {
+            let mut record = member_record("", &[("Operators", 0)], display);
+            record.full_name = logical_full_name(rendered, display, logical);
+            record.leaf = logical_leaf(rendered, display, logical);
+            record
+        };
+        for display in ["not", "``not``"] {
+            let not = record("Demo.Operators.``not``", display, Some("not"));
+            assert!(assembly_answer_agrees(&env, value("not"), &not), "{not:?}");
+            assert!(
+                assembly_resolution_confirms_decl(&env, value("not"), &not),
+                "{not:?}"
+            );
+        }
+        let plus = record("Demo.Operators.(+)", "(+)", Some("op_Addition"));
+        assert_eq!(plus.full_name, "Demo.Operators.op_Addition");
+        assert!(assembly_answer_agrees(&env, value("op_Addition"), &plus));
+        assert!(assembly_resolution_confirms_decl(
+            &env,
+            value("op_Addition"),
+            &plus
+        ));
+
+        // A constructor record as the builders make it: FCS names it by its
+        // type, or by the abbreviation the use wrote, and its logical name is
+        // `.ctor`.
+        let holder = marker_fixture_env();
+        let ctor = |rendered: &str, path: &[(&str, usize)], display: &str| {
+            let mut record = oracle_decl("", path, display, true);
+            record.full_name = logical_full_name(rendered, display, Some(".ctor"));
+            record.leaf = logical_leaf(rendered, display, Some(".ctor"));
+            record
+        };
+        let class = Resolution::Entity(fixture_handle(&holder, "Holder", 0, false));
+        let generic = Resolution::Entity(fixture_handle(&holder, "Holder", 1, false));
+        for (res, record) in [
+            (class, ctor("Demo.Holder", &[("Holder", 0)], "Holder")),
+            (generic, ctor("Demo.Holder", &[("Holder`1", 1)], "Holder")),
+            // Through an abbreviation: `ResizeArray()` names `List<'T>`.
+            (generic, ctor("Demo.Holder", &[("Holder`1", 1)], "Box")),
+        ] {
+            assert!(assembly_answer_agrees(&holder, res, &record), "{record:?}");
+            assert!(
+                assembly_resolution_confirms_decl(&holder, res, &record),
+                "{record:?}"
+            );
+        }
+    }
+
+    /// A quoted field of a generic record agrees with its own record (#1407):
+    /// the rendering, `Lib.R<_>.field name`, matches no name of ours, so the
+    /// structural route alone accepts it, with the leaf's quotes removed.
+    #[test]
+    fn a_quoted_field_of_a_generic_record_agrees_with_its_own_record() {
+        let mut r = fixture_entity("R", EntityKind::Record, 1, &["field name"]);
+        r.namespace = vec!["Lib".to_string()];
+        let env = AssemblyEnv::from_entities(vec![r]);
+        let parent = env
+            .public_entities_named(&["Lib".to_string()], "R")
+            .into_iter()
+            .next()
+            .expect("Lib.R");
+        let res = Resolution::Member {
+            parent,
+            idx: env.member(parent, "field name").expect("R.field name"),
+        };
+        let record = AssemblyDecl {
+            assembly: "Demo".to_string(),
+            kind: Some("field".to_string()),
+            is_constructor: false,
+            full_name: "Lib.R<_>.field name".to_string(),
+            leaf: "``field name``".to_string(),
+            structural: Some(StructuralName {
+                declaring: DeclaringEntity {
+                    namespace: vec!["Lib".to_string()],
+                    path: vec![("R`1".to_string(), 1)],
+                    is_constructor: false,
+                },
+                leaf: "``field name``".to_string(),
+                leaf_arity: None,
+            }),
+        };
+        assert!(assembly_answer_agrees(&env, res, &record));
+        assert!(assembly_resolution_confirms_decl(&env, res, &record));
+    }
+
     /// A use with no declaring entity — a bare type, or an oracle that reported
     /// none — is compared exactly as it arrived.
     #[test]
@@ -6806,6 +7072,7 @@ mod tests {
             kind: Some("member".to_string()),
             is_constructor: false,
             full_name: "Demo.Holder.Empty".to_string(),
+            leaf: "Empty".to_string(),
             structural: None,
         };
         assert_eq!(certified_expected(&env, res, &bare), None);
@@ -6888,6 +7155,7 @@ mod tests {
                 kind: Some("member".to_string()),
                 is_constructor: false,
                 full_name: fcs_rendering(&theirs, instantiate),
+                leaf: theirs.member.to_string(),
                 structural: Some(StructuralName {
                     declaring: DeclaringEntity {
                         namespace: vec!["Demo".to_string()],
@@ -7349,6 +7617,7 @@ mod tests {
                     kind: None,
                     is_constructor: false,
                     full_name: "Demo.Widget.Value".to_string(),
+                    leaf: "Value".to_string(),
                     structural: None,
                 },
                 actual: "assembly Synthetic.Assembly full_name Demo.Widget.Other".to_string(),

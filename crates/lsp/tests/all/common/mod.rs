@@ -22,7 +22,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use borzoi_oracle_harness::{BatchChild, default_timeout};
-use borzoi_sema::test_support::{DeclaringEntity, StructuralName, logical_full_name};
+use borzoi_sema::test_support::{DeclaringEntity, StructuralName, logical_full_name, logical_leaf};
 use borzoi_spawn::BoundedCommand;
 use host_fs::HostPath as _;
 use serde::Deserialize;
@@ -753,6 +753,9 @@ pub struct NormalisedProjectUse {
     pub decl: Option<DeclSite>,
     pub assembly: Option<String>,
     pub full_name: Option<String>,
+    /// The symbol's own name in [`Self::full_name`]'s domain, quotes and all
+    /// ([`logical_leaf`]).
+    pub leaf: String,
     /// The declaration named **structurally**, when the oracle reported a
     /// declaring entity for it. [`Self::full_name`] is a rendering that prints
     /// an enclosing generic type with its type arguments; this is the same
@@ -910,6 +913,10 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                     let full_name = u.full_name.as_deref().map(|full| {
                         logical_full_name(full, &u.symbol_name, u.logical_name.as_deref())
                     });
+                    let leaf = match u.full_name.as_deref() {
+                        Some(full) => logical_leaf(full, &u.symbol_name, u.logical_name.as_deref()),
+                        None => u.symbol_name.clone(),
+                    };
                     NormalisedProjectUse {
                         name: u.symbol_name,
                         start: idx.offset(u.range.start.line, u.range.start.col),
@@ -918,6 +925,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                         decl,
                         assembly: u.assembly,
                         full_name,
+                        leaf,
                         structural,
                         kind: u.symbol_kind,
                         is_constructor: u.is_constructor.unwrap_or(false),
