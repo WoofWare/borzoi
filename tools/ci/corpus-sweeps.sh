@@ -59,7 +59,7 @@ steps=(
   "sema infer-corpus-diff"           # ~30 s
   "sema infer-corpus-dump"           # ~40 s
   "sema infer-incremental"           # ~9 min
-  "sema infer-extension-damage"      # ~4 min
+  "sema infer-extension-damage"      # ~47 min on 4 cores
   "lsp lsp-parser-corpus"            # ~50 s
   "lsp path-equal-buffers"           # ~2.5 min
   "lsp xml-doc-shipped"              # ~10 s
