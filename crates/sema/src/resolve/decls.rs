@@ -1006,67 +1006,84 @@ impl<'a> Resolver<'a> {
             ModuleDecl::HashDirective(_) => {}
             ModuleDecl::Extern(ext) => {
                 // An `extern` DllImport prototype (parser's extern slice, FCS's
-                // `cPrototype`) introduces a module-level *value* name — the
-                // function. Record it in the shadow sets so a reference rooted at
-                // it (`ExternFn.Member`) defers rather than falling through to a
-                // colliding referenced-assembly member (the same
-                // `assembly_path_records` soundness tripwire the `let` / exception /
-                // nested-module arms guard). Interning the binder as a *usable*
-                // value — so an unqualified `externFn 0` resolves the call — is a
-                // later slice; until then such a use falls through to the
-                // conservative (unresolved) path, which is sound.
-                let ext_name: Vec<String> = ext
-                    .name()
-                    .map(|name| name.idents().map(|t| id_text(&t).to_string()).collect())
-                    .unwrap_or_default();
-                if !ext_name.is_empty() {
-                    self.record_project_name_shadow(ext_name.clone());
-                }
-                // The prototype is a value the walk does not intern, so a use
-                // after it must not commit an earlier binding of its name: its
-                // name is an opaque binder, declined by the contribution below.
-                // Its arguments are too, trivially: a prototype has no body for
-                // one to be in scope in.
+                // `cPrototype`) introduces a module-level *value* name, the
+                // function. A prototype that parsed without recovery is named
+                // by one identifier and is a value of the module, like a `let`
+                // function ([`Self::define_extern`]). FCS has no error
+                // production inside `cPrototype`, so a prototype the parser
+                // recovered from is one FCS discards whole, and nothing can be
+                // defined for it; whether it parsed is known only from the
+                // reported recovery ([`crate::SyntaxRecovery::declaration_is_intact`]),
+                // so a file whose errors were not kept defines no extern.
+                // Its arguments are opaque binders: a prototype has no body
+                // for one to be in scope in.
                 self.out.opaque_binders.extend(
-                    ext.name()
-                        .and_then(|name| name.idents().last())
-                        .into_iter()
-                        .chain(ext.args().filter_map(|arg| arg.name()))
+                    ext.args()
+                        .filter_map(|arg| arg.name())
                         .map(|tok| tok.fcs_range()),
                 );
-                if let Some(name) = ext_name.last() {
-                    // A value of the container's, for the declared-name view.
-                    self.mark_decl(name).value = true;
-                    let contribution = Contribution::of_value(name.clone());
-                    let pos = u32::from(ext.syntax().text_range().start());
-                    self.push_contribution(&contribution, pos);
-                    // An `open` of the module adds it too, with its values.
-                    self.record_open_contribution(&contribution, false);
+                let single = ext
+                    .name()
+                    .and_then(|name| {
+                        let mut idents = name.idents();
+                        let first = idents.next()?;
+                        idents.next().is_none().then_some(first)
+                    })
+                    .filter(|_| self.recovery.declaration_is_intact(ext.syntax()));
+                if let Some(name) = single {
+                    self.define_extern(ext, &name);
+                } else {
+                    // A prototype with no name, or one not shown to have parsed
+                    // without recovery: its names are declined.
+                    let ext_name: Vec<String> = ext
+                        .name()
+                        .map(|name| name.idents().map(|t| id_text(&t).to_string()).collect())
+                        .unwrap_or_default();
+                    if !ext_name.is_empty() {
+                        self.record_project_name_shadow(ext_name.clone());
+                    }
+                    // The prototype is a value the walk does not intern, so a use
+                    // after it must not commit an earlier binding of its name: its
+                    // name is an opaque binder, declined by the contribution below.
+                    self.out.opaque_binders.extend(
+                        ext.name()
+                            .and_then(|name| name.idents().last())
+                            .map(|tok| tok.fcs_range()),
+                    );
+                    if let Some(name) = ext_name.last() {
+                        // A value of the container's, for the declared-name view.
+                        self.mark_decl(name).value = true;
+                        let contribution = Contribution::of_value(name.clone());
+                        let pos = u32::from(ext.syntax().text_range().start());
+                        self.push_contribution(&contribution, pos);
+                        // An `open` of the module adds it too, with its values.
+                        self.record_open_contribution(&contribution, false);
+                    }
+                    // Such an `extern` introduces a value-namespace name the walk
+                    // does not intern, so it is invisible to the per-name
+                    // provenance the namespace-straddle fold reads. Mark the
+                    // container hidden so a straddle whose fold reaches an extern-bearing
+                    // auto-open submodule DEFERS rather than trusting an understated
+                    // `value_slot` and committing a wrong direct-tier winner (codex
+                    // review of the straddle slice). A sound over-defer: `extern` is
+                    // rare (P/Invoke), and every other unenumerable value producer
+                    // (union cases / exception ctors / active patterns / aliases)
+                    // already marks its module hidden.
+                    self.note_hidden_value_module(self.lexical.container_path.to_vec());
+                    // The export-decl-list twin: `path` = the container (its
+                    // hidden-value path, recorded unconditionally as above); `shadow`
+                    // is the container extended by the function segments, the
+                    // nested-module shadow, which a nameless recovery node has none
+                    // of.
+                    let container = self.decl_path::<String>(&[]);
+                    let shadow = (!ext_name.is_empty())
+                        .then(|| container.extended(self.assemblies.names(), &ext_name));
+                    self.push_export_decl(
+                        container,
+                        ext.syntax().text_range().start(),
+                        ExportDeclKind::Extern { shadow },
+                    );
                 }
-                // An `extern` introduces a value-namespace name we do NOT intern
-                // (interning it is a later slice), so it is invisible to the
-                // per-name provenance the namespace-straddle fold reads. Mark the
-                // container hidden so a straddle whose fold reaches an extern-bearing
-                // auto-open submodule DEFERS rather than trusting an understated
-                // `value_slot` and committing a wrong direct-tier winner (codex
-                // review of the straddle slice). A sound over-defer: `extern` is
-                // rare (P/Invoke), and every other unenumerable value producer
-                // (union cases / exception ctors / active patterns / aliases)
-                // already marks its module hidden.
-                self.note_hidden_value_module(self.lexical.container_path.to_vec());
-                // The export-decl-list twin: `path` = the container (its
-                // hidden-value path, recorded unconditionally as above); `shadow`
-                // is the container extended by the function segments, the
-                // nested-module shadow, which a nameless recovery node has none
-                // of.
-                let container = self.decl_path::<String>(&[]);
-                let shadow = (!ext_name.is_empty())
-                    .then(|| container.extended(self.assemblies.names(), &ext_name));
-                self.push_export_decl(
-                    container,
-                    ext.syntax().text_range().start(),
-                    ExportDeclKind::Extern { shadow },
-                );
             }
             ModuleDecl::Open(open) => {
                 // Resolution-explain trace (see `ResolutionTrace`): snapshot the

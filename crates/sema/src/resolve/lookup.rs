@@ -1493,7 +1493,7 @@ impl<'a> Resolver<'a> {
         // Its *enumerable* values already reach here — a project module's
         // exports are visible at its own FQN — so what this adds is the
         // **barrier**: when the module may bring value-space names we cannot
-        // enumerate (an `extern`, an alias, union cases or active patterns we do
+        // enumerate (an `extern` the walk declines, an alias, union cases or active patterns we do
         // not export), those names shadow everything folded before it, so a
         // colliding assembly member from the implicit auto-opens must not stay
         // committed. Without it the assembly's `plainCore` wins where FCS binds
@@ -3072,7 +3072,7 @@ impl<'a> Resolver<'a> {
                 self.lexical.module_frame().extend(entries);
             }
             // A fragment bringing value-space names we cannot enumerate (an active
-            // pattern, an alias, an `extern`) bumps the generation before it folds,
+            // pattern, an alias, an `extern` the walk declines) bumps the generation before it folds,
             // so its unenumerable name shadows (stales) everything folded earlier.
             if self.module_has_hidden_values(&frag_path) {
                 self.scope.open_generation += 1;
@@ -3342,7 +3342,7 @@ impl<'a> Resolver<'a> {
     /// provided every such value is accessible here (otherwise FCS may skip
     /// past an inaccessible one to the cases). Anything else — two unions
     /// sharing a case name, an exception beside a case, a declaration we count
-    /// but cannot bind (an `extern`, a possible case), declarations spread over
+    /// but cannot bind (an `extern` the walk declines, a possible case), declarations spread over
     /// files — declines, explicitly, so that no lower-priority reading of the
     /// path commits in its place.
     fn contested_qualified_expression(&self, full: &[String]) -> Option<QualifiedMember> {

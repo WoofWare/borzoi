@@ -1897,13 +1897,12 @@ fn module_qualified_case_defers_through_a_cross_file_module_alias_target() {
 
 #[test]
 fn module_qualified_case_defers_on_a_cross_file_extern_at_the_segment() {
-    // A cross-file `extern … Color()` at the segment lands ONLY in the
-    // conservative name-shadow index — it is not a value export, not a type,
-    // not a module — yet it is a value-space name the open target owns, so the
-    // open is not transparent (`dotnet build`: FCS binds `A.Pal.Color` as the
-    // extern and errors FS0039 on `.Red`, so no legal program reaches the
-    // lexical candidate here). Any project-introduced name at the segment the
-    // decision tree cannot positively classify must defer, never fall through.
+    // A cross-file `extern … Color()` at the segment is a value export of
+    // `A.Pal`, a value-space name the open target owns, so the open is not
+    // transparent (`dotnet build`: FCS binds `A.Pal.Color` as the extern and
+    // errors FS0039 on `.Red`, so no legal program reaches the lexical
+    // candidate here). A listed value at the segment holds it: the path must
+    // defer, never fall through to the lexical `Client.Pal`.
     let src0 = "namespace A\nmodule Pal =\n    extern int Color()\n";
     for src1 in [
         "namespace Client\nmodule Pal =\n    type Color = Red | Blue\nnamespace Client\nopen A\nmodule Use =\n    let x = Pal.Color.Red\n",

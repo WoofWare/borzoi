@@ -1,10 +1,12 @@
 //! `let`-binding processing: interning, scheduling, and RHS resolution.
 
 use crate::FcsRange as _;
-use borzoi_cst::syntax::{AstNode, Binding, Expr, LetDecl, LetOrUseExpr, SyntaxKind};
+use borzoi_cst::syntax::{
+    AstNode, Binding, Expr, ExternDecl, LetDecl, LetOrUseExpr, SyntaxKind, SyntaxToken,
+};
 
 use crate::binders::{BinderRole, PatternName, pattern_names};
-use crate::def::{DefId, DefKind};
+use crate::def::{Def, DefId, DefKind};
 use crate::diagnostics::{SemaDiagnostic, SemaDiagnosticKind};
 use crate::hash::HashSet;
 
@@ -542,6 +544,54 @@ impl<'a> Resolver<'a> {
                 self.lexical.typar_scopes.pop();
             }
         }
+    }
+
+    /// Intern a named `extern` prototype directly in a module as a value of
+    /// the module, as [`Self::prepare_binding`] interns a `let` function's
+    /// head: a definition at `name`, an exported item an `open`, a qualified
+    /// path or an `[<AutoOpen>]` fold of the module reaches, and an entry in
+    /// the module frame from here on. An `extern` is never a `[<Literal>]`, so
+    /// its attributes do not make it a constant-pattern contestant, and its
+    /// access modifier, written after the return type, is a direct child of
+    /// the declaration ahead of its name ([`header_is_private`]).
+    ///
+    /// [`header_is_private`]: super::decls::header_is_private
+    pub(super) fn define_extern(&mut self, ext: &ExternDecl, name: &SyntaxToken) {
+        let names = self.assemblies.names();
+        let def = Def::from_token(names, name, DefKind::Value { is_function: true });
+        let (name_id, text) = (def.name(), names.text(def.name()));
+        let range = def.range;
+        let id = self.intern(def);
+        let item_idx = self.out.items.len();
+        let item_id = ItemId::new(self.item_base as usize + item_idx);
+        let decl_path = self.decl_path(&[text]);
+        let qualified = self.value_export_path(&decl_path);
+        self.out.items.push(ExportedItem {
+            name: self.export_name(id),
+            qualified,
+            id: item_id,
+            def: super::model::ExportDef::Own(id),
+            case: None,
+            access_root_len: self
+                .export_access_root_len(super::decls::header_is_private(ext.syntax())),
+            repr_access_root: None,
+            attributed: false,
+            case_attributes: CaseAttributes::default(),
+            under_attributed_module: self.scope.attributed_module.is_some(),
+        });
+        self.push_export_decl(
+            decl_path,
+            range.start(),
+            super::model::ExportDeclKind::Item {
+                item: Some(item_idx),
+                type_qualified: None,
+            },
+        );
+        let res = Resolution::Item(item_id);
+        self.record(range, res);
+        self.mark_decl(text).value = true;
+        let entry = ScopeEntry::binding_named(name_id, res, self.scope.open_generation);
+        self.lexical.module_frame().push(entry);
     }
 
     pub(super) fn add_items(&mut self, prepared: &[PreparedBinding]) {

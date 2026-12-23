@@ -301,9 +301,8 @@ fn assembly_resolution_is_sound_across_the_tier_surface() {
         "open Demo\nlet x = Pair<int> ()\n",
         "open Demo\nlet x = Calc ()\n", // static class → no bare constructor
         // An `extern` prototype introduces a module-level *value* `Thing` that
-        // shadows the opened `Demo.Thing`, but is deliberately not interned as a
-        // usable binder and has no pattern to reach the binder-name pre-scan —
-        // so the value-frame miss there is conservative, not a genuine unbound.
+        // shadows the opened `Demo.Thing`: the value frame finds it, so the
+        // fallback never names the type.
         "module M\nopen Demo\nextern int Thing(int x)\nlet y = Thing 1\n",
         // A *named-argument label* colliding with the opened type: `Calc.Named`
         // takes an `int Thing`, so FCS binds this `Thing` to the parameter. The

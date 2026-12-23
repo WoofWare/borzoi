@@ -53,7 +53,10 @@ use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::test_support::{DeclaringEntity, StructuralName, certified_expected};
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project};
+use borzoi_sema::{
+    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
+    qualified_names, resolve_project, resolve_project_files,
+};
 
 /// Our pinned verdict for a probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -978,12 +981,7 @@ const ROWS: &[Row] = &[
               let a = Some 1\n\
               let b = None\n",
         probes: &[
-            defer(
-                "Some",
-                1,
-                "proj:UcR29.Some:member",
-                "an extern prototype is a value binder the walk does not intern",
-            ),
+            commit("Some", 1, "proj:UcR29.Some:member"),
             commit("None", 0, NONE),
         ],
     },
@@ -1719,6 +1717,18 @@ fn env_of(dlls: &[&Path]) -> AssemblyEnv {
 /// The row's tree. A recovered row is expected to carry parse errors, and is
 /// resolved from the tree the parser recovered, as the LSP resolves a buffer
 /// mid-edit; every other row must parse cleanly.
+/// [`impl_file`], with the recovery its parse reports.
+fn parsed_file(src: &str, recovered: bool) -> (ImplFile, SyntaxRecovery) {
+    let parsed = parse(src);
+    assert!(
+        recovered || parsed.errors.is_empty(),
+        "parse errors in {src:?}: {:?}",
+        parsed.errors
+    );
+    let recovery = SyntaxRecovery::of(&parsed);
+    (ImplFile::cast(parsed.root).expect("impl file"), recovery)
+}
+
 fn impl_file(src: &str, recovered: bool) -> ImplFile {
     let parsed = parse(src);
     assert!(
@@ -1801,20 +1811,31 @@ fn run_table(rows: &[Row], recovered: bool, fixture: &Path) {
             continue;
         }
         // Our side: the row's decls, in order, then the row.
-        let mut files: Vec<ImplFile> = Vec::new();
+        // Each file carries the recovery its parse reports, as the LSP's
+        // project fold hands it.
+        let mut files: Vec<(ImplFile, SyntaxRecovery)> = Vec::new();
         let mut file_paths: Vec<PathBuf> = Vec::new();
         for label in row.decls {
             let (_, p, s) = decl_paths
                 .iter()
                 .find(|(l, _, _)| l == label)
                 .unwrap_or_else(|| panic!("unknown decl {label:?}"));
-            files.push(impl_file(s, false));
+            files.push(parsed_file(s, false));
             file_paths.push(p.clone());
         }
-        files.push(impl_file(row.src, recovered));
+        files.push(parsed_file(row.src, recovered));
         file_paths.push(row_path.clone());
         let row_idx = files.len() - 1;
-        let proj = resolve_project(&files, &env);
+        let sources: Vec<SourceFile> = files
+            .iter()
+            .map(|(f, _)| SourceFile::Impl(f.clone()))
+            .collect();
+        let project: Vec<ProjectFile> = files
+            .into_iter()
+            .zip(qualified_names(&sources, &file_paths))
+            .map(|((f, r), q)| ProjectFile::new(SourceFile::Impl(f), q, r))
+            .collect();
+        let proj = resolve_project_files(&project, &env);
         let rf = proj.file(row_idx);
 
         for probe in row.probes {
@@ -1900,8 +1921,7 @@ enum Shadower {
     /// An `[<AutoOpen>]` module that only *uses* the name, declaring nothing
     /// of it.
     AutoOpenUse,
-    /// An `extern` prototype of the name — a value binder the walk never
-    /// interns.
+    /// An `extern` prototype of the name — a value binder with no pattern.
     Extern,
     /// An `[<AutoOpen>]` type abbreviation, whose borrowed statics are not
     /// spelled anywhere in the file.
