@@ -6,5 +6,5 @@ expr: object expression	18
 expr: type application	7
 record field attributes	165
 type extension	371
-type member: static	57
+type member: interface implementation	38
 type: abstract slots alone	9

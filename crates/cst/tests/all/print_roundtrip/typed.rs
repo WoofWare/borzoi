@@ -3704,7 +3704,7 @@ type DefnParts<V> = (
     Vec<Attribute<V>>,
     Option<Access>,
     Vec<borzoi_print::names::TyparName>,
-    TypeRepr,
+    TypeRepr<V>,
 );
 
 /// A type definition but its name.
@@ -3730,7 +3730,10 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     ),
                     1..=3,
                 )
-                .prop_map(|fs| TypeRepr::Record(Vec1::from_vec(fs).expect("non-empty"))),
+                .prop_map(|fs| TypeRepr::Record {
+                    fields: Vec1::from_vec(fs).expect("non-empty"),
+                    members: Vec::new(),
+                }),
                 prop::collection::vec(
                     (
                         type_name(),
@@ -3744,7 +3747,10 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                         ),
                     1..=3,
                 )
-                .prop_map(|cs| TypeRepr::Union(Vec1::from_vec(cs).expect("non-empty"))),
+                .prop_map(|cs| TypeRepr::Union {
+                    cases: Vec1::from_vec(cs).expect("non-empty"),
+                    members: Vec::new(),
+                }),
             ];
             (Just(attributes), Just(access), Just(typars), repr)
         })
@@ -3786,7 +3792,10 @@ fn union_testers_are_refused_exactly() {
             let name = UnionCaseName::new(ident(n)).expect("a union case's name");
             UnionCase::new(name, Vec::new()).expect("a case")
         };
-        let repr = TypeRepr::Union(Vec1::new(case(a), vec![case(b)]));
+        let repr = TypeRepr::Union {
+            cases: Vec1::new(case(a), vec![case(b)]),
+            members: Vec::new(),
+        };
         let name = EntityName::new(ident("Y")).expect("an entity's name");
         TypeDefn::<V>::new(Vec::new(), None, name, Vec::new(), repr).is_ok()
     }

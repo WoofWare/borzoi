@@ -17,10 +17,10 @@ use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg, Float32,
     Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
-    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
-    NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField,
-    Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
-    UseName,
+    ListComp, LocalBindings, MatchClause, Member, MemberParams, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
+    Params, Pat, Range, RecDecls, RecordField, Sections, StaticMember, Stmt, StmtExpr, Type,
+    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -901,20 +901,70 @@ fn module_body<V: Version>() -> impl Fn((bool, ModuleDecls<V>)) -> Option<Module
     }
 }
 
+/// Up to three groups of parameters the tree admits together, a property's
+/// none among them.
+fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
+    let group = prop_oneof![
+        1 => Just(ParamGroup::Unit),
+        3 => prop::collection::vec(pat(), 1..=3)
+            .prop_map(|args| ParamGroup::Args(Vec1::from_vec(args).expect("non-empty"))),
+    ];
+    prop::collection::vec(group, 0..=3)
+        .prop_filter_map("parameters the tree refuses", |groups| {
+            MemberParams::new(groups).ok()
+        })
+        .boxed()
+}
+
+/// A definition's members.
+fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
+    let member = (
+        attributes(expr()),
+        ident(),
+        member_params(),
+        prop::option::of(ty()),
+        expr(),
+    )
+        .prop_map(|(attributes, name, params, return_type, body)| {
+            Member::Static(StaticMember {
+                attributes,
+                name,
+                params,
+                return_type,
+                body,
+            })
+        });
+    prop_oneof![
+        1 => Just(Vec::new()),
+        1 => prop::collection::vec(member, 1..=2),
+    ]
+    .boxed()
+}
+
 fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
     let repr = prop_oneof![
         ty().prop_map(TypeRepr::Abbrev),
-        prop::collection::vec(
-            (any::<bool>(), ident(), ty()).prop_map(|(is_mutable, name, ty)| RecordField {
-                is_mutable,
-                name,
-                ty,
-            }),
-            1..=3,
+        (
+            prop::collection::vec(
+                (any::<bool>(), ident(), ty()).prop_map(|(is_mutable, name, ty)| RecordField {
+                    is_mutable,
+                    name,
+                    ty,
+                }),
+                1..=3,
+            ),
+            members(),
         )
-        .prop_map(|fs| TypeRepr::Record(Vec1::from_vec(fs).expect("non-empty"))),
-        prop::collection::vec(union_case(), 1..=3)
-            .prop_map(|cs| TypeRepr::Union(Vec1::from_vec(cs).expect("non-empty"))),
+            .prop_map(|(fields, members)| TypeRepr::Record {
+                fields: Vec1::from_vec(fields).expect("non-empty"),
+                members,
+            }),
+        (prop::collection::vec(union_case(), 1..=3), members()).prop_map(|(cases, members)| {
+            TypeRepr::Union {
+                cases: Vec1::from_vec(cases).expect("non-empty"),
+                members,
+            }
+        }),
     ];
     (
         attributes(expr()),

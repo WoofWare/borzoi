@@ -26,10 +26,10 @@ use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
     ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat,
-    ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, PatRefusal,
-    Range, RecDecls, RecordField, Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase,
-    UnionField, UseBang, UseBinding, UseName,
+    ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams, ModuleBindings,
+    ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule,
+    ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, StaticMember,
+    Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -474,15 +474,20 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
     if let Some(ctor) = &d.implicit_ctor {
         return Err(member_kind(ctor));
     }
-    if let Some(first) = d.members.first() {
-        return Err(match d.repr {
+    let members = match (&d.repr, d.members.first()) {
+        (
             NormalisedTypeRepr::ObjectModel {
                 kind: NormalisedTypeDefnKind::Augmentation,
                 ..
-            } => TYPE_EXTENSION,
-            _ => member_kind(first),
-        });
-    }
+            },
+            Some(_),
+        ) => return Err(TYPE_EXTENSION),
+        (NormalisedTypeRepr::Record { .. } | NormalisedTypeRepr::Union { .. }, _) => {
+            d.members.iter().map(member).collect::<L<Vec<_>>>()?
+        }
+        (_, Some(first)) => return Err(member_kind(first)),
+        (_, None) => Vec::new(),
+    };
     let [name] = d.long_id.as_slice() else {
         return decline("dotted type name");
     };
@@ -491,33 +496,17 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         NormalisedTypeRepr::Record {
             access: None,
             fields,
-        } => TypeRepr::Record(vec1(fields, |f| match f {
-            NormalisedRecordDeclItem::Field(f) => {
-                if !f.attributes.is_empty() {
-                    return decline("record field attributes");
-                }
-                // No text parses to a record field with either of these.
-                if f.access.is_some() {
-                    return decline("record field access");
-                }
-                if f.is_static {
-                    return decline("static record field");
-                }
-                let Some(name) = &f.name else {
-                    return decline("unnamed record field");
-                };
-                Ok(RecordField {
-                    is_mutable: f.is_mutable,
-                    name: ident(name)?,
-                    ty: ty(&f.ty)?,
-                })
-            }
-            NormalisedRecordDeclItem::Spread(_) => decline("record spread in a definition"),
-        })?),
+        } => TypeRepr::Record {
+            fields: vec1(fields, record_field)?,
+            members,
+        },
         NormalisedTypeRepr::Union {
             access: None,
             cases,
-        } => TypeRepr::Union(vec1(cases, union_case)?),
+        } => TypeRepr::Union {
+            cases: vec1(cases, union_case)?,
+            members,
+        },
         NormalisedTypeRepr::Record { .. } | NormalisedTypeRepr::Union { .. } => {
             return decline("representation access");
         }
@@ -536,6 +525,106 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         repr,
     )
     .map_err(refused)
+}
+
+fn record_field(f: &NormalisedRecordDeclItem) -> L<RecordField> {
+    let NormalisedRecordDeclItem::Field(f) = f else {
+        return decline("record spread in a definition");
+    };
+    if !f.attributes.is_empty() {
+        return decline("record field attributes");
+    }
+    // No text parses to a record field with either of these.
+    if f.access.is_some() {
+        return decline("record field access");
+    }
+    if f.is_static {
+        return decline("static record field");
+    }
+    let Some(name) = &f.name else {
+        return decline("unnamed record field");
+    };
+    Ok(RecordField {
+        is_mutable: f.is_mutable,
+        name: ident(name)?,
+        ty: ty(&f.ty)?,
+    })
+}
+
+/// A member of a record or a union.
+fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
+    match m {
+        NormalisedMember::Member(b)
+            if b.leading_keyword == NormalisedLeadingKeyword::StaticMember =>
+        {
+            static_member(b).map(Member::Static)
+        }
+        _ => Err(member_kind(m)),
+    }
+}
+
+fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
+    if b.is_inline {
+        return decline("static member: inline");
+    }
+    if b.access.is_some() {
+        return decline("static member: access");
+    }
+    // No text parses to a static member with either of these.
+    if b.is_mutable || b.self_id.is_some() {
+        return decline("static member: mutable or self identifier");
+    }
+    let (name, args) = match &b.pat {
+        NormalisedPat::Named(name) => (name, [].as_slice()),
+        NormalisedPat::LongIdent {
+            head,
+            typars,
+            args: NormalisedArgPats::Pats(args),
+        } => {
+            if !typars.is_empty() {
+                return decline("static member: type parameters");
+            }
+            let [name] = head.as_slice() else {
+                return decline("static member: dotted name");
+            };
+            (name, args.as_slice())
+        }
+        _ => return decline("static member: named arguments or no name"),
+    };
+    let name = Ident::new(name).map_err(|_| Decline("static member: named by an operator"))?;
+    let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
+    // FCS keeps the body of a member annotated with a type in a `Typed` of it.
+    let (return_type, body) = match (&b.return_type, &b.expr) {
+        (Some(of_member), NormalisedExpr::Typed { expr, ty: of_body }) if of_member == of_body => {
+            (Some(ty(of_member)?), &**expr)
+        }
+        (Some(_), body) => panic!("an annotated member's body is not annotated: {body:?}"),
+        (None, body) => (None, body),
+    };
+    Ok(StaticMember {
+        attributes: attributes_of(&b.attributes)?,
+        name,
+        params: MemberParams::new(groups).map_err(|(why, _)| pat_refused(why))?,
+        return_type,
+        body: expr(body)?,
+    })
+}
+
+/// A group of a member's parameters: the outermost parentheses are the
+/// argument list's, and any inside them an argument's own.
+fn param_group<V: Version>(p: &NormalisedPat) -> L<ParamGroup<V>> {
+    let args = match p {
+        NormalisedPat::Paren(inner) => match &**inner {
+            NormalisedPat::Const(NormalisedConst::Unit) => return Ok(ParamGroup::Unit),
+            NormalisedPat::Tuple {
+                is_struct: false,
+                elements,
+            } => elements.as_slice(),
+            alone => std::slice::from_ref(alone),
+        },
+        alone => std::slice::from_ref(alone),
+    };
+    vec1(args, pat).map(ParamGroup::Args)
 }
 
 /// Why `type T with …` has no tree, whatever its members.
