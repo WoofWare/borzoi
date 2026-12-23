@@ -50,10 +50,16 @@ impl Walked {
 /// Keeping the receivers up to the dot is sound only while no receiver
 /// there takes its type from context after the dot. None does. A lambda's
 /// parameter takes its type from context only as an application's or a
-/// pipe's argument ([`Gen::infer_lambda`]), whose domain FCS fixes from the
-/// callee and the expected type before it checks the lambda: what follows
-/// the lambda reaches it only through a variable the lambda's walk sees
-/// open, which records no receiver type. A record field's value and a
+/// pipe's argument ([`Gen::infer_lambda`]), or within the right-hand side
+/// of a `let` pattern holding an annotation, which is checked against the
+/// pattern's type. FCS fixes that domain from the callee, the annotation and
+/// the expected type before it checks the lambda: what follows the lambda
+/// reaches it only through a variable the lambda's walk sees open, which
+/// records no receiver type. A tuple on the way down splits the expected
+/// type by element only when its elements are one more than its commas; a
+/// trailing or doubled comma, to which FCS adds an error element and so
+/// checks every element against a fresh type, is declined before its
+/// elements are walked. A record field's value and a
 /// computation expression's body are not walked, and a method call with a
 /// lambda argument is declined before its arguments are walked, which are
 /// then walked against an unknown type ([`Gen::infer_method_call`]): the

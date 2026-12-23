@@ -178,6 +178,31 @@ impl<'a> Gen<'a> {
                     );
                 }
                 let arity = t.elements().count();
+                // A well-formed tuple has one more element than commas. A
+                // trailing or doubled comma is a recovery to which FCS adds
+                // an error element, so its arity is not ours, and FCS checks
+                // every element against a fresh type
+                // (`CheckTupleIsCorrectLength`): each is walked as it would
+                // be with no expected type (synthesized where the tuple is,
+                // else against an unknown type), never against an expected
+                // element type, and the tuple declines.
+                let commas = t
+                    .syntax()
+                    .children_with_tokens()
+                    .filter(|c| c.kind() == SyntaxKind::COMMA_TOK)
+                    .count();
+                if arity != commas + 1 {
+                    let elem_expected = match expected {
+                        Expected::Synth => Expected::Synth,
+                        Expected::Known(_) | Expected::Equal(_) | Expected::Unknown => {
+                            Expected::Unknown
+                        }
+                    };
+                    for el in t.elements() {
+                        let _ = self.infer_expr(scope, &el, elem_expected);
+                    }
+                    return Inferred::untyped(self.decline_expected(scope, Incomplete::Recovery));
+                }
                 let (elem_expected, split) =
                     self.tuple_element_expectations(scope, expected, arity);
                 let mut by_elements: Option<Discharged> = None;
@@ -676,13 +701,14 @@ impl<'a> Gen<'a> {
     /// depends on whether the pattern holds an annotation.
     ///
     /// **Annotated** (`let (a: obj, b) = …`): the check is a coercion position,
-    /// so the relation is subsumption, which is not modelled. An equality in
-    /// its place would be wrong both ways — it would write the annotation's
-    /// type into whatever the RHS mentions (an earlier binder FCS generalised,
-    /// a parameter a condition grounds), and it fails on a legal coercion. So
-    /// the relation is dropped: the RHS is walked in check mode, recording
-    /// nothing, and the binding is marked incomplete. The annotated names keep
-    /// their annotations' types, which hold at the binder whatever the RHS.
+    /// so the RHS is checked against the pattern's type as an expected type
+    /// ([`Expected::Known`]), related where the RHS's form relates it, by
+    /// FCS's equality first ([`Self::decide`]): a decision, which declines a
+    /// tainted variable or one an earlier binding owns, and whose failure
+    /// between ground types (`"s"` against `obj`, which FCS converts) binds
+    /// nothing and keeps the prefix. The RHS records nothing, being checked,
+    /// and the annotated names keep their annotations' types, which hold at
+    /// the binder whatever the RHS.
     ///
     /// **Unannotated**: the pattern's type is a tuple tree of fresh variables,
     /// so the relation is an equality, and one that can only bind those fresh
@@ -720,10 +746,8 @@ impl<'a> Gen<'a> {
             .next()
             .is_some();
         if annotated {
-            // FCS relates the RHS to the annotation as it enters it, so the
-            // prefix ends before the RHS is walked.
-            scope.mark_incomplete(Incomplete::CoercedPattern);
-            let _ = self.infer_expr(scope, rhs, Expected::Unknown).var();
+            let expected = self.fresh_equal(scope, pat_ty);
+            let _ = self.infer_expr(scope, rhs, Expected::Known(expected)).var();
             return;
         }
         let bound_directly = site == BinderSite::Local
@@ -816,18 +840,18 @@ impl<'a> Gen<'a> {
     /// the sequence's mode; the whole sequence is recorded in synth mode, as FCS
     /// keys one node at the full range typed as the last statement.
     ///
-    /// Each earlier statement is a **check** position. FCS types it with no
-    /// expected type and then *unifies its type with `unit`*: an open type
-    /// becomes `unit`, and a ground non-unit one draws a warning and is wrapped
-    /// in a synthetic `unit` node at the statement's own range — which is why the
-    /// statement's root is never recorded here. The unit relation is not
-    /// modelled, so it is dropped: the check-mode poison covers generalisation,
-    /// and a statement whose type is not ground once it is walked also marks
-    /// the binding **incomplete**, since FCS's
-    /// unification would ground it to `unit` and a later argument check could
-    /// otherwise ground it to something else (`let h x = x; mono x` has
-    /// `x : unit` in FCS, not `bool`). A ground statement type is untouched by
-    /// the unification, so it costs nothing.
+    /// Each earlier statement is a **check** position. FCS types it against a
+    /// fresh type and then *unifies that type with `unit`*
+    /// (`TcStmt`, `UnifyUnitType`): an open type becomes `unit`, and a ground
+    /// non-unit one draws a warning and is wrapped in a synthetic `unit` node at
+    /// the statement's own range — which is why the statement's root is never
+    /// recorded here. The relation to `unit` is a decision ([`Self::decide`]),
+    /// taken straight after the statement is walked: `let h x = x; mono x` has
+    /// `x : unit` in FCS, so `mono x` meets a `unit`. A failure between ground
+    /// types keeps the prefix (FCS warns); a failure with an open side ends it,
+    /// since FCS then tries a fresh function type, which is not modelled; a
+    /// declined decision leaves the statement's type open, which marks the
+    /// binding **incomplete**.
     fn infer_sequential(
         &mut self,
         scope: &mut Scope,
@@ -845,15 +869,23 @@ impl<'a> Gen<'a> {
         for stmt in init {
             // FCS checks a statement against a fresh type, and relates it to
             // `unit` afterwards.
-            let fresh = Expected::Known(self.solver.table.fresh());
+            let t = self.solver.table.fresh();
             // A statement that does not synthesize a variable has already marked
             // the binding incomplete in its own arm.
             let recorded = scope.reasons_recorded();
-            if let Some(v) = self.infer_expr(scope, stmt, fresh).var()
-                && !self
-                    .solver
-                    .tys
-                    .is_ground(self.solver.table.resolve(self.solver.tys.var(v)))
+            let Some(v) = self.infer_expr(scope, stmt, Expected::Known(t)).var() else {
+                continue;
+            };
+            // The statement's own type, which the fresh one stands for in
+            // FCS: a form that declined its relation to the fresh type (an
+            // operator's, which taints it) still synthesized this one.
+            let unit_ty = self.solver.tys.named(self.facts.env.names(), UNIT);
+            let unit = self.fresh_equal(scope, unit_ty);
+            let _ = self.decide(scope, v, unit);
+            if !self
+                .solver
+                .tys
+                .is_ground(self.solver.table.resolve(self.solver.tys.var(v)))
             {
                 scope.mark_consequence(recorded, Incomplete::OpenStatement);
             }
