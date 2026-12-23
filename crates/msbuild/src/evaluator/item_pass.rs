@@ -2551,16 +2551,14 @@ fn walk_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
         // match, every name it may write is unknown on every reference.
         #[cfg(any(test, feature = "test-support"))]
         {
-            let written = node
-                .attributes()
-                .map(|attr| attr.name())
-                .filter(|name| is_item_metadata_attribute(name))
-                .chain(
-                    node.children()
-                        .filter(Node::is_element)
-                        .map(|child| child.tag_name().name()),
-                )
-                .map(item_key);
+            let children = node
+                .children()
+                .filter(Node::is_element)
+                .map(|child| child.tag_name().name().to_owned());
+            let written = attribute_metadata_names(node)
+                .into_iter()
+                .chain(children)
+                .map(|name| item_key(&name));
             state.package_reference_unknown_names.extend(written);
         }
         return;
@@ -3896,7 +3894,30 @@ impl GenericItemMetadataBuilder {
     }
 }
 
-/// Every metadatum `node` declares, as attributes and as child elements.
+/// The names of the metadata the item or item definition at `node` writes as
+/// namespace declarations: MSBuild reads one as it reads any attribute
+/// (`%(xmlns)` is its value), and `roxmltree` keeps them out of the attributes.
+pub(super) fn namespace_metadata<'input>(
+    node: Node<'_, 'input>,
+) -> impl Iterator<Item = &'input str> {
+    loader::attribute_names(node)
+        .into_iter()
+        .filter(|name| *name == "xmlns" || name.starts_with("xmlns:"))
+}
+
+/// The names of the metadata the item or item definition at `node` writes in
+/// its start tag, namespace declarations included ([`namespace_metadata`]).
+fn attribute_metadata_names(node: Node<'_, '_>) -> Vec<String> {
+    node.attributes()
+        .map(|attr| attr.name())
+        .filter(|name| is_item_metadata_attribute(name))
+        .map(str::to_owned)
+        .chain(namespace_metadata(node).map(str::to_owned))
+        .collect()
+}
+
+/// Every metadatum `node` declares, as attributes and as child elements. One
+/// written as a namespace declaration is held uncertain.
 fn read_generic_item_metadata(node: Node<'_, '_>, state: &mut State<'_>) -> GenericItemMetadata {
     let mut metadata = GenericItemMetadataBuilder::default();
     for attr in node.attributes() {
@@ -3913,6 +3934,9 @@ fn read_generic_item_metadata(node: Node<'_, '_>, state: &mut State<'_>) -> Gene
                 &mut metadata,
             );
         }
+    }
+    for declaration in namespace_metadata(node) {
+        mark_generic_metadata_uncertain(declaration, declaration, &mut metadata.uncertainties);
     }
     for child in node.children().filter(Node::is_element) {
         let name = child.tag_name().name();
@@ -4840,11 +4864,9 @@ fn item_definition_child_metadata_names(
 ) -> Vec<ItemDefinitionMetadataName> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
-    for attr in node.attributes() {
-        if is_item_metadata_attribute(attr.name()) && seen.insert(item_key(attr.name())) {
-            names.push(ItemDefinitionMetadataName {
-                name: attr.name().to_string(),
-            });
+    for name in attribute_metadata_names(node) {
+        if seen.insert(item_key(&name)) {
+            names.push(ItemDefinitionMetadataName { name });
         }
     }
     for child in node.children().filter(Node::is_element) {

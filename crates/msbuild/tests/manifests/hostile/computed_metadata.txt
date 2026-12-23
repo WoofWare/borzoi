@@ -1,6 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all rejection_generative_diff::arm_history_grid
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all computed_metadata_diff::
 plain	owed
 value.blank	owed
 value.boolean-spelling	owed
@@ -11,12 +11,12 @@ value.long-value	owed
 value.number-spelling	owed
 value.option	owed
 value.option-after-line-break	owed
-value.overwritten-later	excluded: a grid cell's hostile value is its name's last write, which no later write puts back
+value.overwritten-later	excluded: a metadatum reads a property's final value, which the final writes draw
 value.padded	owed
 value.padded-option	owed
 value.path-separator	owed
 value.quoted-argument	owed
-value.reads-the-build	excluded: each value calls a property function in a property body, and one the walk does not model there, which MSBuild may throw on, is no rejection site yet (#1094)
+value.reads-the-build	owed
 value.response-file	owed
 value.self-set-property	owed
 value.version-spelling	owed

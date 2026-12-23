@@ -25,6 +25,7 @@ static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
 mod common;
 
 mod all_projects_property_diff;
+mod computed_metadata_diff;
 mod condition_diff;
 mod condition_properties;
 mod deep_nesting;
@@ -78,8 +79,6 @@ mod path_split_diff;
 mod property_expr_diff;
 mod property_reference_scan;
 mod read_stamped_reservation;
-mod rejection_baseline;
-mod rejection_generative_diff;
 mod reserved_global_diff;
 mod restore_cone_census;
 mod sdk_chain_decline_attribution;
@@ -93,7 +92,6 @@ mod toolset_predefined_names_diff;
 mod toolset_seed_provenance;
 mod toolset_visual_studio_version_diff;
 mod untrusted_cause_memory;
-mod using_task_registration_diff;
 mod value_or_default_diff;
 mod version_to_string_diff;
 mod workload_locator_diff;
