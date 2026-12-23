@@ -538,3 +538,47 @@ fn declaration_keyword_under_deep_let_chain_breaches() {
         "the nested-type chain must stay lossless"
     );
 }
+
+// ---- `#if` / `#elif` conditions -------------------------------------------
+
+/// A condition of `n` operators or parentheses, in each shape whose parse,
+/// evaluation or tree goes one deeper per operator.
+fn condition_shapes(n: usize) -> [String; 5] {
+    [
+        format!("{}U", "!".repeat(n)),
+        format!("{}U{}", "(".repeat(n), ")".repeat(n)),
+        format!("{}U", "(".repeat(n)),
+        format!("U{}", " && U".repeat(n)),
+        format!("U{}", " || U".repeat(n)),
+    ]
+}
+
+/// A condition is read before the parser runs, so its depth has a bound of its
+/// own: past it the directive is an error, wherever it sits on its line.
+#[test]
+fn deep_directive_condition_is_an_error() {
+    for condition in condition_shapes(100_000) {
+        for source in [
+            format!("#if {condition}\nlet x = 1\n#endif\n"),
+            format!("#if U\n#elif {condition}\nlet x = 1\n#endif\n"),
+            format!("#if U\n#if {condition}\n#endif\n#endif\n"),
+            format!("let x = 1 #if {condition}\n#endif\n"),
+        ] {
+            let head: String = source.chars().take(40).collect();
+            let probe = probe_lsp_stack(source);
+            assert!(probe.roundtrip_ok, "{head:?}… must stay lossless");
+            assert!(
+                !probe.error_messages.is_empty(),
+                "{head:?}… must be an error"
+            );
+        }
+    }
+}
+
+#[test]
+fn legal_depth_directive_condition_is_clean() {
+    let [bangs, parens, _, ands, ors] = condition_shapes(LEGAL);
+    for condition in [bangs, parens, ands, ors] {
+        assert_clean(format!("#if {condition}\nlet x = 1\n#endif\n"));
+    }
+}
