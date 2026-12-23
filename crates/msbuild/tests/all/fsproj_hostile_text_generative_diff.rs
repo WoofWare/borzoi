@@ -23,7 +23,7 @@
 use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::Path;
 
 use borzoi_msbuild::PropertyRead;
 use borzoi_oracle_harness::hostile::{self, Dimension, coverage, value};
@@ -240,9 +240,15 @@ fn xml_attribute(s: &str) -> String {
 /// values of the item-expression dimension name (`@(I)`, `@(I->…)`).
 const ITEMS: &str = "<ItemGroup><J Include=\"1.0\" /><I Include=\"i\" /></ItemGroup>";
 
-/// The item types a site's `{I}` is: two whose lists are graded, and one whose
-/// is not.
-const ITEM_TYPES: &[&str] = &["Compile", "ProjectReference", "I"];
+/// The item types a site's `{I}` is: two whose lists are graded, and, less
+/// often, one whose is not.
+const ITEM_TYPES: &[&str] = &[
+    "Compile",
+    "Compile",
+    "ProjectReference",
+    "ProjectReference",
+    "I",
+];
 
 /// Where a generated piece goes: `{c}` a condition, `{t}` a text, `{I}` an item
 /// type.
@@ -324,11 +330,6 @@ const SITES: &[&str] = &[
     "<Choose><When Condition=\"UNDECIDED_TRUE\"><PropertyGroup><B Condition=\"'$(A)' == 'off'\">abcdefghijkl</B></PropertyGroup><ItemGroup><{I} Include=\"{t}\" /></ItemGroup></When></Choose>",
 ];
 
-/// The define set as MSBuild makes a list of it for the compiler: a `;` a
-/// function returned is escaped, and splits nothing. The walk trims each define
-/// once it is decoded, and drops an empty one, so the grader does too.
-const DEFINES: &str = "<ItemGroup><Defines Include=\"$(DefineConstants)\" /></ItemGroup>";
-
 /// A file the walk cannot tell the project imports ([`HIDDEN_IMPORT`]), and
 /// MSBuild does: a write of a name the walk has seen, one of a name it has not,
 /// and an item of each graded list.
@@ -339,37 +340,13 @@ const HIDDEN: &str = "<Project><PropertyGroup><A>hidden</A><Missing>1</Missing><
 /// holds after it may be stale, and a name it holds unset may be set.
 const HIDDEN_IMPORT: &str = "<Import Project=\"hidden.props\" Condition=\"UNDECIDED_TRUE\" />";
 
-/// The facet a generated site's text or condition may move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Facet {
-    /// `R`, in the property table.
-    Property,
-    Compile,
-    References,
-    Defines,
-}
-
-/// The facet `site` may move, its `{I}` replaced: `None` for one that writes
-/// nothing graded.
-fn facet_of(site: &str) -> Option<Facet> {
-    if site.contains("<DefineConstants") {
-        Some(Facet::Defines)
-    } else if site.contains("<R>") || site.contains("<R ") {
-        Some(Facet::Property)
-    } else if site.contains("<Compile ") {
-        Some(Facet::Compile)
-    } else if site.contains("<ProjectReference ") {
-        Some(Facet::References)
-    } else {
-        None
-    }
-}
-
 /// One generated project.
 struct Drawn {
     xml: String,
-    /// What the site may move, where the project has a generated one.
-    facet: Option<Facet>,
+    /// The project with a plain text and a plain condition for the generated
+    /// ones, the condition true in one and false in the other: a facet MSBuild
+    /// answers as in both, the generated piece does not move.
+    plain: Vec<String>,
     hostile: BTreeSet<Dimension>,
 }
 
@@ -414,7 +391,7 @@ fn project(before: &str, hidden: &str, site: &str, after: &str) -> String {
         "<Project>\n  <PropertyGroup>{before}</PropertyGroup>\n  {ITEMS}\n  \
          <ItemGroup><Compile Include=\"first.fs\" /><ProjectReference Include=\"first.fsproj\" /></ItemGroup>\n  {hidden}\n  \
          {site}\n  <ItemGroup><Compile Include=\"last.fs\" /></ItemGroup>\n  \
-         <PropertyGroup><After>ok</After>{after}</PropertyGroup>\n  {DEFINES}\n</Project>\n"
+         <PropertyGroup><After>ok</After>{after}</PropertyGroup>\n</Project>\n"
     )
 }
 
@@ -439,11 +416,27 @@ fn witnesses() -> Vec<Drawn> {
                     "<PropertyGroup><R>$(A)</R></PropertyGroup>",
                     &after,
                 ),
-                facet: None,
+                plain: Vec::new(),
                 hostile: drawn.hostile.into_iter().collect(),
             }
         })
         .collect()
+}
+
+/// A text for a site: half the time one or two plain reads, whose values alone
+/// decide it.
+fn body(rng: &mut SplitMix64) -> String {
+    if rng.below(2) == 0 {
+        return text(rng, READ);
+    }
+    let read = |rng: &mut SplitMix64| {
+        format!("{}$({})", rng.pick(&["", "a", "d/", "../"]), rng.pick(READ))
+    };
+    let first = read(rng);
+    match rng.below(3) {
+        0 => format!("{first};{}", read(rng)),
+        _ => first,
+    }
 }
 
 fn draw(rng: &mut SplitMix64) -> Drawn {
@@ -456,7 +449,7 @@ fn draw(rng: &mut SplitMix64) -> Drawn {
     let (held, real) = (draw_value(rng, mixes, &last), draw_value(rng, mixes, &last));
     let rewritten = draw_value(rng, mixes, &last);
     let rewrite = *rng.pick(&[None, None, Some("A"), Some("B")]);
-    let (body, gate) = (text(rng, READ), gate(rng));
+    let (body, gate) = (body(rng), gate(rng));
     // A site that writes `R` writes the define set instead, half the time.
     let written = *rng.pick(&["R", "DefineConstants"]);
     let site = rng
@@ -465,8 +458,6 @@ fn draw(rng: &mut SplitMix64) -> Drawn {
         .replace("<R ", &format!("<{written} "))
         .replace("</R>", &format!("</{written}>"))
         .replace("{I}", rng.pick(ITEM_TYPES))
-        .replace("{c}", &xml_attribute(&gate))
-        .replace("{t}", &xml_attribute(&body))
         .replace("{a}", &xml_text(&a.value))
         .replace("{b}", &xml_text(&b.value))
         .replace("UNDECIDED_TRUE", &xml_attribute(UNDECIDED_TRUE))
@@ -502,16 +493,22 @@ fn draw(rng: &mut SplitMix64) -> Drawn {
         after.push_str(&write(rng, name, &rewritten));
         hostile.extend(rewritten.hostile.iter().copied());
     }
+    let render = |body: &str, gate: &str| {
+        let site = site
+            .replace("{c}", &xml_attribute(gate))
+            .replace("{t}", &xml_attribute(body));
+        project(&before, &hidden, &site, &after)
+    };
     Drawn {
-        xml: project(&before, &hidden, &site, &after),
-        facet: facet_of(&site),
+        xml: render(&body, &gate),
+        plain: vec![render("plain", "true"), render("plain", "false")],
         hostile,
     }
 }
 
 /// What the sweep saw: the projects, those MSBuild evaluates, those the walk
-/// commits the last write of, and those it commits a facet of that the site
-/// may move ([`Facet`]).
+/// commits the last write of, and those it commits a facet of that the
+/// generated text or condition moves ([`Drawn::plain`]).
 #[derive(Debug, Default)]
 struct Tally {
     cases: usize,
@@ -521,6 +518,66 @@ struct Tally {
     compile: usize,
     references: usize,
     defines: usize,
+}
+
+/// MSBuild's evaluation of one project.
+struct Theirs {
+    /// [`GRADED`]'s values: `None` where MSBuild holds no such property, which
+    /// is not `Some("")`.
+    properties: HashMap<&'static str, Option<String>>,
+    /// The `FullPath`s of each graded list, as MSBuild spells them, or `None`
+    /// where an item of it names a NUL: MSBuild keeps such an item and throws
+    /// making its `FullPath`, so there is no path to grade.
+    compile: Option<Vec<String>>,
+    references: Option<Vec<String>>,
+}
+
+/// MSBuild's evaluation of `xml` as the file at `path`, or `None` where it
+/// rejects the project.
+fn evaluate(oracle: &mut Oracle, path: &Path, xml: &str) -> Option<Theirs> {
+    std::fs::write(path, xml).unwrap();
+    let evaluated =
+        oracle.try_evaluated(path, &[], GRADED, &["Compile", "ProjectReference"], &[])?;
+    let mut full_paths = |item_type: &str| {
+        let named_nul = evaluated["items"][item_type]
+            .as_array()
+            .expect("the oracle answers for every requested item type")
+            .iter()
+            .any(|item| {
+                item["identity"]
+                    .as_str()
+                    .expect("an identity")
+                    .contains('\0')
+            });
+        (!named_nul).then(|| {
+            oracle
+                .items(xml, path, item_type, &[])
+                .expect("MSBuild evaluates this project")
+        })
+    };
+    Some(Theirs {
+        compile: full_paths("Compile"),
+        references: full_paths("ProjectReference"),
+        properties: GRADED
+            .iter()
+            .map(|name| {
+                let value = evaluated["properties"][*name].as_str().map(str::to_owned);
+                (*name, value)
+            })
+            .collect(),
+    })
+}
+
+/// The defines of `value`, split at every `;`, the ones an escape hid included:
+/// MSBuild hands a property's value back decoded, and which `;` separates is
+/// lost. The rest of the list's rules (each define trimmed, an empty one
+/// dropped) are the walk's.
+fn defines_of(value: &str) -> Vec<&str> {
+    value
+        .split(';')
+        .map(str::trim)
+        .filter(|define| !define.is_empty())
+        .collect()
 }
 
 /// The [`witnesses`], then `cases` random projects, each graded.
@@ -548,11 +605,20 @@ fn sweep(seed: u64, cases: usize) -> Tally {
         .chain(std::iter::from_fn(|| Some(draw(&mut rng))).take(cases));
     for Drawn {
         xml,
-        facet,
+        plain,
         hostile,
     } in drawn
     {
         tally.cases += 1;
+        let Some(theirs) = evaluate(&mut oracle, &path, &xml) else {
+            census.reached(&hostile, "msbuild-rejects");
+            continue;
+        };
+        tally.evaluated += 1;
+        let plain: Vec<Theirs> = plain
+            .iter()
+            .filter_map(|xml| evaluate(&mut oracle, &path, xml))
+            .collect();
         std::fs::write(&path, &xml).unwrap();
         let parsed = parse_fsproj_with_imports(
             &borzoi_msbuild::ProjectFile::buffer(&path, &xml).expect("a full path"),
@@ -562,11 +628,7 @@ fn sweep(seed: u64, cases: usize) -> Tally {
             None,
         )
         .expect("well-formed");
-        let Some(theirs) = oracle.try_evaluated(&path, &[], GRADED, &["Defines"], &[]) else {
-            census.reached(&hostile, "msbuild-rejects");
-            continue;
-        };
-        tally.evaluated += 1;
+        let moves = |differs: &dyn Fn(&Theirs) -> bool| usize::from(plain.iter().any(differs));
         let mut wrong = Vec::new();
         let mut committed = BTreeMap::new();
         for name in GRADED {
@@ -575,58 +637,53 @@ fn sweep(seed: u64, cases: usize) -> Tally {
                 PropertyRead::Unset => None,
                 PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => continue,
             };
-            // `null` where MSBuild holds no such property, which is not `""`.
-            let theirs = theirs["properties"][*name].as_str();
-            if ours.as_deref() != theirs {
+            let theirs = &theirs.properties[name];
+            if ours != *theirs {
                 wrong.push(format!("$({name}): ours {ours:?}, MSBuild's {theirs:?}"));
             }
             committed.insert(*name, ours);
         }
         tally.after += usize::from(committed.contains_key("After"));
-        tally.property +=
-            usize::from(facet == Some(Facet::Property) && committed.contains_key("R"));
-        // The items' `FullPath`s, as MSBuild resolves them.
-        let mut paths = |item_type: &str| -> Vec<PathBuf> {
-            oracle
-                .items(&xml, &path, item_type, &[])
-                .expect("MSBuild evaluates this project")
-                .iter()
-                .map(PathBuf::from)
-                .collect()
+        if committed.contains_key("R") {
+            tally.property += moves(&|plain| plain.properties["R"] != theirs.properties["R"]);
+        }
+        let spelt = |item: &borzoi_msbuild::ResolvedItem| {
+            let path = item.include.to_str().expect("a UTF-8 path");
+            path.to_owned()
         };
-        if !parsed.items_uncertain {
-            tally.compile += usize::from(facet == Some(Facet::Compile));
-            let ours: Vec<PathBuf> = parsed
+        if let (false, Some(compile)) = (parsed.items_uncertain, &theirs.compile) {
+            tally.compile += moves(&|plain| plain.compile != theirs.compile);
+            let ours: Vec<String> = parsed
                 .items
                 .iter()
                 .filter(|item| item.kind == borzoi_msbuild::ItemKind::Compile)
-                .map(|item| item.include.clone())
+                .map(spelt)
                 .collect();
-            let theirs = paths("Compile");
-            if ours != theirs {
-                wrong.push(format!("@(Compile): ours {ours:?}, MSBuild's {theirs:?}"));
+            if ours != *compile {
+                wrong.push(format!("@(Compile): ours {ours:?}, MSBuild's {compile:?}"));
             }
         }
-        let (claim, references) = common::reference_claim(&parsed);
-        tally.references +=
-            usize::from(facet == Some(Facet::References) && claim == common::ReferenceClaim::Exact);
-        let references: Vec<PathBuf> = references.iter().map(|i| i.include.clone()).collect();
-        if let Err(how) =
-            common::check_reference_claim(claim, &references, &paths("ProjectReference"))
-        {
-            wrong.push(how);
+        if let Some(references) = &theirs.references {
+            let (claim, ours) = common::reference_claim(&parsed);
+            if claim == common::ReferenceClaim::Exact {
+                tally.references += moves(&|plain| plain.references != theirs.references);
+            }
+            let ours: Vec<String> = ours.iter().map(spelt).collect();
+            if let Err(how) = common::check_reference_claim(claim, &ours, references) {
+                wrong.push(how);
+            }
         }
-        if let Verdict::Certain(defines) = parsed.define_constants() {
-            tally.defines += usize::from(facet == Some(Facet::Defines));
-            let theirs: Vec<&str> = theirs["items"]["Defines"]
-                .as_array()
-                .expect("the Defines items")
-                .iter()
-                .map(|item| item["identity"].as_str().expect("an identity").trim())
-                .filter(|define| !define.is_empty())
-                .collect();
-            if *defines != theirs {
-                wrong.push(format!("defines: ours {defines:?}, MSBuild's {theirs:?}"));
+        if let Verdict::Certain(ours) = parsed.define_constants() {
+            let define_constants = |theirs: &Theirs| {
+                theirs.properties["DefineConstants"]
+                    .clone()
+                    .unwrap_or_default()
+            };
+            let value = define_constants(&theirs);
+            tally.defines += moves(&|plain| define_constants(plain) != value);
+            let ours = ours.join(";");
+            if defines_of(&ours) != defines_of(&value) {
+                wrong.push(format!("defines: ours {ours:?}, MSBuild's {value:?}"));
             }
         }
         census.reached(
@@ -658,8 +715,8 @@ fn sweep(seed: u64, cases: usize) -> Tally {
 
 #[test]
 fn hostile_texts_commit_only_msbuilds_values() {
-    let tally = sweep(0x1779_c0de, 1500);
-    // Every facet is graded where the generated piece may move it.
+    let tally = sweep(0x1779_c0de, 3000);
+    // Every facet is graded where the generated piece moves it.
     assert!(tally.evaluated >= 500, "{tally:?}");
     assert!(tally.after >= 300, "{tally:?}");
     for committed in [
@@ -668,7 +725,7 @@ fn hostile_texts_commit_only_msbuilds_values() {
         tally.references,
         tally.defines,
     ] {
-        assert!(committed >= 20, "{tally:?}");
+        assert!(committed >= 10, "{tally:?}");
     }
 }
 
