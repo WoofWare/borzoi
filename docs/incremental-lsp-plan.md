@@ -417,11 +417,20 @@ A watched-file event becomes a hint: it marks the named paths for an immediate
 re-`stat`, and stops being the only way the server learns that the disk moved.
 So for every input class it witnesses (D7), the server needs no file-watch
 support from its client to be correct. Agent clients, which this server is
-scoped for, mostly have none. One class stays unwitnessed:
+scoped for, mostly have none. One class stays partly unwitnessed:
 **`CSharpSources`**. The `.cs` and `.csproj` files behind a C# project
-reference are read by the sidecar process, not through the `Vfs`, so a `.cs`
-edit with no watch event can serve stale C# metadata (Stage 6b). Closing that
-needs the sidecar to report its read set.
+reference are read by the sidecar process, not through the `Vfs`. The sidecar
+reports the files it compiled with the checksum of the bytes it used
+(protocol 0.5.0), and the env reads each again once it answers, through its
+own observer: where the bytes match, the read joins the env's read set, so an
+edit to one with no watch event resolves the reference again (#665); where
+they do not, the file changed during the compile, and the sidecar is asked
+once more before the reference is graded unread. Still seen only through a
+watch event: a new `.cs` file a glob would match, a changed import such as
+`Directory.Build.props`, a failed compile (which reports nothing and stays a
+decline), and the assemblies the C# projects reference. A C# buffer that has
+not been saved is not seen at all, since the sidecar reads the disk; once
+saved, it is a reported file and is seen with no event.
 
 **Edits are values.** `enum Edit { Open, Change, Close, Watched }` is applied
 by one function, `Vfs::apply(&mut self, Edit)`, which is the only mutator. An
@@ -636,8 +645,11 @@ watch events are pending, because today the server cannot know that the disk
 moved. This plan makes the server able to know (D1, D3, D4). So each stage
 widens one data value in the test, `WITNESSED: &[InputClass]`. `InputClass`
 is `SourceContent`, `ProjectFiles`, `DirectoryMembership` or
-`CSharpSources`. The last is **unwitnessed by design** (D1, Stage 6b): it is
-named so that no claim can include it by accident. A `Check` runs with events
+`CSharpSources`. The last is **unwitnessed by design** in the claims of
+this plan (D1, Stage 6b): it is named so that no claim can include it by
+accident. (The sidecar has since come to report the files it compiled,
+which an env reads and confirms; D1 says what of the class stays
+unwitnessed.) A `Check` runs with events
 pending whenever every pending event's class is witnessed. A stage that claims
 to witness a class has to survive generated scripts that write files of that
 class and never flush. Once the three witnessable classes are witnessed, a
@@ -2419,8 +2431,9 @@ re-derives its content-addressed metadata only when the env is rebuilt
 (`metadata_dlls_for_csproj`). So a `.cs`/`.csproj` event still drops every
 env that has a C# edge, and only those. `CSharpSources` is therefore an
 explicitly **unwitnessed** input class (D1, D7). A C# edit with no watch event
-serves stale metadata until the sidecar reports its read set (the `.csproj`
-closure's sources and imports), which is follow-up work outside this plan.
+served stale metadata until the sidecar reported its read set; it now reports
+the files it compiled (the `.csproj` closure's project files and sources, not
+its imports), which the env reads (D1, #665).
 
 **Oracle**:
 - `incremental_state_machine` (its `.dll` writes) is unchanged.
@@ -2577,8 +2590,9 @@ The guarantee, stated per env:
 - **An unrecorded reader.** As above for what it recorded; for what the
   restore or the sidecar read, the env is current as of the last watch event
   of a structural or referenced-assembly class, or the last dropped
-  evaluation. A `.cs` or `.csproj` edit with no watch event serves stale C#
-  metadata (the `CSharpSources` class, unwitnessed by design), and a package
+  evaluation. An edit with no watch event to what the sidecar read but did
+  not report compiling (a new `.cs` file a glob finds, an import) serves
+  stale C# metadata (the rest of the `CSharpSources` class; D1), and a package
   added to the warm cache with no event reaches an on-demand restore's env
   only through one of those.
 

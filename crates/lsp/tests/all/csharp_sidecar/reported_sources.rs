@@ -166,3 +166,60 @@ fn a_closure_reports_every_projects_files() {
     }
     assert_eq!(mismatches(&result.compiled_files), Vec::<String>::new());
 }
+
+/// A `Compile` item naming a file that is not there: the sidecar still
+/// emits (`tolerateErrors`), and reports the file with the checksum of the
+/// text Roslyn compiles for a file it cannot load, which is what borzoi's
+/// absent-file rule (`semantic::compiled_as_read`) accepts.
+#[test]
+fn a_missing_source_is_reported_with_the_text_roslyn_compiled_for_it() {
+    let dotnet = find_dotnet();
+    let fixture = fresh_fixture("missing");
+    let csproj = fixture.join("Missing.csproj");
+    std::fs::write(
+        &csproj,
+        concat!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n",
+            "  <PropertyGroup>\n",
+            "    <TargetFramework>net10.0</TargetFramework>\n",
+            "    <AssemblyName>ReportedMissing</AssemblyName>\n",
+            "    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>\n",
+            "  </PropertyGroup>\n",
+            "  <ItemGroup>\n",
+            "    <Compile Include=\"Present.cs\" />\n",
+            "    <Compile Include=\"Gone.cs\" />\n",
+            "  </ItemGroup>\n",
+            "</Project>\n",
+        ),
+    )
+    .expect("write Missing.csproj");
+    std::fs::write(
+        fixture.join("Present.cs"),
+        format!(
+            "// nonce {}\nnamespace Reported;\npublic sealed class Present {{ }}\n",
+            unique_nonce()
+        ),
+    )
+    .expect("write Present.cs");
+    let _fixture_lock = lock_fixture(&dotnet, &fixture);
+    let mut handle = build_and_start(&dotnet);
+    let result = handle.build_metadata(&csproj, "Debug", "net10.0", &project_tfms_for(&csproj));
+    handle.shutdown().expect("shutdown clean");
+    let result = result.expect("the sidecar emits past a missing source");
+    let gone = result
+        .compiled_files
+        .iter()
+        .find(|file| file.path == fixture.join("Gone.cs"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the missing source is reported: {:?}",
+                result.compiled_files
+            )
+        });
+    assert!(
+        matches!(gone.checksum, borzoi_assembly::pdb::SourceChecksum::Sha1(_))
+            && gone.checksum.is_checksum_of(b"\xEF\xBB\xBF"),
+        "a missing source is reported as the SHA-1 of a UTF-8 mark: {:?}",
+        gone.checksum
+    );
+}
