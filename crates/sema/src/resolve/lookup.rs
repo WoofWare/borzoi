@@ -6445,6 +6445,12 @@ impl<'a> Resolver<'a> {
         if !container.ends_with(&written) {
             return none;
         }
+        if written
+            .first()
+            .is_some_and(|head| self.module_head_contended(head))
+        {
+            return none;
+        }
         let base = container.len() - written.len();
         let file = self.preceding.file_of(id);
         (1..=written.len())
@@ -6541,6 +6547,44 @@ impl<'a> Resolver<'a> {
             file: u32::try_from(candidate.file).expect("more than u32::MAX files"),
             index: candidate.index,
         })
+    }
+
+    /// Whether a dotted path's head `head` may be read through a module or
+    /// namespace other than the one that holds the item: FCS records, at the
+    /// head, the module its lookup tries first, which is the latest of the
+    /// name in scope even when the item is not there and it falls back to an
+    /// earlier one (`resolve_project_diff`'s `xopen_pat`). So the head is
+    /// answered only when the project declares exactly one module or
+    /// namespace of the name — this file's or an earlier one's, a module
+    /// placed or not — and no explicit `open` brings an assembly entity of it
+    /// ([`Self::assembly_case_head_contends_at_an_open`]).
+    fn module_head_contended(&self, head: &str) -> bool {
+        let names = self.assemblies.names();
+        let named = |path: &[String]| path.last().is_some_and(|last| last == head);
+        let earlier = self
+            .preceding
+            .earlier_modules
+            .keys()
+            .filter(|p| named(p))
+            .count();
+        let own = self
+            .index
+            .module_defs
+            .keys()
+            .filter(|&&p| names.segments(p).last() == Some(&head))
+            .count();
+        let unplaced = earlier == 0 && self.preceding.project_module_simple_names.contains(head);
+        let namespaces: HashSet<&[String]> = self
+            .preceding
+            .namespace_paths
+            .iter()
+            .chain(&self.out.namespace_paths)
+            .map(Vec::as_slice)
+            .filter(|p| named(p))
+            .collect();
+        earlier + own + namespaces.len() != 1
+            || unplaced
+            || self.assembly_case_head_contends_at_an_open(head)
     }
 
     /// Record each of a dotted path's `qualifiers`: the module `modules`

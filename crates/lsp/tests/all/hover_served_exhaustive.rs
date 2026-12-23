@@ -104,10 +104,6 @@ const REACHED: &[Case] = &[
         typed: false,
     },
     Case::Undescribed {
-        served: "deferral",
-        typed: true,
-    },
-    Case::Undescribed {
         served: "nothing",
         typed: false,
     },

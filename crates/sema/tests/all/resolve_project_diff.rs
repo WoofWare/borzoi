@@ -147,7 +147,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                 ("proj_value_1", "module Shared\nlet foo = 1\n"),
                 ("proj_value_2", "module Other\nlet bar = Shared.foo\n"),
             ],
-            expected_cross_file: 1,
+            // `foo`, and the module `Shared` at the qualifier.
+            expected_cross_file: 2,
         },
         // …a function, applied across files.
         Project {
@@ -155,7 +156,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                 ("proj_fn_1", "module M\nlet add a b = a\n"),
                 ("proj_fn_2", "module N\nlet z = M.add 1 2\n"),
             ],
-            expected_cross_file: 1,
+            // `add`, and the module `M` at the qualifier.
+            expected_cross_file: 2,
         },
         // A third file references two distinct earlier files.
         Project {
@@ -164,7 +166,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                 ("proj_three_2", "module B\nlet y = 2\n"),
                 ("proj_three_3", "module C\nlet z = A.x\nlet w = B.y\n"),
             ],
-            expected_cross_file: 2,
+            // `x` and `y`, and the modules `A` and `B` at their qualifiers.
+            expected_cross_file: 4,
         },
         // A nested module's body: a sibling reference inside the nested module
         // resolves (the `FSharp.Core/string.fs` shape). The module-name symbols
@@ -188,7 +191,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                 ),
                 ("nested_x2", "module Otherm\nlet useit = Demo.Calc.answer\n"),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         // A nested module under `namespace global` is a real global module, so
         // its value is bare-cross-file referenceable (`Calc.answer`) — unlike an
@@ -201,7 +205,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                 ),
                 ("global_x2", "module Otherm\nlet useit = Calc.answer\n"),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         // Substep 3: a plain `open M` of an earlier file's module brings its
         // direct values into *unqualified* scope, so a bare `foo` resolves to the
@@ -280,7 +285,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                 ("xcase_shortcut_1", "module Lib\ntype Color = Red | Green\n"),
                 ("xcase_shortcut_2", "module Client\nlet x = Lib.Red\n"),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         // …and a cross-file **exception** constructor, opened.
         Project {
@@ -450,7 +456,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                     "module Client\ntype Color() =\n    static member Red = 1\nlet x = Color.Red\n",
                 ),
             ],
-            expected_cross_file: 1,
+            // The value, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         Project {
             files: vec![
@@ -460,7 +467,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                     "module Client\ntype Color =\n    | Red = 0\n    | Blue = 1\nlet x = Color.Red\n",
                 ),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         // The definite-value head gate (probes M20a–M20i): FCS's unqualified
         // slot is ONE latest-wins list across the value and type namespaces —
@@ -478,7 +486,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                     "module Client\n\nlet Color = {| Red = 3 |}\n\ntype Color() =\n    static member Blue = 0\n\nlet user = Color.Red + 0\n",
                 ),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         Project {
             files: vec![
@@ -488,7 +497,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                     "module Client\n\nlet Color = {| Red = 3 |}\n\ntype Color =\n    | Blue = 0\n\nlet user = Color.Red + 0\n",
                 ),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         Project {
             files: vec![
@@ -559,7 +569,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                     "module Client\n\nlet Color = {| Red = 3 |}\n\nopen LibNs\n\nlet user = Color.Red + 0\n",
                 ),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         Project {
             files: vec![
@@ -696,7 +707,8 @@ fn cross_file_resolution_agrees_with_fcs() {
                     "module Client\n\nlet Color = {| Red = 3 |}\n\ntype private Color() =\n    static member Blue = 0\n\nlet user = Color.Red + 0\n",
                 ),
             ],
-            expected_cross_file: 1,
+            // The item, and the earlier file's module at its qualifier.
+            expected_cross_file: 2,
         },
         // M20t/M20u (codex round 5): an evicted head must not take the
         // TYPE-SIDE fallbacks — the evicting opened type is a nearer tycon
