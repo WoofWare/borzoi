@@ -222,6 +222,9 @@ mod properties {
                 project: "$(Nope)/a.props".to_string(),
             },
             StructuralCompileItemUncertainty::UnsupportedChoose,
+            StructuralCompileItemUncertainty::FileNotEntered {
+                file: PathBuf::from("/w/unsure.props"),
+            },
         ]
     }
 

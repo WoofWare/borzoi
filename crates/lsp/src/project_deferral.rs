@@ -1105,6 +1105,10 @@ fn render_structural(structural: &StructuralCompileItemUncertainty) -> String {
         StructuralCompileItemUncertainty::DirectoryBuildImportUndecided { project, .. } => {
             format!("an import of `{project}` I couldn't decide, so I can't tell what it adds")
         }
+        StructuralCompileItemUncertainty::FileNotEntered { file } => format!(
+            "`{}`, which MSBuild may refuse to load or read differently from me, so I didn't read it",
+            file.display()
+        ),
     }
 }
 

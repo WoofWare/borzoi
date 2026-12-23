@@ -104,6 +104,7 @@ use item_pass::{
 use property_reads::PropertyRead;
 #[cfg(any(test, feature = "test-support"))]
 use reads::{EvaluationReads, ReadProbe};
+use rejection::FileEntry;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use rejection::element_inner_contents;
 
@@ -186,7 +187,10 @@ fn pure_walk<'r>(
         .foreign_definitions
         .record_document(root, project_path);
     // MSBuild loads the project before it evaluates any of it.
-    rejection::judge_load_time(root, &mut state);
+    if rejection::judge_load_time(root, project_path, &mut state) == FileEntry::NotEntered {
+        replay_deferred_item_groups(doc, &mut state);
+        return state;
+    }
     // SDK resolution requires IO, which the pure walker doesn't do.
     // Surface the attribute so the caller knows the result may be
     // incomplete (Compile defaults, etc.). Mirrors what
@@ -329,8 +333,9 @@ fn walk_imported<'r>(
         .foreign_definitions
         .record_document(root, project_path);
     // MSBuild loads the project before it evaluates any of it, or
-    // resolves its SDK.
-    rejection::judge_load_time(root, &mut state);
+    // resolves its SDK. A project the walk does not enter has no SDK, body or
+    // targets walked.
+    let entered = rejection::judge_load_time(root, project_path, &mut state);
     // Seed `imports_seen` with the entry project so an import that names
     // the entry — directly or through a chain — is skipped the way
     // MSBuild skips it (warning MSB4210, "attempting to import itself";
@@ -362,7 +367,10 @@ fn walk_imported<'r>(
     // marked in `state.hoisted_sdk_imports` so the body walk skips them:
     // walking `Sdk.targets` in the body would register it first and make the
     // bottom import the skipped duplicate.
-    let (sdk_props_to_splice, sdk_targets_to_splice) = match resolve_project_sdk(root, &mut state) {
+    let (sdk_props_to_splice, sdk_targets_to_splice) = match (entered == FileEntry::Entered)
+        .then(|| resolve_project_sdk(root, &mut state))
+        .flatten()
+    {
         Some(sdk_paths) => {
             // The entry project's own root `Sdk` *is* the framework SDK —
             // record it (the one place we do).
@@ -372,6 +380,7 @@ fn walk_imported<'r>(
                 Some((sdk_paths.targets, root.range())),
             )
         }
+        None if entered == FileEntry::NotEntered => (None, None),
         None => match find_explicit_sdk_promotion(root, &state) {
             Some(promotion) => {
                 // The entry's promoted explicit-form SDK — the same framework
@@ -397,7 +406,9 @@ fn walk_imported<'r>(
         walk_external_file(props, span.clone(), &mut state);
     }
 
-    walk_doc_body(root, project_dir, &mut state);
+    if entered == FileEntry::Entered {
+        walk_doc_body(root, project_dir, &mut state);
+    }
 
     if let Some((targets, span)) = sdk_targets_to_splice.as_ref() {
         walk_external_file(targets, span.clone(), &mut state);
@@ -5990,6 +6001,9 @@ fn package_structural_uncertainty_from_compile(
                 project: project.clone(),
             }
         }
+        StructuralCompileItemUncertainty::FileNotEntered { file } => {
+            StructuralPackageReferenceUncertainty::FileNotEntered { file: file.clone() }
+        }
     }
 }
 
@@ -7751,21 +7765,22 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     // depth limits, and the import-site span pin (already `Some` here
     // for any descent beyond the first) all just work.
     // MSBuild loads the file before it evaluates any of it.
-    rejection::judge_load_time(doc.root_element(), state);
-    latch_default_targets(doc.root_element(), state);
-    // The file's own imports say for themselves how they name their paths;
-    // its implicit SDK imports are not explicit imports.
-    let saved_path_certain = std::mem::take(&mut state.taken_import_path_certain);
-    let nested_sdk = resolve_project_sdk(doc.root_element(), state);
-    if let Some(paths) = nested_sdk.as_ref() {
-        directory_build::note_nested_sdk(&paths.root, state);
-        walk_external_file(&paths.props, doc.root_element().range(), state);
+    if rejection::judge_load_time(doc.root_element(), path, state) == FileEntry::Entered {
+        latch_default_targets(doc.root_element(), state);
+        // The file's own imports say for themselves how they name their paths;
+        // its implicit SDK imports are not explicit imports.
+        let saved_path_certain = std::mem::take(&mut state.taken_import_path_certain);
+        let nested_sdk = resolve_project_sdk(doc.root_element(), state);
+        if let Some(paths) = nested_sdk.as_ref() {
+            directory_build::note_nested_sdk(&paths.root, state);
+            walk_external_file(&paths.props, doc.root_element().range(), state);
+        }
+        walk_doc_body(doc.root_element(), &file_dir, state);
+        if let Some(paths) = nested_sdk.as_ref() {
+            walk_external_file(&paths.targets, doc.root_element().range(), state);
+        }
+        state.taken_import_path_certain = saved_path_certain;
     }
-    walk_doc_body(doc.root_element(), &file_dir, state);
-    if let Some(paths) = nested_sdk.as_ref() {
-        walk_external_file(&paths.targets, doc.root_element().range(), state);
-    }
-    state.taken_import_path_certain = saved_path_certain;
     for name in unprotected {
         state.protected.insert(name);
     }

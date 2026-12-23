@@ -607,6 +607,12 @@ fn structural_compile_item_uncertainty_message(kind: &StructuralCompileItemUncer
         StructuralCompileItemUncertainty::DirectoryBuildImportUndecided { project, .. } => {
             format!("the import of {project} could not be decided and may hide Compile items")
         }
+        StructuralCompileItemUncertainty::FileNotEntered { file } => {
+            format!(
+                "{} was not entered, as MSBuild may refuse it or read it otherwise, and may hide Compile items",
+                file.display()
+            )
+        }
     }
 }
 

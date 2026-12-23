@@ -887,7 +887,7 @@ pub fn xml_escaped(text: &str) -> String {
 /// metadatum), and how certain the walk is that it does.
 pub fn msbuild_rejects(
     fixture: &Fixture,
-) -> Vec<(String, Option<String>, Option<RejectionCertainty>)> {
+) -> Vec<(String, Option<String>, Option<RejectionCertainty>, bool)> {
     shared()
         .sdks
         .iter()
@@ -900,7 +900,17 @@ pub fn msbuild_rejects(
                 .design_time_rejection_code(&xml, &laid.proj)
                 .unwrap_or_else(|error| panic!("the oracle fails the project: {error}\n{xml}"));
             let ours = parsed.rejection.as_ref().map(|r| r.certainty);
-            (sdk.version.clone(), code, ours)
+            // A file the loader port is not sure MSBuild accepts is one the
+            // walk does not enter: it claims no rejection there.
+            let not_entered = parsed.compile_item_uncertainties.iter().any(|cause| {
+                matches!(
+                    cause.kind,
+                    borzoi_msbuild::CompileItemUncertaintyCauseKind::Structural(
+                        borzoi_msbuild::StructuralCompileItemUncertainty::FileNotEntered { .. }
+                    )
+                )
+            });
+            (sdk.version.clone(), code, ours, not_entered)
         })
         .collect()
 }

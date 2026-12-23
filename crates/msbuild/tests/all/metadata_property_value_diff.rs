@@ -102,7 +102,7 @@ fn property_values_never_make_the_grammar_throw() {
                 _ => Expect::AnyVerdict,
             };
             let mut wrong = graded.failures(expect);
-            for (version, code, ours) in msbuild_rejects(&fixture) {
+            for (version, code, ours, _) in msbuild_rejects(&fixture) {
                 if code.is_none() && ours == Some(RejectionCertainty::Certain) {
                     wrong.push(format!(
                         "SDK {version}: MSBuild accepts it, and the walk claims it rejects it"

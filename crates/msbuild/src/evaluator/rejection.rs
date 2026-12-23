@@ -158,7 +158,10 @@ use roxmltree::Node;
 use crate::diagnostic::ImportFailReason;
 use crate::document::attribute;
 use crate::imports::normalise;
-use crate::{DiagnosticKind, Rejection, RejectionCause, RejectionCertainty, UnloadableImport};
+use crate::{
+    DiagnosticKind, Rejection, RejectionCause, RejectionCertainty,
+    StructuralCompileItemUncertainty, UnloadableImport,
+};
 
 use super::item_pass::{DeferredGroupKind, expand_silent, metadata_attribute};
 use super::observed::{self, EntryKind};
@@ -1012,8 +1015,10 @@ pub(super) fn judge_unwalked_body(node: Node<'_, '_>, reached: bool, state: &mut
     judge_element_contents(state, node, reached, Contents::Text);
 }
 
-/// Judge the file whose root element is `root`, which the walk is entering,
-/// for a rule of MSBuild's loader it breaks (#888, #917; [`loader`]).
+/// Judge the file `file`, whose root element is `root` and which the walk is
+/// entering, for a rule of MSBuild's loader it breaks (#888, #917;
+/// [`loader`]), and say whether the walk enters it.
+///
 /// MSBuild parses the whole file before it evaluates any of it, so no
 /// condition in the file matters, nor whether the walk later reaches the
 /// construct: the rejection is certain wherever MSBuild certainly loads the
@@ -1022,9 +1027,20 @@ pub(super) fn judge_unwalked_body(node: Node<'_, '_>, reached: bool, state: &mut
 /// configuration may relax is claimed only where none can apply
 /// ([`parse_configuration_may_apply`]), unless the file breaks another rule
 /// too.
-pub(super) fn judge_load_time(root: Node<'_, '_>, state: &mut State<'_>) {
+///
+/// A file whose first violation the port is not sure of, after that check,
+/// is content the walk does not enter ([`FileEntry::NotEntered`]): MSBuild may
+/// refuse it, or load it and skip what the port reads (the walk reads
+/// elements by their local name, so it would evaluate an `<ext:PropertyGroup>`
+/// or follow an `<ext:Import>` that MSBuild skips, and a root that keeps
+/// whitespace keeps it in every body). Such a file is an unsupported
+/// construct, named at its first violation, and a structural skip
+/// ([`StructuralCompileItemUncertainty::FileNotEntered`]), which latches the
+/// walk opaque and withdraws every item facet and the define set. It claims
+/// no rejection.
+pub(super) fn judge_load_time(root: Node<'_, '_>, file: &Path, state: &mut State<'_>) -> FileEntry {
     let Some(mut found) = loader::first_violation(root, false) else {
-        return;
+        return FileEntry::Entered;
     };
     if found.relaxable && parse_configuration_may_apply(state) {
         match loader::first_violation(root, true) {
@@ -1032,11 +1048,41 @@ pub(super) fn judge_load_time(root: Node<'_, '_>, state: &mut State<'_>) {
             None => found.sure = false,
         }
     }
+    if !found.sure {
+        let element = root
+            .descendants()
+            .rfind(|node| node.is_element() && node.range().contains(&found.span.start))
+            .unwrap_or(root);
+        state.push(
+            DiagnosticKind::UnsupportedConstruct {
+                element: loader::qname(element).to_owned(),
+            },
+            found.span.clone(),
+        );
+        state.mark_structural_skip(
+            StructuralCompileItemUncertainty::FileNotEntered {
+                file: file.to_path_buf(),
+            },
+            found.span,
+        );
+        return FileEntry::NotEntered;
+    }
     state.note_rejection(
-        certain_if(found.sure && reach_is_certain(state)),
+        certain_if(reach_is_certain(state)),
         RejectionCause::LoadTime(found.error),
         found.span,
     );
+    FileEntry::Entered
+}
+
+/// Whether the walk enters a file it is loading ([`judge_load_time`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub(super) enum FileEntry {
+    /// The walk walks the file.
+    Entered,
+    /// The walk does not: the port is not sure MSBuild accepts the file.
+    NotEntered,
 }
 
 /// Whether a newer MSBuild's parse configuration (`ParserIgnoreConfiguration`)
