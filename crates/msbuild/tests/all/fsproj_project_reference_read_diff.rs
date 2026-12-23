@@ -316,8 +316,11 @@ impl ReadDocument {
             ));
         }
         for (i, reference) in self.references.iter().enumerate() {
+            // MSBuild reads an item type in any case, so every other one is
+            // written in another.
+            let tag = ["ProjectReference", "projectreference"][i % 2];
             let group = format!(
-                "<ItemGroup{group}><ProjectReference Include=\"{include}\"{own} Origin=\"E{i}\" /></ItemGroup>",
+                "<ItemGroup{group}><{tag} Include=\"{include}\"{own} Origin=\"E{i}\" /></ItemGroup>",
                 group = reference.group_condition,
                 include = reference.include,
                 own = reference.condition,
@@ -447,7 +450,8 @@ fn grade_read_document(oracle: &mut Oracle, document: &ReadDocument) -> (ReadOut
             .collect()
     };
     let starts: Vec<usize> = xml
-        .match_indices("<ProjectReference ")
+        .to_ascii_lowercase()
+        .match_indices("<projectreference ")
         .map(|(at, _)| at)
         .collect();
     let ours_of = |references: &[borzoi_msbuild::ResolvedItem], i: usize| -> Vec<PathBuf> {
