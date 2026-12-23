@@ -207,6 +207,14 @@ pub fn substitute(input: &str, props: &PropertyMap) -> (String, Vec<Issue>) {
     (value.into_ignoring_trust().unescape(), issues)
 }
 
+/// [`substitute`] with the file system asked, as an evaluation that follows
+/// imports asks it.
+pub fn substitute_with_fs(input: &str, props: &PropertyMap) -> (String, Vec<Issue>) {
+    let observer = crate::observed::Observer::new();
+    let (value, issues) = crate::properties::substitute_with_fs(input, props, &observer);
+    (value.into_ignoring_trust().unescape(), issues)
+}
+
 /// The values the rejection judgement tries a name it holds no value of as
 /// holding, to see past a step that throws on its held value. A differential
 /// that asks MSBuild whether such an expression returns on no value must ask
