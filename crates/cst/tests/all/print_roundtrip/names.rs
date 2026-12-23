@@ -228,8 +228,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                     },
                     Vec::new(),
                 )),
-            )
-            .expect("a definition"),
+            ),
             Vec::new(),
         )),
         ModuleDecl::Types(Vec1::new(
@@ -245,24 +244,19 @@ fn name_positions(id: &Ident) -> ImplFile {
                             name: Some(id.clone()),
                             ty: ty.clone(),
                         }],
-                    )
-                    .expect("a case"),
+                    ),
                     Vec::new(),
                 )),
-            )
-            .expect("a definition"),
+            ),
             Vec::new(),
         )),
-        ModuleDecl::Exception(
-            ExceptionDefn::new(
-                exn,
-                vec![UnionField {
-                    name: Some(id.clone()),
-                    ty,
-                }],
-            )
-            .expect("an exception"),
-        ),
+        ModuleDecl::Exception(ExceptionDefn::new(
+            exn,
+            vec![UnionField {
+                name: Some(id.clone()),
+                ty,
+            }],
+        )),
     ];
     // Each in a module of its own, as several declare `id` in one space,
     // which F# refuses in one list (FS0037).
@@ -307,8 +301,7 @@ fn typar_positions(t: &TyparName) -> ImplFile {
                 arg: Box::new(Type::Var(t.clone())),
                 ret: Box::new(Type::Var(t.clone())),
             }),
-        )
-        .expect("a definition"),
+        ),
         Vec::new(),
     ))]))
 }
