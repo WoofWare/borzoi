@@ -156,8 +156,11 @@ pub enum GlobalJsonError {
     /// `sdk.version` was present but is not a pin discovery models: a strict
     /// three-component `major.minor.patch[-prerelease]`, each number ASCII
     /// digits with no sign and no leading zero, at most `i32::MAX`, and a
-    /// patch of at least 100. `SdkVersion::parse` is looser, since it doubles
-    /// as the directory-name reader.
+    /// patch of at least 100. A prerelease is dot-separated non-empty
+    /// identifiers of lower case ASCII letters, digits and hyphens, and an
+    /// identifier of digits alone is held to the same rules as the numbers.
+    /// `SdkVersion::parse` is looser, since it doubles as the directory-name
+    /// reader.
     ///
     /// It makes no claim about the .NET host. The host refuses many of these
     /// pins (a sign, a leading zero, `8.0.0.0`) and takes some (build
@@ -210,7 +213,9 @@ impl std::fmt::Display for GlobalJsonError {
                 f,
                 "sdk.version {v:?} is not a pin borzoi models: it reads \
                  major.minor.patch[-prerelease], each number without a sign or leading zero \
-                 and at most 2147483647, with a patch of at least 100"
+                 and at most 2147483647, with a patch of at least 100; a prerelease is \
+                 dot-separated non-empty identifiers of lower case ASCII letters, digits and hyphens, \
+                 and a prerelease identifier of digits alone is a number by the same rules"
             ),
             GlobalJsonError::InvalidRollForward(v) => {
                 write!(f, "sdk.rollForward is not a known policy: {v:?}")

@@ -1845,3 +1845,15 @@ fn a_form_feed_or_a_nul_anywhere_is_a_syntax_error() {
     let escaped = r#"{"sdk":{"version":"10.0.112"},"x":"\f\u0000"}"#;
     assert!(parse_global_json(escaped).is_ok());
 }
+
+#[test]
+fn the_refusal_of_a_pin_states_the_lower_case_rule() {
+    let err = parse_global_json(r#"{"sdk":{"version":"11.0.100-RC.10"}}"#).unwrap_err();
+    assert_eq!(
+        err,
+        GlobalJsonError::UnmodelledVersion("11.0.100-RC.10".to_owned())
+    );
+    let message = err.to_string();
+    assert!(message.contains("lower case"), "{message}");
+    assert!(message.contains("prerelease identifier"), "{message}");
+}
