@@ -270,8 +270,22 @@ pub fn msbuild_user_extensions_path() -> &'static str {
 /// is sound because the protocol is stateless — every request carries the full
 /// property set it wants evaluated (and the condition or value to evaluate), so
 /// a fresh child answers identically.
+///
+/// A child started with no working directory of its caller's choosing
+/// ([`Self::spawn`], [`Self::spawn_with_sdks_path`],
+/// [`Self::spawn_for_sdk_with_sdks_path`], [`Self::spawn_with_locale`])
+/// evaluates each request that names a project file (its `path` or `project`)
+/// by a path holding no `\` with that file's folder as the process's working
+/// directory, as a build
+/// started in the project's own folder does: MSBuild's unix path fix-up asks
+/// there whether a relative first segment is a directory. `MSBuildStartupDirectory`
+/// still names the child's own start, since MSBuild reads it once per process;
+/// the walk declines that name, so no differential compares it. The `eval`
+/// and `expand` ops name no project and run where the child started. The
+/// constructors that take a working directory keep it for every request.
 pub struct Oracle {
     child: BatchChild,
+    start_in_project_folder: bool,
 }
 
 impl Oracle {
@@ -359,6 +373,7 @@ impl Oracle {
         env: Vec<(String, String)>,
     ) -> Oracle {
         let bin = ensure_oracle_built().to_path_buf();
+        let start_in_project_folder = working_dir.is_none();
         // A factory rather than a bare program+args: the child's environment must
         // be scrubbed (see `scrub_oracle_env`), and every respawn must scrub it
         // the same way or the fresh child would see a different property set.
@@ -382,6 +397,7 @@ impl Oracle {
                 default_timeout(),
                 2,
             ),
+            start_in_project_folder,
         }
     }
 
@@ -391,7 +407,15 @@ impl Oracle {
     /// `{"ok":false}` answer, not an error). A dead or wedged child is handled
     /// beneath us, by [`BatchChild::request`].
     fn request(&mut self, req: &serde_json::Value) -> serde_json::Value {
-        let line = serde_json::to_string(req).expect("serialise request");
+        let mut req = req.clone();
+        if self.start_in_project_folder {
+            let fields = req.as_object_mut().expect("a request is a JSON object");
+            fields.insert(
+                "startInProjectFolder".to_owned(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        let line = serde_json::to_string(&req).expect("serialise request");
         let response = self.child.request(&line);
 
         let value: serde_json::Value =

@@ -11,9 +11,11 @@
 //! not — is one of `{value, rewrite}`**. For an ineligible value, MSBuild
 //! commits the value verbatim from either directory.
 //!
-//! Unlike the resident-oracle differentials, this one must spawn `dotnet msbuild`
-//! itself: the fixup's base directory is the *process cwd*, which a long-lived
-//! oracle fixes once. So it is a small hand-corner set, each run twice.
+//! These corners spawn `dotnet msbuild` themselves, from directories they
+//! choose: the fixup's base directory is the *process cwd*. The resident oracle
+//! moves its cwd to each project's own folder
+//! ([`the_resident_oracle_evaluates_each_project_from_its_own_folder`]), which
+//! is the one start its differentials are held to.
 
 use crate::common;
 
@@ -435,4 +437,69 @@ fn the_fixup_collapse_rule_is_pinned() {
             );
         }
     }
+}
+
+/// The resident oracle (`common::Oracle::spawn`) evaluates each project with
+/// that project's own folder as its working directory, as a build started
+/// there does, and asks afresh on every request: the same project answers
+/// `obj/` while an `obj` directory sits beside it and `obj\` once it is gone,
+/// so MSBuild keeps no cache of the directory check across evaluations. A
+/// request naming its project by `project` (the `evaluated` op) moves too, a
+/// folder that does not exist yet is created, and a request naming no project
+/// (`expand`) runs where the child started, which holds no `obj`.
+#[test]
+#[cfg(not(windows))]
+fn the_resident_oracle_evaluates_each_project_from_its_own_folder() {
+    let root = tempfile::TempDir::new().unwrap();
+    let root = borzoi_msbuild::observed::host_fs::canonicalize(root.path()).unwrap();
+    let with = root.join("with");
+    let without = root.join("without");
+    std::fs::create_dir_all(with.join("obj")).unwrap();
+    std::fs::create_dir_all(&without).unwrap();
+    assert!(
+        borzoi_msbuild::observed::host_fs::metadata(Path::new("obj")).is_err(),
+        "the child's own start, this test's working directory, holds no `obj`"
+    );
+    let xml = "<Project><PropertyGroup><P>obj\\</P></PropertyGroup></Project>\n";
+    let names = vec!["P".to_owned()];
+    let mut oracle = common::Oracle::spawn();
+    let ask = |oracle: &mut common::Oracle, dir: &Path| -> String {
+        let values = oracle
+            .project(xml, &names, Some(&dir.join("Fixup.proj")), &[])
+            .expect("MSBuild evaluates the project");
+        values["P"].clone()
+    };
+    assert_eq!(
+        ask(&mut oracle, &with),
+        "obj/",
+        "an `obj` folder beside the project"
+    );
+    assert_eq!(
+        oracle.expand("obj\\", &[]).as_deref(),
+        Some("obj\\"),
+        "a request naming no project, after one that moved"
+    );
+    assert_eq!(
+        ask(&mut oracle, &without),
+        "obj\\",
+        "no `obj` folder beside the project"
+    );
+    let on_disk = with.join("OnDisk.proj");
+    std::fs::write(&on_disk, xml).unwrap();
+    let evaluated = oracle.evaluated(&on_disk, &[], &["P"], &[], &[]);
+    assert_eq!(
+        evaluated["properties"]["P"], "obj/",
+        "a request naming its project by `project`"
+    );
+    assert_eq!(
+        ask(&mut oracle, &root.join("not-yet")),
+        "obj\\",
+        "a folder that does not exist yet"
+    );
+    std::fs::remove_dir(with.join("obj")).unwrap();
+    assert_eq!(
+        ask(&mut oracle, &with),
+        "obj\\",
+        "the same project once its `obj` folder is gone"
+    );
 }
