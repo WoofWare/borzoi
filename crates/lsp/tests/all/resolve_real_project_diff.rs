@@ -102,7 +102,8 @@ use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
 use borzoi_cst::syntax::TextRange;
 use borzoi_sema::test_support::{
-    AssemblyDecl, assembly_full_name_agrees, certified_expected, kind_admits,
+    AssemblyDecl, assembly_full_name_agrees, certified_expected, enclosing_identifiers_agree,
+    identifiers_agree, kind_admits,
 };
 use borzoi_sema::{AssemblyEnv, Resolution, resolve_project_files};
 
@@ -554,33 +555,34 @@ fn project_resolution_matches_fcs() {
                                 })
                                 .as_deref()
                         };
-                        // A full name cannot tell a type from its companion
-                        // module, nor a module value from a same-named nested
-                        // module: the record must be of our answer's sort.
-                        let sort = kind_admits(
-                            &env,
-                            r,
-                            &AssemblyDecl {
-                                assembly: asm.clone(),
-                                full_name: full.clone(),
-                                kind: u.kind.clone(),
-                                is_constructor: u.is_constructor,
-                                structural: u.structural.clone(),
-                            },
-                        );
-                        if !sort {
+                        // A dotted full name cannot tell a type from its
+                        // companion module, a module value from a same-named
+                        // nested module, nor where one identifier ends: the
+                        // record must be of our answer's sort and end in its
+                        // leaf, and a rendered name must also sit under as
+                        // many identifiers as ours.
+                        let decl = AssemblyDecl {
+                            assembly: asm.clone(),
+                            full_name: full.clone(),
+                            leaf: u.leaf.clone(),
+                            kind: u.kind.clone(),
+                            is_constructor: u.is_constructor,
+                            structural: u.structural.clone(),
+                        };
+                        let rendered = enclosing_identifiers_agree(&env, r, &decl);
+                        if !kind_admits(&env, r, &decl) || !identifiers_agree(&env, r, &decl) {
                             tally.divergences.push(site(
-                                format!("{asm}!{full} ({:?})", u.kind),
+                                format!("{asm}!{full} ({:?} {})", u.kind, u.leaf),
                                 format!("{}!{}", ours.assembly, ours.qualified),
                             ));
                         } else if &ours.assembly == asm
-                            && (full_matches(&ours, full)
+                            && ((rendered && full_matches(&ours, full))
                                 || certified().is_some_and(|c| full_matches(&ours, c)))
                         {
                             tally.asm_match += 1;
                         } else if &ours.assembly == asm
                             && our_assembly_full_nested(&env, r).is_some_and(|n| {
-                                assembly_full_name_agrees(&n, full)
+                                (rendered && assembly_full_name_agrees(&n, full))
                                     || certified().is_some_and(|c| assembly_full_name_agrees(&n, c))
                             })
                         {
