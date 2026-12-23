@@ -1648,6 +1648,8 @@ fn the_ask_counts_of_two_workspaces_do_not_mix() {
         },
         "an unlisted version is answered in a fork"
     );
+    // By the server's fork, not by the fresh helper it falls back to.
+    assert_eq!((asker_b.spawns(), asker_b.fallbacks()), (1, 0));
     assert_eq!(generation(&mut a, None), HostfxrCounts::default());
     assert_eq!(
         asker_a.asks(),
