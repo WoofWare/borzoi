@@ -2284,3 +2284,42 @@ IMPL_FILE@0..12
     assert_eq!(debug_tree(&parse.root), expected);
     assert_lossless(source, &parse);
 }
+
+/// An `in` left of its `let` is FCS's FS0058 warning (LexFilter.fs:1685,
+/// `lexfltIncorrentIndentationOfIn`) over the `in`, at every language
+/// version; an `in` at the `let`'s column is silent.
+#[test]
+fn in_left_of_its_let_warns() {
+    let source = "(let x = 1\nin x)\n";
+    let symbols = HashSet::new();
+    for lang in LanguageVersion::NUMBERED
+        .into_iter()
+        .chain([LanguageVersion::Preview])
+    {
+        let parse = parse_with_options(
+            source,
+            ParseOptions {
+                file_kind: FileKind::Impl,
+                symbols: &symbols,
+                lang,
+            },
+        );
+        assert_lossless(source, &parse);
+        assert!(parse.errors.is_empty(), "at {lang:?}: {:?}", parse.errors);
+        assert_eq!(
+            parse
+                .warnings
+                .iter()
+                .map(|w| (w.message.as_str(), w.span.clone()))
+                .collect::<Vec<_>>(),
+            [(
+                "The indentation of this 'in' token is incorrect with respect to the \
+                 corresponding 'let'",
+                11..13,
+            )],
+            "at {lang:?}"
+        );
+    }
+    let aligned = parse("let x = 1\nin x\n");
+    assert!(aligned.warnings.is_empty(), "{:?}", aligned.warnings);
+}
