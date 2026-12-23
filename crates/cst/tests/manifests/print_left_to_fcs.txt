@@ -181,16 +181,16 @@ DuplicateCase @ 7.0	text=FS0037; ours=declined(type: a union case twice)
 DuplicateCase @ 8.0	text=FS0037; ours=declined(type: a union case twice)
 DuplicateCase @ 9.0	text=FS0037; ours=declined(type: a union case twice)
 DuplicateCase @ preview	text=FS0037; ours=declined(type: a union case twice)
-DuplicateEntity @ 10.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 11.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 4.6	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 4.7	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 5.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 6.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 7.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 8.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ 9.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-DuplicateEntity @ preview	text=FS0037; ours=declined(module: a type, exception or module declared twice)
+DuplicateEntity @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateEntity @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 DuplicateField in a record @ 10.0	text=FS0037; ours=declined(type: a field twice)
 DuplicateField in a record @ 11.0	text=FS0037; ours=declined(type: a field twice)
 DuplicateField in a record @ 4.6	text=FS0037; ours=declined(type: a field twice)
@@ -241,16 +241,16 @@ DuplicateTypar @ 7.0	text=FS0037; ours=declined(type: a type parameter twice)
 DuplicateTypar @ 8.0	text=FS0037; ours=declined(type: a type parameter twice)
 DuplicateTypar @ 9.0	text=FS0037; ours=declined(type: a type parameter twice)
 DuplicateTypar @ preview	text=FS0037; ours=declined(type: a type parameter twice)
-DuplicateValue @ 10.0	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 11.0	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 4.6	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 4.7	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 5.0	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 6.0	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 7.0	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 8.0	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ 9.0	text=FS0037; ours=declined(module: a value declared twice)
-DuplicateValue @ preview	text=FS0037; ours=declined(module: a value declared twice)
+DuplicateValue @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+DuplicateValue @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 FieldNamedAsGenerated in a union case @ 10.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
 FieldNamedAsGenerated in a union case @ 11.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
 FieldNamedAsGenerated in a union case @ 4.6	text=FS3176; ours=declined(type: a field named as an unnamed one)
@@ -271,46 +271,46 @@ FieldNamedAsGenerated in an exception @ 7.0	text=FS3176; ours=declined(type: a f
 FieldNamedAsGenerated in an exception @ 8.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
 FieldNamedAsGenerated in an exception @ 9.0	text=FS3176; ours=declined(type: a field named as an unnamed one)
 FieldNamedAsGenerated in an exception @ preview	text=FS3176; ours=declined(type: a field named as an unnamed one)
-MayDuplicateEntity @ 10.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 11.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 4.6	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 4.7	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 5.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 6.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 7.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 8.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ 9.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateEntity @ preview	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-MayDuplicateValue @ 10.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 11.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 4.6	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 4.7	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 5.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 6.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 7.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 8.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ 9.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue @ preview	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 10.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 11.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 4.6	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 4.7	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 5.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 6.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 7.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 8.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ 9.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a getter @ preview	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 10.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 11.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 4.6	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 4.7	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 5.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 6.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 7.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 8.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ 9.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-MayDuplicateValue: a pattern @ preview	text=FS0037; ours=declined(module: a value that may claim another's name)
+MayDuplicateEntity @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+MayDuplicateEntity @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateEntity @ preview	text=accepted; ours=built; printing=accepted, reads back
+MayDuplicateValue @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a getter @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+MayDuplicateValue: a pattern @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 RenamesSeveralValues @ 10.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
 RenamesSeveralValues @ 11.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
 RenamesSeveralValues @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
@@ -411,46 +411,66 @@ UndeclaredTypar in an exception @ 7.0	text=FS0039; ours=declined(type: an undecl
 UndeclaredTypar in an exception @ 8.0	text=FS0039; ours=declined(type: an undeclared type parameter)
 UndeclaredTypar in an exception @ 9.0	text=FS0039; ours=declined(type: an undeclared type parameter)
 UndeclaredTypar in an exception @ preview	text=FS0039; ours=declined(type: an undeclared type parameter)
-UnmodelledName: op_ @ 10.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 11.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 4.6	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 4.7	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 5.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 6.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 7.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 8.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ 9.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ @ preview	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 10.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 11.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 4.6	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 4.7	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 5.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 6.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 7.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 8.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ 9.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: op_ of no operator @ preview	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 10.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 11.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 4.6	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 4.7	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 5.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 6.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 7.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 8.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ 9.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnmodelledName: parenthesised @ preview	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-UnreadableName @ 10.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 11.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 4.6	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 4.7	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 5.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 6.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 7.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 8.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ 9.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-UnreadableName @ preview	text=accepted; ours=declined(module: an attribute that may rename what it marks)
+UnmodelledName: op_ @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 4.7	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 5.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 6.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 7.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 8.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ 9.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ @ preview	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 4.7	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 5.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 6.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 7.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 8.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ 9.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ as an alias @ preview	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 4.7	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 5.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 6.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 7.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 8.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ 9.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ in an and binding @ preview	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 4.7	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 5.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 6.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 7.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 8.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ 9.0	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: op_ of no operator @ preview	text=accepted; ours=declined(module: a value whose name starts op_)
+UnmodelledName: parenthesised @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+UnmodelledName: parenthesised @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+UnmodelledName: parenthesised @ preview	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+UnreadableName @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+UnreadableName @ preview	text=accepted; ours=built; printing=accepted, reads back
 UnusedTypar @ 10.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
 UnusedTypar @ 11.0	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
 UnusedTypar @ 4.6	text=FS0035; ours=declined(type: an abbreviation's unused type parameter)
@@ -521,16 +541,16 @@ ValueInNamespace: do () @ 7.0	text=accepted; ours=built; printing=accepted, read
 ValueInNamespace: do () @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 ValueInNamespace: do () @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 ValueInNamespace: do () @ preview	text=accepted; ours=built; printing=accepted, reads back
-WildcardMayClaimValue @ 10.0	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 11.0	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 4.6	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 4.7	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 5.0	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 6.0	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 7.0	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 8.0	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ 9.0	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
-WildcardMayClaimValue @ preview	text=FS0037; ours=declined(module: a `_` binding whose attribute may name another value)
+WildcardMayClaimValue @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+WildcardMayClaimValue @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 admitted_anywhere: a recursive (_) @ 10.0	text=FS3521; ours=declined(pat: a parenthesised `_` binding in a recursive group)
 admitted_anywhere: a recursive (_) @ 11.0	text=FS3521; ours=declined(pat: a parenthesised `_` binding in a recursive group)
 admitted_anywhere: a recursive (_) @ 4.6	text=FS3521; ours=declined(pat: a parenthesised `_` binding in a recursive group)
@@ -681,46 +701,46 @@ is_literal_shaped: elements @ 7.0	text=accepted; ours=built; printing=accepted, 
 is_literal_shaped: elements @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: elements @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: elements @ preview	text=accepted; ours=built; printing=accepted, reads back
-issue 1434 10: one at a time @ 10.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 11.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 4.6	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 4.7	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 5.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 6.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 7.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 8.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ 9.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 10: one at a time @ preview	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 1: a name in a pattern that is a union case @ 10.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 11.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 4.6	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 4.7	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 5.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 6.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 7.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 8.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ 9.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 1: a name in a pattern that is a union case @ preview	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 2: an operator's display name @ 10.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 11.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 4.6	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 4.7	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 5.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 6.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 7.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 8.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ 9.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: an operator's display name @ preview	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 10.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 11.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 4.6	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 4.7	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 5.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 6.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 7.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 8.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ 9.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-issue 1434 2: op_Addition as a value @ preview	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
+issue 1434 10: one at a time @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 10: one at a time @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 1: a name in a pattern that is a union case @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 1: a name in a pattern that is a union case @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 1: a name in a pattern that is a union case @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 2: an operator's display name @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: an operator's display name @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 2: op_Addition as a value @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 4.7	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 5.0	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 6.0	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 7.0	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 8.0	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ 9.0	text=accepted; ours=declined(module: a value whose name starts op_)
+issue 1434 2: op_Addition as a value @ preview	text=accepted; ours=declined(module: a value whose name starts op_)
 issue 1434 3: a getter of __LINE__ @ 10.0	text=FS0001; ours=declined(const: source identifier)
 issue 1434 3: a getter of __LINE__ @ 11.0	text=FS0001; ours=declined(const: source identifier)
 issue 1434 3: a getter of __LINE__ @ 4.6	text=FS0001; ours=declined(const: source identifier)
@@ -731,126 +751,126 @@ issue 1434 3: a getter of __LINE__ @ 7.0	text=FS0001; ours=declined(const: sourc
 issue 1434 3: a getter of __LINE__ @ 8.0	text=FS0001; ours=declined(const: source identifier)
 issue 1434 3: a getter of __LINE__ @ 9.0	text=FS0001; ours=declined(const: source identifier)
 issue 1434 3: a getter of __LINE__ @ preview	text=FS0001; ours=declined(const: source identifier)
-issue 1434 3: a getter of a function @ 10.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 11.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 4.6	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 4.7	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 5.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 6.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 7.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 8.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ 9.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a function @ preview	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 10.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 11.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 4.6	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 4.7	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 5.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 6.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 7.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 8.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ 9.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of a keyword's name @ preview	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 10.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 11.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 4.6	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 4.7	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 5.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 6.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 7.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 8.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ 9.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of params @ preview	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 10.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 11.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 4.6	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 4.7	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 5.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 6.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 7.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 8.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ 9.0	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 3: a getter of é @ preview	text=FS0037; ours=declined(module: a value that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 10.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 11.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 4.6	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 4.7	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 5.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 6.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 7.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 8.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ 9.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type after an entity @ preview	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 10.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 11.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 4.6	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 4.7	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 5.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 6.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 7.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 8.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ 9.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 4: a CompiledName type before a ModuleSuffix module @ preview	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 10.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 11.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 4.6	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 4.7	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 5.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 6.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 7.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 8.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ 9.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 5: a ModuleSuffix module beside an exception @ preview	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 10.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 11.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 4.6	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 4.7	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 5.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 6.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 7.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 8.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ 9.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, in a recursive namespace @ preview	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 10.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 11.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 4.6	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 4.7	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 5.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 6.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 7.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 8.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ 9.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 6: a module and an exception of one name, not recursive @ preview	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-issue 1434 9: a flags argument @ 10.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 11.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 4.6	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 4.7	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 5.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 6.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 7.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 8.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ 9.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1434 9: a flags argument @ preview	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 10.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 11.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 4.6	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 4.7	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 5.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 6.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 7.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 8.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ 9.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: UseNullAsTrueValue @ preview	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 10.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 11.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 4.6	text=FS0039 FS0267; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 4.7	text=FS0039 FS0267; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 5.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 6.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 7.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 8.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ 9.0	text=accepted; ours=declined(module: an attribute that may rename what it marks)
-issue 1435: nameof as an attribute's argument @ preview	text=accepted; ours=declined(module: an attribute that may rename what it marks)
+issue 1434 3: a getter of a function @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 3: a getter of a function @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a function @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 3: a getter of a keyword's name @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of a keyword's name @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 3: a getter of params @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of params @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 3: a getter of é @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 4: a CompiledName type after an entity @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 4: a CompiledName type after an entity @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type after an entity @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 4: a CompiledName type before a ModuleSuffix module @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 5: a ModuleSuffix module beside an exception @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 5: a ModuleSuffix module beside an exception @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, in a recursive namespace @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 6: a module and an exception of one name, not recursive @ preview	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1434 9: a flags argument @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1434 9: a flags argument @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1434 9: a flags argument @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=unanswered
+issue 1435: UseNullAsTrueValue @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: UseNullAsTrueValue @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: nameof as an attribute's argument @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: nameof as an attribute's argument @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1435: nameof as an attribute's argument @ 4.6	text=FS0039 FS0267; ours=built; printing=FS0039 FS0267, reads back
+issue 1435: nameof as an attribute's argument @ 4.7	text=FS0039 FS0267; ours=built; printing=FS0039 FS0267, reads back
+issue 1435: nameof as an attribute's argument @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: nameof as an attribute's argument @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: nameof as an attribute's argument @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: nameof as an attribute's argument @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: nameof as an attribute's argument @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1435: nameof as an attribute's argument @ preview	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: a name before an or-pattern @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
 issue 1445: a name before an or-pattern @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
 issue 1445: a name before an or-pattern @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
@@ -1471,26 +1491,26 @@ issue 1648: RequireQualifiedAccess twice @ 7.0	text=FS0429; ours=built; printing
 issue 1648: RequireQualifiedAccess twice @ 8.0	text=FS0429; ours=built; printing=FS0429, reads back
 issue 1648: RequireQualifiedAccess twice @ 9.0	text=FS0429; ours=built; printing=FS0429, reads back
 issue 1648: RequireQualifiedAccess twice @ preview	text=FS0429; ours=built; printing=FS0429, reads back
-issue 1658: CompiledName on a _ not recursive @ 10.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 11.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 4.6	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 4.7	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 5.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 6.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 7.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 8.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ 9.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: CompiledName on a _ not recursive @ preview	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 10.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 11.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 4.6	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 4.7	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 5.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 6.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 7.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 8.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ 9.0	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1658: Obsolete on a recursive _ @ preview	text=accepted; ours=declined(module: a value that may claim another's name)
+issue 1658: CompiledName on a _ not recursive @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1658: CompiledName on a _ not recursive @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: CompiledName on a _ not recursive @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1658: Obsolete on a recursive _ @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1658: Obsolete on a recursive _ @ preview	text=accepted; ours=built; printing=accepted, reads back
 issue 1675 2: a ModuleSuffix module in another section @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1675 2: a ModuleSuffix module in another section @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 issue 1675 2: a ModuleSuffix module in another section @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -2201,46 +2221,46 @@ rec_group_admits: an open after a declaration @ 7.0	text=FS3200; ours=declined(m
 rec_group_admits: an open after a declaration @ 8.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
 rec_group_admits: an open after a declaration @ 9.0	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
 rec_group_admits: an open after a declaration @ preview	text=FS3200; ours=declined(module rec: an open or abbreviation after a declaration)
-recursive: XException before exception X @ 10.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 11.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 4.6	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 4.7	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 5.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 6.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 7.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 8.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ 9.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XException before exception X @ preview	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: XModule beside a ModuleSuffix X @ 10.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 11.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 4.6	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 4.7	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 5.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 6.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 7.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 8.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ 9.0	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: XModule beside a ModuleSuffix X @ preview	text=accepted; ours=declined(module: a type, exception or module that may claim another's name)
-recursive: a module and an exception of one name @ 10.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 11.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 4.6	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 4.7	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 5.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 6.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 7.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 8.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ 9.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: a module and an exception of one name @ preview	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 10.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 11.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 4.6	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 4.7	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 5.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 6.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 7.0	text=accepted; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 8.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ 9.0	text=FS0037; ours=declined(module: a type, exception or module declared twice)
-recursive: two modules of one name @ preview	text=FS0037; ours=declined(module: a type, exception or module declared twice)
+recursive: XException before exception X @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+recursive: XException before exception X @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XException before exception X @ preview	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+recursive: XModule beside a ModuleSuffix X @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: XModule beside a ModuleSuffix X @ preview	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+recursive: a module and an exception of one name @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: a module and an exception of one name @ preview	text=accepted; ours=built; printing=accepted, reads back
+recursive: two modules of one name @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+recursive: two modules of one name @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+recursive: two modules of one name @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+recursive: two modules of one name @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+recursive: two modules of one name @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: two modules of one name @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: two modules of one name @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+recursive: two modules of one name @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+recursive: two modules of one name @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+recursive: two modules of one name @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 silent _arg1: captured @ 10.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
 silent _arg1: captured @ 11.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
 silent _arg1: captured @ 4.6	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
@@ -2261,16 +2281,16 @@ silent _arg1: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads ba
 silent _arg1: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 silent _arg1: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 silent _arg1: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
-silent op_Addition: captured @ 10.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 11.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 4.6	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 4.7	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 5.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 6.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 7.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 8.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ 9.0	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
-silent op_Addition: captured @ preview	text=accepted; ours=declined(module: a value whose name F# spells as the tree does not)
+silent op_Addition: captured @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 4.7	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 5.0	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 6.0	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 7.0	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 8.0	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ 9.0	text=accepted; ours=declined(module: a value whose name starts op_)
+silent op_Addition: captured @ preview	text=accepted; ours=declined(module: a value whose name starts op_)
 silent op_Addition: fresh @ 10.0	text=FS0001; ours=built; printing=FS0001, reads back
 silent op_Addition: fresh @ 11.0	text=FS0001; ours=built; printing=FS0001, reads back
 silent op_Addition: fresh @ 4.6	text=FS0001; ours=built; printing=FS0001, reads back

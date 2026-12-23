@@ -11,7 +11,7 @@
 //! tree targets as a parameter ([`crate::version`]), so a tree holds only what
 //! its version has.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::marker::PhantomData;
@@ -216,99 +216,51 @@ impl<V: Version> ModuleBody<V> {
 
 /// One list of declarations: an anonymous module's, or a module's or
 /// namespace's body. F#'s checker refuses two declarations in one list that
-/// claim one name (FS0037), so [`ModuleDecls::new`] and [`ModuleDecls::push`]
-/// refuse them.
+/// claim one name (FS0037); that is the compiler's to report, so the list
+/// takes any declarations but one kind.
 ///
-/// Values claim names among values. A value claims its own name (an
-/// operator's is its compiled name, `op_Addition` for `+`); one bound without
-/// parameters claims its property getter's, `get_x`, and a mutable one its
-/// setter's, `set_x`; and `CompiledName` gives it another. Two values clash
-/// when one claims the other's name. Entities claim names among entities: a
-/// type its name and number of type parameters, an exception its name and
-/// `XException`, and a module its name, or `XModule` when the list defines a
-/// type `X` with no type parameters or the module is marked
-/// `CompilationRepresentation(ModuleSuffix)`. Two modules clash by name too.
-/// A module abbreviation and a union case claim nothing.
-///
-/// A `let _` binds nothing, but F# gives a recursive one a value, which it
-/// names itself: one in a `let rec` group, or anywhere in a recursive module
-/// or namespace, a module nested in one included. `CompiledName` renames
-/// that value, which then clashes with a value of that name in its list. A
-/// list cannot see whether a module or namespace around it is recursive, so
-/// a `_` binding counts as a value wherever it stands, claiming no name of
-/// its own and each name an attribute may give it
-/// ([`DeclRefusal::WildcardMayClaimValue`]). That refuses a `let _` that is
-/// not recursive, whose attribute names nothing (#1658).
-///
-/// Where what a declaration claims depends on what the tree cannot see, it
-/// counts as claiming every name it may, and the refusal says so
-/// ([`DeclRefusal::MayDuplicateValue`], [`DeclRefusal::MayDuplicateEntity`]):
-/// the string an attribute is passed where `CompiledName` takes its name,
-/// which may be `CompiledName`'s, and an operator's compiled name when the
-/// string starts `op_`; a module's suffix, when an attribute passed anything
-/// but a constant where `CompilationRepresentation` takes its flags may be
-/// that; a value's getter and setter, which F# omits if it infers the value
-/// generic or a function, and which take no name another value may if F#
-/// quotes the value's display name, by its own keyword list and identifier
-/// rules (`not`, `type`); and a single name in a pattern, which F# reads as a union case, exception or
-/// literal, binding nothing, when one of that name is in scope. F#'s checker
-/// makes every other refusal in every list that is not recursive. It reads a
-/// recursive list more loosely in places (a `module rec` takes a module and
-/// an exception of one name, a recursive group checks neither an exception's
-/// compiled name nor a module's suffixed one, and before F# 8.0 takes two
-/// modules of one name), and the tree refuses those lists too.
-///
-/// Two declarations the tree refuses wherever they are, so that the names
-/// after them need not be: a value or type marked by an attribute passed an
-/// argument that is not a constant where `CompiledName` takes its name,
-/// which may be it naming anything ([`DeclRefusal::UnreadableName`]); and a
-/// value whose name F# may read as an operator's, so that the tree cannot
-/// say how F# spells its display name, from which F# derives its getter's
-/// ([`DeclRefusal::UnmodelledName`]). A name F# certainly quotes, as
-/// ``` ``a b`` ```, claims only itself.
+/// It refuses a value of the list's own `let`s whose name starts `op_`,
+/// bound by name or anywhere in a pattern, an active pattern's expressions
+/// included ([`DeclRefusal::UnmodelledName`]). F# decodes such a name as an
+/// operator's compiled name and reads the operator through it, so the
+/// program can mean another without an error: after
+/// `let op_Addition (a : int) (b : int) = "s"`, F# reads `1 + 2` as a call
+/// of it and accepts `let y : string = 1 + 2`, which with any other name it
+/// refuses (FS0001; `print_roundtrip::left_to_fcs` pins the pair). That is
+/// all it keeps out: F# reads an operator the same way through an `op_`
+/// name a function's or a lambda's parameter, a local `let` or a clause
+/// binds, and a prefix one through a type abbreviation of that name, none of
+/// which the tree refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDecls<V: Version> {
     decls: Vec<ModuleDecl<V>>,
-    claims: Box<Claims>,
 }
 
 impl<V: Version> Default for ModuleDecls<V> {
     fn default() -> Self {
-        ModuleDecls {
-            decls: Vec::new(),
-            claims: Box::default(),
-        }
+        ModuleDecls { decls: Vec::new() }
     }
 }
 
 impl<V: Version> ModuleDecls<V> {
-    /// `decls` as one list, or why F#'s checker refuses them as one. F#
-    /// reads the list's type names before checking it, so a type suffixes a
-    /// module of its name before it as well as after.
+    /// `decls` as one list, or why the tree refuses one of them.
     pub fn new(decls: Vec<ModuleDecl<V>>) -> Result<Self, DeclRefusal> {
         let mut list = ModuleDecls::default();
-        list.claims.type_names = decls
-            .iter()
-            .flat_map(ModuleDecl::plain_type_names)
-            .collect();
         for d in decls {
             list.push(d).map_err(|(why, _)| why)?;
         }
         Ok(list)
     }
 
-    /// Adds `decl` to the end of the list, or hands it back with why F#'s
-    /// checker refuses the list it would make, leaving the list as it was.
+    /// Adds `decl` to the end of the list, or hands it back with why the tree
+    /// refuses it, leaving the list as it was.
     pub fn push(&mut self, decl: ModuleDecl<V>) -> Result<(), (DeclRefusal, Box<ModuleDecl<V>>)> {
-        let admitted = decl
-            .claims()
-            .and_then(|(values, entities)| self.claims.admit(&values, &entities));
-        match admitted {
-            Ok(()) => {
+        match decl.op_prefixed_value() {
+            Some(name) => Err((DeclRefusal::UnmodelledName(name), Box::new(decl))),
+            None => {
                 self.decls.push(decl);
                 Ok(())
             }
-            Err(why) => Err((why, Box::new(decl))),
         }
     }
 
@@ -318,317 +270,6 @@ impl<V: Version> ModuleDecls<V> {
 
     pub fn into_decls(self) -> Vec<ModuleDecl<V>> {
         self.decls
-    }
-}
-
-/// How sure the tree is that F#'s checker reads a declaration as claiming a
-/// name. `May` sorts first, so the weaker of two is their `min`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Sure {
-    May,
-    Certain,
-}
-
-/// One value a declaration binds: its own name, how surely it binds one,
-/// and the names it claims beside its own, each with how surely. A `_`
-/// binding's value has no name of its own that another value can take.
-#[derive(Debug, Clone)]
-struct ValueClaims {
-    name: Option<ValueName>,
-    binds: Sure,
-    derived: Vec<(String, Sure)>,
-}
-
-/// One entity a declaration defines.
-#[derive(Debug, Clone)]
-enum EntityClaims {
-    /// A type: its name (`X`, or ``X`2`` with two type parameters), whether
-    /// it has no type parameters, and the names its attributes may give it.
-    Type {
-        logical: String,
-        plain: bool,
-        renamed: Vec<String>,
-    },
-    /// An exception, which claims its name and `XException`.
-    Exception(String),
-    /// A module, and whether an attribute may suffix its name.
-    Module { name: String, maybe_suffixed: bool },
-}
-
-/// The names a list's declarations claim, indexed so that a declaration is
-/// checked against them in time proportional to its own claims.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Claims {
-    /// Each value's own name, but an operator's, with how surely it binds.
-    /// None starts `op_` ([`spelling`]).
-    idents: HashMap<String, Sure>,
-    operators: HashMap<Operator, Sure>,
-    /// Whether a name some value claims beside its own starts `op_`, which
-    /// may be an operator's compiled name.
-    op_prefixed: bool,
-    /// The names values claim beside their own, each with how surely.
-    derived: HashMap<String, Sure>,
-    /// The names types and exceptions claim, each with how surely.
-    entity_names: HashMap<String, Sure>,
-    /// Each module's name, and whether an attribute may suffix it.
-    modules: HashMap<String, bool>,
-    /// The names of the types with no type parameters, which suffix a
-    /// module's.
-    type_names: HashSet<String>,
-}
-
-/// Raises `map[key]` to `sure`.
-fn raise<K: Eq + Hash>(map: &mut HashMap<K, Sure>, key: K, sure: Sure) {
-    let slot = map.entry(key).or_insert(sure);
-    *slot = (*slot).max(sure);
-}
-
-/// The names of a list's types with no type parameters, which suffix a
-/// module's: the ones already claimed, and those a declaration adds.
-#[derive(Clone, Copy)]
-struct TypeNames<'a> {
-    claimed: &'a HashSet<String>,
-    added: &'a HashSet<String>,
-}
-
-impl TypeNames<'_> {
-    fn contains(&self, name: &str) -> bool {
-        self.claimed.contains(name) || self.added.contains(name)
-    }
-}
-
-/// The names module `name` claims, given the list's type names.
-fn module_names(
-    name: &str,
-    maybe_suffixed: bool,
-    type_names: TypeNames<'_>,
-) -> Vec<(String, Sure)> {
-    let suffixed = format!("{name}Module");
-    if type_names.contains(name) {
-        vec![(suffixed, Sure::Certain)]
-    } else if maybe_suffixed {
-        vec![(name.to_owned(), Sure::May), (suffixed, Sure::May)]
-    } else {
-        vec![(name.to_owned(), Sure::Certain)]
-    }
-}
-
-impl Claims {
-    /// How surely `v` clashes with a value already claimed.
-    fn value_clash(&self, v: &ValueClaims) -> Option<Sure> {
-        let mut out = None;
-        let mut hit = |s: Option<Sure>| out = out.max(s);
-        match &v.name {
-            Some(ValueName::Ident(i)) => {
-                hit(self.idents.get(i.as_str()).copied());
-                hit(self.derived.get(i.as_str()).copied());
-            }
-            Some(ValueName::Operator(o)) => {
-                hit(self.operators.get(o).copied());
-                if self.op_prefixed {
-                    hit(Some(Sure::May));
-                }
-            }
-            None => {}
-        }
-        for (n, sure) in &v.derived {
-            hit(self.idents.get(n).map(|s| (*s).min(*sure)));
-            if n.starts_with("op_") && !self.operators.is_empty() {
-                hit(Some(Sure::May));
-            }
-        }
-        out.map(|s| s.min(v.binds))
-    }
-
-    fn add_value(&mut self, v: &ValueClaims) {
-        match &v.name {
-            Some(ValueName::Ident(i)) => raise(&mut self.idents, i.as_str().to_owned(), v.binds),
-            Some(ValueName::Operator(o)) => raise(&mut self.operators, o.clone(), v.binds),
-            None => {}
-        }
-        for (n, sure) in &v.derived {
-            raise(&mut self.derived, n.clone(), (*sure).min(v.binds));
-            self.op_prefixed |= n.starts_with("op_");
-        }
-    }
-
-    /// How surely a module other than one named `except` claims `name`,
-    /// given type names `type_names`.
-    fn module_claiming(
-        &self,
-        name: &str,
-        except: Option<&str>,
-        type_names: TypeNames<'_>,
-    ) -> Option<Sure> {
-        let mut out = None;
-        let owners = [Some(name), name.strip_suffix("Module")];
-        for owner in owners.into_iter().flatten().filter(|o| Some(*o) != except) {
-            if let Some(&maybe_suffixed) = self.modules.get(owner) {
-                let claimed = module_names(owner, maybe_suffixed, type_names)
-                    .into_iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, s)| s);
-                out = out.max(claimed);
-            }
-        }
-        out
-    }
-
-    /// How surely an entity claiming `name` (surely `sure`) clashes with an
-    /// entity already claimed, but a module named `except`.
-    fn entity_clash(
-        &self,
-        name: &str,
-        sure: Sure,
-        except: Option<&str>,
-        type_names: TypeNames<'_>,
-    ) -> Option<Sure> {
-        let claimed = self.entity_names.get(name).copied();
-        claimed
-            .max(self.module_claiming(name, except, type_names))
-            .map(|s| s.min(sure))
-    }
-
-    /// The names F# keys `e` by among the entities of its module or
-    /// namespace, each with how surely, given type names `type_names`: a
-    /// type's and an exception's own, and a module's as suffixed.
-    fn logical_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
-        match e {
-            EntityClaims::Type { logical, .. } => vec![(logical.clone(), Sure::Certain)],
-            EntityClaims::Exception(name) => vec![(name.clone(), Sure::Certain)],
-            EntityClaims::Module {
-                name,
-                maybe_suffixed,
-            } => module_names(name, *maybe_suffixed, type_names),
-        }
-    }
-
-    /// The names `e` claims, each with how surely, given type names
-    /// `type_names`: the ones F# keys it by ([`Claims::logical_names_of`]),
-    /// and the ones it compiles a type or an exception to.
-    fn entity_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
-        let mut names = Claims::logical_names_of(e, type_names);
-        match e {
-            EntityClaims::Type { renamed, .. } => {
-                names.extend(renamed.iter().map(|n| (n.clone(), Sure::May)));
-            }
-            EntityClaims::Exception(name) => {
-                names.push((format!("{name}Exception"), Sure::Certain));
-            }
-            EntityClaims::Module { .. } => {}
-        }
-        names
-    }
-
-    fn add_entity(&mut self, e: &EntityClaims) {
-        match e {
-            EntityClaims::Type {
-                logical,
-                plain,
-                renamed,
-            } => {
-                raise(&mut self.entity_names, logical.clone(), Sure::Certain);
-                for n in renamed {
-                    raise(&mut self.entity_names, n.clone(), Sure::May);
-                }
-                if *plain {
-                    self.type_names.insert(logical.clone());
-                }
-            }
-            // An exception checks its compiled name against the entities
-            // before it, but F# keys it by its name alone for the ones after.
-            EntityClaims::Exception(name) => {
-                raise(&mut self.entity_names, name.clone(), Sure::Certain);
-            }
-            EntityClaims::Module {
-                name,
-                maybe_suffixed,
-            } => {
-                self.modules.insert(name.clone(), *maybe_suffixed);
-            }
-        }
-    }
-
-    /// Adds one declaration's claims, or says why F#'s checker refuses them
-    /// beside the ones already claimed, adding none.
-    fn admit(
-        &mut self,
-        values: &[ValueClaims],
-        entities: &[EntityClaims],
-    ) -> Result<(), DeclRefusal> {
-        let mut worst: Option<(Sure, DeclRefusal)> = None;
-        let mut note = |sure: Option<Sure>, why: &dyn Fn(Sure) -> DeclRefusal| {
-            if let Some(s) = sure
-                && worst.as_ref().is_none_or(|(w, _)| s > *w)
-            {
-                worst = Some((s, why(s)));
-            }
-        };
-        // The declaration's own claims, checked against each other as they
-        // are added to a scratch index of their own.
-        let mut own = Claims::default();
-        for v in values {
-            let sure = self.value_clash(v).max(own.value_clash(v));
-            note(sure, &|s| match (&v.name, s) {
-                (Some(name), Sure::Certain) => DeclRefusal::DuplicateValue(name.clone()),
-                (Some(name), Sure::May) => DeclRefusal::MayDuplicateValue(name.clone()),
-                (None, _) => DeclRefusal::WildcardMayClaimValue,
-            });
-            own.add_value(v);
-        }
-        let added: HashSet<String> = entities
-            .iter()
-            .filter_map(|e| match e {
-                EntityClaims::Type {
-                    logical,
-                    plain: true,
-                    ..
-                } if !self.type_names.contains(logical) => Some(logical.clone()),
-                _ => None,
-            })
-            .collect();
-        let type_names = TypeNames {
-            claimed: &self.type_names,
-            added: &added,
-        };
-        let entity = |name: &str| {
-            let name = name.to_owned();
-            move |s: Sure| match s {
-                Sure::Certain => DeclRefusal::DuplicateEntity(name.clone()),
-                Sure::May => DeclRefusal::MayDuplicateEntity(name.clone()),
-            }
-        };
-        for e in entities {
-            if let EntityClaims::Module { name, .. } = e
-                && (self.modules.contains_key(name) || own.modules.contains_key(name))
-            {
-                note(Some(Sure::Certain), &entity(name));
-            }
-            for (name, sure) in Claims::entity_names_of(e, type_names) {
-                let clash = self
-                    .entity_clash(&name, sure, None, type_names)
-                    .max(own.entity_clash(&name, sure, None, type_names));
-                note(clash, &entity(&name));
-            }
-            own.add_entity(e);
-        }
-        // A type with no type parameters suffixes an earlier module of its
-        // name, which then claims `XModule`.
-        for name in &added {
-            if self.modules.contains_key(name) {
-                let suffixed = format!("{name}Module");
-                let clash = self
-                    .entity_clash(&suffixed, Sure::Certain, Some(name), type_names)
-                    .max(own.entity_clash(&suffixed, Sure::Certain, None, type_names));
-                note(clash, &entity(&format!("{name}Module")));
-            }
-        }
-        if let Some((_, why)) = worst {
-            return Err(why);
-        }
-        values.iter().for_each(|v| self.add_value(v));
-        entities.iter().for_each(|e| self.add_entity(e));
-        Ok(())
     }
 }
 
@@ -664,196 +305,49 @@ fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
 /// the name `flags`, or other arguments by name beside `compiledName`
 /// (#1553).
 fn may_be_compiled_name<V: Version>(attributes: &[Attribute<V>]) -> bool {
-    attribute_names(attributes).map_or(true, |names| !names.is_empty())
+    attribute_names(attributes).is_none_or(|names| !names.is_empty())
 }
 
 /// The names attributes may give what they mark, each a string one is
-/// passed where `CompiledName` takes its name, or the first attribute passed
-/// an argument there that is not a constant, which the tree cannot read.
-fn attribute_names<V: Version>(attributes: &[Attribute<V>]) -> Result<Vec<String>, DeclRefusal> {
+/// passed where `CompiledName` takes its name; `None` if one is passed an
+/// argument there that is not a constant, which the tree cannot read.
+fn attribute_names<V: Version>(attributes: &[Attribute<V>]) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for a in attributes {
         for arg in renaming_args(a) {
             match arg {
                 Expr::Const(Const::String(s)) => out.push(s.clone()),
                 Expr::Const(_) => {}
-                _ => {
-                    let name: Vec<&str> = a.name.segments().iter().map(Ident::as_str).collect();
-                    return Err(DeclRefusal::UnreadableName(name.join(".")));
-                }
+                _ => return None,
             }
         }
     }
-    Ok(out)
-}
-
-/// How F#'s checker spells a value's display name, from which it derives
-/// its getter's and setter's (`get_` and `set_` before it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Spelling {
-    /// Quoted in double backticks, so that neither it nor a name derived
-    /// from it is the own name of a value the tree admits, which holds no
-    /// backtick.
-    Quoted,
-    /// As the name itself or quoted, as F#'s own keyword list and identifier
-    /// rules decide, which are not the printer's: F# quotes some names the
-    /// printer writes plainly.
-    PlainOrQuoted,
-}
-
-/// How F# spells `name`, or why the tree cannot say. A name it certainly
-/// quotes holds an ASCII character no identifier does (any but a letter, a
-/// digit, `_` and `'`). A name starting `op_` F# decodes as an operator's,
-/// and one parenthesised after an optional `get_` or `set_` it may read as
-/// an operator's or active pattern's display name (`(+)`, `(|A|_|)`) or a
-/// getter's or setter's from one, so the tree cannot say what they claim.
-/// Any other it spells as itself or quoted.
-fn spelling(name: &Ident) -> Result<Spelling, DeclRefusal> {
-    let s = name.as_str();
-    let quoted = |c: char| c.is_ascii() && !(c.is_ascii_alphanumeric() || c == '_' || c == '\'');
-    let display = s
-        .strip_prefix("get_")
-        .or_else(|| s.strip_prefix("set_"))
-        .unwrap_or(s);
-    let parenthesised = display.starts_with('(') && display.ends_with(')');
-    if s.starts_with("op_") || parenthesised {
-        Err(DeclRefusal::UnmodelledName(name.clone()))
-    } else if s.chars().any(quoted) {
-        Ok(Spelling::Quoted)
-    } else {
-        Ok(Spelling::PlainOrQuoted)
-    }
-}
-
-/// How F# spells `name`, an operator's as an operator's, or why the tree
-/// cannot say.
-fn value_spelling(name: &ValueName) -> Result<Option<Spelling>, DeclRefusal> {
-    match name {
-        ValueName::Ident(i) => spelling(i).map(Some),
-        ValueName::Operator(_) => Ok(None),
-    }
+    Some(out)
 }
 
 impl<V: Version> ModuleDecl<V> {
-    /// The names of the types with no type parameters the declaration
-    /// defines.
-    fn plain_type_names(&self) -> Vec<String> {
-        match self {
-            ModuleDecl::Types(defs) => defs
-                .as_slice()
-                .iter()
-                .filter(|t| t.typars.is_empty())
-                .map(|t| t.name.as_str().to_owned())
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    /// The values the declaration binds and the entities it defines, or why
-    /// the tree cannot say what they claim.
-    fn claims(&self) -> Result<(Vec<ValueClaims>, Vec<EntityClaims>), DeclRefusal> {
-        let mut values = Vec::new();
-        let mut entities = Vec::new();
-        match self {
-            ModuleDecl::Let(group) => {
-                for b in group.bindings().as_slice() {
-                    b.claims(&mut values)?;
+    /// A value the declaration binds whose name starts `op_`, by name or in
+    /// a pattern, if there is one ([`ModuleDecls`]).
+    fn op_prefixed_value(&self) -> Option<Ident> {
+        let ModuleDecl::Let(group) = self else {
+            return None;
+        };
+        let op = |i: &Ident| i.as_str().starts_with("op_");
+        group
+            .bindings()
+            .as_slice()
+            .iter()
+            .find_map(|b| match &b.head {
+                BindingHead::Name { name, .. } | BindingHead::Function { name, .. } => match name {
+                    ValueName::Ident(i) if op(i) => Some(i.clone()),
+                    _ => None,
+                },
+                BindingHead::Pattern(p) => {
+                    let mut names = Vec::new();
+                    p.pat().names(&mut names);
+                    names.into_iter().find(|n| op(n))
                 }
-            }
-            ModuleDecl::Types(defs) => {
-                for t in defs.as_slice() {
-                    let name = t.name.as_str();
-                    entities.push(EntityClaims::Type {
-                        logical: match t.typars.len() {
-                            0 => name.to_owned(),
-                            n => format!("{name}`{n}"),
-                        },
-                        plain: t.typars.is_empty(),
-                        renamed: attribute_names(&t.attributes)?,
-                    });
-                }
-            }
-            ModuleDecl::Exception(e) => {
-                entities.push(EntityClaims::Exception(e.name().as_str().to_owned()))
-            }
-            ModuleDecl::NestedModule(m) => entities.push(EntityClaims::Module {
-                name: m.name.as_str().to_owned(),
-                maybe_suffixed: m.attributes.iter().any(|a| {
-                    renaming_args(a)
-                        .into_iter()
-                        .any(|e| !matches!(e, Expr::Const(_)))
-                }),
-            }),
-            ModuleDecl::Expr(_) | ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } => {}
-        }
-        Ok((values, entities))
-    }
-}
-
-impl<V: Version> Binding<V> {
-    /// Adds the values the binding binds to `out`, or says why the tree
-    /// cannot say what they claim.
-    fn claims(&self, out: &mut Vec<ValueClaims>) -> Result<(), DeclRefusal> {
-        let attributes = attribute_names(&self.attributes)?;
-        let renamed = || attributes.iter().map(|n| (n.clone(), Sure::May));
-        match &self.head {
-            BindingHead::Name {
-                is_mutable, name, ..
-            } => {
-                let mut derived: Vec<(String, Sure)> = renamed().collect();
-                // F# may compile the value as a property, whose accessors'
-                // names it derives from a display name the tree cannot
-                // spell for certain.
-                if let (ValueName::Ident(i), Some(Spelling::PlainOrQuoted)) =
-                    (name, value_spelling(name)?)
-                {
-                    derived.push((format!("get_{}", i.as_str()), Sure::May));
-                    if *is_mutable {
-                        derived.push((format!("set_{}", i.as_str()), Sure::May));
-                    }
-                }
-                out.push(ValueClaims {
-                    name: Some(name.clone()),
-                    binds: Sure::Certain,
-                    derived,
-                });
-            }
-            BindingHead::Function { name, .. } => {
-                value_spelling(name)?;
-                out.push(ValueClaims {
-                    name: Some(name.clone()),
-                    binds: Sure::Certain,
-                    derived: renamed().collect(),
-                });
-            }
-            BindingHead::Pattern(p) => {
-                // F# gives a recursive `_` binding a value, which an
-                // attribute may rename; the binding cannot see whether a
-                // module around it makes it recursive.
-                if matches!(p.pat(), Pat::Wildcard) && !attributes.is_empty() {
-                    out.push(ValueClaims {
-                        name: None,
-                        binds: Sure::May,
-                        derived: renamed().collect(),
-                    });
-                }
-                let mut names: Vec<Ident> = Vec::new();
-                p.pat().names(&mut names);
-                let mut seen = HashSet::new();
-                for n in names.into_iter().filter(|n| seen.insert(n.clone())) {
-                    let getter = match spelling(&n)? {
-                        Spelling::PlainOrQuoted => Some((format!("get_{}", n.as_str()), Sure::May)),
-                        Spelling::Quoted => None,
-                    };
-                    out.push(ValueClaims {
-                        name: Some(ValueName::Ident(n)),
-                        binds: Sure::May,
-                        derived: getter.into_iter().chain(renamed()).collect(),
-                    });
-                }
-            }
-        }
-        Ok(())
+            })
     }
 }
 
@@ -1174,38 +668,9 @@ pub enum DeclRefusal {
     /// `Item`, `Item1`, … in a union case, `Data0`, … in an exception
     /// (FS3176).
     FieldNamedAsGenerated(Ident),
-    /// This value claims a name that a value before it in the list, or
-    /// beside it in its declaration, claims too, which F#'s checker refuses
-    /// (FS0037) ([`ModuleDecls`]). The name it shares may be one it derives,
-    /// such as its getter's.
-    DuplicateValue(ValueName),
-    /// This value may claim a name that a value before it in the list, or
-    /// beside it in its declaration, claims too: what one claims depends on
-    /// what the tree cannot see, such as what an attribute names or whether a
-    /// pattern's name binds ([`ModuleDecls`]).
-    MayDuplicateValue(ValueName),
-    /// A `_` binding is marked by an attribute that may be `CompiledName`
-    /// naming a value before it in the list, or beside it in its
-    /// declaration. F# gives a recursive `_` binding a value, which the
-    /// attribute renames, and refuses two values of one name (FS0037); the
-    /// tree cannot see whether the binding is recursive, nor what the
-    /// attribute is ([`ModuleDecls`]).
-    WildcardMayClaimValue,
-    /// Two entities of one list (types, exceptions or modules) claim this
-    /// name, which F#'s checker refuses (FS0037) ([`ModuleDecls`]).
-    DuplicateEntity(String),
-    /// Two entities of one list may claim this name: what one claims depends
-    /// on what an attribute names ([`ModuleDecls`]).
-    MayDuplicateEntity(String),
-    /// A value or type is marked by this attribute, passed an argument the
-    /// tree cannot read where `CompiledName` takes its name, so that it may
-    /// be `CompiledName` naming anything ([`ModuleDecls`]).
-    UnreadableName(String),
-    /// A value is given this name, whose display name F#'s checker compares,
-    /// and derives a getter's from, but which the tree cannot say how F#
-    /// spells: one starting `op_`, which F# decodes as an operator's, and
-    /// one that may be an operator's display name or a getter's from it,
-    /// parenthesised ([`ModuleDecls`]).
+    /// A value is given this name, which starts `op_`: F# reads an
+    /// operator through it, so a program can mean another without an error
+    /// ([`ModuleDecls`]).
     UnmodelledName(Ident),
     /// A pattern binding that may bind several values is marked by an
     /// attribute that may be `CompiledName`, which can name only one

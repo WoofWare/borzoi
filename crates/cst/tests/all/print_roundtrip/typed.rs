@@ -3752,50 +3752,11 @@ fn values_named<V: Version>(d: &ModuleDecl<V>, out: &mut Vec<String>) {
                     ValueName::Operator(o) => format!("({})", o.as_str()),
                 });
             }
-            BindingHead::Pattern(p) => {
-                once_per_or(p.pat(), out);
-                spelled_in_expressions(p.pat(), out);
-            }
+            BindingHead::Pattern(p) => once_per_or(p.pat(), out),
         }
         if holds_compiled_name(b.attributes()) {
             out.extend(COMPILED_NAMES.iter().map(|n| (*n).to_owned()));
         }
-    }
-}
-
-/// The single names in `p`'s constructors' arguments before their last,
-/// which F# reads as expressions. A pattern `let`'s are counted among the
-/// values it names, as the tree cannot tell an argument F# reads as an
-/// expression from a binder.
-fn spelled_in_expressions<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
-    let mut each = |q: &Pat<V>| spelled_in_expressions(q, out);
-    match p {
-        Pat::Ctor { exprs, last, .. } => {
-            for e in exprs {
-                spelled_binders(e.pat(), out);
-                spelled_in_expressions(e.pat(), out);
-            }
-            spelled_in_expressions(last, out);
-        }
-        Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(&mut each),
-        Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(&mut each),
-        Pat::Cons { head, tail } => {
-            each(head);
-            each(tail);
-        }
-        Pat::Typed { pat, .. } => each(pat),
-        Pat::As { pat, alias } => {
-            each(pat);
-            if let AsAlias::Pat(a) = alias {
-                each(a.pat());
-            }
-        }
-        Pat::Record(fs) => fs.as_slice().iter().for_each(|(_, q)| each(q)),
-        Pat::Or(l, r) => {
-            each(l);
-            each(r);
-        }
-        Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
     }
 }
 

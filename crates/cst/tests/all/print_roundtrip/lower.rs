@@ -83,15 +83,6 @@ pub fn pat_refused(why: PatRefusal) -> Decline {
 pub const RENAMES_SEVERAL_VALUES: Decline =
     Decline("let: an attribute that may be CompiledName on a pattern of several values");
 
-/// What the tree refuses of a value that may claim a name another value of
-/// its list claims ([`DeclRefusal::MayDuplicateValue`]).
-pub const MAY_DUPLICATE_VALUE: Decline = Decline("module: a value that may claim another's name");
-
-/// What the tree refuses of a `_` binding whose attribute may name another
-/// value of its list ([`DeclRefusal::WildcardMayClaimValue`]).
-pub const WILDCARD_MAY_CLAIM_VALUE: Decline =
-    Decline("module: a `_` binding whose attribute may name another value");
-
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
     LinearPat::new(pat(p)?).map_err(|(why, _)| pat_refused(why))
 }
@@ -256,19 +247,15 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
 }
 
 /// `decls` as a module's declarations, dropping each that does not lower;
-/// `in_rec` if the module is recursive, itself or in a recursive group.
-///
-/// Every declaration that lowers is tried first as one list, as F#'s
-/// checker judges a list whole: a prefix the list refuses may belong to a
-/// list it takes. Only a list that is refused whole is built a declaration
-/// at a time, each the list so far refuses dropped.
+/// `in_rec` if the module is recursive, itself or in a recursive group. Each
+/// is pushed in turn, and one the list refuses is dropped
+/// ([`ModuleDecls::push`]), as the list refuses a declaration for itself
+/// alone.
 fn decls_lossy<'a, V: Version>(
     decls: impl IntoIterator<Item = &'a NormalisedDecl>,
     tally: &mut Tally,
     in_rec: bool,
 ) -> ModuleDecls<V> {
-    let lowered: Vec<(L<ModuleDecl<V>>, Option<Tally>)> =
-        decls.into_iter().map(|d| lower_one(d, in_rec)).collect();
     // In a recursive group, the rank of the last declaration kept: opens
     // first, then module abbreviations, then the rest.
     let rank_after = |d: &ModuleDecl<V>, rank: u8| {
@@ -278,29 +265,9 @@ fn decls_lossy<'a, V: Version>(
             Ok(rank)
         }
     };
-    let all: Vec<ModuleDecl<V>> = lowered
-        .iter()
-        .filter_map(|(d, _)| d.as_ref().ok().cloned())
-        .collect();
-    let whole = Some(all)
-        .filter(|all| {
-            all.iter()
-                .try_fold(0, |rank, d| rank_after(d, rank))
-                .is_ok()
-        })
-        .and_then(|all| ModuleDecls::new(all).ok());
-    if let Some(list) = whole {
-        for (d, inner) in lowered {
-            match d {
-                Ok(_) => keep(tally, inner),
-                Err(why) => lose(tally, why, inner),
-            }
-        }
-        return list;
-    }
     let mut out = ModuleDecls::default();
     let mut rank = 0;
-    for (d, inner) in lowered {
+    for (d, inner) in decls.into_iter().map(|d| lower_one(d, in_rec)) {
         let kept = d.and_then(|d| {
             let after = rank_after(&d, rank)?;
             out.push(d).map_err(|(why, _)| refused(why))?;
@@ -535,17 +502,7 @@ pub fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::CaseNamedAsTester(_) => "type: a union case named as a tester",
         DeclRefusal::UndeclaredTypar(_) => "type: an undeclared type parameter",
         DeclRefusal::DuplicateTester(_) => "type: two union cases with one tester",
-        DeclRefusal::DuplicateValue(_) => "module: a value declared twice",
-        DeclRefusal::DuplicateEntity(_) => "module: a type, exception or module declared twice",
-        DeclRefusal::MayDuplicateValue(_) => MAY_DUPLICATE_VALUE.0,
-        DeclRefusal::WildcardMayClaimValue => WILDCARD_MAY_CLAIM_VALUE.0,
-        DeclRefusal::UnreadableName(_) => "module: an attribute that may rename what it marks",
-        DeclRefusal::UnmodelledName(_) => {
-            "module: a value whose name F# spells as the tree does not"
-        }
-        DeclRefusal::MayDuplicateEntity(_) => {
-            "module: a type, exception or module that may claim another's name"
-        }
+        DeclRefusal::UnmodelledName(_) => "module: a value whose name starts op_",
         DeclRefusal::RenamesSeveralValues => RENAMES_SEVERAL_VALUES.0,
     })
 }
@@ -1886,8 +1843,7 @@ mod tests {
         );
     }
 
-    /// The later type suffixes the module, so the list F# takes is every
-    /// declaration that lowers, whole, though a prefix of it clashes.
+    /// Each declaration that lowers is kept beside one that does not.
     #[test]
     fn a_list_keeps_whole_what_lowers_beside_what_does_not() {
         let tally = lossy(
@@ -1935,10 +1891,10 @@ mod tests {
     }
 
     #[test]
-    fn a_declaration_that_redeclares_a_name_drops_alone() {
+    fn a_declaration_the_list_refuses_drops_alone() {
         let tally = lossy(
             "let x = 1
-let x = 2
+let op_Foo z = z
 type T = int
 let y = 3
 ",
@@ -1952,11 +1908,12 @@ let y = 3
     }
 
     #[test]
-    fn a_module_that_redeclares_a_name_drops_with_its_declarations() {
+    fn a_module_that_does_not_lower_drops_with_its_declarations() {
         let tally = lossy(
             "module M =
     let a = 1
-module M =
+[<field: System.Obsolete>]
+module N =
     let b = 2
     let c = 3
 let d = 4

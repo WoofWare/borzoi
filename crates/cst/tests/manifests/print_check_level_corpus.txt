@@ -53,6 +53,7 @@ tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level0.fs	dif
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warnon/warnon01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/AttributeUsage/CLIMutableAttribute01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/ParamArrayAttrUsage.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/W_StructLayoutSequentialPos_Record.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/CompilingToALibrary01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/CompilingToAModule01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_oninvalidlanguageelement001.fs	same
@@ -268,6 +269,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePat
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns07.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns08.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns09.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns10.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/discUnion01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/discUnion02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Null/matchNull01.fs	same
@@ -474,12 +477,23 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpres
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping04.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping05.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping06.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.AggressiveInlining.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.ForwardRef.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.InternalCall.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.NoInlining.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.NoInlining_InlineKeyword.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.NoOptimization.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.PreserveSig.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.Synchronized.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/MethodImplAttribute/MethodImplAttribute.Unmanaged.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/EntryPoint01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/EqualsOnUnions01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/GeneralizationOnUnions01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/IfThenElse01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Int64.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/LetIfThenElse01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/MethodImplNoInline.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/MethodImplNoInline02.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/ModuleWithExpression01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/NoBoxingOnDispose01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Seq_for_all01.fs	same
@@ -650,6 +664,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/UnitsO
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/UnitsOfMeasuresGenericSignature02.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/VariantTypes01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/Literal01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/LogicalPropertiesOfTypes/TypeWithNullAsRepresentationValue.fsx	unanswered: declares a member FCS cannot convert a use of
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/TypeParameterDefinitions/BasicTypeParam01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_FailwithRedundantArgs.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_FailwithfRedundantArgs.fs	same

@@ -66,9 +66,7 @@ builder's braces or a list's brackets, `tree::Context`), as a tree takes its
 version, because the checker reads the two differently. The trees come from a generator over the
 whole tree at every version, from exhaustive tables of keywords, short
 operator spellings, computation-expression statements nested in each
-other, and pairs of declarations in one list (`print_roundtrip::duplicates`,
-which holds the tree to the checker's FS0037 refusals, with lists drawn over
-names that are each other's derived spellings), patterns that
+other, patterns that
 bind one name
 twice or hold an or-pattern whose sides bind different names
 (`print_roundtrip::binds_once`, which holds the tree's refusals to a
@@ -87,16 +85,7 @@ holds the tree's refusals to the checker's FS0755 over that domain's
 patterns and a table of attributes, each way the tree reads one beside how
 FCS does, at every place a `let` sits and every version, pinning the cells
 it refuses soundly but not exactly, among them every one below F# 8.0,
-whose oracle predates the rule), a recursive `_` binding marked
-`CompiledName` beside another declaration
-(`print_roundtrip::compiled_name_wildcard`, which holds the checker to one rule
-on every cell of a product of marks, declarations, arrangements and scopes,
-at every version: FS0037 exactly where the binding is recursive, so that F#
-gives it a value, the mark renames it to the name of a value in its own
-list; and holds the tree to refusing every cell the checker does, for the
-reason `ModuleDecls` gives, pinning per scope the cells it refuses that the
-checker accepts, where the binding is not recursive or the mark not
-`CompiledName`, #1658), and
+whose oracle predates the rule), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file; a `.fs` or `.fsx` file
 with a conditional-compilation directive is lowered twice, at preview with
@@ -170,10 +159,22 @@ comparison. A text and its printing must be both refused or both accepted.
 Its `ours_match_the_manifest` reads only the lowering's column, without FCS,
 for iterating on a constructor.
 
+A declaration list (`ModuleDecls`) takes any declarations but a value whose
+name starts `op_`, through which F# reads an operator, so that a program can
+mean another without an error (`print_roundtrip::left_to_fcs` pins the
+pair). Two declarations that claim one name are the compiler's to report
+(FS0037). Four shapes of a recursive group its checker accepts all the same,
+each pinned there: a module and an exception of one name in a recursive
+module; `type XException` before `exception X`; `module XModule` beside a
+`ModuleSuffix` `module X`; and, below F# 8.0, two modules of one name. The
+compiler's assembly writer may refuse some of them later (a duplicate type,
+FS2014); no test here writes an assembly.
+
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
-pattern binds (`LinearPat`, `Params`, `LetBang`, and `Binding`, which counts a
-pattern's names for `CompiledName`) must take, on one stack, every position of
+pattern binds (`LinearPat`, `Params`, `LetBang`, `Binding`, which counts a
+pattern's names for `CompiledName`, and `ModuleDecls`, which reads them for one
+starting `op_`) must take, on one stack, every position of
 a pattern nested in itself one level deeper than the printer survives there.
 A holder that refuses hands its parts back, so that a deep pattern is dropped
 where its caller chooses. The check, and the reading of a parameter's names

@@ -28,7 +28,12 @@
 //! `(x, x)`, so a binding's nest binds nothing but `(X, X)` at its bottom
 //! ([`Beside::Bare`]). A [`LinearPat`] takes that, as an upper-case name binds
 //! only if nothing resolves it, but it may bind `X` twice, so a binding of it
-//! marked `CompiledName` must be refused.
+//! marked `CompiledName` must be refused. A list ([`ModuleDecls`]) reads
+//! every name its pattern `let`s spell, for one starting `op_`, so its nest
+//! binds `op_Addition` innermost, in `(op_Addition, 1)` ([`Beside::Op`]), and it must refuse it at
+//! every position. At an or-pattern's two positions the other side is
+//! `op_Addition` too, at every level, so there the answer does not show that
+//! the list's check reaches the bottom.
 
 use borzoi_oracle_harness::par_map::par_map;
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
@@ -152,6 +157,9 @@ enum Beside {
     Named,
     /// Nothing that binds: the alias and an or-pattern's other side are `_`.
     Bare,
+    /// The alias is `_`, and an or-pattern's other side `op_Addition`, the
+    /// name the innermost pattern binds, so that the two sides bind the same.
+    Op,
 }
 
 impl Shape {
@@ -162,6 +170,7 @@ impl Shape {
         let side = || match beside {
             Beside::Named => leaf("y"),
             Beside::Bare => Pat::Wildcard,
+            Beside::Op => var(OP),
         };
         match self {
             Shape::CtorLastArg => Pat::Ctor {
@@ -198,7 +207,7 @@ impl Shape {
                     Beside::Named => {
                         AsAlias::Var(VarName::new(id(&format!("a{level}"))).expect("a variable"))
                     }
-                    Beside::Bare => {
+                    Beside::Bare | Beside::Op => {
                         AsAlias::Pat(AliasPat::new(Available, Pat::Wildcard).expect("no variable"))
                     }
                 },
@@ -312,6 +321,9 @@ enum Site {
     AndBang,
     /// A module's `let` of the pattern, marked `CompiledName`.
     Binding,
+    /// A module's `let` of the pattern, in a list ([`ModuleDecls`]), whose
+    /// innermost name is `op_Addition`.
+    Decls,
 }
 
 const SITES: &[Site] = &[
@@ -321,6 +333,7 @@ const SITES: &[Site] = &[
     Site::LetBang,
     Site::AndBang,
     Site::Binding,
+    Site::Decls,
 ];
 
 impl Site {
@@ -331,6 +344,7 @@ impl Site {
                 Beside::Named
             }
             Site::Binding => Beside::Bare,
+            Site::Decls => Beside::Op,
         }
     }
 
@@ -339,12 +353,16 @@ impl Site {
         match self.beside() {
             Beside::Named => leaf("x"),
             Beside::Bare => pair("X", "X"),
+            Beside::Op => Pat::Tuple(Vec2::new(var(OP), Pat::Const(Const::Int32(1)), Vec::new())),
         }
     }
 
     /// How this site must answer a nest of `shape`.
     fn expected(self, shape: Shape) -> &'static str {
         match (self, shape.is_checked()) {
+            // The list reads every name a pattern spells, its expressions'
+            // too.
+            (Site::Decls, _) => OP_PREFIXED,
             (_, false) => ADMITTED,
             (Site::Binding, true) => RENAMES_SEVERAL,
             (_, true) => REFUSED,
@@ -365,6 +383,10 @@ enum Walk {
 const REFUSED: &str = "refused: a name bound twice";
 const SIDES_DIFFER: &str = "refused: an or-pattern's sides bind different names";
 const RENAMES_SEVERAL: &str = "refused: `CompiledName` on several values";
+const OP_PREFIXED: &str = "refused: a value named `op_`";
+
+/// The name [`Site::Decls`]' nest binds innermost.
+const OP: &str = "op_Addition";
 const ADMITTED: &str = "admitted";
 /// What the printer reports.
 const PRINTED: &str = "printed";
@@ -440,7 +462,7 @@ fn probe_child() {
             // A binding's pattern is a `LinearPat`, built here, so that the
             // walk measured is the binding's own.
             let (pat, head) = match site {
-                Site::Binding => {
+                Site::Binding | Site::Decls => {
                     let linear = LinearPat::new(pat).expect("a pattern of no name counted twice");
                     (Pat::Wildcard, Some(BindingHead::Pattern(linear)))
                 }
@@ -468,6 +490,23 @@ fn probe_child() {
                         Err((other, _)) => panic!("refused for {other:?}"),
                     };
                     let built: Box<dyn Send> = Box::new(built);
+                    (verdict, built)
+                }
+                Site::Decls => {
+                    let head = head.expect("the binding's head");
+                    let binding = Binding::new(Vec::new(), false, head, y()).expect("no attribute");
+                    let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)))
+                        .expect("one pattern binding");
+                    // `push` hands a refused declaration back, to be dropped
+                    // off the measured stack.
+                    let mut list = ModuleDecls::default();
+                    let built = list.push(ModuleDecl::Let(bindings));
+                    let verdict = match &built {
+                        Ok(()) => ADMITTED,
+                        Err((DeclRefusal::UnmodelledName(_), _)) => OP_PREFIXED,
+                        Err((other, _)) => panic!("refused for {other:?}"),
+                    };
+                    let built: Box<dyn Send> = Box::new((built, list));
                     (verdict, built)
                 }
             });
