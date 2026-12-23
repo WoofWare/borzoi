@@ -640,11 +640,11 @@ tests/service/data/SyntaxTree/Pattern/Tuple - Recover 02.fs	both-reject outside-
 tests/service/data/SyntaxTree/Pattern/Tuple - Recover 03.fs	both-reject outside-damage 1/1/3
 tests/service/data/SyntaxTree/Pattern/Tuple - Recover 04.fs	both-reject outside-damage 1/1/4
 tests/service/data/SyntaxTree/Pattern/Typed - Missing type 01.fs	both-reject outside-damage 0/0/2
-tests/service/data/SyntaxTree/Pattern/Typed - Missing type 02.fs	both-reject outside-damage 2/2/3
+tests/service/data/SyntaxTree/Pattern/Typed - Missing type 02.fs	both-reject exact 2/2/3
 tests/service/data/SyntaxTree/Pattern/Typed - Missing type 03.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Pattern/Typed - Missing type 04.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Pattern/Typed - Missing type 05.fs	both-reject outside-damage 1/1/2
-tests/service/data/SyntaxTree/Pattern/Typed - Missing type 06.fs	both-reject outside-damage 1/1/2
+tests/service/data/SyntaxTree/Pattern/Typed - Missing type 06.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Pattern/Typed - Missing type 07.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Pattern/Typed - Missing type 08.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Pattern/Typed - Missing type 09.fs	both-reject exact 1/1/2

@@ -8,8 +8,8 @@ use borzoi_cst::parser::parse;
 use tempfile::NamedTempFile;
 
 use crate::common::{
-    assert_asts_match, assert_asts_match_allow_errors, fcs_ast_batch, fcs_parse_had_errors,
-    normalised_ast, par_map,
+    assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting, fcs_ast_batch,
+    fcs_parse_had_errors, normalised_ast, par_map,
 };
 
 /// Phase 4.1 — top-level `let x = 1`. FCS produces
@@ -1286,13 +1286,47 @@ fn diff_ast_clause_tuple_element_private() {
 /// Return-type annotation on a value binding head — `let bar: int = 1`.
 /// FCS keeps `headPat = Named "bar"` (the colon is *not* a typed-pat) and
 /// records the type twice: in `SynBinding.returnInfo` *and* by wrapping the
-/// RHS in `SynExpr.Typed(Const 1, int)`. Our projection elides `returnInfo`
-/// (matching how the FCS side reads only the `expr` field) and synthesises
-/// the same `Typed` wrapper from the `BINDING_RETURN_INFO` node, so both
-/// sides land on `expr = Typed { expr: Const(Int32 1), ty: LongIdent ["int"] }`.
+/// RHS in `SynExpr.Typed(Const 1, int)`. Our projection reads both off the
+/// `BINDING_RETURN_INFO` node, so both sides land on `return_type =
+/// LongIdent ["int"]` and `expr = Typed { expr: Const(Int32 1), ty: LongIdent
+/// ["int"] }`.
 #[test]
 fn diff_ast_let_value_return_type() {
     assert_asts_match("let bar: int = 1\n");
+}
+
+/// Texts whose bindings differ only in `SynBinding.returnInfo` project apart:
+/// an annotation on a binding from the same one on its unparenthesised body,
+/// which FCS parses to the same `Typed` expression, and two types on a bang
+/// binder, whose body FCS leaves bare.
+#[test]
+fn a_binding_and_its_body_annotated_project_apart() {
+    for (a, b) in [
+        ("let f x : int = 1\n", "let f x = 1 : int\n"),
+        ("let rec f x : int = 1\n", "let rec f x = 1 : int\n"),
+        (
+            "let g =\n    let f x : int = 1\n    f\n",
+            "let g =\n    let f x = 1 : int\n    f\n",
+        ),
+        (
+            "type T =\n    static member M x : int = 1\n",
+            "type T =\n    static member M x = 1 : int\n",
+        ),
+        (
+            "type T() =\n    member this.P with get() : int = 1\n",
+            "type T() =\n    member this.P with get() = 1 : int\n",
+        ),
+        (
+            "let f = async {\n    let! x : int = g()\n    return x\n}\n",
+            "let f = async {\n    let! x : string = g()\n    return x\n}\n",
+        ),
+    ] {
+        assert_ne!(
+            assert_asts_match_projecting(a),
+            assert_asts_match_projecting(b),
+            "{a:?} and {b:?}"
+        );
+    }
 }
 
 /// Return type with the `mutable` modifier — `let mutable bar: int = 1`.

@@ -15,8 +15,8 @@ use borzoi_cst::syntax::{
     MemberDefn, MemberLeading, MemberSig, MemberSigLeading, ModuleDecl, ModuleOrNamespace,
     ModuleOrNamespaceKind, NamedPat, NewExpr, ObjExpr, OpenDecl, ParenExpr, ParenPat, Pat,
     RationalConst, RecordExprItem, RecordField, RecordFieldDecl, RecordReprItem, SigDecl, SigFile,
-    StaticOptCondition, StaticOptimizationExpr, SyntaxKind, SyntaxToken, TraitCallExpr, TupleExpr,
-    TuplePat, TupleSegment, TupleType, TupleTypeExtensionHead, TyparConstraint,
+    StaticOptCondition, StaticOptimizationExpr, SyntaxKind, SyntaxNode, SyntaxToken, TraitCallExpr,
+    TupleExpr, TuplePat, TupleSegment, TupleType, TupleTypeExtensionHead, TyparConstraint,
     TyparConstraintKind, TyparDecl, TyparDeclsForm, Type, TypeAppExpr, TypeDefn, TypeDefnRepr,
     TypeTestExpr, TypedExpr, TypedPat, UnionCase, UnionCaseField, UpcastExpr, ValField, VarType,
 };
@@ -803,7 +803,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
                 kind: SynStringKind::Regular,
             })),
         }),
-        ty: ret_ty,
+        ty: ret_ty.clone(),
     };
 
     NormalisedDecl::Let {
@@ -819,6 +819,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
             access: cst_access(e.syntax()),
             self_id: None,
             pat,
+            return_type: Some(ret_ty),
             expr,
         }],
     }
@@ -1341,6 +1342,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 self_id: None,
                 // FCS's synthetic head pattern for a `do` binding.
                 pat: NormalisedPat::Const(NormalisedConst::Unit),
+                return_type: None,
                 expr,
             };
             NormalisedMember::LetBindings {
@@ -1434,17 +1436,13 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                     &a.body().expect("a get/set accessor has a body"),
                     &mut counter,
                 );
-                let body = match a.return_type() {
-                    Some(ty) => NormalisedExpr::Typed {
-                        expr: Box::new(body),
-                        ty: normalise_type(&ty),
-                    },
-                    None => body,
-                };
+                let return_type = return_type(a.syntax(), a.return_type());
+                let body = annotated_body(body, return_type.as_ref());
                 NormalisedAccessor {
                     attributes,
                     access: cst_access(a.syntax()).or(member_access),
                     args,
+                    return_type,
                     body,
                 }
             };
@@ -1470,8 +1468,8 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             NormalisedMember::GetSetMember {
                 name,
                 is_static: gsm.is_static(),
-                get: gsm.getter().map(|a| accessor(a, false)),
-                set: gsm.setter().map(|a| accessor(a, true)),
+                get: gsm.getter().map(|a| Box::new(accessor(a, false))),
+                set: gsm.setter().map(|a| Box::new(accessor(a, true))),
             }
         }
         MemberDefn::AutoProperty(ap) => {
@@ -1858,28 +1856,24 @@ fn normalise_binding(
     // A return-type annotation (`let x : T = …`) lives in a sibling
     // `BINDING_RETURN_INFO` node, but FCS records it by *also* wrapping the
     // RHS in `SynExpr.Typed(rhs, T)` (`mkSynBindingRhs`, `SyntaxTreeOps.fs:747`)
-    // with the same type — and our FCS-side projector reads only that wrapped
-    // `expr` field. Reconstruct the same wrapper here so both sides agree
-    // without modelling `returnInfo` as a distinct field. The type carries no
+    // with the same type. Reconstruct the same wrapper here. The type carries no
     // `fun`-lambdas, so it doesn't perturb the shared `_argN` counter.
     //
     // A *bang* binder (`let! x : T = …`, `AllowTypedLetUseAndBang`) is the
     // exception: FCS's `ceBindingCore` sets `returnInfo` but does **not** wrap
-    // the RHS in `Typed`, so the FCS-side `expr` stays bare. Skip the synthesis
-    // for the bang leading keywords, leaving the return type elided on both
-    // sides (we carry no distinct `returnInfo` field), matching FCS.
+    // the RHS in `Typed`, so the FCS-side `expr` stays bare: skip the synthesis
+    // for the bang leading keywords.
     let is_bang = matches!(
         leading_keyword,
         NormalisedLeadingKeyword::LetBang
             | NormalisedLeadingKeyword::UseBang
             | NormalisedLeadingKeyword::AndBang
     );
-    let expr = match b.return_type() {
-        Some(ty) if !is_bang => NormalisedExpr::Typed {
-            expr: Box::new(expr),
-            ty: normalise_type(&ty),
-        },
-        _ => expr,
+    let return_type = return_type(b.syntax(), b.return_type());
+    let expr = if is_bang {
+        expr
+    } else {
+        annotated_body(expr, return_type.as_ref())
     };
     NormalisedBinding {
         leading_keyword,
@@ -1894,7 +1888,32 @@ fn normalise_binding(
             .ctor_self_id()
             .map(|t| strip_backticks(t.text()).to_string()),
         pat,
+        return_type,
         expr,
+    }
+}
+
+/// The type annotated on `binding`, a binding or an accessor, which reads it as
+/// `ty`. Where a `:` has no type after it, FCS fills the hole.
+fn return_type(binding: &SyntaxNode, ty: Option<Type>) -> Option<NormalisedType> {
+    match ty {
+        Some(ty) => Some(normalise_type(&ty)),
+        None => binding
+            .children()
+            .any(|child| child.kind() == SyntaxKind::BINDING_RETURN_INFO)
+            .then_some(NormalisedType::FromParseError),
+    }
+}
+
+/// `body` as FCS keeps it under a binding annotated with `return_type`: in a
+/// `Typed` of that type.
+fn annotated_body(body: NormalisedExpr, return_type: Option<&NormalisedType>) -> NormalisedExpr {
+    match return_type {
+        Some(ty) => NormalisedExpr::Typed {
+            expr: Box::new(body),
+            ty: ty.clone(),
+        },
+        None => body,
     }
 }
 
