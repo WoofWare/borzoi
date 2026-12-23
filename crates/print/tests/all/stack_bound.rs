@@ -1,10 +1,10 @@
-//! The binding check needs no more stack than printing the pattern it
-//! checks.
+//! The checks that read a pattern's names need no more stack than printing
+//! the pattern.
 //!
-//! A pattern's holder ([`LinearPat`], [`Params`], [`LetBang`]) checks, as it
-//! is built, what the pattern binds: no name twice, and the same names on an
-//! or-pattern's two sides; a list of declarations ([`ModuleDecls`]) reads a
-//! pattern `let`'s names for one starting `op_`. A program that
+//! A function's or a lambda's parameters ([`Params`]) are read, as they are
+//! built, for a name F# generates for a parameter; a list of declarations
+//! ([`ModuleDecls`]) reads a pattern `let`'s names for one starting `op_`. A
+//! program that
 //! builds a tree goes on to print it, and the printer recurses over a pattern,
 //! so the stack a tree needs is the printer's unless a constructor needs more.
 //! A holder that refuses hands its parts back, so the measured walk drops no
@@ -22,22 +22,21 @@
 //! `--release` as well after a change to a walk over a pattern.
 //!
 //! A check that stopped near the top would survive any stack, so the innermost
-//! pattern is `(x, x)` and the holder must refuse it, as binding a name twice,
-//! wherever the check reads that position. The printer prints the same nest
-//! around `(x, y)`. A list ([`ModuleDecls`]) reads every name its pattern
-//! `let`s spell, for one starting `op_`, so its nest binds `op_Addition`
-//! innermost, in `(op_Addition, 1)` ([`Beside::Op`]), and it must refuse it
-//! at every position. At an or-pattern's two positions the other side is
-//! `op_Addition` too, at every level, so there the answer does not show that
-//! the list's check reaches the bottom.
+//! pattern is `(x, _arg1)` and the parameters must refuse it at every
+//! position, as they read every name a pattern spells. The printer prints the
+//! same nest around `(x, y)`. A list ([`ModuleDecls`]) reads every name its
+//! pattern `let`s spell, for one starting `op_`, so its nest is the same
+//! around `(x, op_Addition)`, and it must refuse it at every position. Nothing
+//! beside the nest at any level is a name either holder refuses
+//! ([`Shape::around`]), so only reaching the bottom refuses it.
 
 use borzoi_oracle_harness::par_map::par_map;
 use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_print::names::{Ident, LongIdent, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, AndBang, AsAlias, Binding, BindingHead, Const, DeclRefusal, Expr, ExprArg, ImplFile,
-    InBuilder, LetBindings, ModuleBindings, ModuleDecl, ModuleDecls, PatRefusal, Type,
+    AliasPat, AsAlias, Binding, BindingHead, Const, DeclRefusal, Expr, ExprArg, ImplFile,
+    LetBindings, ModuleBindings, ModuleDecl, ModuleDecls, ParamsRefusal, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Available, DefaultVersion};
@@ -45,7 +44,6 @@ use borzoi_print::version::{Available, DefaultVersion};
 type Pat = borzoi_print::tree::Pat<DefaultVersion>;
 type LinearPat = borzoi_print::tree::LinearPat<DefaultVersion>;
 type Params = borzoi_print::tree::Params<DefaultVersion>;
-type LetBang = borzoi_print::tree::LetBang<DefaultVersion, InBuilder>;
 
 /// The stack each measured walk runs on.
 const PROBE_STACK_BYTES: usize = 1 << 20;
@@ -142,28 +140,14 @@ fn leaf(second: &str) -> Pat {
     pair("x", second)
 }
 
-/// What a nest holds beside the pattern it nests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Beside {
-    /// An alias of its own at each level, and at an or-pattern's other side
-    /// `(x, y)`, which the printed nest binds, so that the two sides bind the
-    /// same names. The side beside `(x, x)` binds no name twice, so a holder's
-    /// refusal of that nest is of its innermost pattern.
-    Named,
-    /// The alias is `_`, and an or-pattern's other side `op_Addition`, the
-    /// name the innermost pattern binds, so that the two sides bind the same.
-    Op,
-}
-
 impl Shape {
-    /// `inner` at this position of a pattern that binds nothing else, but
-    /// for what `beside` puts beside it at `level`.
-    fn around(self, inner: Pat, level: usize, beside: Beside) -> Pat {
+    /// `inner` at this position of a pattern, beside an alias `a{level}` of
+    /// its own and an or-pattern's other side `(x, y)`. No name beside the
+    /// nest is one F# generates or starts `op_`, so a holder's refusal of it
+    /// is of its innermost pattern.
+    fn around(self, inner: Pat, level: usize) -> Pat {
         let boxed = |p: Pat| Box::new(p);
-        let side = || match beside {
-            Beside::Named => leaf("y"),
-            Beside::Op => var(OP),
-        };
+        let side = || leaf("y");
         match self {
             Shape::CtorLastArg => Pat::Ctor {
                 name: LongIdent::single(id("Some")),
@@ -194,14 +178,7 @@ impl Shape {
             },
             Shape::AsPat => Pat::As {
                 pat: boxed(inner),
-                alias: match beside {
-                    Beside::Named => {
-                        AsAlias::Var(VarName::new(id(&format!("a{level}"))).expect("a variable"))
-                    }
-                    Beside::Op => {
-                        AsAlias::Pat(AliasPat::new(Available, Pat::Wildcard).expect("no variable"))
-                    }
-                },
+                alias: AsAlias::Var(VarName::new(id(&format!("a{level}"))).expect("a variable")),
             },
             Shape::AsAlias => Pat::As {
                 pat: boxed(Pat::Wildcard),
@@ -215,16 +192,9 @@ impl Shape {
         }
     }
 
-    /// `leaf` under `depth` levels of this position, with `beside` beside it.
-    fn nest(self, leaf: Pat, depth: usize, beside: Beside) -> Pat {
-        (0..depth).fold(leaf, |inner, level| self.around(inner, level, beside))
-    }
-
-    /// Whether the binding check reads this position. An argument of a
-    /// constructor before its last is an active pattern's, an expression, which
-    /// binds nothing.
-    fn is_checked(self) -> bool {
-        self != Shape::CtorEarlierArg
+    /// `leaf` under `depth` levels of this position.
+    fn nest(self, leaf: Pat, depth: usize) -> Pat {
+        (0..depth).fold(leaf, |inner, level| self.around(inner, level))
     }
 }
 
@@ -294,63 +264,39 @@ fn the_shapes_are_every_position_of_every_variant() {
     };
     assert_eq!(by_name(SHAPES), by_name(&inventory));
     for &shape in SHAPES {
-        for beside in [Beside::Named, Beside::Op] {
-            let around = positions(&shape.around(Pat::Const(Const::Unit), 0, beside));
-            assert!(around.contains(&shape), "{shape:?} is not among {around:?}");
-        }
+        let around = positions(&shape.around(Pat::Const(Const::Unit), 0));
+        assert!(around.contains(&shape), "{shape:?} is not among {around:?}");
     }
 }
 
-/// A holder whose constructor runs the binding check, and where in it the
+/// A holder whose constructor reads a pattern's names, and where in it the
 /// pattern goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Site {
-    Linear,
     FirstParam,
     LaterParam,
-    LetBang,
-    AndBang,
     /// A module's `let` of the pattern, in a list ([`ModuleDecls`]), whose
     /// innermost name is `op_Addition`.
     Decls,
 }
 
-const SITES: &[Site] = &[
-    Site::Linear,
-    Site::FirstParam,
-    Site::LaterParam,
-    Site::LetBang,
-    Site::AndBang,
-    Site::Decls,
-];
+const SITES: &[Site] = &[Site::FirstParam, Site::LaterParam, Site::Decls];
 
 impl Site {
-    /// What this site's nest holds beside the pattern it nests.
-    fn beside(self) -> Beside {
-        match self {
-            Site::Linear | Site::FirstParam | Site::LaterParam | Site::LetBang | Site::AndBang => {
-                Beside::Named
-            }
-            Site::Decls => Beside::Op,
-        }
-    }
-
     /// The innermost pattern of this site's nest.
     fn leaf(self) -> Pat {
-        match self.beside() {
-            Beside::Named => leaf("x"),
-            Beside::Op => Pat::Tuple(Vec2::new(var(OP), Pat::Const(Const::Int32(1)), Vec::new())),
+        match self {
+            Site::FirstParam | Site::LaterParam => leaf(GENERATED),
+            Site::Decls => leaf(OP),
         }
     }
 
     /// How this site must answer a nest of `shape`.
-    fn expected(self, shape: Shape) -> &'static str {
-        match (self, shape.is_checked()) {
-            // The list reads every name a pattern spells, its expressions'
-            // too.
-            (Site::Decls, _) => OP_PREFIXED,
-            (_, false) => ADMITTED,
-            (_, true) => REFUSED,
+    /// Each reads every name a pattern spells, its expressions' too.
+    fn expected(self) -> &'static str {
+        match self {
+            Site::FirstParam | Site::LaterParam => REFUSED,
+            Site::Decls => OP_PREFIXED,
         }
     }
 }
@@ -365,8 +311,11 @@ enum Walk {
 }
 
 /// How a holder answered.
-const REFUSED: &str = "refused: a name bound twice";
-const SIDES_DIFFER: &str = "refused: an or-pattern's sides bind different names";
+const REFUSED: &str = "refused: a name F# generates";
+
+/// The name the parameter sites' nest spells innermost, one F# may give a
+/// parameter it makes.
+const GENERATED: &str = "_arg1";
 const OP_PREFIXED: &str = "refused: a value named `op_`";
 
 /// The name [`Site::Decls`]' nest binds innermost.
@@ -378,14 +327,23 @@ const PRINTED: &str = "printed";
 /// How `built` answered, and `built` itself, for the caller to drop on its own
 /// stack: dropping a nest recurses as deep as it is.
 fn held<T: Send + 'static, E: Send + 'static>(
-    built: Result<T, (PatRefusal, E)>,
+    built: Result<T, (Ident, E)>,
 ) -> (&'static str, Box<dyn Send>) {
     let verdict = match &built {
         Ok(_) => ADMITTED,
-        Err((PatRefusal::BoundTwice, _)) => REFUSED,
-        Err((PatRefusal::SidesBindDifferently, _)) => SIDES_DIFFER,
+        Err((name, _)) if name.as_str() == GENERATED => REFUSED,
+        Err((name, _)) => panic!("refused for {name:?}"),
     };
     (verdict, Box::new(built))
+}
+
+/// `built`'s refusal as the generated name it names: no nest has an alias
+/// [`Params::new`] could refuse.
+fn generated<T, E>(built: Result<T, (ParamsRefusal, E)>) -> Result<T, (Ident, E)> {
+    built.map_err(|(why, pats)| match why {
+        ParamsRefusal::GeneratedName(name) => (name, pats),
+        other => panic!("refused for {other:?}"),
+    })
 }
 
 fn y() -> Expr<DefaultVersion> {
@@ -419,8 +377,8 @@ fn probe_child() {
     let shape = SHAPES[shape];
     let facts = stack_probe::on_stack(SETUP_STACK_BYTES, move || match walk {
         Walk::Print => {
-            let pat = shape.nest(leaf("y"), depth, Beside::Named);
-            let head = BindingHead::Pattern(LinearPat::new(pat).expect("a pattern F# takes"));
+            let pat = shape.nest(leaf("y"), depth);
+            let head = BindingHead::Pattern(LinearPat::new(pat));
             let binding = Binding::new(Vec::new(), false, head, y());
             let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)))
                 .expect("one pattern binding");
@@ -433,28 +391,20 @@ fn probe_child() {
             PRINTED
         }
         Walk::Build(site) => {
-            let pat = shape.nest(site.leaf(), depth, site.beside());
+            let pat = shape.nest(site.leaf(), depth);
             // A binding's pattern is a `LinearPat`, built here, so that the
             // walk measured is the list's own.
             let (pat, head) = match site {
                 Site::Decls => {
-                    let linear = LinearPat::new(pat).expect("a pattern of no name counted twice");
+                    let linear = LinearPat::new(pat);
                     (Pat::Wildcard, Some(BindingHead::Pattern(linear)))
                 }
                 _ => (pat, None),
             };
             let (verdict, _built) = stack_probe::on_stack(PROBE_STACK_BYTES, move || match site {
-                Site::Linear => held(LinearPat::new(pat)),
-                Site::FirstParam => held(Params::new(Vec1::new(pat, Vec::new()))),
-                Site::LaterParam => held(Params::new(Vec1::new(Pat::Wildcard, vec![pat]))),
-                Site::LetBang => held(LetBang::new(Available, pat, y(), Vec::new())),
-                Site::AndBang => {
-                    let and = AndBang {
-                        gate: Available,
-                        pat,
-                        value: y(),
-                    };
-                    held(LetBang::new(Available, Pat::Wildcard, y(), vec![and]))
+                Site::FirstParam => held(generated(Params::new(Vec1::new(pat, Vec::new())))),
+                Site::LaterParam => {
+                    held(generated(Params::new(Vec1::new(Pat::Wildcard, vec![pat]))))
                 }
                 Site::Decls => {
                     let head = head.expect("the binding's head");
@@ -546,7 +496,7 @@ fn a_holder_takes_a_pattern_too_deep_to_print() {
     let mut failures = Vec::new();
     for (shape, (depth, outcomes)) in SHAPES.iter().zip(runs) {
         for (site, outcome) in SITES.iter().zip(outcomes) {
-            let expected = site.expected(*shape);
+            let expected = site.expected();
             match outcome {
                 Outcome::Overflowed => failures.push(format!(
                     "{site:?} overflowed on {shape:?} nested {depth} deep"

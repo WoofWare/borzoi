@@ -29,7 +29,6 @@
 //! what the checker says of a text and of its printing, which [`corpus`] pins
 //! for each file the lowering keeps whole.
 
-mod binds_once;
 mod check;
 mod check_level;
 mod check_refusal;
@@ -299,9 +298,9 @@ pub fn binding<V: Version>(
     Binding::new(attributes, is_inline, head, body)
 }
 
-/// A hand-written pattern at a site of one pattern, which the tree admits.
+/// A hand-written pattern at a site of one pattern.
 pub fn linear_pat<V: Version>(pat: Pat<V>) -> LinearPat<V> {
-    LinearPat::new(pat).expect("a pattern the tree admits")
+    LinearPat::new(pat)
 }
 
 /// Hand-written parameters, which the tree admits together.
