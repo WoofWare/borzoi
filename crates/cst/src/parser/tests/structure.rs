@@ -5776,17 +5776,95 @@ fn typar_constraint_subtype_carries_type() {
     assert_lossless(source, &parse);
 }
 
-/// Phase 9.3b — deferred constraint forms (`default 'a : t`) and an unknown
-/// ident constraint are recoverable errors, never panics. Pins the bound
-/// documented on `TYPAR_CONSTRAINT`. (The SRTP `(member …)` form is now
+/// The library-only default constraint `default 'a : t` (FCS's
+/// `WhereTyparDefaultsToType`, `pars.fsy:2711`) parses to a constraint holding
+/// the `default` keyword, the subject typar and the type, with exactly one
+/// error, FCS's library-only one, over the whole constraint.
+#[test]
+fn typar_constraint_default_carries_typar_and_type() {
+    use crate::syntax::{AstNode, ImplFile, ModuleDecl, Type};
+    let source = "type T<'a when default 'a : int> = 'a\n";
+    let parse = parse(source);
+    assert_lossless(source, &parse);
+    let start = source.find("default").expect("default");
+    let end = source.find(" int>").expect("int") + " int".len();
+    assert_eq!(
+        parse
+            .errors
+            .iter()
+            .map(|e| (e.message.as_str(), e.span.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            "this construct is for use only in the F# library",
+            start..end
+        )],
+    );
+    let module = ImplFile::cast(parse.root.clone())
+        .and_then(|f| f.modules().next())
+        .expect("a MODULE_OR_NAMESPACE");
+    let ModuleDecl::Types(t) = module.decls().next().expect("a decl") else {
+        panic!("expected a Types decl");
+    };
+    let defn = t.defns().next().unwrap();
+    let constraints: Vec<_> = defn.constraints().collect();
+    let [c] = constraints.as_slice() else {
+        panic!("exactly one constraint, got {}", constraints.len());
+    };
+    assert!(
+        c.syntax()
+            .children_with_tokens()
+            .any(|el| el.kind() == SyntaxKind::DEFAULT_TOK),
+        "the constraint holds its `default` keyword"
+    );
+    let subject = c.typar().expect("subject typar");
+    assert_eq!(subject.ident().expect("ident").text(), "a");
+    let Some(Type::LongIdent(ty)) = c.default_constraint() else {
+        panic!("expected the default type `int`");
+    };
+    assert_eq!(ty.syntax().text().to_string(), "int");
+    assert_eq!(c.kind(), None);
+    assert!(c.ty().is_none());
+    assert_eq!(c.support_types().count(), 0);
+}
+
+/// An incomplete default constraint matches no FCS production, so it carries
+/// the error of its missing piece and never the library-only error, which
+/// FCS reports only from the complete `DEFAULT typar COLON typ`.
+#[test]
+fn typar_constraint_incomplete_default_is_not_library_only() {
+    for source in [
+        "type T<'a when default : int> = 'a\n",
+        "type T<'a when default 'a int> = 'a\n",
+        "type T<'a when default 'a :> = 'a\n",
+    ] {
+        let parse = parse(source);
+        assert_lossless(source, &parse);
+        assert!(!parse.errors.is_empty(), "{source:?} must be rejected");
+        assert!(
+            parse
+                .errors
+                .iter()
+                .all(|e| !e.message.contains("F# library")),
+            "{source:?}: {:?}",
+            parse.errors
+        );
+    }
+}
+
+/// Phase 9.3b — an unknown ident constraint and the malformed forms below
+/// are recoverable errors, never panics. Pins the bound documented on
+/// `TYPAR_CONSTRAINT`. (The SRTP `(member …)` form is now
 /// supported — see `parser_diff_when_constraints`'s `diff_srtp_*` tests; the
 /// `enum<…>` / `delegate<…>` forms are now supported too — see the
 /// `diff_enum_*` / `diff_delegate_*` tests.)
 #[test]
 fn typar_constraint_deferred_forms_error_without_panic() {
     for source in [
-        "type T<'a when default 'a : int> = 'a\n",
         "type T<'a when 'a : someUnknownThing> = 'a\n",
+        // An incomplete default constraint: no typar, no colon, no type.
+        "type T<'a when default : int> = 'a\n",
+        "type T<'a when default 'a int> = 'a\n",
+        "type T<'a when default 'a :> = 'a\n",
         // An SRTP member constraint with no member introducer (FCS's
         // `memberSpecFlags`) stays on the error path: a bare name, or an
         // access-only prefix — neither is a `static`/`member`/`abstract`/`new`.

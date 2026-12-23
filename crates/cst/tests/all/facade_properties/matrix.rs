@@ -10701,6 +10701,14 @@ pub const FACADES: &[FacadeCase] = &[
             accessor_case!(
                 preview,
                 TyparConstraint,
+                default_constraint,
+                default_constraint,
+                one,
+                "option enum Type"
+            ),
+            accessor_case!(
+                preview,
+                TyparConstraint,
                 kind,
                 kind,
                 one,

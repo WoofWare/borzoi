@@ -438,6 +438,12 @@ pub enum NormalisedTypeConstraint {
         support: Vec<NormalisedType>,
         member: Box<NormalisedMember>,
     },
+    /// `default 'a : t` — `WhereTyparDefaultsToType(typar, ty, range)`, the
+    /// library-only default constraint.
+    DefaultsTo {
+        typar: NormalisedTypar,
+        ty: NormalisedType,
+    },
     /// `'a : enum<'b>` — `WhereTyparIsEnum(typar, typeArgs, range)`. `args` is the
     /// `< … >` type-argument list (one element, the underlying type).
     IsEnum {

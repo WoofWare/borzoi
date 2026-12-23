@@ -1054,6 +1054,17 @@ fn normalise_type_constraint(c: &TyparConstraint) -> NormalisedTypeConstraint {
     if let Some(ty) = c.self_constraint() {
         return NormalisedTypeConstraint::SelfConstrained(normalise_type(&ty));
     }
+    // The library-only `default 'a : t` has a subject typar but no `kind()`:
+    // its type sits in a `DEFAULT_CONSTRAINT` wrapper.
+    if let Some(ty) = c.default_constraint() {
+        return NormalisedTypeConstraint::DefaultsTo {
+            typar: normalise_typar(
+                &c.typar()
+                    .expect("a default constraint must have a subject TYPAR_DECL"),
+            ),
+            ty: normalise_type(&ty),
+        };
+    }
     // An SRTP member constraint `^T : (static member M : sig)` carries a
     // `MEMBER_SIG` child (no operator/keyword `kind`), projected through the
     // shared member-sig normaliser. Its support is either the single subject

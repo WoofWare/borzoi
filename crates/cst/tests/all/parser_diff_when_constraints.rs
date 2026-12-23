@@ -9,7 +9,9 @@
 //! payload reuses the existing typar-constraint machinery (the same
 //! `WHEN typeConstraints` shape as a type-definition header).
 
-use crate::common::assert_asts_match;
+use crate::common::{
+    assert_asts_match, assert_asts_match_allow_errors, assert_sig_asts_match_allow_errors,
+};
 use borzoi_cst::parser::parse;
 
 /// A malformed self-constraint head must produce a recoverable parse error and
@@ -576,4 +578,56 @@ fn subtype_shorthand_nested_paren() {
 #[test]
 fn subtype_shorthand_then_when() {
     assert_asts_match("let f (x: 'a :> System.IDisposable when 'a : null) = x\n");
+}
+
+/// The library-only default constraint `default 'a : t` (`pars.fsy:2711`,
+/// `WhereTyparDefaultsToType`) in a type definition's typar list. FCS
+/// reports its library-only error outside FSharp.Core and still builds the
+/// constraint, so both sides reject and the trees must agree.
+#[test]
+fn diff_default_constraint_on_type() {
+    assert_asts_match_allow_errors("type T<'a when default 'a : int> = 'a\n");
+}
+
+/// The default constraint beside ordinary ones, on an inline member whose
+/// body has local `let`s after the constraint: the shape of FSharp.Core's
+/// `Query.fs` (`and default ^Value : int>`), where the body must stay the
+/// member's rather than escaping to module level.
+#[test]
+fn diff_default_constraint_on_inline_member_with_local_lets() {
+    assert_asts_match_allow_errors(
+        "type Q() =\n    member inline _.Sum< ^T, ^V when ^V : struct\n                                and default ^V : int>\n        (xs: ^T list, f: ^T -> ^V) : ^V =\n\n        let mutable acc = LanguagePrimitives.GenericZero< ^V >\n        for x in xs do\n            acc <- acc + f x\n        acc\n",
+    );
+}
+
+/// The default constraint with a full `typ` (a function type), on a `let`.
+#[test]
+fn diff_default_constraint_function_type_on_let() {
+    assert_asts_match_allow_errors("let inline f< ^a when default ^a : int -> int> (x: ^a) = x\n");
+}
+
+/// The default constraint on a `val inline` in a signature file, the shape
+/// of FSharp.Core's `prim-types.fsi`.
+#[test]
+fn diff_default_constraint_on_val_inline_signature() {
+    assert_sig_asts_match_allow_errors(
+        "module M\nval inline f : ^a -> ^a when ^a : (static member Zero : ^a) and default ^a : int\n",
+    );
+}
+
+/// Several default constraints in a row after a parenthesised SRTP support,
+/// the shape of FSharp.Core's `prim-types.fsi` operators: each `and` starts a
+/// new constraint, so no default type swallows the next one.
+#[test]
+fn diff_default_constraint_chain_on_val_inline_signature() {
+    assert_sig_asts_match_allow_errors(
+        "module M\nval inline (+): x: ^T1 -> y: ^T2 -> ^T3 when (^T1 or ^T2): (static member (+): ^T1 * ^T2 -> ^T3) and default ^T2: ^T3 and default ^T3: ^T1 and default ^T1: int\n",
+    );
+}
+
+/// A default constraint in a `let`'s return-type annotation, outside any
+/// `<…>`, with the body on the next line.
+#[test]
+fn diff_default_constraint_in_return_annotation() {
+    assert_asts_match_allow_errors("let inline f (x: ^a) : ^a when default ^a : int =\n    x\n");
 }
