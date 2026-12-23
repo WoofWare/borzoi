@@ -450,7 +450,10 @@ impl Unobserved {
     }
 
     /// Run `cmd` to completion under `deadline` ([`borzoi_spawn::BoundedCommand`]):
-    /// a child whose own reads answer a question for this reader.
+    /// a child whose own reads answer a question for this reader. Each output
+    /// pipe keeps at most 1 MiB: the budget is the hostfxr helper's
+    /// (`sdk_host::ask_on_unix` is the one caller), whose answer is at most
+    /// 4096 bytes and whose reason is cut to its `REASON_LIMIT`.
     pub(crate) fn run_bounded(
         self,
         cmd: std::process::Command,
@@ -458,6 +461,7 @@ impl Unobserved {
     ) -> Result<std::process::Output, borzoi_spawn::ChildFailure> {
         borzoi_spawn::BoundedCommand::new(cmd)
             .timeout(deadline)
+            .output_budget(1 << 20)
             .run()
     }
 

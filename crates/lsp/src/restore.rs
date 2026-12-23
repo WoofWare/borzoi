@@ -871,8 +871,16 @@ fn run_offline_restore(
     run_bounded(project, cmd)
 }
 
+/// The most bytes kept of each of a restore's output pipes: its output is
+/// never read, so this only bounds what a runaway build costs.
+const RESTORE_OUTPUT_BUDGET: u64 = 16 << 20;
+
 fn run_bounded(project: &Path, cmd: Command) -> RunResult {
-    match BoundedCommand::new(cmd).timeout(RESTORE_DEADLINE).run() {
+    match BoundedCommand::new(cmd)
+        .timeout(RESTORE_DEADLINE)
+        .output_budget(RESTORE_OUTPUT_BUDGET)
+        .run()
+    {
         Ok(output) if output.status.success() => RunResult::Succeeded,
         Ok(_) => RunResult::Declined,
         Err(failure) => {
