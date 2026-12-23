@@ -12,7 +12,7 @@
 //! Gated behind the `test-support` feature: nothing at runtime compares against
 //! an oracle.
 
-use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};
+use crate::{AssemblyEnv, EntityHandle, GateInput, MemberIndex, Resolution, ResolvedFile};
 
 /// What the extension-name pass reads off a member head's long-identifier
 /// pattern ([`member_head_name`]).
@@ -385,6 +385,12 @@ pub struct AssemblyDecl {
     /// under its union exactly as it renders a member under its type, and a
     /// type and its module alike. See [`kind_admits`].
     pub kind: Option<String>,
+    /// FCS's value kind for a value or field record, which tells a module's
+    /// `let` from an extension member declared beside it: both are kind
+    /// `member`, in one place, under one name. `None` on our own side, for a
+    /// record of anything else, and wherever the oracle reported none. See
+    /// [`kind_admits`].
+    pub value_kind: Option<ValueKind>,
     /// Whether the record is a **constructor**'s. FCS reports one with kind
     /// `member` and its type's full name, so it is the one `member` record an
     /// entity answer can agree with. Carried apart from
@@ -395,6 +401,20 @@ pub struct AssemblyDecl {
     /// than its rendering — `None` on our own side, and for an oracle use with
     /// no declaring entity. See [`DeclaringEntity`].
     pub structural: Option<StructuralName>,
+}
+
+/// What kind of value FCS says a value or field record is (`fcs-dump`'s
+/// `Value.Kind`, or a census record's `IsMember` and `IsModuleValueOrMember`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    /// A parameter, a pattern binder or a local `let`.
+    Local,
+    /// A module's `let`.
+    Module,
+    /// A member: of a type, or an extension member declared in a module.
+    Member,
+    /// A field of a type.
+    Field,
 }
 
 /// Whether our committed answer `res` names the oracle's assembly declaration
@@ -433,11 +453,14 @@ pub fn assembly_answer_agrees(env: &AssemblyEnv, res: Resolution, expected: &Ass
 ///   `Module` the projection could only guess at agrees with no record;
 /// - any other entity needs kind `type`, or a constructor's record (kind
 ///   `member`, which FCS names by the constructed type);
-/// - a member needs kind `member` or `field`, and not a constructor's record;
+/// - a member needs kind `member` with FCS's value kind for it
+///   ([`member_value_kind`]), or kind `field` if it is a type's, with value
+///   kind `field` or none; never a constructor's record;
 /// - a union case needs kind `unioncase`.
 ///
 /// Any other kind, or none, is refused, as is every resolution that is not
-/// into an assembly.
+/// into an assembly. A `member` record with no value kind is refused: only
+/// the value kind tells a module's `let` from the extension member beside it.
 pub fn kind_admits(env: &AssemblyEnv, res: Resolution, expected: &AssemblyDecl) -> bool {
     let kind = expected.kind.as_deref();
     match res {
@@ -453,8 +476,18 @@ pub fn kind_admits(env: &AssemblyEnv, res: Resolution, expected: &AssemblyDecl) 
                 kind == Some("type")
             }
         }
-        Resolution::Member { .. } => {
-            !expected.is_constructor && matches!(kind, Some("member" | "field"))
+        Resolution::Member { parent, idx } => {
+            !expected.is_constructor
+                && match kind {
+                    Some("member") => expected.value_kind.is_some_and(|value_kind| {
+                        member_value_kind(env, parent, idx) == Some(value_kind)
+                    }),
+                    Some("field") => {
+                        !env.is_module(parent)
+                            && matches!(expected.value_kind, None | Some(ValueKind::Field))
+                    }
+                    _ => false,
+                }
         }
         Resolution::UnionCase { .. } => !expected.is_constructor && kind == Some("unioncase"),
         Resolution::Local(_)
@@ -462,6 +495,37 @@ pub fn kind_admits(env: &AssemblyEnv, res: Resolution, expected: &AssemblyDecl) 
         | Resolution::EarlierFileType { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => false,
+    }
+}
+
+/// The value kind FCS gives the member `idx` of `parent` in a `member`
+/// record, or `None` where the projection cannot say. A type's member is a
+/// member. A module's is a module value unless it is an extension member
+/// (`type T with member …`), which fsc compiles to a method of the module and
+/// FCS reports as a member: the projection's [`borzoi_assembly::Augmentation`]
+/// says which, and `Possible` says it cannot tell. A module whose F# kind the
+/// projection only guessed ([`AssemblyEnv::is_authoritative_module`]) says
+/// nothing either.
+pub fn member_value_kind(
+    env: &AssemblyEnv,
+    parent: EntityHandle,
+    idx: MemberIndex,
+) -> Option<ValueKind> {
+    if !env.is_module(parent) {
+        return Some(ValueKind::Member);
+    }
+    if !env.is_authoritative_module(parent) {
+        return None;
+    }
+    match env.member_at(parent, idx) {
+        borzoi_assembly::Member::Method(method) => match method.augmentation {
+            borzoi_assembly::Augmentation::No => Some(ValueKind::Module),
+            borzoi_assembly::Augmentation::Certain { .. } => Some(ValueKind::Member),
+            borzoi_assembly::Augmentation::Possible => None,
+        },
+        borzoi_assembly::Member::Field(_)
+        | borzoi_assembly::Member::Property(_)
+        | borzoi_assembly::Member::Event(_) => Some(ValueKind::Module),
     }
 }
 
@@ -474,6 +538,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
             AssemblyDecl {
                 assembly: entity.assembly.name.clone(),
                 kind: None,
+                value_kind: None,
                 is_constructor: false,
                 full_name: env.entity_full_name(handle),
                 leaf: entity_leaf(env, handle).to_string(),
@@ -483,6 +548,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
         Resolution::UnionCase { union, case } => AssemblyDecl {
             assembly: env.entity(union).assembly.name.clone(),
             kind: None,
+            value_kind: None,
             is_constructor: false,
             full_name: format!(
                 "{}.{}",
@@ -497,6 +563,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
             AssemblyDecl {
                 assembly: entity.assembly.name.clone(),
                 kind: None,
+                value_kind: None,
                 is_constructor: false,
                 full_name: format!(
                     "{}.{}",

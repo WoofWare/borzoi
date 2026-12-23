@@ -606,6 +606,7 @@ fn project_resolution_matches_fcs() {
                             full_name: full.clone(),
                             leaf: u.leaf.clone(),
                             kind: u.kind.clone(),
+                            value_kind: u.value_kind,
                             is_constructor: u.is_constructor,
                             structural: u.structural.clone(),
                         };
@@ -738,7 +739,7 @@ fn print_sites(label: &str, sites: &[Site]) {
 /// F# rejects the dotted name, so only another compiler's assembly holds both.
 mod dotted_module {
     use super::{AsmVerdict, assembly_verdict};
-    use borzoi_sema::test_support::{AssemblyDecl, DeclaringEntity, StructuralName};
+    use borzoi_sema::test_support::{AssemblyDecl, DeclaringEntity, StructuralName, ValueKind};
     use borzoi_sema::{AssemblyEnv, Resolution};
 
     fn module(name: &str, values: &[&str]) -> borzoi_assembly::Entity {
@@ -820,6 +821,7 @@ mod dotted_module {
             full_name: "Demo.M.Nested.f".to_string(),
             leaf: "f".to_string(),
             kind: Some("member".to_string()),
+            value_kind: Some(ValueKind::Module),
             is_constructor: false,
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {

@@ -64,6 +64,7 @@ pub mod utf16;
 // crate's `resolve_real_project_diff`, which compares the same two sides on one
 // project; re-exported so this crate's own callers keep naming them here.
 use borzoi_cst::syntax::TextRange;
+use borzoi_sema::test_support::ValueKind as RecordValueKind;
 pub use borzoi_sema::test_support::{DeclaringEntity, StructuralName};
 use serde::{Deserialize, Serialize};
 
@@ -1243,6 +1244,16 @@ pub enum ValueKind {
 }
 
 impl ValueKind {
+    /// This kind as the shared comparator reads it.
+    fn record_kind(self) -> RecordValueKind {
+        match self {
+            Self::Local => RecordValueKind::Local,
+            Self::Module => RecordValueKind::Module,
+            Self::Member => RecordValueKind::Member,
+            Self::Field => RecordValueKind::Field,
+        }
+    }
+
     /// The oracle's own spelling of this kind.
     fn label(self) -> &'static str {
         match self {
@@ -4575,6 +4586,11 @@ fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
         (Some(assembly), Some(full_name)) => Some(AssemblyDecl {
             assembly: assembly.clone(),
             kind: use_.symbol_kind.clone(),
+            value_kind: use_
+                .value
+                .as_ref()
+                .and_then(|value| value.kind)
+                .map(ValueKind::record_kind),
             is_constructor: use_.is_constructor,
             // Our names are logical (`op_Addition`), FCS's rendering is not
             // (`Operators.(+)`): compare in our domain.
@@ -6103,7 +6119,8 @@ mod tests {
     /// An oracle declaration in assembly `Demo`: the name FCS *rendered*, plus
     /// the structural path it reported beside it. `path` is
     /// `(compiled name, arity)` per segment, outermost first. Its kind is
-    /// `member`, which is also a constructor's.
+    /// `member`, which is also a constructor's, and its value kind a type
+    /// member's.
     fn oracle_decl(
         rendered: &str,
         path: &[(&str, usize)],
@@ -6111,6 +6128,7 @@ mod tests {
         is_constructor: bool,
     ) -> AssemblyDecl {
         AssemblyDecl {
+            value_kind: Some(RecordValueKind::Member),
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor,
@@ -6367,6 +6385,7 @@ mod tests {
         let ours = assembly_resolution_decl(&env, res).full_name;
         assert_eq!(ours, "Demo.Outer.Inner");
         let ctor = AssemblyDecl {
+            value_kind: Some(RecordValueKind::Member),
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor: true,
@@ -6407,6 +6426,7 @@ mod tests {
         let ours = assembly_resolution_decl(&env, res).full_name;
         assert_eq!(ours, "Demo.SourceHolder.Case");
         let case = AssemblyDecl {
+            value_kind: Some(RecordValueKind::Member),
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor: false,
@@ -6467,19 +6487,34 @@ mod tests {
         assert!(!kind_admits(&env, res, &unkinded));
     }
 
-    /// Every oracle record sort the table grades: FCS's `SymbolKind`, and
-    /// whether the record is a constructor's (kind `member`, named by its type).
-    const RECORD_SORTS: [(Option<&str>, bool); 10] = [
-        (Some("module"), false),
-        (Some("type"), false),
-        (Some("member"), false),
-        (Some("member"), true),
-        (Some("field"), false),
-        (Some("unioncase"), false),
-        (Some("namespace"), false),
-        (Some("activepatterncase"), false),
-        (Some("genericparameter"), false),
-        (None, false),
+    /// One oracle record sort: FCS's `SymbolKind`, whether the record is a
+    /// constructor's (kind `member`, named by its type), and FCS's value kind.
+    type RecordSort = (Option<&'static str>, bool, Option<RecordValueKind>);
+
+    /// Every oracle record sort the table grades.
+    const RECORD_SORTS: [RecordSort; 15] = [
+        (Some("module"), false, None),
+        (Some("type"), false, None),
+        (Some("member"), false, Some(RecordValueKind::Member)),
+        (Some("member"), false, Some(RecordValueKind::Module)),
+        (Some("member"), false, Some(RecordValueKind::Local)),
+        (Some("member"), false, Some(RecordValueKind::Field)),
+        (Some("member"), false, None),
+        (Some("member"), true, Some(RecordValueKind::Member)),
+        (Some("field"), false, Some(RecordValueKind::Field)),
+        (Some("field"), false, None),
+        (Some("unioncase"), false, None),
+        (Some("namespace"), false, None),
+        (Some("activepatterncase"), false, None),
+        (Some("genericparameter"), false, None),
+        (None, false, None),
+    ];
+
+    /// A type's member: a member, or a field with or without its value kind.
+    const TYPE_MEMBER_SORTS: [RecordSort; 3] = [
+        (Some("member"), false, Some(RecordValueKind::Member)),
+        (Some("field"), false, Some(RecordValueKind::Field)),
+        (Some("field"), false, None),
     ];
 
     /// Our answer `res` against a record of every sort, each with our own
@@ -6490,14 +6525,14 @@ mod tests {
         env: &AssemblyEnv,
         res: Resolution,
         structural: Option<(&str, &[(&str, usize)])>,
-        admitted: &[(Option<&str>, bool)],
+        admitted: &[RecordSort],
     ) {
         let ours = assembly_resolution_decl(env, res).full_name;
         let (rendered, path) = match structural {
             Some((rendered, path)) => (rendered.to_string(), Some(path)),
             None => (ours.clone(), None),
         };
-        for (kind, is_constructor) in RECORD_SORTS {
+        for (kind, is_constructor, value_kind) in RECORD_SORTS {
             let structural = path.map(|path| StructuralName {
                 declaring: DeclaringEntity {
                     namespace: vec!["Demo".to_string()],
@@ -6511,6 +6546,7 @@ mod tests {
                 leaf_arity: None,
             });
             let record = AssemblyDecl {
+                value_kind,
                 assembly: "Demo".to_string(),
                 kind: kind.map(str::to_string),
                 is_constructor,
@@ -6518,16 +6554,16 @@ mod tests {
                 leaf: ours.rsplit('.').next().expect("a leaf").to_string(),
                 structural,
             };
-            let want = admitted.contains(&(kind, is_constructor));
+            let want = admitted.contains(&(kind, is_constructor, value_kind));
             assert_eq!(
                 assembly_answer_agrees(env, res, &record),
                 want,
-                "{ours} against {kind:?} (constructor: {is_constructor})"
+                "{ours} against {kind:?} {value_kind:?} (constructor: {is_constructor})"
             );
             assert_eq!(
                 assembly_resolution_confirms_decl(env, res, &record),
                 want,
-                "reverse: {ours} against {kind:?} (constructor: {is_constructor})"
+                "reverse: {ours} against {kind:?} {value_kind:?} (constructor: {is_constructor})"
             );
         }
     }
@@ -6544,12 +6580,15 @@ mod tests {
             assembly_resolution_decl(&env, module).full_name,
             assembly_resolution_decl(&env, class).full_name
         );
-        assert_sorts_admitted(&env, module, None, &[(Some("module"), false)]);
+        assert_sorts_admitted(&env, module, None, &[(Some("module"), false, None)]);
         assert_sorts_admitted(
             &env,
             class,
             None,
-            &[(Some("type"), false), (Some("member"), true)],
+            &[
+                (Some("type"), false, None),
+                (Some("member"), true, Some(RecordValueKind::Member)),
+            ],
         );
         // On the structural route, a member of the generic `Holder<'T>`,
         // whose rendering no answer of ours matches.
@@ -6558,7 +6597,7 @@ mod tests {
             &env,
             member,
             Some(("Demo.Holder<_>.Empty", &[("Holder`1", 1)])),
-            &[(Some("member"), false), (Some("field"), false)],
+            &TYPE_MEMBER_SORTS,
         );
     }
 
@@ -6593,21 +6632,22 @@ mod tests {
             &env,
             value,
             None,
-            &[(Some("member"), false), (Some("field"), false)],
+            &[(Some("member"), false, Some(RecordValueKind::Module))],
         );
-        assert_sorts_admitted(&env, nested, None, &[(Some("module"), false)]);
+        assert_sorts_admitted(&env, nested, None, &[(Some("module"), false, None)]);
     }
 
     /// A `Module` kind read from an assembly whose F# signature the projection
     /// could not read is fsc's IL marker, a guess at what FCS sees: such an
-    /// entity agrees with no record, of either sort.
+    /// entity agrees with no record, of either sort, and its members with no
+    /// `member` record.
     #[test]
     fn a_module_the_projection_only_guessed_agrees_with_no_record() {
         let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
             borzoi_sema::AssemblyProjectionInput {
                 existence: borzoi_sema::ExistenceInput::Synthetic,
                 path: PathBuf::from("Demo.dll"),
-                roots: vec![fixture_entity("Holder", EntityKind::Module, 0, &[])],
+                roots: vec![fixture_entity("Holder", EntityKind::Module, 0, &["Empty"])],
                 abbreviation_visibility: borzoi_sema::AbbreviationVisibility::Modelled,
                 extension_index_unknowable: false,
                 signature_non_authoritative: true,
@@ -6621,6 +6661,10 @@ mod tests {
         ]);
         let guessed = Resolution::Entity(fixture_handle(&env, "Holder", 0, true));
         assert_sorts_admitted(&env, guessed, None, &[]);
+        // Nor does its member: whether it is a module's value or a type's
+        // member is the guess.
+        let (member, _) = fixture_member(&env, "Holder", 0, true, "Empty");
+        assert_sorts_admitted(&env, member, None, &[]);
     }
 
     /// A union case agrees with a case record alone, whatever else shares its
@@ -6635,12 +6679,12 @@ mod tests {
             union: choice,
             case: env.union_case_index(choice, "Case").expect("Choice.Case"),
         };
-        assert_sorts_admitted(&env, case, None, &[(Some("unioncase"), false)]);
+        assert_sorts_admitted(&env, case, None, &[(Some("unioncase"), false, None)]);
         assert_sorts_admitted(
             &env,
             case,
             Some(("Demo.Choice<_>.Case", &[("Choice`1", 1)])),
-            &[(Some("unioncase"), false)],
+            &[(Some("unioncase"), false, None)],
         );
     }
 
@@ -6653,6 +6697,7 @@ mod tests {
         let module = Resolution::Entity(fixture_handle(&env, "Holder", 0, true));
         for kind in ["member", "field", "type"] {
             let below = AssemblyDecl {
+                value_kind: None,
                 assembly: "Demo".to_string(),
                 kind: Some(kind.to_string()),
                 is_constructor: false,
@@ -6737,6 +6782,7 @@ mod tests {
             .expect("Demo.Outer.Inner");
         let res = Resolution::Entity(inner);
         let nested = |leaf_arity: usize| AssemblyDecl {
+            value_kind: None,
             assembly: "Demo".to_string(),
             kind: Some("type".to_string()),
             is_constructor: false,
@@ -6810,11 +6856,11 @@ mod tests {
         AssemblyEnv::from_entities(vec![m])
     }
 
-    /// A member record of `Demo`, as `uses` reports it: `rendered` beside the
-    /// declaring path and the display leaf.
-    fn member_record(rendered: &str, path: &[(&str, usize)], leaf: &str) -> AssemblyDecl {
+    /// A module value's record in `Demo`, as `uses` reports it: `rendered`
+    /// beside the declaring path and the display leaf.
+    fn value_record(rendered: &str, path: &[(&str, usize)], leaf: &str) -> AssemblyDecl {
         AssemblyDecl {
-            kind: Some("member".to_string()),
+            value_kind: Some(RecordValueKind::Module),
             ..oracle_decl(rendered, path, leaf, false)
         }
     }
@@ -6840,8 +6886,8 @@ mod tests {
             parent: nested,
             idx: env.member(nested, "f").expect("M.Nested.f"),
         };
-        let quoted_record = member_record("Demo.M.``Nested.f``", &[("M", 0)], "``Nested.f``");
-        let plain_record = member_record("Demo.M.Nested.f", &[("M", 0), ("Nested", 0)], "f");
+        let quoted_record = value_record("Demo.M.``Nested.f``", &[("M", 0)], "``Nested.f``");
+        let plain_record = value_record("Demo.M.Nested.f", &[("M", 0), ("Nested", 0)], "f");
         for (res, own, other) in [
             (quoted, &quoted_record, &plain_record),
             (plain, &plain_record, &quoted_record),
@@ -6878,8 +6924,8 @@ mod tests {
             parent,
             idx: env.member(parent, "f").expect("f"),
         };
-        let nested_record = member_record("Demo.M.Nested.f", &[("M", 0), ("Nested", 0)], "f");
-        let dotted_record = member_record("Demo.M.Nested.f", &[("M.Nested", 0)], "f");
+        let nested_record = value_record("Demo.M.Nested.f", &[("M", 0), ("Nested", 0)], "f");
+        let dotted_record = value_record("Demo.M.Nested.f", &[("M.Nested", 0)], "f");
         for (res, own, other) in [
             (value(nested), &nested_record, &dotted_record),
             (value(dotted), &dotted_record, &nested_record),
@@ -6910,8 +6956,8 @@ mod tests {
                 idx: env.member(parent, name).expect("a value"),
             }
         };
-        let quoted_record = member_record("Demo.A.``B.f``", &[("A", 0)], "``B.f``");
-        let dotted_record = member_record("Demo.A.B.f", &[("A.B", 0)], "f");
+        let quoted_record = value_record("Demo.A.``B.f``", &[("A", 0)], "``B.f``");
+        let dotted_record = value_record("Demo.A.B.f", &[("A.B", 0)], "f");
         for (res, own, other) in [
             (value("A", "B.f"), &quoted_record, &dotted_record),
             (value("A.B", "f"), &dotted_record, &quoted_record),
@@ -6948,16 +6994,161 @@ mod tests {
         };
         // A rendering no name of ours matches, so that only the structural
         // route is asked.
-        let quoted_record = member_record("Demo.C<>.``Nested.f``", &[("C", 0)], "``Nested.f``");
+        let quoted_record =
+            oracle_decl("Demo.C<>.``Nested.f``", &[("C", 0)], "``Nested.f``", false);
         assert!(!assembly_answer_agrees(&env, res, &quoted_record));
         assert!(!assembly_resolution_confirms_decl(
             &env,
             res,
             &quoted_record
         ));
-        let own_record = member_record("Demo.C<>.Nested.f", &[("C", 0), ("Nested", 0)], "f");
+        let own_record = oracle_decl("Demo.C<>.Nested.f", &[("C", 0), ("Nested", 0)], "f", false);
         assert!(assembly_answer_agrees(&env, res, &own_record));
         assert!(assembly_resolution_confirms_decl(&env, res, &own_record));
+    }
+
+    /// A method of `Demo.M` displayed as `Foo`, compiled `name`, with the given
+    /// augmentation.
+    fn module_method(
+        name: &str,
+        augmentation: borzoi_assembly::Augmentation,
+    ) -> borzoi_assembly::Member {
+        borzoi_assembly::Member::Method(Box::new(borzoi_assembly::MethodLike {
+            val_facts: borzoi_assembly::ValFacts::NotFSharp,
+            definition_range: None,
+            name: name.to_string(),
+            access: borzoi_assembly::Access::Public,
+            signature: borzoi_assembly::MethodSignature {
+                parameters: Vec::new(),
+                return_type: borzoi_assembly::TypeRef::Primitive(borzoi_assembly::Primitive::I4),
+                return_nullability: borzoi_assembly::Nullability::Oblivious,
+            },
+            arg_group_count: Some(1),
+            arg_groups: borzoi_assembly::ArgGroups::Unknowable,
+            is_static: true,
+            is_virtual: false,
+            is_abstract: false,
+            is_constructor: false,
+            module_value: None,
+            is_module_value_binding: false,
+            is_extension_method: false,
+            augmentation,
+            is_final: false,
+            is_newslot: false,
+            is_hide_by_sig: false,
+            generic_parameters: Vec::new(),
+            obsolete: None,
+            experimental: None,
+            sets_required_members: false,
+            compiler_feature_required: Vec::new(),
+            source_name: Some("Foo".to_string()),
+            custom_attrs: Vec::new(),
+            metadata_token: 0,
+            implements: Vec::new(),
+            unclassified_impls: Vec::new(),
+            xml_doc_sig: None,
+            drops_optional_modifier: false,
+            custom_operation: None,
+            has_other_method_impl: false,
+        }))
+    }
+
+    /// A module's `let Foo` and the extension member `Foo` declared beside it
+    /// share a place, a name and FCS's `SymbolKind` (#1367): only the value
+    /// kind tells them apart, `module` against `member`. Each agrees with its
+    /// own record only; an augmentation the projection cannot place agrees
+    /// with neither, and a `member` record with no value kind with nothing.
+    #[test]
+    fn a_module_let_and_a_same_named_extension_member_agree_only_with_their_own_records() {
+        let mut m = fixture_entity("M", EntityKind::Module, 0, &[]);
+        m.members = vec![
+            module_method("Foo", borzoi_assembly::Augmentation::No),
+            module_method(
+                "String.Foo",
+                borzoi_assembly::Augmentation::Certain {
+                    target_typars: Some(0),
+                },
+            ),
+            module_method("Object.Foo", borzoi_assembly::Augmentation::Possible),
+        ];
+        let env = AssemblyEnv::from_entities(vec![m]);
+        let parent = fixture_handle(&env, "M", 0, true);
+        let answer = |augmentation: borzoi_assembly::Augmentation| {
+            let idx = env
+                .member_indices(parent)
+                .find(|idx| {
+                    matches!(env.member_at(parent, *idx),
+                        borzoi_assembly::Member::Method(m) if m.augmentation == augmentation)
+                })
+                .expect("a planted method");
+            Resolution::Member { parent, idx }
+        };
+        let record = |value_kind| AssemblyDecl {
+            value_kind,
+            ..value_record("Demo.M.Foo", &[("M", 0)], "Foo")
+        };
+        let let_ = answer(borzoi_assembly::Augmentation::No);
+        let extension = answer(borzoi_assembly::Augmentation::Certain {
+            target_typars: Some(0),
+        });
+        let possible = answer(borzoi_assembly::Augmentation::Possible);
+        for res in [let_, extension, possible] {
+            assert_eq!(assembly_resolution_decl(&env, res).full_name, "Demo.M.Foo");
+        }
+        for (res, own, other) in [
+            (let_, RecordValueKind::Module, RecordValueKind::Member),
+            (extension, RecordValueKind::Member, RecordValueKind::Module),
+        ] {
+            assert!(assembly_answer_agrees(&env, res, &record(Some(own))));
+            assert!(assembly_resolution_confirms_decl(
+                &env,
+                res,
+                &record(Some(own))
+            ));
+            assert!(!assembly_answer_agrees(&env, res, &record(Some(other))));
+            assert!(!assembly_resolution_confirms_decl(
+                &env,
+                res,
+                &record(Some(other))
+            ));
+        }
+        for value_kind in [
+            None,
+            Some(RecordValueKind::Module),
+            Some(RecordValueKind::Member),
+            Some(RecordValueKind::Field),
+            Some(RecordValueKind::Local),
+        ] {
+            for res in [let_, extension, possible] {
+                if res == possible || value_kind.is_none() {
+                    assert!(!assembly_answer_agrees(&env, res, &record(value_kind)));
+                    assert!(!assembly_resolution_confirms_decl(
+                        &env,
+                        res,
+                        &record(value_kind)
+                    ));
+                }
+            }
+        }
+    }
+
+    /// A static member of a non-generic type and the same-named value of its
+    /// companion module render one name and are both kind `member`; the value
+    /// kind tells them apart (#1367). A type's field agrees with its own
+    /// `field` record whether it carries the value kind `field` (the `uses`
+    /// records) or none (the census records).
+    #[test]
+    fn a_types_static_and_its_modules_value_agree_only_with_their_own_records() {
+        let env = marker_fixture_env();
+        let (class_member, _) = fixture_member(&env, "Holder", 0, false, "Empty");
+        let (module_value, _) = fixture_member(&env, "Holder", 0, true, "Empty");
+        assert_sorts_admitted(&env, class_member, None, &TYPE_MEMBER_SORTS);
+        assert_sorts_admitted(
+            &env,
+            module_value,
+            None,
+            &[(Some("member"), false, Some(RecordValueKind::Module))],
+        );
     }
 
     /// What the identifier comparison must keep accepting: a value FCS renders
@@ -6978,7 +7169,7 @@ mod tests {
             idx: env.member(operators, name).expect("an Operators value"),
         };
         let record = |rendered: &str, display: &str, logical: Option<&str>| {
-            let mut record = member_record("", &[("Operators", 0)], display);
+            let mut record = value_record("", &[("Operators", 0)], display);
             record.full_name = logical_full_name(rendered, display, logical);
             record.leaf = logical_leaf(rendered, display, logical);
             record
@@ -7044,6 +7235,7 @@ mod tests {
             idx: env.member(parent, "field name").expect("R.field name"),
         };
         let record = AssemblyDecl {
+            value_kind: Some(RecordValueKind::Field),
             assembly: "Demo".to_string(),
             kind: Some("field".to_string()),
             is_constructor: false,
@@ -7070,6 +7262,7 @@ mod tests {
         let env = marker_fixture_env();
         let (res, ours) = fixture_member(&env, "Holder", 1, false, "Empty");
         let bare = AssemblyDecl {
+            value_kind: Some(RecordValueKind::Member),
             assembly: "Demo".to_string(),
             kind: Some("member".to_string()),
             is_constructor: false,
@@ -7131,8 +7324,9 @@ mod tests {
         /// without ever equating two different declarations. Stated as a
         /// reference formula over the generated candidate set: an oracle
         /// declaration agrees with our resolution exactly when both name the
-        /// same `Demo.<name>.<member>` **and** our entity is a non-module of the
-        /// declaring entity's arity. The rendering varies freely underneath and
+        /// same `Demo.<name>.<member>`, both are module values or both type
+        /// members, **and**, where the declaring entity is generic, our entity
+        /// is a non-module of its arity. The rendering varies freely underneath and
         /// changes nothing.
         #[test]
         fn certification_never_equates_distinct_declarations(
@@ -7150,9 +7344,13 @@ mod tests {
             let parent = fixture_handle(&env, &ours.name.to_string(), ours.arity, ours.module);
             let idx = env.member(parent, &ours.member.to_string()).expect("planted member");
             let res = Resolution::Member { parent, idx };
-            let our_name = assembly_resolution_decl(&env, res).full_name;
 
             let expected = AssemblyDecl {
+                value_kind: Some(if theirs.module {
+                    RecordValueKind::Module
+                } else {
+                    RecordValueKind::Member
+                }),
                 assembly: "Demo".to_string(),
                 kind: Some("member".to_string()),
                 is_constructor: false,
@@ -7169,17 +7367,17 @@ mod tests {
                 }),
             };
             let same_declaration = ours.name == theirs.name && ours.member == theirs.member;
-            // A *non-generic* declaring entity renders exactly the name we
-            // render, so those agree on the name alone — a rendered name cannot
-            // tell an arity-0 type's member from its companion module's, and
-            // this change does not pretend otherwise (task #39). Where the
-            // oracle's entity is generic the rendering can never match, so
-            // agreement is the certification's alone: our entity must be a
-            // non-module of that arity.
+            // A module's value and a type's member are told apart by FCS's
+            // value kind, whatever the names. Beyond that, a *non-generic*
+            // declaring entity renders exactly the name we render, so those
+            // agree on the name alone. Where the oracle's entity is generic the
+            // rendering can never match, so agreement is the certification's
+            // alone: our entity must be a non-module of that arity.
             let want = same_declaration
+                && ours.module == theirs.module
                 && (theirs.arity == 0 || (ours.arity == theirs.arity && !ours.module));
             prop_assert_eq!(
-                assembly_full_name_agrees_for(&env, res, &our_name, &expected),
+                assembly_answer_agrees(&env, res, &expected),
                 want,
                 "ours {:?} vs oracle {:?}",
                 ours,
@@ -7615,6 +7813,7 @@ mod tests {
                 range: (30, 35),
                 name: "Value".to_string(),
                 expected: AssemblyDecl {
+                    value_kind: None,
                     assembly: "Synthetic.Assembly".to_string(),
                     kind: None,
                     is_constructor: false,
