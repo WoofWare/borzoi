@@ -202,6 +202,137 @@ fn every_corpus_tree_round_trips() {
     );
 }
 
+/// The census names the construct a type definition is dropped for: each
+/// text's one declaration is dropped for the reason beside it, and no two
+/// constructs share a reason.
+#[test]
+fn a_dropped_type_definition_is_counted_under_its_construct() {
+    let table: [(&str, &[&str]); 23] = [
+        (
+            "type extension",
+            &[
+                "type T with\n    static member A = 1\n",
+                "type T with\n    member _.A = 1\n",
+                "type A.B with\n    member _.A = 1\n",
+            ],
+        ),
+        (
+            "type member: static",
+            &[
+                "type T =\n    { X : int }\n    static member A = 1\n",
+                "type T =\n    | X\n    static member A () = 1\n    member _.B = 1\n",
+                "type T =\n    static member A = 1\n",
+                "type T =\n    abstract A : int\n    static member B = 1\n",
+            ],
+        ),
+        (
+            "type member: instance",
+            &[
+                "type T =\n    { X : int }\n    member _.A = 1\n",
+                "type T =\n    | X\n    member _.A = 1\n    static member B () = 1\n",
+            ],
+        ),
+        (
+            "type member: override",
+            &["type T =\n    { X : int }\n    override _.ToString () = \"\"\n"],
+        ),
+        (
+            "type member: default",
+            &["type T =\n    abstract A : int\n    default _.A = 1\n"],
+        ),
+        (
+            "type member: explicit constructor",
+            &["type T =\n    new () = { }\n"],
+        ),
+        (
+            "type member: primary constructor",
+            &[
+                "type T (x : int)\n",
+                "type T () =\n    let a = 1\n    member _.A = a\n",
+            ],
+        ),
+        (
+            "type parameter constraints",
+            &[
+                "type T<'a when 'a : null> = { X : 'a }\n",
+                "type T<'a when 'a : null> (x : 'a) =\n    member _.A = x\n",
+            ],
+        ),
+        (
+            "type member: let",
+            &["type T =\n    | X\n    static let a = 1\n"],
+        ),
+        (
+            "type member: use",
+            &[
+                "type T =\n    use a = f ()\n",
+                "type T =\n    use rec a = f ()\n",
+            ],
+        ),
+        (
+            "type member: do",
+            &["type T =\n    | X\n    static do ignore 1\n"],
+        ),
+        (
+            "type member: val field",
+            &["type T =\n    val X : int\n    new () = { X = 1 }\n"],
+        ),
+        (
+            "type member: inherit",
+            &["type T =\n    inherit I\n    abstract A : int\n"],
+        ),
+        (
+            "type member: interface implementation",
+            &["type T =\n    { X : int }\n    interface I with\n        member _.A = 1\n"],
+        ),
+        (
+            "type member: property with accessors",
+            &["type T =\n    { X : int }\n    member _.A with get () = 1\n"],
+        ),
+        (
+            "type member: auto-property",
+            &["type T =\n    { X : int }\n    static member val A = 1\n"],
+        ),
+        (
+            "type member: abstract slot",
+            &["type T =\n    { X : int }\n    abstract A : int\n"],
+        ),
+        ("type: class … end", &["type T = class end\n"]),
+        (
+            "type: struct … end",
+            &["type T =\n    struct\n        val X : int\n    end\n"],
+        ),
+        (
+            "type: interface … end",
+            &["type T =\n    interface\n        abstract A : int\n    end\n"],
+        ),
+        (
+            "type: abstract slots alone",
+            &["type T =\n    abstract A : int\n    abstract B : int -> int\n"],
+        ),
+        (
+            "record field attributes",
+            &["type T =\n    { X : int\n      [<A>]\n      Y : int }\n"],
+        ),
+        (
+            "record spread in a definition",
+            &["type T = { X : int; ...U }\n"],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (reason, texts) in table {
+        for text in texts {
+            let found = lower_source(text).map(|(_, tally)| (tally.kept, tally.dropped));
+            if found != Ok((0, vec![Decline(reason)])) {
+                wrong.push(format!("{text}  wanted {reason:?}, found {found:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let reasons: BTreeSet<&str> = table.iter().map(|(reason, _)| *reason).collect();
+    assert_eq!(reasons.len(), table.len(), "two constructs share a reason");
+}
+
 /// What the check-level sweep finds of one `.fs` or `.fsx` file.
 struct CheckLevel {
     /// What the file is checked as.
