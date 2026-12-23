@@ -282,3 +282,61 @@ fn the_append_idiom_stays_certain_when_nothing_is_hidden() {
     );
     assert_eq!(parsed.define_constants, vec!["B".to_string()]);
 }
+
+/// A list that reads itself is certain only where each read is a whole
+/// `;`-separated fragment of the new one: while the list is undefined, and
+/// again once an append has written it. What the walk holds lacks the SDK's
+/// symbols, so anything else may build a wrong symbol from what is missing.
+/// `define_list_generative_diff` holds the rule to MSBuild over the real SDK,
+/// and `fsc_defines_grid` to real builds.
+#[test]
+fn a_list_reads_itself_only_as_whole_fragments() {
+    let certain = |writes: &[&str]| {
+        let writes: String = writes
+            .iter()
+            .map(|value| format!("<DefineConstants>{value}</DefineConstants>"))
+            .collect();
+        let body = format!("<PropertyGroup>{writes}</PropertyGroup>");
+        !parse_project("<Project/>", "<Project/>", &[], &[], &body).define_constants_uncertain
+    };
+    for (value, whole) in [
+        ("$(DefineConstants);FOO", true),
+        ("FOO;$(defineconstants)", true),
+        ("FOO; $(DefineConstants)\n;BAR", true),
+        ("$(DefineConstants);$(DefineConstants)", true),
+        ("$(DefineConstants)", true),
+        ("FOO", true),
+        ("", true),
+        ("$(DefineConstants)FOO", false),
+        ("FOO$(DefineConstants)", false),
+        ("$(DefineConstants),FOO", false),
+        ("$(DefineConstants) FOO", false),
+        ("$(DefineConstants)%3bFOO", false),
+        ("$(DefineConstants)%20;FOO", false),
+        ("$(DefineConstants)$(DefineConstants)", false),
+        ("$( DefineConstants );FOO", false),
+        ("$(DefineConstants);$(DefineConstants)FOO", false),
+        ("$(DefineConstants.TrimStart(';'));FOO", false),
+        ("$(DefineConstants.Split(';')[0])", false),
+        (
+            "$([MSBuild]::ValueOrDefault('$(DefineConstants)', 'FOO'))",
+            false,
+        ),
+        (
+            "$([MSBuild]::ValueOrDefault(';$(DefineConstants);', 'FOO'))",
+            false,
+        ),
+    ] {
+        assert_eq!(certain(&[value]), whole, "{value}");
+        assert_eq!(
+            certain(&["$(DefineConstants);MINE", value]),
+            whole,
+            "after an append: {value}"
+        );
+        // A list the project set outright holds nothing of the SDK's. (A
+        // padded reference the walk does not read at all.)
+        if !value.contains("$( ") {
+            assert!(certain(&["MINE", value]), "after an overwrite: {value}");
+        }
+    }
+}

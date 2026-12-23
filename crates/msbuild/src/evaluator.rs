@@ -1285,9 +1285,11 @@ struct State<'r> {
     /// not: [`Self::latch_walk_opaque`] withdraws the set for it.
     define_context: bool,
     /// `true` only while expanding a `<DefineConstants>` *value* (not its
-    /// condition). The `$(DefineConstants)` self-reference exemption
-    /// ([`is_define_self_reference`]) applies only here, and only to the value's
-    /// own read ([`Self::push_undefined_read`]) — the append idiom is a value
+    /// condition) that reads the list only as whole fragments
+    /// ([`reads_list_as_whole_fragments`]). The `$(DefineConstants)`
+    /// self-reference exemptions apply only here, and only to the value's own
+    /// read, of the list while undefined ([`Self::push_undefined_read`]) and
+    /// once written ([`Self::expand_inner`]) — the append idiom is a value
     /// construct; a *condition* referencing `$(DefineConstants)` is a genuine
     /// branch decision that must still flag.
     in_define_value: bool,
@@ -3865,8 +3867,15 @@ impl<'r> State<'r> {
             if writing_property.is_some_and(|dest| dest.eq_ignore_ascii_case(reference)) {
                 // Self-append accumulator idiom: propagate the pin state
                 // (done just above) without re-reporting the root at every
-                // hop.
-                continue;
+                // hop. The define list's root was reported nowhere if an
+                // append was exempt from it, and what the walk holds of the
+                // list lacks the SDK's symbols, so there only a value that
+                // reads it as whole fragments is that idiom.
+                if !(self.define_context && is_define_self_reference(reference))
+                    || self.in_define_value
+                {
+                    continue;
+                }
             }
             if let Some(name) = root.undefined_name()
                 && direct_doubted.iter().any(|n| n.eq_ignore_ascii_case(name))
@@ -5085,13 +5094,14 @@ fn walk_property_child_inner(
     // uncertainty `state.expand`/`push` raises here flags
     // `define_constants_uncertain` — except the value's own undefined read of
     // `$(DefineConstants)` (see `is_define_self_reference`), which is
-    // recognised only because `in_define_value` is set: an unsupported
+    // recognised only because `in_define_value` is set, for a value that reads
+    // the list as whole fragments: an unsupported
     // expression / item / metadata ref diverges (residual/refused), an
     // undefined non-self ref may be set in the real build, a property that
     // copied `$(DefineConstants)` may carry another doubt behind that root, and
     // an undefined self-ref matches the define set's view.
     let prev_in_value = state.in_define_value;
-    state.in_define_value = true;
+    state.in_define_value = is_define_self_reference(&name) && reads_list_as_whole_fragments(&raw);
     let value_uses_sdk_taint = state.raw_uses_sdk_package_taint(&raw);
     let expansion = state.expand_property_pass_value(&raw, node.range(), &name);
     state.in_define_value = prev_in_value;
@@ -6122,6 +6132,52 @@ enum DefineAxis {
 /// copy's write, say).
 fn is_define_self_reference(name: &str) -> bool {
     name.eq_ignore_ascii_case("DefineConstants")
+}
+
+/// Whether `value`, written to `<DefineConstants>`, reads the list only as
+/// whole fragments of the new one: of its `;`-separated fragments, each that
+/// mentions `$(DefineConstants)` is that reference and nothing else, whitespace
+/// aside. The list the walk holds is MSBuild's without the SDK's symbols, and
+/// joining whole fragments is what keeps it so. Text beside the reference
+/// (`$(DefineConstants)MINE`, a `,` or an escaped `%3b` for the `;`) joins one
+/// of the SDK's symbols to it, and a function of the list may turn one into a
+/// symbol of the user's.
+fn reads_list_as_whole_fragments(value: &str) -> bool {
+    let mentions = |text: &str| properties::property_references(text).any(is_define_self_reference);
+    // The `;` inside an expression separates nothing, so the expressions are
+    // passed over whole. Text from an opener nothing closes is no fragment of
+    // its own, and is taken with the last.
+    let mut fragments = vec![String::new()];
+    let mut rest = value;
+    for expression in properties::expression_texts(value) {
+        let at = rest
+            .find(expression)
+            .expect("an expression of the value lies in what follows the last");
+        push_fragments(&mut fragments, &rest[..at]);
+        fragments
+            .last_mut()
+            .expect("there is always a last fragment")
+            .push_str(expression);
+        rest = &rest[at + expression.len()..];
+    }
+    push_fragments(&mut fragments, rest);
+    fragments.iter().all(|fragment| {
+        fragment
+            .trim_matches([' ', '\t', '\r', '\n'])
+            .eq_ignore_ascii_case("$(DefineConstants)")
+            || !mentions(fragment)
+    })
+}
+
+/// Continue the last of `fragments` with `text`, beginning another after each
+/// `;` in it.
+fn push_fragments(fragments: &mut Vec<String>, text: &str) {
+    let mut pieces = text.split(';');
+    fragments
+        .last_mut()
+        .expect("there is always a last fragment")
+        .push_str(pieces.next().expect("a split has a first piece"));
+    fragments.extend(pieces.map(str::to_owned));
 }
 
 /// Whether a `<PropertyGroup>` writes `<DefineConstants>` — the trigger for
