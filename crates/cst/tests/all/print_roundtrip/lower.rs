@@ -25,7 +25,7 @@ use borzoi_print::tree::{
     BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
     ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat,
     ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, PatRefusal,
+    ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, Params, ParamsRefusal, Pat,
     Range, RecDecls, RecordField, Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase,
     UnionField, UseBang, UseBinding, UseName,
 };
@@ -51,30 +51,24 @@ fn decline<T>(what: &'static str) -> L<T> {
     Err(Decline(what))
 }
 
-/// What the tree refuses of a pattern site that binds a name twice (FS0038).
-pub const BOUND_TWICE: Decline = Decline("a pattern binding a name twice");
-
-/// What the tree refuses of a pattern site holding an or-pattern whose sides
-/// bind different names (FS0018), and no name twice.
-pub const SIDES_BIND_DIFFERENTLY: Decline =
-    Decline("an or-pattern whose sides bind different names");
-
 /// What the lowering refuses of a prefix operator's application whose
 /// operator is no [`PrefixOperator`]: `?+p`, as the tree's operator names
 /// hold no `?` (#1562), and an operator F# refuses before an operand (`~-p`,
 /// FS1208).
 pub const PREFIX_OPERATOR: Decline = Decline("expr: a prefix operator the tree cannot name");
 
-/// The decline for the tree's refusal of a pattern site.
-pub fn pat_refused(why: PatRefusal) -> Decline {
-    match why {
-        PatRefusal::BoundTwice => BOUND_TWICE,
-        PatRefusal::SidesBindDifferently => SIDES_BIND_DIFFERENTLY,
-    }
-}
+/// What the tree refuses of parameters that spell a name F# gives a
+/// parameter it makes ([`Params::new`]).
+pub const GENERATED_PARAMETER_NAME: Decline =
+    Decline("pat: a parameter spelling a name F# generates");
+
+/// What the tree refuses of parameters where one is `p as x` and they spell
+/// `x` elsewhere ([`Params::new`]).
+pub const ALIAS_SPELLED_ELSEWHERE: Decline =
+    Decline("pat: a parameter's alias spelled by another of the parameters");
 
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
-    LinearPat::new(pat(p)?).map_err(|(why, _)| pat_refused(why))
+    Ok(LinearPat::new(pat(p)?))
 }
 
 /// What the tree has no form for: a unit pattern in parentheses of its own
@@ -100,7 +94,10 @@ fn param<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
 }
 
 fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
-    Params::new(ps).map_err(|(why, _)| pat_refused(why))
+    Params::new(ps).map_err(|(why, _)| match why {
+        ParamsRefusal::GeneratedName(_) => GENERATED_PARAMETER_NAME,
+        ParamsRefusal::AliasSpelledElsewhere(_) => ALIAS_SPELLED_ELSEWHERE,
+    })
 }
 
 /// What lowering a file kept and dropped.
@@ -128,47 +125,6 @@ pub fn lower_file_strict<V: Version>(root: &NormalisedRoot) -> L<ImplFile<V>> {
         Some(&d) => Err(d),
         None => Ok(file),
     }
-}
-
-/// The pattern of `let (p) = …`, `root`'s one declaration, lowered alone,
-/// with no check of the names it binds: how the tree reads `p` wherever it
-/// sits.
-pub fn lone_binding_pattern<V: Version>(root: &NormalisedRoot) -> L<Pat<V>> {
-    let NormalisedRoot::Impl(f) = root else {
-        return decline("signature file");
-    };
-    let [NormalisedModule { decls, .. }] = f.modules.as_slice() else {
-        return decline("file shape");
-    };
-    let [NormalisedDecl::Let { bindings, .. }] = decls.as_slice() else {
-        return decline("not one let");
-    };
-    let [b] = bindings.as_slice() else {
-        return decline("not one binding");
-    };
-    pat(&b.pat)
-}
-
-/// The parameters of `let g = fun p1 … -> …`, `root`'s one declaration,
-/// lowered alone, with no check of the names they bind: how the tree reads
-/// them wherever they sit.
-pub fn lambda_params<V: Version>(root: &NormalisedRoot) -> L<Vec<Pat<V>>> {
-    let NormalisedRoot::Impl(f) = root else {
-        return decline("signature file");
-    };
-    let [NormalisedModule { decls, .. }] = f.modules.as_slice() else {
-        return decline("file shape");
-    };
-    let [NormalisedDecl::Let { bindings, .. }] = decls.as_slice() else {
-        return decline("not one let");
-    };
-    let [b] = bindings.as_slice() else {
-        return decline("not one binding");
-    };
-    let NormalisedExpr::Lambda { args, .. } = &b.expr else {
-        return decline("not a lambda");
-    };
-    args.iter().map(pat).collect()
 }
 
 fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> {
@@ -1208,10 +1164,12 @@ fn comp_binding<V: Version, Ctx: Context>(
                     })
                 })
                 .collect::<L<Vec<_>>>()?;
-            CompItem::LetBang(
-                LetBang::new(bang::<Ctx>()?, pat(&first.pat)?, expr(&first.expr)?, ands)
-                    .map_err(|(why, _)| pat_refused(why))?,
-            )
+            CompItem::LetBang(LetBang::new(
+                bang::<Ctx>()?,
+                pat(&first.pat)?,
+                expr(&first.expr)?,
+                ands,
+            ))
         }
         _ => return decline("comp: binding keyword"),
     })

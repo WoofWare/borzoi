@@ -485,7 +485,7 @@ fn linear<V: Version>((p, bound): (Pat<V>, Bound)) -> Option<(LinearPat<V>, Boun
     if !binds_apart([&p]) {
         return None;
     }
-    Some((LinearPat::new(p).expect(OWN_RULE), bound))
+    Some((LinearPat::new(p), bound))
 }
 
 /// What a constructor is expected to take, as the generator draws only what
@@ -521,7 +521,6 @@ fn annotated<V: Version>(pat: LinearPat<V>, t: &Ty) -> LinearPat<V> {
         pat: Box::new(pat.into_pat()),
         ty: type_of(t),
     })
-    .expect("an annotation binds nothing")
 }
 
 fn vars(bound: &Bound) -> Vec<Var> {
@@ -1094,8 +1093,7 @@ fn binds_nothing<V: Version>(p: &Pat<V>) -> bool {
 /// each part binding nothing redrawn, a binder annotated or joined by `&` to
 /// a pattern binding nothing, the parts of `&`, `|` and a record taken in
 /// either order, and the names bound at one type permuted among their
-/// places. So `p | q` is an or-pattern whose sides bind the same names, which
-/// the tree admits.
+/// places. So `p | q` is an or-pattern whose sides bind the same names.
 fn reshaped<V: Version>(p: &Pat<V>, bound: &Bound, ty: &Ty, sc: &Sc) -> BoxedStrategy<Pat<V>> {
     // Names are permuted only among those of one type and one kind: a
     // variable's name stays one, where `as` takes it.
@@ -1661,9 +1659,8 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                         let test = LinearPat::new(Pat::As {
                             pat: Box::new(Pat::IsInst(named(tested))),
                             alias: alias.clone(),
-                        })
-                        .expect("one name");
-                        let wildcard = LinearPat::new(Pat::Wildcard).expect("no name");
+                        });
+                        let wildcard = LinearPat::new(Pat::Wildcard);
                         Expr::Match {
                             scrutinee: bx(scrutinee),
                             clauses: Vec1::new(
@@ -2624,7 +2621,7 @@ fn item<V: Version, K: Context>(
                                     value,
                                 })
                                 .collect();
-                            let bang = LetBang::new(gate, pat, value, ands).expect(OWN_RULE);
+                            let bang = LetBang::new(gate, pat, value, ands);
                             Some((CompItem::LetBang(bang), s.with(vars(&bound))))
                         })
                     })
@@ -3159,7 +3156,7 @@ fn binding<V: Version>(
             move |t| {
                 value::<V>(&t, &s, d, module_level)
                     .prop_map(|body| {
-                        let wildcard = LinearPat::new(Pat::Wildcard).expect("binds nothing");
+                        let wildcard = LinearPat::new(Pat::Wildcard);
                         (BindingHead::Pattern(wildcard), body, Vec::new())
                     })
             }
@@ -4299,8 +4296,7 @@ fn every_admitted_alias_checks() {
                     pat: LinearPat::new(Pat::As {
                         pat: Box::new(Pat::Wildcard),
                         alias,
-                    })
-                    .expect("an alias alone binds once"),
+                    }),
                     guard: None,
                     result: Expr::Const(Const::Unit),
                 },
@@ -4579,9 +4575,9 @@ fn ors<'a, V: Version>(p: &'a Pat<V>, out: &mut Vec<&'a Pat<V>>) {
     }
 }
 
-/// The or-patterns the generator draws bind names, where the tree admits
-/// them, in shapes and orders that differ between the sides, so that the
-/// checker grades what the tree admits of FS0018's rule rather than `p | p`
+/// The or-patterns the generator draws bind names, where its own rule
+/// admits them ([`binds_apart`]), in shapes and orders that differ between
+/// the sides, so that the checker grades FS0018's rule on more than `p | p`
 /// alone.
 #[test]
 fn or_patterns_bind_names_in_shapes_and_orders_of_their_own() {
@@ -4606,7 +4602,7 @@ fn or_patterns_bind_names_in_shapes_and_orders_of_their_own() {
         let strategy = pat::<DefaultVersion>(ty, &scope, 3, true);
         for _ in 0..500 {
             let (p, _) = strategy.new_tree(&mut runner).expect("a pattern").current();
-            if LinearPat::new(p.clone()).is_err() {
+            if !binds_apart([&p]) {
                 continue;
             }
             let mut found = Vec::new();
@@ -5163,11 +5159,11 @@ const ARGUMENT_CLASSES: [&str; 17] = [
     "under `|`, two arguments before a last that binds",
 ];
 
-/// Every pattern the generator draws that the tree admits binds what the
-/// generator says it binds, and each or-pattern in it has sides binding the
+/// Every pattern the generator draws that binds apart ([`binds_apart`])
+/// binds what the generator says it binds, and each or-pattern in it has sides binding the
 /// same names at the same types, so that F# refuses none of them for its
-/// sides (FS0018, FS0001). The tree refuses no draw for its sides: the
-/// generator draws none whose sides bind different names. And each active
+/// sides (FS0018, FS0001): the generator draws none whose sides bind
+/// different names. And each active
 /// pattern in it is applied to an expression of each parameter's type over
 /// the scope it was drawn in ([`binds_at`], [`is_arg`]), a name there being
 /// a use and no binder, on patterns that hold every class of argument
@@ -5178,7 +5174,6 @@ const ARGUMENT_CLASSES: [&str; 17] = [
 /// census, [`argument_classes`]) reads what the reference does.
 #[test]
 fn every_drawn_or_pattern_has_sides_binding_alike() {
-    use borzoi_print::tree::PatRefusal;
     use borzoi_print::version::DefaultVersion;
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
@@ -5210,13 +5205,12 @@ fn every_drawn_or_pattern_has_sides_binding_alike() {
         let strategy = pat::<DefaultVersion>(ty, &scope, 3, true);
         for _ in 0..2000 {
             let (p, bound) = strategy.new_tree(&mut runner).expect("a pattern").current();
-            match LinearPat::new(p.clone()) {
-                Ok(_) => {}
-                Err((PatRefusal::BoundTwice, _)) => continue,
-                Err((PatRefusal::SidesBindDifferently, _)) => {
-                    failures.push(format!("at {ty:?}, refused for its sides: {p:?}"));
-                    continue;
-                }
+            if !sides_alike(&p) {
+                failures.push(format!("at {ty:?}, refused for its sides: {p:?}"));
+                continue;
+            }
+            if !binds_apart([&p]) {
+                continue;
             }
             let said: BTreeMap<String, Ty> = bound
                 .iter()
@@ -5637,7 +5631,7 @@ fn a_parameter_whose_argument_names_its_binder_is_refused() {
         let strategy = param::<DefaultVersion>(ty, &scope, 2);
         for _ in 0..1000 {
             let (p, bound) = strategy.new_tree(&mut runner).expect("a pattern").current();
-            if LinearPat::new(p.clone()).is_err() {
+            if !binds_apart([&p]) {
                 continue;
             }
             let mut used = BTreeSet::new();
@@ -5682,10 +5676,11 @@ fn a_parameter_whose_argument_names_its_binder_is_refused() {
 /// A function's or a lambda's parameters are not one pattern to F#: it makes
 /// each simple one a lambda's argument and matches the others inside, so an
 /// argument sees what the other parameters bind. Each row of parameters is
-/// pinned as FCS reads it, as text where the tree refuses the row for the
-/// names its first parameter spells, and the generator's filter
+/// pinned as FCS reads the tree's printing of it, and the generator's filter
 /// ([`args_clear_of_binders`]) must keep each out: it refuses every row FCS
-/// refuses, and the one FCS accepts (#1680).
+/// refuses, and the one FCS accepts (#1680). A row the tree refuses
+/// ([`Params::new`], an argument naming its own parameter's alias) is held
+/// to that refusal instead.
 #[test]
 fn an_argument_is_read_in_the_scope_around_its_pattern() {
     use borzoi_print::version::{Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0};
@@ -5786,9 +5781,11 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
         /// FCS's checker refuses them for a type (FS0001): the argument's
         /// `c` is the parameters' `int`.
         Refused,
-        /// The tree refuses them, reserving what the first parameter spells,
-        /// and FCS's checker refuses this text of them for a type.
-        NoTree(&'static str),
+        /// The tree refuses them ([`Params::new`]): F# names the parameter
+        /// `p as c` after its alias, so the argument's `c` is the
+        /// parameter, and with the types alike F# would accept the
+        /// capture.
+        TreeRefuses,
     }
 
     /// Parameters whose argument names what they bind, and how they are
@@ -5814,12 +5811,12 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             (
                 "the parameter after",
                 vec![int(keep()), int(c())],
-                Read::NoTree("ignore (fun (Keep c y : int) (c : int) -> y)"),
+                Read::Refused,
             ),
             (
                 "the parameter after the next",
                 vec![int(keep()), int(Pat::Wildcard), int(c())],
-                Read::NoTree("ignore (fun (Keep c y : int) (_ : int) (c : int) -> y)"),
+                Read::Refused,
             ),
             (
                 "the parameter after, past the first",
@@ -5842,7 +5839,7 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
                     pat: Box::new(keep()),
                     alias: AsAlias::Var(VarName::new(ident("c")).expect("a variable")),
                 })],
-                Read::Refused,
+                Read::TreeRefuses,
             ),
             (
                 "the other element of a tuple annotated whole",
@@ -5877,23 +5874,23 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
                 out.push(format!("at {lang}, in {site}: {errors:?}\n{text}"));
             }
         }
-        // The tree's own refusal, which this test pins beside FCS.
-        let tree_admits =
-            |pats: &[Pat<V>]| Params::new(Vec1::from_vec(pats.to_vec()).expect("one")).is_ok();
         let rows = parameters::<V>();
-        for (names, pats, read) in &rows {
+        for (names, pats, _) in &rows {
             if args_clear_of_binders(pats) {
                 out.push(format!("an argument naming {names} is drawn"));
             }
-            if tree_admits(pats) == matches!(read, Read::NoTree(_)) {
+        }
+        for (names, pats, read) in &rows {
+            let refused = Params::new(Vec1::from_vec(pats.clone()).expect("non-empty")).is_err();
+            if refused != (*read == Read::TreeRefuses) {
                 out.push(format!(
-                    "an argument naming {names}, pinned as {read:?}, against the tree"
+                    "an argument naming {names}, pinned as {read:?}, refused by the tree: {refused}"
                 ));
             }
         }
         let (files, pinned): (Vec<ImplFile<V>>, Vec<_>) = rows
             .iter()
-            .filter(|(_, pats, _)| tree_admits(pats))
+            .filter(|(_, _, read)| *read != Read::TreeRefuses)
             .map(|(names, pats, read)| (lambda_file(pats), (names, read)))
             .unzip();
         let refused_for_a_type =
@@ -5902,25 +5899,11 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
             let as_pinned = match read {
                 Read::Accepted => errors.is_empty(),
                 Read::Refused => refused_for_a_type(&errors),
-                Read::NoTree(_) => unreachable!("the tree admits no such row"),
+                Read::TreeRefuses => unreachable!("filtered out above"),
             };
             if !as_pinned {
                 out.push(format!(
                     "at {lang}, an argument naming {names}, pinned as {read:?}: {errors:?}"
-                ));
-            }
-        }
-        let (names, texts): (Vec<&str>, Vec<String>) = rows
-            .iter()
-            .filter_map(|(names, _, read)| match read {
-                Read::NoTree(text) => Some((*names, (*text).to_owned())),
-                Read::Accepted | Read::Refused => None,
-            })
-            .unzip();
-        for (names, errors) in names.into_iter().zip(check_text_errors(&texts, lang)) {
-            if !refused_for_a_type(&errors) {
-                out.push(format!(
-                    "at {lang}, an argument naming {names}, as text: {errors:?}"
                 ));
             }
         }

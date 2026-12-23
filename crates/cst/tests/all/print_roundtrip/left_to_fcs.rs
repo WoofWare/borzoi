@@ -44,7 +44,7 @@ use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_oracle_harness::manifest::{KEY_SEPARATOR, Manifest, update_requested};
 use borzoi_print::names::{Ident, TyparName};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{DeclRefusal, PatRefusal};
+use borzoi_print::tree::DeclRefusal;
 use borzoi_print::version::{
     LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
@@ -271,7 +271,7 @@ fn rows() -> Vec<Row> {
             "SectionsMayClash",
             "namespace global\ntype X = | A\nnamespace global\n[<CompiledName \"X\">]\ntype Z = | A\n",
         ),
-        // PatRefusal, each at each site.
+        // A name bound twice, and an or-pattern's sides, at each site.
         row("BoundTwice at LinearPat: a let", "let (x, x) = (1, 2)\n"),
         row(
             "BoundTwice at LinearPat: a clause",
@@ -586,6 +586,39 @@ fn rows() -> Vec<Row> {
         row(
             "silent unitVar0: fresh",
             "let f (q : int) = (fun () -> (q : int))\n",
+        ),
+        row(
+            "silent unitVar: captured",
+            "let f (unitVar : int) = async { return (unitVar : int) }\n",
+        ),
+        row(
+            "silent unitVar: fresh",
+            "let f (q : int) = async { return (q : int) }\n",
+        ),
+        row(
+            "issue 1445: an alias in a tuple parameter",
+            "let g (x, (Some y as (x))) = x\n",
+        ),
+        row(
+            "silent alias: captured",
+            "let g (Some x, (Some y as x)) = y\n",
+        ),
+        row("silent alias: fresh", "let g (Some x, (Some y as z)) = y\n"),
+        row(
+            "silent alias, typed: captured",
+            "let g (Some (x : int), (Some (y : string) as x)) = y\n",
+        ),
+        row(
+            "silent alias, typed: fresh",
+            "let g (Some (x : int), (Some (y : string) as z)) = y\n",
+        ),
+        row(
+            "silent alias, curried: captured",
+            "let f a (Some x) (Some y as x) = y\n",
+        ),
+        row(
+            "silent alias, curried: fresh",
+            "let f a (Some x) (Some y as z) = y\n",
         ),
         row(
             "silent op_Addition: captured",
@@ -931,24 +964,6 @@ fn every_decl_refusal() -> Vec<DeclRefusal> {
     ]
 }
 
-/// The row that shows each refusal of a pattern site at each site, and the
-/// decline it shows.
-fn pat_refusal_rows(r: PatRefusal) -> [(&'static str, Decline); 3] {
-    let refused = lower::pat_refused(r);
-    match r {
-        PatRefusal::BoundTwice => [
-            ("BoundTwice at LinearPat: a let", refused),
-            ("BoundTwice at Params", refused),
-            ("BoundTwice at LetBang", refused),
-        ],
-        PatRefusal::SidesBindDifferently => [
-            ("SidesBindDifferently at LinearPat", refused),
-            ("SidesBindDifferently at Params", refused),
-            ("SidesBindDifferently at LetBang", refused),
-        ],
-    }
-}
-
 /// What our lowering makes of a text at a version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Ours {
@@ -1034,7 +1049,22 @@ fn codes(source: &str, lang: LanguageVersion) -> String {
 
 /// Rows at F# 11.0 whose text and printing FCS's checker both accept and
 /// whose check-level comparison is not `same`, each with the reason.
-const LEVEL_DIFFERS: &[(&str, &str)] = &[];
+const LEVEL_DIFFERS: &[(&str, &str)] = &[
+    (
+        "issue 1445: an or-pattern in a tuple, a lambda",
+        LAMBDA_IN_PARENTHESES,
+    ),
+    (
+        "issue 1445: a nested tuple, a lambda",
+        LAMBDA_IN_PARENTHESES,
+    ),
+];
+
+/// Why a lambda a `let` binds compares `differ definitions`: the printer
+/// writes it in parentheses, which moves its compiled shape by itself
+/// (#1570).
+const LAMBDA_IN_PARENTHESES: &str = "the printer writes a lambda a `let` binds in parentheses, \
+     which moves its compiled shape (#1570)";
 
 /// Rows whose text FCS's checker refuses and whose printing it accepts, or
 /// the other way round, each at the version it is so, with the reason.
@@ -1186,11 +1216,12 @@ fn ours_match_the_manifest() {
         let (name, decline) = decl_refusal_row(&r);
         shows(name, decline);
     }
-    for r in [PatRefusal::BoundTwice, PatRefusal::SidesBindDifferently] {
-        for (name, decline) in pat_refusal_rows(r) {
-            shows(name, decline);
-        }
-    }
+    shows("issue 1463: _arg1 alone", lower::GENERATED_PARAMETER_NAME);
+    shows("silent alias: captured", lower::ALIAS_SPELLED_ELSEWHERE);
+    shows(
+        "silent alias, curried: captured",
+        lower::ALIAS_SPELLED_ELSEWHERE,
+    );
     if update_requested() {
         return;
     }

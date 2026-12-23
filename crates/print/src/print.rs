@@ -1613,7 +1613,7 @@ mod tests {
         let function = || {
             Expr::Function(Vec1::new(
                 crate::tree::MatchClause {
-                    pat: LinearPat::new(Pat::Wildcard).unwrap(),
+                    pat: LinearPat::new(Pat::Wildcard),
                     guard: None,
                     result: name("b"),
                 },
@@ -1651,7 +1651,7 @@ mod tests {
         };
         let decl = ModuleDecl::Let(
             ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
-                BindingHead::Pattern(LinearPat::new(some_x).unwrap()),
+                BindingHead::Pattern(LinearPat::new(some_x)),
                 name("y"),
             ))))
             .unwrap(),
@@ -1846,15 +1846,12 @@ mod tests {
     fn a_computation_expressions_statements_are_bare_and_one_per_line() {
         let body = Comp {
             init: vec![
-                CompItem::LetBang(
-                    LetBang::new(
-                        Available,
-                        Pat::Name(LongIdent::single(id("x"))),
-                        name("a"),
-                        Vec::new(),
-                    )
-                    .unwrap(),
-                ),
+                CompItem::LetBang(LetBang::new(
+                    Available,
+                    Pat::Name(LongIdent::single(id("x"))),
+                    name("a"),
+                    Vec::new(),
+                )),
                 CompItem::Stmt(Stmt::DoBang {
                     gate: Available,
                     expr: name("b"),
@@ -1893,8 +1890,7 @@ mod tests {
                 Pat::Name(LongIdent::single(id("x"))),
                 value,
                 vec![and("y", "b"), and("z", "c")],
-            )
-            .unwrap();
+            );
             let body = Comp {
                 init: vec![CompItem::LetBang(let_bang)],
                 last: Stmt::Return {
@@ -2083,7 +2079,7 @@ mod tests {
         let clauses = || {
             Vec1::new(
                 crate::tree::CompClause::<DefaultVersion, InBuilder> {
-                    pat: LinearPat::new(Pat::Name(LongIdent::single(id("p")))).unwrap(),
+                    pat: LinearPat::new(Pat::Name(LongIdent::single(id("p")))),
                     guard: None,
                     body: ret("a"),
                 },
@@ -2139,7 +2135,7 @@ mod tests {
                 body: body(),
             },
             Stmt::ForEach {
-                pat: LinearPat::new(Pat::Name(LongIdent::single(id("i")))).unwrap(),
+                pat: LinearPat::new(Pat::Name(LongIdent::single(id("i")))),
                 source: ForSource::Expr(name("e")),
                 body: body(),
             },
@@ -2195,15 +2191,12 @@ mod tests {
                 name: crate::tree::UseName::Named(ValueName::Ident(id("y"))),
                 value: name("e"),
             }),
-            CompItem::LetBang(
-                LetBang::new(
-                    Available,
-                    Pat::Name(LongIdent::single(id("y"))),
-                    name("e"),
-                    Vec::new(),
-                )
-                .unwrap(),
-            ),
+            CompItem::LetBang(LetBang::new(
+                Available,
+                Pat::Name(LongIdent::single(id("y"))),
+                name("e"),
+                Vec::new(),
+            )),
             CompItem::UseBang(crate::tree::UseBang {
                 gate: Available,
                 name: crate::tree::UseName::Named(ValueName::Ident(id("y"))),
@@ -2336,7 +2329,7 @@ mod tests {
     #[test]
     fn each_clause_with_and_finally_starts_a_line_in_its_statements_column() {
         let clause = |p: &str, r: &str| crate::tree::CompClause::<DefaultVersion, InBuilder> {
-            pat: LinearPat::new(Pat::Name(LongIdent::single(id(p)))).unwrap(),
+            pat: LinearPat::new(Pat::Name(LongIdent::single(id(p)))),
             guard: None,
             body: ret(r),
         };
@@ -2409,7 +2402,7 @@ mod tests {
         assert_eq!(let_x(literal), "let x = ([(a); (b)])\n");
         let comprehension = Expr::Array(Some(Box::new(list_comp(CollectionComp::stmt(
             ListStmt::ForEach {
-                pat: LinearPat::new(Pat::Name(LongIdent::single(id("y")))).unwrap(),
+                pat: LinearPat::new(Pat::Name(LongIdent::single(id("y")))),
                 source: ForSource::Expr(name("ys")),
                 body: Box::new(CollectionComp {
                     init: vec![ListItem::Stmt(ListStmt::Yield(name("y")))],

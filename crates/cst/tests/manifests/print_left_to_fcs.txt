@@ -91,66 +91,66 @@ ArrayRank: 33 @ 7.0	text=unparsed; ours=declined(type: array rank)
 ArrayRank: 33 @ 8.0	text=unparsed; ours=declined(type: array rank)
 ArrayRank: 33 @ 9.0	text=unparsed; ours=declined(type: array rank)
 ArrayRank: 33 @ preview	text=unparsed; ours=declined(type: array rank)
-BoundTwice at LetBang @ 10.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 11.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 4.6	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 4.7	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 5.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 6.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 7.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 8.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ 9.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang @ preview	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang: across and! @ 10.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang: across and! @ 11.0	text=FS0038; ours=declined(a pattern binding a name twice)
+BoundTwice at LetBang @ 10.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 11.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 4.6	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 4.7	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 5.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 6.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 7.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 8.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ 9.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang @ preview	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang: across and! @ 10.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang: across and! @ 11.0	text=FS0038; ours=built; printing=FS0038, reads back
 BoundTwice at LetBang: across and! @ 4.6	text=FS3344; ours=declined(comp: and! before its version)
 BoundTwice at LetBang: across and! @ 4.7	text=FS3344; ours=declined(comp: and! before its version)
-BoundTwice at LetBang: across and! @ 5.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang: across and! @ 6.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang: across and! @ 7.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang: across and! @ 8.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang: across and! @ 9.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LetBang: across and! @ preview	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 10.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 11.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 4.6	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 4.7	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 5.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 6.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 7.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 8.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ 9.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a clause @ preview	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 10.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 11.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 4.6	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 4.7	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 5.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 6.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 7.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 8.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ 9.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at LinearPat: a let @ preview	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 10.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 11.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 4.6	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 4.7	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 5.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 6.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 7.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 8.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ 9.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params @ preview	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 10.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 11.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 4.6	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 4.7	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 5.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 6.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 7.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 8.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ 9.0	text=FS0038; ours=declined(a pattern binding a name twice)
-BoundTwice at Params: a lambda @ preview	text=FS0038; ours=declined(a pattern binding a name twice)
+BoundTwice at LetBang: across and! @ 5.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang: across and! @ 6.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang: across and! @ 7.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang: across and! @ 8.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang: across and! @ 9.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LetBang: across and! @ preview	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 10.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 11.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 4.6	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 4.7	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 5.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 6.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 7.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 8.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ 9.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a clause @ preview	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 10.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 11.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 4.6	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 4.7	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 5.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 6.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 7.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 8.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ 9.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at LinearPat: a let @ preview	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 10.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 11.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 4.6	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 4.7	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 5.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 6.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 7.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 8.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ 9.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params @ preview	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 10.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 11.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 4.6	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 4.7	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 5.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 6.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 7.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 8.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ 9.0	text=FS0038; ours=built; printing=FS0038, reads back
+BoundTwice at Params: a lambda @ preview	text=FS0038; ours=built; printing=FS0038, reads back
 CaseNamedAsTester @ 10.0	text=FS0023; ours=declined(type: a union case named as a tester)
 CaseNamedAsTester @ 11.0	text=FS0023; ours=declined(type: a union case named as a tester)
 CaseNamedAsTester @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -341,36 +341,36 @@ SectionsMayClash @ 7.0	text=accepted; ours=built; printing=accepted, reads back
 SectionsMayClash @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 SectionsMayClash @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 SectionsMayClash @ preview	text=accepted; ours=built; printing=accepted, reads back
-SidesBindDifferently at LetBang @ 10.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 11.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 4.6	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 4.7	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 5.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 6.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 7.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 8.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ 9.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LetBang @ preview	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 10.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 11.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 4.6	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 4.7	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 5.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 6.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 7.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 8.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ 9.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at LinearPat @ preview	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 10.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 11.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 4.6	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 4.7	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 5.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 6.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 7.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 8.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ 9.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
-SidesBindDifferently at Params @ preview	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
+SidesBindDifferently at LetBang @ 10.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 11.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 4.6	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 4.7	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 5.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 6.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 7.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 8.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ 9.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LetBang @ preview	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 10.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 11.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 4.6	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 4.7	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 5.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 6.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 7.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 8.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ 9.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at LinearPat @ preview	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 10.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 11.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 4.6	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 4.7	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 5.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 6.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 7.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 8.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ 9.0	text=FS0018; ours=built; printing=FS0018, reads back
+SidesBindDifferently at Params @ preview	text=FS0018; ours=built; printing=FS0018, reads back
 StmtExpr: a = b bare after a let in a builder @ 10.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
 StmtExpr: a = b bare after a let in a builder @ 11.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
 StmtExpr: a = b bare after a let in a builder @ 4.6	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
@@ -871,126 +871,136 @@ issue 1435: nameof as an attribute's argument @ 7.0	text=accepted; ours=built; p
 issue 1435: nameof as an attribute's argument @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1435: nameof as an attribute's argument @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1435: nameof as an attribute's argument @ preview	text=accepted; ours=built; printing=accepted, reads back
-issue 1445: a name before an or-pattern @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a name before an or-pattern @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a nested tuple, a lambda @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: a union case's arguments @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1445: an or-pattern in a tuple, a lambda @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: an active pattern with no result, or @ 10.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 11.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 4.6	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 4.7	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 5.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 6.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 7.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 8.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ 9.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: an active pattern with no result, or @ preview	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1449: nameof @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 4.6	text=FS0038 FS0039; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 4.7	text=FS0038 FS0039; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1449: nameof @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: a caseless initial @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1457: an unsure initial, or @ 10.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 11.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 4.6	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 4.7	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 5.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 6.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 7.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 8.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ 9.0	text=accepted; ours=declined(an or-pattern whose sides bind different names)
-issue 1457: an unsure initial, or @ preview	text=accepted; ours=declined(an or-pattern whose sides bind different names)
+issue 1445: a name before an or-pattern @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1445: a name before an or-pattern @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a name before an or-pattern @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1445: a nested tuple @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=differ definitions
+issue 1445: a nested tuple, a lambda @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a nested tuple, a lambda @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1445: a union case's arguments @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: a union case's arguments @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an alias in a tuple parameter @ 10.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+issue 1445: an alias in a tuple parameter @ 11.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+issue 1445: an alias in a tuple parameter @ 4.6	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+issue 1445: an alias in a tuple parameter @ 4.7	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+issue 1445: an alias in a tuple parameter @ 5.0	text=FS3350; ours=declined(pat: a pattern after `as` before F# 6)
+issue 1445: an alias in a tuple parameter @ 6.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+issue 1445: an alias in a tuple parameter @ 7.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+issue 1445: an alias in a tuple parameter @ 8.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+issue 1445: an alias in a tuple parameter @ 9.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+issue 1445: an alias in a tuple parameter @ preview	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+issue 1445: an or-pattern in a tuple @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1445: an or-pattern in a tuple @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=differ definitions
+issue 1445: an or-pattern in a tuple, a lambda @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1445: an or-pattern in a tuple, a lambda @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1449: an active pattern with no result @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1449: an active pattern with no result, or @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: an active pattern with no result, or @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: nameof @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: nameof @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1449: nameof @ 4.6	text=FS0038 FS0039; ours=built; printing=FS0038 FS0039, reads back
+issue 1449: nameof @ 4.7	text=FS0038 FS0039; ours=built; printing=FS0038 FS0039, reads back
+issue 1449: nameof @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: nameof @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: nameof @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: nameof @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: nameof @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1449: nameof @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1457: a caseless initial @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: a caseless initial @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1457: an unsure initial @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1457: an unsure initial, or @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1457: an unsure initial, or @ preview	text=accepted; ours=built; printing=accepted, reads back
 issue 1463: _arg @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1463: _arg @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 issue 1463: _arg @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -1001,116 +1011,116 @@ issue 1463: _arg @ 7.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1463: _arg @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1463: _arg @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1463: _arg @ preview	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: _arg0 @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg0 @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg01 @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 alone @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in One @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg1 in a case @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: _arg10 @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar @ 10.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-issue 1463: unitVar @ 4.6	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ 4.7	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ 5.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ 6.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ 7.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ 8.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ 9.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar @ preview	text=accepted; ours=built; printing=accepted, reads back
-issue 1463: unitVar0 @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar0 @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar00 @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar01 @ preview	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 10.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 11.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 4.6	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 4.7	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 5.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 6.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 7.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 8.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ 9.0	text=accepted; ours=declined(a pattern binding a name twice)
-issue 1463: unitVar10 @ preview	text=accepted; ours=declined(a pattern binding a name twice)
+issue 1463: _arg0 @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1463: _arg0 @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg0 @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1463: _arg01 @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg01 @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: _arg1 alone @ 10.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 11.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 4.6	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 4.7	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 5.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 6.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 7.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 8.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ 9.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 alone @ preview	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 10.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 11.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 4.6	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 4.7	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 5.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 6.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 7.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 8.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ 9.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in One @ preview	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 10.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 11.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 4.6	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 4.7	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 5.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 6.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 7.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 8.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ 9.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg1 in a case @ preview	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 10.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 11.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 4.6	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 4.7	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 5.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 6.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 7.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 8.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ 9.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: _arg10 @ preview	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 10.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 11.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 4.6	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 4.7	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 5.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 6.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 7.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 8.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ 9.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar @ preview	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 10.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 11.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 4.6	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 4.7	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 5.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 6.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 7.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 8.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ 9.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar0 @ preview	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar00 @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1463: unitVar00 @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar00 @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1463: unitVar01 @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar01 @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1463: unitVar10 @ 10.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 11.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 4.6	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 4.7	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 5.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 6.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 7.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 8.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ 9.0	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
+issue 1463: unitVar10 @ preview	text=accepted; ours=declined(pat: a parameter spelling a name F# generates)
 issue 1550: Literal on a name @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1550: Literal on a name @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 issue 1550: Literal on a name @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -2261,16 +2271,16 @@ recursive: two modules of one name @ 7.0	text=accepted; ours=built; printing=acc
 recursive: two modules of one name @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
 recursive: two modules of one name @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
 recursive: two modules of one name @ preview	text=FS0037; ours=built; printing=FS0037, reads back
-silent _arg1: captured @ 10.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 11.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 4.6	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 4.7	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 5.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 6.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 7.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 8.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ 9.0	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
-silent _arg1: captured @ preview	text=FS0001 FS0039; ours=declined(a pattern binding a name twice)
+silent _arg1: captured @ 10.0	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 11.0	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 4.6	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 4.7	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 5.0	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 6.0	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 7.0	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 8.0	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ 9.0	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
+silent _arg1: captured @ preview	text=FS0001 FS0039; ours=declined(pat: a parameter spelling a name F# generates)
 silent _arg1: fresh @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 silent _arg1: fresh @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 silent _arg1: fresh @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -2281,6 +2291,66 @@ silent _arg1: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads ba
 silent _arg1: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 silent _arg1: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 silent _arg1: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: captured @ 10.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 11.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 4.6	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 4.7	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 5.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 6.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 7.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 8.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ 9.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: captured @ preview	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, curried: fresh @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+silent alias, curried: fresh @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, curried: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: captured @ 10.0	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 11.0	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 4.6	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 4.7	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 5.0	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 6.0	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 7.0	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 8.0	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ 9.0	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: captured @ preview	text=FS0001; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias, typed: fresh @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+silent alias, typed: fresh @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias, typed: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
+silent alias: captured @ 10.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 11.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 4.6	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 4.7	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 5.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 6.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 7.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 8.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ 9.0	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: captured @ preview	text=accepted; ours=declined(pat: a parameter's alias spelled by another of the parameters)
+silent alias: fresh @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+silent alias: fresh @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+silent alias: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
 silent op_Addition: captured @ 10.0	text=accepted; ours=declined(module: a value whose name starts op_)
 silent op_Addition: captured @ 11.0	text=accepted; ours=declined(module: a value whose name starts op_)
 silent op_Addition: captured @ 4.6	text=accepted; ours=declined(module: a value whose name starts op_)
@@ -2301,16 +2371,16 @@ silent op_Addition: fresh @ 7.0	text=FS0001; ours=built; printing=FS0001, reads 
 silent op_Addition: fresh @ 8.0	text=FS0001; ours=built; printing=FS0001, reads back
 silent op_Addition: fresh @ 9.0	text=FS0001; ours=built; printing=FS0001, reads back
 silent op_Addition: fresh @ preview	text=FS0001; ours=built; printing=FS0001, reads back
-silent unitVar0: captured @ 10.0	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 11.0	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 4.6	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 4.7	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 5.0	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 6.0	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 7.0	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 8.0	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ 9.0	text=FS0001; ours=declined(a pattern binding a name twice)
-silent unitVar0: captured @ preview	text=FS0001; ours=declined(a pattern binding a name twice)
+silent unitVar0: captured @ 10.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 11.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 4.6	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 4.7	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 5.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 6.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 7.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 8.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ 9.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar0: captured @ preview	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
 silent unitVar0: fresh @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 silent unitVar0: fresh @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 silent unitVar0: fresh @ 4.6	text=accepted; ours=built; printing=accepted, reads back
@@ -2321,3 +2391,23 @@ silent unitVar0: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads
 silent unitVar0: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 silent unitVar0: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 silent unitVar0: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: captured @ 10.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 11.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 4.6	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 4.7	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 5.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 6.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 7.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 8.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ 9.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: captured @ preview	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
+silent unitVar: fresh @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+silent unitVar: fresh @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
