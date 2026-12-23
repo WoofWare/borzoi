@@ -1935,6 +1935,41 @@ mod tests {
     }
 
     #[test]
+    fn invariant_case_mappings_of_ascii_text_are_supported() {
+        let props = map(&[("P", "Net10.0-Windows")]);
+        for (expr, want) in [
+            ("$(P.ToLowerInvariant())", "net10.0-windows"),
+            ("$(P.ToUpperInvariant())", "NET10.0-WINDOWS"),
+            ("$(P.tolowerinvariant())", "net10.0-windows"),
+        ] {
+            let (out, issues) = substitute(expr, &props);
+            assert_eq!(out, want, "{expr}");
+            assert!(issues.is_empty(), "{expr}: {issues:?}");
+        }
+    }
+
+    #[test]
+    fn invariant_case_mappings_decline_outside_ascii_and_with_an_argument() {
+        for (expr, value) in [
+            ("$(P.ToLowerInvariant())", "Café"),
+            ("$(P.ToUpperInvariant())", "straße"),
+            ("$(P.ToLowerInvariant('x'))", "ABC"),
+            ("$(P.ToLowerInvariant)", "ABC"),
+            ("$(P.ToLowerInvariant())", "A\\B"),
+        ] {
+            let (out, issues) = substitute(expr, &map(&[("P", value)]));
+            assert_eq!(out, expr, "{expr} on {value}");
+            assert_eq!(
+                issues,
+                vec![Issue::Unsupported {
+                    expression: expr.to_string()
+                }],
+                "{expr} on {value}"
+            );
+        }
+    }
+
+    #[test]
     fn trim_start_property_function_rejects_chained_call() {
         let expr = "$(TargetFrameworkVersion.TrimStart('vV').Replace('.', '_'))";
         let (out, issues) = substitute(expr, &map(&[("TargetFrameworkVersion", "v8.0")]));

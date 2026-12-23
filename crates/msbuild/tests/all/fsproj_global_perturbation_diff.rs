@@ -755,6 +755,9 @@ struct CaseCensus {
 struct NameCensus {
     /// Global sets we committed a value under, of [`global_sets`]'s length.
     committed_sets: usize,
+    /// The global sets MSBuild evaluates the project under where we committed
+    /// no value, each as its `Name=value` pairs.
+    undecided_evaluated_sets: Vec<String>,
     /// Global sets where the name was in our table but its provenance was
     /// untrusted — a modelled decline.
     untrusted_sets: usize,
@@ -783,6 +786,15 @@ struct NameCensus {
     /// served commit there fails [`evaluate_both`]'s exactness check against
     /// one of the directories.
     startup_served_absent_sets: usize,
+}
+
+/// A global set as the census prints it: `{Name=value,…}`.
+fn render_globals(globals: &[(String, String)]) -> String {
+    let pairs: Vec<String> = globals
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    format!("{{{}}}", pairs.join(","))
 }
 
 /// The property names some global set in [`global_sets`] assigns.
@@ -1049,6 +1061,14 @@ fn sweep_case(
                     .iter()
                     .filter(|p| p.served.committed.contains_key(*name))
                     .count(),
+                undecided_evaluated_sets: sets
+                    .iter()
+                    .zip(&points)
+                    .filter(|(_, p)| {
+                        p.theirs[0].is_some() && !p.served.committed.contains_key(*name)
+                    })
+                    .map(|(globals, _)| render_globals(globals))
+                    .collect(),
                 untrusted_sets: points
                     .iter()
                     .filter(|p| p.served.untrusted.contains(*name))
@@ -1845,22 +1865,39 @@ fn sdk_chain_properties_are_exact_or_declined_under_every_global_set() {
         // sweep leaves the project's import set undecided: each must commit
         // under every global set MSBuild evaluates the project under
         // (certain-implies-exact already holds the values to MSBuild, and
-        // forbids a commit where it rejects the project).
-        let must_commit: &[&str] = match case.name {
-            "sdk-web" | "sdk-worker" => &["PublishProfileName"],
-            "sdk-visual-studio-version" => &["SeenVisualStudioVersion"],
+        // forbids a commit where it rejects the project). Beside each name, the
+        // global sets it is known to stay undecided under, each a pin.
+        //
+        // Under an empty `Configuration` every SDK project's `PublishDir` holds
+        // a separator run (`bin\\net10.0\publish\`), and the condition in
+        // `Microsoft.NET.Sdk.DefaultItems.targets` that hands it to
+        // `NormalizePath` is a possible rejection, which withdraws the whole
+        // evaluation.
+        const NO_CONFIGURATION: &[&str] = &["{Configuration=}"];
+        let must_commit: &[(&str, &[&str])] = match case.name {
+            "sdk-web" | "sdk-worker" => &[("PublishProfileName", NO_CONFIGURATION)],
+            "sdk-visual-studio-version" => &[("SeenVisualStudioVersion", NO_CONFIGURATION)],
+            // The SDK appends `$(TargetFramework.ToLowerInvariant())\` to the
+            // intermediate path.
+            "sdk-plain" => &[("IntermediateOutputPath", NO_CONFIGURATION)],
             _ => &[],
         };
-        {
-            for &name in must_commit {
-                let committed_sets = census.by_name.get(name).map_or(0, |n| n.committed_sets);
-                assert_eq!(
-                    committed_sets, census.evaluated_sets,
-                    "{}: `{name}` committed under only {committed_sets} of the {} global \
-                     sets MSBuild evaluates the project under",
-                    case.name, census.evaluated_sets
-                );
-            }
+        for &(name, undecided) in must_commit {
+            let ours: Vec<&str> = census
+                .by_name
+                .get(name)
+                .unwrap_or_else(|| panic!("{}: `{name}` is not in the census", case.name))
+                .undecided_evaluated_sets
+                .iter()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(
+                ours, undecided,
+                "{}: `{name}` is undecided under other global sets MSBuild evaluates the \
+                 project under than those pinned (MSBuild rejects it under [{}])",
+                case.name,
+                census.rejected_under.join(" ")
+            );
         }
         if case.name == "sdk-directory-build-props" {
             sidecar_route_live = census
