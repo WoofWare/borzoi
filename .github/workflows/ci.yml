@@ -613,12 +613,12 @@ jobs:
         # stage to wait on a lever worth 1.5% of what the comment claimed.
         run: bash tools/ci/corpus-sweeps.sh sdk-chain-attribution
 
-      - name: Soak the rejection judgement at a fresh seed
+      - name: Soak projects full of hostile texts at a fresh seed
         if: steps.gate.outputs.run == 'true'
-        # `rejection_generative_diff`'s two soaks: generated projects and
-        # conditions at a fresh seed, graded against MSBuild like their
-        # fixed-seed twins. A failure prints the seed that reproduces it.
-        run: bash tools/ci/corpus-sweeps.sh rejection-soak
+        # Generated projects whose conditions and texts MSBuild may throw on,
+        # every value we commit held to MSBuild's. A failure prints the seed
+        # that reproduces it.
+        run: bash tools/ci/corpus-sweeps.sh hostile-text-soak
 
       - name: Soak the element-contents differential at a fresh seed
         if: steps.gate.outputs.run == 'true'

@@ -1,6 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all metadata_property_value_diff::property_values_never_make_the_grammar_throw
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all metadata_property_value_diff::a_metadatums_property_leaves_the_order_msbuild_gives
 plain	owed
 value.blank	owed
 value.boolean-spelling	owed
