@@ -1486,47 +1486,36 @@ pub(crate) fn infer_target_platform_identifier(tfm: &str) -> Option<String> {
 
 /// `[MSBuild]::GetTargetPlatformVersion(tfm, minParts)` — the platform version
 /// of a TFM, `0.0` for a platform-free TFM. Same platform-free-only envelope as
-/// [`infer_target_platform_identifier`]. The min-part count floors at 1
-/// (`minParts == 0` → `"0"`, oracle-pinned) and trailing zeros are trimmed —
-/// the same [`normalize_version_parts`] formatting `GetTargetFrameworkVersion`
-/// uses (whose framework version, being non-zero, never exposes the all-zeros
-/// floor this one does).
+/// [`infer_target_platform_identifier`]. Formatted as
+/// `GetTargetFrameworkVersion`'s is ([`normalize_version_parts`]).
 pub(crate) fn infer_target_platform_version(tfm: &str, min_parts: usize) -> Option<String> {
     if tfm.contains('-') {
         return None;
     }
     infer_target_framework_identifier(tfm)?;
-    Some(normalize_version_parts(
-        vec!["0".to_string(), "0".to_string()],
-        min_parts.max(1),
-    ))
+    Some(normalize_version_parts(vec![0, 0], min_parts))
 }
 
-fn parse_dotted_netframework_version(suffix: &str) -> Option<Vec<String>> {
+fn parse_dotted_netframework_version(suffix: &str) -> Option<Vec<u32>> {
     let version = parse_dotted_version(suffix)?;
-    if matches!(
-        version.first().map(String::as_str),
-        Some("1" | "2" | "3" | "4")
-    ) {
+    // NuGet reads any `net` version below 5 as .NET Framework's, 0 included.
+    if version.first().is_some_and(|major| *major < 5) {
         Some(version)
     } else {
         None
     }
 }
 
-fn parse_compact_netcoreapp_version(suffix: &str) -> Option<Vec<String>> {
+fn parse_compact_netcoreapp_version(suffix: &str) -> Option<Vec<u32>> {
     let version = parse_netframework_version(suffix)?;
-    if matches!(
-        version.first().map(String::as_str),
-        Some("5" | "6" | "7" | "8" | "9")
-    ) {
+    if version.first().is_some_and(|major| *major >= 5) {
         Some(version)
     } else {
         None
     }
 }
 
-fn parse_prefixed_framework_version(suffix: &str) -> Option<Vec<String>> {
+fn parse_prefixed_framework_version(suffix: &str) -> Option<Vec<u32>> {
     if suffix.contains('.') {
         parse_dotted_version(suffix)
     } else {
@@ -1543,44 +1532,52 @@ fn parse_prefixed_version<'a>(tfm: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-fn parse_dotted_version(suffix: &str) -> Option<Vec<String>> {
-    let parts: Vec<String> = suffix.split('.').map(str::to_string).collect();
-    if parts.is_empty()
-        || parts.len() > MAX_TARGET_FRAMEWORK_VERSION_PARTS
-        || parts
-            .iter()
-            .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return None;
-    }
-    Some(parts)
+fn parse_dotted_version(suffix: &str) -> Option<Vec<u32>> {
+    let parts: Vec<u32> = suffix
+        .split('.')
+        .map(parse_version_component)
+        .collect::<Option<_>>()?;
+    (parts.len() <= MAX_TARGET_FRAMEWORK_VERSION_PARTS).then_some(parts)
 }
 
-fn parse_netframework_version(suffix: &str) -> Option<Vec<String>> {
+/// One component of a framework's version, which NuGet reads as a number (`00`
+/// is 0): digits alone, no more than .NET's `int` holds.
+fn parse_version_component(part: &str) -> Option<u32> {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok().filter(|n| *n <= i32::MAX as u32)
+}
+
+fn parse_netframework_version(suffix: &str) -> Option<Vec<u32>> {
     parse_compact_version(suffix)
 }
 
-fn parse_compact_version(suffix: &str) -> Option<Vec<String>> {
+fn parse_compact_version(suffix: &str) -> Option<Vec<u32>> {
     if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let mut parts: Vec<String> = suffix.chars().map(|c| c.to_string()).collect();
+    let mut parts: Vec<u32> = suffix.bytes().map(|b| u32::from(b - b'0')).collect();
     if parts.len() > MAX_TARGET_FRAMEWORK_VERSION_PARTS {
         return None;
     }
     if parts.len() == 1 {
-        parts.push("0".to_string());
+        parts.push(0);
     }
     Some(parts)
 }
 
-fn normalize_version_parts(mut parts: Vec<String>, min_parts: usize) -> String {
-    while parts.len() > min_parts && parts.last().is_some_and(|part| part == "0") {
+/// A version as the target framework functions print it: at least `min_parts`
+/// components and never none, without the trailing zeros past them.
+fn normalize_version_parts(mut parts: Vec<u32>, min_parts: usize) -> String {
+    let min_parts = min_parts.max(1);
+    while parts.len() > min_parts && parts.last() == Some(&0) {
         parts.pop();
     }
     while parts.len() < min_parts {
-        parts.push("0".to_string());
+        parts.push(0);
     }
+    let parts: Vec<String> = parts.iter().map(u32::to_string).collect();
     parts.join(".")
 }
 
