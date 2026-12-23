@@ -113,6 +113,22 @@ pub(crate) fn io_error(failure: Failure) -> std::io::Error {
     std::io::Error::new(failure.kind(), failure)
 }
 
+/// The directory of the project whose assets file is at `assets_path`, as
+/// spelt: the file's grandparent (`<project>/obj/project.assets.json`), and
+/// `.` where that spelling is empty (`obj/project.assets.json`).
+///
+/// NuGet writes a project path relative to the project file, so this is the
+/// base for one, once resolved to its real path. Resolving the assets file
+/// first and taking its grandparent would follow a symlinked `obj` or assets
+/// file into another tree.
+fn spelt_project_directory(assets_path: &Path) -> &Path {
+    match assets_path.parent().and_then(Path::parent) {
+        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
+        Some(dir) => dir,
+        None => assets_path,
+    }
+}
+
 fn resolve_assemblies_impl(
     root_assets_path: &Path,
     dotnet_root: &Path,
@@ -135,6 +151,14 @@ fn resolve_assemblies_impl(
     let mut worklist: Vec<PathBuf> = vec![root_assets_path.to_path_buf()];
 
     while let Some(assets_path) = worklist.pop() {
+        let spelt_project_dir = spelt_project_directory(&assets_path);
+        let project_dir =
+            msbuild_observed::canonicalize(observer, spelt_project_dir).map_err(|e| {
+                ProjectAssetsError::Io {
+                    path: spelt_project_dir.to_path_buf(),
+                    source: io_error(e),
+                }
+            })?;
         let canon = msbuild_observed::canonicalize(observer, &assets_path).map_err(|e| {
             ProjectAssetsError::Io {
                 path: assets_path.clone(),
@@ -156,13 +180,9 @@ fn resolve_assemblies_impl(
                 source: e,
             })?;
         package_folders.get_or_insert_with(|| assets.package_folders.clone());
-        let assets_dir = canon
-            .parent()
-            .expect("assets file has parent")
-            .to_path_buf();
         let refs = match root_tfm {
-            Some(tfm) => enumerate::enumerate_one_for_tfm(&assets, &assets_dir, tfm)?,
-            None => enumerate_one(&assets, &assets_dir)?,
+            Some(tfm) => enumerate::enumerate_one_for_tfm(&assets, &project_dir, tfm)?,
+            None => enumerate_one(&assets, &project_dir)?,
         };
 
         for r in refs {
@@ -797,6 +817,119 @@ mod tests {
             result.project_ref_tfms.get(&canon_b).map(String::as_str),
             Some("net10.0"),
         );
+    }
+
+    /// NuGet writes a recorded project path relative to the project file, so
+    /// the base is the project's directory as spelt, resolved: never the
+    /// grandparent of a symlinked `obj` directory's or assets file's target.
+    /// `ws/P`'s assets record `../Q/Q.fsproj`, which is `ws/Q/Q.fsproj`;
+    /// once `vault/Q/Q.fsproj` exists too, an unrelated project beside the
+    /// link target must not take Q's framework.
+    #[cfg(unix)]
+    #[test]
+    fn recorded_project_paths_are_read_from_the_projects_own_directory() {
+        for link in ["obj", "assets file"] {
+            for decoy in [false, true] {
+                let tmp = TempDir::new().unwrap();
+                let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+                let pkgs = root.join("pkgs");
+                fs::create_dir_all(&pkgs).unwrap();
+                let q = root.join("ws/Q/Q.fsproj");
+                touch(&q);
+                touch(&root.join("ws/P/P.fsproj"));
+                if decoy {
+                    touch(&root.join("vault/Q/Q.fsproj"));
+                }
+                let real_obj = root.join("vault/deep/objP");
+                write_assets(
+                    &real_obj.join("project.assets.json"),
+                    "net10.0",
+                    &pkgs,
+                    &[],
+                    &["../Q/Q.fsproj"],
+                    None,
+                );
+                let obj = root.join("ws/P/obj");
+                match link {
+                    "obj" => std::os::unix::fs::symlink(&real_obj, &obj).unwrap(),
+                    _ => {
+                        fs::create_dir_all(&obj).unwrap();
+                        std::os::unix::fs::symlink(
+                            real_obj.join("project.assets.json"),
+                            obj.join("project.assets.json"),
+                        )
+                        .unwrap();
+                    }
+                }
+                let result = resolve_assemblies_root_only(
+                    &obj.join("project.assets.json"),
+                    &root.join("dotnet"),
+                    &borzoi_msbuild::observed::Observer::new(),
+                )
+                .expect("resolve_assemblies_root_only");
+                assert_eq!(
+                    result.project_ref_tfms.keys().collect::<Vec<_>>(),
+                    vec![&q],
+                    "a symlinked {link}, decoy {decoy}"
+                );
+            }
+        }
+    }
+
+    /// A project directory reached through a symlink keeps the real
+    /// directory as its base: NuGet drops the references of a restore made
+    /// through the link (`restore.rs`), so recorded paths come from a restore
+    /// of the real directory and are relative to it. `ws/P` links to
+    /// `vault/P`, whose assets record `../Q/Q.fsproj`: that is
+    /// `vault/Q/Q.fsproj`, not the `ws/Q/Q.fsproj` beside the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_project_directory_reads_paths_from_its_real_directory() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let pkgs = root.join("pkgs");
+        fs::create_dir_all(&pkgs).unwrap();
+        let real_q = root.join("vault/Q/Q.fsproj");
+        touch(&real_q);
+        touch(&root.join("ws/Q/Q.fsproj"));
+        touch(&root.join("vault/P/P.fsproj"));
+        write_assets(
+            &root.join("vault/P/obj/project.assets.json"),
+            "net10.0",
+            &pkgs,
+            &[],
+            &["../Q/Q.fsproj"],
+            None,
+        );
+        std::os::unix::fs::symlink(root.join("vault/P"), root.join("ws/P")).unwrap();
+        let result = resolve_assemblies_root_only(
+            &root.join("ws/P/obj/project.assets.json"),
+            &root.join("dotnet"),
+            &borzoi_msbuild::observed::Observer::new(),
+        )
+        .expect("resolve_assemblies_root_only");
+        assert_eq!(
+            result.project_ref_tfms.keys().collect::<Vec<_>>(),
+            vec![&real_q]
+        );
+    }
+
+    #[test]
+    fn the_project_directory_is_the_assets_files_grandparent_as_spelt() {
+        for (assets, dir) in [
+            ("/ws/P/obj/project.assets.json", "/ws/P"),
+            ("P/obj/project.assets.json", "P"),
+            ("./obj/project.assets.json", "."),
+            ("../obj/project.assets.json", ".."),
+            // The empty spelling names no directory the file system can find.
+            ("obj/project.assets.json", "."),
+        ] {
+            assert_eq!(
+                spelt_project_directory(Path::new(assets)).as_os_str(),
+                dir,
+                "{assets}"
+            );
+        }
     }
 
     #[test]
