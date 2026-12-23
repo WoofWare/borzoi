@@ -1052,3 +1052,28 @@ fn a_slice_from_later_in_the_file_has_no_leading_mark() {
         [(Ok(Token::Whitespace), 0..3), (Ok(Token::Ident("x")), 3..4)]
     );
 }
+
+/// FCS's nine `__token_*` words lex as tokens of their own, never as
+/// identifiers (`LexHelpers.fs`' keyword table).
+#[test]
+fn offside_keywords_are_not_identifiers() {
+    for word in [
+        "__token_OBLOCKSEP",
+        "__token_OWITH",
+        "__token_ODECLEND",
+        "__token_OTHEN",
+        "__token_OELSE",
+        "__token_OEND",
+        "__token_ODO",
+        "__token_OLET",
+        "__token_constraint",
+    ] {
+        assert_eq!(toks(word), vec![Token::OffsideKeyword(word)]);
+        let longer = format!("{word}x");
+        assert_eq!(toks(&longer), vec![Token::Ident(&longer)]);
+    }
+    assert_eq!(toks("__token_ODO!"), vec![Token::Ident("__token_ODO!")]);
+    assert_eq!(toks("__token_ODO#"), vec![Token::Ident("__token_ODO#")]);
+    assert_eq!(toks("__token_ODO'"), vec![Token::Ident("__token_ODO'")]);
+    assert_eq!(toks("__token_OFOO"), vec![Token::Ident("__token_OFOO")]);
+}

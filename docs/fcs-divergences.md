@@ -58,6 +58,11 @@ exists.
 - **Shebang `#!` accepted anywhere** — FCS restricts it to line 1; we accept it
   as a comment at any position (Logos can't express the positional anchor, and
   accepting it is harmless). (`4c10d1d`)
+- **Every `__token_*` word is an error** — FCS lexes each of its nine
+  `__token_*` words as the token it names, and its grammar accepts a few uses
+  (`() __token_OBLOCKSEP 1` is `(); 1`, by `seps: OBLOCKSEP`; read from
+  `pars.fsy`, not run). We report an error over every use, on purpose: no real
+  source writes one. (#1412)
 
 ## Lex-filter (offside)
 

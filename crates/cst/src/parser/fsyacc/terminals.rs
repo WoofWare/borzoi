@@ -409,6 +409,20 @@ fn token_terminals(kind: TokenKind, text: &str) -> Vec<&'static str> {
         TokenKind::Tilde => "RESERVED",
         TokenKind::Quote => "QUOTE",
         TokenKind::KeywordString => "KEYWORD_STRING",
+        // Each `__token_*` word is the token it names (LexHelpers.fs's
+        // keyword table).
+        TokenKind::OffsideKeyword => match text {
+            "__token_OBLOCKSEP" => "OBLOCKSEP",
+            "__token_OWITH" => "OWITH",
+            "__token_ODECLEND" => "ODECLEND",
+            "__token_OTHEN" => "OTHEN",
+            "__token_OELSE" => "OELSE",
+            "__token_OEND" => "OEND",
+            "__token_ODO" => "ODO",
+            "__token_OLET" => "OLET",
+            "__token_constraint" => "CONSTRAINT",
+            _ => unreachable!("the lexer makes an OffsideKeyword of the nine words alone"),
+        },
         TokenKind::Ident | TokenKind::QuotedIdent => "IDENT",
         TokenKind::XInt | TokenKind::Int => "INT32",
         TokenKind::XIntSuffixed | TokenKind::IntSuffixed => int_suffix_terminal(text),
