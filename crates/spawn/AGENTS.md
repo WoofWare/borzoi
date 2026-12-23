@@ -6,7 +6,8 @@ The one place in the workspace a child
 process is spawned: the process-global spawn lock (macOS leaks raw pipe
 descriptors between concurrent spawns, which hangs the reader of an *exited*
 child — see the crate docs), and `BoundedCommand`, which runs a child under a
-deadline with its stdin streamed and both output pipes drained. `frame` is a
+deadline and an output budget, with its stdin streamed and both output
+pipes drained. `frame` is a
 length-prefixed codec, and `ResidentChild` keeps a child that answers many
 requests in frames, killing it on any failure. `budget` decides how long
 each of their waits lasts from instants they report, so its tests choose the

@@ -8,7 +8,7 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use borzoi_spawn::{BoundedCommand, ChildFailure};
+use borzoi_spawn::{BoundedCommand, ChildFailure, Pipe};
 
 fn sh(script: &str) -> Command {
     let mut c = Command::new("sh");
@@ -533,4 +533,74 @@ fn a_child_reaped_unwaited_is_lost_and_not_signalled() {
     }
     let (succeeded, text) = run_copy(NAME, copy_for(NAME), Duration::from_secs(300));
     assert!(succeeded, "{text}");
+}
+
+/// The output budget these cases set: 64 KiB.
+const BUDGET: u64 = 64 * 1024;
+
+/// A child that writes without end, to either pipe, is stopped at the
+/// output budget and reported so, naming the pipe, rather than collected to
+/// its deadline; and so is one that ignores `SIGPIPE`, which goes on running
+/// once the pipe is closed, so only a run that watches its drains while the
+/// child runs stops it.
+#[test]
+fn a_child_that_writes_without_end_is_stopped_at_its_output_budget() {
+    for (script, pipe) in [
+        ("while :; do echo x; done", Pipe::Stdout),
+        ("while :; do echo x; done >&2", Pipe::Stderr),
+        ("trap '' PIPE; while :; do echo x; done", Pipe::Stdout),
+        ("trap '' PIPE; while :; do echo x; done >&2", Pipe::Stderr),
+        // The child exits at once, and a descendant that ignores `SIGPIPE`
+        // writes on to one pipe while it holds the other: the give-up must
+        // be seen while the held pipe's output is awaited.
+        (
+            "(trap '' PIPE; while :; do echo x; done >&2) & exit 0",
+            Pipe::Stderr,
+        ),
+        (
+            "(trap '' PIPE; while :; do echo x; done) & exit 0",
+            Pipe::Stdout,
+        ),
+    ] {
+        let err = BoundedCommand::new(sh(script))
+            .output_budget(BUDGET)
+            .timeout(Duration::from_secs(60))
+            .run()
+            .expect_err("the child writes past its budget");
+        assert!(
+            matches!(err, ChildFailure::TooMuchOutput { pipe: p, budget } if p == pipe && budget == BUDGET),
+            "{script}: expected too much output on {pipe:?}, got {err:?}"
+        );
+    }
+}
+
+/// Output of exactly the budget, on either pipe, is still an answer, whole;
+/// a byte more is not.
+#[test]
+fn output_of_exactly_the_budget_is_an_answer() {
+    for redirect in ["", ">&2"] {
+        let script = format!("head -c {BUDGET} /dev/zero {redirect}");
+        let out = BoundedCommand::new(sh(&script))
+            .output_budget(BUDGET)
+            .timeout(Duration::from_secs(60))
+            .run()
+            .unwrap_or_else(|e| panic!("{script}: {e}"));
+        let written = if redirect.is_empty() {
+            &out.stdout
+        } else {
+            &out.stderr
+        };
+        assert_eq!(written.len() as u64, BUDGET, "{script}");
+        assert!(written.iter().all(|&b| b == 0), "{script}");
+        let script = format!("head -c {} /dev/zero {redirect}", BUDGET + 1);
+        let err = BoundedCommand::new(sh(&script))
+            .output_budget(BUDGET)
+            .timeout(Duration::from_secs(60))
+            .run()
+            .expect_err("a byte over the budget");
+        assert!(
+            matches!(err, ChildFailure::TooMuchOutput { .. }),
+            "{script}: {err:?}"
+        );
+    }
 }

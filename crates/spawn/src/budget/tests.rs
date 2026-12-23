@@ -144,6 +144,7 @@ proptest! {
         captures_stderr: bool,
         mut polls in prop::collection::vec(0u64..25_000, 0..6),
         mut collections in prop::collection::vec((0u64..25_000, any::<bool>()), 4),
+        others in prop::collection::vec(prop::option::of(0u64..25_000), 3),
     ) {
         let t0 = Instant::now();
         let budget = Duration::from_millis(budget);
@@ -171,6 +172,17 @@ proptest! {
         order.push(Collection::Stdin);
         for (i, which) in order.into_iter().enumerate() {
             prop_assert_eq!(step, RunStep::Collect(which, expected(t0, budget, now)));
+            // Another pipe's output arriving first, inside an output's wait,
+            // re-issues that wait with what is then left.
+            if let Some(other) = others[i]
+                && which != Collection::Stdin
+            {
+                now = now.max(at(t0, other));
+                prop_assert_eq!(
+                    run.next(now, RunEvent::Other),
+                    RunStep::Collect(which, expected(t0, budget, now))
+                );
+            }
             let (millis, arrives) = collections[i + 1];
             now = now.max(at(t0, millis));
             let event = if arrives { RunEvent::Collected } else { RunEvent::Missed };
@@ -222,4 +234,56 @@ proptest! {
         };
         prop_assert_eq!(exchange.next(responded, event), end);
     }
+}
+
+/// A drain that gives up past the output budget ends the run as too much
+/// output on its pipe, seen in the exit poll while the child runs or as the
+/// awaited collection, before the deadline and at it.
+#[test]
+fn a_drain_that_gives_up_is_too_much_output() {
+    for at in [secs(1), secs(10)] {
+        for pipe in [Pipe::Stdout, Pipe::Stderr] {
+            let t0 = Instant::now();
+            let mut run = Run::new(t0, secs(10), true);
+            run.next(t0, RunEvent::Started);
+            assert_eq!(
+                run.next(t0 + at, RunEvent::GaveUp(pipe)),
+                RunStep::TooMuchOutput(pipe)
+            );
+        }
+        let t0 = Instant::now();
+        let mut run = Run::new(t0, secs(10), true);
+        run.next(t0, RunEvent::Started);
+        run.next(t0, RunEvent::Exited);
+        assert_eq!(
+            run.next(t0 + at, RunEvent::GaveUp(Pipe::Stdout)),
+            RunStep::TooMuchOutput(Pipe::Stdout)
+        );
+        let mut run = Run::new(t0, secs(10), true);
+        run.next(t0, RunEvent::Started);
+        run.next(t0, RunEvent::Exited);
+        run.next(t0, RunEvent::Collected);
+        assert_eq!(
+            run.next(t0 + at, RunEvent::GaveUp(Pipe::Stderr)),
+            RunStep::TooMuchOutput(Pipe::Stderr)
+        );
+    }
+}
+
+/// Another collection's result arriving within a wait re-issues the awaited
+/// collection with what is then left of the deadline.
+#[test]
+fn another_collection_arriving_waits_again_for_what_is_left() {
+    let t0 = Instant::now();
+    let mut run = Run::new(t0, secs(10), true);
+    run.next(t0, RunEvent::Started);
+    run.next(t0 + secs(2), RunEvent::Exited);
+    assert_eq!(
+        run.next(t0 + secs(5), RunEvent::Other),
+        RunStep::Collect(Collection::Stdout, secs(5))
+    );
+    assert_eq!(
+        run.next(t0 + secs(6), RunEvent::Collected),
+        RunStep::Collect(Collection::Stderr, secs(4))
+    );
 }

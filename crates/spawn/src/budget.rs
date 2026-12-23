@@ -12,6 +12,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::Pipe;
+
 /// How often a bounded run polls the child for exit. Coarse enough to stay
 /// invisible in profiles, fine enough that a normal sub-second child adds no
 /// perceptible latency.
@@ -51,6 +53,12 @@ pub(crate) enum RunEvent {
     Collected,
     /// The awaited collection's wait ended with nothing.
     Missed,
+    /// Within the awaited collection's wait, another collection's result
+    /// arrived instead; the awaited one is still to come.
+    Other,
+    /// The drain of this pipe gave up, past the output budget: in the exit
+    /// poll, or as the awaited collection.
+    GaveUp(Pipe),
 }
 
 /// What a bounded run does next.
@@ -63,6 +71,9 @@ pub(crate) enum RunStep {
     /// Kill the child's group and reap the child, then report it wedged
     /// after this budget.
     Wedged(Duration),
+    /// The child wrote past its output budget to this pipe: kill the
+    /// child's group and reap the child, then report that.
+    TooMuchOutput(Pipe),
     /// The child could not be waited for: report it lost, signalling
     /// nothing.
     Lost,
@@ -121,8 +132,16 @@ impl Run {
             (RunPhase::Exit, RunEvent::Running) if left.is_zero() => RunStep::Wedged(self.budget),
             (RunPhase::Exit, RunEvent::Running) => RunStep::Poll(left.min(EXIT_POLL)),
             (RunPhase::Exit, RunEvent::WaitFailed) => RunStep::Lost,
+            (RunPhase::Exit, RunEvent::GaveUp(pipe)) => RunStep::TooMuchOutput(pipe),
+            (
+                RunPhase::Collecting(Collection::Stdout | Collection::Stderr),
+                RunEvent::GaveUp(pipe),
+            ) => RunStep::TooMuchOutput(pipe),
             (RunPhase::Exit, RunEvent::Exited) => RunStep::Collect(Collection::Stdout, left),
             (RunPhase::Collecting(_), RunEvent::Missed) => RunStep::Wedged(self.budget),
+            (RunPhase::Collecting(collection), RunEvent::Other) => {
+                RunStep::Collect(collection, left)
+            }
             (RunPhase::Collecting(Collection::Stdout), RunEvent::Collected)
                 if self.captures_stderr =>
             {
@@ -138,7 +157,9 @@ impl Run {
         self.phase = match step {
             RunStep::Poll(_) => RunPhase::Exit,
             RunStep::Collect(collection, _) => RunPhase::Collecting(collection),
-            RunStep::Wedged(_) | RunStep::Lost | RunStep::Done => RunPhase::Over,
+            RunStep::Wedged(_) | RunStep::TooMuchOutput(_) | RunStep::Lost | RunStep::Done => {
+                RunPhase::Over
+            }
         };
         step
     }
