@@ -154,10 +154,9 @@ impl<'src> Parser<'src> {
         // `let internal f a = …`) *or* a parenthesised operator name
         // (`let private (+) x = …`; `opName` is a `pathOp` alternative). FCS
         // attaches the modifier to the resulting `SynPat.Named` (field 2) /
-        // `SynPat.LongIdent` (field 4) accessibility slot, both elided by the
-        // normaliser; we consume it as a sibling `ACCESS_TOK` (mirroring the
-        // exception / union-case / record-field access sites — a direct token
-        // child, invisible to the node-based pattern projection). The grammar
+        // `SynPat.LongIdent` (field 4) accessibility slot; we consume it as a
+        // sibling `ACCESS_TOK` before the pattern's node (mirroring the
+        // exception / union-case / record-field access sites). The grammar
         // permits access only before a `pathOp`, so `private _` / `private (x)`
         // (a paren *pattern*, not a `pathOp`) / `private 1` have no access
         // production and stay clean errors. FCS's `access underscoreLongIdentPat`
@@ -1129,13 +1128,7 @@ impl<'src> Parser<'src> {
                     // `(h as) next`). The raw stream still surfaces the `)`, so
                     // the rhs bails cleanly — the `AS_PAT` gets no rhs, the `)`
                     // closes the paren, and `next` survives.
-                    if !(self
-                        .next_non_trivia_raw_at_pos()
-                        .as_ref()
-                        .is_some_and(raw_starts_pat_element)
-                        || self.folded_signed_literal_at_cursor())
-                        || !self.try_emit_head_binding_pat_element()
-                    {
+                    if !(self.raw_at_pat_element() && self.try_emit_head_binding_pat_element()) {
                         let span = self
                             .peek()
                             .map(|(_, s)| s.clone())
@@ -1210,8 +1203,8 @@ impl<'src> Parser<'src> {
     /// `headBindingPattern` has no attributes production, so `let x, [<A>] y` is
     /// a parse error).
     ///
-    /// The non-attribute emit is gated on the *raw* next token being a
-    /// [`raw_starts_pat_element`] start, **not** the filtered cursor, to respect
+    /// The non-attribute emit is gated on the *raw* next token starting an
+    /// element ([`Self::raw_at_pat_element`]), **not** the filtered cursor, to respect
     /// the swallowed-`)` invariant: a LexFilter-swallowed `)` is gone from the
     /// filtered stream, so the underlying parsers would otherwise look *past* it
     /// and consume a token belonging to an enclosing construct (e.g. the `next`
@@ -1233,33 +1226,36 @@ impl<'src> Parser<'src> {
             self.emit_attrib_pat(cp, ctx);
             return true;
         }
-        // A sign-folded literal (`1, -1` / `1 :: -1`) is the parser's next
-        // filtered token but shows a bare `Op("-")` in the raw lookahead, so
-        // accept it explicitly; `folded_signed_literal_at_cursor` keeps the
-        // swallowed-`)` guard (it requires the raw cursor to begin at the
-        // literal, not at an earlier closer).
-        let raw = self.next_non_trivia_raw_at_pos();
-        // A per-element access modifier (`a, private b`, `a :: internal b`,
-        // `(a, private b)`) — FCS's `access pathOp` before a tuple/cons/clause/
-        // paren element, not just the head. It is not a pattern *start* (so it is
-        // absent from `raw_starts_pat_element`), but every element emitter homes on
-        // [`Self::try_emit_head_binding_pat_element`] (the `Paren` one via
-        // [`Self::emit_paren_pat_element`]), which consumes it before an ident /
-        // active-pattern / operator `pathOp`; admit it here so that emitter is
-        // reached. A modifier before a non-`pathOp` (`private _`, `private 1`) is
-        // not consumed there and the element still bails — an FCS error on both
-        // sides.
-        let access_before_element =
-            matches!(raw, Some(Token::Private | Token::Internal | Token::Public));
-        if !raw.as_ref().is_some_and(raw_starts_pat_element)
-            && !self.folded_signed_literal_at_cursor()
-            && !access_before_element
-        {
+        if !self.raw_at_pat_element() {
             return false;
         }
         match ctx {
             PatCtx::Paren => self.emit_paren_pat_element(),
             PatCtx::Head | PatCtx::Clause => self.try_emit_head_binding_pat_element(),
+        }
+    }
+
+    /// Whether the *raw* next token starts a pattern element that
+    /// [`Self::try_emit_head_binding_pat_element`] may emit: the gate every
+    /// element after an operator, an `as` or an attribute list takes first, so
+    /// that a swallowed `)` closes its paren.
+    fn raw_at_pat_element(&self) -> bool {
+        match self.next_non_trivia_raw_at_pos() {
+            // An access modifier (`a, private b`, `a as internal b`, `[<A>]
+            // public a`): FCS's `access pathOp`, before any element and not just
+            // the head. It is not a pattern *start* (so it is absent from
+            // `raw_starts_pat_element`), but the element emitter consumes it
+            // before an ident / active-pattern / operator `pathOp`. A modifier
+            // before a non-`pathOp` (`private _`, `private 1`) is not consumed
+            // there and the element still bails, an FCS error on both sides.
+            Some(Token::Private | Token::Internal | Token::Public) => true,
+            Some(raw) if raw_starts_pat_element(&raw) => true,
+            // A sign-folded literal (`1, -1` / `1 :: -1`) is the parser's next
+            // filtered token but shows a bare `Op("-")` in the raw lookahead, so
+            // accept it explicitly; `folded_signed_literal_at_cursor` keeps the
+            // swallowed-`)` guard (it requires the raw cursor to begin at the
+            // literal, not at an earlier closer).
+            _ => self.folded_signed_literal_at_cursor(),
         }
     }
 
@@ -1372,12 +1368,7 @@ impl<'src> Parser<'src> {
         // `Paren`) / `&`(40) / `::`(50) and stopping at `,`(30) / `|`(20) /
         // `as`(10). Verified against FCS.
         let inner_cp = self.builder.checkpoint();
-        let inner_starts = self
-            .next_non_trivia_raw_at_pos()
-            .as_ref()
-            .is_some_and(raw_starts_pat_element)
-            || self.folded_signed_literal_at_cursor();
-        if inner_starts && self.try_emit_head_binding_pat_element() {
+        if self.raw_at_pat_element() && self.try_emit_head_binding_pat_element() {
             self.climb_pat_tail(inner_cp, Self::PAT_BP_COLON, ctx);
         } else {
             let span = self

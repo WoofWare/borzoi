@@ -962,6 +962,25 @@ pub enum NormalisedArgPats {
     NamePatPairs(Vec<(String, NormalisedPat)>),
 }
 
+impl NormalisedPat {
+    /// The pattern itself, under any [`Self::Access`].
+    pub fn under_access(&self) -> &NormalisedPat {
+        match self {
+            NormalisedPat::Access { pat, .. } => pat,
+            pat => pat,
+        }
+    }
+
+    /// The pattern itself, without any [`Self::Access`] around it: a binding's
+    /// head, whose access the binding holds.
+    pub fn without_access(self) -> NormalisedPat {
+        match self {
+            NormalisedPat::Access { pat, .. } => *pat,
+            pat => pat,
+        }
+    }
+}
+
 /// The explicit type-parameter list of a value or member, `<'a, 'b, .. when
 /// …>` — FCS's `SynValTyparDecls(Some typars, canInfer)`. One that declares
 /// nothing, `let f< > x = x`, is a list and not the absence of one: F# gives
@@ -1006,20 +1025,24 @@ pub enum NormalisedPat {
     /// compare it.
     FromParseError(Box<NormalisedPat>),
     /// `SynPat.Named(SynIdent(idText, _), isThisVal=false, accessibility, _)`.
-    /// The single string is the FCS `idText` (backticks stripped). A binding
-    /// head's `accessibility` (`let private x`) is *not* projected here — it is
-    /// read at the binding level ([`NormalisedBinding::access`]), so the pattern
-    /// stays access-agnostic in every context it appears.
+    /// The single string is the FCS `idText` (backticks stripped). Its
+    /// `accessibility` is a [`Self::Access`] around it.
     Named(String),
+    /// The `accessibility` of a [`Self::Named`] or [`Self::LongIdent`], `private
+    /// a`, around the pattern it is written on. A binding head's (`let private
+    /// x`) is not here: it is read at the binding level
+    /// ([`NormalisedBinding::access`]).
+    Access {
+        access: NormalisedAccess,
+        pat: Box<NormalisedPat>,
+    },
     /// `SynPat.LongIdent(longDotId, extraId=None, typars, args, accessibility,
-    /// range)` — function-form binding head / applied union-case pattern. Any
-    /// binding-head `accessibility` (`let private f a`, `private new(…)`) is
-    /// projected at the binding level ([`NormalisedBinding::access`]), not here.
-    /// `head` is the path segments of `longDotId`
-    /// (single-segment for a bare value/function head, multi-segment for a
-    /// dotted union-case path). `typars` is the explicit type-parameter list
-    /// written after the head, if one is ([`NormalisedValTypars`]). `args` is
-    /// FCS's `SynArgPats` — either the
+    /// range)` — function-form binding head / applied union-case pattern. Its
+    /// `accessibility` is a [`Self::Access`] around it. `head` is the path
+    /// segments of `longDotId` (single-segment for a bare value/function head,
+    /// multi-segment for a dotted union-case path). `typars` is the explicit
+    /// type-parameter list written after the head, if one is
+    /// ([`NormalisedValTypars`]). `args` is FCS's `SynArgPats` — either the
     /// curried `Pats` list or the named-field `NamePatPairs` group (see
     /// [`NormalisedArgPats`]).
     LongIdent {
