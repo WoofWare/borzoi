@@ -183,20 +183,19 @@ fn diff_ast_obj_expr_interface_only_deep_indent() {
 }
 
 /// Interface-only with a *second* single-line interface — FCS rejects this
-/// (FS0010 on the second `interface`: a single-line interface-only form admits
-/// only one interface). Our parser is lenient here (the offside check FCS uses
-/// is not replicated), so this is a parser-level lossless-recovery assertion
-/// rather than a clean diff — same class as the documented repeated-separator /
-/// bare-`*` leniencies. The well-formed tree never corrupts; the only gap is the
-/// missing diagnostic.
+/// (FS0010 on the second `interface`: the first interface's `with` block is
+/// still open on the same line). We reject it too, at the member body, which
+/// meets the `interface`; `parser_diff_obj_expr_interface_grid` holds the
+/// recovered trees to FCS's.
 #[test]
-fn obj_expr_interface_only_two_single_line_is_lenient() {
+fn obj_expr_interface_only_two_single_line_is_rejected() {
     let src = "let x = { new System.Object() interface IA with member _.A () = () interface IB with member _.B () = () }\n";
     let parse = parse(src);
+    assert!(!parse.errors.is_empty(), "FCS rejects the second interface");
     assert_eq!(
         parse.root.text().to_string(),
         src,
-        "round-trip must be lossless on the lenient two-interface single-line form",
+        "round-trip must be lossless on the two-interface single-line form",
     );
 }
 
@@ -372,21 +371,22 @@ fn diff_ast_obj_expr_value_binding_then_offside_interface() {
 
 /// A *single-line* value binding immediately followed by `interface …`
 /// (`{ new T() with X = 1 interface I with … }`) is FCS's "Unexpected keyword
-/// 'interface' in object expression" error — the same offside/layout rule that
-/// rejects the second single-line interface (`obj_expr_interface_only_two_single_line_is_lenient`).
-/// We don't replicate that layout check, so we accept it losslessly (an `OBJ_EXPR`
-/// with the binding and the interface) — a documented leniency, same class as the
-/// repeated-separator / single-line-interface ones. The well-formed offside form
-/// above is the clean diff; only the missing diagnostic differs here.
+/// 'interface' in object expression" error: the value block's `OEND` comes only
+/// at the brace, so the `interface` follows an open block. We report it at the
+/// `interface` and still parse the interface, so the tree is an `OBJ_EXPR` with
+/// the binding and the interface. The well-formed offside form above is the
+/// clean diff.
 #[test]
-fn obj_expr_value_binding_single_line_interface_is_lenient() {
+fn obj_expr_value_binding_single_line_interface_is_rejected() {
     let src =
         "let x = { new T() with X = 1 interface IDisposable with member _.Dispose () = () }\n";
     let parse = parse(src);
+    let errors: Vec<_> = parse.errors.iter().map(|e| &src[e.span.clone()]).collect();
+    assert_eq!(errors, ["interface"], "{:?}", parse.errors);
     assert_eq!(
         parse.root.text().to_string(),
         src,
-        "round-trip must be lossless on the lenient single-line value+interface form",
+        "round-trip must be lossless on the single-line value+interface form",
     );
     assert!(
         parse
