@@ -192,6 +192,19 @@ impl State<'_> {
         span: Range<usize>,
         text: u32,
     ) {
+        // A project MSBuild rejects is out of domain (#1779), so that it may
+        // reject this one is no reason to withdraw it. What the walk could not
+        // see or compute at the site is a doubt of its own, marked there.
+        // What stays is a rejection that rests on no judgement of a value: a
+        // file that breaks the loader's schema, and an import of a missing file.
+        if certainty == RejectionCertainty::Possible
+            || !matches!(
+                cause,
+                RejectionCause::Import { .. } | RejectionCause::LoadTime(_)
+            )
+        {
+            return;
+        }
         let replaces = match &self.rejection {
             None => true,
             Some(held) => {

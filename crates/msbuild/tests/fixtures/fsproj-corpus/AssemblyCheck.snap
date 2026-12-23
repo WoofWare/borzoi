@@ -11,11 +11,10 @@ project_references (1):
   ../../src/FSharp.Core/FSharp.Core.fsproj
 package_references (0, uncertain=true):
 framework_references (0):
-diagnostics (7):
+diagnostics (6):
   SdkResolverAbsent { name: "Microsoft.NET.Sdk" }
   UndefinedProperty { name: "FSharpNetCoreProductTargetFramework" }
   UndefinedProperty { name: "EnablePublishReadyToRun" }
   UndefinedProperty { name: "NETCoreSdkRuntimeIdentifier" }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(FSharpCoreShippedPackageVersionValue)" } }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }
