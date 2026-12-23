@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Emit;
 using Microsoft.CodeAnalysis.MSBuild;
+using Microsoft.CodeAnalysis.Text;
+using System.Security.Cryptography;
 
 /// <summary>
 /// Loads csprojs through <see cref="MSBuildWorkspace"/> and drives the
@@ -223,6 +225,10 @@ internal sealed class BuildService
         {
             [topCsprojPath] = loaded.Diagnostics,
         };
+        var projectBytesByPath = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [topCsprojPath] = loaded.ProjectBytes,
+        };
 
         try
         {
@@ -256,6 +262,7 @@ internal sealed class BuildService
                     case ProjectLoadOutcome.LoadedOk lo:
                         workspaces[path] = (ws, lo.Project.Id);
                         loadDiagsByPath[path] = lo.Diagnostics;
+                        projectBytesByPath[path] = lo.ProjectBytes;
                         break;
                     default:
                         ws.Dispose();
@@ -332,6 +339,7 @@ internal sealed class BuildService
             // diagnostics are attached to the call that actually
             // re-derived them.
             var transitiveCompilerDiagnostics = new List<CompilerDiagnosticDto>();
+            var compiledFiles = new List<CompiledFileDto>();
             BuildMetadataOutcome.Built? topBuilt = null;
 
             foreach (var projectCsproj in orderedPaths)
@@ -354,6 +362,7 @@ internal sealed class BuildService
                     ws,
                     pid,
                     projectCsproj,
+                    projectBytesByPath[projectCsproj],
                     emitted,
                     depKeys,
                     cacheRoot,
@@ -363,6 +372,7 @@ internal sealed class BuildService
                 {
                     case BuildMetadataOutcome.Built built:
                         emitted[projectCsproj] = (built.ContentHash, built.MetadataDllPath);
+                        compiledFiles.AddRange(built.CompiledFiles);
                         if (string.Equals(projectCsproj, topCsprojPath, StringComparison.Ordinal))
                         {
                             topBuilt = built;
@@ -421,13 +431,22 @@ internal sealed class BuildService
                 ? Array.Empty<CompilerDiagnosticDto>()
                 : topBuilt.CompilerDiagnostics.Concat(transitiveCompilerDiagnostics).ToArray();
 
+            // Every project's files, by project then path, so the wire
+            // response is deterministic.
+            compiledFiles.Sort((a, b) =>
+            {
+                var byProject = string.CompareOrdinal(a.ProjectPath, b.ProjectPath);
+                return byProject != 0 ? byProject : string.CompareOrdinal(a.Path, b.Path);
+            });
+
             return new BuildMetadataOutcome.Built(
                 topBuilt.MetadataDllPath,
                 topBuilt.ContentHash,
                 topBuilt.FromCache,
                 allCompilerDiagnostics,
                 topBuilt.WorkspaceDiagnostics,
-                transitiveRefs.ToArray());
+                transitiveRefs.ToArray(),
+                compiledFiles.ToArray());
         }
         finally
         {
@@ -467,6 +486,7 @@ internal sealed class BuildService
         MSBuildWorkspace workspace,
         ProjectId pid,
         string csprojPath,
+        byte[] csprojBytes,
         IReadOnlyDictionary<string, (byte[] Key, string DllPath)> emitted,
         IReadOnlyList<(string ProjectPath, byte[] Key)> transitiveKeys,
         string cacheRoot,
@@ -519,7 +539,7 @@ internal sealed class BuildService
         var refreshedProject = solution.GetProject(pid)
             ?? throw new InvalidOperationException(
                 $"Project {pid} disappeared after PE substitution for {csprojPath}");
-        return EmitOrCache(refreshedProject, csprojPath, cacheRoot, transitiveKeys, workspaceDiagnostics);
+        return EmitOrCache(refreshedProject, csprojPath, csprojBytes, cacheRoot, transitiveKeys, workspaceDiagnostics);
     }
 
     /// <summary>
@@ -571,6 +591,21 @@ internal sealed class BuildService
         string csprojPath,
         string cacheRoot,
         IReadOnlyList<(string ProjectPath, byte[] Key)> transitiveProjectKeys,
+        WorkspaceDiagnosticDto[] workspaceDiagnostics) =>
+        EmitOrCache(project, csprojPath, csprojBytes: null, cacheRoot, transitiveProjectKeys, workspaceDiagnostics);
+
+    /// <summary>
+    /// <see cref="EmitOrCache(Project, string, string, IReadOnlyList{ValueTuple{string, byte[]}}, WorkspaceDiagnosticDto[])"/>
+    /// over the project file's bytes as read before MSBuild evaluated it
+    /// (<paramref name="csprojBytes"/>), or, where none are given, as read
+    /// now.
+    /// </summary>
+    private static BuildMetadataOutcome EmitOrCache(
+        Project project,
+        string csprojPath,
+        byte[]? csprojBytes,
+        string cacheRoot,
+        IReadOnlyList<(string ProjectPath, byte[] Key)> transitiveProjectKeys,
         WorkspaceDiagnosticDto[] workspaceDiagnostics)
     {
         var compilation = project.GetCompilationAsync().GetAwaiter().GetResult();
@@ -604,14 +639,19 @@ internal sealed class BuildService
             tolerateErrors: true);
 
         byte[] key;
+        CompiledFileDto[] compiledFiles;
         try
         {
+            // The project file's bytes, read once: the key hashes them, and
+            // the report names their checksum.
+            csprojBytes ??= File.ReadAllBytes(csprojPath);
             key = Cache.ComputeKey(
                 project,
                 compilation,
                 emitOptions,
-                csprojPath,
+                csprojBytes,
                 transitiveProjectKeys);
+            compiledFiles = CompiledFiles(project, csprojPath, csprojBytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -643,7 +683,8 @@ internal sealed class BuildService
                 key,
                 fromCache: true,
                 Array.Empty<CompilerDiagnosticDto>(),
-                workspaceDiagnostics);
+                workspaceDiagnostics,
+                compiledFiles);
         }
 
         try
@@ -655,7 +696,47 @@ internal sealed class BuildService
             return BuildMetadataOutcome.NewCacheUnwritable(prefixDir, ex.Message);
         }
 
-        return Emit(compilation, emitOptions, workspaceDiagnostics, key, finalPath, prefixDir);
+        return Emit(compilation, emitOptions, workspaceDiagnostics, key, finalPath, prefixDir, compiledFiles);
+    }
+
+    /// <summary>
+    /// The files <paramref name="project"/> was compiled from, each with the
+    /// checksum of the bytes used: the project file (<paramref name="csprojBytes"/>,
+    /// as read for the cache key), and each source document, additional file
+    /// and analyzer config file that has a path, by the checksum Roslyn took
+    /// of the text it loaded. Sorted by path.
+    /// </summary>
+    internal static CompiledFileDto[] CompiledFiles(Project project, string csprojPath, byte[] csprojBytes)
+    {
+        var files = new List<CompiledFileDto>
+        {
+            new(csprojPath, csprojPath, "SHA256", Cache.ToHexLower(SHA256.HashData(csprojBytes))),
+        };
+        var documents = project.Documents
+            .Concat(project.AdditionalDocuments)
+            .Concat(project.AnalyzerConfigDocuments);
+        foreach (var document in documents)
+        {
+            if (document.FilePath is not { } path)
+            {
+                continue;
+            }
+            var text = document.GetTextAsync().GetAwaiter().GetResult();
+            var algorithm = text.ChecksumAlgorithm switch
+            {
+                SourceHashAlgorithm.Sha1 => "SHA1",
+                SourceHashAlgorithm.Sha256 => "SHA256",
+                var other => throw new InvalidOperationException(
+                    $"{path} was loaded with checksum algorithm {other}"),
+            };
+            files.Add(new CompiledFileDto(
+                csprojPath,
+                Path.GetFullPath(path),
+                algorithm,
+                Cache.ToHexLower(text.GetChecksum().ToArray())));
+        }
+        files.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+        return files.ToArray();
     }
 
     /// <summary>
@@ -711,6 +792,24 @@ internal sealed class BuildService
 
     private static ProjectLoadOutcome LoadProject(MSBuildWorkspace workspace, string csprojPath)
     {
+        // The project file's bytes, read before MSBuild evaluates it, so that
+        // what is reported compiled is never newer than what was.
+        byte[] projectBytes;
+        try
+        {
+            projectBytes = File.ReadAllBytes(csprojPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ProjectLoadOutcome.LoadFailed(new[]
+            {
+                new WorkspaceDiagnosticDto(
+                    Kind: nameof(WorkspaceDiagnosticKind.Failure),
+                    Message: ex.Message,
+                    FilePath: csprojPath),
+            });
+        }
+
         Project project;
         try
         {
@@ -752,7 +851,8 @@ internal sealed class BuildService
                 Language: project.Language,
                 SourceFileCount: project.Documents.Count(),
                 MetadataReferenceCount: project.MetadataReferences.Count),
-            newDiags);
+            newDiags,
+            projectBytes);
     }
 
     private static BuildMetadataOutcome Emit(
@@ -761,7 +861,8 @@ internal sealed class BuildService
         WorkspaceDiagnosticDto[] workspaceDiagnostics,
         byte[] key,
         string finalPath,
-        string prefixDir)
+        string prefixDir,
+        CompiledFileDto[] compiledFiles)
     {
         // Unique-per-emit temp suffix: two sidecar processes emitting the
         // same csproj must not be able to truncate or rename each other's
@@ -821,7 +922,7 @@ internal sealed class BuildService
             return BuildMetadataOutcome.NewCacheUnwritable(prefixDir, ex.Message);
         }
 
-        return BuildMetadataOutcome.NewBuilt(finalPath, key, fromCache: false, diagnostics, workspaceDiagnostics);
+        return BuildMetadataOutcome.NewBuilt(finalPath, key, fromCache: false, diagnostics, workspaceDiagnostics, compiledFiles);
     }
 
     /// <summary>
@@ -895,7 +996,8 @@ internal abstract record BuildMetadataOutcome
         bool FromCache,
         CompilerDiagnosticDto[] CompilerDiagnostics,
         WorkspaceDiagnosticDto[] WorkspaceDiagnostics,
-        TransitiveProjectRefDto[] TransitiveProjectRefs) : BuildMetadataOutcome;
+        TransitiveProjectRefDto[] TransitiveProjectRefs,
+        CompiledFileDto[] CompiledFiles) : BuildMetadataOutcome;
 
     public sealed record EmitFailed(
         CompilerDiagnosticDto[] CompilerDiagnostics,
@@ -919,14 +1021,16 @@ internal abstract record BuildMetadataOutcome
         byte[] contentHash,
         bool fromCache,
         CompilerDiagnosticDto[] compilerDiagnostics,
-        WorkspaceDiagnosticDto[] workspaceDiagnostics) =>
+        WorkspaceDiagnosticDto[] workspaceDiagnostics,
+        CompiledFileDto[] compiledFiles) =>
         new Built(
             metadataDllPath,
             contentHash,
             fromCache,
             compilerDiagnostics,
             workspaceDiagnostics,
-            Array.Empty<TransitiveProjectRefDto>());
+            Array.Empty<TransitiveProjectRefDto>(),
+            compiledFiles);
 
     public static BuildMetadataOutcome NewBuildFailed(
         CompilerDiagnosticDto[] compilerDiagnostics,
@@ -954,18 +1058,24 @@ internal abstract record BuildMetadataOutcome
 /// </summary>
 internal abstract record ProjectLoadOutcome
 {
+    /// <param name="ProjectBytes">The project file's bytes, read before
+    /// MSBuild evaluated it: what the cache key and the report of what was
+    /// compiled hash. An edit after the read makes them other than the
+    /// file's, which a caller comparing the report with the disk sees.</param>
     public sealed record LoadedOk(
         Project Project,
         LoadedProjectInfo Info,
-        WorkspaceDiagnosticDto[] Diagnostics) : ProjectLoadOutcome;
+        WorkspaceDiagnosticDto[] Diagnostics,
+        byte[] ProjectBytes) : ProjectLoadOutcome;
     public sealed record Failed(WorkspaceDiagnosticDto[] Diagnostics) : ProjectLoadOutcome;
     public sealed record CsprojNotFound(string Path) : ProjectLoadOutcome;
 
     public static ProjectLoadOutcome Loaded(
         Project project,
         LoadedProjectInfo info,
-        WorkspaceDiagnosticDto[] diagnostics) =>
-        new LoadedOk(project, info, diagnostics);
+        WorkspaceDiagnosticDto[] diagnostics,
+        byte[] projectBytes) =>
+        new LoadedOk(project, info, diagnostics, projectBytes);
     public static ProjectLoadOutcome LoadFailed(WorkspaceDiagnosticDto[] diagnostics) =>
         new Failed(diagnostics);
     public static ProjectLoadOutcome NotFound(string path) =>

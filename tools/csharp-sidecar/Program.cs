@@ -31,9 +31,11 @@ internal static class Program
     /// success response (phase 4); 0.4.0 introduces the required
     /// <c>projectTfms</c> field on <c>BuildMetadataParams</c>
     /// (phase 3 of <c>docs/completed/multi-tfm-resolution-plan.md</c>) — the sidecar
-    /// deserialises it but does not yet consume it.
+    /// deserialises it but does not yet consume it; 0.5.0 introduces the
+    /// required <c>compiledFiles</c> field on the <c>buildMetadata</c>
+    /// success response (<see cref="CompiledFileDto"/>).
     /// </summary>
-    private const string ProtocolVersion = "0.4.0";
+    private const string ProtocolVersion = "0.5.0";
 
     /// <summary>
     /// Cache root, relative to <see cref="_workspaceRoot"/>. The plan
@@ -367,7 +369,8 @@ internal static class Program
                     ContentHash: Cache.ToHexLower(built.ContentHash),
                     FromCache: built.FromCache,
                     Diagnostics: built.CompilerDiagnostics,
-                    TransitiveProjectRefs: built.TransitiveProjectRefs);
+                    TransitiveProjectRefs: built.TransitiveProjectRefs,
+                    CompiledFiles: built.CompiledFiles);
                 WriteResultResponse(stdout, idNode, result);
                 break;
         }

@@ -23,7 +23,7 @@ pub use error::SidecarError;
 pub(crate) use process::start_sidecar_with_timeouts;
 pub use process::{SidecarHandle, start_bundled_sidecar, start_sidecar};
 pub use protocol::{
-    BuildMetadataResult, CompilerDiagnostic, DiagnosticPosition, DiagnosticRange, InitializeResult,
-    PROTOCOL_VERSION, SidecarErrorKind, TransitiveProjectRef, WorkspaceDiagnostic,
-    content_hash_hex,
+    BuildMetadataResult, CompiledFile, CompilerDiagnostic, DiagnosticPosition, DiagnosticRange,
+    InitializeResult, PROTOCOL_VERSION, SidecarErrorKind, TransitiveProjectRef,
+    WorkspaceDiagnostic, content_hash_hex,
 };
