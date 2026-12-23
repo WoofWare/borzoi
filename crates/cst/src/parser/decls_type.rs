@@ -1991,7 +1991,12 @@ impl<'src> Parser<'src> {
     /// FCS's "Unexpected keyword 'mutable' in object expression" error and its empty
     /// `bindings`. (`inline X = e`, `inline mutable X = e`, and a non-head
     /// `and mutable Y = e` all *do* lex as `OWITH` and parse here.)
-    pub(super) fn parse_obj_expr_value_bindings(&mut self) {
+    ///
+    /// Returns whether the lex filter has emitted the block's own `OEND`
+    /// before whatever follows (at the brace, an explicit `end`, or a token
+    /// offside of the `with` context, a balancing closer's included): consumed
+    /// here, or right after the last binding's own `OBLOCKEND`.
+    pub(super) fn parse_obj_expr_value_bindings(&mut self) -> bool {
         // Emit the `OWITH` `with` from its raw `Token::With` backing.
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
             self.drain_raw_up_to(with_span.start);
@@ -2018,16 +2023,27 @@ impl<'src> Parser<'src> {
 
         // Consume the closing `OEND` (`Virtual::End`) as a zero-width ERROR — the
         // raw `}` it shadows is recovered by the caller's `bump_swallowed_closer`,
-        // and the brace's `BlockEnd`/`DeclEnd` are left for the enclosing loop. As
-        // with the `and` check above, a binding RHS's own offside `OBLOCKEND` is
-        // already drained inside `parse_binding`, so the cursor reaches the `OEND`
-        // directly (verified by the control-flow / offside-RHS diff tests).
-        if matches!(
-            self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::End)), _))
-        ) {
-            self.builder.token(SyntaxKind::ERROR, "");
-            self.filtered.advance();
+        // and the brace's `BlockEnd`/`DeclEnd` are left for the enclosing loop.
+        // When the last binding's RHS opened an offside block, that block's
+        // `OBLOCKEND` is still at the cursor (`parse_binding` stops before it,
+        // for the enclosing loop), and the `OEND`, if the lex filter has
+        // emitted it, comes right after: the `with` block is closed then too,
+        // and both are left for the caller.
+        match self.peek() {
+            Some((Ok(FilteredToken::Virtual(Virtual::End)), _)) => {
+                self.builder.token(SyntaxKind::ERROR, "");
+                self.filtered.advance();
+                true
+            }
+            Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
+                if self.last_binding_owns_close =>
+            {
+                matches!(
+                    self.filtered.tokens().get(self.filtered.pos() + 1),
+                    Some((Ok(FilteredToken::Virtual(Virtual::End)), _))
+                )
+            }
+            _ => false,
         }
     }
 }
