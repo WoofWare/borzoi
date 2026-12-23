@@ -84,7 +84,8 @@
 //! than SDK 10.0.100, any that could select anything), an install-state
 //! file when the caller cannot say the build process's architecture, a
 //! `userlocal` marker when the caller supplied no
-//! user-local root (we cannot see what a real build would), a host
+//! user-local root (we cannot see what a real build would) or one spelt with a
+//! `.`, a `..`, a doubled separator or bytes that are not UTF-8, a host
 //! SDK version or band directory name outside the spellings
 //! `SdkFeatureBand` (`feature_band.rs`) certifies, a host SDK version with
 //! build metadata or of a band whose rules we do not model, an SDK 8.0.1xx
@@ -705,6 +706,20 @@ fn workload_roots(
     if dotnet_io::file_exists(observer, &marker) {
         match env.user_dotnet_root {
             Some(user_root) => {
+                // The root is one directory to everything that reads it only
+                // where there is nothing to collapse. .NET opens a path as
+                // `Path.GetFullPath` makes it: a `..` takes back the component
+                // before it as text, where the file system follows a link there
+                // first. MSBuild decodes a `%2F` in the path it imports, and
+                // rewrites a `\`, before it collapses that. And .NET reads the
+                // environment as UTF-8, so bytes that are not name another.
+                let collapsed = crate::evaluator::lexically_normal(user_root);
+                if user_root.to_str().is_none() || user_root.as_os_str() != collapsed.as_os_str() {
+                    return Err(unsupported(format!(
+                        "the user-local workload root is not spelt as .NET would spell it: {}",
+                        user_root.display()
+                    )));
+                }
                 // Both gates ask `Directory.Exists`.
                 if user_root != dotnet_root && dotnet_io::directory_exists(observer, user_root) {
                     user = Some(UserRoot {

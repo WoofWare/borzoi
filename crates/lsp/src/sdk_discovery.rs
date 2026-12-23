@@ -494,9 +494,8 @@ impl SdkDiscoveryEnv {
                 .or_else(|| non_empty("HOME"))
                 .map(PathBuf::from)
         } else {
-            non_empty("HOME")
-                .or_else(|| non_empty("USERPROFILE"))
-                .map(PathBuf::from)
+            // Neither .NET nor NuGet reads `USERPROFILE` here.
+            non_empty("HOME").map(PathBuf::from)
         };
         Self {
             // The pure core cannot enumerate the environment (it only has a

@@ -164,6 +164,9 @@ fn plain_project_folds_on(root_variable: &str, band: &str) {
 
     let mut env = SdkDiscoveryEnv::from_process_env();
     env.dotnet_root = Some(dotnet_root);
+    // The install's workloads alone. Nix marks SDK 8.0.1xx's user-local, so what
+    // a developer has in `~/.dotnet` would take part too.
+    env.dotnet_cli_home = Some(root.join("home"));
     let mut workspace = crate::common::workspace(env);
     let mut sema = SemanticState::new();
     let docs = borzoi::vfs::Vfs::new();

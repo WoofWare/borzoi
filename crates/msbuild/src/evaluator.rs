@@ -5985,12 +5985,8 @@ fn package_structural_uncertainty_from_compile(
     }
 }
 
-/// Return the SDK version directory for the canonical .NET SDK
-/// `…/sdk/<version>/Sdks/<name>/Sdk` layout. Only that layout justifies
-/// tolerating shared SDK files outside the specific `Sdks/<name>` subtree (see
-/// [`State::note_sdk_tolerance`]). Case-insensitive, matching the host FS.
 /// `path` with `.` dropped and `..` popped, without asking the file system.
-fn lexically_normal(path: &Path) -> PathBuf {
+pub(crate) fn lexically_normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -6004,6 +6000,10 @@ fn lexically_normal(path: &Path) -> PathBuf {
     out
 }
 
+/// Return the SDK version directory for the canonical .NET SDK
+/// `…/sdk/<version>/Sdks/<name>/Sdk` layout. Only that layout justifies
+/// tolerating shared SDK files outside the specific `Sdks/<name>` subtree (see
+/// [`State::note_sdk_tolerance`]). Case-insensitive, matching the host FS.
 pub(crate) fn dotnet_sdk_version_dir(root: &Path) -> Option<&Path> {
     if !root
         .file_name()

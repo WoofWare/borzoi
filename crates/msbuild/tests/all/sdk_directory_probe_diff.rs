@@ -1664,6 +1664,20 @@ fn add_workload(root: &Path, id: &str) -> PathBuf {
     manifest
 }
 
+/// Homes a user-local install's build is given, as spelt from the case's own
+/// directory, and the home it imports the user's workloads from.
+const HOMES: [(&str, &str); 3] = [
+    // A link, which it keeps.
+    ("home", "home"),
+    // The link, after a `..` that takes back another as text. The file system
+    // follows that one first, to a directory whose parent holds no home.
+    ("far/../home", "home"),
+    // The link, after a `..` that takes back `a%2Fb`. The resolver finds the
+    // manifests in `home`; MSBuild then decodes the `%2F` in the path it imports,
+    // and takes back `b` alone.
+    ("a%2Fb/../home", "a/home"),
+];
+
 /// A build knows its SDK by the real path of the directory it runs from. The
 /// workload resolver takes its dotnet root from that path, two levels up, and
 /// the SDK's version from its last component, so a build imports the manifests
@@ -1671,16 +1685,16 @@ fn add_workload(root: &Path, id: &str) -> PathBuf {
 /// and spells them by their real paths.
 ///
 /// Where the install is marked user-local, as Linux distributions mark theirs,
-/// it imports the user's own too, from the directory the environment names, as
-/// that is spelt.
+/// it imports the user's own too, from `.dotnet` in the home the environment names
+/// ([`HOMES`]), by that spelling.
 ///
 /// The workload oracle is handed both roots, so it cannot show this; a real
 /// build of SDK 8.0.1xx is asked instead, over each [`Reached`], and in place
-/// with the marker and a user's root named through a link. The directories it
-/// imports from are pinned, and those the targets locator commits to must be
-/// the same, spelling included. With no link on the way to the SDK we must
-/// commit. (Later SDKs' resolvers go by the real path too, and there we answer
-/// from the root named, as it is spelt, #1306.)
+/// with the marker and each home. The directories it imports from are pinned, and
+/// those the targets locator commits to must be the same, spelling included. We
+/// must commit with no link on the way to the SDK, and a home with no `..`.
+/// (Later SDKs' resolvers go by the real path too, and there we answer from the
+/// root named, as it is spelt, #1306.)
 #[test]
 fn a_build_imports_the_workloads_of_the_install_its_sdk_lies_in() {
     use std::os::unix::fs::symlink;
@@ -1691,15 +1705,17 @@ fn a_build_imports_the_workloads_of_the_install_its_sdk_lies_in() {
     let scratch = tempfile::TempDir::new().unwrap();
     let scratch = host_fs::canonicalize(scratch.path()).unwrap();
     let mut failures = Vec::new();
-    for (reached, user_local) in [
-        (Reached::InPlace, false),
-        (Reached::InPlace, true),
-        (Reached::ThroughTheRoot, false),
-        (Reached::IntoAnotherInstall, false),
-        (Reached::UnderAnotherName, false),
-    ] {
-        let case = format!("{reached:?}, user-local {user_local}");
-        let case_dir = scratch.join(format!("{reached:?}-{user_local}"));
+    let marked = HOMES.map(|home| (Reached::InPlace, Some(home)));
+    let unmarked = [
+        Reached::InPlace,
+        Reached::ThroughTheRoot,
+        Reached::IntoAnotherInstall,
+        Reached::UnderAnotherName,
+    ]
+    .map(|reached| (reached, None));
+    for (index, (reached, user)) in marked.into_iter().chain(unmarked).enumerate() {
+        let case = format!("{reached:?}, user {user:?}");
+        let case_dir = scratch.join(format!("case{index}"));
         let install = case_dir.join("install");
         let manifest = root_with_a_workload(&real, &install);
         let sdk_dir = match reached {
@@ -1729,16 +1745,30 @@ fn a_build_imports_the_workloads_of_the_install_its_sdk_lies_in() {
                 (install, Vec::new())
             }
         };
-        // The user's root, `.dotnet` in the home the environment names.
-        let home = case_dir.join("home");
-        std::fs::create_dir_all(case_dir.join("real-home/.dotnet")).unwrap();
-        symlink(case_dir.join("real-home"), &home).unwrap();
+        // What every home of `HOMES` goes through.
+        for dir in [
+            "real-home/.dotnet",
+            "elsewhere/x/y",
+            "a%2Fb",
+            "a/home/.dotnet",
+        ] {
+            std::fs::create_dir_all(case_dir.join(dir)).unwrap();
+        }
+        symlink(case_dir.join("real-home"), case_dir.join("home")).unwrap();
+        symlink(case_dir.join("elsewhere/x/y"), case_dir.join("far")).unwrap();
+        let (home, read) = user.unwrap_or(HOMES[0]);
+        let home = case_dir.join(home);
         let user_root = home.join(".dotnet");
-        if user_local {
+        if user.is_some() {
             let marker = dotnet_root.join("metadata/workloads/8.0.100/userlocal");
             std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
             std::fs::write(marker, "").unwrap();
-            imported.push(add_workload(&user_root, "user.workload"));
+            for home in ["home", "a/home"] {
+                let manifest = add_workload(&case_dir.join(home).join(".dotnet"), "user.workload");
+                if home == read {
+                    imported.push(manifest);
+                }
+            }
         }
         let read_from = |folders: &[PathBuf]| -> String {
             folders
@@ -1794,7 +1824,8 @@ fn a_build_imports_the_workloads_of_the_install_its_sdk_lies_in() {
                 }
             }
             Err(SdkResolveError::UnsupportedLayout { reason }) => {
-                if reached == Reached::InPlace {
+                let collapses = user.is_some_and(|(home, _)| home.contains(".."));
+                if reached == Reached::InPlace && !collapses {
                     failures.push(format!("{case}: must commit, but: {reason}"));
                 }
             }

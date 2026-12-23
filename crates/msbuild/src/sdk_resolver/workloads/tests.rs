@@ -725,6 +725,48 @@ fn sdk_8_0_1xx_declines_unless_named_by_its_real_path() {
     }
 }
 
+/// .NET, MSBuild and the file system may each read a user-local root spelt with
+/// something to collapse as another directory, and .NET reads bytes that are not
+/// UTF-8 as other text. Such a root declines, where the install is marked
+/// user-local and it would take part.
+#[cfg(unix)]
+#[test]
+fn a_user_root_net_may_read_otherwise_declines() {
+    use std::os::unix::ffi::OsStrExt;
+    let roots: [&[u8]; 4] = [
+        b"/home/\xff/.dotnet",
+        b"/home/x/../y/.dotnet",
+        b"/home/./y/.dotnet",
+        b"/home//y/.dotnet",
+    ];
+    let hosts = [("8.0.134", "8.0.100"), ("10.0.300", "10.0.300")];
+    for (user_root, (host, band)) in roots
+        .into_iter()
+        .flat_map(|user_root| hosts.map(|host| (user_root, host)))
+    {
+        let env = WorkloadEnvironment {
+            user_dotnet_root: Some(Path::new(std::ffi::OsStr::from_bytes(user_root))),
+            ..no_user_env()
+        };
+        let (_tmp, root) = real_temp_dir();
+        let version_dir = host_sdk(&root, host, &["w.workload"]);
+        let w = manifest(&root, band, "w.workload", "1.0.0");
+        assert_eq!(
+            resolve_targets(&root, &version_dir, &env).unwrap(),
+            SdkResolution::Roots(vec![w]),
+            "{host}"
+        );
+        write(
+            &root.join("metadata/workloads").join(band).join("userlocal"),
+            "",
+        );
+        assert!(
+            resolve_targets(&root, &version_dir, &env).is_err(),
+            "{host}"
+        );
+    }
+}
+
 /// SDK 8.0.4xx puts its baseline set in the 8.0.100 band, which is SDK
 /// 8.0.1xx's own, and SDK 8.0.1xx applies the highest set there. So beside such
 /// an SDK it declines, where SDK 8.0.4xx answers.

@@ -65,6 +65,8 @@ use borzoi_msbuild::{SdkResolution, test_support};
 use borzoi_oracle_harness::hostile::value::Write;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, name, value};
 #[cfg(unix)]
+use borzoi_oracle_harness::hostile::{fs::HostileFs, spelling};
+#[cfg(unix)]
 use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::workload_oracle::Oracle;
 use common::SplitMix64;
@@ -3465,6 +3467,105 @@ const PACK_PLANTS: &[PackPlant] = &[
         ],
     },
 ];
+
+/// Every hostile spelling (`hostile::spelling`) of the user's root, on an install
+/// marked user-local. .NET opens a path as `Path.GetFullPath` makes it, where the
+/// file system reads it as it stands, so a spelling with something to collapse may
+/// name one directory to the one and another to the other. What we answer must be
+/// what each resolver answers, and we must answer a rooted spelling with nothing
+/// to collapse, where a root that is not there is no root.
+///
+/// MSBuild then decodes the path it imports, and collapses that, which the
+/// resolver cannot show: `sdk_directory_probe_diff` asks a real build.
+#[cfg(unix)]
+#[test]
+fn a_user_root_is_read_as_the_resolver_reads_it_however_it_is_spelt() {
+    let census = coverage::open(
+        "crates/msbuild/tests/all/workload_locator_diff.rs",
+        "workload_user_root",
+        &[],
+    );
+    let must_answer = |spelt: &str| {
+        spelt == "/"
+            || spelt
+                .strip_prefix('/')
+                .is_some_and(|rest| rest.split('/').all(|c| !matches!(c, "" | "." | "..")))
+    };
+    let mut failures = Vec::new();
+    for sdk in graded_sdks() {
+        let host = Era::of(&sdk).host();
+        let mut oracle = Oracle::spawn_on(&sdk);
+        let fs = HostileFs::new();
+        let dotnet_root = fs.tree().join("dotnet");
+        write(
+            &dotnet_root.join(format!("sdk/{host}/KnownWorkloadManifests.txt")),
+            "",
+        );
+        write(
+            &dotnet_root.join(format!("metadata/workloads/{host}/userlocal")),
+            "",
+        );
+        let user_root = fs.tree().join("home/.dotnet");
+        for (root, id) in [
+            (&dotnet_root, "contoso.install"),
+            (&user_root, "contoso.user"),
+        ] {
+            let manifest = root.join(format!("sdk-manifests/{host}/{id}/1.0.0"));
+            write(&manifest.join("WorkloadManifest.json"), MANIFEST_JSON);
+            write(&manifest.join("WorkloadManifest.targets"), "<Project />");
+        }
+        spelling::prepare(&fs, "home");
+        let plain = (BTreeSet::new(), user_root.into_os_string());
+        let spellings = spelling::alphabet().entries().iter().map(|entry| {
+            let spelt = match entry.dimension {
+                Dimension::Relative => entry.value.relative("home", ".dotnet"),
+                _ => entry.value.absolute(fs.tree(), "home", ".dotnet"),
+            };
+            (BTreeSet::from([entry.dimension]), spelt)
+        });
+        for (hostile, spelt) in std::iter::once(plain).chain(spellings) {
+            let env = WorkloadEnvironment {
+                user_dotnet_root: Some(Path::new(&spelt)),
+                overrides_present: false,
+                global_json: Default::default(),
+                process_architecture: None,
+            };
+            let ours = committed(WORKLOAD_MANIFEST_TARGETS_LOCATOR, &dotnet_root, &host, &env);
+            let spelt = spelt
+                .to_str()
+                .expect("the spellings of a text path are text");
+            let theirs = resolved(&oracle.request(&json!({
+                "op": "resolve",
+                "sdk": WORKLOAD_MANIFEST_TARGETS_LOCATOR,
+                "dotnetRoot": dotnet_root.to_string_lossy(),
+                "sdkVersion": host,
+                "userProfileDir": spelt,
+            })));
+            census.reached(&hostile, if ours.is_some() { "commit" } else { "decline" });
+            let shown = &spelt[..spelt.len().min(120)];
+            match (&ours, &theirs) {
+                (Some(ours), Ok(theirs)) if ours == theirs => {}
+                (Some(ours), Ok(theirs)) => failures.push(format!(
+                    "{}: {shown}: we answer {ours:?}, the resolver {theirs:?}",
+                    sdk.display()
+                )),
+                (Some(ours), Err(thrown)) => failures.push(format!(
+                    "{}: {shown}: we answer {ours:?}, the resolver throws {thrown}",
+                    sdk.display()
+                )),
+                (None, _) if must_answer(spelt) => {
+                    failures.push(format!("{}: {shown}: we decline", sdk.display()));
+                }
+                (None, _) => {}
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+         workload_locator_diff::a_user_root_is_read_as_the_resolver_reads_it_however_it_is_spelt",
+    );
+}
 
 /// Each [`PackPlant`] on each installed resolver: the resolver gives the
 /// planted answer, and we commit it.

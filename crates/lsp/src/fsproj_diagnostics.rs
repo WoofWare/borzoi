@@ -678,11 +678,10 @@ pub(crate) fn process_environment() -> HashMap<String, String> {
 /// For an *editor-launched* server — the only deployment this runs in — `$HOME`
 /// is the account home, so the derivation is exact; and when `$HOME` is unset the
 /// home resolution falls back to the same account database .NET reads. The two
-/// diverge only under a deliberately-redirected, non-empty `$HOME` (or a Linux
-/// process with `USERPROFILE` set but `HOME` unset), and even then only for a
-/// user who has installed global MSBuild `ImportBefore`/`ImportAfter` extensions
-/// under their account-home MSBuild directory — the common case (no such
-/// extensions) resolves identically because both paths are absent. Reproducing
+/// diverge only under a deliberately-redirected, non-empty `$HOME`, and even then
+/// only for a user who has installed global MSBuild `ImportBefore`/`ImportAfter`
+/// extensions under their account-home MSBuild directory — the common case (no
+/// such extensions) resolves identically because both paths are absent. Reproducing
 /// the native lookup *exactly* would need `getpwuid` FFI or a `dotnet msbuild`
 /// probe; both are declined here (Unix-first server, no `libc` dependency, no
 /// production subprocess), so this stays a documented approximation rather than

@@ -1903,6 +1903,17 @@ fn empty_home_is_treated_as_unset() {
     assert_eq!(env.home_dir, None);
 }
 
+/// .NET looks for the home in `HOME`, then in the account database, and reads
+/// `USERPROFILE` on Windows alone.
+#[cfg(unix)]
+#[test]
+fn userprofile_names_no_home_on_unix() {
+    let env = SdkDiscoveryEnv::from_env_lookup(|name| {
+        (name == "USERPROFILE").then(|| OsString::from("/mnt/c/Users/user"))
+    });
+    assert_eq!(env.home_dir, None);
+}
+
 #[test]
 fn workload_override_detection_follows_upstream_value_semantics() {
     // PACK_ROOTS goes through string.IsNullOrEmpty upstream: empty is
