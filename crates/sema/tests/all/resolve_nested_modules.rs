@@ -221,3 +221,37 @@ fn global_namespace_nested_module_value_is_cross_file_exported() {
         ),
     );
 }
+
+/// A nested module is a definition over its header's name
+/// ([`borzoi_sema::DefKind::Module`]), and a same-file path that commits to
+/// a value it holds names it at its segment, as FCS does.
+#[test]
+fn a_nested_modules_segment_resolves_to_its_header() {
+    let src = "module Top\nmodule Inner =\n    let v = 1\nlet q = Inner.v\n";
+    assert_use(src, "Inner", 1, 0);
+    let rf = resolve(src);
+    let header = rf
+        .resolved_def(rf.resolution_at(nth(src, "Inner", 0)).expect("the header"))
+        .expect("a definition");
+    assert_eq!(header.kind, borzoi_sema::DefKind::Module);
+    // The top-level module's own header is a definition too.
+    let top = rf
+        .resolved_def(rf.resolution_at(nth(src, "Top", 0)).expect("the header"))
+        .expect("a definition");
+    assert_eq!(top.kind, borzoi_sema::DefKind::Module);
+}
+
+/// A namespace segment declines: only a module is a definition. A second
+/// namespace of the file reaches the first's module through the namespace;
+/// the module segment names the module (the control), the namespace's none.
+#[test]
+fn a_namespace_segment_declines() {
+    let src = "namespace Acme\nmodule Inner =\n    let v = 1\nnamespace Other\nmodule Use =\n    let q = Acme.Inner.v\n";
+    assert_use(src, "Inner", 1, 0);
+    let rf = resolve(src);
+    let at = rf.resolution_at(nth(src, "Acme", 1));
+    assert!(
+        at.is_none_or(|r| rf.resolved_def(r).is_none()),
+        "`Acme` must decline: {at:?}"
+    );
+}

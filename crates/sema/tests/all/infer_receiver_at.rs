@@ -275,3 +275,32 @@ fn a_lambda_in_a_tuple_with_a_trailing_comma_has_none() {
     let src = "module M\nlet (g: string -> int, b) = ((fun s -> s.), 1)\n";
     assert_eq!(receiver_at(src, "s.").as_deref(), Some(STRING));
 }
+
+/// A module is no receiver: `Inner.v` reads the module's value, so no
+/// receiver type is recorded at its dot, even with a record of a field `v`
+/// in scope, and `q` is not typed as that field.
+#[test]
+fn a_same_file_module_is_no_receiver() {
+    let src =
+        "module Top\ntype R = { v : string }\nmodule Inner =\n    let v = 1\nlet q = Inner.v\n";
+    let (resolved, inferred) = infer(src);
+    let inner = TextRange::new(
+        u32::try_from(src.rfind("Inner").unwrap()).unwrap().into(),
+        u32::try_from(src.rfind("Inner").unwrap() + "Inner".len())
+            .unwrap()
+            .into(),
+    );
+    assert!(
+        resolved
+            .resolution_at(inner)
+            .and_then(|r| resolved.resolved_def(r))
+            .is_some_and(|d| d.kind == borzoi_sema::DefKind::Module),
+        "the control: `Inner` names the module"
+    );
+    let dot = dot_of(src, "Inner.v");
+    assert_eq!(
+        receivers(&inferred).get(&dot),
+        None,
+        "no receiver at the dot"
+    );
+}

@@ -1954,12 +1954,15 @@ fn the_manifest_lists_each_verdict_and_every_non_match() {
             "Erroring/Erroring.fsproj fcs-error in no file\tFS0708",
             "Synthetic.fsproj\tcomparable assets=not_checked",
             "Synthetic.fsproj A.fs\tcompared records=0 definitions=0",
-            // Our own binder, which the oracle (given nothing for `A.fs`) is
-            // silent about.
+            // Our own binders — the module header and `foo` — which the
+            // oracle (given nothing for `A.fs`) is silent about.
+            "Synthetic.fsproj A.fs:1:8-14 \"Shared\"\tunoracled-definition",
             "Synthetic.fsproj A.fs:2:5-8 \"foo\"\tunoracled-definition",
             // Three records: `bar`'s definition, the deferred `Shared` listed
             // below, and `foo`, which is unlisted and so a match.
             "Synthetic.fsproj B.fs\tcompared records=3 definitions=1",
+            // The module header, which the oracle given here does not record.
+            "Synthetic.fsproj B.fs:1:8-13 \"Other\"\tunoracled-definition",
             "Synthetic.fsproj B.fs:2:11-17 \"Shared\"\tproject-deferral qualified-access qualifier",
             "Uncertain/Uncertain.fsproj\tskipped load project-evaluation-failed",
         ]

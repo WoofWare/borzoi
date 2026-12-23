@@ -168,6 +168,13 @@ pub enum DefKind {
     /// sigil* (the `TYPAR_DECL` node range), matching FCS, which reports the
     /// declaring occurrence and every `'T` use at the apostrophe-inclusive span.
     TypeParam,
+    /// A named **module**, top-level (`module A.B.Top`) or nested
+    /// (`module Inner =`), ranged over the last identifier of its header, as
+    /// FCS declares it. Its defining occurrence resolves to itself, and a
+    /// segment naming it in a same-file path that commits to an item the
+    /// module holds resolves to it. A namespace, and a headerless file's
+    /// implicit module, is no definition.
+    Module,
 }
 
 /// What *sort of thing* a resolved name refers to, at the granularity a
@@ -225,8 +232,9 @@ pub enum SemanticClass {
     /// A type parameter (`'T` / `^T`) declared by a `type` / `let` / `member`
     /// header — see [`DefKind::TypeParam`].
     TypeParameter,
-    /// A module or namespace-like entity in a referenced assembly (an F#
-    /// `module`), the head a qualified assembly path roots at.
+    /// A module: a project module ([`DefKind::Module`]), or a module or
+    /// namespace-like entity in a referenced assembly (an F# `module`), the
+    /// head a qualified assembly path roots at.
     Module,
     /// A method of a referenced-assembly type.
     Method,
@@ -253,6 +261,7 @@ impl DefKind {
             DefKind::EnumCase => SemanticClass::EnumCase,
             DefKind::Member => SemanticClass::Member,
             DefKind::TypeParam => SemanticClass::TypeParameter,
+            DefKind::Module => SemanticClass::Module,
         }
     }
 }

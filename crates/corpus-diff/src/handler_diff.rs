@@ -999,6 +999,7 @@ fn project_label_kinds(label: &str) -> Option<&'static [&'static str]> {
         "enum case" => &["field"],
         "active pattern case" => &["activepatterncase"],
         "type parameter" => &["genericparameter"],
+        "module" => &["module"],
         _ => return None,
     })
 }

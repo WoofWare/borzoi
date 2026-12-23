@@ -123,7 +123,7 @@ method_call Long	height 962 (stopped), resolved at depth 962, inference nested 5
 method_call TallestClean	height 961, resolved at depth 961, inference nested 478
 module_long_ident Long	height 5, resolved at depth 5, inference nested 1
 module_long_ident TallestClean	height 5, resolved at depth 5, inference nested 1
-nested_modules Long	height 516 (stopped), resolved at depth 9, inference nested 5
+nested_modules Long	height 516 (stopped), resolved at depth 516, inference nested 5
 nested_modules TallestClean	height 514, resolved at depth 514, inference nested 5
 op_add (nested) Long	height 1024 (stopped), resolved at depth 1024, inference nested 5
 op_add (nested) TallestClean	height 1024, resolved at depth 1024, inference nested 310
@@ -217,8 +217,8 @@ op_sub (nested) Long	height 1024 (stopped), resolved at depth 1024, inference ne
 op_sub (nested) TallestClean	height 1024, resolved at depth 1024, inference nested 310
 op_sub Long	height 962 (stopped), resolved at depth 962, inference nested 5
 op_sub TallestClean	height 960, resolved at depth 960, inference nested 478
-open_long_ident (nested) Long	height 404, resolved at depth 9, inference nested 5
-open_long_ident (nested) TallestClean	height 404, resolved at depth 9, inference nested 5
+open_long_ident (nested) Long	height 404, resolved at depth 403, inference nested 5
+open_long_ident (nested) TallestClean	height 404, resolved at depth 403, inference nested 5
 open_long_ident Long	height 10, resolved at depth 9, inference nested 5
 open_long_ident TallestClean	height 10, resolved at depth 9, inference nested 5
 pat_and (nested) Long	height 408, resolved at depth 408, inference nested 5
