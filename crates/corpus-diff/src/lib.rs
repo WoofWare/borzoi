@@ -6424,7 +6424,8 @@ mod tests {
     #[test]
     fn a_union_case_agrees_only_with_a_union_case_record() {
         let mut union = fixture_entity("Holder", EntityKind::Union, 1, &[]);
-        union.union_cases = UnionCases::Known(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
+        union.union_cases =
+            UnionCases::accessible(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
         let env = AssemblyEnv::from_entities(vec![union]);
         let holder = fixture_handle(&env, "Holder", 1, false);
         let res = Resolution::UnionCase {

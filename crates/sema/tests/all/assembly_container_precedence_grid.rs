@@ -222,6 +222,10 @@ fn setups() -> Vec<Setup> {
         namespace(&[Union(Rqa), Union(Nullary), Class]),
         namespace(&[Union(Rqa), SubModule]),
         namespace(&[Union(PrivateRepr), Class]),
+        // A case a private representation hides, alone: an `open` still adds
+        // it, over an earlier binding of the name.
+        module(&[Union(PrivateRepr)]),
+        namespace(&[Union(PrivateRepr)]),
     ];
     for s in &out {
         assert!(
@@ -364,6 +368,10 @@ enum Use {
     Tail,
     /// `GridC` after an `open` of the container.
     Bare,
+    /// `GridC` after a `let GridC` and then an `open` of the container: what
+    /// the container adds shadows the `let`, a case a private representation
+    /// hides included. Setups declaring such a union only.
+    BareAfterLet,
     /// `GridLib.GridC` after an `open` of the fallback namespace and then of
     /// the setup's: where the setup's module reads nothing, FCS goes on to the
     /// fallback's `GridLib`. Modules only.
@@ -371,17 +379,18 @@ enum Use {
 }
 
 impl Use {
-    const ALL: [Use; 5] = [
+    const ALL: [Use; 6] = [
         Use::Qual,
         Use::OpenQual,
         Use::Tail,
         Use::Bare,
+        Use::BareAfterLet,
         Use::Fallback,
     ];
 
     /// Whether FCS reads it through `ResolveExprLongIdentInModuleOrNamespace`.
     fn in_container(self) -> bool {
-        self != Use::Bare
+        !matches!(self, Use::Bare | Use::BareAfterLet)
     }
 }
 
@@ -595,6 +604,9 @@ fn probes(setups: &[Setup]) -> Vec<Probe> {
             if use_ == Use::Fallback && setup.container != Container::Module {
                 continue;
             }
+            if use_ == Use::BareAfterLet && !setup.members.contains(&Union(PrivateRepr)) {
+                continue;
+            }
             let (open, written, applied) = match use_ {
                 Use::Qual => (None, format!("{container}.GridC"), ""),
                 Use::OpenQual => {
@@ -606,6 +618,7 @@ fn probes(setups: &[Setup]) -> Vec<Probe> {
                 }
                 Use::Tail => (None, format!("{container}.GridC.Make"), " ()"),
                 Use::Bare => (Some(container.clone()), "GridC".to_string(), ""),
+                Use::BareAfterLet => (Some(container.clone()), "GridC".to_string(), ""),
                 Use::Fallback => (
                     Some(format!("{}\nopen {ns}", fallback_namespace(k))),
                     "GridLib.GridC".to_string(),
@@ -614,6 +627,9 @@ fn probes(setups: &[Setup]) -> Vec<Probe> {
             };
             let module = format!("AqProbe{k}{use_:?}");
             let mut src = format!("module {module}\n\n");
+            if use_ == Use::BareAfterLet {
+                src.push_str("let GridC = 0\n\n");
+            }
             if let Some(open) = open {
                 src.push_str(&format!("open {open}\n\n"));
             }
