@@ -63,7 +63,8 @@ use std::ops::Range;
 use super::observed::Observer;
 use super::properties::escaping::Escaped;
 use super::properties::{
-    Issue, MAX_EXPRESSION_NESTING, PropertyMap, path_fixup, substitute, substitute_with_fs,
+    Issue, MAX_EXPRESSION_NESTING, PropertyMap, Relative, path_fixup, substitute,
+    substitute_declining_relative_probes, substitute_with_fs,
 };
 
 /// MSBuild's `Exists` of its expanded argument `value`, each entry asked of
@@ -135,11 +136,14 @@ pub enum Site {
 }
 
 /// What an evaluation reaches beyond the property table: the file system,
-/// where the caller gives one, and the condition's [`Site`].
+/// where the caller gives one, the condition's [`Site`], and, where it gives
+/// none, what a probe relative to MSBuild's working directory concludes
+/// ([`Relative`]).
 #[derive(Clone, Copy)]
 struct Ctx<'a> {
     probes: Option<Probes<'a>>,
     site: Site,
+    relative: Relative,
 }
 
 impl Ctx<'_> {
@@ -302,6 +306,7 @@ pub fn evaluate(source: &str, props: &PropertyMap) -> Eval {
         Ctx {
             probes: None,
             site: Site::ItemPass,
+            relative: Relative::MissForProjectText,
         },
     )
 }
@@ -317,6 +322,7 @@ pub fn evaluate_with_exists(source: &str, props: &PropertyMap, probes: Probes<'_
         Ctx {
             probes: Some(probes),
             site: Site::ItemPass,
+            relative: Relative::MissForProjectText,
         },
     )
 }
@@ -329,7 +335,15 @@ pub(crate) fn evaluate_at(
     probes: Option<Probes<'_>>,
     site: Site,
 ) -> Eval {
-    evaluate_inner(source, props, Ctx { probes, site })
+    evaluate_inner(
+        source,
+        props,
+        Ctx {
+            probes,
+            site,
+            relative: Relative::MissForProjectText,
+        },
+    )
 }
 
 fn evaluate_inner(source: &str, props: &PropertyMap, fs: Ctx<'_>) -> Eval {
@@ -541,7 +555,11 @@ pub fn judge(
     site: Site,
     uncertain: &dyn Fn(&str) -> bool,
 ) -> Judgement {
-    let fs = Ctx { probes, site };
+    let fs = Ctx {
+        probes,
+        site,
+        relative: Relative::MissForProjectText,
+    };
     match parse_condition(source) {
         Ok(Some(expr)) => judge_expr(&expr, props, fs, uncertain, Walk::Judge),
         Ok(None) => Judgement::of(Some(true), Throws::Never, false),
@@ -594,7 +612,11 @@ pub fn throws_whatever(
     site: Site,
     uncertain: &dyn Fn(&str) -> bool,
 ) -> bool {
-    let fs = Ctx { probes, site };
+    let fs = Ctx {
+        probes,
+        site,
+        relative: Relative::MissForProjectText,
+    };
     match parse_condition(source) {
         Ok(Some(expr)) => {
             judge_expr(&expr, props, fs, uncertain, Walk::Certainty).throws == Throws::Certainly
@@ -616,7 +638,11 @@ pub fn may_throw(
     site: Site,
     uncertain: &dyn Fn(&str) -> bool,
 ) -> bool {
-    let fs = Ctx { probes, site };
+    let fs = Ctx {
+        probes,
+        site,
+        relative: Relative::MissForProjectText,
+    };
     may_throw_walked(source, props, fs, uncertain, None, false)
 }
 
@@ -650,7 +676,11 @@ pub fn may_throw_on_held(
     doubted: &dyn Fn(&str) -> bool,
     speculating: bool,
 ) -> bool {
-    let fs = Ctx { probes, site };
+    let fs = Ctx {
+        probes,
+        site,
+        relative: Relative::MissForProjectText,
+    };
     may_throw_walked(source, props, fs, unsure, Some(doubted), speculating)
 }
 
@@ -1349,7 +1379,13 @@ pub fn decide_without(
     site: Site,
     untrusted: &dyn Fn(&str) -> bool,
 ) -> Decision {
-    let fs = Ctx { probes, site };
+    // A decision made with no file system is made where nothing says what
+    // MSBuild's working directory holds.
+    let fs = Ctx {
+        probes,
+        site,
+        relative: Relative::Undecided,
+    };
     let expr = match parse_condition(source) {
         Ok(Some(expr)) => expr,
         Ok(None) => return Decision::Decided(true),
@@ -1380,7 +1416,13 @@ pub fn decided_conjunctwise(
     untrusted: &dyn Fn(&str) -> bool,
     is_the_exists: &dyn Fn(&str) -> bool,
 ) -> bool {
-    let fs = Ctx { probes, site };
+    // A decision made with no file system is made where nothing says what
+    // MSBuild's working directory holds.
+    let fs = Ctx {
+        probes,
+        site,
+        relative: Relative::Undecided,
+    };
     let expr = match parse_condition(source) {
         Ok(Some(expr)) => expr,
         Ok(None) => return true,
@@ -2967,11 +3009,14 @@ fn expand_for_condition(
     undefined: &mut Vec<String>,
 ) -> Result<Escaped, Reject> {
     // FS-probing property functions follow the same split as `Exists()`:
-    // available exactly when the caller supplied a filesystem oracle.
-    let (value, issues) = if let Some(observer) = fs.observer() {
-        substitute_with_fs(raw, props, observer)
-    } else {
-        substitute(raw, props)
+    // available exactly when the caller supplied a filesystem oracle. Without
+    // one, a `\` whose Unix path adjustment turns on a relative directory is
+    // taken as [`Relative`] says: to miss, or, for a decision made where
+    // nothing says what MSBuild's working directory holds, undecided.
+    let (value, issues) = match (fs.observer(), fs.relative) {
+        (Some(observer), _) => substitute_with_fs(raw, props, observer),
+        (None, Relative::MissForProjectText) => substitute(raw, props),
+        (None, Relative::Undecided) => substitute_declining_relative_probes(raw, props),
     };
     // The operand's carried trust is left behind, deliberately. Evaluation
     // short-circuits (`'$(X)' == '' Or '$(X)' == 'x'` never expands the second

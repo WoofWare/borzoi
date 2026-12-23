@@ -135,7 +135,9 @@ again), so a value whose worlds agree is *committed determinate*, not degraded.
   property or an escape supplied declines, since MSBuild's `..` there pops
   the segment the `\` joins. Targets run in the project's
   directory, so the executor declines every relative probe
-  (`substitute_in_target`). `path_fixup_expansion_diff` runs MSBuild from the
+  (`substitute_declining_relative_probes`), and so does a condition decided
+  with no file system (a `<When>` after an undecided one, a gate judged
+  without its directory). `path_fixup_expansion_diff` runs MSBuild from the
   project's directory, with and without the relative segments, and from four
   unrelated directories (holding none, every one, and each alone), over
   generated values × sources × read sites (body, condition, `Exists`, property
