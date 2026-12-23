@@ -1173,9 +1173,11 @@ impl AliasTargets {
 
 /// The entries every top-level block seeds its frame with before anything
 /// else: the implicitly opened union cases with a definite target, the
-/// statics of each implicitly opened namespace's `[<AutoOpen>]` modules, then
-/// the opaque cases ([`implicit_union_case_entries`](super::lookup::implicit_union_case_entries)
-/// says why that order). They read only the env, so the env builds them once
+/// statics of each implicitly opened namespace's `[<AutoOpen>]` modules, the
+/// values of the modules a manifest `[<assembly: AutoOpen>]` names, the
+/// opaque cases ([`implicit_union_case_entries`](super::lookup::implicit_union_case_entries)
+/// says why that order), then those modules' active-pattern tags,
+/// pattern-only. They read only the env, so the env builds them once
 /// ([`AssemblyEnv::implicit_seed`]) and each block copies them in, stamped
 /// with its own open generation ([`Self::at`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1256,6 +1258,9 @@ pub(super) fn implicit_seed_entries(
             ));
         }
     }
+    entries.extend(super::lookup::implicit_union_case_entries(
+        assemblies, false, generation,
+    ));
     // The active-pattern tags of the `[<AutoOpen>]` modules of the implicitly
     // opened namespaces (`KeyValue`, `Failure`) and of the modules above,
     // pattern-only, with the shape the explicit-open fold gives them. A tag
@@ -1265,7 +1270,10 @@ pub(super) fn implicit_seed_entries(
     // surface: the seed puts every value before every tag and pushes no
     // exception, where FCS orders them by declaration (a nested
     // `[<AutoOpen>]` child's exception or case after the tag), and a later
-    // literal or case would hold the name.
+    // literal or case would hold the name. The tags come after the opaque
+    // cases above, so a pattern meets a withheld tag before a same-named case
+    // it is unordered against; a tag is pattern-only, so an expression still
+    // meets the opaque case.
     for (i, s) in implicit.surfaces.iter().enumerate() {
         if !(s.origin == ImplicitOrigin::Namespace || opens_values(s.origin)) {
             continue;
@@ -1297,9 +1305,6 @@ pub(super) fn implicit_seed_entries(
             entries.push(entry);
         }
     }
-    entries.extend(super::lookup::implicit_union_case_entries(
-        assemblies, false, generation,
-    ));
     entries
 }
 

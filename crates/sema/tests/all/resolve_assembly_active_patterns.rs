@@ -477,11 +477,31 @@ fn a_recognizer_behind_an_assembly_auto_open_beside_a_later_case_declines() {
     let src = "module Client\nlet factor = 4\n\
                let f (e: exn) = match e with CaseShadow factor -> factor | _ -> 0\n";
     let rf = resolve(src, &env);
-    let def = rf
-        .resolution_at(nth(src, "factor", 1))
-        .and_then(|res| rf.resolved_def(res));
-    assert!(
-        def.is_none_or(|d| d.range != nth(src, "factor", 0)),
-        "`factor` must not name the outer value, got {def:?}"
-    );
+    assert_factor_declined(src, &rf, "a tag beside a later case");
+}
+
+/// A tag named like a union case of an implicitly opened surface: on its own
+/// namespace's surface (`UnionDivBy`, `type Shape` beside the `[<AutoOpen>]`
+/// module) or on another implicit surface (`CrossDivBy`, whose tag is in the
+/// module the manifest names). FCS folds the namespace's union cases before
+/// the modules' values, so the tag holds the name and `factor` is the outer
+/// value. The seed cannot order the two, so the tag enters with no shape,
+/// before the opaque case it would otherwise sit under, and `factor`
+/// declines rather than binding. (A soundness pin.)
+#[test]
+fn a_recognizer_behind_an_assembly_auto_open_beside_a_union_case_declines() {
+    use crate::common::{ensure_active_pattern_autoopen_fixture_built, ensure_fsharp_core_dll};
+    use crate::unmodelled_contributor_grid::env_of;
+
+    let fixture = ensure_active_pattern_autoopen_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    for head in ["UnionDivBy", "CrossDivBy"] {
+        let src = format!(
+            "module Client\nlet factor = 4\n\
+             let f n = match n with {head} factor -> factor | _ -> 0\n"
+        );
+        let rf = resolve(&src, &env);
+        assert_factor_declined(&src, &rf, head);
+    }
 }

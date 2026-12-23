@@ -5211,8 +5211,8 @@ impl AssemblyEnv {
                         // local `let`, or an auto-open child) is a CONSTANT PATTERN
                         // FCS's latest-wins puts in charge of the name, which
                         // `case_reference` skips as an ordinary value — so the split
-                        // declines when any same-named value is in scope (codex
-                        // rounds 4c/5a). A zero-tag recognizer contributes no entry.
+                        // declines when a same-named value written after the tag is
+                        // in scope (codex rounds 4c/5a). A zero-tag recognizer contributes no entry.
                         for tag in tags {
                             out.entries.push(OpenFoldName {
                                 name: tag.to_string(),

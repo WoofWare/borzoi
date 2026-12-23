@@ -5,6 +5,13 @@
 // are in pattern scope in every file.
 namespace Demo.ApImplicit
 
+// Union cases on the namespace's own surface, which FCS folds before its
+// `[<AutoOpen>]` modules: a tag of the same name below holds the name in the
+// pattern table, so `UnionDivBy x` and `CrossDivBy x` apply the recognizer.
+type Shape =
+    | UnionDivBy of int
+    | CrossDivBy of int
+
 [<AutoOpen>]
 module Recognizers =
     // Partial single-case with one parameter: `ImplicitDivBy divisor` makes
@@ -27,6 +34,9 @@ module Recognizers =
     // and `x` binds.
     let (|CaseShadow|_|) (d: int) (n: int) = if n % d = 0 then Some () else None
 
+    // A tag named like a union case of the namespace above.
+    let (|UnionDivBy|_|) (d: int) (n: int) = if n % d = 0 then Some () else None
+
     [<AutoOpen>]
     module Inner =
         exception CaseShadow of int
@@ -38,6 +48,10 @@ module DirectRecognizers =
     let (|DirectDivBy|_|) (d: int) (n: int) = if n % d = 0 then Some () else None
 
     let (|ContestedDivBy|_|) (d: int) (n: int) = if n % d = 0 then Some () else None
+
+    // A tag named like a union case of `Demo.ApImplicit`, another implicit
+    // surface.
+    let (|CrossDivBy|_|) (d: int) (n: int) = if n % d = 0 then Some () else None
 
 namespace Demo.ApManifest
 

@@ -526,9 +526,10 @@ is a wrong split):
   method group) → no demangle (`fsharp_signature_unreliable`);
 - **shadowed by a same-named value** (a `[<Literal>]` / constant is a *constant
   pattern* FCS's latest-wins puts in charge of the name, which `case_reference`
-  skips as an ordinary value) → the **use-site split declines** whenever `lookup`
-  finds any same-named value in scope — this open, a later open, a local `let`, or
-  an auto-open child. Checked at the split site, not the fold, because the shadow
+  skips as an ordinary value) → the **use-site split declines** whenever a
+  same-named value written after the tag is in scope — a later open, a local
+  `let`, or an auto-open child (`Resolver::opened_tag_contested`); a value written
+  before the tag is one the tag shadows. Checked at the split site, not the fold, because the shadow
   can come from anywhere in the final scope; and only for assembly recognizers,
   since same-file / cross-file project ones (3a) resolve through the constructor
   namespace, which already models it. The applied form is FCS-illegal when the

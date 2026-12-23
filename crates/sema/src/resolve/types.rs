@@ -3955,11 +3955,11 @@ impl<'a> Resolver<'a> {
                         // constant value there is a CONSTANT PATTERN FCS's latest-wins
                         // puts in charge of the name (`case_reference` skips it as an
                         // ordinary value and still returns the recognizer's shape). So
-                        // when the name has *any* same-named value binding in scope —
-                        // this open, a later open, a local `let`, an auto-open child —
-                        // decline the split (`Foo x` is FCS-illegal when the constant
-                        // pattern wins, so declining is sound; codex rounds 4c/5a).
-                        // A value written before the tag is one the tag shadows
+                        // when a same-named value written after the tag is in scope —
+                        // a later open, a local `let`, an auto-open child — decline
+                        // the split (`Foo x` is FCS-illegal when the constant pattern
+                        // wins, so declining is sound; codex rounds 4c/5a). A value
+                        // written before the tag is one the tag shadows
                         // ([`Self::opened_tag_contested`]).
                         // Project recognizers (`opened_shape` absent) resolve through
                         // the constructor namespace, whose **bare**-head scan defers a
@@ -3968,7 +3968,7 @@ impl<'a> Resolver<'a> {
                         // resolved here is exempt from that contest — an applied
                         // literal pattern is FS3191-illegal, so on a clean program the
                         // case reading is the only legal one — hence this coarser
-                        // any-value guard stays scoped to `opened_shape`.
+                        // later-value guard stays scoped to `opened_shape`.
                         // `lookup` keys on the *normalized* name (scope entries are
                         // `id_text`-stripped), so a quoted head `` `Scale` `` must be
                         // normalized too or the guard silently misses the shadow.

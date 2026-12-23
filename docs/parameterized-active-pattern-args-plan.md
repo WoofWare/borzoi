@@ -2,9 +2,13 @@
 
 > **Status:** Stages 1, 2, 3a, 3b and 3c delivered, and the *assembly
 > auto-open* path (#108): a recognizer reached through an assembly-level
-> AutoOpen enters pattern scope with its shape. Still open: an eta-reduced partial definition
+> AutoOpen of a namespace only the attribute's own assembly declares, or of a
+> module, enters pattern scope with its shape. Still open: an eta-reduced partial definition
 > (`let (|DivBy|_|) d = mk d`), whose written parameter count is lower than the
-> type's, so `DivBy a b` splits at the written count. Closes the pre-existing
+> type's, so `DivBy a b` splits at the written count; and a recognizer of a
+> namespace that another referenced assembly also declares (a *contested*
+> auto-open), which is never seeded, so the arguments of an applied use bind
+> as pattern locals where FCS may read them as parameters. Closes the pre-existing
 > limitation documented at `crates/sema/src/resolve/types.rs:286-295` (the
 > `define_active_pattern` doc-comment) and flagged as codex finding 3a during the
 > `stage-1-sema-classification` review — see memory

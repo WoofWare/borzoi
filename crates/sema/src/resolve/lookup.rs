@@ -7938,6 +7938,8 @@ pub(super) fn type_static_entries_declining(
 ///   its order against a same-named implicit name is not known, so it must
 ///   shadow that name rather than let whichever was pushed last win — an
 ///   opaque entry defers both positions, which is sound in every order.
+///   They come before the seed's pattern-only active-pattern tags, which an
+///   expression never meets and a pattern must meet first.
 pub(super) fn implicit_union_case_entries(
     assemblies: &AssemblyEnv,
     definite: bool,
