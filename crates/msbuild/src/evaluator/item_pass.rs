@@ -170,7 +170,6 @@ enum DeferredFileKey {
 pub(super) enum DeferredGroupKind {
     ItemDefinitionGroup,
     ItemGroup,
-    UsingTask,
 }
 
 impl DeferredGroupKind {
@@ -178,7 +177,6 @@ impl DeferredGroupKind {
         match self {
             DeferredGroupKind::ItemDefinitionGroup => "ItemDefinitionGroup",
             DeferredGroupKind::ItemGroup => "ItemGroup",
-            DeferredGroupKind::UsingTask => "UsingTask",
         }
     }
 }
@@ -200,32 +198,21 @@ pub(super) struct DeferredItemGroup {
     /// exactly as they would have under inline evaluation.
     import_site_span: Option<Range<usize>>,
     in_sdk_subtree: bool,
-    /// Whether MSBuild reaches the group for certain, as the property pass
-    /// found it ([`rejection::reach_is_certain`]).
-    reach_certain: bool,
     /// What the item pass does with the group.
     role: DeferredRole,
-    /// For a judge-only group, where it stands in the walk it was deferred
-    /// from: the writes there that reach it, whose value the walk does not
-    /// hold.
-    written: Option<super::PathOf>,
 }
 
 /// What the item pass does with a [`DeferredItemGroup`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DeferredRole {
-    /// A group the walk takes: judged, then evaluated.
+    /// A group the walk takes: evaluated.
     Evaluate,
-    /// A group the walk does not take (in a `<Choose>` branch it could not
-    /// decide) that MSBuild may: judged in the item pass, against the final
-    /// property table, and not evaluated ([`State::defer_judgement`]).
-    Judge,
     /// An `<ItemGroup>` holding a `<ProjectReference Include>`, in an arm of
     /// a `<Choose>` the walk does not take and MSBuild may
     /// ([`defer_untaken_arm_references`]): its references are checked for a
     /// read of a name the walk doubts
-    /// ([`taint_group_references_on_doubted_reads`]), and it is neither
-    /// judged nor evaluated.
+    /// ([`taint_group_references_on_doubted_reads`]), and it is not
+    /// evaluated.
     CheckReferences,
 }
 
@@ -237,23 +224,7 @@ impl<'r> State<'r> {
     /// must not be resolved against the properties-so-far table the
     /// property pass is still building.
     pub(super) fn defer_item_group(&mut self, node: Node<'_, '_>, kind: DeferredGroupKind) {
-        let reach_certain = rejection::reach_is_certain(self);
-        self.defer_group(node, kind, reach_certain, DeferredRole::Evaluate);
-    }
-
-    /// Record a group the walk does not take, which MSBuild reaches as
-    /// `reached` says, to be judged in the item pass
-    /// ([`rejection::judge_deferred`]) and not evaluated: MSBuild expands an
-    /// item group's text after every property write, so judging it against
-    /// the table as the property pass holds it now could see a value a later
-    /// write replaces.
-    pub(super) fn defer_judgement(
-        &mut self,
-        node: Node<'_, '_>,
-        kind: DeferredGroupKind,
-        reached: bool,
-    ) {
-        self.defer_group(node, kind, reached, DeferredRole::Judge);
+        self.defer_group(node, kind, DeferredRole::Evaluate);
     }
 
     /// Record the `<ItemGroup>` at `node`, in an arm of a `<Choose>` the walk
@@ -263,18 +234,11 @@ impl<'r> State<'r> {
         self.defer_group(
             node,
             DeferredGroupKind::ItemGroup,
-            false,
             DeferredRole::CheckReferences,
         );
     }
 
-    fn defer_group(
-        &mut self,
-        node: Node<'_, '_>,
-        kind: DeferredGroupKind,
-        reach_certain: bool,
-        role: DeferredRole,
-    ) {
+    fn defer_group(&mut self, node: Node<'_, '_>, kind: DeferredGroupKind, role: DeferredRole) {
         if self.directory_build.fallback.is_some()
             && node.children().any(|child| {
                 child.is_element()
@@ -316,11 +280,6 @@ impl<'r> State<'r> {
                 DeferredFileKey::Imported(index)
             }
         };
-        let written = if role == DeferredRole::Judge {
-            self.speculatively_written()
-        } else {
-            None
-        };
         self.deferred_item_groups.push(DeferredItemGroup {
             kind,
             file,
@@ -328,9 +287,7 @@ impl<'r> State<'r> {
             range: node.range(),
             import_site_span: self.import_site_span.clone(),
             in_sdk_subtree: self.in_sdk_subtree,
-            reach_certain,
             role,
-            written,
         });
     }
 }
@@ -350,10 +307,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
     let item_groups = groups
         .iter()
         .filter(|group| group.kind == DeferredGroupKind::ItemGroup);
-    let using_tasks = groups
-        .iter()
-        .filter(|group| group.kind == DeferredGroupKind::UsingTask);
-    for group in definition_groups.chain(item_groups).chain(using_tasks) {
+    for group in definition_groups.chain(item_groups) {
         state.item_pass = Some(group.kind);
         // Reinstate the positional context the group was recorded under, so
         // diagnostics/origins/SDK tolerance match inline evaluation.
@@ -363,16 +317,9 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
         let evaluate = match group.kind {
             DeferredGroupKind::ItemDefinitionGroup => evaluate_item_definition_group,
             DeferredGroupKind::ItemGroup => evaluate_item_group,
-            DeferredGroupKind::UsingTask => evaluate_using_task,
         };
-        // MSBuild evaluates the group's conditions in this pass, against the
-        // final property table: judged here, before the group is walked.
-        let judge = |node: Node<'_, '_>, dir: &Path, state: &mut State<'_>| match group.role {
-            DeferredRole::Evaluate | DeferredRole::Judge => {
-                state.judge_from_path(group.written.as_ref(), |state| {
-                    rejection::judge_deferred(node, dir, group.reach_certain, state);
-                });
-            }
+        let walk = |node: Node<'_, '_>, state: &mut State<'_>| match group.role {
+            DeferredRole::Evaluate => evaluate(node, state),
             DeferredRole::CheckReferences => taint_group_references_on_doubted_reads(node, state),
         };
         match group.file {
@@ -380,11 +327,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                 // The entry file's `MSBuildThisFile*` bindings are already
                 // live (every property-pass frame restored them on exit).
                 let node = resolve_deferred_node(entry_doc, group);
-                let dir = state.entry_project_dir.clone();
-                judge(node, &dir, state);
-                if group.role == DeferredRole::Evaluate {
-                    evaluate(node, state);
-                }
+                walk(node, state);
             }
             DeferredFileKey::Imported(index) => {
                 let file = &files[index];
@@ -395,15 +338,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                 // against the import's directory, not the entry project's.
                 let frame = state.enter_this_file(&file.path);
                 let node = resolve_deferred_node(doc, group);
-                let dir = file
-                    .path
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_default();
-                judge(node, &dir, state);
-                if group.role == DeferredRole::Evaluate {
-                    evaluate(node, state);
-                }
+                walk(node, state);
                 state.exit_this_file(frame);
             }
         }
@@ -504,10 +439,6 @@ fn evaluate_item_definition_group(node: Node<'_, '_>, state: &mut State<'_>) {
     }
     record_helper_item_definition_defaults(node, state);
 }
-
-/// A `<UsingTask>` the item pass replays: nothing of it is modelled but its
-/// condition, which the replay judges before calling this.
-fn evaluate_using_task(_node: Node<'_, '_>, _state: &mut State<'_>) {}
 
 /// Whether an `<ItemDefinitionGroup>` declares at least one
 /// `<ProjectReference>` metadata default that could change what a reference
@@ -4295,7 +4226,6 @@ pub(super) fn expand_silent(raw: &str, state: &State<'_>) -> Expansion {
     };
     let mut had_undefined = false;
     let mut had_unsupported = false;
-    let throws = super::rejection::throws_in(&issues);
     let mut unpinned_root = None;
     for issue in issues {
         match issue {
@@ -4335,7 +4265,6 @@ pub(super) fn expand_silent(raw: &str, state: &State<'_>) -> Expansion {
         had_undefined,
         had_unsupported,
         unpinned_root,
-        throws,
     }
 }
 
