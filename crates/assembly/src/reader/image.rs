@@ -54,6 +54,10 @@ pub(crate) struct Image {
     pub(crate) resources: Vec<ManifestResource>,
     /// Forwarder `ExportedType` rows — the facade-assembly redirects.
     pub(crate) type_forwarders: Vec<RawTypeForwarder>,
+    /// How many bytes the parse copied or decoded out of the heaps and the
+    /// embedded resources, all charged to its copy budget
+    /// ([`super::metadata::copy_budget`]).
+    pub(crate) charged_bytes: usize,
 }
 
 /// Read an assembly from its PE bytes into an owned [`Image`].
@@ -80,5 +84,6 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Image, Error> {
         member_refs: types.member_refs,
         resources,
         type_forwarders,
+        charged_bytes: md.charged_bytes(),
     })
 }

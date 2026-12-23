@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_assembly::test_support::{
-    assembly_attribute_blobs, held_attribute_bytes, type_attribute_blobs,
+    assembly_attribute_blobs, held_attribute_bytes, parse_copy_budget, type_attribute_blobs,
 };
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::stack_probe::{self, Limited};
@@ -273,4 +273,127 @@ fn parse_keeps_no_blob_of_an_attribute_taken_then_dropped() {
         b"retained-assembly-attribute",
         b"dropped-generic-parameter-attribute",
     );
+}
+
+/// The emitter's `shared_entry:` shapes: for every column of the schema
+/// (`tables.rs`) that the parse copies or decodes, and for the embedded
+/// resources, 256 rows naming one entry of 16 KiB, so a parse that copies
+/// it per row handles 4 MiB from a file of under 32 KiB.
+/// `ExportedType.Implementation` is 256 forwarders naming one `AssemblyRef`
+/// whose name is the entry, which the parse reads per forwarder, and
+/// `MethodImpl.MethodDeclaration` 256 `MethodImpl` rows declaring one getter
+/// of a property whose name is the entry, which the parse copies per row;
+/// `MethodImpl.AccessorOwners` four `MethodImpl` rows declaring one getter,
+/// named by the entry, of 256 properties, each row taking one copy of the
+/// declaration per property; and `MethodImpl.EquivalentSignature` 256
+/// `MethodImpl` rows declaring a `MemberRef` whose signature differs in its
+/// bytes from those of the in-module methods it might name, each row
+/// decoding every candidate's signature to compare them.
+///
+/// The columns left out the parse only compares, or does not read:
+/// `Module`, `ModuleRef`, `File`, `ImplMap`, `FieldMarshal`,
+/// `DeclSecurity`, `StandAloneSig`, `MethodSpec`, the `Assembly` row (one
+/// row), `AssemblyRef.HashValue`, and `CustomAttribute.Value`, whose rows
+/// share one buffer (`parse_holds_a_shared_attribute_blob_once`).
+const SHARED_ENTRY_COLUMNS: &[&str] = &[
+    "TypeDef.Name",
+    "TypeDef.Namespace",
+    "TypeRef.Name",
+    "TypeRef.Namespace",
+    "Field.Name",
+    "Field.Signature",
+    "Constant.Value",
+    "MethodDef.Name",
+    "MethodDef.Signature",
+    "Param.Name",
+    "MemberRef.Name",
+    "MemberRef.Signature",
+    "Property.Name",
+    "Property.Type",
+    "Event.Name",
+    "GenericParam.Name",
+    "TypeSpec.Signature",
+    "AssemblyRef.Name",
+    "AssemblyRef.Culture",
+    "AssemblyRef.PublicKeyOrToken",
+    "ExportedType.Name",
+    "ExportedType.Namespace",
+    "ExportedType.Implementation",
+    "ManifestResource.Name",
+    "ManifestResource.Data",
+    "MethodImpl.MethodDeclaration",
+    "MethodImpl.AccessorOwners",
+    "MethodImpl.EquivalentSignature",
+];
+
+/// What each shape's rows share: an entry this long, named by this many rows.
+const SHARED_ENTRY_BYTES: usize = 16 * 1024;
+const SHARED_ENTRY_ROWS: usize = 256;
+
+/// The child entry and its variable for [`parse_refuses_past_its_copy_budget`].
+const BUDGET_CHILD: &str = "attribute_blob_memory::copy_budget_child";
+const BUDGET_CASE_VAR: &str = "BORZOI_ASSEMBLY_COPY_BUDGET_CASE";
+
+/// The bytes a parse of a `file_len`-byte shape may hold while it spends its
+/// copy budget: what it copies, and what it decodes a signature into, which
+/// takes a model node for each byte of the blob (up to about 170 bytes of
+/// model per byte of blob, measured on `MethodDef.Signature`, whose every
+/// byte is a parameter).
+fn budget_allowance(file_len: usize) -> usize {
+    256 * parse_copy_budget(file_len)
+}
+
+/// Rows sharing one heap entry or resource make the parse refuse the file
+/// once it has copied or decoded its budget's worth, holding no more than
+/// [`budget_allowance`] meanwhile, whichever column names the entry.
+#[test]
+fn parse_refuses_past_its_copy_budget() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut wrong = Vec::new();
+    for column in SHARED_ENTRY_COLUMNS {
+        let bytes = common::emit_metadata_fixture(&format!("shared_entry:{column}"));
+        // The rows share the entry only if the file holds it about once.
+        assert!(
+            bytes.len() > SHARED_ENTRY_BYTES && bytes.len() < 2 * SHARED_ENTRY_BYTES,
+            "{column}: the fixture holds one shared entry, so it is about one entry long; \
+             it is {} bytes",
+            bytes.len()
+        );
+        assert!(SHARED_ENTRY_ROWS * SHARED_ENTRY_BYTES > 2 * parse_copy_budget(bytes.len()));
+        let path = dir.path().join(format!("{column}.dll"));
+        std::fs::write(&path, &bytes).expect("write the fixture");
+        let case = path.to_str().expect("a UTF-8 temp path");
+        match stack_probe::run_case_limited(BUDGET_CHILD, BUDGET_CASE_VAR, case, CASE_TIMEOUT) {
+            Limited::Survived(facts) if facts == "refused" => {}
+            Limited::Survived(facts) => wrong.push(format!("{column}: {facts}")),
+            other => wrong.push(format!(
+                "{column}: the parse held more than {} bytes, or ended {other:?}",
+                budget_allowance(bytes.len())
+            )),
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "parses that were not refused within the copy budget:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "child-process entry for parse_refuses_past_its_copy_budget"]
+fn copy_budget_child() {
+    let Some(path) = stack_probe::requested_case(BUDGET_CASE_VAR) else {
+        return;
+    };
+    let bytes = std::fs::read(&path).expect("read the fixture");
+    let baseline = alloc_limit::live_bytes();
+    alloc_limit::limit_live_bytes(baseline + budget_allowance(bytes.len()));
+    let parsed = Ecma335Assembly::parse(&bytes).map(|_| ());
+    alloc_limit::limit_live_bytes(usize::MAX);
+    let refusal = "assembly reader: copies out of the heaps and resources exceed the file's budget";
+    stack_probe::report(&match parsed {
+        Err(e) if e.to_string().contains(refusal) => "refused".to_owned(),
+        Err(e) => format!("refused for another reason: {e}"),
+        Ok(()) => "parsed".to_owned(),
+    });
 }

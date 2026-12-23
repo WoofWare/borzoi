@@ -22,9 +22,7 @@ use super::model::{
     Accessibility, HeldBlobs, MemberRef, RawAttribute, RefScope, TypeDef, TypeName, TypeRef,
     UnsupportedScope,
 };
-use super::signature::{
-    ImageTables, ModifiedType, SigError, TypeScope, TypeSig, decode_type, resolve_token,
-};
+use super::signature::{ImageTables, ModifiedType, SigError, TypeSig, decode_type, resolve_token};
 use super::tables::{Coded, Tables, table};
 
 /// The type slice of an `Image`: the flat `TypeDef` arena (including nested and
@@ -102,8 +100,8 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
     for i in 0..count {
         let row = tables.row(table::TYPE_DEF, i as u32)?;
         let flags = row.int(0);
-        let name = md.string_at(row.int(1))?.to_string();
-        let namespace = md.string_at(row.int(2))?.to_string();
+        let name = md.owned_string(row.int(1))?;
+        let namespace = md.owned_string(row.int(2))?;
         let extends_coded = row.coded(3);
 
         // The canonical null `Extends` (the all-zero coded index) means
@@ -118,13 +116,13 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
                 &tables,
                 &image_tables,
                 extends_coded,
-            ))
+            )?)
         };
 
         let implements = std::mem::take(&mut interface_tokens[i])
             .into_iter()
             .map(|tok| decode_type_def_or_ref(md, &tables, &image_tables, tok))
-            .collect();
+            .collect::<Result<_, _>>()?;
 
         type_defs.push(TypeDef {
             name: TypeName { namespace, name },
@@ -179,8 +177,8 @@ fn read_type_refs(md: &MetadataFile, tables: &Tables) -> Result<Vec<TypeRef>, Er
     for i in 0..n {
         let row = tables.row(table::TYPE_REF, i)?;
         let scope = resolve_ref_scope(tables, row.coded(0))?;
-        let name = md.string_at(row.int(1))?.to_string();
-        let namespace = md.string_at(row.int(2))?.to_string();
+        let name = md.owned_string(row.int(1))?;
+        let namespace = md.owned_string(row.int(2))?;
         refs.push(TypeRef {
             name: TypeName { namespace, name },
             scope,
@@ -298,13 +296,15 @@ pub(super) fn method_owner(
 /// A bare `TypeDef`/`TypeRef` token carries no class-vs-valuetype bit, so it
 /// yields `Named { kind: None, .. }`; a `TypeSpec` is a signature blob and goes
 /// through the stage-2 [`decode_type`] core. Bad tokens and unreadable
-/// `TypeSpec` blobs surface as a stored [`SigError`], never a parse abort.
+/// `TypeSpec` blobs surface as a stored [`SigError`], never a parse abort; the
+/// one parse abort is a `TypeSpec` blob past the parse's copy budget
+/// ([`MetadataFile::charge`]), since every decode of it is charged.
 pub(super) fn decode_type_def_or_ref(
     md: &MetadataFile,
     tables: &Tables,
     image_tables: &ImageTables,
     coded: u32,
-) -> Result<ModifiedType, SigError> {
+) -> Result<Result<ModifiedType, SigError>, Error> {
     // TypeDefOrRef coded index: 2 tag bits, tags 0=TypeDef, 1=TypeRef,
     // 2=TypeSpec (3 reserved). Same encoding as the signature form, so the
     // TypeDef/TypeRef arms reuse the stage-2 resolver.
@@ -312,19 +312,23 @@ pub(super) fn decode_type_def_or_ref(
     if coded & 0b11 == TYPE_SPEC_TAG {
         let rid = coded >> 2;
         if rid == 0 {
-            return Err(SigError::BadToken);
+            return Ok(Err(SigError::BadToken));
         }
-        let blob = typespec_blob(md, tables, rid).ok_or(SigError::BadToken)?;
-        decode_type(blob, image_tables)
+        let Some(blob) = typespec_blob(md, tables, rid) else {
+            return Ok(Err(SigError::BadToken));
+        };
+        md.charge(blob.len())?;
+        Ok(decode_type(blob, image_tables))
     } else {
         // A bare token carries no modifier run — only a `TypeSpec` blob can.
-        let scope: TypeScope = resolve_token(coded, image_tables)?;
-        Ok(ModifiedType::plain(TypeSig::Named { kind: None, scope }))
+        Ok(resolve_token(coded, image_tables)
+            .map(|scope| ModifiedType::plain(TypeSig::Named { kind: None, scope })))
     }
 }
 
 /// The `Signature` blob of the `TypeSpec` row at 1-based `rid`, or `None` if the
-/// row or its blob is out of range.
+/// row or its blob is out of range. Uncharged: the caller charges what it
+/// decodes.
 fn typespec_blob<'a>(md: &'a MetadataFile, tables: &Tables, rid: u32) -> Option<&'a [u8]> {
     let row = tables.row(table::TYPE_SPEC, rid - 1).ok()?;
     md.blob_at(row.int(0)).ok()

@@ -161,8 +161,9 @@ impl<'a> CustomAttributeIndex<'a> {
     /// [`Self::finish`] fills, each `#Blob` heap byte once however many rows
     /// name it. That bound is this
     /// index's alone: the reader's other heap reads (names, public keys,
-    /// resources, constants, signatures) still materialise an entry once per
-    /// row that names it (#1340).
+    /// resources, constants, signatures) materialise an entry once per row
+    /// that names it, each charged to the parse's copy budget
+    /// ([`MetadataFile::charge`]).
     pub(super) fn build(
         md: &MetadataFile<'a>,
         tables: &Tables,
@@ -255,7 +256,7 @@ pub(super) fn read_member_refs(
         // Columns: Class(0) = MemberRefParent coded, Name(1), Signature(2) = blob.
         let row = tables.row(table::MEMBER_REF, i)?;
         let parent = resolve_member_ref_parent(tables, row.coded(0))?;
-        let name = row.string(1)?.to_string();
+        let name = row.string(1)?;
         let signature = decode_method_sig(row.blob(2)?, image_tables);
         refs.push(MemberRef {
             name,
@@ -343,7 +344,7 @@ pub(super) fn read_generic_params(
             rid: i + 1,
             number: row.int(0) as u16,
             flags: row.int(1) as u16,
-            name: row.string(3)?.to_string(),
+            name: row.string(3)?,
             constraints: std::mem::take(&mut constraints[i as usize]),
         };
         match tok.table {
@@ -399,11 +400,13 @@ fn build_generic_param(
     let constraints = gp
         .constraints
         .into_iter()
-        .map(|(tok, crid)| TypeConstraint {
-            ty: decode_type_def_or_ref(md, tables, image_tables, tok),
-            attributes: attrs.take(table::GENERIC_PARAM_CONSTRAINT, crid),
+        .map(|(tok, crid)| {
+            Ok(TypeConstraint {
+                ty: decode_type_def_or_ref(md, tables, image_tables, tok)?,
+                attributes: attrs.take(table::GENERIC_PARAM_CONSTRAINT, crid),
+            })
         })
-        .collect();
+        .collect::<Result<_, Error>>()?;
     Ok(GenericParam {
         name: gp.name,
         variance,
@@ -591,7 +594,7 @@ fn apply_method_impls(
         };
         if body_tok.table == table::MEMBER_REF {
             let mr = tables.row(table::MEMBER_REF, body_tok.rid - 1)?;
-            let name = mr.string(1)?; // Name
+            let name = mr.peek_string(1)?; // Name
             if let Some(tm) = out.get_mut(class_idx as usize) {
                 for m in tm.methods.iter_mut().filter(|m| m.name == name) {
                     m.has_other_method_impl = true;
@@ -629,6 +632,9 @@ fn apply_method_impls(
             }
         };
 
+        // What reading the declaration charged: each entry past the first
+        // that the row pushes below copies it again, and is charged again.
+        let charged_before = md.charged_bytes();
         let Some(ResolvedDecl {
             parent: iface_coded,
             member,
@@ -640,10 +646,11 @@ fn apply_method_impls(
             continue;
         };
         // An undecodable declaration parent cannot be classified at all.
-        let Ok(decl_sig) = decode_type_def_or_ref(md, tables, image_tables, iface_coded) else {
+        let Ok(decl_sig) = decode_type_def_or_ref(md, tables, image_tables, iface_coded)? else {
             mark_other(out);
             continue;
         };
+        let per_copy = md.charged_bytes() - charged_before;
         let ctx = match expanded.entry(ti) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(v) => v.insert(class_decl_context(
@@ -686,7 +693,10 @@ fn apply_method_impls(
             // properties/events implements a member of each (see
             // [`DeclClassification`]); the ordinary shape is a single entry.
             DeclParent::ImplementedInterface => {
-                for decl_semantics in classification.into_semantics() {
+                for (i, decl_semantics) in classification.into_semantics().into_iter().enumerate() {
+                    if i > 0 {
+                        md.charge(per_copy)?;
+                    }
                     m.implements.push(InterfaceMemberImpl {
                         interface: Ok(decl_sig.clone()),
                         member: member.clone(),
@@ -803,7 +813,7 @@ fn class_decl_context(
         for &tok in interface_impls.get(t as usize).map_or(&[][..], |v| v) {
             // An undecodable or unsubstitutable row contributes nothing —
             // fail-soft, the closure is merely smaller.
-            let Ok(sig) = decode_type_def_or_ref(md, tables, image_tables, tok) else {
+            let Ok(sig) = decode_type_def_or_ref(md, tables, image_tables, tok)? else {
                 continue;
             };
             let Some(instantiated) = substitute_capped(&sig, frame.as_deref()) else {
@@ -825,7 +835,7 @@ fn class_decl_context(
         // column 3 of the `TypeDef` row.
         let extends = tables.row(table::TYPE_DEF, t)?.coded(3);
         if extends != 0
-            && let Ok(sig) = decode_type_def_or_ref(md, tables, image_tables, extends)
+            && let Ok(sig) = decode_type_def_or_ref(md, tables, image_tables, extends)?
             && let Some(instantiated) = substitute_capped(&sig, frame.as_deref())
         {
             match in_module_head(&instantiated) {
@@ -1225,8 +1235,8 @@ fn typerefs_equivalent(
     }
     let ra = tables.row(table::TYPE_REF, a)?;
     let rb = tables.row(table::TYPE_REF, b)?;
-    Ok(ra.string(1)? == rb.string(1)?
-        && ra.string(2)? == rb.string(2)?
+    Ok(ra.peek_string(1)? == rb.peek_string(1)?
+        && ra.peek_string(2)? == rb.peek_string(2)?
         && resolution_scopes_equivalent(md, tables, ra.coded(0), rb.coded(0), depth)?)
 }
 
@@ -1275,8 +1285,8 @@ fn assembly_refs_equivalent(
     let ra = tables.row(table::ASSEMBLY_REF, a)?;
     let rb = tables.row(table::ASSEMBLY_REF, b)?;
     Ok((0..=3).all(|c| ra.int(c) == rb.int(c))
-        && ra.string(6)? == rb.string(6)?
-        && ra.string(7)? == rb.string(7)?
+        && ra.peek_string(6)? == rb.peek_string(6)?
+        && ra.peek_string(7)? == rb.peek_string(7)?
         && md.blob_at(ra.int(5))? == md.blob_at(rb.int(5))?)
 }
 
@@ -1297,19 +1307,22 @@ enum DeclClassification {
 
 impl DeclClassification {
     /// Classify the in-module method at `local` by its `MethodSemantics`
-    /// associations within `tm`.
-    fn of_local(tm: &TypeMembers, local: MethodId) -> Self {
+    /// associations within `tm`. Each owner's name is copied once per
+    /// declaration that names the method, so the copy is charged to the
+    /// parse's copy budget.
+    fn of_local(md: &MetadataFile, tm: &TypeMembers, local: MethodId) -> Result<Self, Error> {
         let owners = accessor_owners(tm, local);
         if owners.is_empty() {
-            DeclClassification::OrdinaryMethod
-        } else {
-            DeclClassification::Accessors(
-                owners
-                    .into_iter()
-                    .map(|(kind, name)| (kind, name.to_string()))
-                    .collect(),
-            )
+            return Ok(DeclClassification::OrdinaryMethod);
         }
+        let owners = owners
+            .into_iter()
+            .map(|(kind, name)| {
+                md.charge(name.len())?;
+                Ok((kind, name.to_string()))
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(DeclClassification::Accessors(owners))
     }
 
     /// The per-entry semantics this classification expands to, in owner order.
@@ -1359,7 +1372,7 @@ fn resolve_method_decl(
         // `Class` is a `MemberRefParent` coded index; re-encode it as a
         // `TypeDefOrRef` for the shared type decoder.
         let mr = tables.row(table::MEMBER_REF, tok.rid - 1)?;
-        let member = mr.string(1)?.to_string(); // Name
+        let member = mr.string(1)?; // Name
         let sig = mr.int(2); // Signature (blob index)
         let declaration = decode_method_sig(mr.blob(2)?, image_tables);
         let Some(parent) = tables.decode_coded(Coded::MemberRefParent, mr.coded(0))? else {
@@ -1391,12 +1404,12 @@ fn resolve_method_decl(
         // module: the declaration's owning type is the interface.
         let (TypeDefId(d), decl_local) = method_owner(method_starts, tok.rid, tables)?;
         let row = tables.row(table::METHOD_DEF, tok.rid - 1)?;
-        let member = row.string(3)?.to_string(); // Name
+        let member = row.string(3)?; // Name
         let declaration = decode_method_sig(row.blob(4)?, image_tables); // Signature
-        let semantics = members
-            .get(d as usize)
-            .map(|tm| DeclClassification::of_local(tm, decl_local))
-            .unwrap_or(DeclClassification::OrdinaryMethod);
+        let semantics = match members.get(d as usize) {
+            Some(tm) => DeclClassification::of_local(md, tm, decl_local)?,
+            None => DeclClassification::OrdinaryMethod,
+        };
         // `TypeDef` rid is 1-based, so the row index `d` re-encodes as `d + 1`.
         Ok(
             type_def_or_ref_coded(table::TYPE_DEF, d + 1).map(|coded| ResolvedDecl {
@@ -1454,14 +1467,15 @@ fn member_ref_decl_semantics(
     members: &[TypeMembers],
     decl: MemberRefDecl<'_>,
 ) -> Result<DeclClassification, Error> {
-    let owner =
-        match decode_type_def_or_ref(md, tables, image_tables, decl.parent_coded).map(|mt| mt.ty) {
-            Ok(TypeSig::Named { scope, .. }) | Ok(TypeSig::Generic { scope, .. }) => match scope {
-                TypeScope::Definition(TypeDefId(d)) => d,
-                TypeScope::Reference(_) => return Ok(DeclClassification::Unresolved),
-            },
-            _ => return Ok(DeclClassification::Unresolved),
-        };
+    let owner = match decode_type_def_or_ref(md, tables, image_tables, decl.parent_coded)?
+        .map(|mt| mt.ty)
+    {
+        Ok(TypeSig::Named { scope, .. }) | Ok(TypeSig::Generic { scope, .. }) => match scope {
+            TypeScope::Definition(TypeDefId(d)) => d,
+            TypeScope::Reference(_) => return Ok(DeclClassification::Unresolved),
+        },
+        _ => return Ok(DeclClassification::Unresolved),
+    };
     let Some(local) = local_method_by_name_and_sig(
         md,
         tables,
@@ -1474,10 +1488,10 @@ fn member_ref_decl_semantics(
     else {
         return Ok(DeclClassification::Unresolved);
     };
-    Ok(members
-        .get(owner as usize)
-        .map(|tm| DeclClassification::of_local(tm, local))
-        .unwrap_or(DeclClassification::OrdinaryMethod))
+    match members.get(owner as usize) {
+        Some(tm) => DeclClassification::of_local(md, tm, local),
+        None => Ok(DeclClassification::OrdinaryMethod),
+    }
 }
 
 /// The [`MethodId`] (index within its type's method run) of the `MethodDef`
@@ -1512,13 +1526,17 @@ fn local_method_by_name_and_sig(
     let wanted = md.blob_at(sig)?;
     for rid in start..end {
         let row = tables.row(table::METHOD_DEF, rid - 1)?;
-        if row.string(3)? != name {
+        if row.peek_string(3)? != name {
             continue;
         }
         let candidate = md.blob_at(row.int(4))?;
-        if candidate == wanted
-            || method_sigs_equivalent(md, tables, image_tables, candidate, wanted)?
-        {
+        if candidate == wanted {
+            return Ok(Some(MethodId(rid - start)));
+        }
+        // Comparing the bytes copies nothing; deciding equivalence decodes
+        // both blobs, once per candidate, so the decode is charged.
+        md.charge(candidate.len() + wanted.len())?;
+        if method_sigs_equivalent(md, tables, image_tables, candidate, wanted)? {
             return Ok(Some(MethodId(rid - start)));
         }
     }
@@ -1673,7 +1691,7 @@ fn build_method(
 ) -> Result<Method, Error> {
     let row = tables.row(table::METHOD_DEF, rid - 1)?;
     let flags = row.int(2); // Flags
-    let name = row.string(3)?.to_string(); // Name
+    let name = row.string(3)?; // Name
     let decoded = decode_method_sig(row.blob(4)?, image_tables); // Signature
 
     let accessibility = fold_member_access(flags);
@@ -1733,13 +1751,18 @@ fn assemble_method_sig(
     let mut by_seq: HashMap<u16, ParamRow> = HashMap::new();
     for rid in p_start..p_end {
         let row = tables.row(table::PARAM, rid - 1)?;
-        let name = row.string(2)?; // Name
+        let name = row.peek_string(2)?; // Name
+        let name = if name.is_empty() {
+            None
+        } else {
+            Some(row.string(2)?)
+        };
         by_seq.insert(
             row.int(1) as u16, // Sequence
             ParamRow {
                 rid,
                 flags: row.int(0), // Flags
-                name: (!name.is_empty()).then(|| name.to_string()),
+                name,
             },
         );
     }
@@ -1790,7 +1813,7 @@ fn build_field(
 ) -> Result<Field, Error> {
     let row = tables.row(table::FIELD, rid - 1)?;
     let flags = row.int(0); // Flags
-    let name = row.string(1)?.to_string(); // Name
+    let name = row.string(1)?; // Name
     let signature = decode_field_sig(row.blob(2)?, image_tables); // Signature
     Ok(Field {
         name,
@@ -1812,10 +1835,11 @@ fn build_property(
     rid: u32,
 ) -> Result<Property, Error> {
     let row = tables.row(table::PROPERTY, rid - 1)?;
-    let name = row.string(1)?.to_string(); // Name
-    let signature = decode_property_sig(row.blob(2)?, image_tables); // Type
-    let index_parameters = decode_property_index_params(row.blob(2)?, image_tables);
-    let has_this = property_sig_has_this(row.blob(2)?);
+    let name = row.string(1)?; // Name
+    let blob = row.blob(2)?; // Type
+    let signature = decode_property_sig(blob, image_tables);
+    let index_parameters = decode_property_index_params(blob, image_tables);
+    let has_this = property_sig_has_this(blob);
     let acc = semantics.properties.get(&rid);
     Ok(Property {
         name,
@@ -1854,11 +1878,11 @@ fn build_event(
     rid: u32,
 ) -> Result<Event, Error> {
     let row = tables.row(table::EVENT, rid - 1)?;
-    let name = row.string(1)?.to_string(); // Name
+    let name = row.string(1)?; // Name
     // EventType is a `TypeDefOrRef` coded index; a null slot (which no real
     // compiler emits) decodes to `Err(BadToken)`, matching the model's lack of a
     // typeless-event slot.
-    let event_type = decode_type_def_or_ref(md, tables, image_tables, row.coded(2));
+    let event_type = decode_type_def_or_ref(md, tables, image_tables, row.coded(2))?;
     let acc = semantics.events.get(&rid);
     Ok(Event {
         name,
