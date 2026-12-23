@@ -7034,16 +7034,19 @@ mod tests {
         }
     }
 
-    /// An operator FCS renders by its logical name already, though it displays
-    /// the symbol: a property, whose record has the logical name, and a union
-    /// case, whose record has none. Each agrees with its own record and not
-    /// with its neighbour's.
+    /// A name FCS displays in parentheses, though it renders the name itself in
+    /// the full name: a property's operator, whose record has the logical name,
+    /// and a union case's operator or active-pattern name, whose record has
+    /// none. Each agrees with its own record and not with its neighbour's.
     #[test]
-    fn an_operator_rendered_by_its_logical_name_agrees_with_its_own_record() {
+    fn a_name_displayed_in_parentheses_agrees_with_its_own_record() {
         let mut union = fixture_entity("U", EntityKind::Union, 0, &["op_Division", "op_Multiply"]);
         union.union_cases = UnionCases::Known(vec![
             borzoi_assembly::UnionCase::unread("op_Nil", 0),
             borzoi_assembly::UnionCase::unread("op_ColonColon", 1),
+            borzoi_assembly::UnionCase::unread("|Foo|", 2),
+            borzoi_assembly::UnionCase::unread("|A B|", 3),
+            borzoi_assembly::UnionCase::unread("|A.B|", 4),
         ]);
         let env = AssemblyEnv::from_entities(vec![union]);
         let u = fixture_handle(&env, "U", 0, false);
@@ -7076,6 +7079,15 @@ mod tests {
             (
                 case("op_ColonColon"),
                 record("op_ColonColon", "(::)", None, "unioncase"),
+            ),
+            (case("|Foo|"), record("|Foo|", "(|Foo|)", None, "unioncase")),
+            (
+                case("|A B|"),
+                record("|A B|", "(|``A B``|)", None, "unioncase"),
+            ),
+            (
+                case("|A.B|"),
+                record("|A.B|", "(|``A.B``|)", None, "unioncase"),
             ),
         ];
         for (i, (res, _)) in answers.iter().enumerate() {

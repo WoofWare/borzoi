@@ -230,10 +230,16 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 /// The record's own name in the domain [`logical_full_name`] puts its full
 /// name in ([`AssemblyDecl::leaf`]): the logical name where that swapped it
 /// in or the full name ends in it already, as a property's does
-/// (`Demo.C.op_Division`, displayed `(/)`), else the display name as FCS gave
-/// it, quotes and all. An operator-named union case has no logical name
-/// (`Demo.U.op_Nil`, displayed `([])`); its full name's last segment is its
-/// name, `op_` names holding no dot.
+/// (`Demo.C.op_Division`, displayed `(/)`), else the display name, quotes and
+/// all, with its parentheses undone.
+///
+/// FCS displays a name in one of three ways (`PrettyNaming.fs`,
+/// `ConvertValLogicalNameToDisplayName`): as it is, in double backticks, or in
+/// parentheses, for an operator and for an active pattern's name. A
+/// parenthesised name with no logical name is a union case's. An operator's
+/// (`([])`) is its full name's last segment, `op_` names holding no dot
+/// (`Demo.U.op_Nil`). An active pattern's (`(|``A B``|)`) is what the
+/// parentheses hold, with the backticks each of its cases needed removed.
 pub fn logical_leaf(full_name: &str, display: &str, logical: Option<&str>) -> String {
     if let Some((_, logical)) = logical_head(full_name, display, logical) {
         return logical.to_string();
@@ -246,11 +252,20 @@ pub fn logical_leaf(full_name: &str, display: &str, logical: Option<&str>) -> St
     if let Some(logical) = logical.filter(|logical| ends_in(logical)) {
         return logical.to_string();
     }
-    let last = full_name.rsplit('.').next().unwrap_or(full_name);
-    if display.starts_with('(') && !ends_in(display) && last.starts_with("op_") {
-        return last.to_string();
+    let Some(shown) = display
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .filter(|_| !ends_in(display))
+    else {
+        return display.to_string();
+    };
+    if shown.starts_with('|') && shown.ends_with('|') && shown.len() > 1 {
+        return shown.replace("``", "");
     }
-    display.to_string()
+    match full_name.rsplit('.').next() {
+        Some(last) if last.starts_with("op_") => last.to_string(),
+        _ => display.to_string(),
+    }
 }
 
 /// The head of `full_name` before its display leaf, with the logical name to
