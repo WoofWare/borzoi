@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use borzoi_msbuild::observed::{Observer, host_fs};
 use borzoi_msbuild::test_support::{PropertyRead, ReadProbe, parse_fsproj_reads};
-use borzoi_msbuild::{ProjectFile, RejectionCertainty, SdkPaths, SdkResolution, SdkResolveError};
+use borzoi_msbuild::{ProjectFile, SdkPaths, SdkResolution, SdkResolveError};
 use common::{Oracle, SplitMix64};
 
 // ---------------------------------------------------------------------------
@@ -542,7 +542,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
             outcome.msbuild_rejected = true;
         }
         Some(theirs) => {
-            if parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain) {
+            if parsed.rejection.is_some() {
                 outcome.findings.push(format!(
                     "MSBuild evaluates the project; we claim it rejects it: {:?}",
                     parsed.rejection

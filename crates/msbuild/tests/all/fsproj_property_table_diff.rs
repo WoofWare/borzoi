@@ -38,7 +38,7 @@ use std::path::PathBuf;
 
 use crate::common::parse_fsproj_with_imports;
 use borzoi_msbuild::test_support::{ReadProbe, parse_fsproj_reads};
-use borzoi_msbuild::{ProjectFileError, PropertyRead, RejectionCertainty, parse_fsproj};
+use borzoi_msbuild::{ProjectFileError, PropertyRead, parse_fsproj};
 #[cfg(unix)]
 use common::path_spelling;
 use common::{
@@ -221,9 +221,8 @@ fn check_names_at_project(
         // Out of domain: MSBuild has no value for any name.
         return Vec::new();
     };
-    assert_ne!(
-        parsed.rejection.as_ref().map(|r| r.certainty),
-        Some(RejectionCertainty::Certain),
+    assert!(
+        parsed.rejection.is_none(),
         "certain-implies-exact violated: we claim MSBuild rejects this project, and it \
          evaluates it\n--- xml ---\n{xml}"
     );
@@ -506,9 +505,8 @@ fn check_imports_at_project(
         return Vec::new();
     };
     if let Some(parsed) = &parsed {
-        assert_ne!(
-            parsed.rejection.as_ref().map(|r| r.certainty),
-            Some(RejectionCertainty::Certain),
+        assert!(
+            parsed.rejection.is_none(),
             "certain-implies-exact violated at {}: we claim MSBuild rejects this project, \
              and it evaluates it\n--- xml ---\n{xml}",
             at.display()
@@ -2051,8 +2049,7 @@ fn imports_that_may_fail_commit_only_what_msbuild_evaluates() {
                     read => read.value().map(|v| (name, v.to_owned())),
                 })
                 .collect();
-            let claims_rejection =
-                parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain);
+            let claims_rejection = parsed.rejection.is_some();
             certain += usize::from(claims_rejection);
             let Some(theirs) = oracle.project(&xml, &names, Some(&project_path), &[]) else {
                 rejected += 1;
@@ -2539,8 +2536,7 @@ fn load_time_errors_reject_exactly_where_msbuild_loads_them() {
                     parsed.rejection
                 )
             };
-            let claimed =
-                parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain);
+            let claimed = parsed.rejection.is_some();
             certain += usize::from(claimed);
             let Some(theirs) = oracle.project(&xml, &names, Some(&project_path), &[]) else {
                 rejected += 1;
@@ -2851,7 +2847,7 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
     }
     let project_path = dir.join("Demo.fsproj");
     let names: Vec<String> = ["Beta", "Gamma", "Delta"].map(String::from).to_vec();
-    let (mut rejected, mut certain, mut possible, mut evaluated) = (0usize, 0, 0, 0);
+    let (mut rejected, mut claims, mut evaluated) = (0usize, 0, 0);
     let mut design_time_only = 0usize;
     let mut failures: Vec<String> = Vec::new();
     // Each case in the project, and in a file it imports.
@@ -2888,17 +2884,9 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
                 read => read.value().map(|v| (name, v.to_owned())),
             })
             .collect();
-        let claimed =
-            parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain);
-        match parsed.rejection.as_ref().map(|r| r.certainty) {
-            Some(RejectionCertainty::Certain) => certain += 1,
-            Some(RejectionCertainty::Possible) => possible += 1,
-            None => {}
-        }
-        let verdict = format!(
-            "{:?}",
-            parsed.rejection.as_ref().map(|r| (&r.certainty, &r.cause))
-        );
+        let claimed = parsed.rejection.is_some();
+        claims += usize::from(claimed);
+        let verdict = format!("{:?}", parsed.rejection.as_ref().map(|r| &r.cause));
         let both = oracle.project_both(&xml, &names, Some(&project_path), &[]);
         design_time_only += usize::from(both.design_time_only_rejects());
         if both.design_time.is_none() {
@@ -2933,7 +2921,7 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
     );
     eprintln!(
         "loader schema: {} cases; {rejected} rejected by MSBuild ({design_time_only} \
-         by design-time evaluation alone), {certain} claimed, {possible} more withdrawn; \
+         by design-time evaluation alone), {claims} claimed; \
          {evaluated} evaluated",
         2 * cases.len()
     );
@@ -2942,7 +2930,7 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
     assert!(rejected >= 4000, "only {rejected} rejected");
     assert!(evaluated >= 1800, "only {evaluated} evaluated");
     assert!(
-        certain * 20 >= rejected * 19,
-        "only {certain} of {rejected} claimed"
+        claims * 20 >= rejected * 19,
+        "only {claims} of {rejected} claimed"
     );
 }

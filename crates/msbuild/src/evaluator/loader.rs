@@ -14,8 +14,8 @@
 //! `MSBUILD_PARSE_CONFIG` names, list (`ParserIgnoreConfiguration`). Neither
 //! SDK 10 nor SDK 11 reads them (probed), but such a violation is marked
 //! [`Violation::relaxable`], and [`first_violation`] with `relax` skips every
-//! one, as the most permissive configuration would: the rejection judgement
-//! claims a relaxable violation only where no configuration can apply.
+//! one, as the most permissive configuration would: a relaxable violation is
+//! claimed only where no configuration can apply (`rejection::judge_load_time`).
 //!
 //! **Doubt.** A rule the port reads only approximately (CDATA it cannot find
 //! in the source, an item definition's metadatum that may name an item list)
@@ -907,40 +907,4 @@ fn holds_cdata(text: Node<'_, '_>) -> bool {
         end += 1;
     }
     source[start..end].contains("<![CDATA[")
-}
-
-/// Whether MSBuild refuses the item at `item`, a `Remove` with
-/// `MatchOnMetadata` that names more than item types ("Only item types may be
-/// referenced when removing with MatchOnMetadata"; probed, `dotnet msbuild`
-/// 10.0): `Some(true)` for certain, `Some(false)` perhaps. Not the loader's
-/// rule but the item operation's, which MSBuild builds for every item of an
-/// item group it evaluates, under a false condition too, but not in a
-/// `<When>` it does not choose. Both lists are split at `;` and trimmed, and
-/// an empty one makes no claim; text a property, item or escape may change is
-/// only perhaps refused.
-pub(super) fn remove_matching_more_than_items(item: Node<'_, '_>) -> Option<bool> {
-    let fragments = |text: &str| -> Vec<String> {
-        text.split(';')
-            .map(str::trim)
-            .filter(|f| !f.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    let remove = attribute(item, "Remove")?;
-    let matching = attribute(item, "MatchOnMetadata")?;
-    let dynamic = |text: &str| text.contains(['$', '@', '%']);
-    if fragments(&matching).is_empty() && !dynamic(&matching) {
-        return None;
-    }
-    let removed = fragments(&remove);
-    let references_only = removed.iter().all(|fragment| {
-        fragment
-            .strip_prefix("@(")
-            .and_then(|rest| rest.strip_suffix(')'))
-            .is_some_and(is_valid_name)
-    });
-    if references_only && !remove.contains(['$', '%']) {
-        return None;
-    }
-    Some(!dynamic(&remove) && !dynamic(&matching) && !removed.is_empty())
 }
