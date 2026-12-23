@@ -326,17 +326,17 @@ fn a_generalisable_local_applied_at_two_types_is_not_monomorphised() {
 }
 
 /// A statement forces an open expression to `unit`: FCS types `x` as `unit`
-/// here and reports `mono x` as the error. The statement's unit relation is
-/// unmodelled, so `h` must not be published as `bool -> int` through the later
-/// argument check.
+/// here and reports `mono x` as the error. The statement's relation to `unit`
+/// is decided first, so the later argument check fails between ground types
+/// and binds nothing: `h` is `unit -> int`, never `bool -> int`.
 #[test]
-fn a_statement_on_an_open_parameter_blocks_the_argument_wake() {
+fn a_statement_on_an_open_parameter_fixes_it_before_the_argument_check() {
     let c = check(
         "module M\nlet mono (b: bool) = 1\nlet h x =\n    x\n    mono x\n",
         false,
     );
-    // Only `mono : bool -> int` is committed.
-    assert_eq!(c.binders, 2, "{c:?}");
+    // `mono`, `b`, `h : unit -> int` and `x : unit`, each FCS's.
+    assert_eq!(c.binders, 4, "{c:?}");
 }
 
 /// A sequence types as its last statement; a non-unit statement is not
@@ -364,16 +364,16 @@ fn a_local_inside_a_rejected_method_call_is_not_published() {
 }
 
 /// A statement fixes an open parameter to `unit` *before* a later condition
-/// sees it: FCS types `h` as `unit -> int` and reports the condition. The
-/// dropped unit relation must also stop the condition from grounding the
-/// parameter's slot, or `h` publishes as `bool -> int`.
+/// sees it: FCS types `h` as `unit -> int` and reports the condition, which
+/// then fails between ground types and binds nothing.
 #[test]
 fn a_statement_fixes_a_parameter_before_a_later_condition() {
     let c = check(
         "module M\nlet h x =\n    x\n    if x then 1 else 2\n",
         false,
     );
-    assert_eq!(c.binders, 0, "{c:?}");
+    // `h : unit -> int` and `x : unit`, each FCS's.
+    assert_eq!(c.binders, 2, "{c:?}");
 }
 
 /// A condition *before* the statement is FCS's first constraint on the
@@ -1944,4 +1944,34 @@ fn generated_programs_parse() {
         lets >= 500 && seqs >= 200,
         "lets: {lets}, sequences: {seqs}"
     );
+}
+
+/// An annotated `let` pattern checks its right-hand side against the
+/// pattern's type, where FCS takes the relation: an element that converts
+/// to its annotation (`"s"` to `obj`) binds nothing, an open one (`x`) takes
+/// the annotation, and an unannotated name takes its element's type.
+#[test]
+fn an_annotated_let_pattern_checks_its_right_hand_side() {
+    let c = check(
+        "module M\n\
+         let f (n: int) =\n    let (a: obj, b) = (\"s\", n)\n    b\n\
+         let g x =\n    let (a: string, b) = (x, 1)\n    b\n\
+         let h x =\n    let (a: int) = x\n    a\n",
+        true,
+    );
+    // Every function, parameter and pattern name, each FCS's.
+    assert_eq!(c.binders, 11, "{c:?}");
+}
+
+/// A statement whose relation to `unit` fails between ground types keeps the
+/// prefix, FCS warning, whatever its form: an operator's application, which
+/// declines its own expected type, still has a ground type of its own.
+#[test]
+fn an_operator_statement_keeps_the_prefix() {
+    let c = check(
+        "module M\nlet g y =\n    1 + 2\n    if y then 1 else 2\n",
+        false,
+    );
+    // `g : bool -> int` and `y : bool`, each FCS's.
+    assert_eq!(c.binders, 2, "{c:?}");
 }
