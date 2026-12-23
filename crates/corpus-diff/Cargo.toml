@@ -18,6 +18,9 @@ borzoi.workspace = true
 # strings in.
 borzoi-cst = { workspace = true, features = ["unstable-union"] }
 borzoi-msbuild.workspace = true
+# The member model the overloaded-call count reads the served env's methods
+# through.
+borzoi-assembly.workspace = true
 borzoi-sema = { workspace = true, features = ["test-support"] }
 # The served build's verdicts the workspace publishes (`ProjectEvaluation`).
 borzoi-verdict.workspace = true

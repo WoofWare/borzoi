@@ -1407,5 +1407,11 @@ uses.assembly_considered
 uses.attribute_commits_compared
 uses.fcs_reported
 uses.member_commits_compared
+uses.overloaded_calls.declaring_not_found
+uses.overloaded_calls.declined
+uses.overloaded_calls.diverged
+uses.overloaded_calls.matched
+uses.overloaded_calls.overloaded
+uses.overloaded_calls.undetermined
 uses.project_considered
 uses.total_considered

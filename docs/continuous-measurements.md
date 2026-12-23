@@ -685,12 +685,27 @@ the LSP answers from: the member table **inference** fills in
 the resolver's `Deferred(QualifiedAccess)` at a member name. An entry there is a
 go-to-definition target, and read through the resolver alone the site still
 looks deferred, so a wrong member answer could stand forever without moving a
-number. It reads **1** on the pinned corpus today (2026-10-07): nearly every
-member answer inference commits there is one the resolver already committed
-itself, so almost nothing is answered by inference alone. That is the honest
-state of the surface, not a fault — the guard is in place for when inference
-starts answering where the resolver cannot, and the fixtures in
-`project_resolution.rs` are what exercise the grading meanwhile.
+number. It counts a property read and an overloaded call alike.
+
+`uses.overloaded_calls` splits that question out for the uses graded against
+an assembly: `overloaded` of them name a method whose declaring entity, found in
+the served env by FCS's structural path (namespace, then each segment's IL name
+and generic arity, in the use's assembly or, when the outermost type of the
+path is not generic, one that forwards it), itself
+declares two or more public methods of the used name (IL or `[<CompiledName>]`
+F# name; inherited ones are not counted) with the use's staticness, and
+`matched`, `declined` and `diverged` say how each was answered. The oracle does
+not report a use's staticness, so a name with two or more methods of one
+staticness and one of the other is counted as `undetermined`, as is a name with
+no member on the entity, a non-public method, an extension member (FCS
+names it by the module or class that declares it, which can extend several
+types with one name), or a member the projection dropped; a use whose declaring entity
+the env does not hold as one entity of the use's assembly is
+`declaring_not_found`, which includes a generic type FCS names through a
+facade that forwards it (a `ResizeArray` FSharp.Core names through
+`netstandard`). Neither is counted as overloaded or as not. `matched`
+is not "the right overload": the comparator grades an assembly answer by
+assembly, full name and declaring path, with no parameter signature.
 
 All three surfaces are graded the same way: each oracle record is put to the
 LSP's own served-answer rule (`handlers::served_resolution_with_range`) for a
