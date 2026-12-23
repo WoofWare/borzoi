@@ -111,7 +111,7 @@ use roxmltree::Node;
 
 use crate::document::attribute;
 
-use crate::RejectionCause;
+use crate::{HidingConstruct, RejectionCause};
 
 use super::condition;
 use super::dotnet_io;
@@ -735,7 +735,15 @@ fn whole_evaluation_uncertain(kind: DirectoryBuildFile, state: &mut State<'_>) {
 /// [`whole_evaluation_uncertain`] for an import whose `Project` text is
 /// `project`, its products carrying `root`.
 fn everything_uncertain(project: &str, root: UnpinnedRoot, state: &mut State<'_>) {
-    state.latch_walk_opaque(OpacityCause::Gate(root.clone()), 0..0);
+    let skipped = StructuralCompileItemUncertainty::DirectoryBuildImportUndecided {
+        project: project.to_string(),
+        references: true,
+    };
+    state.latch_walk_opaque(
+        OpacityCause::Gate(root.clone()),
+        HidingConstruct::Skipped(skipped),
+        0..0,
+    );
     let names: Vec<String> = state.lookup.canonical_keys().map(str::to_owned).collect();
     for name in names {
         if !state.protected.contains(&name.to_ascii_lowercase()) {

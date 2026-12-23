@@ -42,9 +42,10 @@ use std::path::{Path, PathBuf};
 use lsp_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, Range};
 
 use borzoi_msbuild::{
-    DiagnosticKind, DiagnosticOrigin, GlobResolver, ImportFailReason, LoadTimeError, ParseError,
-    ProjectFile, ProjectFileError, RejectionCause, ResolvedItem, SdkResolver, SdkVersion,
-    UnloadableImport, VersionSpec, parse_fsproj_with_imports,
+    DiagnosticKind, DiagnosticOrigin, GlobResolver, HidingConstruct, ImportFailReason,
+    LoadTimeError, ParseError, ParsedProject, ProjectFile, ProjectFileError, RejectionCause,
+    ResolvedItem, SdkResolver, SdkVersion, StructuralCompileItemUncertainty, UnloadableImport,
+    VersionSpec, parse_fsproj_with_imports,
 };
 
 use crate::paths::lexically_normalize;
@@ -133,7 +134,7 @@ fn buffer_diagnostics_observed(
         Ok(parsed) => {
             let lang_version_refusal =
                 lang_version_refusal_diagnostic(&parsed, &env.build_environment, build_properties);
-            let mut diags: Vec<Diagnostic> = parsed
+            let shown: Vec<_> = parsed
                 .diagnostics
                 .iter()
                 // Drop *content-level* diagnostics whose underlying cause
@@ -169,8 +170,12 @@ fn buffer_diagnostics_observed(
                                 | DiagnosticKind::Rejected { .. }
                         )
                 })
+                .collect();
+            let mut diags: Vec<Diagnostic> = shown
+                .iter()
                 .map(|d| to_lsp_diagnostic(text, &d.kind, &d.span, discovery_failure))
                 .collect();
+            diags.extend(missed_in_an_import(text, &parsed, &shown));
             // Only a reference the verdict holds as the build's: MSBuild warns
             // for an item its build has (#1176).
             let references = crate::workspace::buffer_evaluation(&parsed)
@@ -780,6 +785,64 @@ fn lsp_error_at_origin(message: String) -> Diagnostic {
         message,
         ..Default::default()
     }
+}
+
+/// The warning that the walk missed content inside a file the buffer imports, or
+/// could not tell whether the build has it, at that import. What the walk
+/// reported on the way (a condition or a path it does not evaluate) is content
+/// of the imported file, which [`buffer_diagnostics_observed`] drops, so without
+/// this nothing in the buffer would say why its evaluation is partial.
+///
+/// It is of the first content missed ([`ParsedProject::hidden_content`]): what
+/// the walk doubts after that may rest on it. `None` where that is the buffer's
+/// own, where one of the diagnostics `shown` says why it was missed, and where
+/// the project may not evaluate at all, which is reported as such. A diagnostic
+/// of anything else says nothing of this, though every construct of an imported
+/// file stands at the same import: one import under a condition the walk cannot
+/// decide, of an SDK it cannot find, has two faults and two messages, since
+/// either stays when the other is mended.
+fn missed_in_an_import(
+    text: &str,
+    parsed: &ParsedProject,
+    shown: &[&borzoi_msbuild::Diagnostic],
+) -> Option<Diagnostic> {
+    use crate::project_deferral::{render_structural, untrusted_cause_phrase};
+    let hidden = parsed.hidden_content.as_ref()?;
+    if parsed.rejection.is_some() || !matches!(hidden.origin, DiagnosticOrigin::Imported) {
+        return None;
+    }
+    use StructuralCompileItemUncertainty as Skipped;
+    let missed = match &hidden.construct {
+        HidingConstruct::Reported(kind)
+            if shown
+                .iter()
+                .any(|d| d.kind == *kind && d.span == hidden.span && d.origin == hidden.origin) =>
+        {
+            return None;
+        }
+        HidingConstruct::Reported(_) => untrusted_cause_phrase(&hidden.cause),
+        // Not asked for: the file names it in an `<Sdk>` element, say.
+        HidingConstruct::Skipped(Skipped::ProjectSdkUnsupported { sdk }) => {
+            format!("the SDK `{sdk}`, named in a form I don't evaluate")
+        }
+        HidingConstruct::Skipped(skipped) => render_structural(skipped),
+        HidingConstruct::Gate { tag } => format!(
+            "an `{tag}` whose condition depends on {}",
+            untrusted_cause_phrase(&hidden.cause)
+        ),
+    };
+    Some(Diagnostic {
+        range: Range {
+            start: offset_to_position(text, hidden.span.start),
+            end: offset_to_position(text, hidden.span.end),
+        },
+        severity: Some(DiagnosticSeverity::WARNING),
+        source: Some("borzoi".to_string()),
+        message: format!(
+            "a file imported here has {missed} — what this project evaluates to is uncertain"
+        ),
+        ..Default::default()
+    })
 }
 
 /// `discovery_failure` is why the buffer was evaluated without an SDK
@@ -1913,6 +1976,220 @@ mod tests {
         );
         // Span covers the <Import> element on line 1 (zero-indexed).
         assert_eq!(d.range.start.line, 1);
+    }
+
+    /// Content the walk misses in a file the buffer imports leaves the
+    /// evaluation partial, and one message at the buffer's import names the first
+    /// construct that hid some, however it did, and whatever else the file
+    /// holds: every construct below, alone, and before and after each other. A
+    /// project that may not evaluate at all says that instead.
+    #[test]
+    fn the_first_content_missed_in_an_imported_file_is_named_once() {
+        let uncomputed = "$([System.String]::Copy('other.props'))";
+        let undecided = "'É' == 'é'";
+        // Each construct, what the message that names it says (`None` where it
+        // hides nothing), and whether MSBuild may reject a project for it, as
+        // the walk judges.
+        let constructs: Vec<(String, Option<&str>, bool)> = vec![
+            ("<Import Project=\"other.props\" />".to_owned(), None, false),
+            (
+                format!(
+                    "<Choose><When Condition=\"{undecided}\"><ItemGroup><Compile Include=\"a.fs\" />\
+                     </ItemGroup></When></Choose>"
+                ),
+                None,
+                false,
+            ),
+            (
+                format!("<Import Project=\"{uncomputed}\" />"),
+                Some("an `<Import Project=\"$([System.String]::Copy('other.props'))\">`"),
+                true,
+            ),
+            (
+                "<Import Project=\"$(P).props\" />".to_owned(),
+                Some("an `<Import Project=\"$(P).props\">`"),
+                true,
+            ),
+            (
+                format!("<Import Project=\"other.props\" Condition=\"{undecided}\" />"),
+                Some(
+                    "an `<Import Project=\"other.props\" Condition=\"'É' == 'é'\">` whose condition \
+                     depends on `'É' == 'é'`",
+                ),
+                false,
+            ),
+            // Two gates of opposite ways on a name whose value the walk does not
+            // know, so it takes one and not the other.
+            (
+                "<Import Project=\"other.props\" Condition=\"'$(P)' != 'x'\" />".to_owned(),
+                Some(
+                    "an `<Import Project=\"other.props\" Condition=\"'$(P)' != 'x'\">` whose \
+                     condition depends on `$(P)`",
+                ),
+                false,
+            ),
+            (
+                "<Import Project=\"alt.props\" Condition=\"'$(P)' == 'x'\" />".to_owned(),
+                Some(
+                    "an `<Import Project=\"alt.props\" Condition=\"'$(P)' == 'x'\">` whose \
+                     condition depends on `$(P)`",
+                ),
+                false,
+            ),
+            (
+                format!(
+                    "<ImportGroup Condition=\"{undecided}\"><Import Project=\"other.props\" />\
+                     </ImportGroup>"
+                ),
+                Some(
+                    "an `<ImportGroup Condition=\"'É' == 'é'\">` whose condition depends on \
+                     `'É' == 'é'`",
+                ),
+                false,
+            ),
+            // A path the walk cannot tell from one it imported already: it folds
+            // no case outside ASCII.
+            (
+                "<Import Project=\"σ.props;Σ.props\" />".to_owned(),
+                Some("Σ.props\">` I couldn't resolve to one definite file"),
+                false,
+            ),
+            (
+                "<Sdk Name=\"Some.Sdk\" />".to_owned(),
+                Some("the SDK `Some.Sdk`, named in a form I don't evaluate"),
+                false,
+            ),
+            (
+                "<Import Sdk=\"No.Such.Sdk\" Project=\"Sdk.props\" />".to_owned(),
+                Some("No.Such.Sdk"),
+                false,
+            ),
+            (
+                "<Import Project=\"malformed.props\" />".to_owned(),
+                Some("malformed.props"),
+                true,
+            ),
+            (
+                "<Import Project=\"missing.props\" Condition=\"'$(Q)' == ''\" />".to_owned(),
+                Some("missing.props"),
+                true,
+            ),
+        ];
+        let tmp = TempDir::new().unwrap();
+        for loads in ["other.props", "alt.props", "σ.props"] {
+            std::fs::write(tmp.path().join(loads), "<Project />").unwrap();
+        }
+        std::fs::write(tmp.path().join("malformed.props"), "<Project>").unwrap();
+        let project = tmp.path().join("App.fsproj");
+        let text = "<Project>\n  <Import Project=\"shared.props\" />\n</Project>";
+        let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
+        let nothing = (String::new(), None, false);
+        let (mut named, mut silent, mut rejected) = (0usize, 0usize, 0usize);
+        for first in std::iter::once(&nothing).chain(&constructs) {
+            for second in &constructs {
+                let shared = format!(
+                    "<Project>\n<PropertyGroup><P>$([System.String]::Copy('x'))</P>\
+                     </PropertyGroup>\n{}\n{}\n</Project>",
+                    first.0, second.0
+                );
+                std::fs::write(tmp.path().join("shared.props"), &shared).unwrap();
+                let diags = diagnostics_for(text, &project, &env, &default_extras());
+                let messages: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+                assert!(
+                    diags.iter().all(|d| d.range.start.line == 1),
+                    "{shared}\n{messages:#?}"
+                );
+                let is_rejection = |m: &&str| {
+                    m.starts_with("MSBuild rejects this project")
+                        || m.starts_with("MSBuild may reject this project")
+                };
+                assert_eq!(
+                    messages.iter().any(is_rejection),
+                    first.2 || second.2,
+                    "{shared}\n{messages:#?}"
+                );
+                if first.2 || second.2 {
+                    let ours = messages
+                        .iter()
+                        .filter(|m| m.contains("a file imported here has"));
+                    assert_eq!(ours.count(), 0, "{shared}\n{messages:#?}");
+                    rejected += 1;
+                    continue;
+                }
+                // A file's `<Sdk>` elements are looked for before the rest of it.
+                let sdk = second.1.filter(|_| second.0.starts_with("<Sdk "));
+                let Some(cause) = sdk.or(first.1).or(second.1) else {
+                    assert_eq!(messages, [""; 0], "{shared}");
+                    silent += 1;
+                    continue;
+                };
+                let naming = messages.iter().filter(|m| m.contains(cause)).count();
+                // Two imports that fail alike are each reported.
+                let most = if first == second { 2 } else { 1 };
+                assert!(
+                    (1..=most).contains(&naming),
+                    "{cause}: {naming}\n{shared}\n{messages:#?}"
+                );
+                named += 1;
+            }
+        }
+        assert!(
+            named >= 30 && silent >= 4 && rejected >= 30,
+            "{named} named, {silent} silent, {rejected} rejected"
+        );
+    }
+
+    /// Where SDK discovery fails, each form in which an imported file names an SDK
+    /// has one message of its own, alone and beside the others: that the SDK
+    /// could not be looked for, or, of an `<Sdk>` element, that the form is not
+    /// evaluated. Where the walk cannot decide the condition it is named under
+    /// either, that is a second fault, with a message of its own.
+    #[test]
+    fn each_sdk_an_imported_file_names_is_reported_once_without_discovery() {
+        const UNRESOLVED: &str = "global.json";
+        const UNEVALUATED: &str = "named in a form I don't evaluate";
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("global.json"), "{").unwrap();
+        let project = tmp.path().join("App.fsproj");
+        let text = "<Project>\n  <Import Project=\"shared.props\" />\n</Project>";
+        let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
+        let import = "<Import Sdk=\"Some.Sdk\" Project=\"Sdk.props\" />";
+        let element = "<Sdk Name=\"Some.Sdk\" />";
+        let gated = "<PropertyGroup><P>$([System.String]::Copy('x'))</P></PropertyGroup>\
+                     <Import Sdk=\"Some.Sdk\" Project=\"Sdk.props\" Condition=\"'$(P)' != 'x'\" />";
+        for (attribute, body, unresolved, unevaluated) in [
+            (" Sdk=\"Some.Sdk\"", String::new(), 1, 0),
+            ("", import.to_owned(), 1, 0),
+            ("", element.to_owned(), 0, 1),
+            ("", format!("{element}{import}"), 1, 1),
+            ("", format!("{import}{element}"), 1, 1),
+            ("", gated.to_owned(), 1, 0),
+        ] {
+            let shared = format!("<Project{attribute}>{body}</Project>");
+            std::fs::write(tmp.path().join("shared.props"), &shared).unwrap();
+            let diags = diagnostics_for(text, &project, &env, &default_extras());
+            let of = |form: &str| {
+                let named =
+                    |d: &&Diagnostic| d.message.contains("Some.Sdk") && d.message.contains(form);
+                diags.iter().filter(named).count()
+            };
+            let undecided = usize::from(body.contains("Condition"));
+            assert_eq!(
+                (
+                    of(UNRESOLVED),
+                    of(UNEVALUATED),
+                    of("whose condition depends on `$(P)`"),
+                    diags.len()
+                ),
+                (
+                    unresolved,
+                    unevaluated,
+                    undecided,
+                    unresolved + unevaluated + undecided
+                ),
+                "{shared}: {diags:#?}"
+            );
+        }
     }
 
     #[test]

@@ -2082,7 +2082,7 @@ fn decide(
         references,
         content,
     } = *inputs;
-    if let Some(cause) = &parsed.hidden_content {
+    if let Some(crate::HiddenContent { cause, .. }) = &parsed.hidden_content {
         return Err(NameDecline::HiddenContent(format!("{cause:?}")));
     }
     if !parsed.sdk_files_imported_from_outside.is_empty() {
