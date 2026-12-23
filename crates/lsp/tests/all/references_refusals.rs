@@ -330,7 +330,21 @@ fn own_reasons() -> Vec<(&'static str, UsesUnknown)> {
         ("no text", UsesUnknown::NoText),
         ("undecided defines", UsesUnknown::UndecidedDefines),
         ("not analysed", UsesUnknown::NotAnalysed),
+        ("one file searched", UsesUnknown::OneFileSearched),
+        ("unsearchable name", UsesUnknown::UnsearchableName),
     ]
+}
+
+/// The name a manifest line gives [`UsesUnknown::UndecidedUse`], whose
+/// message names a file and a line, and whether `message` is one.
+fn undecided_use(message: &str) -> Option<&'static str> {
+    let any = UsesUnknown::UndecidedUse {
+        file: "F".into(),
+        line: 1,
+    }
+    .refusal();
+    let (before, after) = any.split_once("F:1").expect("the message names the place");
+    (message.starts_with(before) && message.ends_with(after)).then_some("undecided use")
 }
 
 impl ReferencesClass {
@@ -364,9 +378,9 @@ impl ReferencesClass {
                         own_reasons()
                             .into_iter()
                             .find(|(_, why)| why.refusal() == message)
-                            .map_or(ReferencesClass::RefusedOtherwise, |(name, _)| {
-                                ReferencesClass::Refused(name)
-                            })
+                            .map(|(name, _)| name)
+                            .or_else(|| undecided_use(&message))
+                            .map_or(ReferencesClass::RefusedOtherwise, ReferencesClass::Refused)
                     }
                 }
             }
@@ -678,23 +692,34 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
         ),
         "hover shows only the literal's type"
     );
-    // Undecided `#if` symbols, an unused public value in the project that
-    // does not evaluate, and `Inner` in the signature file, the last two
-    // with the declaration left out.
+    // Undecided `#if` symbols.
     let (undecided, _) = empty_beside(Situation::UndecidedDefines, at("let used", 4), true);
     assert_eq!(
         undecided,
         ReferencesClass::Refused("undecided defines"),
         "undecided #if symbols"
     );
+    // An unused public value: its empty list is given in a project the folds
+    // serve, and refused in one that does not evaluate, where the file was
+    // searched alone; so is `Inner`'s in the signature file.
+    let (unused, _) = empty_beside(Situation::NoDotnetRoot, at("unusedPublic", 0), false);
+    assert_eq!(unused, ReferencesClass::Empty, "unusedPublic, served");
     let (unused, _) = empty_beside(Situation::NotEvaluating, at("unusedPublic", 0), false);
-    assert_eq!(unused, ReferencesClass::Empty, "unusedPublic");
+    assert_eq!(
+        unused,
+        ReferencesClass::Refused("one file searched"),
+        "unusedPublic, alone"
+    );
     let inner = answers(
         Situation::Signature,
         "Sig.fsi",
         SIGNATURE.find("Inner").unwrap(),
     );
-    assert_eq!(inner.without_declaration, ReferencesClass::Empty, "Inner");
+    assert_eq!(
+        inner.without_declaration,
+        ReferencesClass::Refused("one file searched"),
+        "Inner"
+    );
     // Every refusal is hover's reason or one of the handler's own.
     for (situation, cursors) in &by_situation {
         for (file, byte, a) in cursors {
