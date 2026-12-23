@@ -55,6 +55,7 @@ mod project_check_records;
 mod project_deferral_e2e;
 mod project_file_answers;
 mod project_load;
+mod published_facts;
 mod reference_set_msbuild_diff;
 mod references_served_target_exhaustive;
 mod resolve_real_project_diff;
