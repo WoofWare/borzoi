@@ -63,8 +63,8 @@ HEEa1Fo1/contributor-first	fcs=Fo ours=Fo
 HEEa1Fo1/decoy-first	fcs=Fo ours=Fo
 HEEa1Fr0/contributor-first	fcs=Ea ours=Ea
 HEEa1Fr0/decoy-first	fcs=Ea ours=Ea
-HEEa1Fr1/contributor-first	fcs=Ea ours=Fr wrong=#1355
-HEEa1Fr1/decoy-first	fcs=Ea ours=Fr wrong=#1355
+HEEa1Fr1/contributor-first	fcs=Ea ours=deferred:newer_assembly_half@pre_walk
+HEEa1Fr1/decoy-first	fcs=Ea ours=deferred:newer_assembly_half@pre_walk
 HEEa1Im0/contributor-first	fcs=Ea ours=Ea
 HEEa1Im0/decoy-first	fcs=Ea ours=Ea
 HEEa1Im1/contributor-first	fcs=Ea ours=Im wrong=#1778
@@ -643,16 +643,16 @@ HEOm1Ea1/contributor-first	fcs=Om ours=Om
 HEOm1Ea1/decoy-first	fcs=Om ours=Om
 HEOm1Fe0/contributor-first	fcs=Om ours=Om
 HEOm1Fe0/decoy-first	fcs=Om ours=Om
-HEOm1Fe1/contributor-first	fcs=Om ours=Fe wrong=#1355
-HEOm1Fe1/decoy-first	fcs=Om ours=Fe wrong=#1355
+HEOm1Fe1/contributor-first	fcs=Om ours=deferred:newer_assembly_half@pre_walk
+HEOm1Fe1/decoy-first	fcs=Om ours=deferred:newer_assembly_half@pre_walk
 HEOm1Fo0/contributor-first	fcs=Om ours=Om
 HEOm1Fo0/decoy-first	fcs=Om ours=Om
 HEOm1Fo1/contributor-first	fcs=Fo ours=Fo
 HEOm1Fo1/decoy-first	fcs=Fo ours=Fo
 HEOm1Fr0/contributor-first	fcs=Om ours=Om
 HEOm1Fr0/decoy-first	fcs=Om ours=Om
-HEOm1Fr1/contributor-first	fcs=Om ours=Fr wrong=#1355
-HEOm1Fr1/decoy-first	fcs=Om ours=Fr wrong=#1355
+HEOm1Fr1/contributor-first	fcs=Om ours=deferred:newer_assembly_half@pre_walk
+HEOm1Fr1/decoy-first	fcs=Om ours=deferred:newer_assembly_half@pre_walk
 HEOm1Im0/contributor-first	fcs=Om ours=Om
 HEOm1Im0/decoy-first	fcs=Om ours=Om
 HEOm1Im1/contributor-first	fcs=Om ours=Om

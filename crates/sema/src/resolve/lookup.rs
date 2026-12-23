@@ -2273,6 +2273,116 @@ impl<'a> Resolver<'a> {
         None
     }
 
+    /// Whether a contributor FCS adds after the reading at which
+    /// [`Self::resolved_project_module`] found an **earlier file's** module
+    /// `module_path` (the written `prefix` under a reading prefix) may supply
+    /// `prefix.value` from a referenced assembly. FCS reads the newest
+    /// contributor that supplies the path: the enclosing namespace enters
+    /// after earlier files' root declarations, and each explicit `open` after
+    /// the enclosing namespace and the opens written before it (#1355). Both
+    /// are on [`OpenScope::open_shortening_prefixes`] in that order, so the
+    /// newer contributors are the prefixes after the last one the reading
+    /// matches, or all of them for a reading that matches none (the root,
+    /// an enclosing module, an enclosing namespace the assemblies do not
+    /// declare, where the count is an over-count that can only decline). The enclosing namespace is on that list only where the
+    /// assemblies declare it publicly, so a root reading also asks it
+    /// directly. A module this file declares and exports
+    /// (`nested_module_exports`) keeps the walk's answer; one it does not
+    /// export, in a file without a module header, is asked like an earlier
+    /// file's, which can only decline.
+    ///
+    /// What counts as "may supply" is [`Self::assembly_may_supply_below`].
+    ///
+    /// [`OpenScope::open_shortening_prefixes`]: crate::resolve::open_scope::OpenScope::open_shortening_prefixes
+    fn newer_assembly_half_may_hold(
+        &self,
+        module_path: &[String],
+        prefix: &[String],
+        value: &str,
+    ) -> bool {
+        let names = self.assemblies.names();
+        if self
+            .index
+            .nested_module_exports
+            .contains(names, self.path_key(module_path))
+        {
+            return false;
+        }
+        let reading = &module_path[..module_path.len() - prefix.len()];
+        let opens = &self.scope.open_shortening_prefixes;
+        let at_open = opens.iter().rposition(|open| open.path == reading);
+        let enclosing = self.enclosing_namespace();
+        opens[at_open.map_or(0, |i| i + 1)..]
+            .iter()
+            .filter(|open| !open.implicit)
+            .any(|open| self.assembly_may_supply_below(&open.path, prefix, value))
+            || (reading.is_empty()
+                && !enclosing.is_empty()
+                && self.assembly_may_supply_below(enclosing, prefix, value))
+    }
+
+    /// Whether a referenced assembly may supply `prefix.value` read under the
+    /// contributor `opener`. With `path` = `opener ++ prefix`: a namespace at
+    /// `path` supplies a type named `value`; otherwise, for each non-empty
+    /// proper prefix `path[..j]`, the top-level entities named
+    /// `path[j]` in that namespace are followed through `path`'s remaining
+    /// segments by nested name, as are the children of each `[<AutoOpen>]`
+    /// module directly in a namespace `opener` (FCS opens those with the
+    /// namespace), and any one reached whose
+    /// [`AssemblyEnv::static_lookup`] of `value` is not
+    /// [`StaticLookup::Absent`] supplies it. The entity named `prefix`'s
+    /// head must be a module: FCS asks every module or namespace of the
+    /// head's name before any type, so a type of that name does not outrank
+    /// an earlier file's module, while below a module its nested types are
+    /// part of the module's own search. A name at `path[..j]` held by no
+    /// public entity but by some other answers "may supply" whatever its
+    /// kind (a friend assembly could see it). A nested entity is matched by
+    /// its metadata name, and an `[<AutoOpen>]` module nested in another is
+    /// not opened.
+    ///
+    /// [`StaticLookup::Absent`]: crate::StaticLookup::Absent
+    fn assembly_may_supply_below(&self, opener: &[String], prefix: &[String], value: &str) -> bool {
+        let env = self.assemblies;
+        let mut path = opener.to_vec();
+        path.extend_from_slice(prefix);
+        if env.has_namespace(&path) && env.type_arities_named(&path, value).next().is_some() {
+            return true;
+        }
+        let head = opener.len();
+        let kind_fits = |i: usize, entity: EntityHandle| {
+            i != head || env.entity(entity).kind == EntityKind::Module
+        };
+        // The entities `reached` stand for `path[..start]`: follow them
+        // through the rest of `path` and ask the last for `value`.
+        let follows = |mut reached: Vec<EntityHandle>, start: usize| {
+            for (i, segment) in path.iter().enumerate().skip(start) {
+                reached = reached
+                    .iter()
+                    .flat_map(|&entity| env.children(entity).iter().copied())
+                    .filter(|&child| env.entity(child).name == *segment && kind_fits(i, child))
+                    .collect();
+            }
+            reached.iter().any(|&entity| {
+                !matches!(
+                    env.static_lookup(entity, value),
+                    crate::StaticLookup::Absent
+                )
+            })
+        };
+        let top_level = (1..path.len()).any(|j| {
+            let mut reached = env.public_entities_named(&path[..j], &path[j]);
+            if reached.is_empty() {
+                return env
+                    .type_arities_named(&path[..j], &path[j])
+                    .next()
+                    .is_some();
+            }
+            reached.retain(|&entity| kind_fits(j, entity));
+            follows(reached, j + 1)
+        });
+        top_level || follows(env.auto_open_modules_in_namespace(opener).to_vec(), head)
+    }
+
     /// The handle of the **ordinary value** (not a case constructor) exported at
     /// exactly `path` — this file's (the source-latest) or an earlier Compile-order
     /// one. The same-file/cross-file counterpart of
@@ -4167,13 +4277,27 @@ impl<'a> Resolver<'a> {
                 {
                     let whole =
                         TextRange::new(first.fcs_range().start(), value_seg.fcs_range().end());
-                    match found {
-                        QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
-                        _ => self.defer_with_cause(
+                    if !rooted
+                        && self.newer_assembly_half_may_hold(
+                            &module_path,
+                            &prefix,
+                            &id_text(value_seg),
+                        )
+                    {
+                        self.defer_with_cause(
                             whole,
                             segments,
-                            DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
-                        ),
+                            DeclineSite::pre_walk(DeclineCause::NewerAssemblyHalf),
+                        );
+                    } else {
+                        match found {
+                            QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
+                            _ => self.defer_with_cause(
+                                whole,
+                                segments,
+                                DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
+                            ),
+                        }
                     }
                     for seg in prefix_segs {
                         self.record(

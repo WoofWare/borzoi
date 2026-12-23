@@ -530,6 +530,11 @@ fn a_bare_type_reading_below_a_project_module_still_declines() {
 /// methods as the value. `namespace` is one FSharp.Core's implicit opens
 /// name, so every file reads the module bare.
 fn fsharp_core_module_env(namespace: &[&str], name: &str, value: &str) -> AssemblyEnv {
+    AssemblyEnv::from_entities(vec![module_entity(namespace, name, value)])
+}
+
+/// A module `namespace.name` whose one member is the value `value`.
+fn module_entity(namespace: &[&str], name: &str, value: &str) -> borzoi_assembly::Entity {
     let calc = crate::resolve_assembly::fixture_entities()
         .into_iter()
         .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
@@ -551,7 +556,7 @@ fn fsharp_core_module_env(namespace: &[&str], name: &str, value: &str) -> Assemb
     module.kind = EntityKind::Module;
     module.members = vec![Member::Method(val)];
     module.nested_types = vec![];
-    AssemblyEnv::from_entities(vec![module])
+    module
 }
 
 /// Whether `res` is the env's one module's value.
@@ -835,4 +840,124 @@ fn a_nested_auto_open_module_stops_a_dotted_type_head() {
         !matches!(got, Some(Resolution::Entity(_))),
         "committed {got:?}"
     );
+}
+
+/// Issue 1355's shape: the enclosing namespace `Outer` is newer than an
+/// earlier file's root declarations, so its assembly half's
+/// `Outer.Demo.Calc.Zero` takes `Demo.Calc.Zero` from the earlier file's
+/// root `Demo.Calc` (FCS, issue 1355's cell Value / Plain / InOuter / Demo).
+/// The earlier file's value is never the answer.
+#[test]
+fn an_enclosing_namespaces_assembly_half_is_newer_than_an_earlier_files_root_module() {
+    let env = fsharp_core_module_env(&["Outer", "Demo"], "Calc", "Zero");
+    let earlier = "namespace Demo\nmodule Calc =\n    let Zero (x : int) = x\n";
+    let src2 = "namespace Outer\nmodule M =\n    let v = Demo.Calc.Zero 5\n";
+    let proj = resolve_project(&[impl_file(earlier), impl_file(src2)], &env);
+    let (s, len) = at(src2, "Demo.Calc.Zero");
+    let res = proj.file(1).resolution_at(span(s, len));
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))) || is_the_module_value(&env, res),
+        "got {res:?}",
+    );
+}
+
+/// [`an_enclosing_namespaces_assembly_half_is_newer_than_an_earlier_files_root_module`]'s
+/// program over `entity` in place of `Outer.Demo.Calc`: whether
+/// `Demo.Calc.Zero` declines rather than binding the earlier file's value.
+fn the_enclosing_half_declines(entity: borzoi_assembly::Entity) -> bool {
+    let env = AssemblyEnv::from_entities(vec![entity]);
+    let earlier = "namespace Demo\nmodule Calc =\n    let Zero (x : int) = x\n";
+    let src2 = "namespace Outer\nmodule M =\n    let v = Demo.Calc.Zero 5\n";
+    let proj = resolve_project(&[impl_file(earlier), impl_file(src2)], &env);
+    let (s, len) = at(src2, "Demo.Calc.Zero");
+    match proj.file(1).resolution_at(span(s, len)) {
+        None | Some(Resolution::Deferred(_)) => true,
+        Some(Resolution::Item(_)) => false,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Each condition of what a newer assembly half may supply, against the
+/// earlier file's `Demo.Calc.Zero` read from `namespace Outer`.
+#[test]
+fn what_a_newer_assembly_half_may_supply() {
+    use borzoi_assembly::Access;
+    // A module lacking `Zero` supplies nothing: FCS reads on to the earlier
+    // file's module.
+    assert!(!the_enclosing_half_declines(module_entity(
+        &["Outer", "Demo"],
+        "Calc",
+        "One"
+    )));
+    // A module that is not public may still be seen by a friend assembly.
+    let mut internal = module_entity(&["Outer", "Demo"], "Calc", "Zero");
+    internal.access = Access::Internal;
+    assert!(the_enclosing_half_declines(internal.clone()));
+    // An earlier file's module read at the enclosing namespace itself is that
+    // namespace's project half, which FCS reads ahead of its assembly half
+    // at one path (dotted_head_order_grid's HEEa1Fe1).
+    let env = AssemblyEnv::from_entities(vec![internal]);
+    let earlier = "namespace Outer.Demo\nmodule Calc =\n    let Zero (x : int) = x\n";
+    let src2 = "namespace Outer\nmodule M =\n    let v = Demo.Calc.Zero 5\n";
+    let proj = resolve_project(&[impl_file(earlier), impl_file(src2)], &env);
+    let (s, len) = at(src2, "Demo.Calc.Zero");
+    assert!(matches!(
+        proj.file(1).resolution_at(span(s, len)),
+        Some(Resolution::Item(_))
+    ));
+    // A namespace `Outer.Demo.Calc` holding a type `Zero`: the path names its
+    // constructor.
+    let mut ty = module_entity(&["Outer", "Demo", "Calc"], "Zero", "Unused");
+    ty.kind = EntityKind::Class;
+    ty.members = vec![];
+    assert!(the_enclosing_half_declines(ty));
+    // A class at the head's place is asked after every module, so a class
+    // `Outer.Demo` does not outrank the earlier file's root `Demo`...
+    let mut class_head = module_entity(&["Outer"], "Demo", "Unused");
+    class_head.kind = EntityKind::Class;
+    class_head.members = vec![];
+    let mut nested = module_entity(&[], "Calc", "Zero");
+    nested.namespace = vec!["Outer".to_string()];
+    class_head.nested_types = vec![nested.clone()];
+    assert!(!the_enclosing_half_declines(class_head));
+    // A module `Outer.Demo` whose nested module holding `Zero` has another
+    // name supplies nothing.
+    let mut other_head = module_entity(&["Outer"], "Demo", "Unused");
+    other_head.members = vec![];
+    let mut other = module_entity(&[], "Other", "Zero");
+    other.namespace = vec!["Outer".to_string()];
+    other_head.nested_types = vec![other];
+    assert!(!the_enclosing_half_declines(other_head));
+    // A module `Demo.Calc` nested in an `[<AutoOpen>]` module of `Outer`,
+    // which FCS opens with the namespace.
+    let mut auto = module_entity(&["Outer"], "Auto", "Unused");
+    auto.members = vec![];
+    auto.is_auto_open = true;
+    let mut demo = module_entity(&[], "Demo", "Unused");
+    demo.members = vec![];
+    demo.namespace = vec!["Outer".to_string()];
+    let mut calc = module_entity(&[], "Calc", "Zero");
+    calc.namespace = vec!["Outer".to_string()];
+    demo.nested_types = vec![calc.clone()];
+    auto.nested_types = vec![demo.clone()];
+    assert!(the_enclosing_half_declines(auto));
+    // A root module `Outer` (no namespace) holding `Demo.Calc`, which the
+    // enclosing namespace `Outer` reads as its own.
+    let mut root = module_entity(&[], "Outer", "Unused");
+    root.members = vec![];
+    let mut root_demo = demo;
+    root_demo.namespace = vec![];
+    for nested in &mut root_demo.nested_types {
+        nested.namespace = vec![];
+    }
+    root.nested_types = vec![root_demo];
+    assert!(the_enclosing_half_declines(root));
+    // ...while below a module `Outer.Demo`, the class `Calc` is part of that
+    // module's own search.
+    let mut module_head = module_entity(&["Outer"], "Demo", "Unused");
+    module_head.members = vec![];
+    let mut class = nested;
+    class.kind = EntityKind::Class;
+    module_head.nested_types = vec![class];
+    assert!(the_enclosing_half_declines(module_head));
 }

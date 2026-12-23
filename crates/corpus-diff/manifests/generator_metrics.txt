@@ -43,6 +43,7 @@ decline_census.assembly.by_cause.incomplete_assemblies
 decline_census.assembly.by_cause.manifest_surface_arity_fallback
 decline_census.assembly.by_cause.manifest_surface_contest
 decline_census.assembly.by_cause.manifest_surface_uncertain
+decline_census.assembly.by_cause.newer_assembly_half
 decline_census.assembly.by_cause.opaque_binder
 decline_census.assembly.by_cause.opaque_open
 decline_census.assembly.by_cause.opaque_value_head
@@ -310,6 +311,12 @@ decline_census.assembly.by_pair.manifest_surface_uncertain.implicit_open
 decline_census.assembly.by_pair.manifest_surface_uncertain.pre_walk
 decline_census.assembly.by_pair.manifest_surface_uncertain.root
 decline_census.assembly.by_pair.manifest_surface_uncertain.whole_walk
+decline_census.assembly.by_pair.newer_assembly_half.enclosing_namespace
+decline_census.assembly.by_pair.newer_assembly_half.explicit_open
+decline_census.assembly.by_pair.newer_assembly_half.implicit_open
+decline_census.assembly.by_pair.newer_assembly_half.pre_walk
+decline_census.assembly.by_pair.newer_assembly_half.root
+decline_census.assembly.by_pair.newer_assembly_half.whole_walk
 decline_census.assembly.by_pair.opaque_binder.enclosing_namespace
 decline_census.assembly.by_pair.opaque_binder.explicit_open
 decline_census.assembly.by_pair.opaque_binder.implicit_open
@@ -537,6 +544,7 @@ decline_census.project.by_cause.incomplete_assemblies
 decline_census.project.by_cause.manifest_surface_arity_fallback
 decline_census.project.by_cause.manifest_surface_contest
 decline_census.project.by_cause.manifest_surface_uncertain
+decline_census.project.by_cause.newer_assembly_half
 decline_census.project.by_cause.opaque_binder
 decline_census.project.by_cause.opaque_open
 decline_census.project.by_cause.opaque_value_head
@@ -804,6 +812,12 @@ decline_census.project.by_pair.manifest_surface_uncertain.implicit_open
 decline_census.project.by_pair.manifest_surface_uncertain.pre_walk
 decline_census.project.by_pair.manifest_surface_uncertain.root
 decline_census.project.by_pair.manifest_surface_uncertain.whole_walk
+decline_census.project.by_pair.newer_assembly_half.enclosing_namespace
+decline_census.project.by_pair.newer_assembly_half.explicit_open
+decline_census.project.by_pair.newer_assembly_half.implicit_open
+decline_census.project.by_pair.newer_assembly_half.pre_walk
+decline_census.project.by_pair.newer_assembly_half.root
+decline_census.project.by_pair.newer_assembly_half.whole_walk
 decline_census.project.by_pair.opaque_binder.enclosing_namespace
 decline_census.project.by_pair.opaque_binder.explicit_open
 decline_census.project.by_pair.opaque_binder.implicit_open

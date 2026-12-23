@@ -3336,6 +3336,12 @@ pub enum DeclineCause {
     /// path before any type, so `T.M` names that type (its constructor), for
     /// which sema has no target (#1415).
     HeadContainerHoldsResidual,
+    /// A qualified value `A.….x` that an earlier file's module supplies,
+    /// where a contributor FCS adds after the reading that found the module
+    /// (the enclosing namespace, or an explicit `open`) may supply `A.….x`
+    /// from a referenced assembly: FCS reads the newer contributor first
+    /// (#1355).
+    NewerAssemblyHalf,
     /// A type-qualified case (`U.Case`) whose union type may carry an
     /// error-level attribute (`CaseAttributes::on_type`): FCS checks each
     /// type on a qualified path while resolving it, and such an attribute
@@ -3516,6 +3522,7 @@ impl DeclineCause {
         DeclineCause::EarlierBlockRootType,
         DeclineCause::QualifierArityNamesake,
         DeclineCause::HeadContainerHoldsResidual,
+        DeclineCause::NewerAssemblyHalf,
         DeclineCause::CaseTypeAttributed,
         DeclineCause::EntityAttributed,
         DeclineCause::CaseQualifierHead,
@@ -3589,6 +3596,7 @@ impl DeclineCause {
             DeclineCause::EarlierBlockRootType => "earlier_block_root_type",
             DeclineCause::QualifierArityNamesake => "qualifier_arity_namesake",
             DeclineCause::HeadContainerHoldsResidual => "head_container_holds_residual",
+            DeclineCause::NewerAssemblyHalf => "newer_assembly_half",
             DeclineCause::CaseTypeAttributed => "case_type_attributed",
             DeclineCause::EntityAttributed => "entity_attributed",
             DeclineCause::CaseQualifierHead => "case_qualifier_head",

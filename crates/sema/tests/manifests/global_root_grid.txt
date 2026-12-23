@@ -1795,7 +1795,7 @@ Value / Escaped / GlobalUnion / OuterDemo | fcs SemaGlobalRootFixture:global.Dem
 Value / Escaped / GlobalUnion / OuterGlobalDemo | fcs SemaGlobalRootFixture:global.Demo.Calc.Zero:member | ours decline
 Value / Escaped / GlobalUnion / RootType | fcs SemaGlobalRootFixture:global.Demo.Calc.Zero:member | ours decline
 Value / Escaped / InOuter / Demo | fcs SemaGlobalRootFixture:Outer.global.Demo.Calc.Zero:member | ours commit
-Value / Escaped / InOuter / GlobalDemo | fcs SemaGlobalRootFixture:Outer.global.Demo.Calc.Zero:member | ours wrong (#1355 at 39..64)
+Value / Escaped / InOuter / GlobalDemo | fcs SemaGlobalRootFixture:Outer.global.Demo.Calc.Zero:member | ours decline
 Value / Escaped / InOuter / None | fcs SemaGlobalRootFixture:Outer.global.Demo.Calc.Zero:member | ours commit
 Value / Escaped / InOuter / OuterDemo | fcs SemaGlobalRootFixture:Outer.global.Demo.Calc.Zero:member | ours commit
 Value / Escaped / InOuter / OuterGlobalDemo | fcs Earlier.fs:54:Outer.global.Demo.Calc.Zero:member | ours commit
@@ -1835,7 +1835,7 @@ Value / Plain / GlobalUnion / None | fcs SemaGlobalRootFixture:Demo.Calc.Zero:me
 Value / Plain / GlobalUnion / OuterDemo | fcs SemaGlobalRootFixture:Demo.Calc.Zero:member | ours commit
 Value / Plain / GlobalUnion / OuterGlobalDemo | fcs SemaGlobalRootFixture:Demo.Calc.Zero:member | ours commit
 Value / Plain / GlobalUnion / RootType | fcs SemaGlobalRootFixture:Demo.Calc.Zero:member | ours commit
-Value / Plain / InOuter / Demo | fcs SemaGlobalRootFixture:Outer.Demo.Calc.Zero:member | ours wrong (#1355 at 39..53)
+Value / Plain / InOuter / Demo | fcs SemaGlobalRootFixture:Outer.Demo.Calc.Zero:member | ours decline
 Value / Plain / InOuter / GlobalDemo | fcs SemaGlobalRootFixture:Outer.Demo.Calc.Zero:member | ours commit
 Value / Plain / InOuter / None | fcs SemaGlobalRootFixture:Outer.Demo.Calc.Zero:member | ours commit
 Value / Plain / InOuter / OuterDemo | fcs Earlier.fs:43:Outer.Demo.Calc.Zero:member | ours commit
