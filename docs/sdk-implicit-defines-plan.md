@@ -1,263 +1,142 @@
-# SDK implicit defines: the `#if` symbols fsc actually receives
+# SDK implicit defines: the `#if` symbols fsc receives
 
-> Implement this plan with each stage on its own branch, stacked as necessary on
-> previous branches, so that a reviewer can review each branch in isolation.
+Tracking issue: #1250. Each stage is one pull request on `main`, making one
+claim.
 
 ## The defect
 
-The LSP folds every file under `{COMPILED} ∪ define_constants`
-(`workspace.rs`, `symbols_for_project` → `extend_with_define_constants`). For
-an SDK F# project fsc receives more than that. On a plain `net8.0` project with
-`<DefineConstants>$(DefineConstants);MINE</DefineConstants>` (audit,
-2026-09-23):
+The LSP parses a project's files under `{COMPILED}` and the evaluated
+`$(DefineConstants)`. The .NET SDK's build hands fsc more than that. For a
+plain net8.0 project with
+`<DefineConstants>$(DefineConstants);MINE</DefineConstants>`, on SDK 10.0.401:
 
-| layer | value |
+| | symbols |
 |---|---|
-| ours (`define_constants`, `define_constants_uncertain = false`) | `MINE` |
-| MSBuild, evaluation time | `TRACE;MINE;DEBUG` |
-| MSBuild, after targets (what `Fsc` is passed) | the above plus `NET`, `NET8_0`, `NETCOREAPP`, `NET5_0_OR_GREATER` … `NET8_0_OR_GREATER`, `NETCOREAPP1_0_OR_GREATER` … `NETCOREAPP3_1_OR_GREATER` |
+| our verdict | `Certain(["MINE"])` |
+| MSBuild's evaluation | `TRACE;MINE;DEBUG` |
+| what fsc is handed | those, then `NET`, `NET8_0`, `NETCOREAPP`, `NET5_0_OR_GREATER` to `NET8_0_OR_GREATER`, and `NETCOREAPP1_0_OR_GREATER` to `NETCOREAPP3_1_OR_GREATER` |
 
-So `#if DEBUG` and `#if NET8_0_OR_GREATER` fold as false in every SDK project,
-and the value is published as certain. That is a wrong answer, not a decline:
-the wrong branch is parsed, resolved and shown to an agent.
+So `#if DEBUG` and `#if NET8_0_OR_GREATER` are read as false in every SDK
+project, and the list is published as certain. The wrong branch is parsed,
+diagnosed and resolved. In the project corpus the only symbol any source file
+reads is `DEBUG`, in 10 files.
 
-The doc comment on `ParsedProject::define_constants_uncertain` records this as
-an "accepted limitation" on the grounds that flagging it would force the
-single-file fallback for every SDK project. That trade-off still holds, which
-is why this plan **models** the symbols rather than flagging them. What does not
-hold is the doc comment's claim that the divergence is bounded and harmless.
+The answer is to model the symbols. Withholding answers from the files that
+read them was considered as an interim step, and the maintainer declined it
+(2026-12-23).
 
-### Why no oracle saw it
+## Where the symbols come from
 
-- `fsproj_msbuild_corpus_diff` reads MSBuild's **evaluation-time**
-  `DefineConstants`, so target-added symbols are invisible to it by
-  construction.
-- It then accepts extra SDK symbols on the MSBuild side
-  (`sdk_injected_define_constants_extra`). Over 124 real projects that gave 0
-  exact matches, 107 passes by leniency and 17 skips.
-- The perturbation diff reports DefineConstants as "untrusted", but that is the
-  *property table's* provenance channel. The LSP reads `define_constants`,
-  gated by the separate user-authored-only flag.
-
-The general lesson: **the oracle must observe the value at the point the
-consumer's counterpart consumes it.** Here that point is the `Fsc` task's
-`DefineConstants`, not the evaluation.
-
-## Where the symbols come from (SDK 10.0.301)
-
-| symbol | file | phase |
+| symbols | written by | when |
 |---|---|---|
-| `TRACE` | `FSharp/Microsoft.FSharp.NetSdk.props`, a `Choose` on `'$(DefineConstants)' == ''`. It is imported through `$(FSharpPropsShim)` from `Microsoft.NET.Sdk.FSharp.props`, gated on `UseBundledFSharpTargets`. | evaluation, before the project body |
-| `DEBUG` / `RELEASE` / any `$(Configuration)` | `Microsoft.NET.Sdk.FSharpTargetsShim.targets`: `$(Configuration.ToUpperInvariant())` with `-` and `.` mapped to `_`, gated on `DisableImplicitConfigurationDefines` and `UseBundledFSharpTargets` | evaluation, after the project body |
-| `NET`, `NETx_y`, `NETCOREAPP`, `NETSTANDARD…`, `…_OR_GREATER`, platform symbols | `Microsoft.NET.Sdk.BeforeCommon.targets`: the targets `GenerateTargetFrameworkDefineConstants`, `GenerateTargetPlatformDefineConstants`, `GenerateNETCompatibleDefineConstants`, `GeneratePlatformCompatibleDefineConstants` and `AddImplicitDefineConstants` (`AfterTargets="PrepareForBuild"`, depending on all four plus `_DisableDiagnosticTracing`) | **target execution** |
-| removal of `TRACE` | `_DisableDiagnosticTracing` (`BeforeTargets="CoreCompile"`), gated on `DisableDiagnosticTracing` | target execution |
+| `TRACE` | `FSharp/Microsoft.FSharp.NetSdk.props`, in a `<Choose>` on `'$(DefineConstants)' == ''` | evaluation, before the project |
+| `DEBUG`, `RELEASE`, any `$(Configuration)` | `Microsoft.NET.Sdk.FSharpTargetsShim.targets`: `$(Configuration.ToUpperInvariant())` with `-` and `.` replaced by `_`, unless `DisableImplicitConfigurationDefines` | evaluation, after the project |
+| `NET`, `NET8_0`, `NETCOREAPP`, `NETSTANDARD2_0`, … | SDK 10 and 11: the target `GenerateTargetFrameworkDefineConstants`. **SDK 8: `Microsoft.NET.Sdk.FSharp.targets`** | targets on SDK 10 and 11; **evaluation on SDK 8** |
+| the `_OR_GREATER` names, platform names | targets of `Microsoft.NET.Sdk.BeforeCommon.targets`, gathered by `AddImplicitDefineConstants` unless `DisableImplicitFrameworkDefines` | targets |
+| the removal of `TRACE` | `_DisableDiagnosticTracing`, under `DisableDiagnosticTracing` | targets |
+| `NULLABLE` | the `Fsc` task, when `$(Nullable)` is exactly `enable` (its match is case-sensitive) | the task |
+| anything | `$(OtherFlags)`, which the task passes on | the task |
 
-The target-phase inputs are:
-- evaluation-time properties: `TargetFrameworkIdentifier`,
-  `TargetFrameworkVersion`, `TargetPlatformIdentifier`,
-  `TargetPlatformVersion`, `EffectiveTargetPlatformVersion`, and the
-  `Disable*` flags;
-- evaluation-time items: `SupportedNETCoreAppTargetFramework`,
-  `SupportedNETFrameworkTargetFramework`,
-  `SupportedNETStandardTargetFramework` and `SdkSupportedTargetPlatformVersion`.
+The text of the define targets is the same in SDKs 10.0.112, 10.0.401 and
+11.0.100-rc.1. SDK 9 is not in the devshell and has not been read.
 
-None of them needs a restore.
+`_DisableDiagnosticTracing` puts the list through an item include and an item
+`Remove`. So it removes `TRACE` in any case, and a wildcard in the list becomes
+the names of the files it matches. The platform `_OR_GREATER` names are
+upper-cased with `ToUpper()`, so in the build machine's culture.
 
-Why our evaluation also lacks `TRACE`/`DEBUG` is **not yet diagnosed**.
-`MSBuildToolsPath` is modelled, so the likely suspects are:
-- the `FSharpPropsShim` import is being declined;
-- the SDK-subtree tolerance is swallowing a write it should apply;
-- `is_define_self_reference` treats an SDK-present `$(DefineConstants)` as
-  `""`.
+## Why the evaluation lacks `TRACE` and `DEBUG`
 
-Stage 3 settles it.
+The walk enters the whole SDK chain and decides every import and gate in it.
+Two things stop it, found by turning each off alone:
+
+- **`DEBUG`**: the evaluator implements neither `ToUpperInvariant` nor
+  `Replace` (`eval_string_member`, `crates/msbuild/src/properties/expr.rs`).
+- **`TRACE`**: the evaluator never takes an absent `$(DefineConstants)` for a
+  fact (`undefined_read_is_exact_but_for_opacity`,
+  `crates/msbuild/src/evaluator.rs`), so the `<Choose>` stays undecided and
+  neither branch is written.
+
+With both turned off, the evaluated value is MSBuild's, `TRACE;MINE;DEBUG`.
+
+Behind them lie two traps, and a defect of its own:
+
+- A project that sets `DisableDiagnosticTracing` then gets a certain `TRACE`
+  that fsc is not handed.
+- The verdict stays `Certain` when a write in the SDK's own files is refused,
+  so an SDK write the evaluator cannot read is a wrong answer, not a decline.
+- `define_constants_from_escaped` trims each symbol after decoding it. For
+  `%20MINE%20` fsc is handed ` MINE`, which is not the `MINE` we publish.
 
 ## Design
 
-1. **Oracle: the defines fsc receives.** Add a `defines` op to
-   `tools/msbuild-condition-oracle`. It builds a `ProjectInstance` under the
-   given globals, runs `AddImplicitDefineConstants;_DisableDiagnosticTracing`,
-   and reads `DefineConstants` back, split the way `Fsc` splits it.
-   - This is cheap: evaluation plus four targets, with no restore.
-   - Because it runs only a subset of the build, it needs its own oracle. That
-     is the design-time `FscCommandLineArgs` (`-t:Build
-     -p:DesignTimeBuild=true;ProvideCommandLineArgs=true;SkipCompilerExecution=true`,
-     the Ionide.ProjInfo route), which needs a restored project.
-2. **One consumed value, one comparison.** `ParsedProject::define_constants`
-   becomes the value `Fsc` receives. It is the sum of:
-   - the evaluation-time value (Stage 3);
-   - the modelled target phase (Stage 4).
+**`define_constants()` is what fsc is handed, or it declines.** It is the
+evaluated list, then what the targets and the `Fsc` task do to it. Every
+reader already takes the one verdict formed in `workspace::served_evaluation`:
+the single-file path (`Workspace::file_symbols_for_project`) and the project
+fold (`semantic::ParseInputs::of`).
 
-   It is certain only when both layers are certain. Every harness compares
-   exactly that field against the `defines` op, and the leniency is deleted.
-3. **Model the target phase as a pure function over evaluated inputs.**
-   `implicit_define_constants(&TargetPhaseInputs) -> Result<Vec<String>,
-   ImplicitDefinesDecline>`, with a closed envelope, where each exit is a named
-   decline cause:
-   - inside the envelope: `.NETCoreApp`, `.NETStandard` and `.NETFramework`
-     (the vocabulary is required even though net4x is unsupported);
-   - declined for now: any `TargetPlatformIdentifier` (so `net8.0-windows`
-     declines);
-   - declined: any untrusted input;
-   - declined: any **user-authored** target (outside the SDK subtree) that
-     writes `DefineConstants` or `_ImplicitDefineConstant`, or that hooks one
-     of the six targets above through `BeforeTargets` / `AfterTargets` /
-     `DependsOnTargets`.
+**The targets are modelled as a pure function** over evaluated inputs, in a
+closed domain:
 
-   This deliberately duplicates SDK logic in Rust. `#263` avoided doing that for
-   `Link` because nothing consumed `Link`. Here the value is consumed and
-   decides which code the whole semantic layer sees, so the check from memory
-   note "check for a consumer before paying for a trust verdict" comes out the
-   other way.
-4. **The LSP reads the served build's value.** A multi-targeted project serves
-   one inner TFM (`select_target_framework`). The symbols must come from that
-   inner build's evaluation, never from the outer one's.
+- It answers only where the text of the SDK's define targets is one it has been
+  graded on. That is keyed by the text, not the SDK's version, so an SDK that
+  ships the same targets needs no change.
+- It declines a target platform (`net8.0-windows`), an input the walk does not
+  trust, and a list that `_DisableDiagnosticTracing` would expand as a wildcard.
+- It declines where a target outside the SDK may change the result: one that
+  writes an input or an output of the define targets or the task, or replaces
+  one of those targets. `ParsedProject::foreign_definitions` records what is
+  needed.
 
-The `Configuration=Debug` global is a product guess, the same default FSAC
-makes. The `DEBUG` symbol is only as right as that guess. That is out of scope
-here, but the perturbation census should keep reporting it.
+**A decline costs only the files that ask.** Where the model declines, a file
+whose `#if`s read none of the undecided names is still answered for. Otherwise
+every `net8.0-windows` project would go from a partly wrong list to no
+cross-file answers at all.
+
+## Oracles
+
+- `fsc_defines_grid` (`crates/msbuild/tests/all/`) really builds a closed table
+  of projects on SDK 10 and SDK 8, and pins each one's outcome: exact, declined,
+  or wrong with the symbols concerned.
+- `served_compilation_diff` (`crates/corpus-diff`) compares what the LSP serves
+  with a real build, over three fixtures.
+- `fsproj_msbuild_corpus_diff` compares evaluated lists on the pinned corpus.
+  It lets MSBuild's list hold extra SDK symbols
+  (`sdk_injected_define_constants_extra`), so it cannot see this defect.
+
+All three read what a build does through `msbuild_oracle::fsc_args` or MSBuild
+itself. An in-process imitation of the build (#288) was tried and closed: every
+review found another way it differed from a real one.
 
 ## Stages
 
-### Stage 1: the `defines` oracle op, calibrated against real fsc arguments
-
-**Dependencies**: none.
-
-**Implements**: Design §1.
-
-**Correctness oracle**:
-- The `defines` op returns, as a set, exactly the `--define:` arguments in the
-  design-time `FscCommandLineArgs` of the same project under the same globals.
-- Check this over a fixed calibration set of restored projects:
-  - `net8.0` and `net10.0`;
-  - `netstandard2.0` and `netstandard2.1`;
-  - `net472`;
-  - a multi-targeted project, per inner TFM;
-  - `Configuration=Release` and a custom configuration `My-Config.1`;
-  - `DisableImplicitFrameworkDefines=true`;
-  - `DisableDiagnosticTracing=true`;
-  - a user target that appends to `DefineConstants` before `CoreCompile`.
-- The calibration test is the *oracle's* oracle. It is `#[ignore]`d, run by hand
-  whenever the SDK pin moves, and the SDK version is recorded beside the
-  fixtures.
-
-### Stage 2: census, not gate
-
-**Dependencies**: Stage 1.
-
-**Implements**: Design §2 (measurement half).
-
-**Correctness oracle**:
-- `fsproj_msbuild_corpus_diff` gains a report-only `define_constants`
-  comparison against the `defines` op. It uses no leniency, and it covers the
-  gate sample, the exhaustive pinned corpus and the local project corpus.
-- It prints a census bucketed by **cause**, not by symptom:
-  - a missing evaluation-layer symbol (`TRACE`/`DEBUG`);
-  - a missing target-layer symbol;
-  - an extra symbol;
-  - an order-only difference, which `Fsc` ignores (it treats the list as a
-    set).
-- The census is a named, unwired row in `docs/continuous-measurements.md`.
-  Do **not** land a ceiling equal to today's divergence count; that doc
-  records why.
-
-### Stage 3: the evaluation layer matches MSBuild
-
-**Dependencies**: Stage 2 (for the census), though not in code.
-
-**Implements**: "Where the symbols come from", rows `TRACE` and `DEBUG`.
-
-**Correctness oracle**:
-- Establish first why our evaluation of the real SDK chain lacks
-  `TRACE`/`DEBUG`: a `project`-op diff of `DefineConstants` on one real SDK
-  project, with the import trace. Fix the cause, not the symptom. Memory note
-  "walker already runs the SDK targets": the bug is usually import position.
-- Delete `sdk_injected_define_constants_extra`'s acceptance of
-  `DEBUG`/`TRACE`. The corpus diff then requires evaluation-time exactness on
-  every compared project.
-- Add a generated sweep to `fsproj_global_perturbation_diff` covering:
-  - `Configuration` ∈ {Debug, Release, `My-Config.1`, empty};
-  - the `Disable*` flags;
-  - user `DefineConstants` writes before and after the SDK props, with
-    whitespace, empty fragments and `%3b` in the values.
-
-  The whitespace case closes the audit's missed mutation: "fragments not
-  trimmed" passed every harness.
-- The sweep asserts certain-implies-exact against `defines`, with a per-cell
-  must-commit obligation for the plain cells, so declines cannot creep (memory
-  note "commit-count floors rot").
-
-### Stage 4: the target phase as a pure, oracle-tested function
-
-**Dependencies**: Stage 1. This can proceed in parallel with Stage 3.
-
-**Implements**: Design §3.
-
-**Correctness oracle**:
-- A generated differential over the TFM vocabulary:
-  - `net5.0` … `net10.0`;
-  - `netcoreapp1.0` … `netcoreapp3.1`;
-  - `netstandard1.0` … `netstandard2.1`;
-  - `net20` … `net481`;
-  - platform TFMs, which must decline;
-
-  crossed with the `Disable*` flags. The inputs are read from a real
-  evaluation (the `project` and `items` ops), so the Supported* item lists are
-  the SDK's own, not hand-copied.
-- The contract is certain-implies-exact against the `defines` op minus the
-  evaluation-layer value. Every non-platform cell carries a must-commit
-  obligation.
-- A property test, with no oracle: the output is a pure function of
-  `TargetPhaseInputs`. Permuting the order of the input items changes nothing
-  but order, and adding an unrelated property changes nothing.
-- Metamorphic user-target sweep: inject each of the hook shapes in Design §3
-  into a fixture, and assert that each one produces the named decline and never
-  a value.
-
-### Stage 5: `define_constants` is the value fsc receives
-
-**Dependencies**: Stages 3 and 4.
-
-**Implements**: Design §2 (gate half).
-
-**Correctness oracle**:
-- `ParsedProject::define_constants` is the evaluation value followed by the
-  modelled target phase. `define_constants_uncertain` is raised, with a new
-  `DefineConstantsUncertaintyCause` variant, when Stage 4 declines.
-- The Stage 2 census becomes a gate in `ci.yml` at zero divergences over the
-  exhaustive pinned corpus. The exhaustive run is cheap: 92 s under load 160
-  in the audit.
-- Delete the "Accepted limitation" paragraph from
-  `define_constants_uncertain`'s doc comment, and update
-  `docs/completed/fsproj-tfm-selection-plan.md`'s claim about the flag.
-- Mutation check before landing: re-apply the audit's M8 ("uncertain never
-  set") and a "drop the `_OR_GREATER` family" mutation. Both must turn this
-  gate red, not only unit tests.
-
-### Stage 6: the LSP folds under the served build's symbols
-
-**Dependencies**: Stage 5.
-
-**Implements**: Design §4.
-
-**Correctness oracle**:
-- An E2E test on a restored multi-targeted fixture (`net8.0;netstandard2.0`).
-  A file with `#if NET8_0_OR_GREATER` / `#if NETSTANDARD2_0` / `#if DEBUG`
-  resolves the branch fsc compiles for the served TFM. Go-to-definition on a
-  name bound only in that branch lands in it.
-- A corpus differential over the six pinned `corpus-diff` projects. The LSP's
-  symbol set for each file (`Workspace::symbols_for`) must equal the
-  design-time `FscCommandLineArgs` defines ∪ `{COMPILED}` for the
-  served TFM. The contract is certain-implies-exact, and the gate is per
-  project.
-- `corpus-diff` stops feeding FCS our own `BORZOI_FCS_DEFINES`. It takes them
-  from the same `FscCommandLineArgs`, so the whole-project oracle no longer
-  inherits our answer (audit finding B).
+1. **The grid.** `fsc_defines_grid` lands with today's answers pinned. Tests
+   only.
+2. **`ToUpperInvariant` and `Replace`.** The evaluator implements the two
+   methods, held to MSBuild by `property_expr_diff`. This is the first stage
+   after which `#if DEBUG` is read correctly in an ordinary project.
+3. **The evaluated list is MSBuild's.** An absent `$(DefineConstants)` is a
+   fact where any other name's absence is, and an SDK write the evaluator
+   refuses makes the list uncertain. `DisableDiagnosticTracing` declines.
+   A symbol's escaped whitespace is kept as fsc is handed it, or declines.
+   `sdk_injected_define_constants_extra` stops accepting `DEBUG` and `TRACE`.
+4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
+   could define a symbol declines.
+5. **What the targets add.** The model above. No line of the grid is `wrong`
+   any more, and the test asserts that from then on. A generated sweep of
+   combinations joins the table under the same assertion. The cost of the
+   declines is measured on the project corpus.
+6. **End to end.** A restored project's `#if DEBUG` and `#if NET8_0_OR_GREATER`
+   are read from the branch fsc compiles, by the single-file path and by the
+   fold, and for each served framework of a multi-targeted project. The
+   corpus projects' served defines are compared with a real build's.
+   #1250 closes.
 
 ## Out of scope
 
-- Whether `Configuration=Debug` is the right guess (see Design).
-- Platform TFMs (`net8.0-windows`, `-android`, …). Stage 4 declines them;
-  widening the envelope is a later, census-driven decision.
-- `.NETFramework` quality. The vocabulary is modelled because the SDK logic is
-  shared, but net4x is an unsupported target (`crates/assembly/AGENTS.md`).
+- **`Configuration=Debug`.** The LSP evaluates under that global, as a guess at
+  the build a user means. It outranks a `Configuration` the project writes.
+- **Target platforms**, which decline. Modelling them is a later decision, for
+  which stage 5's measurement is the input.
+- **SDKs whose define targets have not been graded**, which decline.
