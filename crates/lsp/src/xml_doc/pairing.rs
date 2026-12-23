@@ -376,7 +376,8 @@ fn implementation_slot(element: &NodeOrToken<SyntaxNode, SyntaxToken>, def: &Bin
         | DefKind::PatternLocal
         | DefKind::TypeParam
         | DefKind::ActivePatternCase => ImplSlot::NotPaired,
-        DefKind::ActivePattern => ImplSlot::Unmodelled,
+        // A field's pairing with a signature's is not keyed here.
+        DefKind::ActivePattern | DefKind::Field => ImplSlot::Unmodelled,
         // `member x.M`'s `x`, `type T() as x`'s `x`: locals.
         DefKind::Value { .. } if is_self_identifier(element, def.range) => ImplSlot::NotPaired,
         DefKind::Value { .. } => {

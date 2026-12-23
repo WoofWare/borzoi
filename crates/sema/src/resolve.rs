@@ -473,6 +473,11 @@ fn walk_file(
     drop(_phase);
     #[cfg(feature = "otel")]
     let _phase = tracing::info_span!("resolve_finish").entered();
+    // A label under a written type reads what the walk recorded at the
+    // annotation, so it is named once every annotation is.
+    if walk == Walk::Full {
+        r.record_written_type_labels(file.syntax());
+    }
     let item_base = r.item_base;
     let mut rf = r
         .finish()

@@ -805,6 +805,9 @@ impl<'a> Resolver<'a> {
                         // [`Self::type_cases`] index — never the value frame, so a
                         // bare `Red` stays unresolved while `Color.Red` resolves.
                         self.define_enum_cases(defn, &name);
+                        // A record's and a class's fields, which a label in
+                        // a record expression of the type names.
+                        self.define_fields(defn, &name);
                         // The type's members (object-model + trailing) enter the
                         // in-file member index, powering the qualified static-
                         // member emit (`Color.Red`, probes M1/M2a — see

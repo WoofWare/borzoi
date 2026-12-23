@@ -153,6 +153,10 @@ const CORPUS: &[&str] = &[
     "type T = A | B\n\
      let (|Eq|_|) (t: T) (x: T) = if t = x then Some() else None\n\
      let classify x = match x with Eq A -> 1 | _ -> 0\n",
+    // A record's and a class's fields: each declaration self-resolves, and a
+    // label under a written type names that type's field (FCS's `Field`).
+    "type R = { F: int }\nlet r : R = { F = 1 }\n",
+    "type K =\n    val F: int\n    new (n: int) = { F = n }\n",
 ];
 
 /// Write `source` to a uniquely-named temp `.fs` file (parallel-safe) and return
@@ -245,6 +249,8 @@ fn fcs_compatible(class: SemanticClass, u: &CensusUse) -> bool {
         SemanticClass::Member => c == "Mfv" && u.is_member,
         // A type parameter — FCS's `GenericParameter`.
         SemanticClass::TypeParameter => c == "GenericParameter",
+        // A record's or class's field — FCS's `Field`.
+        SemanticClass::Field => c == "Field",
         // Cross-assembly classes: never produced by this single-file, env-less
         // differential (no `AssemblyEnv`), so committing one would be a bug —
         // fail loudly. They are covered by `resolve_assembly`'s classifier test.
@@ -462,6 +468,7 @@ fn commits_each_in_file_category() {
         SemanticClass::EnumCase,
         SemanticClass::Member,
         SemanticClass::TypeParameter,
+        SemanticClass::Field,
     ] {
         let covered = match class {
             SemanticClass::Function => cover("let f a = f a\n", "f", class),
@@ -487,6 +494,9 @@ fn commits_each_in_file_category() {
                 class,
             ),
             SemanticClass::TypeParameter => cover("let f<'T> (x: 'T) = x\n", "'T", class),
+            SemanticClass::Field => {
+                cover("type R = { F: int }\nlet r : R = { F = 1 }\n", "F", class)
+            }
             // Cross-assembly classes are not in-file; the loop never yields them
             // (they're covered by `resolve_assembly`'s classifier test).
             SemanticClass::Module
