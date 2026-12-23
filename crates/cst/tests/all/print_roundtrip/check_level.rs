@@ -15,7 +15,7 @@
 //! difference between FCS's two checks. `same` says that no record of any
 //! currency differs, and the records hold part of a check, their fields
 //! picked by hand: it does not say that the two checks agree in what no
-//! record holds (#1609, and #1594 for type parameters).
+//! record holds (#1609).
 //!
 //! The corpus sweep pins a [`Verdict`] per file ([`super::corpus`]). The table
 //! here ([`PAIRS`]) holds the comparison itself to FCS: pairs of texts FCS's
@@ -23,7 +23,7 @@
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape. Seven pairs are
+//! would pin `same` for every file that holds the shape. Two pairs are
 //! ones the comparison is known not to tell apart, pinned `same` beside the
 //! issue that owns them.
 
@@ -693,11 +693,11 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
-    // FCS's checker tells the two texts of each of the seven that follow
+    // FCS's checker tells the two texts of each of the two that follow
     // apart, and no currency does: each is pinned `same`, so a currency that
-    // comes to hold what it shows moves it. The first two differ in what no
-    // record's fields hold (#1609): a field's mutability, and which of
-    // two members an object expression overrides and which a `nameof` reads.
+    // comes to hold what it shows moves it. They differ in what no record's
+    // fields hold (#1609): a field's mutability, and which of two members an
+    // object expression overrides and which a `nameof` reads.
     Pair {
         name: "a record field's mutable removed",
         original: "type R = { mutable F: int; G: int }\n",
@@ -728,23 +728,28 @@ let n = nameof x.A
         ),
         verdict: "same",
     },
-    // The other five differ in type parameters (#1594). Four exchange two
-    // type parameters where a definition reads them and use each as often as
-    // before, and a currency renders each type alone. The last exchanges two
-    // functions' bodies and with them the constraints of a parameter FCS
-    // names as it does the one written beside it, and a binder's constraints
-    // are read once per parameter name.
+    // The fourteen that follow exchange two type parameters where a
+    // definition or a binder reads them, using each as often as before
+    // (an inner function's own parameter is written apart from the
+    // declaration's), or exchange or change the constraints of parameters
+    // (one no parameter's type holds among them), or raise a measure to
+    // another power. A `Definitions` or `Binders` record numbers a type's
+    // parameters from its declaration's own list, by identity, and reads
+    // each parameter's constraints by kind. The measure parameters' pair
+    // differs in `exprs` too, where a type is rendered alone and a measure
+    // parameter by its name, and so does the inner function's, whose
+    // parameters' nodes are numbered alone.
     Pair {
         name: "a generic record's field types exchanged",
         original: "type R<'a, 'b> = { X: 'a; Y: 'b }\n",
         printing: Printing::Text("type R<'a, 'b> = { X: 'b; Y: 'a }\n"),
-        verdict: "same",
+        verdict: "differ definitions",
     },
     Pair {
         name: "a generic union's field types exchanged",
         original: "type U<'a, 'b> = | A of 'a | B of 'b\n",
         printing: Printing::Text("type U<'a, 'b> = | A of 'b | B of 'a\n"),
-        verdict: "same",
+        verdict: "differ definitions",
     },
     Pair {
         name: "a generic abbreviation's arguments exchanged",
@@ -752,7 +757,7 @@ let n = nameof x.A
         printing: Printing::Text(
             "type M<'a, 'b> = System.Collections.Generic.Dictionary<'b, 'a>\n",
         ),
-        verdict: "same",
+        verdict: "differ definitions",
     },
     Pair {
         name: "a generic class's static property types exchanged",
@@ -768,13 +773,71 @@ type C<'a, 'b>() =
     static member Q : 'a = Unchecked.defaultof<'a>
 ",
         ),
-        verdict: "same",
+        verdict: "differ definitions binders",
+    },
+    Pair {
+        name: "a generic anonymous record abbreviation's parameters exchanged",
+        original: "type R<'a, 'b> = {| X: 'a; Y: 'b |}\n",
+        printing: Printing::Text("type R<'b, 'a> = {| X: 'a; Y: 'b |}\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a generic record's measure parameters exchanged",
+        original: "type Q<[<Measure>] 'u, [<Measure>] 'v> = { A: float<'u>; B: float<'v> }\n",
+        printing: Printing::Text(
+            "type Q<[<Measure>] 'v, [<Measure>] 'u> = { A: float<'u>; B: float<'v> }\n",
+        ),
+        verdict: "differ definitions exprs",
+    },
+    Pair {
+        name: "a power of a measure parameter raised",
+        original: "let f (x: float<'u>) = x * x\n",
+        printing: Printing::Text("let f (x: float<'u>) = x * x * x\n"),
+        verdict: "differ uses definitions binders exprs calls",
+    },
+    Pair {
+        name: "a measure raised to another power",
+        original: "[<Measure>] type m\nlet f (x: float<m^2>) = x\n",
+        printing: Printing::Text("[<Measure>] type m\nlet f (x: float<m^3>) = x\n"),
+        verdict: "differ uses definitions binders exprs",
+    },
+    Pair {
+        name: "an inner function's parameter and the declaration's exchanged",
+        original: "let f (x: 'a) =\n    let g (y: 'b) (z: 'a) = ()\n    ()\n",
+        printing: Printing::Text("let f (x: 'a) =\n    let g (y: 'a) (z: 'b) = ()\n    ()\n"),
+        verdict: "differ binders exprs",
+    },
+    Pair {
+        name: "an inline function's statically resolved parameters exchanged",
+        original: "let inline f< ^a, ^b> (x: ^a) (y: ^b) = ()\n",
+        printing: Printing::Text("let inline f< ^b, ^a> (x: ^a) (y: ^b) = ()\n"),
+        verdict: "differ definitions binders",
     },
     Pair {
         name: "two functions' inferred constraints exchanged",
         original: "let f (x: 'a) y = y = y\nlet g (x: 'a) y = y < y\n",
         printing: Printing::Text("let f (x: 'a) y = y < y\nlet g (x: 'a) y = y = y\n"),
-        verdict: "same",
+        verdict: "differ binders",
+    },
+    Pair {
+        name: "constraints exchanged between two parameters of one function",
+        original: "let f<'a, 'b when 'a : equality and 'b : comparison> (x: 'a) (y: 'b) = ()\n",
+        printing: Printing::Text(
+            "let f<'a, 'b when 'a : comparison and 'b : equality> (x: 'a) (y: 'b) = ()\n",
+        ),
+        verdict: "differ binders",
+    },
+    Pair {
+        name: "a constraint of a type parameter no parameter's type holds changed",
+        original: "let f<'a when 'a : equality> () = ()\n",
+        printing: Printing::Text("let f<'a when 'a : comparison> () = ()\n"),
+        verdict: "differ binders",
+    },
+    Pair {
+        name: "a type parameter's struct constraint made a reference type one",
+        original: "let f<'a when 'a : struct> (x: 'a) = ()\n",
+        printing: Printing::Text("let f<'a when 'a : not struct> (x: 'a) = ()\n"),
+        verdict: "differ binders",
     },
     // The names FCS makes for the six that follow hold a line each or, for
     // an active pattern's result and a spread's source, a number that differs

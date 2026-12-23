@@ -115,8 +115,10 @@ check of the printing compares with its check of the file
 comparison to FCS). A file with a conditional-compilation directive is
 lowered under the symbols FCS checks it under, each asked of FCS
 (`print_roundtrip::symbols`), so its line is of the branch FCS checks. The comparison is one-sided: a difference is one FCS's checker sees, and
-`same` says only that no record the comparison holds differs (#1609 and
-#1594 list what the records leave out). The oracle refuses a text that
+`same` says only that no record the comparison holds differs (#1609 lists
+what the records leave out; a type in a definition's or a binder's record
+numbers its type parameters from its declaration's own, by identity, and
+each parameter's constraints are read by kind). The oracle refuses a text that
 declares an instance member that compiles as a static method and has two or
 more parameters in one group, one class of member FCS cannot convert a use
 of, as a union with a null case and compiler-made equality does
