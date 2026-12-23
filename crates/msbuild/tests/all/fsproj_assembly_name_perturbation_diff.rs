@@ -2730,6 +2730,303 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// A multi-targeted project's inner builds (#1066): the outer evaluation
+/// lists them, each evaluated under its `TargetFramework` global commits to
+/// the name in its own `Fsc` invocation, and the build's invocations are
+/// exactly those inner builds. The outer evaluation itself still names
+/// nothing. With `TargetFrameworks` set in the project, in
+/// `Directory.Build.props` and as an environment variable (a global cannot
+/// carry its `;`, and declines), each with and without an `AssemblyName`,
+/// which the inner builds share.
+#[test]
+fn each_inner_build_is_named_as_its_own_fsc_names_it() {
+    let places = [Place::Body, Place::DirectoryBuildProps, Place::Environment];
+    for (place, assembly_name) in places
+        .into_iter()
+        .flat_map(|place| [(place, None), (place, Some("Friend"))])
+    {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = host_fs::canonicalize(tmp.path()).unwrap().join("project");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("A.fs"), "module A\nlet x = 1\n").unwrap();
+        let project = dir.join("Demo.fsproj");
+        let frameworks = "net10.0;net8.0";
+        let mut body = assembly_name
+            .map(|name| format!("<AssemblyName>{name}</AssemblyName>"))
+            .unwrap_or_default();
+        let mut inputs = BuildInputs::new();
+        match place {
+            Place::Body => body.push_str(&format!(
+                "<TargetFrameworks>{frameworks}</TargetFrameworks>"
+            )),
+            Place::DirectoryBuildProps => std::fs::write(
+                dir.join("Directory.Build.props"),
+                format!(
+                    "<Project><PropertyGroup><TargetFrameworks>{frameworks}</TargetFrameworks>\
+                     </PropertyGroup></Project>"
+                ),
+            )
+            .unwrap(),
+            _ => inputs = inputs.env("TargetFrameworks", frameworks).unwrap(),
+        }
+        std::fs::write(
+            &project,
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{body}</PropertyGroup>\
+                 <ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>"
+            ),
+        )
+        .unwrap();
+        let expected = assembly_name.unwrap_or("Demo");
+        let label = format!("{place:?}, {expected}");
+        let build = grading_budget().hold(|| {
+            restore(&project, &inputs);
+            fsc_args(&FscArgsRequest {
+                project: &project,
+                environment: inherited_environment(),
+                inputs: &inputs,
+            })
+            .unwrap_or_else(|e| panic!("{label}: the build is answered: {e:?}"))
+        });
+        assert!(build.succeeded, "{label}: the build succeeds");
+
+        let globals = HashMap::new();
+        let mut environment = grading_environment();
+        environment.extend(inputs.env_vars(inherited_environment()));
+        let dotnet_root = common::dotnet_root_from_env();
+        let outer = assembly_name::evaluate(&project, &globals, &environment, &dotnet_root)
+            .expect("the outer evaluation");
+        assert_eq!(
+            assembly_name::derive_from(&project, &outer, &globals, &environment, Sdks::Resolved),
+            CompiledAssemblyName::Unknown(NameDecline::OuterBuild),
+            "{label}: the outer build names nothing"
+        );
+        let inner = assembly_name::inner_builds_from(
+            &project,
+            &outer,
+            &globals,
+            &environment,
+            Sdks::Resolved,
+        )
+        .unwrap_or_else(|why| panic!("{label}: the inner builds are listed: {why:?}"));
+        assert_eq!(inner, ["net10.0", "net8.0"], "{label}");
+
+        let invoked: BTreeSet<String> = build
+            .invocations
+            .iter()
+            .map(|invocation| {
+                invocation
+                    .globals
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("TargetFramework"))
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(build.invocations.len(), inner.len(), "{label}");
+        assert_eq!(
+            invoked,
+            inner.iter().cloned().collect::<BTreeSet<_>>(),
+            "{label}: the build's invocations are the inner builds"
+        );
+        for framework in &inner {
+            let globals = assembly_name::inner_globals(&globals, framework);
+            let parsed = assembly_name::evaluate(&project, &globals, &environment, &dotnet_root)
+                .expect("the inner evaluation");
+            let ours = assembly_name::derive_from(
+                &project,
+                &parsed,
+                &globals,
+                &environment,
+                Sdks::Resolved,
+            );
+            assert_eq!(
+                ours,
+                CompiledAssemblyName::Known(expected.to_string()),
+                "{label}, {framework}"
+            );
+            let invocation = build
+                .invocations
+                .iter()
+                .find(|invocation| {
+                    invocation.globals.iter().any(|(name, value)| {
+                        name.eq_ignore_ascii_case("TargetFramework") && value == framework
+                    })
+                })
+                .unwrap();
+            let theirs = invocation.arguments().unwrap().assembly_name();
+            assert_eq!(theirs.as_deref(), Some(expected), "{label}, {framework}");
+        }
+    }
+}
+
+/// An outer evaluation whose `TargetFrameworks` names one framework twice,
+/// in two cases, lists no inner builds: the SDK makes the list distinct,
+/// which the derivation does not model. Restored, so that nothing else
+/// declines it first.
+#[test]
+fn a_framework_listed_twice_lists_no_inner_builds() {
+    frameworks_list_no_inner_builds("net10.0;NET10.0");
+}
+
+/// An outer evaluation whose `TargetFrameworks` holds whitespace, escaped or
+/// not, lists no inner builds: the SDK trims each entry as its include spells
+/// it, where an escaped space is not yet one.
+#[test]
+fn whitespace_in_the_frameworks_lists_no_inner_builds() {
+    frameworks_list_no_inner_builds("net10.0;%20net8.0");
+    frameworks_list_no_inner_builds("net10.0; net8.0");
+}
+
+/// An outer evaluation in the list's form but outside the derivation's domain
+/// (here a property off its list) lists no inner builds: something outside
+/// the install could then move the dispatch.
+#[test]
+fn an_outer_build_outside_the_domain_lists_no_inner_builds() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap().join("project");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("A.fs"), "module A\nlet x = 1\n").unwrap();
+    let project = dir.join("Demo.fsproj");
+    std::fs::write(
+        &project,
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>\
+         <TargetFrameworks>net10.0;net8.0</TargetFrameworks>\
+         <InnerBuildProperty>Other</InnerBuildProperty></PropertyGroup>\
+         <ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>",
+    )
+    .unwrap();
+    grading_budget().hold(|| restore(&project, &BuildInputs::new()));
+    let globals = HashMap::new();
+    let environment = grading_environment();
+    let parsed = assembly_name::evaluate(
+        &project,
+        &globals,
+        &environment,
+        &common::dotnet_root_from_env(),
+    )
+    .expect("the evaluation");
+    let listed =
+        assembly_name::inner_builds_from(&project, &parsed, &globals, &environment, Sdks::Resolved);
+    assert_eq!(
+        listed,
+        Err(NameDecline::Property("innerbuildproperty".to_string()))
+    );
+}
+
+/// An outer evaluation whose `TargetFrameworks` holds an escaped `;` lists no
+/// inner builds: MSBuild splits the escaped text, so the unescaped value's
+/// split is not its list.
+#[test]
+fn an_escaped_separator_lists_no_inner_builds() {
+    frameworks_list_no_inner_builds("net10.0%3bnet8.0");
+}
+
+/// `TargetFrameworks` as a global, a place the grading cannot set a list in
+/// (a global's value cannot carry a `;`), lists no inner builds.
+#[test]
+fn frameworks_given_as_a_global_list_no_inner_builds() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap().join("project");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("A.fs"), "module A\nlet x = 1\n").unwrap();
+    let project = dir.join("Demo.fsproj");
+    std::fs::write(
+        &project,
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup /><ItemGroup>\
+         <Compile Include=\"A.fs\" /></ItemGroup></Project>",
+    )
+    .unwrap();
+    let inputs = BuildInputs::new()
+        .global("TargetFrameworks", "net10.0")
+        .unwrap();
+    grading_budget().hold(|| restore(&project, &inputs));
+    let globals: HashMap<String, String> =
+        [("TargetFrameworks".to_string(), "net10.0".to_string())].into();
+    let environment = grading_environment();
+    let parsed = assembly_name::evaluate(
+        &project,
+        &globals,
+        &environment,
+        &common::dotnet_root_from_env(),
+    )
+    .expect("the evaluation");
+    let listed =
+        assembly_name::inner_builds_from(&project, &parsed, &globals, &environment, Sdks::Resolved);
+    assert!(
+        matches!(listed, Err(NameDecline::TargetFrameworks(_))),
+        "{listed:?}"
+    );
+}
+
+/// A project that sets `TargetFramework` beside `TargetFrameworks` builds
+/// once, as that framework: its evaluation is no outer build, and lists no
+/// inner builds.
+#[test]
+fn a_project_that_builds_once_lists_no_inner_builds() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap().join("project");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("A.fs"), "module A\nlet x = 1\n").unwrap();
+    let project = dir.join("Demo.fsproj");
+    std::fs::write(
+        &project,
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>\
+         <TargetFramework>net10.0</TargetFramework>\
+         <TargetFrameworks>net10.0;net8.0</TargetFrameworks></PropertyGroup>\
+         <ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>",
+    )
+    .unwrap();
+    grading_budget().hold(|| restore(&project, &BuildInputs::new()));
+    let globals = HashMap::new();
+    let environment = grading_environment();
+    let parsed = assembly_name::evaluate(
+        &project,
+        &globals,
+        &environment,
+        &common::dotnet_root_from_env(),
+    )
+    .expect("the evaluation");
+    let listed =
+        assembly_name::inner_builds_from(&project, &parsed, &globals, &environment, Sdks::Resolved);
+    assert_eq!(listed, Err(NameDecline::NotOuterBuild));
+}
+
+/// The outer evaluation of a restored project whose `TargetFrameworks` is
+/// `frameworks` lists no inner builds, for that list's sake.
+fn frameworks_list_no_inner_builds(frameworks: &str) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap().join("project");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("A.fs"), "module A\nlet x = 1\n").unwrap();
+    let project = dir.join("Demo.fsproj");
+    std::fs::write(
+        &project,
+        format!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>\
+         <TargetFrameworks>{frameworks}</TargetFrameworks></PropertyGroup>\
+         <ItemGroup><Compile Include=\"A.fs\" /></ItemGroup></Project>"
+        ),
+    )
+    .unwrap();
+    grading_budget().hold(|| restore(&project, &BuildInputs::new()));
+    let globals = HashMap::new();
+    let environment = grading_environment();
+    let outer = assembly_name::evaluate(
+        &project,
+        &globals,
+        &environment,
+        &common::dotnet_root_from_env(),
+    )
+    .expect("the outer evaluation");
+    let listed =
+        assembly_name::inner_builds_from(&project, &outer, &globals, &environment, Sdks::Resolved);
+    assert!(
+        matches!(listed, Err(NameDecline::TargetFrameworks(_))),
+        "{frameworks}: {listed:?}"
+    );
+}
+
 /// A merged .NET install can keep `sdk-manifests` in another tree than its
 /// SDKs. Its manifests are still the install's, not user-local ones: the
 /// plain project commits under an install whose `sdk-manifests` is a copy
