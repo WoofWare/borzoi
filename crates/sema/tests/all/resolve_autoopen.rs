@@ -760,21 +760,28 @@ fn manifest_opened_namespace_plain_module_still_requires_qualification() {
 }
 
 #[test]
-fn manifest_auto_open_module_path_is_skipped_conservatively() {
+fn manifest_auto_open_module_value_declines_beside_a_hidden_name() {
     // `SemaAutoOpen.DirectOps` is a MODULE named by an assembly-level
-    // AutoOpen. FCS opens it (its values resolve bare); sema deliberately
-    // skips module-shaped entries for now — their real-world surface
-    // (IntrinsicOperators, TaskBuilderExtensions.*) is operators (A4/S4)
-    // and extension members, and extension-member statics must never become
-    // bare-resolvable. The sound half of FCS's behaviour: the bare name
-    // stays Deferred (never a wrong Member, never Unresolved).
+    // AutoOpen. FCS opens it (its values resolve bare), and so does the
+    // implicit seed — but `DirectOps` also declares `CompiledNameShadow`,
+    // whose IL name is not its F# name, so its surface hides a name, which
+    // could be any value of any implicit surface. The bare name declines
+    // (never a wrong Member, never Unresolved).
     let env = fixture_env();
     let src = "let test () = directValue ()\n";
     let rf = resolve(src, &env);
+    assert!(
+        matches!(
+            rf.resolution_at(at(src, "directValue")),
+            Some(Resolution::Deferred(_))
+        ),
+        "a value beside a hidden name declines"
+    );
     assert_eq!(
-        rf.resolution_at(at(src, "directValue")),
-        Some(Resolution::Deferred(DeferredReason::UnboundName)),
-        "module-shaped manifest AutoOpen entries are conservatively skipped"
+        rf.decline_site(at(src, "directValue"))
+            .map(|site| site.cause),
+        Some(DeclineCause::OpenFoldResidue),
+        "the hidden name is the guard"
     );
 }
 

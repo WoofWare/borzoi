@@ -139,6 +139,46 @@ fn bare_printfn_resolves_into_real_fsharp_core() {
     }
 }
 
+/// `Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicOperators`.
+fn intrinsic_operators(env: &AssemblyEnv) -> borzoi_sema::EntityHandle {
+    let language_primitives = core(env, "LanguagePrimitives");
+    env.nested(language_primitives, "IntrinsicOperators", 0)
+        .expect("real FSharp.Core must declare LanguagePrimitives.IntrinsicOperators")
+}
+
+#[test]
+fn bare_boolean_operators_resolve_into_intrinsic_operators() {
+    // FSharp.Core's manifest `[<assembly: AutoOpen(
+    // "Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicOperators")>]` names
+    // the module itself (prim-types.fs:671-680 declares `&&` and `||` there),
+    // so its values are in bare scope in every file with no `open`. No other
+    // surface F# opens without an `open` lists either name.
+    let env = fsharp_core_env();
+    let module = intrinsic_operators(&env);
+    for (op, il, src) in [
+        ("&&", "op_BooleanAnd", "let f a b = a && b\n"),
+        ("||", "op_BooleanOr", "let f a b = a || b\n"),
+        (
+            "op_BooleanAnd",
+            "op_BooleanAnd",
+            "let f a b = op_BooleanAnd a b\n",
+        ),
+        (
+            "op_BooleanOr",
+            "op_BooleanOr",
+            "let f a b = op_BooleanOr a b\n",
+        ),
+    ] {
+        match resolve(src, &env).resolution_at(at(src, op)) {
+            Some(Resolution::Member { parent, idx }) => {
+                assert_eq!(parent, module, "`{op}` resolves into IntrinsicOperators");
+                assert_eq!(il_name(env.member_at(parent, idx)), il, "`{op}`'s IL name");
+            }
+            other => panic!("expected Member for bare `{op}`, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn bare_sprintf_resolves_into_real_fsharp_core() {
     // A second auto-open printf entry, exercising the arity-disambiguated
@@ -690,11 +730,11 @@ fn self_qualified_call_in_a_recursive_module_does_not_bind_fsharp_core() {
 fn task_builder_extension_members_do_not_resolve_bare() {
     // The manifest also auto-opens MODULE paths
     // (`TaskBuilderExtensions.{Low,LowPlus,Medium,High}Priority`,
-    // `QueryRunExtensions.*`, `IntrinsicOperators`) whose statics are
-    // extension members / operators. FCS never makes an extension member
-    // bare-resolvable (fsi: bare `Bind` is FS0039), so sema skips
-    // module-shaped entries entirely: the bare name must stay Deferred —
-    // a wrong `Member` here would be a D5 soundness violation.
+    // `QueryRunExtensions.*`, `IntrinsicOperators`). The first two hold
+    // extension members, which FCS never makes bare-resolvable (fsi: bare
+    // `Bind` is FS0039), so the seed takes only their plain values (none):
+    // the bare name must stay Deferred — a wrong `Member` here would be a D5
+    // soundness violation.
     let env = fsharp_core_env();
     let src = "let test () = Bind\n";
     let rf = resolve(src, &env);
@@ -711,8 +751,9 @@ fn processed_implicit_open_list_for_real_fsharp_core() {
     // (`record_assembly_auto_opens`): `Microsoft` is prepended (FCS's fslib
     // special case), the namespace entries survive in manifest order, and the
     // six module-shaped entries (`IntrinsicOperators`,
-    // `TaskBuilderExtensions.*`, `QueryRunExtensions.*`) are conservatively
-    // dropped. This is the exact seed the resolver unions with its fallback.
+    // `TaskBuilderExtensions.*`, `QueryRunExtensions.*`) are not namespace
+    // opens (the implicit seed opens them as modules). This is the exact
+    // namespace list the resolver unions with its fallback.
     let env = fsharp_core_env();
     let expected: Vec<Vec<String>> = [
         "Microsoft",

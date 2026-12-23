@@ -7814,11 +7814,25 @@ pub(super) fn type_static_entries(
     certain: bool,
     generation: usize,
 ) -> Vec<ScopeEntry> {
+    type_static_entries_declining(assemblies, handle, open_pos, generation, |_| {
+        (!certain).then_some(DeclineCause::OpenFoldResidue)
+    })
+}
+
+/// [`type_static_entries`], where `decline` says, by name, why a uniquely
+/// selectable static must decline rather than commit, if it must.
+pub(super) fn type_static_entries_declining(
+    assemblies: &AssemblyEnv,
+    handle: EntityHandle,
+    open_pos: u32,
+    generation: usize,
+    decline: impl Fn(&str) -> Option<DeclineCause>,
+) -> Vec<ScopeEntry> {
     let mut entries: Vec<ScopeEntry> = assemblies
         .open_static_entries(handle)
         .into_iter()
-        .map(|(name, idx)| match idx {
-            Some(idx) if certain => ScopeEntry::opened(
+        .map(|(name, idx)| match (idx, decline(name)) {
+            (Some(idx), None) => ScopeEntry::opened(
                 assemblies.names(),
                 name,
                 Resolution::Member {
@@ -7828,14 +7842,10 @@ pub(super) fn type_static_entries(
                 generation,
                 open_pos,
             ),
-            Some(_) => ScopeEntry::opened_declined(
-                assemblies.names(),
-                name,
-                DeclineCause::OpenFoldResidue,
-                generation,
-                open_pos,
-            ),
-            None => ScopeEntry::opened_declined(
+            (Some(_), Some(cause)) => {
+                ScopeEntry::opened_declined(assemblies.names(), name, cause, generation, open_pos)
+            }
+            (None, _) => ScopeEntry::opened_declined(
                 assemblies.names(),
                 name,
                 DeclineCause::OpenedOverloadSet,
