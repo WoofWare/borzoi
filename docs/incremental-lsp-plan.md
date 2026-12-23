@@ -3204,10 +3204,10 @@ Planted, each caught, then removed (each run against `cargo test -p borzoi
 | M1 the parse key ignores `#if` symbols | the memo and the fold's cache both ignore them | every generated and pinned state-machine test, both `parses` properties, `shared_file_exposes_each_projects_active_if_branch` |
 | M2 a `.fsproj` watch event ignored | its events dropped before anything sees them | the mid-sweep property, two `lsp_integration` tests, five `server` unit tests |
 | M3 reuse past an export change | `same_export_contribution` always true | the pinned scripts, the unflushed test, two `semantic` unit tests |
-| M4 `didClose` not invalidating | `didClose` owes no refresh (it drops nothing now) | `every_source_sync_notification_owes_a_refresh` (added for it) |
+| M4 `didClose` not invalidating | `didClose` owes no refresh (it drops nothing now) | `every_source_sync_notification_owes_a_refresh` (added for it), the pinned script `a close refreshes the tokens of the files after it` (#713) |
 | M5 a watched source content change not invalidating | its events dropped | `watched_diagnostic_inputs_request_diagnostic_refresh`, `diagnostic_input_changes_owe_diagnostic_refresh`, two `workspace_diagnostic_sweep` tests |
 | M6 the `resultId` omits the symbols | as then | the pinned scripts, two generated tests, `result_id_changes_with_symbols`, `project_defines_change_busts_the_cache` |
-| M7 text sync owes no refresh | as then | `every_source_sync_notification_owes_a_refresh`, two `server` refresh tests |
+| M7 text sync owes no refresh | as then | `every_source_sync_notification_owes_a_refresh`, two `server` refresh tests, the pinned script `an edit refreshes the tokens of the files after it` and its pull-client twin |
 | M8 a `.dll` watch event ignored | its events dropped | `a_watched_rebuild_rebuilds_only_the_env_that_reads_it`, `sibling_rebuild_refreshes_the_assembly_env_after_watched_dll_change` |
 | M9 a structural change does not republish | as then | `push_client_retains_publish_diagnostics_lifecycle`, three `server` unit tests |
 | M10 a structural change owes no diagnostic refresh | as then | `watched_diagnostic_inputs_request_diagnostic_refresh`, three `server` unit tests |
@@ -3216,10 +3216,20 @@ Four plants first passed every test: the hint skipping the ownership
 checker, the NuGet event keeping evaluations (the assertion on it was
 vacuous: the event is structural and ends the generation anyway), the racy
 doc-file cache, and M4. The tests named against them were added, and each
-then failed. M4 and M7 show a blind spot of `incremental_state_machine`: a
-comparison asks its direct queries before it compares what the client
-displays, and a query that reads the fold finds the edited text and owes the
-refresh itself, so a text sync that owes none is masked there.
+then failed. M4 and M7 once showed a blind spot of `incremental_state_machine`:
+a query that read the fold found the edited text and owed the refresh
+itself, masking a text sync that owed none. Neither is masked now. With no
+watch event pending, `check` compares what the client displays before its
+direct queries, which unmasks M4: it fails the pinned script `a close
+refreshes the tokens of the files after it`, whose closed buffer's disk text
+rebinds a name another open buffer uses (#713; before it, the one pinned
+close left no other buffer showing tokens). A fold that finds a buffer's own
+edit owes no refresh, which unmasks M7 even for a pull client, whose
+diagnostic pull after the edit folds before any comparison: it fails `an
+edit refreshes the tokens of the files after it` and its pull-client twin.
+A close moves an item back to its disk text, which a fold does owe a
+refresh for, so a pull client masks a close that owes none; the scripts
+hold `.fs` sources only.
 
 ### Stage 8: coalescing in the dispatch loop
 

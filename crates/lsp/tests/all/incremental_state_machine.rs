@@ -3973,6 +3973,53 @@ fn pinned_scripts() -> Vec<(&'static str, Case)> {
             },
         ),
         (
+            // The same edit with a pull client, which re-pulls diagnostics
+            // after it: that pull's fold finds `A` at its buffer's text and owes
+            // nothing, so only the edit's own refresh reaches `B`'s tokens
+            // (#713).
+            "an edit refreshes the tokens of the files after it for a pull client",
+            Case {
+                mode: Mode::Pull,
+                disk: vec![
+                    (FileId::Proj(Proj::P), project(vec![], vec![Src::A, Src::B])),
+                    (FileId::Src(Src::A), source(vec![x_is_zero()])),
+                    (
+                        FileId::Src(Src::B),
+                        source(vec![Item::Let(Name::Y, Expr::Qual(Src::A, Name::X))]),
+                    ),
+                ],
+                cmds: vec![
+                    Cmd::Open(FileId::Src(Src::A)),
+                    Cmd::Open(FileId::Src(Src::B)),
+                    Cmd::Edit(FileId::Src(Src::A), source(vec![])),
+                ],
+            },
+        ),
+        (
+            // A close not owing a `semanticTokens/refresh`: closing the edited
+            // `A` puts its disk text, which binds `x`, back under `B`, and a
+            // client that re-pulls only on a refresh keeps `B`'s tokens with
+            // `A.x` unbound (#713).
+            "a close refreshes the tokens of the files after it",
+            Case {
+                mode: Mode::Push,
+                disk: vec![
+                    (FileId::Proj(Proj::P), project(vec![], vec![Src::A, Src::B])),
+                    (FileId::Src(Src::A), source(vec![x_is_zero()])),
+                    (
+                        FileId::Src(Src::B),
+                        source(vec![Item::Let(Name::Y, Expr::Qual(Src::A, Name::X))]),
+                    ),
+                ],
+                cmds: vec![
+                    Cmd::Open(FileId::Src(Src::A)),
+                    Cmd::Open(FileId::Src(Src::B)),
+                    Cmd::Edit(FileId::Src(Src::A), source(vec![])),
+                    Cmd::Close(FileId::Src(Src::A)),
+                ],
+            },
+        ),
+        (
             // A watched `.dll` change not invalidating the assembly env: the
             // framework assembly is deleted, and `x.Length` stays a resolved
             // `System.String` member.
