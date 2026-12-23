@@ -79,13 +79,7 @@ does not read as an expression (`print_roundtrip::expr_args`, which holds
 the tree's refusals to a transcription of FCS's conversion of a pattern to
 an expression on every shape up to a size, and the transcription to the
 checker's FS0723 on a domain of well-typed arguments of an active pattern,
-at every version), `CompiledName`
-on a binding of several values (`print_roundtrip::compiled_name`, which
-holds the tree's refusals to the checker's FS0755 over that domain's
-patterns and a table of attributes, each way the tree reads one beside how
-FCS does, at every place a `let` sits and every version, pinning the cells
-it refuses soundly but not exactly, among them every one below F# 8.0,
-whose oracle predates the rule), and
+at every version), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file; a `.fs` or `.fsx` file
 with a conditional-compilation directive is lowered twice, at preview with
@@ -168,13 +162,16 @@ each pinned there: a module and an exception of one name in a recursive
 module; `type XException` before `exception X`; `module XModule` beside a
 `ModuleSuffix` `module X`; and, below F# 8.0, two modules of one name. The
 compiler's assembly writer may refuse some of them later (a duplicate type,
-FS2014); no test here writes an assembly.
+FS2014); no test here writes an assembly. A binding (`Binding`) takes any
+attributes on any head: `CompiledName` on a pattern of several values is
+FS0755 to a recent compiler's checker (the oracle of F# 8.0 and later), and
+an older one accepts it and fails writing the assembly when two of the
+values have one type (FS2014, #1554).
 
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
-pattern binds (`LinearPat`, `Params`, `LetBang`, `Binding`, which counts a
-pattern's names for `CompiledName`, and `ModuleDecls`, which reads them for one
-starting `op_`) must take, on one stack, every position of
+pattern binds (`LinearPat`, `Params`, `LetBang`, and `ModuleDecls`, which
+reads them for one starting `op_`) must take, on one stack, every position of
 a pattern nested in itself one level deeper than the printer survives there.
 A holder that refuses hands its parts back, so that a deep pattern is dropped
 where its caller chooses. The check, and the reading of a parameter's names

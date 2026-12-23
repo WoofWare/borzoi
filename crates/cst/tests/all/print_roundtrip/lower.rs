@@ -78,11 +78,6 @@ pub fn pat_refused(why: PatRefusal) -> Decline {
     }
 }
 
-/// What the tree refuses of a pattern binding that may bind several values
-/// marked by an attribute that may be `CompiledName` (FS0755).
-pub const RENAMES_SEVERAL_VALUES: Decline =
-    Decline("let: an attribute that may be CompiledName on a pattern of several values");
-
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
     LinearPat::new(pat(p)?).map_err(|(why, _)| pat_refused(why))
 }
@@ -503,7 +498,6 @@ pub fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::UndeclaredTypar(_) => "type: an undeclared type parameter",
         DeclRefusal::DuplicateTester(_) => "type: two union cases with one tester",
         DeclRefusal::UnmodelledName(_) => "module: a value whose name starts op_",
-        DeclRefusal::RenamesSeveralValues => RENAMES_SEVERAL_VALUES.0,
     })
 }
 
@@ -621,13 +615,12 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
             BindingHead::Pattern(linear(p)?)
         }
     };
-    Binding::new(
+    Ok(Binding::new(
         attributes_of(&b.attributes)?,
         b.is_inline,
         head,
         expr(&b.expr)?,
-    )
-    .map_err(|(why, _)| refused(why))
+    ))
 }
 
 fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {

@@ -311,16 +311,16 @@ MayDuplicateValue: a pattern @ 7.0	text=FS0037; ours=built; printing=FS0037, rea
 MayDuplicateValue: a pattern @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
 MayDuplicateValue: a pattern @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
 MayDuplicateValue: a pattern @ preview	text=FS0037; ours=built; printing=FS0037, reads back
-RenamesSeveralValues @ 10.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 11.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 8.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ 9.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-RenamesSeveralValues @ preview	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
+RenamesSeveralValues @ 10.0	text=FS0755; ours=built; printing=FS0755, reads back
+RenamesSeveralValues @ 11.0	text=FS0755; ours=built; printing=FS0755, reads back
+RenamesSeveralValues @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+RenamesSeveralValues @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+RenamesSeveralValues @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+RenamesSeveralValues @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+RenamesSeveralValues @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+RenamesSeveralValues @ 8.0	text=FS0755; ours=built; printing=FS0755, reads back
+RenamesSeveralValues @ 9.0	text=FS0755; ours=built; printing=FS0755, reads back
+RenamesSeveralValues @ preview	text=FS0755; ours=built; printing=FS0755, reads back
 SectionsClash @ 10.0	text=FS0249; ours=built; printing=FS0249, reads back
 SectionsClash @ 11.0	text=FS0249; ours=built; printing=FS0249, reads back
 SectionsClash @ 4.6	text=FS0249; ours=built; printing=FS0249, reads back
@@ -1171,86 +1171,86 @@ issue 1551: VolatileField @ 7.0	text=FS0823 FS0879; ours=built; printing=FS0823 
 issue 1551: VolatileField @ 8.0	text=FS0823 FS0879; ours=built; printing=FS0823 FS0879, reads back
 issue 1551: VolatileField @ 9.0	text=FS0823 FS0879; ours=built; printing=FS0823 FS0879, reads back
 issue 1551: VolatileField @ preview	text=FS0823 FS0879; ours=built; printing=FS0823 FS0879, reads back
-issue 1553: CompiledName(null) @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: CompiledName(null) @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: ModuleSuffix on a pattern @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: Obsolete on a pattern @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that is a literal @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a capitalised name that resolves @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named compiledName @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: a user's attribute named flags @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 10.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 11.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 4.6	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 4.7	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 5.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 6.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 7.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 8.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ 9.0	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-issue 1553: compiledName among named arguments @ preview	text=accepted; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
+issue 1553: CompiledName(null) @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: CompiledName(null) @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: CompiledName(null) @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: ModuleSuffix on a pattern @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: ModuleSuffix on a pattern @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: Obsolete on a pattern @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: Obsolete on a pattern @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: a capitalised name that is a literal @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that is a literal @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: a capitalised name that resolves @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a capitalised name that resolves @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: a user's attribute named compiledName @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named compiledName @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: a user's attribute named flags @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: a user's attribute named flags @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1553: compiledName among named arguments @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1553: compiledName among named arguments @ preview	text=accepted; ours=built; printing=accepted, reads back
 issue 1615: Ap _ @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1615: Ap _ @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 issue 1615: Ap _ @ 4.6	text=accepted; ours=built; printing=accepted, reads back

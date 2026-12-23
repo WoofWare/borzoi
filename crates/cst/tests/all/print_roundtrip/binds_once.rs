@@ -225,11 +225,6 @@ fn reference(pats: &[&P]) -> Reading {
     reference_under(pats, FCS_OR)
 }
 
-/// Whether FCS's rules refuse nothing of `p` alone, as [`reference`] reads it.
-pub(super) fn accepted(p: &P) -> bool {
-    reference(&[p]) == Reading::default()
-}
-
 /// [`reference`], with FCS's rules for an or-pattern `rules`.
 fn reference_under(pats: &[&P], rules: OrRules) -> Reading {
     let mut walk = Walk {
