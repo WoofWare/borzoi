@@ -71,12 +71,12 @@
 //! - **Version unification.** The subject is the composed list
 //!   ([`SemanticState::reference_dlls_for_project`]), before the env build
 //!   drops a lower version of a same-named, same-token assembly
-//!   (`semantic.rs`'s `unified_reference_keep_mask`, which models the
-//!   compiler's importer). `ReferencePath` is the same stage: MSBuild keeps
-//!   both sides of an unresolved same-name conflict on it (MSB3243), and so
-//!   must our list (`fsharp_same_name_conflict_keeps_both_sides_matches_msbuild`).
-//!   Which side the compiler then resolves through is outside what
-//!   `ReferencePath` says (#1530).
+//!   (`semantic.rs`'s `unified_reference_keep_mask`). `ReferencePath` is the
+//!   same stage: MSBuild keeps both sides of an unresolved same-name conflict
+//!   on it (MSB3243), and so must our list
+//!   (`fsharp_same_name_conflict_keeps_both_sides_matches_msbuild`). Which
+//!   side the compiler then resolves through is outside what `ReferencePath`
+//!   says; `same_name_unification_diff` grades the env's choice against FCS.
 //!
 //! ## What a divergence means
 //!
