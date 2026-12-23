@@ -649,7 +649,8 @@ pub fn assembly_names_agree(
 /// loses the rest: the value ``` ``Nested.f`` ``` of `M` and the value `f` of
 /// `M.Nested` both render `M.Nested.f`. So each route accepts only where
 /// [`identifiers_agree`] does, and the rendered one only where
-/// [`enclosing_identifiers_agree`] does as well.
+/// [`enclosing_identifiers_agree`] does as well and [`rendering_is_shared`]
+/// does not.
 pub fn assembly_full_name_agrees_for(
     env: &AssemblyEnv,
     res: Resolution,
@@ -660,12 +661,68 @@ pub fn assembly_full_name_agrees_for(
         return false;
     }
     (enclosing_identifiers_agree(env, res, expected)
-        && assembly_full_name_agrees(actual, &expected.full_name))
+        && assembly_full_name_agrees(actual, &expected.full_name)
+        && !rendering_is_shared(env, res))
         || expected
             .structural
             .as_ref()
             .and_then(|structural| certified_expected(env, res, structural))
             .is_some_and(|certified| assembly_full_name_agrees(actual, &certified))
+}
+
+/// Whether FCS may render another declaration with the rendered name of our
+/// answer `res`, a type, a type's member or a union case: some module
+/// enclosing it has a sibling whose compiled name is that module's logical
+/// name while its own logical name differs.
+///
+/// FCS renders a module's value, a union case and a module through the
+/// enclosing entities' compiled names, and a type and a type's member through
+/// their logical ones (`SymbolHelpers.FullNameOfItem`). Beside a suffixed
+/// module `DupModule` (compiled `DupModuleModule`), a suffixed module `Dup`
+/// is compiled `DupModule`, so FCS renders `Dup`'s exception `E` as
+/// `DupModule.E`, which is how we render `DupModule`'s class `E`. Sort and
+/// value kind tell most such pairs apart; an exception from a class, a record
+/// field from a static member, or one union case from another, they do not.
+/// Our own record of such a type is refused too, wherever the structural route
+/// cannot certify it.
+///
+/// `false` for a module or a module's value says nothing: a nested module
+/// `Inner` of `DupModule`, or a value in it, still agrees with FCS's record of
+/// the same-named one in `Dup` (#1002).
+pub fn rendering_is_shared(env: &AssemblyEnv, res: Resolution) -> bool {
+    let declarer = match res {
+        Resolution::Entity(handle) if !env.is_module(handle) => handle,
+        Resolution::Member { parent, .. } if !env.is_module(parent) => parent,
+        Resolution::UnionCase { union, .. } => union,
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::Local(_)
+        | Resolution::Item(_)
+        | Resolution::EarlierFileType { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => return false,
+    };
+    let chain = env.enclosing_chain(declarer);
+    chain.iter().enumerate().any(|(position, &module)| {
+        if !env.is_module(module) {
+            return false;
+        }
+        let logical = entity_leaf(env, module);
+        let namespace = &env.entity(module).namespace;
+        let siblings: Vec<EntityHandle> = match position.checked_sub(1) {
+            Some(parent) => env.children(chain[parent]).to_vec(),
+            None => env
+                .top_level_handles()
+                .iter()
+                .copied()
+                .filter(|sibling| env.entity(*sibling).namespace == *namespace)
+                .collect(),
+        };
+        siblings.into_iter().any(|sibling| {
+            env.entity(sibling).metadata_name.as_deref() == Some(logical)
+                && entity_leaf(env, sibling) != logical
+        })
+    })
 }
 
 /// Whether our answer `res` and the record `expected` have the same leaf, as

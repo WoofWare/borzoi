@@ -42,7 +42,7 @@ use borzoi_sema::test_support::inference_demand::{
 use borzoi_sema::test_support::{
     AssemblyDecl, assembly_answer_agrees, assembly_full_name_agrees_for, assembly_names_agree,
     assembly_resolution_decl, certified_expected as certified_structural, kind_admits,
-    logical_full_name, logical_leaf,
+    logical_full_name, logical_leaf, rendering_is_shared,
 };
 use borzoi_sema::{
     AssemblyEnv, DeclineCause, DeclineTier, Def, DeferredReason, InferredFile, InferredProject,
@@ -4847,17 +4847,23 @@ fn assembly_resolution_confirms_decl(
     let exact = kind_admits(env, res, expected)
         && assembly_full_name_agrees_for(env, res, &actual.full_name, expected);
     // The prefix rule: FCS naming a declaration *below* the entity we
-    // resolved, whatever its sort. The oracle's rendered name and the
-    // structural one it certifies are both candidates, since the rendering is
-    // exactly where the arity decoration would break it.
-    let mut candidates = vec![expected.full_name.clone()];
-    candidates.extend(certified_expected(env, res, expected));
+    // resolved, whatever its sort. The structural name our resolution
+    // certifies is a candidate, since the rendering is exactly where the arity
+    // decoration would break it; the oracle's rendered name is one too, unless
+    // FCS may render another declaration so ([`rendering_is_shared`]).
     let below = match res {
-        Resolution::Entity(_) => candidates.iter().any(|expected_full| {
-            expected_full
-                .strip_prefix(&actual.full_name)
-                .is_some_and(|tail| tail.starts_with('.'))
-        }),
+        Resolution::Entity(_) => {
+            let mut candidates: Vec<String> =
+                certified_expected(env, res, expected).into_iter().collect();
+            if !rendering_is_shared(env, res) {
+                candidates.push(expected.full_name.clone());
+            }
+            candidates.iter().any(|expected_full| {
+                expected_full
+                    .strip_prefix(&actual.full_name)
+                    .is_some_and(|tail| tail.starts_with('.'))
+            })
+        }
         Resolution::Member { .. }
         | Resolution::UnionCase { .. }
         | Resolution::Local(_)
@@ -7146,6 +7152,290 @@ mod tests {
             None,
             &[(Some("member"), false, Some(RecordValueKind::Module))],
         );
+    }
+
+    /// A suffixed module `Dup` (compiled `DupModule`) beside a suffixed module
+    /// `DupModule` (compiled `DupModuleModule`), each holding an `E`, an `R`,
+    /// an `Inner` and a `U`: in `Dup` an exception, a record with field `F`, a
+    /// module with value `x` and a union with case `UC`; in `DupModule` a
+    /// class each, with static members `F`, `x` and `UC`. Both also hold a
+    /// union `V` with case `VC`.
+    fn dup_modules() -> Vec<borzoi_assembly::Entity> {
+        let suffixed = |logical: &str, nested| {
+            let mut module =
+                fixture_entity(&format!("{logical}Module"), EntityKind::Module, 0, &[]);
+            module.source_name = Some(logical.to_string());
+            module.nested_types = nested;
+            module
+        };
+        let union = |name: &str, case: &str| {
+            let mut union = fixture_entity(name, EntityKind::Union, 0, &[]);
+            union.union_cases =
+                UnionCases::Known(vec![borzoi_assembly::UnionCase::unread(case, 0)]);
+            union
+        };
+        let dup = suffixed(
+            "Dup",
+            vec![
+                fixture_entity("E", EntityKind::Exception, 0, &[]),
+                fixture_entity("R", EntityKind::Record, 0, &["F"]),
+                fixture_entity("Inner", EntityKind::Module, 0, &["x"]),
+                union("U", "UC"),
+                union("V", "VC"),
+            ],
+        );
+        let dup_module = suffixed(
+            "DupModule",
+            vec![
+                fixture_entity("E", EntityKind::Class, 0, &[]),
+                fixture_entity("R", EntityKind::Class, 0, &["F"]),
+                fixture_entity("Inner", EntityKind::Class, 0, &["x"]),
+                fixture_entity("U", EntityKind::Class, 0, &["UC"]),
+                union("V", "VC"),
+            ],
+        );
+        vec![dup, dup_module]
+    }
+
+    /// [`dup_modules`] at the top level.
+    fn dup_module_env() -> AssemblyEnv {
+        AssemblyEnv::from_entities(dup_modules())
+    }
+
+    /// The three pairs #1422 lists, all spelt alike under `Dup` and
+    /// `DupModule`, are refused by sort and value kind alone, whatever
+    /// `rendering_is_shared` says.
+    #[test]
+    fn the_dup_module_pairs_of_two_sorts_are_refused_by_sort() {
+        let env = dup_module_env();
+        let static_member = |class: &str, member: &str| {
+            let parent = nested_in(&env, "DupModuleModule", class);
+            Resolution::Member {
+                parent,
+                idx: env.member(parent, member).expect("a static member"),
+            }
+        };
+        for (res, record) in [
+            // The module value `Dup.Inner.x`, the module `Dup.Inner`, and the
+            // union case `Dup.U.UC`.
+            (
+                static_member("Inner", "x"),
+                dup_record(
+                    "Demo.DupModule.Inner.x",
+                    "member",
+                    Some(RecordValueKind::Module),
+                    &[("DupModule", 0), ("Inner", 0)],
+                    "x",
+                ),
+            ),
+            (
+                Resolution::Entity(nested_in(&env, "DupModuleModule", "Inner")),
+                dup_record(
+                    "Demo.DupModule.Inner",
+                    "module",
+                    None,
+                    &[("DupModule", 0)],
+                    "Inner",
+                ),
+            ),
+            (
+                static_member("U", "UC"),
+                dup_record(
+                    "Demo.DupModule.U.UC",
+                    "unioncase",
+                    None,
+                    &[("DupModule", 0), ("U", 0)],
+                    "UC",
+                ),
+            ),
+        ] {
+            assert!(!kind_admits(&env, res, &record), "{record:?}");
+            assert!(!assembly_answer_agrees(&env, res, &record), "{record:?}");
+            assert!(
+                !assembly_resolution_confirms_decl(&env, res, &record),
+                "{record:?}"
+            );
+        }
+    }
+
+    /// The entity `name` directly inside the module compiled `module`, itself
+    /// at the top level or directly inside a top-level entity.
+    fn nested_in(env: &AssemblyEnv, module: &str, name: &str) -> EntityHandle {
+        let parent = env
+            .top_level_handles()
+            .iter()
+            .flat_map(|top| std::iter::once(top).chain(env.children(*top)))
+            .copied()
+            .find(|h| env.entity(*h).name == module)
+            .unwrap_or_else(|| panic!("module {module}"));
+        env.children(parent)
+            .iter()
+            .copied()
+            .find(|h| env.entity(*h).name == name)
+            .unwrap_or_else(|| panic!("{module}.{name}"))
+    }
+
+    /// A `Dup` record as FCS reports it: rendered through the mangled path, so
+    /// spelt `DupModule`, which is also how we spell the other module.
+    fn dup_record(
+        rendered: &str,
+        kind: &str,
+        value_kind: Option<RecordValueKind>,
+        path: &[(&str, usize)],
+        leaf: &str,
+    ) -> AssemblyDecl {
+        AssemblyDecl {
+            kind: Some(kind.to_string()),
+            value_kind,
+            ..oracle_decl(rendered, path, leaf, false)
+        }
+    }
+
+    /// Each answer under `DupModule` whose sort a declaration of the same place
+    /// and name under `Dup` shares, with FCS's record of that declaration: a
+    /// class against an exception, a static member against a record field, and
+    /// a union case against a union case.
+    fn dup_module_pairs_of_one_sort(env: &AssemblyEnv) -> [(Resolution, AssemblyDecl); 3] {
+        let class_r = nested_in(env, "DupModuleModule", "R");
+        let union_v = nested_in(env, "DupModuleModule", "V");
+        [
+            (
+                Resolution::Entity(nested_in(env, "DupModuleModule", "E")),
+                dup_record("Demo.DupModule.E", "type", None, &[("DupModule", 0)], "E"),
+            ),
+            (
+                Resolution::Member {
+                    parent: class_r,
+                    idx: env.member(class_r, "F").expect("the static member F"),
+                },
+                dup_record(
+                    "Demo.DupModule.R.F",
+                    "field",
+                    Some(RecordValueKind::Field),
+                    &[("DupModule", 0), ("R", 0)],
+                    "F",
+                ),
+            ),
+            (
+                Resolution::UnionCase {
+                    union: union_v,
+                    case: env.union_case_index(union_v, "VC").expect("the case VC"),
+                },
+                dup_record(
+                    "Demo.DupModule.V.VC",
+                    "unioncase",
+                    None,
+                    &[("DupModule", 0), ("V", 0)],
+                    "VC",
+                ),
+            ),
+        ]
+    }
+
+    /// Under a suffixed `Dup` beside a suffixed `DupModule`, FCS spells `Dup`'s
+    /// declarations with `DupModule` and so renders them as we render
+    /// `DupModule`'s (#1422). By sort and value kind most such pairs are
+    /// refused already (`the_dup_module_pairs_of_two_sorts_are_refused_by_sort`);
+    /// those of [`dup_module_pairs_of_one_sort`] the rendered route refuses
+    /// because `DupModule` is a sibling's compiled name.
+    #[test]
+    fn a_suffixed_sibling_modules_rendering_is_not_ours() {
+        let env = dup_module_env();
+        let [(class_e, _), (static_f, _), (case_vc, _)] = dup_module_pairs_of_one_sort(&env);
+        for (res, record) in dup_module_pairs_of_one_sort(&env) {
+            assert!(!assembly_answer_agrees(&env, res, &record), "{record:?}");
+            assert!(
+                !assembly_resolution_confirms_decl(&env, res, &record),
+                "{record:?}"
+            );
+        }
+
+        // The same two modules inside a plain module `Outer`.
+        let mut outer = fixture_entity("Outer", EntityKind::Module, 0, &[]);
+        outer.nested_types = dup_modules();
+        let nested_env = AssemblyEnv::from_entities(vec![outer]);
+        for (res, mut record) in dup_module_pairs_of_one_sort(&nested_env) {
+            record.full_name = record.full_name.replacen("Demo.", "Demo.Outer.", 1);
+            let structural = record.structural.as_mut().expect("a declaring path");
+            structural
+                .declaring
+                .path
+                .insert(0, ("Outer".to_string(), 0));
+            // The names do meet, so only the guard refuses the pair.
+            assert_eq!(
+                assembly_resolution_decl(&nested_env, res).full_name,
+                record.full_name
+            );
+            assert!(
+                !assembly_answer_agrees(&nested_env, res, &record),
+                "{record:?}"
+            );
+            assert!(
+                !assembly_resolution_confirms_decl(&nested_env, res, &record),
+                "{record:?}"
+            );
+        }
+
+        // `DupModule.R.F` and `DupModule.V.VC` still agree with their own
+        // records, through the structural route, which names the module by its
+        // compiled name. FCS renders the case's through that name too.
+        let own_f = dup_record(
+            "Demo.DupModule.R.F",
+            "member",
+            Some(RecordValueKind::Member),
+            &[("DupModuleModule", 0), ("R", 0)],
+            "F",
+        );
+        let own_vc = dup_record(
+            "Demo.DupModuleModule.V.VC",
+            "unioncase",
+            None,
+            &[("DupModuleModule", 0), ("V", 0)],
+            "VC",
+        );
+        for (res, own) in [(static_f, &own_f), (case_vc, &own_vc)] {
+            assert!(assembly_answer_agrees(&env, res, own), "{own:?}");
+            assert!(assembly_resolution_confirms_decl(&env, res, own), "{own:?}");
+        }
+
+        // A module's compiled name is its own logical name unless it is
+        // suffixed: a class under an ordinary module keeps the rendered route.
+        let mut plain = fixture_entity("Plain", EntityKind::Module, 0, &[]);
+        plain.nested_types = vec![fixture_entity("C", EntityKind::Class, 0, &[])];
+        let plain_env = AssemblyEnv::from_entities(vec![plain]);
+        let c = Resolution::Entity(nested_in(&plain_env, "Plain", "C"));
+        let own_c = dup_record("Demo.Plain.C", "type", None, &[("Plain", 0)], "C");
+        assert!(assembly_answer_agrees(&plain_env, c, &own_c));
+        assert!(assembly_resolution_confirms_decl(&plain_env, c, &own_c));
+
+        // Nor does the reverse check's prefix rule confirm, for a type under
+        // `DupModule`, a record that FCS spelt through `Dup`'s compiled name.
+        let class_r = Resolution::Entity(nested_in(&env, "DupModuleModule", "R"));
+        let dup_field = dup_record(
+            "Demo.DupModule.R.F",
+            "field",
+            Some(RecordValueKind::Field),
+            &[("DupModule", 0), ("R", 0)],
+            "F",
+        );
+        assert!(!assembly_resolution_confirms_decl(
+            &env, class_r, &dup_field
+        ));
+        // Its own member's record, below it, it still confirms through the
+        // structural name.
+        assert!(assembly_resolution_confirms_decl(&env, class_r, &own_f));
+
+        // The cost: the class `DupModule.E` is refused against its own record
+        // too, since the structural route certifies nothing a module declares.
+        let own_e = dup_record(
+            "Demo.DupModule.E",
+            "type",
+            None,
+            &[("DupModuleModule", 0)],
+            "E",
+        );
+        assert!(!assembly_answer_agrees(&env, class_e, &own_e));
+        assert!(!assembly_resolution_confirms_decl(&env, class_e, &own_e));
     }
 
     /// What the identifier comparison must keep accepting: a value FCS renders
