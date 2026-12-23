@@ -56,7 +56,7 @@ use lsp_types::{Hover, HoverContents, HoverParams, MarkupContent, MarkupKind};
 use crate::goto_source::DefinitionDocument;
 use crate::handlers::definition::{entity_definition_document, member_definition_document};
 use crate::handlers::definition_availability::{
-    Analysis, classify, classify_signature, explanation_range,
+    Analysis, classify, classify_repeated_implementation, classify_signature, explanation_range,
 };
 use crate::handlers::{
     innermost_inferred_type_with_range, range_to_lsp, served_resolution_with_range,
@@ -102,7 +102,13 @@ pub fn handle_watched(
     };
     let byte = position_to_offset(&text, pos);
 
-    let prefix = file_prefix(state, &uri, watch)?;
+    let prefix = match file_prefix(state, &uri, watch)? {
+        Some(Served::Repeated(located)) => {
+            return Ok(repeated_implementation_hover(&located, &text, byte));
+        }
+        Some(Served::Folded(prefix)) => Some(prefix),
+        None => None,
+    };
     let described = match &prefix {
         // The project's folds serve this file, so what they say of the cursor
         // is the answer. The single-file analysis reads neither the files
@@ -142,14 +148,24 @@ impl FilePrefix {
     }
 }
 
-/// The [`FilePrefix`] of the file at `uri`, or `None` when the file can't be
-/// located in an evaluated project (the callers then fall back to
-/// single-file analysis).
+/// How the project's folds serve a file located in it.
+enum Served {
+    /// The file is an implementation FCS rejects whole
+    /// ([`LocatedFile::repeated_implementation`]): nothing in it is described,
+    /// and no fold is needed to say so.
+    Repeated(LocatedFile),
+    /// The file's prefix, resolved and inferred.
+    Folded(FilePrefix),
+}
+
+/// How the project's folds serve the file at `uri`, or `None` when the file
+/// can't be located in an evaluated project or its project can't be folded
+/// (the callers then fall back to single-file analysis).
 fn file_prefix(
     state: &mut State,
     uri: &lsp_types::Uri,
     watch: &Watch,
-) -> Result<Option<FilePrefix>, Superseded> {
+) -> Result<Option<Served>, Superseded> {
     let Ok(path) = uri.to_file_path() else {
         return Ok(None);
     };
@@ -162,6 +178,11 @@ fn file_prefix(
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
         return Ok(None);
     };
+    // Decided from the parses alone, before any fold, as go-to-definition
+    // decides it, so the two agree whether or not the project folds.
+    if located.repeated_implementation().is_some() {
+        return Ok(Some(Served::Repeated(located)));
+    }
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // hovered name (and any cross-file `Item` / earlier binder it resolves to)
     // lives in this file or an earlier one — the suffix fold can't change this
@@ -173,7 +194,29 @@ fn file_prefix(
     let Some(inference) = semantic.file_inference_watched(&located, workspace, docs, watch)? else {
         return Ok(None);
     };
-    Ok(Some(FilePrefix { located, inference }))
+    Ok(Some(Served::Folded(FilePrefix { located, inference })))
+}
+
+/// The hover at `byte` of an implementation FCS rejects whole: an
+/// explanation naming the earlier file it repeats (relative to the project's
+/// directory) on an identifier, and nothing elsewhere. No shortfall of the
+/// project's references changes it
+/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)),
+/// so it reads no fold.
+fn repeated_implementation_hover(located: &LocatedFile, text: &str, byte: usize) -> Option<Hover> {
+    let earlier = located.repeated_implementation()?;
+    let impl_file = located.file().file.as_impl()?;
+    let shown = located
+        .project_path()
+        .parent()
+        .and_then(|dir| earlier.strip_prefix(dir).ok())
+        .unwrap_or(earlier);
+    let (unavailable, range) = classify_repeated_implementation(impl_file.syntax(), byte)?;
+    Some(make_hover(
+        unavailable.explain_repeating(shown),
+        text,
+        range,
+    ))
 }
 
 /// Whether a position was classified against a real evaluated project. Lets
@@ -330,7 +373,8 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     // resolver at a member name, and serves the literal fallback below. The
     // fold skips an implementation that repeats an earlier one's identity
     // (`InferredProject::file`): FCS rejects that file whole (FS0239) and
-    // checks nothing in it, so hover describes nothing in it either (#1598).
+    // checks nothing in it, so hover describes nothing in it either (#1598);
+    // `handle_watched` explains such a file before folding.
     let inferred = inference.inferred_file()?;
 
     // The name under the cursor is the one the serving precedence serves

@@ -831,3 +831,45 @@ fn goto_def_on_sig_exposed_value_lands_in_the_fsi() {
         "a sig-hidden value has no definition target (dropped export)"
     );
 }
+
+/// The text of both implementations of [`twin_project`]: one module, given
+/// twice.
+const TWIN: &str = "module Twin\n\nlet f x = x\n";
+
+/// A plain project compiling `First.fs` then `Second.fs`, both [`TWIN`], with
+/// both buffers open. Returns the directory, the state and both URIs.
+fn twin_project() -> (TempDir, State, Uri, Uri) {
+    let tmp = TempDir::new().unwrap();
+    write(
+        &tmp.path().join("P.fsproj"),
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="First.fs" />
+            <Compile Include="Second.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let mut state = crate::common::state();
+    let [first, second] = ["First.fs", "Second.fs"].map(|name| {
+        let path = tmp.path().join(name);
+        write(&path, TWIN);
+        let uri = Uri::from_file_path(&path).unwrap();
+        state.docs.insert(uri.clone(), TWIN.to_string());
+        uri
+    });
+    (tmp, state, first, second)
+}
+
+/// An implementation repeating an earlier one's module name is one FCS
+/// rejects whole (FS0239) and has no symbol in, so go-to-definition gives
+/// nothing in it; the first implementation, of the same text, still answers
+/// (#1598).
+#[test]
+fn a_repeated_implementation_has_no_definition() {
+    let (_tmp, mut state, first, second) = twin_project();
+    let byte = TWIN.rfind('x').unwrap();
+    let character = u32::try_from(byte - TWIN[..byte].rfind('\n').unwrap() - 1).unwrap();
+    let answered = run(&mut state, &first, 2, character).expect("the first file's parameter");
+    assert_eq!(answered.uri, first);
+    assert_eq!(run(&mut state, &second, 2, character), None);
+}

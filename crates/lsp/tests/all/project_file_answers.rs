@@ -563,9 +563,9 @@ const TWIN_USE: &str = "x\n";
 
 /// An implementation that repeats an earlier one's identity is one FCS
 /// rejects whole (FS0239) and checks nothing in, so the inference fold skips
-/// it, and hover, which describes a name from that fold's file, describes
-/// nothing in it (#1598). The first implementation, of the same text, is
-/// described.
+/// it, and at every cursor of it go-to-definition gives nothing and hover
+/// describes nothing, explaining a name by naming the earlier file (#1598).
+/// The first implementation, of the same text, is answered.
 #[test]
 fn a_repeated_implementation_is_described_nowhere() {
     let root = tempfile::Builder::new()
@@ -605,17 +605,31 @@ fn a_repeated_implementation_is_described_nowhere() {
 
     let parameter = TWIN.rfind(TWIN_USE).expect("the body uses the parameter");
     assert!(
-        matches!(&first[parameter].hover, HoverAnswer::Describes(_, body) if body.contains('x')),
-        "the first implementation's parameter is described: {:?}",
+        matches!(&first[parameter].hover, HoverAnswer::Describes(_, body) if body.contains('x'))
+            && matches!(&first[parameter].definition, DefinitionAnswer::At(_)),
+        "the first implementation's parameter is answered: {:?}",
         first[parameter]
     );
-    let described: Vec<_> = second
+    let answered: Vec<_> = second
         .iter()
         .enumerate()
-        .filter(|(_, answer)| matches!(answer.hover, HoverAnswer::Describes(..)))
+        .filter(|(_, answer)| {
+            answer.definition != DefinitionAnswer::Nothing
+                || match &answer.hover {
+                    HoverAnswer::Silent => false,
+                    HoverAnswer::Explains(_, body) => !body.contains("`First.fs`"),
+                    HoverAnswer::Describes(..) => true,
+                }
+        })
         .collect();
     assert!(
-        described.is_empty(),
-        "hover describes nothing in the repeated implementation: {described:?}"
+        answered.is_empty(),
+        "nothing in the repeated implementation is answered, and every explanation \
+         names the earlier file: {answered:?}"
+    );
+    assert!(
+        matches!(&second[parameter].hover, HoverAnswer::Explains(..)),
+        "a name in the repeated implementation is explained: {:?}",
+        second[parameter]
     );
 }

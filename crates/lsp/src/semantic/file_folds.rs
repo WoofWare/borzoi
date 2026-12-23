@@ -63,6 +63,11 @@ impl LocatedFile {
         })
     }
 
+    /// The project file that owns this item.
+    pub fn project_path(&self) -> &Path {
+        &self.project
+    }
+
     /// This item's parse.
     pub fn file(&self) -> &ProjectFile {
         &self.parses.files()[self.idx]
@@ -83,6 +88,15 @@ impl LocatedFile {
     /// needs the whole project's parses and this item's place in them.
     pub fn index(&self) -> usize {
         self.idx
+    }
+
+    /// The path of the earlier implementation whose qualified name this item
+    /// repeats ([`borzoi_sema::repeated_implementations`]), where it is an
+    /// implementation that does. FCS rejects such an item whole, so no
+    /// handler answers from the folds in it. Read from the parses alone.
+    pub fn repeated_implementation(&self) -> Option<&Path> {
+        let earlier = borzoi_sema::repeated_implementations(self.parses.files())[self.idx]?;
+        Some(&self.parses.paths()[earlier])
     }
 }
 
