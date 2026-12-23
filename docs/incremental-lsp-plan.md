@@ -2033,8 +2033,9 @@ together) instead of parsing again.
   deduplicated against, and the line directives from it, and builds one
   `LineIndex` where it built two. The diagnostics lex nothing of their own.
   If the parser panics (not expected: `parser_panic_sweep`), the report
-  comes from a swallow-mode lex made then (`directives::preprocess`), as the
-  lexer diagnostics did before.
+  comes from a swallow-mode lex made then at the parse's own language
+  version (`directives::preprocess_at`), since a lex below F# 8 can report
+  otherwise (#685).
 - **Counted.** `Generation` gains `parses` (`ParseCounts`: sources parsed
   and parses handed back again), the `observed.generation` event carries
   them as `parsed` and `parses_reused`, and `edit_counts` prints them as
@@ -2092,15 +2093,18 @@ The oracle:
   covers the parse that gives up on depth.
 - **Memo ≡ recompute.** `parses::tests` generates sequences of lookups over
   five spellings of three files (one by case, one through `.` and `..`)
-  and none, seven texts whose parses differ by symbols, version, grammar and
-  preprocessor report, fresh and shared allocations, two symbol sets and
+  and none, nine texts whose parses differ by symbols, version, grammar and
+  preprocessor report (one, a `$$"""` string, by version in its report too), fresh and shared allocations, two symbol sets and
   three versions. Every parse handed back equals a fresh one (tree by
   structure, errors, warnings, report, flags and diagnostics), and the memo
   parses exactly when a model that remembers each file's last text under
   each set of inputs says it holds none. Its non-vacuity check counts hits on
   the held allocation and on a byte-equal copy, replacements, ABA lookups
   (a text again after its parse was replaced), lookups naming no file, and
-  second input sets.
+  second input sets. `a_panicked_parse_reports_what_the_parse_records`
+  builds the panicked value no text reaches and holds its report to the
+  successful parse's over every text, grammar, symbol set and version, and
+  its diagnostics to that parse's less the parser's own.
 - **Counts.** `observed_counts::a_keystroke_parses_the_edited_text_once`:
   after a comment keystroke, a pull client's diagnostic request parses once
   and the edited document's semantic tokens reuse that parse (a push client:
