@@ -267,6 +267,24 @@ fn write_cases() -> Vec<Case> {
             property!("DefineConstants", "$(DefineConstants);; MINE ;;"),
         ),
         ten(
+            "write: a symbol of the list replaced",
+            property!(
+                "DefineConstants",
+                "$(DefineConstants.Replace('TRACE', 'MINE'))"
+            ),
+        ),
+        ten(
+            "write: the list upper-cased",
+            property!("DefineConstants", "$(DefineConstants.ToUpperInvariant())"),
+        ),
+        ten(
+            "write: the list as a function's argument",
+            property!(
+                "DefineConstants",
+                "$([MSBuild]::ValueOrDefault('$(DefineConstants)', 'MINE'))"
+            ),
+        ),
+        ten(
             "write: escaped spaces around a symbol",
             property!("DefineConstants", "$(DefineConstants);%20MINE%20"),
         ),

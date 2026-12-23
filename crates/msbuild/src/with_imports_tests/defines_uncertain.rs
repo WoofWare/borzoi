@@ -282,3 +282,41 @@ fn the_append_idiom_stays_certain_when_nothing_is_hidden() {
     );
     assert_eq!(parsed.define_constants, vec!["B".to_string()]);
 }
+
+/// The self-append exemption is for a read of the whole list as text of its
+/// own. A function's work on the list is not one: it can make a symbol of the
+/// user's out of one of the SDK's, which the walk's view lacks
+/// (`fsc_defines_grid` holds each shape to a real build).
+#[test]
+fn only_a_bare_read_of_the_list_is_an_append() {
+    for (value, certain) in [
+        ("$(DefineConstants);FOO", true),
+        ("FOO;$(defineconstants);BAR", true),
+        ("$(DefineConstants);$(DefineConstants)", true),
+        ("FOO", true),
+        ("$(DefineConstants.Replace('TRACE', 'FOO'))", false),
+        ("$(DefineConstants.ToUpperInvariant())", false),
+        ("$(DefineConstants.TrimStart('T'))", false),
+        (
+            "$(DefineConstants);$(DefineConstants.Replace('A', 'B'))",
+            false,
+        ),
+        (
+            "$([MSBuild]::ValueOrDefault('$(DefineConstants)', 'FOO'))",
+            false,
+        ),
+        (
+            "$([MSBuild]::ValueOrDefault('$(defineconstants)', 'FOO'));B",
+            false,
+        ),
+    ] {
+        let parsed = parse_project(
+            "<Project/>",
+            "<Project/>",
+            &[],
+            &[],
+            &format!("<PropertyGroup><DefineConstants>{value}</DefineConstants></PropertyGroup>"),
+        );
+        assert_eq!(!parsed.define_constants_uncertain, certain, "{value}");
+    }
+}

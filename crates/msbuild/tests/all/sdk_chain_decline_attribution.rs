@@ -388,7 +388,7 @@ fn the_unseeded_reserved_names_are_worth_five_expressions_and_thirty_conditions(
     // diverge, one of the two harnesses has drifted and neither can be trusted.
     assert_eq!(
         (expr_base, cond_base),
-        (68, 140),
+        (70, 140),
         "the base commit counts must equal the census's own — same seeds, same \
          extraction"
     );
@@ -397,13 +397,15 @@ fn the_unseeded_reserved_names_are_worth_five_expressions_and_thirty_conditions(
 /// `(census seeds, + what we already seed, + what seeding work would add)`.
 /// The **third minus the second** is the value of the work; the second minus
 /// the first is an artefact of the census not seeding reserved names at all.
-/// Measured 2026-11-29, pinned SDK 10.0.401: the third step up from 84 on
-/// 2026-11-20, so the work is worth one more expression: with `MSBuildVersion`
+/// Measured 2026-12-23, pinned SDK 10.0.401: every step up from (68, 80, 85) on
+/// 2026-11-29, the evaluator reducing `ToUpperInvariant` and `Replace` (#1250),
+/// and the work still worth five expressions. On 2026-11-29 the third step was
+/// up from 84 on 2026-11-20, so the work is worth one more expression: with `MSBuildVersion`
 /// seeded, `_MSBuildVersionMajorMinor`'s `Version.ToString(2)` reduces (#1219).
 /// On 2026-11-20 it was up from (66, 77, 81) on 2026-10-25, the evaluator
 /// reducing more of the SDK's call expressions (#1009: `NormalizeDirectory`,
 /// version arguments spliced from text).
-const EXPRESSION_STEPS: (usize, usize, usize) = (68, 80, 85);
+const EXPRESSION_STEPS: (usize, usize, usize) = (70, 83, 88);
 /// As [`EXPRESSION_STEPS`], for `Condition` attributes: up from
 /// (139, 155, 185) on 2026-10-25, by one at each step.
 const CONDITION_STEPS: (usize, usize, usize) = (140, 156, 186);

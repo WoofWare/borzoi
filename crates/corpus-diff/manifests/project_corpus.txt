@@ -2113,21 +2113,21 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj D
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fsi:6:22-25 "Map"	assembly-deferral unrecorded signature_file x2
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fsi:6:26-32 "string"	assembly-deferral unrecorded signature_file x2
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj DotUserInfo.fsi:6:34-40 "string"	assembly-deferral unrecorded signature_file x2
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs	compared records=417 definitions=79
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs	compared records=423 definitions=79
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs handlers perturbed	selected=11
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs handlers plain	selected=53
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs handlers plain	selected=54
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:101:34-36 "a"	project-deferral unrecorded type_parameter
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:103:22-26 "Eval"	project-deferral unrecorded member_definition_name
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:104:24-41 "IsNone"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:104:29-34 "Index"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:105:17-45 "makeSpaceForChildIfNecessary" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:105:46-47 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:106:37-50 "NumChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:107:17-27 "Index"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:108:17-27 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:109:17-30 "NumChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:109:34-47 "NumChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:10:3-9 "StructAttribute"	assembly-match attribute	shadowed-constructor
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:110:17-18 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:110:17-29 "ForceStale"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:115:12-28 "Apply"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:119:22-26 "Eval"	project-deferral unrecorded member_definition_name
@@ -2135,25 +2135,24 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:122:25-36 "Index"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:122:50-61 "childIndex2" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:123:25-36 "Index"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:124:35-36 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:124:35-45 "Children"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:125:25-26 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:125:25-35 "Children"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:125:53-54 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:125:53-63 "Children"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:126:25-26 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:126:25-35 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:126:53-56 "tmp" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:127:25-33 "FakeUnit"	project-deferral qualified-access qualifier
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:129:20-21 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:129:20-30 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:129:20-56 "Apply"	project-deferral unrecorded member_access_on_expression
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:129:32-43 "childIndex2" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:129:45-50 "Value"	assembly-deferral unrecorded member_access_on_expression
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:131:12-13 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:131:12-22 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:131:12-48 "Apply"	project-deferral unrecorded member_access_on_expression
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:131:37-42 "Value"	assembly-deferral unrecorded member_access_on_expression
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:132:12-20 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:132:12-27 "toUnit" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:135:25-26 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:135:25-38 "NumChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:136:9-19 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:136:9-37 "Value"	assembly-deferral unrecorded member_access_on_expression
@@ -2161,7 +2160,9 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:140:29-39 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:141:21-30 "lastIndex" hover-type plain	local withheld-in-file-value at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:141:9-19 "Children"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:142:9-10 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:142:9-22 "NumChildren"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:143:9-10 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:143:9-21 "ForceStale"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:144:16-36 "IsSome"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:147:22-26 "Eval"	project-deferral unrecorded member_definition_name
@@ -2178,9 +2179,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:158:17-25 "FakeUnit"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:15:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:161:43-45 "a"	project-deferral unrecorded type_parameter
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:162:12-13 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:162:12-32 "NumInvalidChildren"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:165:13-14 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:165:13-25 "ForceStale"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:166:40-62 "WillFireAllCallbacks"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:167:13-35 "WillFireAllCallbacks"	project-deferral qualified-access member_access_on_value
@@ -2259,12 +2258,16 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj E
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:92:12-25 "NumChildren"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:92:29-46 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:92:31-39 "Children"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:94:21-34 "NumChildren"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:94:37-54 "Length"	assembly-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:94:39-47 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:96:37-54 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:96:39-47 "Children"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:98:24-25 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:98:24-34 "Children"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:98:47-48 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:98:47-64 "Length"	assembly-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:98:49-57 "Children"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:99:13-14 "t" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:99:13-23 "Children"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:9:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fsi	compared records=81 definitions=27
@@ -8585,488 +8588,8 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj V
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fsi:9:25-27 "a"	project-deferral unrecorded signature_file
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fsi:9:25-27 "a" handlers plain hover first	declined expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Var.fsi:9:32-37 "State"	project-deferral unrecorded signature_file
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj	comparable assets=resolved packages=1 frameworks=113 project-refs=0
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs	compared records=216 definitions=32
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs handlers plain	selected=27
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:100:12-25 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:107:17-19 "sb" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:107:17-26 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:107:28-42 "Substring"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:110:17-19 "sb" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:110:17-26 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:110:44-57 "StringBuilder" handlers plain definition first	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:110:44-57 "StringBuilder" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:110:44-57 "StringBuilder" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:113:13-22 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:113:24-38 "Substring"	assembly-match member
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:114:13-24 "ToString"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:16:12-23 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:21:54-65 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:25:34-55 "ToLowerInvariant"	assembly-match member
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:26:69-77 "extended" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:29:30-38 "extended" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:29:30-45 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:30:37-47 "PackedTrie"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:31:35-40 "start" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:34:47-52 "start" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:36:33-35 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:36:42-57 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:39:27-37 "PackedTrie"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:3:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:41:55-58 "pos" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:41:89-98 "nextState" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:44:31-41 "PackedTrie"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:44:68-77 "nextState" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:4:13-17 "Text"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:4:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:55:42-66 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:58:36-43 "origPos" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:58:49-51 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:58:52-59 "origPos" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:58:62-79 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:59:64-74 "priorities" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:60:41-51 "priorities" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:64:25-28 "pos" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:69:13-18 "trace" hover-type plain	earlier-file-value withheld-earlier-file-typed-at-definition at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:71:55-65 "ToString"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:84:22-33 "ResizeArray"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:86:22-39 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:87:28-29 "i" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:88:17-27 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:8:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:90:9-23 "ToArray"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs	compared records=173 definitions=34
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs handlers plain	selected=25
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:1:37-49 "Construction"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:20:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:25:13-17 "Char"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:26:13-30 "PatternPriorities"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:27:13-17 "Left"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:28:13-18 "Right"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:33:15-25 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:36:13-17 "node" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:36:13-23 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:38:25-41 "findOrAddSibling" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:42:12-21 "Char"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:45:19-28 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:48:17-26 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:48:35-42 "sibling" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:50:28-44 "findOrAddSibling" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:54:15-37 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:55:19-41 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:57:30-45 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:57:46-63 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:64:16-30 "LinkedTrieNode"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:70:12-32 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:70:20-25 "Chars"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:73:26-46 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:73:34-39 "Chars"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:74:25-38 "Chars"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:75:17-24 "current" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:75:28-42 "LinkedTrieNode"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:78:13-27 "LinkedTrieNode"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj LinkedTrie.fs:78:44-62 "Priorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs	compared records=18 definitions=4
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs handlers plain	selected=0
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs:3:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs:5:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Object.fs:8:33-35 "a"	project-deferral unrecorded type_parameter
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs	compared records=98 definitions=26
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs handlers plain	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:14:22-29 "Pattern"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:14:36-43 "pattern" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:15:9-27 "Insert"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:1:37-49 "Construction"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:22:13-28 "AddPattern"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:28:23-30 "Pattern"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:29:9-24 "AddPattern"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:35:13-30 "AddException"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:3:15-31 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:3:6-14 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:40:25-35 "PackedTrie"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:41:20-36 "Root"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:44:17-34 "SuffixCompression"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:47:30-41 "TriePacking"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:50:13-20 "charMap" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:50:54-67 "alphabetIndex"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:53:31-36 "nodes" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:53:9-20 "TriePacking"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:53:9-25 "pack" hover-type plain	earlier-file-value withheld-earlier-file-untyped-at-definition at last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj PackedTrieBuilder.fs:7:23-40 "LinkedTrieBuilder"	project-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs	compared records=106 definitions=17
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs handlers plain	selected=15
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:19:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:24:21-32 "ResizeArray"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:25:26-37 "ResizeArray"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:29:16-17 "c" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:29:25-27 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:29:28-29 "c" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:32:17-27 "priorities" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:32:17-31 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:33:17-26 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:37:9-19 "priorities" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:37:9-23 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:3:13-17 "Text"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:3:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:40:13-18 "Chars"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:40:21-34 "ToArray"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:41:13-23 "Priorities"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:41:26-44 "ToArray"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:53:18-31 "StringBuilder" handlers plain definition first	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:53:18-31 "StringBuilder" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:53:18-31 "StringBuilder" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:54:9-18 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:67:25-34 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:70:25-34 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:70:49-62 "StringBuilder" handlers plain definition first	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:70:49-62 "StringBuilder" handlers plain definition last	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:70:49-62 "StringBuilder" handlers plain definition middle	declined expected served-assembly
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:72:17-26 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:75:9-18 "Append"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:76:9-20 "ToString"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:7:3-9 "StructAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs	compared records=349 definitions=61
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs handlers perturbed	selected=14
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs handlers plain	selected=36
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:102:43-58 "ReadChar"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:104:37-54 "ReadUInt16"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:105:70-71 "v" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:108:26-42 "ReadInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:111:45-60 "PackedTrieEntry"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:111:45-68 "OfValue"	project-deferral qualified-access project_path_shadow@enclosing_namespace
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:111:70-87 "ReadUInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:114:27-33 "reader" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:114:27-43 "ReadInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:116:21-24 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:117:24-35 "basesLength" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:117:83-99 "ReadInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:11:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:120:23-26 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:120:72-85 "alphabetIndex"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:121:33-49 "ReadInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:125:23-39 "ReadInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:129:28-31 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:130:50-56 "reader" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:130:50-66 "ReadInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:133:39-55 "ReadInt32"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:139:36-51 "ReadByte"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:140:53-69 "ReadBytes"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:144:13-17 "Data"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:145:13-18 "Bases"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:146:13-20 "CharMap"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:147:13-25 "AlphabetSize"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:148:13-30 "PatternPriorities"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:154:26-38 "MemoryStream"	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:155:24-34 "GZipStream"	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:157:9-19 "Close"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:158:9-23 "ToArray"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:163:25-37 "MemoryStream"	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:164:24-34 "GZipStream"	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:172:22-56 "GetManifestResourceStream"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:174:19-25 "stream" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:175:29-62 "GetManifestResourceNames"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:178:24-34 "GZipStream"	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:178:36-42 "stream" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:188:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:211:58-85 "Assembly"	assembly-deferral unrecorded member_access_on_expression
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:211:9-32 "PackedTrieSerialization"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:31:26-38 "BinaryWriter"	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:31:63-72 "leaveOpen"	project-deferral unrecorded named_argument
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:34:9-15 "writer" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:34:9-21 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:35:9-15 "writer" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:35:9-21 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:38:22-38 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:38:27-31 "Data"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:38:9-21 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:3:13-15 "IO"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:3:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:40:22-31 "Data"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:41:13-25 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:41:26-37 "Value"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:44:22-39 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:44:27-32 "Bases"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:44:9-21 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:46:24-34 "Bases"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:47:13-25 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:4:13-15 "IO"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:4:16-27 "Compression"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:4:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:51:13-25 "CharMap"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:53:46-49 "idx" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:53:55-68 "alphabetIndex"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:55:22-43 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:55:9-21 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:5:13-23 "Reflection"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:5:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:61:13-25 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:62:13-25 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:62:35-48 "alphabetIndex"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:65:27-44 "AlphabetSize"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:65:9-21 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:68:22-51 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:68:27-44 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:68:9-21 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:6:13-17 "Text"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:6:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:70:27-49 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:72:23-35 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:78:20-30 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:78:35-37 "(||)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:78:38-48 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:80:83-86 "arr" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:80:83-93 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:82:17-23 "writer" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:82:17-29 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:82:36-39 "arr" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:82:36-46 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:83:17-29 "Write"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:86:26-38 "BinaryReader"	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:86:63-72 "leaveOpen"	project-deferral unrecorded named_argument
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:89:25-41 "ReadBytes"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:96:27-42 "ReadByte"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs	compared records=276 definitions=43
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs handlers plain	selected=31
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:101:19-40 "TryGetValue"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:103:30-41 "ResizeArray"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:103:42-56 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:104:17-27 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:104:28-32 "node" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:105:17-26 "canonical" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:105:17-30 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:105:28-29 "h" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:106:17-31 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:106:26-30 "node" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:109:23-29 "bucket" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:10:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:111:21-35 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:111:39-47 "existing" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:114:21-31 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:115:21-35 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:17:29-39 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:1:37-49 "Construction"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:20:35-36 "b" hover-type plain	local withheld-in-file-pattern-local at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:28:37-48 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:28:51-62 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:32:25-27 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:32:32-43 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:3:15-31 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:3:6-14 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:43:34-48 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:44:30-39 "Char"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:45:38-60 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:4:13-24 "Collections"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:4:25-32 "Generic"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:4:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:50:23-32 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:58:23-33 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:5:13-20 "Runtime"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:5:21-37 "CompilerServices"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:5:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:66:38-52 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:66:66-80 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:69:37-43 "Object"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:74:33-47 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:74:54-68 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:75:18-24 "Char"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:75:9-15 "Char"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:76:28-47 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:76:48-67 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:76:9-11 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:77:12-27 "optionNodesSame" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:77:28-34 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:77:35-41 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:77:9-11 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:78:12-27 "optionNodesSame" hover-type plain	in-file-value withheld-in-file-function at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:78:28-35 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:78:36-43 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:78:9-11 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:82:33-47 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:83:22-28 "Equals"	assembly-deferral unrecorded member_definition_name
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:83:38-44 "Object"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:84:22-33 "GetHashCode"	assembly-deferral unrecorded member_definition_name
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:84:65-66 "x" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:89:26-40 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:89:62-76 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:89:78-92 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:90:25-35 "Dictionary"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:90:53-67 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:91:23-33 "Dictionary"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:91:34-48 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:91:50-64 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:93:38-52 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:93:56-70 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:95:13-22 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:95:26-30 "node" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:95:26-35 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:96:13-17 "node" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:96:13-23 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:96:27-37 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs	compared records=10 definitions=5
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs handlers plain	selected=0
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:3:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:5:3-11 "AutoOpenAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs	compared records=416 definitions=64
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs handlers plain	selected=45
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:104:64-65 "n" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:105:58-66 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:109:54-69 "PackedTrieEntry"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:109:54-75 "Empty"	project-deferral qualified-access project_path_shadow@explicit_open
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:110:28-35 "HashSet"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:111:29-36 "HashSet"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:112:51-60 "trieIndex"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:115:50-60 "stateCount" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:118:29-40 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:119:47-58 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:120:56-71 "PackedTrieEntry"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:120:56-77 "Empty"	project-deferral qualified-access project_path_shadow@explicit_open
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:121:49-60 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:128:38-64 "sortedNodesWithTransitions" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:129:31-42 "nodeToState" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:129:31-49 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:12:41-55 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:12:66-80 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:12:89-92 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:12:93-106 "alphabetIndex"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:132:52-74 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:134:20-38 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:136:43-58 "searchStartBase" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:138:27-45 "Contains"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:138:46-53 "baseIdx" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:13:21-28 "HashSet"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:13:29-43 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:141:21-30 "usedBases" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:141:21-34 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:145:27-36 "usedBases" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:145:27-45 "Contains"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:14:21-28 "HashSet"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:153:28-46 "Contains"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:154:40-47 "baseIdx" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:163:36-53 "Contains"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:164:37-41 "fits" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:169:21-34 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:169:35-42 "baseIdx" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:16:47-61 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:170:44-79 "Int32WithMeasure" hover-type plain	assembly-value withheld-assembly-measures at last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:176:42-65 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:40-55 "PackedTrieEntry"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:40-68 "OfComponents"	project-deferral qualified-access project_path_shadow@explicit_open
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:186:25-37 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:189:27-45 "Contains"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:190:44-59 "searchStartBase" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:193:30-44 "Count"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:197:17-21 "Data"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:198:17-22 "Bases"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:199:17-24 "CharMap"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:1:37-49 "Construction"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:200:17-29 "AlphabetSize"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:201:17-34 "PatternPriorities"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:20:20-29 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:24:28-34 "isRoot" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:25:25-34 "Add"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:25:35-41 "Char"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:28:21-26 "visit" hover-type plain	local withheld-in-file-function at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:28:33-39 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:29:33-40 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:31:20-24 "root" hover-type plain	local withheld-in-file-parameter at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:35:45-58 "alphabetIndex"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:37:22-40 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:3:15-31 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:3:6-14 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:43:38-52 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:43:71-85 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:44:31-45 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:49:35-41 "Char"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:4:13-24 "Collections"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:4:25-32 "Generic"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:4:6-12 "System"	assembly-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:50:33-39 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:53:14-24 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:56:34-48 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:57:32-46 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:60:31-37 "Left"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:62:15-25 "Right"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:67:17-31 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:68:18-32 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:69:20-23 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:69:24-37 "alphabetIndex"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:71:11-21 "PackedTrie"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:76:17-21 "Data"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:77:17-22 "Bases"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:78:17-24 "CharMap"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:79:17-29 "AlphabetSize"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:80:17-34 "PatternPriorities"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:86:17-27 "Dictionary"	assembly-deferral unbound-name unexplained
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:86:28-42 "LinkedTrieNode"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:86:44-47 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:86:48-57 "trieState"	project-deferral shadowable-type earlier_type_opened_over@pre_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:88:13-24 "nodeToState" hover-type plain	local withheld-in-file-value at first,middle,last
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:88:13-35 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:88:41-50 "trieState"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:89:39-48 "trieState"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:92:25-48 "ContainsKey"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:93:21-39 "Item"	ambiguous-oracle-range
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:94:48-57 "trieState"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:9:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs	compared records=177 definitions=36
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs handlers perturbed	selected=11
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs handlers plain	selected=12
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:101:20-30 "Char"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:101:35-37 "(&&)"	assembly-deferral unbound-name operator
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:101:38-48 "Link"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:102:31-41 "Link"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:107:66-69 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:108:9-31 "PatternPriorities"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:12:3-10 "MeasureAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:18:3-9 "StructAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:1:11-19 "WoofWare"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:1:20-36 "LiangHyphenation"	project-deferral unrecorded declaration_path
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:28:13-18 "Value"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:32:54-57 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:41:13-18 "Value"	project-deferral unrecorded field_label
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:45:52-62 "Value"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:48:31-34 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:49:51-61 "Value"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:4:3-10 "MeasureAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:62:17-20 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:64:19-22 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:66:24-27 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk x2
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:75:3-25 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:78:16-19 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:78:35-44 "trieState"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:82:59-62 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:82:88-91 "int"	assembly-deferral shadowable-type wrong_arity_occupant@whole_walk
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:83:23-35 "CharMap"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:85:24-37 "alphabetIndex"	project-deferral unrecorded measure
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:88:27-37 "Bases"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:8:3-10 "MeasureAttribute"	assembly-match attribute	shadowed-constructor
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:91:24-40 "Length"	assembly-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:91:29-33 "Data"	project-deferral qualified-access member_access_on_value
-Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:94:29-38 "Data"	project-deferral qualified-access member_access_on_value
+Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj	skipped fcs-errors files=1 errors=1
+Smaug123/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:16:16 fcs-error	FS1113
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj	comparable assets=resolved packages=4 frameworks=163 project-refs=0
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs	compared records=177 definitions=32
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj AccessCheck.fs handlers perturbed	selected=11

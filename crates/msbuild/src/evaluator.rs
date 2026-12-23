@@ -1285,7 +1285,7 @@ struct State<'r> {
     /// not: [`Self::latch_walk_opaque`] withdraws the set for it.
     define_context: bool,
     /// `true` only while expanding a `<DefineConstants>` *value* (not its
-    /// condition). The `$(DefineConstants)` self-reference exemption
+    /// condition) that appends to the list ([`reads_defines_only_whole`]). The `$(DefineConstants)` self-reference exemption
     /// ([`is_define_self_reference`]) applies only here, and only to the value's
     /// own read ([`Self::push_undefined_read`]) — the append idiom is a value
     /// construct; a *condition* referencing `$(DefineConstants)` is a genuine
@@ -5085,13 +5085,14 @@ fn walk_property_child_inner(
     // uncertainty `state.expand`/`push` raises here flags
     // `define_constants_uncertain` — except the value's own undefined read of
     // `$(DefineConstants)` (see `is_define_self_reference`), which is
-    // recognised only because `in_define_value` is set: an unsupported
+    // recognised only because `in_define_value` is set, and only where the
+    // value reads the list whole ([`reads_defines_only_whole`]): an unsupported
     // expression / item / metadata ref diverges (residual/refused), an
     // undefined non-self ref may be set in the real build, a property that
     // copied `$(DefineConstants)` may carry another doubt behind that root, and
     // an undefined self-ref matches the define set's view.
     let prev_in_value = state.in_define_value;
-    state.in_define_value = true;
+    state.in_define_value = reads_defines_only_whole(&raw);
     let value_uses_sdk_taint = state.raw_uses_sdk_package_taint(&raw);
     let expansion = state.expand_property_pass_value(&raw, node.range(), &name);
     state.in_define_value = prev_in_value;
@@ -6122,6 +6123,20 @@ enum DefineAxis {
 /// copy's write, say).
 fn is_define_self_reference(name: &str) -> bool {
     name.eq_ignore_ascii_case("DefineConstants")
+}
+
+/// Whether every read `value` makes of `$(DefineConstants)` is the bare
+/// reference standing as text of its own, as the append idiom's is
+/// (`$(DefineConstants);FOO`). Only such a read of the SDK-free view differs
+/// from MSBuild's by the SDK's own symbols alone. One a function works on
+/// (`$(DefineConstants.Replace('TRACE', 'MINE'))`, or an argument
+/// `'$(DefineConstants)'`) can give a symbol of the user's from one of the
+/// SDK's, so it is a read like any other.
+fn reads_defines_only_whole(value: &str) -> bool {
+    properties::expression_texts(value).all(|expression| {
+        expression.eq_ignore_ascii_case("$(DefineConstants)")
+            || !properties::property_references(expression).any(is_define_self_reference)
+    })
 }
 
 /// Whether a `<PropertyGroup>` writes `<DefineConstants>` — the trigger for
