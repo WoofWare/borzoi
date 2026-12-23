@@ -1034,6 +1034,7 @@ impl SemanticState {
             target_framework,
             workspace,
             self.restore_env(workspace),
+            None,
             &Watch::unwatched(),
         ))
         .0
@@ -1199,6 +1200,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         (cached.dlls.to_vec(), retryable)
@@ -1223,6 +1225,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         cached.shortfall
@@ -1246,6 +1249,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         (cached.reads, retryable)
@@ -1271,6 +1275,7 @@ impl SemanticState {
             target_framework,
             workspace,
             restore_env,
+            None,
             &Watch::unwatched(),
         ));
         self.assembly_envs
@@ -1298,6 +1303,9 @@ impl SemanticState {
     /// request retry. A cache *hit* is always `false` — only stable envs are
     /// ever cached.
     ///
+    /// `docs` are the open documents, where the caller has them: `None`
+    /// means none were given, not that none are open.
+    ///
     /// Stops, once `watch` sees a notification, between resolving the
     /// references and building the env: the two units of a miss.
     #[allow(clippy::too_many_arguments)]
@@ -1309,6 +1317,7 @@ impl SemanticState {
         target_framework: &ServedTfm,
         workspace: &Workspace,
         restore_env: Option<&SdkDiscoveryEnv>,
+        docs: Option<&Vfs>,
         watch: &Watch,
     ) -> Result<(CachedAssemblyEnv, bool), Superseded> {
         // Key on the three *value* inputs the resolution is run under. Without
@@ -1351,7 +1360,7 @@ impl SemanticState {
             }),
             target_framework.clone(),
         );
-        let lookup = self.confirmed_env(&key, workspace);
+        let lookup = self.confirmed_env(&key, workspace, docs);
         if let EnvLookup::Served(cached) = lookup {
             return Ok((cached, false));
         }
@@ -1542,10 +1551,15 @@ impl SemanticState {
     /// references read, and an entry for which that fails is left for the
     /// caller to resolve again and compare
     /// ([`Self::keep_if_resolved_alike`]).
+    ///
+    /// `docs` are the open documents, where the caller has them: `None`
+    /// means none were given, not that none are open. Nothing reads them
+    /// yet.
     fn confirmed_env(
         &mut self,
         key: &(ProjectId, Option<PathBuf>, ServedTfm),
         workspace: &Workspace,
+        _docs: Option<&Vfs>,
     ) -> EnvLookup {
         let generation = workspace.generation();
         let Some(entry) = self.assembly_envs.get_mut(key) else {
@@ -1593,6 +1607,9 @@ impl SemanticState {
     /// again first: an env under another key than the one the project
     /// would choose now is not served, whatever it holds.
     ///
+    /// `docs` are the open documents, where the caller has them: `None`
+    /// means none were given, not that none are open.
+    ///
     /// Stops, once `watch` sees a notification, before resolving again and
     /// before building the env that replaces one resolved differently: each
     /// is a unit.
@@ -1601,6 +1618,7 @@ impl SemanticState {
         env: &Arc<AssemblyEnv>,
         project: &Path,
         workspace: &mut Workspace,
+        docs: Option<&Vfs>,
         watch: &Watch,
     ) -> Result<FoldEnv, Superseded> {
         let key = self
@@ -1611,7 +1629,7 @@ impl SemanticState {
         let mut replaced = None;
         let served = match key {
             None => false,
-            Some(key) => match self.confirmed_env(&key, workspace) {
+            Some(key) => match self.confirmed_env(&key, workspace, docs) {
                 EnvLookup::Served(_) => true,
                 EnvLookup::Absent => false,
                 EnvLookup::ResolutionMoved => {
@@ -1825,7 +1843,7 @@ impl SemanticState {
                 && prefix.resolved.len() >= want_len
             {
                 let prefix = prefix.clone();
-                match self.env_still_served(&prefix.env, project, workspace, watch)? {
+                match self.env_still_served(&prefix.env, project, workspace, Some(docs), watch)? {
                     FoldEnv::Served => {
                         lookup_span.record("cache_hit", true);
                         watch.check()?;
@@ -1888,6 +1906,7 @@ impl SemanticState {
                 &target_framework,
                 workspace,
                 restore_env,
+                Some(docs),
                 watch,
             )?,
         };
