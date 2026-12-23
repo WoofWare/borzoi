@@ -1973,7 +1973,9 @@ impl<'src> Parser<'src> {
     /// children of the *currently open* `OBJ_EXPR` (FCS's `bindings` slot, distinct
     /// from the member form's [`SyntaxKind::MEMBER_DEFN`] children and the
     /// [`SyntaxKind::INTERFACE_IMPL`] extra-impls), then consumes the closing
-    /// `OEND` ([`Virtual::End`]).
+    /// `OEND` ([`Virtual::End`]) and returns whether it was at the cursor. `false`
+    /// means the block is still open, or that a right-hand side's own
+    /// `OBLOCKEND` stands before the `OEND`.
     ///
     /// The `with` is the `Virtual::With` (`OWITH`, the `WithAsLet` context) relabel
     /// — emitted as `WITH_TOK` from its raw `Token::With` backing, the same way the
@@ -1991,7 +1993,7 @@ impl<'src> Parser<'src> {
     /// FCS's "Unexpected keyword 'mutable' in object expression" error and its empty
     /// `bindings`. (`inline X = e`, `inline mutable X = e`, and a non-head
     /// `and mutable Y = e` all *do* lex as `OWITH` and parse here.)
-    pub(super) fn parse_obj_expr_value_bindings(&mut self) {
+    pub(super) fn parse_obj_expr_value_bindings(&mut self) -> bool {
         // Emit the `OWITH` `with` from its raw `Token::With` backing.
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
             self.drain_raw_up_to(with_span.start);
@@ -2018,16 +2020,15 @@ impl<'src> Parser<'src> {
 
         // Consume the closing `OEND` (`Virtual::End`) as a zero-width ERROR — the
         // raw `}` it shadows is recovered by the caller's `bump_swallowed_closer`,
-        // and the brace's `BlockEnd`/`DeclEnd` are left for the enclosing loop. As
-        // with the `and` check above, a binding RHS's own offside `OBLOCKEND` is
-        // already drained inside `parse_binding`, so the cursor reaches the `OEND`
-        // directly (verified by the control-flow / offside-RHS diff tests).
-        if matches!(
+        // and the brace's `BlockEnd`/`DeclEnd` are left for the enclosing loop.
+        let closed = matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::End)), _))
-        ) {
+        );
+        if closed {
             self.builder.token(SyntaxKind::ERROR, "");
             self.filtered.advance();
         }
+        closed
     }
 }

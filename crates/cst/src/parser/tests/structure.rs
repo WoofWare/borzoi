@@ -564,11 +564,10 @@ fn sig_val_literal_value_facade() {
 /// The `;` lands *inside* the literal RHS's offside expression block (LexFilter
 /// closes the block before the `val` keyword, so the trailing `;` precedes the
 /// close); the shared `parse_seq_block_body` gatherer tolerates that trailing
-/// separator — the same already-documented "Repeated sequence separators"
-/// leniency that accepts `let x = a; ; b`. So `val x`'s literal stays exactly
-/// `1` and `val y` parses as a normal sibling (contrast the *non-literal*
-/// `val x : int; val y : int`, where `;` is a genuine `topSeparators` —
-/// `diff_sig_val_semi_separated`). Tightening belongs in the shared gatherer,
+/// separator (`docs/parser-plan.md`, "Known leniencies"). So `val x`'s literal
+/// stays exactly `1` and `val y` parses as a normal sibling (contrast the
+/// *non-literal* `val x : int; val y : int`, where `;` is a genuine
+/// `topSeparators` — `diff_sig_val_semi_separated`). Tightening belongs in the shared gatherer,
 /// not as a val-sig special case. Pins a codex-review point (whose premise — that
 /// FCS keeps the sibling — the fcs-dump oracle refutes).
 #[test]

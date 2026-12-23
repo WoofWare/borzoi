@@ -389,8 +389,7 @@ impl<'src> Parser<'src> {
             // it lands as a clean missing-operand error instead of the atomic
             // const parser's stray-token one. The bare `*` wildcard is an
             // atom (`parse_index_wildcard`), so it flows through as an operand
-            // (`- *` → `App(~-, IndexRange(None,None))`); FCS offside-rejects the
-            // top-level form, a lenient divergence (see the plan).
+            // (`- *` → `App(~-, IndexRange(None,None))`).
             if self.peek_is_expr_start() && !self.peek_is_range_op() {
                 // The recursive operand is counted by this function's own body
                 // guard (it re-enters the public `parse_minus_expr`).
@@ -434,7 +433,7 @@ impl<'src> Parser<'src> {
         // `minusExpr`, so the open-lower range `..e` is excluded (FCS rejects
         // `& ..3`) — guard it out of the recursion so the leading `..` records a
         // missing operand rather than the atomic const parser's stray token. The `*` wildcard is an
-        // atom and flows through (lenient on the FCS-offside-rejected `& *`).
+        // atom and flows through.
         if self.peek_is_expr_start() && !self.peek_is_range_op() {
             self.parse_minus_expr();
         } else {
@@ -491,8 +490,7 @@ impl<'src> Parser<'src> {
         // `minusExpr`, so the open-lower range `..e` is excluded — guard it out
         // of the recursion so `upcast ..3` lands as a clean missing-operand error
         // rather than feeding the leaf to the atomic const parser's
-        // `unreachable!`. The `*` wildcard is an atom and flows through (lenient
-        // on the FCS-offside-rejected `upcast *`).
+        // `unreachable!`. The `*` wildcard is an atom and flows through.
         if self.peek_is_expr_start() && !self.peek_is_range_op() {
             self.parse_minus_expr();
         } else {

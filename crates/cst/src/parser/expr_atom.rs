@@ -1680,6 +1680,9 @@ impl<'src> Parser<'src> {
             // `is_bare_new`) would steal the outer member block. The raw stream's
             // next significant token there is the inner `}`, so the guard fails and
             // the `with` is left to this outer brace.
+            // Whether a value-binding block precedes the interfaces and its
+            // `OEND` has not come.
+            let mut open_value_block = false;
             if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With))
                 && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _)))
             {
@@ -1702,7 +1705,7 @@ impl<'src> Parser<'src> {
                 // from the `MEMBER_DEFN` members and the `INTERFACE_IMPL`
                 // extra-impls). Guarded by the same raw-stream nesting check as the
                 // member form so a nested brace's swallowed `with` is not stolen.
-                self.parse_obj_expr_value_bindings();
+                open_value_block = !self.parse_obj_expr_value_bindings();
             }
             // Extra interface implementations (`opt_objExprInterfaces`, FCS's
             // `objExpr` alt 1 tail): `… with member … interface I with member …
@@ -1719,6 +1722,22 @@ impl<'src> Parser<'src> {
             // they are this brace's close (left for `bump_swallowed_closer` and the
             // enclosing loop), so draining them would steal an enclosing scope's
             // closers (the Stage A sibling-decl discipline).
+            //
+            // An interface after a value-binding block needs that block closed
+            // first: FCS's `objExprInterfaces` follow `OWITH localBindings
+            // OEND`. On one line (`{ new T() with X = 1 interface I }`) the lex
+            // filter emits the `OEND` only at the brace, and FCS rejects the
+            // `interface`. Reported in place: the interface is still parsed. (A
+            // member block's own parser reports an `interface` it meets.)
+            if open_value_block && self.peek_obj_expr_interface_follows() {
+                let span = self
+                    .next_non_trivia_raw_at_pos_with_span()
+                    .map_or_else(|| self.source.len()..self.source.len(), |(_, s)| s);
+                self.push_in_place_recovery_error(ParseError {
+                    message: INTERFACE_AFTER_OPEN_WITH_BLOCK.to_string(),
+                    span,
+                });
+            }
             while self.peek_obj_expr_interface_follows() {
                 self.drain_close_virtuals_before_interface();
                 self.parse_interface_member(false);

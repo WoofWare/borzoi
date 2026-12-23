@@ -251,8 +251,9 @@ we keep), we do **not** degrade to match it — that is a leniency, not a bug.
 
 (Three former open slices have since landed and are no longer open:
 `global.`-rooted patterns (#915), module/class-scope `let … in` (#681), and
-`_`-rooted patterns (`_.M`, FCS's `UNDERSCORE DOT pathOp`, #8). The last
-carries a known leniency below F# 4.7; see "Known leniencies".)
+`_`-rooted patterns (`_.M`, FCS's `UNDERSCORE DOT pathOp`, #8). Below F# 4.7
+FCS rejects the last; we report the same error and keep the 4.7 tree, as
+`docs/fcs-divergences.md` records.)
 
 - **Non-block CE binders** — `let!`/`use!`/`and!` outside block position
   (`(let! x = m in x)`, `when let! …`, an infix RHS `e + let! …`) arrive as a
@@ -271,21 +272,15 @@ These accept input FCS rejects, but produce a lossless, well-formed tree — FCS
 produces *no* tree to diverge from, so the only gap is the diagnostic. (The
 fuller divergence catalogue is `docs/fcs-divergences.md`.)
 
-- **Repeated sequence separators** — `(1; ; 2)`, `[1; ; 2]`, `let x = a; ; b`;
-  `parse_seq_block_body` consumes a maximal run of `;`/`OBLOCKSEP`. Tightening
-  the shared gatherer to a single separator group is a cross-cutting follow-up.
-  Same gatherer, same leniency: a `;`-separated sibling after a literal-value
-  `val` sig (`val x : int = 1; val y : int`) — the trailing `;` lands inside the
-  literal RHS block and is absorbed, so the sibling parses, where FCS errors
-  (FS0010). Pinned by `sig_val_literal_then_semi_sibling_is_lenient_lossless`.
-- **Bare head `*` wildcard** — `let r = *` / `- *` parse as
-  `IndexRange(None,None)`; FCS rejects a head `*` on an offside rule we don't
-  replicate. Every in-bracket / in-tuple / range-bound / infix use matches FCS.
-- **Multiple single-line object-expression interfaces** —
-  `{ new T() interface IA with … interface IB with … }`; FCS errors on the
-  second interface on a layout rule we don't replicate.
-- **`use mutable` / `use rec`** accepted where FCS errors (the modifier path is
-  shared with `let`).
+- **A `;`-separated sibling after a literal-value `val` signature** —
+  `val x : int = 1; val y : int`: the trailing `;` lands inside the literal RHS
+  block and is absorbed, so the sibling parses, where FCS errors (FS0010).
+  Pinned by `sig_val_literal_then_semi_sibling_is_lenient_lossless`.
+- **An object-expression interface aligned with a member** —
+  `{ new T() with⏎ member _.M () = 1⏎ interface I }`, the `interface` at the
+  `member`'s column: FCS reports FS0010, the `with` block being still open. The
+  member's own blocks close at the `interface`, and we take them for the `with`
+  block's close and read an extra interface.
 
 ## Risks carried forward
 

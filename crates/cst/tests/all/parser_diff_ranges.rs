@@ -687,8 +687,7 @@ fn glued_star_dotdot_is_clean_error() {
 /// `upcast`/`downcast` (whose operand is also a `minusExpr`). FCS rejects these
 /// too. Guards the third prefix-operand site (`parse_inferred_cast`) against the
 /// same `unreachable!` the `-`/`&` guards prevent. (The `*` wildcard, by
-/// contrast, is a high-precedence atom and flows through as the operand — FCS
-/// offside-rejects the top-level `- *`, a documented lenient divergence.)
+/// contrast, is a high-precedence atom and flows through as the operand.)
 #[test]
 fn open_lower_range_as_prefix_operand_clean_error() {
     for src in [

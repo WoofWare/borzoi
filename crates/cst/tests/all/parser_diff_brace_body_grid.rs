@@ -116,7 +116,7 @@ fn assert_agree_outside_damage(source: &str, parse: &borzoi_cst::parser::Parse, 
 
 /// Grade every cell, collecting (rather than stopping at) divergences, and
 /// assert both shared verdicts were exercised.
-fn sweep(what: &str, cells: impl IntoIterator<Item = String>) {
+pub(crate) fn sweep(what: &str, cells: impl IntoIterator<Item = String>) {
     let mut total = 0;
     let mut accepted = 0;
     let mut rejected = 0;

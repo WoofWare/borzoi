@@ -530,8 +530,8 @@ fn diff_sig_val_literal_then_sibling() {
 // declExpr` makes the RHS a full expression, and a `;` there opens a sequence
 // the following `val`/`open` keyword can't continue, so FCS errors (FS0010
 // "Unexpected symbol ';' in value signature"). We accept it leniently instead
-// (the trailing `;` is absorbed by the shared `parse_seq_block_body` gatherer's
-// existing repeated-separator tolerance), so there is no diff test here — the
+// (the trailing `;` is absorbed by the shared `parse_seq_block_body` gatherer,
+// which takes a trailing separator), so there is no diff test here — the
 // `sig_val_literal_then_semi_sibling_is_lenient_lossless` structure test pins
 // the lossless acceptance.
 

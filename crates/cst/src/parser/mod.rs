@@ -99,6 +99,12 @@ const SPREAD_BEFORE_WITH: &str = "Spreading is not supported in this position. U
 /// followed by `=`, is not a long identifier (`seq { f x = b }`).
 const FIELD_BINDING_FORM: &str = "Field bindings must have the form 'id = expr;'";
 
+/// FCS's FS0010 at an object expression's extra `interface` that follows a
+/// `with` block of value bindings the lex filter has not closed
+/// (`{ new T() with X = 1 interface I }`).
+const INTERFACE_AFTER_OPEN_WITH_BLOCK: &str =
+    "unexpected keyword `interface` in object expression: the `with` block before it is not closed";
+
 /// One item in an object-model type body (phases 9.7–9.9b). Distinguishes the
 /// terminator shape: a `Member`/`ClassLet` has an offside `= <expr>` RHS block
 /// (it leaves a RHS-close `OBLOCKEND`), whereas a `ValField` has no RHS block
