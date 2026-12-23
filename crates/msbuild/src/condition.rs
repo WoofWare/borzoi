@@ -492,7 +492,7 @@ fn decide_expr(
 }
 
 /// Whether a condition's outcome depends on properties whose values cannot be
-/// trusted. See [`decide_without`].
+/// trusted. See `decide_without`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     /// Every value the untrusted properties could hold gives this outcome, or
