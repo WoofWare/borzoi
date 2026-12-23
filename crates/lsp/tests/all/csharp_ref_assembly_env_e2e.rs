@@ -176,6 +176,257 @@ fn a_cs_edit_and_its_event_rebuild_only_the_env_with_a_csharp_edge() {
     );
 }
 
+/// An edit behind App's C# reference, for [`csharp_edits_a_consumer_sees`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CsEdit {
+    /// `Lib.cs` gains the `BundledE2E.Edited` namespace.
+    LibSource,
+    /// `Lib.csproj` defines `EDITED`, under which `Lib.cs` declares it.
+    LibProject,
+    /// The C# library `Lib` references (`Lib2`) gains it in its `.cs`.
+    ReferencedLibSource,
+    /// A new `.cs` file beside `Lib.cs`, which the SDK's glob compiles,
+    /// declares it.
+    NewSource,
+    /// A new `Directory.Build.props` beside `Lib.csproj`, where only the C#
+    /// projects' evaluations find it, defines `EDITED`. One above both
+    /// projects would move App's evaluation too, which drops every env a C#
+    /// reference feeds.
+    NewDirectoryBuildProps,
+    /// The control: `App.fsproj` drops its reference to `Lib`. App's
+    /// evaluation, which the server confirms in each generation, moves, and
+    /// a moved evaluation drops every env a C# reference feeds, so the env
+    /// loses `BundledE2E`.
+    ReferenceRemoved,
+}
+
+/// Each edit, whether a watch event announces it, and whether, asked in
+/// the next generation, the consumer's env is the one a fresh server builds
+/// over the same disk. The rows an event does not announce are stale but
+/// for the control, whose file the server reads.
+const CS_EDITS: &[(CsEdit, bool, bool)] = &[
+    (CsEdit::LibSource, false, false),
+    (CsEdit::LibSource, true, true),
+    (CsEdit::LibProject, false, false),
+    (CsEdit::LibProject, true, true),
+    (CsEdit::ReferencedLibSource, false, false),
+    (CsEdit::ReferencedLibSource, true, true),
+    (CsEdit::NewSource, false, false),
+    (CsEdit::NewSource, true, true),
+    (CsEdit::NewDirectoryBuildProps, false, false),
+    (CsEdit::NewDirectoryBuildProps, true, true),
+    (CsEdit::ReferenceRemoved, false, true),
+];
+
+/// The marker each edit's state is read by: the edited namespace, or for the
+/// control the referenced library's own.
+fn marker(edit: CsEdit) -> Vec<String> {
+    match edit {
+        CsEdit::ReferenceRemoved => vec!["BundledE2E".to_string()],
+        _ => vec!["BundledE2E".to_string(), "Edited".to_string()],
+    }
+}
+
+/// A server state over the real SDK, with C# references on.
+fn csharp_state() -> State {
+    let mut state = crate::common::state();
+    if let Some(root) = std::env::var_os("DOTNET_ROOT").map(PathBuf::from) {
+        state.workspace = crate::common::workspace(SdkDiscoveryEnv {
+            dotnet_root: Some(root),
+            ..SdkDiscoveryEnv::from_process_env()
+        });
+    }
+    state.semantic.set_csharp_project_references_enabled(true);
+    state
+}
+
+/// `project`'s env, asked in a generation of its own.
+fn env_in_generation(state: &mut State, project: &Path) -> Arc<AssemblyEnv> {
+    state.begin_generation();
+    let root = state.workspace.dotnet_root_for_project(project);
+    assert!(root.is_some(), "run inside `nix develop`");
+    let tfm = state.workspace.served_tfm_for_project(project);
+    let env =
+        state
+            .semantic
+            .assembly_env_for_project(project, root.as_deref(), &tfm, &state.workspace);
+    state.end_generation();
+    env
+}
+
+/// Whether `project`'s env, asked in a generation of its own, holds the
+/// namespace `marker`.
+fn env_holds(state: &mut State, project: &Path, marker: &[String]) -> bool {
+    env_in_generation(state, project).has_namespace(marker)
+}
+
+/// Make `edit` behind `fsproj`'s C# reference. Returns the paths it wrote.
+fn make_edit(edit: CsEdit, fsproj: &Path, csharp_dir: &Path) -> Vec<PathBuf> {
+    let added = "namespace BundledE2E.Edited\n{\n    public sealed class Added { }\n}\n";
+    let write = |path: PathBuf, text: String| {
+        std::fs::write(&path, text).expect("write the edit");
+        path
+    };
+    let read = |path: &Path| crate::common::host_fs::read_to_string(path).expect("read");
+    match edit {
+        CsEdit::LibSource => {
+            let source = csharp_dir.join("Lib.cs");
+            let text = format!("{}\n{added}", read(&source));
+            vec![write(source, text)]
+        }
+        CsEdit::LibProject => {
+            let project = csharp_dir.join("Lib.csproj");
+            let text = read(&project).replace(
+                "</PropertyGroup>",
+                "<DefineConstants>$(DefineConstants);EDITED</DefineConstants>\n  </PropertyGroup>",
+            );
+            vec![write(project, text)]
+        }
+        CsEdit::ReferencedLibSource => {
+            let source = csharp_dir.parent().unwrap().join("csharp2/Lib2.cs");
+            let text = format!("{}\n{added}", read(&source));
+            vec![write(source, text)]
+        }
+        CsEdit::NewSource => vec![write(csharp_dir.join("Added.cs"), added.to_string())],
+        CsEdit::NewDirectoryBuildProps => vec![write(
+            csharp_dir.join("Directory.Build.props"),
+            "<Project>\n  <PropertyGroup>\n    <DefineConstants>$(DefineConstants);EDITED</DefineConstants>\n  </PropertyGroup>\n</Project>\n".to_string(),
+        )],
+        CsEdit::ReferenceRemoved => {
+            let text = read(fsproj).replace(
+                "    <ProjectReference Include=\"..\\csharp\\Lib.csproj\" />\n",
+                "",
+            );
+            vec![write(fsproj.to_path_buf(), text)]
+        }
+    }
+}
+
+/// Which edits behind a C# reference the consumer's env sees in the next
+/// generation without a watch event, and which only with one: each row of
+/// [`CS_EDITS`], on a fixture of its own, asks the long-lived server before
+/// and after the edit, each in a generation, and holds its answer to a fresh
+/// server's over the same disk. Every row states both answers.
+#[test]
+fn csharp_edits_a_consumer_sees() {
+    let dotnet = find_dotnet();
+    let mut failures = Vec::new();
+    for &(edit, event, fresh) in CS_EDITS {
+        let (fsproj, csharp_dir) = make_fixture_with_referenced_lib();
+        let mut cmd = Command::new(&dotnet);
+        cmd.arg("restore").arg(&fsproj);
+        BoundedCommand::new(cmd)
+            .timeout(Duration::from_secs(1800))
+            .run_ok("`dotnet restore` of the fixture");
+        let marker = marker(edit);
+        // The restore just wrote what the evaluations read: within the racy
+        // window every stamp is read again, and every evaluation with it,
+        // which drops each env a C# reference feeds. An edit comes later.
+        std::thread::sleep(
+            borzoi_msbuild::observed::STAMP_RACY_WINDOW + Duration::from_millis(200),
+        );
+        let mut long_lived = csharp_state();
+        let first = env_in_generation(&mut long_lived, &fsproj);
+        let before = first.has_namespace(&marker);
+        assert_eq!(
+            before,
+            edit == CsEdit::ReferenceRemoved,
+            "{edit:?}: before the edit, App's env holds the reference's namespace and not the edited one"
+        );
+        // The sidecar's load writes beside the C# project as it answers the
+        // first request, which the second confirms and may build the env
+        // again for. Asked a third time with nothing changed, the env is the
+        // second's.
+        let outwait = || {
+            std::thread::sleep(
+                borzoi_msbuild::observed::STAMP_RACY_WINDOW + Duration::from_millis(200),
+            )
+        };
+        outwait();
+        let second = env_in_generation(&mut long_lived, &fsproj);
+        assert_eq!(second.has_namespace(&marker), before);
+        outwait();
+        assert!(
+            Arc::ptr_eq(&second, &env_in_generation(&mut long_lived, &fsproj)),
+            "{edit:?}: with nothing changed, the env is served again"
+        );
+        let written = make_edit(edit, &fsproj, &csharp_dir);
+        if event {
+            long_lived.apply_watched_changes(
+                long_lived.workspace.watch_event(),
+                &written
+                    .iter()
+                    .map(|path| FileEvent {
+                        uri: Uri::from_file_path(path).expect("an absolute path"),
+                        typ: if matches!(edit, CsEdit::NewSource | CsEdit::NewDirectoryBuildProps) {
+                            FileChangeType::CREATED
+                        } else {
+                            FileChangeType::CHANGED
+                        },
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let ours = env_holds(&mut long_lived, &fsproj, &marker);
+        let theirs = env_holds(&mut csharp_state(), &fsproj, &marker);
+        // The edit moves the marker, so the row measures a change.
+        assert_ne!(
+            before, theirs,
+            "{edit:?}: the edit moves what a fresh server sees"
+        );
+        if (ours == theirs) != fresh {
+            failures.push(format!(
+                "{edit:?}, event {event}: long-lived {ours}, fresh {theirs}, pinned {}",
+                if fresh { "fresh" } else { "stale" }
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// [`make_fixture`], with `Lib.cs` declaring `BundledE2E.Edited` under
+/// `EDITED`, and `Lib` referencing a second C# library, `csharp2/Lib2.csproj`.
+fn make_fixture_with_referenced_lib() -> (PathBuf, PathBuf) {
+    let (fsproj, csharp) = make_fixture();
+    let lib2 = csharp.parent().unwrap().join("csharp2");
+    std::fs::create_dir_all(&lib2).expect("mkdir csharp2");
+    std::fs::write(
+        lib2.join("Lib2.csproj"),
+        concat!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n",
+            "  <PropertyGroup>\n",
+            "    <TargetFramework>net10.0</TargetFramework>\n",
+            "    <AssemblyName>BundledE2E.Lib2</AssemblyName>\n",
+            "  </PropertyGroup>\n",
+            "</Project>\n",
+        ),
+    )
+    .expect("write Lib2.csproj");
+    std::fs::write(
+        lib2.join("Lib2.cs"),
+        format!(
+            "// nonce {}\nnamespace BundledE2E.Two\n{{\n    public sealed class Second {{ }}\n}}\n",
+            unique_nonce()
+        ),
+    )
+    .expect("write Lib2.cs");
+    let project = csharp.join("Lib.csproj");
+    let text = crate::common::host_fs::read_to_string(&project)
+        .expect("read Lib.csproj")
+        .replace(
+            "</Project>",
+            "  <ItemGroup>\n    <ProjectReference Include=\"..\\csharp2\\Lib2.csproj\" />\n  </ItemGroup>\n</Project>",
+        );
+    std::fs::write(&project, text).expect("write Lib.csproj");
+    let source = csharp.join("Lib.cs");
+    let text = crate::common::host_fs::read_to_string(&source)
+        .expect("read Lib.cs")
+        .replacen("namespace BundledE2E;", "namespace BundledE2E\n{", 1)
+        + "}\n#if EDITED\nnamespace BundledE2E.Edited\n{\n    public sealed class Defined { }\n}\n#endif\n";
+    std::fs::write(&source, text).expect("write Lib.cs");
+    (fsproj, csharp)
+}
+
 /// Materialises an `fsharp/App.fsproj` + `csharp/Lib.csproj` pair under the
 /// target tmp dir, with a fresh nonce so the sidecar's content-addressed cache
 /// misses. Returns `(fsproj_path, csharp_dir)`.
