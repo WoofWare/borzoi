@@ -987,18 +987,57 @@ fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
 const ORDINARY: [&str; 3] = ["8.0.425", "10.0.401", "11.0.100-rc.10"];
 const STRAY_BASES: [&str; 3] = ["7.0.100", "9.0.300", "11.0.100"];
 
+/// A `global.json` a stray name is graded under, and whether discovery
+/// models it: `parse_global_json` takes a modelled pin, and refuses any
+/// other, so that discovery declines the file.
+#[derive(Clone, Copy, Debug)]
+struct Pin {
+    text: &'static str,
+    modelled: bool,
+}
+
 /// The `global.json` each stray name is graded under: none that pins, an
 /// exact pin, two roll-forwards that span the stray bases, and an exact pin
 /// that only a case-insensitive match finds (which discovery declines).
-const PINS: [&str; 5] = [
-    "{}",
-    r#"{"sdk":{"version":"10.0.401","rollForward":"disable"}}"#,
-    r#"{"sdk":{"version":"8.0.425","rollForward":"latestMajor"}}"#,
-    r#"{"sdk":{"version":"9.0.100","rollForward":"latestFeature"}}"#,
+const PINS: [Pin; 5] = [
+    Pin {
+        text: "{}",
+        modelled: true,
+    },
+    Pin {
+        text: r#"{"sdk":{"version":"10.0.401","rollForward":"disable"}}"#,
+        modelled: true,
+    },
+    Pin {
+        text: r#"{"sdk":{"version":"8.0.425","rollForward":"latestMajor"}}"#,
+        modelled: true,
+    },
+    Pin {
+        text: r#"{"sdk":{"version":"9.0.100","rollForward":"latestFeature"}}"#,
+        modelled: true,
+    },
     // An exact pin whose only match is a case variant of an ordinary
     // directory, which a case-insensitive volume finds.
-    r#"{"sdk":{"version":"11.0.100-RC.10","rollForward":"disable"}}"#,
+    Pin {
+        text: r#"{"sdk":{"version":"11.0.100-RC.10","rollForward":"disable"}}"#,
+        modelled: false,
+    },
 ];
+
+/// Each pin of [`PINS`] is modelled exactly where it says: the grid requires
+/// the canonical name to commit under the pins stated as modelled, so a
+/// parser that came to refuse one fails here, not by grading nothing.
+#[test]
+fn each_pin_is_modelled_exactly_where_it_says() {
+    for pin in PINS {
+        assert_eq!(
+            borzoi_msbuild::parse_global_json(pin.text).is_ok(),
+            pin.modelled,
+            "{}",
+            pin.text
+        );
+    }
+}
 
 /// A dotnet root at `fake` that hostfxr resolves among: the muxer copied,
 /// everything but `sdk/` linked, and an `sdk/` of the [`ORDINARY`]
@@ -1081,7 +1120,7 @@ fn every_stray_sdk_directory_is_graded() {
 /// `pins`: where we select a directory it must be hostfxr's, where we find
 /// none hostfxr must run none, and a decline (`UnsupportedLayout`) makes no
 /// claim. The declines where hostfxr runs one are printed, as their cost.
-fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
+fn grade_directory_names(bases: &[&str], pins: &[Pin]) {
     let real = PathBuf::from(
         std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
     );
@@ -1102,7 +1141,7 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
         .flat_map(|name| {
             [true, false]
                 .into_iter()
-                .flat_map(move |dll| pins.iter().map(move |pin| (name.clone(), dll, *pin)))
+                .flat_map(move |dll| pins.iter().map(move |pin| (name.clone(), dll, pin.text)))
         })
         .collect();
     const WORKERS: usize = 8;
@@ -1213,25 +1252,21 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
         violations.join("\n")
     );
     // The stray base spelt plainly, the canonical name, must commit under
-    // every pin the parser accepts. This grades only those pins: that
-    // `parse_global_json` accepts `{}` and the ordinary pins is held by the
-    // crate's unit tests (`sdk_resolver::global_json::tests`'
-    // `empty_object_yields_no_settings`, `parses_all_three_fields` and
-    // `roll_forward_is_case_insensitive`), not here (#1271).
+    // every pin stated as modelled, and decline under every other: what each
+    // pin states is held to `parse_global_json` by
+    // `each_pin_is_modelled_exactly_where_it_says`.
     for &base in bases {
-        for &pin in pins {
-            if borzoi_msbuild::parse_global_json(pin).is_err() {
-                continue;
-            }
+        for pin in pins {
             let case = results
                 .iter()
-                .find(|case| case.stray == base && case.dll && case.pin == pin)
+                .find(|case| case.stray == base && case.dll && case.pin == pin.text)
                 .expect("each base is among its own spellings");
-            assert!(
-                case.ours.is_ok()
-                    || matches!(case.ours, Err(SdkResolveError::VersionNotSatisfied { .. })),
-                "the canonical name {base} under {pin} declined: {:?}",
-                case.ours
+            let committed = case.ours.is_ok()
+                || matches!(case.ours, Err(SdkResolveError::VersionNotSatisfied { .. }));
+            assert_eq!(
+                committed, pin.modelled,
+                "the canonical name {base} under {}: {:?}",
+                pin.text, case.ours
             );
         }
     }
