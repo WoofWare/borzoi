@@ -936,8 +936,11 @@ pub trait Context:
 
     /// An expression statement printed in parentheses
     /// ([`needs_parentheses`]): a builder's checker refuses it ("this
-    /// construct is ambiguous"), and a list's does in a comprehension before
-    /// implicit yields.
+    /// construct is ambiguous", FS0792) but, from F# 5.0 and with a builder
+    /// that has `BindReturn`, between a `let!` and a last `return`; and a
+    /// list's does in a comprehension before implicit yields (FS0793). The
+    /// gate is unavailable in a builder, as which builder it is is name
+    /// resolution's business.
     type ParenExpr<V: Version>: Gate;
 
     /// Whether the body is in braces, where F# reads a first statement
@@ -992,27 +995,19 @@ pub enum ListBody<V: Version> {
 /// A comprehension: a list's statements, which F# must not read as a
 /// literal's elements ([`ListComp::new`]). Before implicit yields (F# 4.7)
 /// F#'s checker reads an `if` that yields nothing among expression
-/// statements as a literal's element too, and refuses it (FS0035), so such a
-/// body has no spelling there; in parentheses the `if` is an element of
-/// [`ListBody::Elements`].
+/// statements as a literal's element too, and refuses it (FS0035), which is
+/// the compiler's to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListComp<V: Version>(Comp<V, InCollection>);
 
 impl<V: Version> ListComp<V> {
-    /// `comp` as a comprehension, or `comp` back if F# at `V` would read it
-    /// as a literal's elements.
+    /// `comp` as a comprehension, or `comp` back if F# would read it as a
+    /// literal's elements, which is [`ListBody::Elements`]'s.
     pub fn new(comp: Comp<V, InCollection>) -> Result<Self, Box<Comp<V, InCollection>>> {
         if is_literal_shaped(&comp) {
             return Err(Box::new(comp));
         }
         Ok(ListComp(comp))
-    }
-
-    /// `comp` as a comprehension, unchecked, so an oracle can print a body
-    /// [`ListComp::new`] refuses and show that F# refuses it too.
-    #[cfg(feature = "test-support")]
-    pub fn unchecked(comp: Comp<V, InCollection>) -> Self {
-        ListComp(comp)
     }
 
     pub fn comp(&self) -> &Comp<V, InCollection> {
@@ -1024,54 +1019,18 @@ impl<V: Version> ListComp<V> {
     }
 }
 
-/// Whether F# at `V` reads `comp`, printed, as a literal's elements: no
-/// binding, and every statement an expression other than a bare `do` or,
-/// before implicit yields, an `if` that yields nothing (FCS's
+/// Whether F# reads `comp`, printed, as a literal's elements: no binding,
+/// and every statement an expression other than a bare `do` (FCS's
 /// `IsSimpleSemicolonSequenceElement`).
 fn is_literal_shaped<V: Version>(comp: &Comp<V, InCollection>) -> bool {
-    let deprecated_if = V::ImplicitYield::WITNESS.is_none();
     let simple = |s: &Stmt<V, InCollection>| match s {
         Stmt::Expr(e) => !matches!(e.expr(), Expr::Do(_)),
-        Stmt::IfThenElse { .. } => deprecated_if && yield_free_stmt(s),
         _ => false,
     };
     comp.init
         .iter()
         .all(|item| matches!(item, CompItem::Stmt(s) if simple(s)))
         && simple(&comp.last)
-}
-
-/// Whether `comp` has no `yield`, as F# before implicit yields reckoned it
-/// (its `YieldFree`, the only version that asks), which counts `yield!` and a
-/// bare `do` as yielding.
-fn yield_free<V: Version, K: Context>(comp: &Comp<V, K>) -> bool {
-    comp.init.iter().all(|item| match item {
-        CompItem::Stmt(s) => yield_free_stmt(s),
-        _ => true,
-    }) && yield_free_stmt(&comp.last)
-}
-
-fn yield_free_stmt<V: Version, K: Context>(s: &Stmt<V, K>) -> bool {
-    let clauses = |cs: &Vec1<CompClause<V, K>>| cs.as_slice().iter().all(|c| yield_free(&c.body));
-    match s {
-        Stmt::Yield(_) | Stmt::YieldFrom(_) => false,
-        Stmt::Expr(e) => !matches!(e.expr(), Expr::Do(_)),
-        Stmt::DoBang { .. } | Stmt::Return { .. } | Stmt::ReturnFrom { .. } => true,
-        Stmt::IfThenElse {
-            then_branch,
-            else_branch,
-            ..
-        } => yield_free(then_branch) && else_branch.as_deref().is_none_or(yield_free),
-        Stmt::Match { clauses: cs, .. } | Stmt::MatchBang { clauses: cs, .. } => clauses(cs),
-        Stmt::While { body, .. }
-        | Stmt::WhileBang { body, .. }
-        | Stmt::For { body, .. }
-        | Stmt::ForEach { body, .. }
-        | Stmt::TryFinally { body, .. } => yield_free(body),
-        Stmt::TryWith {
-            body, clauses: cs, ..
-        } => yield_free(body) && clauses(cs),
-    }
 }
 
 /// A computation expression's body: statements and bindings one after
@@ -1190,9 +1149,20 @@ pub struct AndBang<V: Version> {
 /// An expression statement's expression. One that bare F# would not read as
 /// an expression statement ([`needs_parentheses`]) is printed in
 /// parentheses, which only some contexts and versions accept
-/// ([`Context::ParenExpr`]); [`StmtExpr::new`] refuses it elsewhere. An
+/// ([`Context::ParenExpr`]): elsewhere F# refuses them (FS0792 in a builder,
+/// but from F# 5.0 between a `let!` and a last `return` of a builder with
+/// `BindReturn`; FS0793 in a list before F# 4.7), which is the compiler's to
+/// report. An
 /// `if`, `match`, `let`, `try`, loop or sequence written as the statement
 /// instead (an `if` statement of expression statements) means the same.
+///
+/// [`StmtExpr::new`] refuses two expressions where the context refuses the
+/// parentheses: `a = b` in a builder and `e : t`. F# takes both bare after a
+/// binding (`builder { let k = a` then `k = b }`), so a program F# accepts
+/// has no spelling the printer writes: it writes them in parentheses, which
+/// F# refuses (#1023, item 3). Between a `let!` and a last `return` of a
+/// builder with `BindReturn`, from F# 5.0, F# takes the parentheses too, so
+/// the refusal is wider than it need be there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StmtExpr<V: Version, K: Context> {
     expr: Expr<V>,
@@ -1200,10 +1170,16 @@ pub struct StmtExpr<V: Version, K: Context> {
 }
 
 impl<V: Version, K: Context> StmtExpr<V, K> {
-    /// `expr` as a statement, or `expr` back if it needs parentheses and `K`
-    /// at `V` refuses them.
+    /// `expr` as a statement, or `expr` back if it is `a = b` in a builder
+    /// or `e : t`, and `K` at `V` refuses the parentheses the printer writes
+    /// around it.
     pub fn new(expr: Expr<V>) -> Result<Self, Expr<V>> {
-        if needs_parentheses::<V, K>(&expr) && K::ParenExpr::<V>::WITNESS.is_none() {
+        let no_spelling = match &expr {
+            Expr::Typed { .. } => true,
+            Expr::Infix { op, .. } => K::BRACED && op.operator().as_str() == "=",
+            _ => false,
+        };
+        if no_spelling && K::ParenExpr::<V>::WITNESS.is_none() {
             return Err(expr);
         }
         Ok(StmtExpr {

@@ -415,7 +415,8 @@ fn rows() -> Vec<Row> {
             PATTERNS,
             "let f v = match v with Ap (:? int) z -> z\n",
         ),
-        // is_literal_shaped, each half.
+        // A list body of a literal's elements, and one with an `if` that F#
+        // before 4.7 reads as a literal's elements.
         row("is_literal_shaped: elements", "let l = [ 1; 2 ]\n"),
         row(
             "is_literal_shaped: an if before implicit yields",
@@ -457,6 +458,11 @@ fn rows() -> Vec<Row> {
             "StmtExpr: a = b bare after a let in a builder",
             PRELUDE,
             "let res =\n    builder {\n        let k = a\n        k = b\n    }\n",
+        ),
+        row_after(
+            "StmtExpr: e : t bare after a let in a list",
+            PRELUDE,
+            "let l : int list =\n    [ let k = 0\n      k : int ]\n",
         ),
         row_after(
             "StmtExpr: e : t bare after a let in a builder",
@@ -920,6 +926,13 @@ fn rows() -> Vec<Row> {
             PRELUDE,
             &format!(
                 "let res =\n    builder {{\n        ({in_builder})\n        return e\n    }}\n"
+            ),
+        ));
+        rows.push(row_after(
+            &format!("needs_parentheses: {form} between a let! and a return in a builder"),
+            PRELUDE,
+            &format!(
+                "let res =\n    builder {{\n        let! k = e\n        ({in_builder})\n        return e\n    }}\n"
             ),
         ));
         rows.push(row_after(

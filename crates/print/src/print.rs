@@ -9,7 +9,7 @@
 //!   a control construct in parentheses there, so statements are bare and only
 //!   their operands are parenthesised. An expression statement is bare too,
 //!   unless bare F# would read it otherwise (an `if` as the statement, `a = b`
-//!   in a builder's braces as a record's field), which only a list takes in
+//!   in a builder's braces as a record's field), in which case it keeps its
 //!   parentheses ([`crate::tree::needs_parentheses`]).
 //! * Every expression is on one line, so the only columns the offside rule sees
 //!   are the starts of declaration lines. A construct that pushes an offside
@@ -742,7 +742,8 @@ impl Printer {
         match s {
             // Bare, or a builder's checker refuses it as ambiguous; one F#
             // would not read bare as an expression statement keeps its
-            // parentheses where the context accepts them.
+            // parentheses, which F# refuses where the context does not take
+            // them.
             Stmt::Expr(e) => {
                 if needs_parentheses::<V, K>(e.expr()) {
                     self.expr(e.expr());
@@ -1915,9 +1916,32 @@ mod tests {
             then_branch: Box::new(name("a")),
             else_branch: Some(Box::new(name("b"))),
         };
-        // In a builder it would be refused, and bare it would be the `if`
-        // statement.
-        assert!(StmtExpr::<InBuilder>::new(if_expr.clone()).is_err());
+        // In a builder it is taken, and printed in parentheses, which F#
+        // refuses there (FS0792); bare it would be the `if` statement.
+        let in_builder = StmtExpr::<InBuilder>::new(if_expr.clone()).expect("any expression");
+        assert_eq!(
+            let_x(computation(Comp {
+                init: Vec::new(),
+                last: Stmt::Expr(in_builder),
+            })),
+            "let x = (async { (if (c) then (a) else (b)) })\n"
+        );
+        // `a = b` and `e : t` are refused there: F# takes them bare after a
+        // binding, and refuses the parentheses the printer writes.
+        let equality = Expr::Infix {
+            op: crate::names::InfixOperator::new(
+                crate::names::Operator::new("=").expect("an operator"),
+            )
+            .expect("an infix operator"),
+            lhs: Box::new(name("a")),
+            rhs: Box::new(name("b")),
+        };
+        assert!(StmtExpr::<InBuilder>::new(equality).is_err());
+        let typed = Expr::Typed {
+            expr: Box::new(name("e")),
+            ty: crate::tree::Type::Name(LongIdent::single(id("obj"))),
+        };
+        assert!(StmtExpr::<InBuilder>::new(typed).is_err());
         let comprehension = Expr::List(Some(Box::new(list_comp(CollectionComp {
             init: vec![ListItem::Stmt(ListStmt::Expr(stmt_expr(if_expr)))],
             last: ListStmt::Yield(name("d")),

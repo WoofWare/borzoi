@@ -371,26 +371,36 @@ SidesBindDifferently at Params @ 7.0	text=FS0018; ours=built; printing=FS0018, r
 SidesBindDifferently at Params @ 8.0	text=FS0018; ours=built; printing=FS0018, reads back
 SidesBindDifferently at Params @ 9.0	text=FS0018; ours=built; printing=FS0018, reads back
 SidesBindDifferently at Params @ preview	text=FS0018; ours=built; printing=FS0018, reads back
-StmtExpr: a = b bare after a let in a builder @ 10.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 11.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 4.6	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 4.7	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 5.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 6.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 7.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 8.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ 9.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: a = b bare after a let in a builder @ preview	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 10.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 11.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 4.6	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 4.7	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 5.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 6.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 7.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 8.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ 9.0	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
-StmtExpr: e : t bare after a let in a builder @ preview	text=accepted; ours=declined(comp: statement-shaped expression in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 10.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 11.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 4.6	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 4.7	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 5.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 6.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 7.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 8.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ 9.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: a = b bare after a let in a builder @ preview	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 10.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 11.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 4.6	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 4.7	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 5.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 6.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 7.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 8.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ 9.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a builder @ preview	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+StmtExpr: e : t bare after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+StmtExpr: e : t bare after a let in a list @ 4.6	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+StmtExpr: e : t bare after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+StmtExpr: e : t bare after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+StmtExpr: e : t bare after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+StmtExpr: e : t bare after a let in a list @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+StmtExpr: e : t bare after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+StmtExpr: e : t bare after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+StmtExpr: e : t bare after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
 UndeclaredTypar in a union @ 10.0	text=FS0039; ours=built; printing=FS0039, reads back
 UndeclaredTypar in a union @ 11.0	text=FS0039; ours=built; printing=FS0039, reads back
 UndeclaredTypar in a union @ 4.6	text=FS0039; ours=built; printing=FS0039, reads back
@@ -683,7 +693,7 @@ distinct names: a type beside a module of its name @ 9.0	text=accepted; ours=bui
 distinct names: a type beside a module of its name @ preview	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-is_literal_shaped: an if before implicit yields @ 4.6	text=FS0035; ours=declined(list: a literal with an `if` before implicit yields)
+is_literal_shaped: an if before implicit yields @ 4.6	text=FS0035; ours=built; printing=FS0035, reads back
 is_literal_shaped: an if before implicit yields @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1631,19 +1641,19 @@ local: one name twice @ 7.0	text=FS0037; ours=declined(local binding: a group F#
 local: one name twice @ 8.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
 local: one name twice @ 9.0	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
 local: one name twice @ preview	text=FS0037; ours=declined(local binding: a group F# refuses in an expression)
-needs_parentheses: ( * ) after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: ( * ) after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: ( * ) after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: ( * ) after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: ( * ) after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: ( * ) after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1651,19 +1661,29 @@ needs_parentheses: ( * ) after a let in a list @ 7.0	text=accepted; ours=built; 
 needs_parentheses: ( * ) after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: ( * ) first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: ( * ) first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: ( * ) between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: ( * ) between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: ( * ) between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: ( * ) first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: ( * ) first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: ( * ) first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: ( * ) first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: ( * ) first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: ( * ) first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1671,19 +1691,19 @@ needs_parentheses: ( * ) first in a list @ 7.0	text=accepted; ours=built; printi
 needs_parentheses: ( * ) first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: ( * ) first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: annotation after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: annotation after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation after a let in a builder @ preview	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
 needs_parentheses: annotation after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: annotation after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: annotation after a let in a list @ 4.6	text=FS0793; ours=declined(comp: `a = b` or `e : t` in parentheses)
 needs_parentheses: annotation after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1691,19 +1711,29 @@ needs_parentheses: annotation after a let in a list @ 7.0	text=accepted; ours=bu
 needs_parentheses: annotation after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: annotation first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: annotation first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 10.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 11.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 4.6	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 4.7	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 5.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 6.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 7.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 8.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ 9.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation between a let! and a return in a builder @ preview	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 10.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 11.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 4.6	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 4.7	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 5.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 6.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 7.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 8.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ 9.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: annotation first in a builder @ preview	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
 needs_parentheses: annotation first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: annotation first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: annotation first in a list @ 4.6	text=FS0793; ours=declined(comp: `a = b` or `e : t` in parentheses)
 needs_parentheses: annotation first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1711,16 +1741,16 @@ needs_parentheses: annotation first in a list @ 7.0	text=accepted; ours=built; p
 needs_parentheses: annotation first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: annotation first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: equality after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: equality after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality after a let in a builder @ preview	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
 needs_parentheses: equality after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: equality after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 needs_parentheses: equality after a let in a list @ 4.6	text=FS0793; ours=built; printing=accepted, reads back
@@ -1731,16 +1761,26 @@ needs_parentheses: equality after a let in a list @ 7.0	text=accepted; ours=buil
 needs_parentheses: equality after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: equality after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: equality after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: equality first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: equality first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 10.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 11.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 4.6	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 4.7	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 5.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 6.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 7.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 8.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ 9.0	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality between a let! and a return in a builder @ preview	text=accepted; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 10.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 11.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 4.6	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 4.7	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 5.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 6.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 7.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 8.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ 9.0	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
+needs_parentheses: equality first in a builder @ preview	text=FS0792; ours=declined(comp: `a = b` or `e : t` in parentheses)
 needs_parentheses: equality first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: equality first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 needs_parentheses: equality first in a list @ 4.6	text=FS0793; ours=built; printing=accepted, reads back
@@ -1751,19 +1791,19 @@ needs_parentheses: equality first in a list @ 7.0	text=accepted; ours=built; pri
 needs_parentheses: equality first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: equality first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: equality first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: for after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: for after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: for after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: for after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1771,19 +1811,29 @@ needs_parentheses: for after a let in a list @ 7.0	text=accepted; ours=built; pr
 needs_parentheses: for after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: for first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: for between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: for first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: for first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: for first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1791,19 +1841,19 @@ needs_parentheses: for first in a list @ 7.0	text=accepted; ours=built; printing
 needs_parentheses: for first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: for in after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for in after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: for in after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: for in after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for in after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: for in after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1811,19 +1861,29 @@ needs_parentheses: for in after a let in a list @ 7.0	text=accepted; ours=built;
 needs_parentheses: for in after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: for in first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: for in first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for in between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for in between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: for in between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for in between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for in between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for in between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for in between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for in between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: for in first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: for in first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: for in first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: for in first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: for in first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: for in first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1831,19 +1891,19 @@ needs_parentheses: for in first in a list @ 7.0	text=accepted; ours=built; print
 needs_parentheses: for in first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: for in first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: if after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: if after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: if after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: if after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: if after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: if after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1851,19 +1911,29 @@ needs_parentheses: if after a let in a list @ 7.0	text=accepted; ours=built; pri
 needs_parentheses: if after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: if first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: if first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: if between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: if between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: if between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: if between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: if between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: if between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: if between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: if between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: if first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: if first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: if first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: if first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: if first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: if first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1871,19 +1941,19 @@ needs_parentheses: if first in a list @ 7.0	text=accepted; ours=built; printing=
 needs_parentheses: if first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: if first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: let after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: let after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: let after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: let after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: let after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: let after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1891,19 +1961,29 @@ needs_parentheses: let after a let in a list @ 7.0	text=accepted; ours=built; pr
 needs_parentheses: let after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: let first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: let first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: let between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: let between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: let between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: let between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: let between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: let between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: let between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: let between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: let first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: let first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: let first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: let first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: let first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: let first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1911,19 +1991,19 @@ needs_parentheses: let first in a list @ 7.0	text=accepted; ours=built; printing
 needs_parentheses: let first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: let first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: match after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: match after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: match after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: match after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: match after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: match after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1931,19 +2011,29 @@ needs_parentheses: match after a let in a list @ 7.0	text=accepted; ours=built; 
 needs_parentheses: match after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: match first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: match first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: match between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: match between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: match between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: match between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: match between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: match between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: match between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: match between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: match first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: match first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: match first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: match first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: match first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: match first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1951,19 +2041,19 @@ needs_parentheses: match first in a list @ 7.0	text=accepted; ours=built; printi
 needs_parentheses: match first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: match first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: sequence after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: sequence after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: sequence after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: sequence after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: sequence after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: sequence after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1971,19 +2061,29 @@ needs_parentheses: sequence after a let in a list @ 7.0	text=accepted; ours=buil
 needs_parentheses: sequence after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: sequence first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: sequence first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: sequence between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: sequence between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: sequence between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: sequence first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: sequence first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: sequence first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: sequence first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: sequence first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: sequence first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1991,19 +2091,19 @@ needs_parentheses: sequence first in a list @ 7.0	text=accepted; ours=built; pri
 needs_parentheses: sequence first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: sequence first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: try finally after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try finally after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: try finally after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: try finally after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try finally after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: try finally after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -2011,19 +2111,29 @@ needs_parentheses: try finally after a let in a list @ 7.0	text=accepted; ours=b
 needs_parentheses: try finally after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: try finally first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try finally first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try finally between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: try finally between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try finally between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try finally first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try finally first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: try finally first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: try finally first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try finally first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: try finally first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -2031,19 +2141,19 @@ needs_parentheses: try finally first in a list @ 7.0	text=accepted; ours=built; 
 needs_parentheses: try finally first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try finally first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: try with after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try with after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: try with after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: try with after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try with after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: try with after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -2051,19 +2161,29 @@ needs_parentheses: try with after a let in a list @ 7.0	text=accepted; ours=buil
 needs_parentheses: try with after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: try with first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: try with first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try with between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try with between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: try with between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try with between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try with between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try with between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try with between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try with between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: try with first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: try with first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: try with first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: try with first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: try with first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: try with first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -2071,19 +2191,19 @@ needs_parentheses: try with first in a list @ 7.0	text=accepted; ours=built; pri
 needs_parentheses: try with first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: try with first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: while after a let in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while after a let in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: while after a let in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while after a let in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: while after a let in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while after a let in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: while after a let in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: while after a let in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: while after a let in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while after a let in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while after a let in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
@@ -2091,19 +2211,29 @@ needs_parentheses: while after a let in a list @ 7.0	text=accepted; ours=built; 
 needs_parentheses: while after a let in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while after a let in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while after a let in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-needs_parentheses: while first in a builder @ 10.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 11.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 4.6	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 4.7	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 5.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 6.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 7.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 8.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ 9.0	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
-needs_parentheses: while first in a builder @ preview	text=FS0792; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: while between a let! and a return in a builder @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: while between a let! and a return in a builder @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+needs_parentheses: while between a let! and a return in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while between a let! and a return in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while between a let! and a return in a builder @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: while between a let! and a return in a builder @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: while between a let! and a return in a builder @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: while between a let! and a return in a builder @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: while between a let! and a return in a builder @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: while between a let! and a return in a builder @ preview	text=accepted; ours=built; printing=accepted, reads back
+needs_parentheses: while first in a builder @ 10.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 11.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 4.6	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 4.7	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 5.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 6.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 7.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 8.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ 9.0	text=FS0792; ours=built; printing=FS0792, reads back
+needs_parentheses: while first in a builder @ preview	text=FS0792; ours=built; printing=FS0792, reads back
 needs_parentheses: while first in a list @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while first in a list @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-needs_parentheses: while first in a list @ 4.6	text=FS0793; ours=declined(comp: statement-shaped expression in parentheses)
+needs_parentheses: while first in a list @ 4.6	text=FS0793; ours=built; printing=FS0793, reads back
 needs_parentheses: while first in a list @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while first in a list @ 5.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while first in a list @ 6.0	text=accepted; ours=built; printing=accepted, reads back
