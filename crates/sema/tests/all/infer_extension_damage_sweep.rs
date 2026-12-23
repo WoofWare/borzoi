@@ -34,13 +34,26 @@
 //!    introduces a declaration (`open`, `member`) removes the declaration, so
 //!    those deletions are property 2's alone.
 //!
+//! 4. **The next file** ([`sampled_next_file`]). Each case is also the first
+//!    file of a two-file project whose second is its clean seed's [`reader`],
+//!    which opens what the seed declares and repeats its extension calls.
+//!    FCS checks the pair as one project (the resident `census-project`
+//!    request), and wherever it binds a use in the reader to an extension
+//!    member, the reader's gate declines that name in that call shape: the
+//!    first file's names, damage included, reach the next file through the
+//!    fold. The pair is folded cold and also reached from the clean seed's
+//!    pair by editing the first file, folded incrementally, which must equal
+//!    the cold fold. Each pair is its own project: packed into one Compile
+//!    list, damaged headers and `[<AutoOpen>]` modules would leak between
+//!    them.
+//!
 //! The ordinary suite runs every seed unperturbed and a fixed sample of the
-//! perturbations ([`SAMPLE`]); [`full_sweep`] (ignored, a pre-push gate) runs
-//! them all.
+//! perturbations ([`SAMPLE`]); [`full_sweep`] and [`full_sweep_next_file`]
+//! (ignored, a pre-push gate) run them all.
 
 use borzoi_sema::FcsRange as _;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_assembly::op_name::compile_op_name;
@@ -50,11 +63,12 @@ use borzoi_oracle_harness::fcs_position::LineIndex;
 use borzoi_oracle_harness::par_map::par_map;
 use borzoi_sema::{
     AssemblyEnv, ExtensionNames, ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery,
-    qualified_names, resolve_project_files,
+    qualified_names, resolve_project_files, resolve_project_files_incremental,
 };
 
 use crate::common::{
-    CensusUse, FileCensus, fixture_tree, full_bcl_env, invoke_fcs_dump_census, parse_census_jsonl,
+    CensusUse, FileCensus, fixture_tree, full_bcl_env, invoke_fcs_dump_census,
+    invoke_fcs_dump_census_project_resident, parse_census_jsonl,
 };
 
 /// How many perturbed cases the ordinary suite checks, about.
@@ -217,9 +231,10 @@ fn fnv(text: &str) -> u64 {
 
 /// The env built from exactly the references the census checked every case
 /// against, so the gate cannot miss an extension FCS reads in an assembly
-/// the env lacks, nor see one FCS cannot.
+/// the env lacks, nor see one FCS cannot. One env is built for each reference
+/// set a census reports, once a run.
 fn oracle_env(census: &[FileCensus]) -> &'static AssemblyEnv {
-    static ENV: OnceLock<(Vec<String>, AssemblyEnv)> = OnceLock::new();
+    static ENVS: Mutex<Vec<(Vec<String>, &'static AssemblyEnv)>> = Mutex::new(Vec::new());
     let sets: BTreeSet<&Vec<String>> = census
         .iter()
         .filter(|f| f.ok)
@@ -236,7 +251,11 @@ fn oracle_env(census: &[FileCensus]) -> &'static AssemblyEnv {
         sets.len()
     );
     let paths = (*sets.first().expect("one set")).clone();
-    let (built_for, env) = ENV.get_or_init(|| {
+    let mut envs = ENVS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, env)) = envs.iter().find(|(built_for, _)| *built_for == paths) {
+        return env;
+    }
+    let env: &'static AssemblyEnv = {
         let bytes: Vec<Vec<u8>> = paths
             .iter()
             .map(|p| std::fs::read(p).unwrap_or_else(|e| panic!("read reference {p}: {e}")))
@@ -248,13 +267,11 @@ fn oracle_env(census: &[FileCensus]) -> &'static AssemblyEnv {
                 Ecma335Assembly::parse(b).unwrap_or_else(|e| panic!("parse reference {p}: {e:?}"))
             })
             .collect();
-        let env = AssemblyEnv::from_views(&views).expect("an env of the census's references");
-        (paths.clone(), env)
-    });
-    assert_eq!(
-        *built_for, paths,
-        "the census's reference set moved within a run"
-    );
+        Box::leak(Box::new(
+            AssemblyEnv::from_views(&views).expect("an env of the census's references"),
+        ))
+    };
+    envs.push((paths, env));
     env
 }
 
@@ -336,10 +353,14 @@ fn member_name(text: &str) -> Option<String> {
         i += 1;
     }
     let spelled = &text[last..];
-    let name = spelled
+    let quoted = spelled
         .strip_prefix("``")
-        .and_then(|t| t.strip_suffix("``"))
-        .unwrap_or(spelled);
+        .and_then(|t| t.strip_suffix("``"));
+    // A quoted name holding a space is that text, which no operator spells.
+    if let Some(quoted) = quoted.filter(|q| q.chars().any(char::is_whitespace)) {
+        return Some(quoted.to_string());
+    }
+    let name = quoted.unwrap_or(spelled);
     if name.is_empty() || name.chars().any(char::is_whitespace) {
         return None;
     }
@@ -495,6 +516,343 @@ fn sampled_perturbations() {
 #[ignore = "every perturbation of every seed: a pre-push gate"]
 fn full_sweep() {
     check(&all_cases(&seeds()));
+}
+
+// ============================================================================
+// The next file (#864)
+// ============================================================================
+
+/// The reader of a clean seed: a second file that opens what the seed opens
+/// outside itself (an `open` whose first segment names nothing the seed
+/// declares, `System.Linq` say) and every namespace and module the seed
+/// declares ([`declared_paths`]), and makes again each extension call FCS
+/// binds in the clean seed's `let`s, each in a binding of its own. Calls only
+/// in members or nested expressions are not repeated.
+fn reader(seed: &str, clean_uses: &[CensusUse]) -> String {
+    let index = LineIndex::new(seed);
+    let lines: Vec<&str> = seed.lines().collect();
+    let mut calls: Vec<&str> = Vec::new();
+    for u in clean_uses
+        .iter()
+        .filter(|u| u.is_member && u.is_extension && !u.is_from_definition)
+    {
+        let (start, _) = u.use_range_bytes(&index);
+        let line = seed[..start].matches('\n').count();
+        let Some(rhs) = lines
+            .get(line)
+            .map(|l| l.trim())
+            .filter(|l| l.starts_with("let "))
+            .and_then(|l| l.split_once(" = "))
+            .map(|(_, rhs)| rhs)
+        else {
+            continue;
+        };
+        if !calls.contains(&rhs) {
+            calls.push(rhs);
+        }
+    }
+    let declared = declared_paths(seed);
+    let own: HashSet<&str> = declared.iter().flat_map(|p| p.split('.')).collect();
+    let mut out = String::from("module Reader\n");
+    for line in seed.lines().map(str::trim) {
+        let Some(path) = line.strip_prefix("open ") else {
+            continue;
+        };
+        let path = path.strip_prefix("type ").unwrap_or(path);
+        if path
+            .split('.')
+            .next()
+            .is_some_and(|first| !own.contains(first))
+        {
+            out.push_str(&format!("{line}\n"));
+        }
+    }
+    for path in &declared {
+        out.push_str(&format!("open {path}\n"));
+    }
+    for (k, call) in calls.iter().enumerate() {
+        out.push_str(&format!("let r{k} = {call}\n"));
+    }
+    out
+}
+
+/// Every namespace and module path a seed declares, in order: a
+/// `namespace` line, a top-level `module` header, and each `module X =`
+/// nested by its indentation in the namespace or module around it (an
+/// attribute on the line, an access modifier and `rec` set aside).
+fn declared_paths(seed: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut base: Vec<String> = Vec::new();
+    let mut nested: Vec<(usize, Vec<String>)> = Vec::new();
+    for line in seed.lines() {
+        let indent = line.len() - line.trim_start().len();
+        let mut text = line.trim();
+        // An attribute on the declaration's own line.
+        if text.starts_with("[<")
+            && let Some((_, rest)) = text.split_once(">]")
+        {
+            text = rest.trim_start();
+        }
+        let strip_rec = |rest: &str| {
+            let mut rest = rest.trim_start();
+            for modifier in ["private ", "internal ", "public ", "rec "] {
+                rest = rest.strip_prefix(modifier).unwrap_or(rest);
+            }
+            rest.trim().to_string()
+        };
+        let segments = |name: &str| name.split('.').map(str::to_string).collect::<Vec<_>>();
+        if let Some(rest) = text.strip_prefix("namespace ") {
+            base = segments(&strip_rec(rest));
+            nested.clear();
+            paths.push(base.join("."));
+        } else if let Some(rest) = text.strip_prefix("module ") {
+            let rest = strip_rec(rest);
+            if let Some(name) = rest.strip_suffix('=') {
+                while nested.last().is_some_and(|(at, _)| *at >= indent) {
+                    nested.pop();
+                }
+                let mut path = nested
+                    .last()
+                    .map_or_else(|| base.clone(), |(_, p)| p.clone());
+                path.push(name.trim().to_string());
+                paths.push(path.join("."));
+                nested.push((indent, path));
+            } else {
+                base = segments(&rest);
+                nested.clear();
+                paths.push(base.join("."));
+            }
+        }
+    }
+    paths
+}
+
+/// A two-file case: a seed, clean or perturbed, and its clean seed's reader.
+struct PairCase {
+    label: String,
+    /// The clean seed, from which the first file is reached by an edit.
+    clean: String,
+    first: String,
+    reader: String,
+}
+
+/// What grading one pair found.
+#[derive(Default)]
+struct PairGraded {
+    violations: Vec<String>,
+    /// Reader calls FCS binds to an extension.
+    calls: usize,
+    /// Whether our parser recovered from the first file.
+    recovered: bool,
+    /// Whether the incremental fold reused the reader's resolution.
+    reused_reader: bool,
+}
+
+/// Parse `sources` (file name and text, `.fs` only) as a Compile list.
+fn compile_list(sources: &[(&str, &str)]) -> Vec<ProjectFile> {
+    let parsed: Vec<(SourceFile, SyntaxRecovery)> = sources
+        .iter()
+        .map(|(_, s)| {
+            let p = parse(s);
+            let recovery = SyntaxRecovery::of(&p);
+            (
+                SourceFile::Impl(ImplFile::cast(p.root).expect("an implementation file")),
+                recovery,
+            )
+        })
+        .collect();
+    let files: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
+    let paths: Vec<std::path::PathBuf> = sources.iter().map(|(p, _)| (*p).into()).collect();
+    parsed
+        .into_iter()
+        .zip(qualified_names(&files, &paths))
+        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
+        .collect()
+}
+
+/// Grade one pair: FCS checks the two files as one project, and wherever it
+/// binds a use in the reader to an extension member, the reader's gate must
+/// decline that name in that call shape. The project is folded cold and
+/// also reached from the clean seed's project by editing the first file,
+/// folded with `resolve_project_files_incremental`, which must equal the cold
+/// fold.
+fn grade_pair(case: &PairCase) -> PairGraded {
+    let rows = [
+        ("A.fs", case.first.as_str()),
+        ("B.fs", case.reader.as_str()),
+    ];
+    let (_, written) = fixture_tree("ext_damage_next_file", &rows);
+    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let census = invoke_fcs_dump_census_project_resident(&paths);
+    let mut graded = PairGraded {
+        recovered: !parse(&case.first).errors.is_empty(),
+        ..PairGraded::default()
+    };
+    let Some(reader_census) = census.get(1).filter(|c| c.ok) else {
+        graded
+            .violations
+            .push(format!("{}: FCS did not check the reader", case.label));
+        return graded;
+    };
+    let env = oracle_env(&census[..]);
+
+    let clean_files = compile_list(&[("A.fs", &case.clean), ("B.fs", &case.reader)]);
+    let clean = resolve_project_files(&clean_files, env);
+    let mut edited = compile_list(&[("A.fs", &case.first), ("B.fs", &case.reader)]);
+    // The reader is unedited: the same tree, as an editor's fold sees it.
+    edited[1] = clean_files[1].clone();
+    let cold = resolve_project_files(&edited, env);
+    let (incremental, reused) =
+        resolve_project_files_incremental(&clean_files, &clean, &edited, env);
+    graded.reused_reader = reused[1];
+    if incremental != cold {
+        graded.violations.push(format!(
+            "{}: the incremental fold differs from the cold fold\n{}",
+            case.label, case.first
+        ));
+    }
+
+    let index = LineIndex::new(&case.reader);
+    for u in reader_census
+        .uses
+        .iter()
+        .filter(|u| u.is_member && u.is_extension && !u.is_from_definition)
+    {
+        let (start, end) = u.use_range_bytes(&index);
+        let Some(text) = case.reader.get(start..end) else {
+            continue;
+        };
+        let Some(name) = member_name(text) else {
+            continue;
+        };
+        let is_static = !u.is_instance;
+        graded.calls += 1;
+        for (fold, project) in [("cold", &cold), ("incremental", &incremental)] {
+            let declined = borzoi_sema::test_support::extension_gate_decline(
+                project.file(1),
+                env,
+                &name,
+                is_static,
+            )
+            .is_some();
+            if !declined {
+                graded.violations.push(format!(
+                    "{}: FCS binds the reader's `{text}` at {start} to an extension `{name}` \
+                     (static: {is_static}), which the {fold} fold's gate lets stand\n\
+                     {}\n--- B.fs\n{}",
+                    case.label, case.first, case.reader
+                ));
+            }
+        }
+    }
+    graded
+}
+
+/// Every case of [`all_cases`] as the first file of a two-file project whose
+/// second is its seed's reader.
+fn pair_cases(seeds: &[Seed], cases: Vec<Case>) -> Vec<PairCase> {
+    let rows: Vec<(String, &str)> = seeds
+        .iter()
+        .map(|s| (format!("{}.fs", s.name), s.source.as_str()))
+        .collect();
+    let rows_ref: Vec<(&str, &str)> = rows.iter().map(|(p, s)| (p.as_str(), *s)).collect();
+    let (_, written) = fixture_tree("ext_damage_next_file_seeds", &rows_ref);
+    let paths: Vec<_> = written.iter().map(|(p, _)| p.clone()).collect();
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
+    let readers: HashMap<&str, (String, String)> = seeds
+        .iter()
+        .map(|seed| {
+            let file = census
+                .iter()
+                .find(|c| c.path.ends_with(&format!("/{}.fs", seed.name)) && c.ok)
+                .unwrap_or_else(|| panic!("{}: FCS did not check the seed", seed.name));
+            (
+                seed.name.as_str(),
+                (seed.source.clone(), reader(&seed.source, &file.uses)),
+            )
+        })
+        .collect();
+    cases
+        .into_iter()
+        .map(|case| {
+            let seed = case.label.split('/').next().expect("a seed's name");
+            let (clean, reader) = readers[seed].clone();
+            PairCase {
+                label: case.label,
+                clean,
+                first: case.source,
+                reader,
+            }
+        })
+        .collect()
+}
+
+/// Grade every pair, and assert the claim holds on each; that each clean
+/// seed's reader that repeats a call has one FCS binds to an extension
+/// graded; that some reader after a perturbed, recovered first file has one;
+/// and that the incremental fold reused some reader.
+fn check_pairs(pairs: &[PairCase]) {
+    let mut graded = par_map(pairs.len(), |k| grade_pair(&pairs[k]));
+    for (pair, g) in pairs.iter().zip(graded.iter_mut()) {
+        let repeats = pair.reader.lines().any(|l| l.starts_with("let r"));
+        if pair.label.ends_with("/clean") && repeats && g.calls == 0 {
+            g.violations.push(format!(
+                "{}: the reader repeats a call, and none is graded\n--- B.fs\n{}",
+                pair.label, pair.reader
+            ));
+        }
+    }
+    let clean_calls: usize = pairs
+        .iter()
+        .zip(&graded)
+        .filter(|(p, _)| p.label.ends_with("/clean"))
+        .map(|(_, g)| g.calls)
+        .sum();
+    let recovered_with_calls = pairs
+        .iter()
+        .zip(&graded)
+        .filter(|(p, g)| !p.label.ends_with("/clean") && g.recovered && g.calls > 0)
+        .count();
+    let reused = graded.iter().filter(|g| g.reused_reader).count();
+    let recovered = graded.iter().filter(|g| g.recovered).count();
+    let calls: usize = graded.iter().map(|g| g.calls).sum();
+    let violations: Vec<String> = graded.into_iter().flat_map(|g| g.violations).collect();
+    eprintln!(
+        "{} pairs ({recovered} with a recovered first file, {recovered_with_calls} perturbed ones \
+         with a graded reader call; {reused} readers reused): {calls} reader calls graded \
+         ({clean_calls} after clean seeds), {} violations",
+        pairs.len(),
+        violations.len()
+    );
+    report(&violations);
+    assert!(clean_calls > 0, "no clean seed's reader has a graded call");
+    assert!(
+        recovered_with_calls > 0,
+        "no perturbed, recovered first file leaves a graded reader call"
+    );
+    assert!(reused > 0, "the incremental fold reused no reader");
+}
+
+/// The next file's gate after every seed unperturbed and a fixed sample of
+/// its perturbations, as [`sampled_perturbations`] draws them.
+#[test]
+fn sampled_next_file() {
+    let seeds = seeds();
+    let cases = all_cases(&seeds);
+    let stride = (cases.len() as u64 / SAMPLE).max(1);
+    let sample: Vec<Case> = cases
+        .into_iter()
+        .filter(|c| c.label.ends_with("/clean") || fnv(&c.label).is_multiple_of(stride))
+        .collect();
+    check_pairs(&pair_cases(&seeds, sample));
+}
+
+#[test]
+#[ignore = "every perturbation of every seed, before a reader: a pre-push gate"]
+fn full_sweep_next_file() {
+    let seeds = seeds();
+    let cases = all_cases(&seeds);
+    check_pairs(&pair_cases(&seeds, cases));
 }
 
 /// The names a token may contribute to a gate query: its text, unquoted and

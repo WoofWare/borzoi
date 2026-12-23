@@ -282,6 +282,36 @@ pub fn invoke_fcs_dump_types_project_with_refs(
         .collect()
 }
 
+/// The census of every file of `paths` (Compile order), checked by FCS as
+/// **one project**, from the resident [`file-batch`](fcs_file_batch_pool)
+/// pool (`census-project`): the per-file shape
+/// [`invoke_fcs_dump_census_project`] reports, with the `References` that
+/// [`invoke_fcs_dump_census`] reports too, without a one-shot child per
+/// project. A file whose check aborts or throws comes back with `ok` false.
+pub fn invoke_fcs_dump_census_project_resident(paths: &[&Path]) -> Vec<FileCensus> {
+    let request = serde_json::json!({
+        "kind": "census-project",
+        "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+    })
+    .to_string();
+    let line = fcs_file_batch_pool().request(&request);
+    reject_batch_error(&line, "census-project");
+    #[derive(Deserialize)]
+    struct Reply {
+        #[serde(rename = "Files")]
+        files: Vec<FileCensus>,
+    }
+    let files = serde_json::from_str::<Reply>(&line)
+        .expect("fcs-dump census-project JSON shape")
+        .files;
+    assert_eq!(
+        files.len(),
+        paths.len(),
+        "census-project answered for a different number of files"
+    );
+    files
+}
+
 /// Like [`invoke_fcs_dump`], but a check the resident handler reports as failed
 /// comes back as `Err(message)` instead of a panic — for a corpus sweep, where
 /// one file FCS cannot check is a count, not a failure of the sweep.
