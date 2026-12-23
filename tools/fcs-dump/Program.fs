@@ -25,6 +25,15 @@
 ///   ([`refuseTypeProvider`]): the CLR never unloads its design-time assembly.
 ///   A file read beside a reference (a companion of a BCL or NuGet assembly)
 ///   changing during a run is outside the precondition, and not checked.
+///
+/// **Freshness of `file-batch`.** One child answers many requests with one
+/// warm checker, so it too refuses a request whose `refs` names a file
+/// holding other bytes than when the child first read it through a request's
+/// `refs`, naming the path ([`requestReferences`]); later requests that do not
+/// name it are answered. Only the paths in a request's `refs` are held, by
+/// full path whatever their suffix. Outside the check, and so a precondition:
+/// an assembly reached only through script resolution (the SDK's references),
+/// a file beside a reference, and a file changed during a request.
 module FcsDump.Program
 
 // The FCS public tokenizer API (`FSharpLexer`, `FSharpLexerFlags`,
@@ -6961,15 +6970,6 @@ let private requireAssemblyReference (path: string) =
     with ex ->
         failwithf "reference %s is not an assembly: %s" path ex.Message
 
-/// A request's references, each held to [`requireAssemblyReference`]. A
-/// function of its own because every `let` and statement in a batch loop nests
-/// the rest of it one level deeper in the AST (see
-/// [`dropScriptRefsNamedLike`]).
-let private requestReferences (refs: string list) : string list =
-    for reference in refs do
-        requireAssemblyReference reference
-    refs
-
 /// The type a custom attribute's constructor belongs to, as (namespace,
 /// name), or `None` when the metadata does not say in a form FCS reads. FCS
 /// resolves a constructor's parent as a type reference, a type definition, a
@@ -7062,6 +7062,32 @@ let private readableReferences (projOpts: FSharpProjectOptions) : string list =
 /// case-insensitive volume, is a separate entry for FCS too, read fresh.
 let private referenceDigests = System.Collections.Generic.Dictionary<string, string>()
 
+/// The SHA-256 of the bytes of the file `path`, in hexadecimal.
+let private fileDigest (path: string) : string =
+    use stream = File.OpenRead path
+    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))
+
+/// How the bytes of a file compare with those `digests` recorded for it.
+type private ReadAgain =
+    /// The bytes recorded.
+    | Unchanged
+    /// Nothing is recorded: the bytes, by their digest, read now.
+    | FirstRead of digest: string
+    /// Other bytes than those recorded.
+    | Rewritten
+
+/// The file `path`'s bytes, compared with those `digests` holds under `key`.
+let private readAgain
+    (digests: System.Collections.Generic.Dictionary<string, string>)
+    (key: string)
+    (path: string)
+    : ReadAgain =
+    let digest = fileDigest path
+    match digests.TryGetValue key with
+    | true, seen when seen <> digest -> Rewritten
+    | true, _ -> Unchanged
+    | false, _ -> FirstRead digest
+
 /// The fixture precondition (see the module doc): refuse the request if any
 /// of `references` holds other bytes than when a request of this oracle last
 /// read it, naming the path. FCS could otherwise answer from what it kept of
@@ -7071,18 +7097,55 @@ let private referenceDigests = System.Collections.Generic.Dictionary<string, str
 /// only once it passes, so bytes already recorded need no second scan.
 let private assertFixtureReferencesUnchanged (references: string list) =
     for path in references do
-        let digest =
-            use stream = File.OpenRead path
-            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))
-        match referenceDigests.TryGetValue path with
-        | true, seen when seen <> digest ->
+        match readAgain referenceDigests path path with
+        | Rewritten ->
             failwithf
                 "reference %s holds other bytes than when this oracle last read it: a fixture reused a path, which the oracle's precondition forbids (send inputsMayChange for inputs that may change)"
                 path
-        | true, _ -> ()
-        | false, _ ->
+        | Unchanged -> ()
+        | FirstRead digest ->
             refuseTypeProvider path
             referenceDigests[path] <- digest
+
+/// The content digest each reference held when a `file-batch` request of this
+/// child first named it in its `refs`, by full path
+/// ([`Path.GetFullPath`]), so two spellings of one path are one entry. FCS
+/// keys by the path as spelled ([`referenceDigests`]), so this merges at least
+/// what FCS merges: a spelling FCS reads fresh can only be refused here, never
+/// answered from bytes FCS read under another.
+let private fileBatchReferenceDigests = System.Collections.Generic.Dictionary<string, string>()
+
+/// A `file-batch` request's references, each held to
+/// [`requireAssemblyReference`], and the request refused, naming the path, if
+/// one holds other bytes than when this child first read it through a
+/// request's `refs` ([`fileBatchReferenceDigests`]): FCS keeps what it
+/// imported from a reference keyed by its path as spelled and its
+/// modification time, or by path alone, and could answer from the old bytes.
+/// The refusal is the request's alone, and records nothing, so every later
+/// request naming the path is refused too and one that does not is answered.
+/// A reference is recorded only by a request this does not refuse. Type
+/// providers are not refused here.
+///
+/// A function of its own because every `let` and statement in a batch loop
+/// nests the rest of it one level deeper in the AST (see
+/// [`dropScriptRefsNamedLike`]).
+let private requestReferences (refs: string list) : string list =
+    for reference in refs do
+        requireAssemblyReference reference
+    let firstReads =
+        [ for reference in refs do
+              let key = Path.GetFullPath reference
+              match readAgain fileBatchReferenceDigests key reference with
+              | Rewritten ->
+                  failwithf
+                      "reference %s holds other bytes than when this file-batch child first read it as %s, so FCS may answer from the bytes it read then"
+                      reference
+                      key
+              | Unchanged -> ()
+              | FirstRead digest -> yield key, digest ]
+    for key, digest in firstReads do
+        fileBatchReferenceDigests[key] <- digest
+    refs
 
 /// The text of each source of the project-check request in progress, read
 /// once when it starts ([`checkProjectNow`]). The project-check oracles'
