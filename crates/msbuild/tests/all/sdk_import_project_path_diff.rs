@@ -369,20 +369,7 @@ fn evaluate_both_after(
     std::fs::write(&proj, &xml).expect("write project");
 
     let env = child_environment(layout);
-    let sdk_root = layout.sdk_root();
-    let resolver = |name: &str,
-                    _observer: &borzoi_msbuild::observed::Observer|
-     -> Result<SdkResolution, SdkResolveError> {
-        if name == "MySdk" {
-            Ok(SdkResolution::Single(SdkPaths {
-                root: sdk_root.clone(),
-                props: sdk_root.join("Sdk.props"),
-                targets: sdk_root.join("Sdk.targets"),
-            }))
-        } else {
-            Err(SdkResolveError::NotFound)
-        }
-    };
+    let resolver = my_sdk_resolver(layout);
     let parsed = parse_fsproj_with_imports(
         &borzoi_msbuild::ProjectFile::buffer(&proj, &xml)
             .expect("a project path spelt as its full path"),
@@ -394,6 +381,25 @@ fn evaluate_both_after(
     .unwrap_or_else(|e| panic!("our parse: {e}\n{xml}"));
     let theirs = msbuild_seen(&proj, &env);
     (xml, parsed, theirs)
+}
+
+/// The resolver both walks use: `MySdk` is `layout`'s SDK, and no other
+/// name resolves.
+fn my_sdk_resolver(
+    layout: &Layout,
+) -> impl Fn(&str, &borzoi_msbuild::observed::Observer) -> Result<SdkResolution, SdkResolveError> {
+    let sdk_root = layout.sdk_root();
+    move |name, _observer| {
+        if name == "MySdk" {
+            Ok(SdkResolution::Single(SdkPaths {
+                root: sdk_root.clone(),
+                props: sdk_root.join("Sdk.props"),
+                targets: sdk_root.join("Sdk.targets"),
+            }))
+        } else {
+            Err(SdkResolveError::NotFound)
+        }
+    }
 }
 
 /// Where we commit, MSBuild evaluates and agrees; where MSBuild fails, we
@@ -600,22 +606,22 @@ fn check_property_cases(seed: u64, cases: usize, kind: Kind) -> PropertyTally {
         let label = format!("{kind:?} seed {seed} case {case}");
         // A `\` the property supplies to a plain import meets MSBuild's Unix
         // path adjustment, which keeps or rewrites it as the first segment of
-        // the expanded path exists under MSBuild's working directory. So
-        // MSBuild runs from directories holding none and all of the
-        // generator's first segments too: an answer that moves with the
-        // directory is one we must decline.
-        let (theirs, must_commit) = match kind {
+        // the expanded path exists under MSBuild's working directory. The
+        // served walk is held to MSBuild started in the project's own folder
+        // (where `theirs` ran), and the walk given each of three starts to
+        // MSBuild started there.
+        let must_commit = match kind {
             Kind::Plain if value.contains('\\') => {
                 let expanded = attribute.replace('\\', "/").replace("$(P)", value);
-                let theirs = msbuild_seen_from_every_cwd(&layout, theirs);
-                tally.moved += usize::from(theirs.as_ref().is_err_and(|e| e.contains(MOVES)));
+                tally.moved +=
+                    usize::from(check_every_start_supplied(&layout, &label, &xml, &theirs));
                 let must_commit = in_domain
                     && (adjustment_certainly_converts(&expanded)
                         || adjustment_immaterial(&expanded));
                 tally.adjusted += usize::from(must_commit && theirs.is_ok());
-                (theirs, must_commit)
+                must_commit
             }
-            _ => (theirs, in_domain),
+            _ => in_domain,
         };
         if assert_certain_implies_exact(&label, &xml, &parsed, theirs, must_commit) {
             tally.imported += 1;
@@ -640,28 +646,50 @@ struct PropertyTally {
     moved: usize,
 }
 
-/// The mark [`msbuild_seen_from_every_cwd`] puts on an answer that moves.
-const MOVES: &str = "MSBuild's answer moves with its working directory";
-
-/// MSBuild's `Seen` for the plain project in `layout`'s SDK directory, given
-/// `from_project_dir` (its answer run from there), run again from directories
-/// holding none and all of the generator's first segments. Answers that
-/// differ are an `Err`, which the walk must decline as it declines a failure.
-fn msbuild_seen_from_every_cwd(
+/// The plain project `xml` in `layout`'s SDK directory, evaluated by the walk
+/// with each of three startup directories supplied and held to MSBuild
+/// started there: the project's own folder (`from_project_dir`, MSBuild's
+/// answer run from there), and directories holding none and all of the
+/// generator's first segments. Returns whether MSBuild's answer moves with
+/// the directory.
+fn check_every_start_supplied(
     layout: &Layout,
-    from_project_dir: Result<String, String>,
-) -> Result<String, String> {
+    label: &str,
+    xml: &str,
+    from_project_dir: &Result<String, String>,
+) -> bool {
     let proj = layout.sdk_root().join("p.proj");
     let env = child_environment(layout);
-    let mut answers = vec![from_project_dir];
-    for cwd in [layout.empty_cwd(), layout.full_cwd()] {
-        answers.push(msbuild_seen_from(&proj, &env, &cwd));
+    let resolver = my_sdk_resolver(layout);
+    let file = borzoi_msbuild::ProjectFile::buffer(&proj, xml)
+        .expect("a project path spelt as its full path");
+    let mut moved = false;
+    for start in [layout.sdk_root(), layout.empty_cwd(), layout.full_cwd()] {
+        let theirs = if start == layout.sdk_root() {
+            from_project_dir.clone()
+        } else {
+            msbuild_seen_from(&proj, &env, &start)
+        };
+        moved |= theirs != *from_project_dir;
+        let (parsed, _) = borzoi_msbuild::test_support::parse_fsproj_reads(
+            &file,
+            &HashMap::new(),
+            &env,
+            Some(&resolver),
+            None,
+            Some(&start),
+            &borzoi_msbuild::test_support::ReadProbe::default(),
+        )
+        .unwrap_or_else(|e| panic!("our parse: {e}\n{xml}"));
+        assert_certain_implies_exact(
+            &format!("{label}, started in {}", start.display()),
+            xml,
+            &parsed,
+            theirs,
+            false,
+        );
     }
-    if answers.iter().all(|a| *a == answers[0]) {
-        answers.swap_remove(0)
-    } else {
-        Err(format!("{MOVES}: {answers:#?}"))
-    }
+    moved
 }
 
 #[test]
@@ -703,8 +731,10 @@ fn an_absolute_path_through_a_property_is_appended_to_the_sdk_directory() {
 /// A plain import of a path whose `\` a property supplies, from the SDK
 /// directory (which holds `sub/`), with MSBuild run from there, from an empty
 /// directory and from one holding every first segment. Each case says whether
-/// MSBuild's answer moves with its working directory, and whether the walk
-/// must commit (the adjustment rewrites whatever the directory holds).
+/// MSBuild's answer moves with its working directory, and whether the served
+/// walk, held to MSBuild run from the project's folder, must commit (the
+/// adjustment rewrites whatever the directory holds). The walk given each
+/// start is held to MSBuild run there.
 #[test]
 fn a_backslash_a_property_supplies_is_adjusted_as_msbuild_does() {
     let layout = Layout::new();
@@ -749,11 +779,10 @@ fn a_backslash_a_property_supplies_is_adjusted_as_msbuild_does() {
         let prelude = format!("  <PropertyGroup><P>{value}</P></PropertyGroup>\n");
         let imports: Vec<String> = imports.iter().map(|i| (*i).to_string()).collect();
         let (xml, parsed, theirs) = evaluate_both_after(&layout, Kind::Plain, &prelude, &imports);
-        let theirs = msbuild_seen_from_every_cwd(&layout, theirs);
         assert_eq!(
-            theirs.as_ref().is_err_and(|e| e.contains(MOVES)),
+            check_every_start_supplied(&layout, value, &xml, &theirs),
             moves,
-            "{value}: {theirs:?}"
+            "{value}: whether MSBuild's answer moves; from the project's folder {theirs:?}"
         );
         assert_certain_implies_exact(value, &xml, &parsed, theirs, must_commit);
     }
