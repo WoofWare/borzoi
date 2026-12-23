@@ -2672,14 +2672,32 @@ fn ok_response<T: serde::Serialize>(id: RequestId, value: &T) -> Response {
     }
 }
 
-fn references_response(id: RequestId, value: &Option<Vec<lsp_types::Location>>) -> Response {
+/// The response to find-references: its list; `null` where the document's
+/// text is not the request's to read
+/// ([`crate::handlers::references::UsesUnknown::NoText`]); and `[]` for
+/// every other reason there is no list.
+fn references_response(
+    id: RequestId,
+    answer: &Result<Vec<lsp_types::Location>, crate::handlers::references::UsesUnknown>,
+) -> Response {
+    use crate::handlers::references::UsesUnknown;
+    let value = match answer {
+        Ok(locations) => Some(locations.as_slice()),
+        Err(UsesUnknown::NoText) => None,
+        Err(
+            UsesUnknown::Symbol(_)
+            | UsesUnknown::NoName
+            | UsesUnknown::UndecidedDefines
+            | UsesUnknown::NotAnalysed,
+        ) => Some(&[][..]),
+    };
     let _span = tracing::info_span!(
         "lsp.response_serialize",
         method = References::METHOD,
-        result_count = value.as_ref().map_or(0, Vec::len) as i64,
+        result_count = value.map_or(0, <[_]>::len) as i64,
     )
     .entered();
-    ok_response(id, value)
+    ok_response(id, &value)
 }
 
 fn err_response(id: RequestId, code: lsp_server::ErrorCode, message: String) -> Response {
@@ -2777,7 +2795,7 @@ mod tests {
 
     #[test]
     fn references_serialization_span_records_the_result_count() {
-        let locations = Some(Vec::<lsp_types::Location>::new());
+        let locations = Ok(Vec::<lsp_types::Location>::new());
 
         let (_response, trace) =
             crate::test_trace::capture(|| references_response(RequestId::from(1), &locations));

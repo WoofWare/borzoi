@@ -387,6 +387,17 @@ fn identifier_token_range(root: &SyntaxNode, byte: usize) -> Option<TextRange> {
         .map(|token| token.fcs_range())
 }
 
+impl DefinitionUnavailable {
+    /// [`Self::explain`] without its heading: the reason sentence, then the
+    /// note where there is one.
+    pub fn explain_without_heading(&self) -> String {
+        let body = self.explain();
+        body.strip_prefix("**No definition available**\n\n")
+            .expect("an explanation starts with its heading")
+            .to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

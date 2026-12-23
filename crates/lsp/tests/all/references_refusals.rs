@@ -14,6 +14,11 @@
 //! A line names the relation between the answers, never hover's sentence,
 //! so a rewording of hover's explanations moves nothing here.
 //!
+//! Wherever hover explains a cursor, the handler's own reason
+//! ([`references::handle`]) is hover's explanation without its heading,
+//! except where the cursor's file resolved alone still lists uses; those
+//! cursors are counted.
+//!
 //! The workspaces are built over an explicit [`SdkDiscoveryEnv`] with no
 //! .NET root, never the host's, so the manifest is the same on every
 //! machine.
@@ -22,6 +27,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use borzoi::handlers::references::{self, UsesUnknown};
 use borzoi::inbox::Watch;
 use borzoi::position::offset_to_position;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
@@ -29,8 +35,11 @@ use borzoi::server::{Dispatch, State, handle_request};
 use borzoi::uri::UriExt as _;
 use borzoi_oracle_harness::manifest::{Manifest, check};
 use lsp_server::{Request, RequestId};
-use lsp_types::Uri;
 use lsp_types::request::{HoverRequest, References, Request as _};
+use lsp_types::{
+    PartialResultParams, ReferenceContext, ReferenceParams, TextDocumentIdentifier,
+    TextDocumentPositionParams, Uri, WorkDoneProgressParams,
+};
 use serde_json::{Value, json};
 
 use crate::common::host_fs::HostPath as _;
@@ -344,12 +353,27 @@ impl ReferencesClass {
     }
 }
 
-/// The three answers at one cursor.
+/// How the handler's own reason stands to hover's explanation at a cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Reasoned {
+    /// Hover explains nothing here.
+    NotExplained,
+    /// The reason's text is hover's explanation without its heading.
+    Agrees,
+    /// The cursor's file resolved alone lists uses.
+    Listed,
+    /// Anything else: what the handler answered.
+    Disagrees(String),
+}
+
+/// The three answers at one cursor, and how the handler's reason stands to
+/// hover's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Answers {
     hover: HoverClass,
     with_declaration: ReferencesClass,
     without_declaration: ReferencesClass,
+    reasoned: Reasoned,
 }
 
 impl Answers {
@@ -367,10 +391,39 @@ impl Answers {
         };
         let with_declaration = references(true);
         let without_declaration = references(false);
+        let reasoned = match &hover {
+            HoverClass::Explains(explanation) => {
+                let answer = references::handle(
+                    state,
+                    ReferenceParams {
+                        text_document_position: TextDocumentPositionParams {
+                            text_document: TextDocumentIdentifier { uri: uri.clone() },
+                            position,
+                        },
+                        work_done_progress_params: WorkDoneProgressParams::default(),
+                        partial_result_params: PartialResultParams::default(),
+                        context: ReferenceContext {
+                            include_declaration: true,
+                        },
+                    },
+                );
+                match answer {
+                    Err(UsesUnknown::Symbol(unavailable))
+                        if unavailable.explain_without_heading() == *explanation =>
+                    {
+                        Reasoned::Agrees
+                    }
+                    Ok(_) => Reasoned::Listed,
+                    other => Reasoned::Disagrees(format!("{other:?}")),
+                }
+            }
+            _ => Reasoned::NotExplained,
+        };
         Answers {
             hover,
             with_declaration,
             without_declaration,
+            reasoned,
         }
     }
 
@@ -462,6 +515,32 @@ fn references_beside_hover_at_every_cursor_of_every_situation() {
             })
             .unwrap_or_else(|| panic!("{situation:?} asked {file} at {byte}"))
     };
+
+    // Wherever hover explains, the handler's reason is hover's explanation.
+    let mut agreed = 0;
+    let mut listed = 0;
+    let mut disagreed = Vec::new();
+    for (situation, cursors) in &by_situation {
+        for (file, byte, answers) in cursors {
+            match &answers.reasoned {
+                Reasoned::NotExplained => {}
+                Reasoned::Agrees => agreed += 1,
+                Reasoned::Listed => listed += 1,
+                Reasoned::Disagrees(answer) => disagreed.push(format!(
+                    "{situation:?}, {file} at {byte}: hover explains {:?}, the handler {answer}",
+                    answers.hover
+                )),
+            }
+        }
+    }
+    assert!(disagreed.is_empty(), "{}", disagreed.join("\n"));
+    assert!(agreed > 0, "no cursor where hover explains");
+    // The single-file fallback lists at no cursor hover explains here; a
+    // change that makes it list at one moves this count.
+    assert_eq!(
+        listed, 0,
+        "cursors hover explains whose file alone lists uses"
+    );
 
     // Not vacuous: the table reaches each shape it is about.
     let empty_beside = |situation: Situation, byte: usize, with: bool| {

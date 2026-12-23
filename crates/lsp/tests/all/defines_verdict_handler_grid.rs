@@ -184,7 +184,7 @@ impl Handler {
                     },
                 },
             )
-            .is_some_and(|locations| !locations.is_empty()),
+            .is_ok_and(|locations| !locations.is_empty()),
             Handler::Hover => hover::handle(
                 state,
                 HoverParams {
