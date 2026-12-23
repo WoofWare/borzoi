@@ -6470,7 +6470,8 @@ impl<'a> Resolver<'a> {
                 else {
                     return None;
                 };
-                (*at == file).then(|| Resolution::EarlierFileDecl {
+                let holds = *at == file || self.preceding.signature_of.get(&file) == Some(at);
+                holds.then(|| Resolution::EarlierFileDecl {
                     file: u32::try_from(*at).expect("more than u32::MAX files"),
                     index: *index,
                 })

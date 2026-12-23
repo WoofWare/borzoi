@@ -531,11 +531,18 @@ pub struct ProjectItems {
     /// Every earlier file's placed modules ([`PlacedDecl::Module`]), by full
     /// path: each declaring file and the module's position among its placed
     /// declarations, or `None` for a module of an implementation a signature
-    /// screens.
+    /// screens. A signature's modules are not entries at its own slot
+    /// ([`Self::remove_modules_of_last_file`]); its implementation's slot
+    /// places them, each in place of the implementation's `None`
+    /// ([`Self::place_signature_modules`]).
     pub(super) earlier_modules: HashMap<Vec<String>, Vec<Option<(usize, u32)>>>,
     /// The declaration path of each earlier file's exported item, by its
     /// handle: what a later file reads a committed item's container from.
     pub(super) item_paths: HashMap<ItemId, PathId>,
+    /// Each implementation a signature screens, to that signature's Compile
+    /// index: the file that places the modules holding the
+    /// implementation's items.
+    pub(super) signature_of: HashMap<usize, usize>,
     /// Every earlier file's type declarations' generic arities, by simple
     /// name: `Some` for each the declaring file placed, a signature-screened
     /// one included (a signature must declare a type at its
@@ -806,6 +813,57 @@ impl ProjectItems {
     /// from which [`resolve_file`](super::resolve_file) numbers the file it is about to resolve.
     pub(super) fn next_base(&self) -> u32 {
         self.count
+    }
+
+    /// Take back the module placements the file just folded made: a
+    /// signature's, which no file before its implementation sees, and no
+    /// file at all when it is unpaired.
+    pub(super) fn remove_modules_of_last_file(&mut self, file: &FileSurface) {
+        let file_idx = self.item_file_bases.len() - 1;
+        for decl in &file.placed_decls {
+            if let PlacedDecl::Module { path, .. } = decl
+                && let Some(entries) = self.earlier_modules.get_mut(path)
+            {
+                if let Some(at) = entries
+                    .iter()
+                    .rposition(|e| matches!(e, Some((f, _)) if *f == file_idx))
+                {
+                    entries.remove(at);
+                }
+                if entries.is_empty() {
+                    self.earlier_modules.remove(path);
+                }
+            }
+        }
+    }
+
+    /// At the implementation's slot, place the modules its signature `sig`
+    /// (at Compile index `sig_idx`) declares: each replaces, where the
+    /// implementation declares the module too, the implementation's
+    /// unplaced entry, which its screen left.
+    pub(super) fn place_signature_modules(
+        &mut self,
+        sig_idx: usize,
+        sig: &FileSurface,
+        implementation: &FileSurface,
+    ) {
+        let impl_idx = self.item_file_bases.len() - 1;
+        self.signature_of.insert(impl_idx, sig_idx);
+        for (index, decl) in sig.placed_decls.iter().enumerate() {
+            let PlacedDecl::Module { path, .. } = decl else {
+                continue;
+            };
+            let implemented = implementation
+                .placed_decls
+                .iter()
+                .any(|d| matches!(d, PlacedDecl::Module { path: p, .. } if p == path));
+            let entries = self.earlier_modules.entry(path.clone()).or_default();
+            if implemented && let Some(at) = entries.iter().rposition(Option::is_none) {
+                entries.remove(at);
+            }
+            let index = u32::try_from(index).expect("more than u32::MAX declarations in a file");
+            entries.push(Some((sig_idx, index)));
+        }
     }
 
     /// The Compile-order index of the file that declared `id` — the file whose
@@ -1905,7 +1963,9 @@ impl ProjectItems {
 
         // A paired signature file's own contribution is its screen alone
         // (Stage 1: it exports nothing; its decl list is empty, so the
-        // derivation in `extend_with` folds nothing else from it).
+        // derivation in `extend_with` folds nothing else from it), and its
+        // placed modules, which the fold takes back until its
+        // implementation's slot ([`Self::remove_modules_of_last_file`]).
         if let Some(impl_idx) = partner
             && let Some(screen) = sig_screen
         {

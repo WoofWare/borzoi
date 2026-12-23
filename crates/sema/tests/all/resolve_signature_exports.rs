@@ -581,7 +581,8 @@ fn signature_exports_agree_with_fcs() {
                 ("Open.fs", "module O\n\nopen Col\n\nlet u3 = Red\n"),
             ],
             refs: vec![],
-            expected_cross_file: 3,
+            // The item, and the signature's module at its qualifier.
+            expected_cross_file: 4,
             fcs_must_not_declare: vec!["Col.helper"],
         },
         // Opaque type: no case declares in-project anywhere.
@@ -681,7 +682,8 @@ fn signature_exports_agree_with_fcs() {
                 ("Use.fs", "namespace A\n\nmodule Use =\n    let z = M.x\n"),
             ],
             refs: vec![],
-            // And `Between`'s qualifier `M`, M.fs's module.
+            // And `Between`'s qualifier `M`, M.fs's module: the signature's
+            // `A.M` is no module there until its implementation's slot.
             expected_cross_file: 3,
             fcs_must_not_declare: vec![],
         },
@@ -2535,7 +2537,8 @@ fn sig_accessibility_agrees_with_fcs() {
                 ("Use.fs", "module Use\n\nlet a = M.shown\n"),
             ],
             refs: vec![],
-            expected_cross_file: 1,
+            // The item, and the signature's module at its qualifier.
+            expected_cross_file: 2,
             fcs_must_not_declare: vec![],
         },
         SigProject {
@@ -2546,7 +2549,8 @@ fn sig_accessibility_agrees_with_fcs() {
                 ("Use.fs", "module Use\n\nlet a = M.shown\n"),
             ],
             refs: vec![],
-            expected_cross_file: 1,
+            // The item, and the signature's module at its qualifier.
+            expected_cross_file: 2,
             fcs_must_not_declare: vec![],
         },
         SigProject {
@@ -2627,7 +2631,8 @@ fn sig_accessibility_agrees_with_fcs() {
                 ("Later.fs", "namespace N\n\nmodule M =\n    let y = N.M.x\n"),
             ],
             refs: vec![],
-            expected_cross_file: 1,
+            // The item, and the signature's module at its qualifier.
+            expected_cross_file: 2,
             fcs_must_not_declare: vec![],
         },
         SigProject {
@@ -3207,4 +3212,120 @@ fn auto_open_type_matrix_agrees_with_fcs() {
         "assembly commits: {assembly_commits}"
     );
     assert!(deferrals >= 36, "deferrals: {deferrals}");
+}
+
+/// A paired signature's module is placed for files after its
+/// implementation: `K` in a later file's `K.v` names the header in the
+/// `.fsi`, as FCS does. A file between the two sees nothing of it.
+#[test]
+fn a_signatures_module_names_a_later_files_qualifier() {
+    let files = [
+        ("/p/K.fsi", "module K\nval v : int\n"),
+        ("/p/K.fs", "module K\nlet v = 1\n"),
+        ("/p/U.fs", "module U\nlet x = K.v\n"),
+    ];
+    let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+    let head = res_at(&proj, &files, 2, "K");
+    assert!(
+        matches!(head, Some(Resolution::EarlierFileDecl { file: 0, .. })),
+        "`K` names the signature's module: {head:?}"
+    );
+    let (file, def) = proj.item_def(head.unwrap()).expect("a definition");
+    assert_eq!(file, 0);
+    assert_eq!(def.kind, borzoi_sema::DefKind::Module);
+    assert_eq!(def.range, span(7, 8), "the header `K` in `module K`");
+
+    let between = [
+        ("/p/K.fsi", "module K\nval v : int\n"),
+        ("/p/M.fs", "module M\nlet x = K.v\n"),
+        ("/p/K.fs", "module K\nlet v = 1\n"),
+    ];
+    let proj = resolve_project_files(&project(&between), &AssemblyEnv::default());
+    let head = res_at(&proj, &between, 1, "K");
+    assert!(
+        head.is_none_or(|r| proj.item_def(r).is_none()),
+        "a file between the two sees nothing: {head:?}"
+    );
+}
+
+/// Renaming a signature's nested module (and its implementation's) refolds
+/// the later file naming it: the qualifier that named the module before
+/// names nothing after, and the incremental fold equals a cold one.
+#[test]
+fn renaming_a_signatures_module_refolds_later_files() {
+    let env = AssemblyEnv::default();
+    let v1 = [
+        ("/p/K.fsi", "namespace N\nmodule Inner =\n    val v : int\n"),
+        ("/p/K.fs", "namespace N\nmodule Inner =\n    let v = 1\n"),
+        ("/p/U.fs", "namespace N\nmodule U =\n    let x = Inner.v\n"),
+    ];
+    let prev_files = project(&v1);
+    let prev = resolve_project_files(&prev_files, &env);
+    let before = res_at(&prev, &v1, 2, "Inner");
+    assert!(
+        matches!(before, Some(Resolution::EarlierFileDecl { file: 0, .. })),
+        "the control: `Inner` names the signature's module: {before:?}"
+    );
+
+    let v2 = [
+        ("/p/K.fsi", "namespace N\nmodule Other =\n    val v : int\n"),
+        ("/p/K.fs", "namespace N\nmodule Other =\n    let v = 1\n"),
+        ("/p/U.fs", "namespace N\nmodule U =\n    let x = Inner.v\n"),
+    ];
+    let mut new_files = prev_files.clone();
+    for i in 0..2 {
+        new_files[i] = ProjectFile::new(
+            source_file(v2[i].0, v2[i].1),
+            new_files[i].qnof.clone(),
+            SyntaxRecovery::Unretained,
+        );
+    }
+    let (incr, reused) = resolve_project_files_incremental(&prev_files, &prev, &new_files, &env);
+    let cold = resolve_project_files(&new_files, &env);
+    assert_eq!(incr, cold, "incremental ≡ batch after the rename");
+    assert!(!reused[2], "the later file is refolded");
+    let after = res_at(&cold, &v2, 2, "Inner");
+    assert!(
+        after.is_none_or(|r| cold.item_def(r).is_none()),
+        "`Inner` names nothing after the rename: {after:?}"
+    );
+}
+
+/// An edit to the signature alone whose only effect on later files is its
+/// placed modules — `module Inner` made `internal`, which places nothing —
+/// refolds the later file naming the module: its qualifier goes from the
+/// module to a decline.
+#[test]
+fn a_signature_edit_that_unplaces_a_module_refolds_later_files() {
+    let env = AssemblyEnv::default();
+    let v1 = [
+        ("/p/K.fsi", "namespace N\nmodule Inner =\n    val v : int\n"),
+        ("/p/K.fs", "namespace N\nmodule Inner =\n    let v = 1\n"),
+        ("/p/U.fs", "namespace N\nmodule U =\n    let x = Inner.v\n"),
+    ];
+    let prev_files = project(&v1);
+    let prev = resolve_project_files(&prev_files, &env);
+    assert!(
+        matches!(
+            res_at(&prev, &v1, 2, "Inner"),
+            Some(Resolution::EarlierFileDecl { file: 0, .. })
+        ),
+        "the control: `Inner` names the signature's module"
+    );
+    let sig = "namespace N\nmodule internal Inner =\n    val v : int\n";
+    let mut new_files = prev_files.clone();
+    new_files[0] = ProjectFile::new(
+        source_file("/p/K.fsi", sig),
+        new_files[0].qnof.clone(),
+        SyntaxRecovery::Unretained,
+    );
+    let (incr, reused) = resolve_project_files_incremental(&prev_files, &prev, &new_files, &env);
+    let cold = resolve_project_files(&new_files, &env);
+    assert_eq!(incr, cold, "incremental ≡ batch after the edit");
+    assert!(!reused[2], "the later file is refolded");
+    let after = res_at(&cold, &v1, 2, "Inner");
+    assert!(
+        after.is_none_or(|r| cold.item_def(r).is_none()),
+        "`Inner` declines after the edit: {after:?}"
+    );
 }

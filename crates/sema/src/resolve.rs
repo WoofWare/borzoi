@@ -683,6 +683,29 @@ struct SignatureSurface {
     screen: Arc<model::SigScreen>,
     defs: DefArena,
     exports: Vec<model::SigExport>,
+    /// The module roots it declares with no access modifier, each a
+    /// [`DefKind::Module`] def in `defs` over its
+    /// header's last identifier: what the fold places for files after the
+    /// paired implementation ([`FoldState::advance`]).
+    placed_modules: Vec<model::PlacedDecl>,
+}
+
+/// Whether a module header carries an access modifier (`private`,
+/// `internal`, `public`) before its name.
+fn header_has_access(node: &SyntaxNode) -> bool {
+    use borzoi_cst::syntax::SyntaxKind;
+    for el in node.children_with_tokens() {
+        match el {
+            borzoi_cst::syntax::NodeOrToken::Node(n) if n.kind() == SyntaxKind::LONG_IDENT => {
+                return false;
+            }
+            borzoi_cst::syntax::NodeOrToken::Token(t) if t.kind() == SyntaxKind::ACCESS_TOK => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether the node carries any accessibility token (`private` / `internal` /
@@ -1203,10 +1226,28 @@ fn signature_surface(
     let mut namespace_slot_type_names: Vec<(Vec<String>, String)> = Vec::new();
     let mut defs = DefArena::default();
     let mut exports = Vec::new();
+    let mut placed_modules = Vec::new();
+    let mut place_module =
+        |defs: &mut DefArena, header: &SyntaxNode, name: Option<SyntaxToken>, path: &[String]| {
+            if let Some(name) = name.filter(|_| !header_has_access(header)) {
+                let def = Def::from_token(names, &name, crate::DefKind::Module);
+                let def = defs.push(DefSpace::Declaration, def);
+                placed_modules.push(model::PlacedDecl::Module {
+                    def,
+                    path: path.to_vec(),
+                });
+            }
+        };
     for fragment in sig.modules() {
         match fragment.kind() {
             ModuleOrNamespaceKind::NamedModule => {
                 if let Some(path) = header_long_id_path(&fragment) {
+                    place_module(
+                        &mut defs,
+                        fragment.syntax(),
+                        fragment.long_id().and_then(|li| li.idents().last()),
+                        &path,
+                    );
                     // A `module internal M` header restricts nothing sema
                     // can see (one project = one assembly; FCS-probed).
                     // `module private M` exports with its **parent** as the
@@ -1246,6 +1287,7 @@ fn signature_surface(
                             let Some(li) = nm.long_id() else { continue };
                             let mut path = ns.clone();
                             path.extend(li.idents().map(|t| id_text(&t).to_string()));
+                            place_module(&mut defs, nm.syntax(), li.idents().last(), &path);
                             // A namespace-direct module is the module *root*
                             // (nesting deeper is Stage 3): collect its direct
                             // surface — `module internal` included (project-
@@ -1453,6 +1495,7 @@ fn signature_surface(
         screen,
         defs,
         exports,
+        placed_modules,
     }
 }
 
@@ -1812,6 +1855,18 @@ impl FoldState {
             .and_then(|(_, sig)| sig.sig_screen.as_deref());
         self.preceding
             .extend_with(surface, names, paired_screen, partner);
+        // A signature's modules reach later files only once its
+        // implementation is checked (FCS checks a signature into the
+        // signature environment alone): nothing at its own slot, paired or
+        // not, and at the implementation's the one placement, the
+        // signature's, in place of the implementation's unplaced entry.
+        if kind == ItemKind::Signature {
+            self.preceding.remove_modules_of_last_file(surface);
+        }
+        if let Some((sig_idx, sig)) = slot.paired_signature {
+            self.preceding
+                .place_signature_modules(sig_idx, sig, surface);
+        }
         // A paired signature's declarations reach later files only once its
         // implementation is checked (FCS adds the signature to the
         // environment later files read at the implementation's slot), so its
@@ -1949,6 +2004,15 @@ fn signature_slot(
         surface.defs,
         surface.exports,
     );
+    rf.placed_decl_of_def = Some(
+        surface
+            .placed_modules
+            .iter()
+            .enumerate()
+            .map(|(index, decl)| (decl.def(), index))
+            .collect(),
+    );
+    rf.surface.placed_decls = surface.placed_modules;
     contributors::signature_contributions(sig, preceding, assemblies, &mut rf);
     (rf.surface.unplaced_types, rf.surface.unplaced_type_places) = signature_type_decls(sig);
     // The walk resolves no attribute of a signature, so every attribute counts
