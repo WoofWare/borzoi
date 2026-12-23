@@ -44,7 +44,9 @@ use borzoi_oracle_harness::{BatchChild, BoundedCommand, default_timeout, fixture
 use borzoi_sema::test_support::binder_completeness::{
     OracleBinder, OracleBinderClass, OracleUse, is_unclassified_value, unmodelled_binders,
 };
-use borzoi_sema::test_support::{AssemblyDecl, DeclaringEntity, StructuralName, logical_full_name};
+use borzoi_sema::test_support::{
+    AssemblyDecl, DeclaringEntity, StructuralName, logical_full_name, logical_leaf,
+};
 use serde::Deserialize;
 
 // ============================================================================
@@ -1382,6 +1384,7 @@ impl CensusUse {
         Some(AssemblyDecl {
             assembly: assembly.clone(),
             full_name: logical_full_name(full_name, &self.symbol_name, id.logical_name.as_deref()),
+            leaf: logical_leaf(full_name, &self.symbol_name, id.logical_name.as_deref()),
             kind: id.symbol_kind.clone(),
             is_constructor: id.is_constructor,
             structural: id
