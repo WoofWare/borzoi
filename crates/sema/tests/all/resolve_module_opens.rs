@@ -1504,3 +1504,104 @@ fn a_value_in_a_private_module_is_not_recovered_through_a_collapsed_open() {
         ),
     }
 }
+
+/// A replayed own-namespace fold raises the barriers it recorded. File 0's
+/// `[<AutoOpen>]` fragment `A` is untrusted at the use, because file 1, after
+/// it, declares a type spelled like `AutoOpenAttribute`: the fold raises a
+/// barrier with no name marks in place of folding `A`. So `open N` in the
+/// last file, after `open H`, must stale `H.x`: had the replay raised no
+/// barrier, `x` would commit to `H.x`, where FCS binds `A.x` (inferred, not
+/// run: an FCS-graded twin needs a project of its own, since the alias type
+/// would change every other cell of `reopened_namespace_grid`).
+#[test]
+fn a_self_open_replays_the_barrier_of_an_untrusted_auto_open_fragment() {
+    let src0 = "namespace N\n\n[<AutoOpen>]\nmodule A =\n    let x = 1\n";
+    let src1 = "namespace Attrs\n\ntype AutoOpenAttribute() =\n    class\n    end\n";
+    let src2 = "module H\n\nlet x = 2\n";
+    let src3 = "namespace N\n\nmodule Client =\n    open H\n    open N\n    let y = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file(src0),
+            impl_file(src1),
+            impl_file(src2),
+            impl_file(src3),
+        ],
+        &AssemblyEnv::default(),
+    );
+
+    let i = src3.rfind('x').expect("`x` use");
+    let use_range = TextRange::new(
+        u32::try_from(i).unwrap().into(),
+        u32::try_from(i + 1).unwrap().into(),
+    );
+    let res = proj.file(3).resolution_at(use_range);
+    assert!(
+        !matches!(res, Some(Resolution::Local(_) | Resolution::Item(_))),
+        "the replayed fold's barrier must stale `H.x`, got {res:?}"
+    );
+
+    // The control: without `open N`, nothing stales `H.x`, so the use
+    // commits to it, and the decline above is the replay's barrier alone.
+    let src3 = "namespace N\n\nmodule Client =\n    open H\n    let y = x\n";
+    let proj = resolve_project(
+        &[
+            impl_file(src0),
+            impl_file(src1),
+            impl_file(src2),
+            impl_file(src3),
+        ],
+        &AssemblyEnv::default(),
+    );
+    let i = src3.rfind('x').expect("`x` use");
+    let use_range = TextRange::new(
+        u32::try_from(i).unwrap().into(),
+        u32::try_from(i + 1).unwrap().into(),
+    );
+    let res = proj
+        .file(3)
+        .resolution_at(use_range)
+        .expect("a resolution at bare `x`");
+    let (file_idx, _) = proj
+        .item_def(res)
+        .unwrap_or_else(|| panic!("`x` names no cross-file item, got {res:?}"));
+    assert_eq!(file_idx, 2, "without `open N`, `x` is `H.x`");
+}
+
+/// The replay writes each entry past the barriers the fold had raised before
+/// it. `A`'s `extern` is a value the fold cannot list, so it raises a barrier
+/// before folding `A`, and `w` is recorded past it. `open N` replays the
+/// fold: `w` must land past the replayed barrier and bind `A.w`, as FCS's
+/// re-added `A` does. Written at the barrier's near side, it would be stale
+/// and decline. (`open H` before it is not needed for that.)
+#[test]
+fn a_self_open_replays_entries_past_the_barriers_recorded_before_them() {
+    let src0 = "namespace N\n\n[<AutoOpen>]\nmodule A =\n    extern int q(int a)\n    \
+                let w = 3\n\nmodule H =\n    extern int z(int a)\n";
+    let src1 = "namespace N\n\nmodule Client =\n    open H\n    open N\n    let y = w\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+
+    let i = src1.rfind('w').expect("`w` use");
+    let use_range = TextRange::new(
+        u32::try_from(i).unwrap().into(),
+        u32::try_from(i + 1).unwrap().into(),
+    );
+    let res = proj
+        .file(1)
+        .resolution_at(use_range)
+        .expect("a resolution at bare `w`");
+    let (file_idx, def) = proj
+        .item_def(res)
+        .unwrap_or_else(|| panic!("`w` names no cross-file item, got {res:?}"));
+    let di = src0.find("w =").expect("A's `w`");
+    assert_eq!(
+        (file_idx, def.range),
+        (
+            0,
+            TextRange::new(
+                u32::try_from(di).unwrap().into(),
+                u32::try_from(di + 1).unwrap().into(),
+            )
+        ),
+        "`open N` re-adds `A.w` past the barrier `A`'s `extern` raised"
+    );
+}
