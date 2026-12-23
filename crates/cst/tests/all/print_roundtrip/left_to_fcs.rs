@@ -909,8 +909,6 @@ fn decl_refusal_row(r: &DeclRefusal) -> (&'static str, Decline) {
         DeclRefusal::UnreadableName(_) => ("UnreadableName", refused),
         DeclRefusal::UnmodelledName(_) => ("UnmodelledName: op_", refused),
         DeclRefusal::RenamesSeveralValues => ("RenamesSeveralValues", refused),
-        DeclRefusal::SectionsClash(_) => ("SectionsClash", refused),
-        DeclRefusal::SectionsMayClash(_) => ("SectionsMayClash", refused),
     }
 }
 
@@ -939,8 +937,6 @@ fn every_decl_refusal() -> Vec<DeclRefusal> {
         DeclRefusal::UnreadableName("A".to_owned()),
         DeclRefusal::UnmodelledName(ident()),
         DeclRefusal::RenamesSeveralValues,
-        DeclRefusal::SectionsClash("X".to_owned()),
-        DeclRefusal::SectionsMayClash("X".to_owned()),
     ]
 }
 

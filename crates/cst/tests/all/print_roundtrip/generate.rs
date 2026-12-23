@@ -993,15 +993,13 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
                     body,
                 })
             }),
-        namespace_sections().prop_filter_map("F# refuses the sections", |sections| {
-            Sections::new(sections).ok().map(ImplFile::Namespaces)
-        }),
+        namespace_sections().prop_map(|sections| ImplFile::Namespaces(Sections::new(sections))),
     ]
     .boxed()
 }
 
 /// One or two `namespace` sections, each one F# admits alone. As one file's
-/// they may clash ([`Sections::new`]).
+/// they may clash, which the parse the round trip grades does not see.
 pub fn namespace_sections<V: Version>() -> BoxedStrategy<Vec1<Namespace<V>>> {
     prop::collection::vec(
         (
