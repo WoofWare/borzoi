@@ -282,3 +282,132 @@ fn the_append_idiom_stays_certain_when_nothing_is_hidden() {
     );
     assert_eq!(parsed.define_constants, vec!["B".to_string()]);
 }
+
+/// The walk of `source` as `Demo.fsproj`, under `environment` and `globals`,
+/// against the SDK `MySdk` whose `Sdk.props` is `sdk_props`, if given.
+fn parse_defines_under(
+    source: &str,
+    sdk_props: Option<&str>,
+    environment: &[(&str, &str)],
+    globals: &[(&str, &str)],
+) -> ParsedProject {
+    let tmp = TempDir::new().unwrap();
+    let (root, props, targets) = write_synthetic_sdk(
+        tmp.path(),
+        "MySdk",
+        sdk_props.unwrap_or("<Project/>"),
+        "<Project/>",
+    );
+    let project_path = canon(&write_at(tmp.path(), "Demo.fsproj", source));
+    let owned = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let (environment, globals) = (owned(environment), owned(globals));
+    let resolver = move |name: &str, _: &Observer| {
+        if name == "MySdk" {
+            Ok(SdkResolution::from(SdkPaths {
+                root: root.clone(),
+                props: props.clone(),
+                targets: targets.clone(),
+            }))
+        } else {
+            Err(SdkResolveError::NotFound)
+        }
+    };
+    sound(&project_path, |through| {
+        through
+            .evaluate(
+                source,
+                &project_path,
+                &globals,
+                &environment,
+                sdk_props.is_some().then_some(&resolver as _),
+                None,
+            )
+            .expect("well-formed XML parses")
+    })
+}
+
+/// #1223: the environment spells `DefineConstants` twice with different
+/// values. MSBuild holds one of them, unspecified which (`A` or `B` for
+/// `<Project/>`; `A;TRACE` or `B;TRACE` behind an SDK that appends `TRACE`),
+/// and promotion binds neither, so no define list is the build's.
+#[test]
+fn environment_spellings_of_define_constants_that_disagree_withdraw_the_defines() {
+    const COLLIDING: &[(&str, &str)] = &[("DefineConstants", "A"), ("DEFINECONSTANTS", "B")];
+    for (label, parsed) in [
+        (
+            "empty project",
+            parse_defines_under("<Project/>", None, COLLIDING, &[]),
+        ),
+        (
+            "an SDK append",
+            parse_defines_under(
+                r#"<Project Sdk="MySdk"/>"#,
+                Some(
+                    "<Project><PropertyGroup><DefineConstants>$(DefineConstants);TRACE</DefineConstants></PropertyGroup></Project>",
+                ),
+                COLLIDING,
+                &[],
+            ),
+        ),
+    ] {
+        assert!(
+            parsed.define_constants_uncertain,
+            "{label}: the walk published {:?} as certain",
+            parsed.define_constants
+        );
+        assert!(
+            matches!(
+                parsed.define_constants(),
+                borzoi_verdict::Verdict::Unknown(causes) if causes.iter().any(|cause| cause.kind
+                    == DefineConstantsUncertaintyCauseKind::Diagnostic(
+                        DiagnosticKind::UndefinedProperty {
+                            name: "DefineConstants".to_string()
+                        }
+                    ))
+            ),
+            "{label}: {:?}",
+            parsed.define_constants()
+        );
+    }
+}
+
+/// The controls for
+/// [`environment_spellings_of_define_constants_that_disagree_withdraw_the_defines`]:
+/// spellings that agree, a single spelling, and a caller global (which
+/// displaces the environment) keep the list.
+#[test]
+fn environment_spellings_of_define_constants_that_agree_keep_the_defines() {
+    for (label, environment, globals, expected) in [
+        (
+            "agreeing spellings",
+            &[("DefineConstants", "A"), ("DEFINECONSTANTS", "A")][..],
+            &[][..],
+            &["A"][..],
+        ),
+        (
+            "one spelling",
+            &[("DefineConstants", "A")][..],
+            &[][..],
+            &["A"][..],
+        ),
+        (
+            "a caller global",
+            &[("DefineConstants", "A"), ("DEFINECONSTANTS", "B")][..],
+            &[("DefineConstants", "G")][..],
+            &["G"][..],
+        ),
+    ] {
+        let parsed = parse_defines_under("<Project/>", None, environment, globals);
+        assert!(
+            !parsed.define_constants_uncertain,
+            "{label}: {:?}",
+            parsed.define_constants_uncertainties
+        );
+        assert_eq!(parsed.define_constants, expected, "{label}");
+    }
+}

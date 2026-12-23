@@ -1910,6 +1910,32 @@ impl<'r> State<'r> {
                 sticky_globals.insert(lower);
             }
         }
+        // Spellings of `DefineConstants` that disagree leave MSBuild holding
+        // one of them, unspecified which, and promotion binds neither; a
+        // caller global of the name displaces them all. Nothing the walk
+        // reads later need show the collision (an SDK's own append binds the
+        // name), so the define set is withdrawn here, for the whole
+        // evaluation: an accepted over-decline where the project's own write
+        // later fixes the value.
+        let define_constants_collide = env_values_by_lower.contains_key("defineconstants")
+            && spellings_disagree("defineconstants")
+            && !extra_properties
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("DefineConstants"));
+        let define_constants_uncertainties = if define_constants_collide {
+            vec![DefineConstantsUncertaintyCause {
+                kind: DefineConstantsUncertaintyCauseKind::Diagnostic(
+                    DiagnosticKind::UndefinedProperty {
+                        name: "DefineConstants".to_string(),
+                    },
+                ),
+                // The environment has no place in the project's text.
+                span: 0..0,
+                origin: DiagnosticOrigin::Buffer,
+            }]
+        } else {
+            Vec::new()
+        };
         let entry_project_dir = project_path
             .parent()
             .map(Path::to_path_buf)
@@ -1999,10 +2025,10 @@ impl<'r> State<'r> {
             workload_manifest_files: BTreeSet::new(),
             sdk_tolerance_roots: Vec::new(),
             items_uncertain: false,
-            define_constants_uncertainties: Vec::new(),
+            define_constants_uncertainties,
             define_context: false,
             in_define_value: false,
-            define_constants_uncertain: false,
+            define_constants_uncertain: define_constants_collide,
             import_gate_context: false,
             package_import_gate_context: false,
             compile_condition_uncertainties: Vec::new(),

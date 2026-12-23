@@ -916,15 +916,18 @@ pub struct ParsedProject {
     /// deliberately accept the bounded divergence instead — it is consistent
     /// across single-file and cross-file resolution. Only *user-authored*
     /// define uncertainty (an unevaluable condition, an unsupported/`@()`/`%()`
-    /// value reference) and hidden content are flagged.
+    /// value reference), hidden content and environment spellings of the name
+    /// that disagree are flagged.
     pub(crate) define_constants_uncertain: bool,
     /// Concrete events that made [`Self::define_constants_uncertain`] true —
     /// the define-axis twin of [`Self::compile_item_uncertainties`], and the
     /// only channel that can say *why* the `#if` symbol set is untrusted.
     ///
-    /// The flag is raised at exactly two sites (a diagnostic pushed while in
-    /// define context, and the walk's first latch of hidden content), each of
-    /// which pushes here at the same moment, so
+    /// The flag is raised at exactly three sites (a diagnostic pushed while in
+    /// define context, the walk's first latch of hidden content, and an
+    /// environment whose spellings of `DefineConstants` disagree, found
+    /// before the walk starts), each of which pushes here at the same moment,
+    /// so
     /// `define_constants_uncertain == !define_constants_uncertainties.is_empty()`
     /// holds by construction; `define_uncertainty_and_its_causes_agree` pins it.
     pub(crate) define_constants_uncertainties: Vec<DefineConstantsUncertaintyCause>,
@@ -1498,7 +1501,8 @@ impl ParsedProject {
     /// leaves it undefined. An uncertain write inside the SDK's own files is
     /// tolerated on the same grounds. `Unknown` covers a user-authored write
     /// (or its gate) leaning on a value the walk cannot pin, content the walk
-    /// did not enter, and a project MSBuild may reject.
+    /// did not enter, environment spellings of the name that disagree, and a
+    /// project MSBuild may reject.
     pub fn define_constants(&self) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
         if self.define_constants_uncertain {
             Verdict::Unknown(&self.define_constants_uncertainties)
