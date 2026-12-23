@@ -94,6 +94,7 @@ mod parser_diff_operator_matrix;
 mod parser_diff_operators;
 mod parser_diff_pat_opname_path;
 mod parser_diff_pat_typars;
+mod parser_diff_path_segment_grid;
 mod parser_diff_prefix_operator_grid;
 mod parser_diff_prefix_typars;
 mod parser_diff_prefix_yield_grid;

@@ -70,7 +70,7 @@ use serde_json::Value;
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::fcs_record::read_fcs_record;
 use crate::common::normalised_ast::{
-    NormalisedDecl, NormalisedExpr, NormalisedRoot, normalise_fcs_dump, normalise_parse,
+    NormalisedDecl, NormalisedExpr, NormalisedRoot, Segment, normalise_fcs_dump, normalise_parse,
 };
 use crate::common::{fcs_ast_batch_at, fcs_parse_had_errors, par_map};
 
@@ -174,7 +174,15 @@ const FORMS: &[&str] = &[
 
 /// Right-hand sides beside the grid: the other identifier FCS's grammar gives
 /// an `OriginalNotation`, applied, and in backticks.
-const NEIGHBOURS: &[&str] = &["global p", "``global`` p", "global.p", "p"];
+const NEIGHBOURS: &[&str] = &[
+    "global p",
+    "``global`` p",
+    "global.p",
+    "``global``.p",
+    "p",
+    "M.(+)",
+    "M.``+``",
+];
 
 /// `op` in `form`.
 fn fill(form: &str, op: &str) -> String {
@@ -204,7 +212,7 @@ fn versions() -> Vec<LanguageVersion> {
 /// record with a `Start` and an `End`), and the `debugStr` of a
 /// `SynExpr.ArbitraryAfterError`, which names the grammar production that
 /// recovered.
-fn syntax_of(v: &Value) -> Value {
+pub(crate) fn syntax_of(v: &Value) -> Value {
     match v {
         Value::Object(map) if map.contains_key("Start") && map.contains_key("End") => Value::Null,
         Value::Object(map)
@@ -406,7 +414,9 @@ fn value_application(op: &str) -> NormalisedExpr {
         is_atomic: false,
         is_infix: false,
         bracket_indexer: false,
-        func: Box::new(NormalisedExpr::LongIdent(vec![op.to_string()])),
+        func: Box::new(NormalisedExpr::LongIdent(vec![Segment::Notation(
+            op.to_string(),
+        )])),
         arg: Box::new(NormalisedExpr::Ident("p".to_string())),
     }
 }
@@ -456,7 +466,7 @@ fn assert_forms_read_as_they_are(lang: LanguageVersion, cells: &[String], at: &[
 
 /// `pins`, one value per version in order, as the runs of versions that share
 /// a value: `(first, last, value)`.
-fn runs(
+pub(crate) fn runs(
     versions: &[LanguageVersion],
     pins: &[String],
 ) -> Vec<(LanguageVersion, LanguageVersion, String)> {

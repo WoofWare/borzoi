@@ -724,7 +724,7 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
     let mut counter = 0u32;
     let attributes = normalise_attribute_lists(e.attributes(), &mut counter);
 
-    let head: Vec<String> = e.name().map(long_ident_segments).unwrap_or_default();
+    let head: Vec<Segment> = e.name().map(long_ident_segments).unwrap_or_default();
 
     // Each `externArg` → `Attrib { Typed(Named|Wildcard, App(cType, [])), attrs }`.
     // FCS's `externArg` applies `addAttribs`, which wraps the `Typed` pattern in a
@@ -825,12 +825,10 @@ fn normalise_extern(e: &ExternDecl) -> NormalisedDecl {
     }
 }
 
-/// The `LongIdent` path segments of `li` (backticks stripped) — the shared
+/// The `LongIdent` path segments of `li` ([`segment`]) — the shared
 /// projection used across the decl normalisers.
-fn long_ident_segments(li: LongIdent) -> Vec<String> {
-    li.idents()
-        .map(|tok| strip_backticks(tok.text()).to_string())
-        .collect()
+fn long_ident_segments(li: LongIdent) -> Vec<Segment> {
+    li.idents().map(|tok| segment(&tok)).collect()
 }
 
 /// An extern C type (`cType`) → FCS's `SynType.App` representation. Even a plain
@@ -863,14 +861,16 @@ fn extern_ctype(
     {
         (
             NormalisedType::App {
-                type_name: Box::new(NormalisedType::LongIdent(vec!["void*".to_string()])),
+                type_name: Box::new(NormalisedType::LongIdent(vec![Segment::Notation(
+                    "void*".to_string(),
+                )])),
                 type_args: Vec::new(),
                 is_postfix: true,
             },
             1,
         )
     } else if matches!(&base, Some(ExternCTypeBase::Void(_))) {
-        (app_type(vec!["void".to_string()]), 0)
+        (app_type(vec![Segment::Notation("void".to_string())]), 0)
     } else {
         (
             app_type(match base {
@@ -882,13 +882,16 @@ fn extern_ctype(
     };
 
     for suffix in suffixes.into_iter().skip(suffix_start) {
+        // FCS's grammar names the array suffix `[]` with no trivia, and the
+        // other two by the notation of their compiled names (`nativeptr`,
+        // `byref`).
         let name = match suffix {
-            Suffix::Byref => "&",
-            Suffix::Pointer => "*",
-            Suffix::Array => "[]",
+            Suffix::Byref => Segment::Notation("&".to_string()),
+            Suffix::Pointer => Segment::Notation("*".to_string()),
+            Suffix::Array => Segment::name("[]"),
         };
         ty = NormalisedType::App {
-            type_name: Box::new(NormalisedType::LongIdent(vec![name.to_string()])),
+            type_name: Box::new(NormalisedType::LongIdent(vec![name])),
             type_args: vec![ty],
             is_postfix: true,
         };
@@ -898,7 +901,7 @@ fn extern_ctype(
 }
 
 /// `SynType.App(SynType.LongIdent(segments), typeArgs = [], isPostfix = false)`.
-fn app_type(segments: Vec<String>) -> NormalisedType {
+fn app_type(segments: Vec<Segment>) -> NormalisedType {
     NormalisedType::App {
         type_name: Box::new(NormalisedType::LongIdent(segments)),
         type_args: Vec::new(),
@@ -974,7 +977,14 @@ fn normalise_type_defn(d: &TypeDefn) -> NormalisedTypeDefn {
     // FCS's `struct (A)` recovery heads the definition with `A` alone, which
     // is a name when `A` is one.
     let (long_id, head_type) = match d.tuple_type_head().map(|h| normalise_tuple_type_head(&h)) {
-        Some(NormalisedType::LongIdent(path)) => (path, None),
+        // A type's name is a `SynComponentInfo.longId`, an `Ident list` with no
+        // trivia, so it is spelt by text.
+        Some(NormalisedType::LongIdent(path)) => (
+            path.iter()
+                .map(|segment| segment.text().to_string())
+                .collect(),
+            None,
+        ),
         head => (long_id, head),
     };
     NormalisedTypeDefn {
@@ -1459,11 +1469,9 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 .head_pat()
                 .is_some_and(|p| p.active_pat_name().is_some());
             let expected = &name[..name.len() - usize::from(has_active)];
-            let path: Option<Vec<String>> = gsm.name().map(|path| {
-                path.idents()
-                    .map(|t| strip_backticks(t.text()).to_string())
-                    .collect()
-            });
+            let path: Option<Vec<Segment>> = gsm
+                .name()
+                .map(|path| path.idents().map(|t| segment(&t)).collect());
             assert_eq!(
                 path.as_deref(),
                 (!expected.is_empty()).then_some(expected),
@@ -1818,7 +1826,7 @@ fn normalise_open_target(o: &OpenDecl) -> NormalisedOpenTarget {
             .long_ident()
             .expect("OPEN_DECL module/namespace target must contain a LONG_IDENT child")
             .idents()
-            .map(|tok| strip_backticks(tok.text()).to_string())
+            .map(|tok| segment(&tok))
             .collect();
         NormalisedOpenTarget::ModuleOrNamespace(path)
     }
@@ -1980,7 +1988,7 @@ fn normalise_pat(p: &Pat, counter: &mut u32) -> NormalisedPat {
                         .name()
                         .expect("RECORD_PAT_FIELD must contain a field-name LONG_IDENT")
                         .idents()
-                        .map(|tok| strip_backticks(tok.text()).to_string())
+                        .map(|tok| segment(&tok))
                         .collect();
                     let pat = f
                         .pat()
@@ -2134,38 +2142,32 @@ fn active_pat_id_text(active: &borzoi_cst::syntax::ActivePatName) -> String {
 }
 
 /// Project our `LONG_IDENT_PAT > [LONG_IDENT, <args…>]` back into FCS's
-/// `SynPat.LongIdent` shape: a head `Vec<String>` of long-ident segments plus
+/// `SynPat.LongIdent` shape: a head of long-ident segments plus
 /// an `args: NormalisedArgPats`. The curried form (`LONG_IDENT_PAT > [LONG_IDENT,
 /// <arg-pat>, …]`) maps to `SynArgPats.Pats`; the named-field form
 /// (`LONG_IDENT_PAT > [LONG_IDENT, NAME_PAT_PAIRS]`) to `SynArgPats.NamePatPairs`.
 /// The long-ident-pattern head segments — FCS's `SynPat.LongIdent.longDotId`
-/// folded to `Vec<String>`. An active-pattern head (`(|Foo|Bar|)`) carries an
+/// as [`Segment`]s. An active-pattern head (`(|Foo|Bar|)`) carries an
 /// `ACTIVE_PAT_NAME` child whose whole name FCS folds into one `SynLongIdent`
-/// segment (`"|Foo|Bar|"`, partial `"|Foo|_|"`), rebuilt from the case tokens. A
+/// [`Segment::Notation`] (`"|Foo|Bar|"`, partial `"|Foo|_|"`), rebuilt from the case tokens. A
 /// *dotted self-id* active-pattern member (`member x.(|Foo|Bar|)`) carries *both*
 /// a `LONG_IDENT` (the path segments) and the `ACTIVE_PAT_NAME` — FCS's
 /// `["x"; "|Foo|Bar|"]` — so the folded segment is appended after the path. The
 /// operator dotted form (`member x.(+)`) keeps its `( op )` tokens inside the
 /// `LONG_IDENT`, so it has no `ACTIVE_PAT_NAME` and reads through `idents()` as
-/// `["x", "+"]`. Shared by [`normalise_long_ident_pat`] and the get/set-member
+/// `["x", Notation("+")]`. Shared by [`normalise_long_ident_pat`] and the get/set-member
 /// name projection (a dotted op/active-pattern property name uses the same head).
-fn long_ident_pat_head_segments(p: &LongIdentPat) -> Vec<String> {
+fn long_ident_pat_head_segments(p: &LongIdentPat) -> Vec<Segment> {
     match (p.head(), p.active_pat_name()) {
         (head_node, Some(active)) => {
-            let mut segs: Vec<String> = Vec::new();
+            let mut segs: Vec<Segment> = Vec::new();
             if let Some(li) = head_node {
-                segs.extend(
-                    li.idents()
-                        .map(|tok| strip_backticks(tok.text()).to_string()),
-                );
+                segs.extend(li.idents().map(|tok| segment(&tok)));
             }
-            segs.push(active_pat_id_text(&active));
+            segs.push(Segment::Notation(active_pat_id_text(&active)));
             segs
         }
-        (Some(head_node), None) => head_node
-            .idents()
-            .map(|tok| strip_backticks(tok.text()).to_string())
-            .collect(),
+        (Some(head_node), None) => head_node.idents().map(|tok| segment(&tok)).collect(),
         (None, None) => {
             panic!("LONG_IDENT_PAT must contain a LONG_IDENT or ACTIVE_PAT_NAME head child")
         }
@@ -3418,8 +3420,8 @@ fn normalise_app_type(a: &AppType) -> NormalisedType {
 /// Phase 7.10: the `atomType DOT path [<…>]` shape whose LHS is itself
 /// a non-`path` atomic type. `root` is the first `Type` child captured
 /// by the parser's left-associative dot-chain loop, `path` is the
-/// post-dot ident sequence (read from the sole `LONG_IDENT` child,
-/// backticks stripped), and `type_args` is the optional `<…>` block.
+/// post-dot segments (read from the sole `LONG_IDENT` child, by
+/// [`segment`]), and `type_args` is the optional `<…>` block.
 fn normalise_long_ident_app_type(l: &LongIdentAppType) -> NormalisedType {
     let root = l
         .root()
@@ -3428,7 +3430,7 @@ fn normalise_long_ident_app_type(l: &LongIdentAppType) -> NormalisedType {
         .path()
         .expect("LONG_IDENT_APP_TYPE must contain a LONG_IDENT child")
         .idents()
-        .map(|tok| strip_backticks(tok.text()).to_string())
+        .map(|tok| segment(&tok))
         .collect::<Vec<_>>();
     let type_args = l.type_args().iter().map(normalise_type).collect::<Vec<_>>();
     NormalisedType::LongIdentApp {
@@ -3469,18 +3471,13 @@ fn normalise_var_type(v: &VarType) -> NormalisedType {
     }
 }
 
-/// Project a `SynType.LongIdent` to its sequence of `Ident.idText`
-/// strings. Sibling of [`normalise_long_ident`] for expressions; both
-/// strip backticks the same way so the FCS-side `idText` comparison
-/// holds.
-fn normalise_long_ident_type(l: &LongIdentType) -> Vec<String> {
+/// Project a `SynType.LongIdent` to its segments ([`segment`]). Sibling of
+/// [`normalise_long_ident`] for expressions.
+fn normalise_long_ident_type(l: &LongIdentType) -> Vec<Segment> {
     let inner = l
         .long_ident()
         .expect("LONG_IDENT_TYPE must contain a LONG_IDENT child");
-    inner
-        .idents()
-        .map(|tok| strip_backticks(tok.text()).to_string())
-        .collect()
+    inner.idents().map(|tok| segment(&tok)).collect()
 }
 
 fn normalise_address_of(a: &AddressOfExpr, counter: &mut u32) -> NormalisedExpr {
@@ -3696,7 +3693,9 @@ fn normalise_cons(c: &ConsExpr, counter: &mut u32) -> NormalisedExpr {
         is_atomic: false,
         is_infix: true,
         bracket_indexer: false,
-        func: Box::new(NormalisedExpr::LongIdent(vec!["::".to_string()])),
+        func: Box::new(NormalisedExpr::LongIdent(vec![Segment::Notation(
+            "::".to_string(),
+        )])),
         arg: Box::new(NormalisedExpr::Tuple {
             is_struct: false,
             elements: vec![
@@ -3746,7 +3745,7 @@ fn normalise_assign(a: &AssignExpr, counter: &mut u32) -> NormalisedExpr {
     let value = a.value().expect("ASSIGN_EXPR must have a value Expr child");
     match &target {
         Expr::Ident(i) => NormalisedExpr::LongIdentSet {
-            long_dot_id: vec![normalise_ident(i)],
+            long_dot_id: vec![Segment::name(normalise_ident(i))],
             value: Box::new(normalise_expr(&value, counter)),
         },
         Expr::LongIdent(l) => NormalisedExpr::LongIdentSet {
@@ -3775,10 +3774,7 @@ fn normalise_assign(a: &AssignExpr, counter: &mut u32) -> NormalisedExpr {
             let inner = d
                 .long_ident()
                 .expect("DOT_GET_EXPR must contain a LONG_IDENT child");
-            let long_dot_id = inner
-                .idents()
-                .map(|tok| strip_backticks(tok.text()).to_string())
-                .collect();
+            let long_dot_id = path_segments(&inner);
             NormalisedExpr::DotSet {
                 expr: Box::new(normalise_expr(&object, counter)),
                 long_dot_id,
@@ -3828,10 +3824,7 @@ fn normalise_assign(a: &AssignExpr, counter: &mut u32) -> NormalisedExpr {
             let inner = dg
                 .long_ident()
                 .expect("DOT_GET_EXPR must contain a LONG_IDENT child");
-            let long_dot_id = inner
-                .idents()
-                .map(|tok| strip_backticks(tok.text()).to_string())
-                .collect();
+            let long_dot_id = path_segments(&inner);
             let arg = app.arg().expect("APP_EXPR must have an arg child");
             NormalisedExpr::DotNamedIndexedPropertySet {
                 target: Box::new(normalise_expr(&object, counter)),
@@ -3869,7 +3862,7 @@ fn record_items<I, F: PartialEq + std::fmt::Debug>(
 }
 
 /// Project the bindings of a `SynExpr.Record` or `SynExpr.AnonRecd`: each
-/// field's `SynLongIdent` name segments (backticks stripped) and value
+/// field's `SynLongIdent` name segments and value
 /// expression, and each spread's expression (a bare `...`'s is FCS's
 /// `ArbitraryAfterError`), in source order so the shared `_argN` lambda
 /// counter advances left-to-right.
@@ -3891,11 +3884,7 @@ fn normalise_record_fields(
         RecordExprItem::Field(f) => {
             let name = f
                 .field_name()
-                .map(|li| {
-                    li.idents()
-                        .map(|tok| strip_backticks(tok.text()).to_string())
-                        .collect()
-                })
+                .map(|li| li.idents().map(|tok| segment(&tok)).collect())
                 .unwrap_or_default();
             let value = f.value().map(|v| Box::new(normalise_expr(&v, counter)));
             NormalisedRecordItem::Field(NormalisedRecordField { name, value })
@@ -3905,14 +3894,14 @@ fn normalise_record_fields(
 }
 
 /// Project `SynExpr.DotGet` (postfix `expr.Member`, phase 10.16a): the LHS
-/// expression plus the member path's `Ident.idText` segments (backticks
-/// stripped, like [`normalise_long_ident`]).
+/// expression plus the member path's segments, read by [`path_segments`] as
+/// [`normalise_long_ident`]'s are.
 fn normalise_dot_get(d: &DotGetExpr, counter: &mut u32) -> NormalisedExpr {
     let expr = d.expr().expect("DOT_GET_EXPR must contain an inner expr");
     let inner = d
         .long_ident()
         .expect("DOT_GET_EXPR must contain a LONG_IDENT child");
-    let long_dot_id = long_ident_segment_texts(&inner);
+    let long_dot_id = path_segments(&inner);
     NormalisedExpr::DotGet {
         expr: Box::new(normalise_expr(&expr, counter)),
         long_dot_id,
@@ -4165,35 +4154,34 @@ fn normalise_long_ident_expr(l: &LongIdentExpr) -> NormalisedExpr {
     if !ends_in_dot {
         return NormalisedExpr::LongIdent(segments);
     }
-    let receiver = match <[String; 1]>::try_from(segments) {
-        Ok([one]) => NormalisedExpr::Ident(one),
+    let receiver = match <[Segment; 1]>::try_from(segments) {
+        Ok([one]) => NormalisedExpr::Ident(one.text().to_string()),
         Err(segments) => NormalisedExpr::LongIdent(segments),
     };
     NormalisedExpr::DiscardAfterMissingQualificationAfterDot(Box::new(receiver))
 }
 
-/// Project a `SynExpr.LongIdent` to its sequence of `Ident.idText` strings,
-/// matching FCS's representation. Backticks come off here so the diff
-/// against `fcs-dump ast` doesn't need to know about source-form vs idText.
-fn normalise_long_ident(l: &LongIdentExpr) -> Vec<String> {
+/// Project a `SynExpr.LongIdent` to its segments ([`path_segments`]).
+fn normalise_long_ident(l: &LongIdentExpr) -> Vec<Segment> {
     let inner = l
         .long_ident()
         .expect("LONG_IDENT_EXPR must contain a LONG_IDENT child");
-    long_ident_segment_texts(&inner)
+    path_segments(&inner)
 }
 
-/// Project a `LONG_IDENT` node to its ordered segment texts — FCS's
-/// `SynLongIdent` ident list. A segment is an `IDENT_TOK`/`NEW_TOK` (a plain
-/// ident, an operator-value's mangled token, or the `new` ctor keyword) *or* an
-/// `ACTIVE_PAT_NAME` node — the active-pattern-name `opName` segment
-/// (`(|Foo|_|)`), which FCS folds into a single ident (`"|Foo|_|"`). The
+/// Project a `LONG_IDENT` node to its ordered segments — FCS's
+/// `SynLongIdent` ident list. A segment is an `IDENT_TOK`/`NEW_TOK` (a name,
+/// an operator-value's token, `global`, or the `new` ctor keyword, told apart
+/// by [`segment`]) *or* an `ACTIVE_PAT_NAME` node — the active-pattern-name
+/// `opName` segment (`(|Foo|_|)`), which FCS folds into a single ident
+/// (`"|Foo|_|"`) with `HasParenthesis` trivia, a [`Segment::Notation`]. The
 /// `idents()` token projection can't see the latter (it's a node), so walk the
 /// children in order, rebuilding the name's `idText` from its case tokens.
 /// `DOT_TOK` / paren / bar separators and trivia are skipped. Shared by the
 /// `LONG_IDENT_EXPR` and `DOT_GET_EXPR` projections, both of which carry such a
 /// `LONG_IDENT` (and a `DotGet` member list can be an active-pattern `opName`
 /// off a non-ident head — `(id 1).(|Bar|_|)`).
-fn long_ident_segment_texts(inner: &LongIdent) -> Vec<String> {
+fn path_segments(inner: &LongIdent) -> Vec<Segment> {
     // The segments interleave tokens and `ACTIVE_PAT_NAME` nodes, which no one
     // accessor yields in order, so walk the children; the nodes must be the
     // ones `active_pat_names` (which the type inferrer reads) reports.
@@ -4216,15 +4204,42 @@ fn long_ident_segment_texts(inner: &LongIdent) -> Vec<String> {
         .filter_map(|el| {
             if let Some(tok) = el.as_token() {
                 matches!(tok.kind(), SyntaxKind::IDENT_TOK | SyntaxKind::NEW_TOK)
-                    .then(|| strip_backticks(tok.text()).to_string())
+                    .then(|| segment(tok))
             } else if let Some(node) = el.as_node() {
-                (node.kind() == SyntaxKind::ACTIVE_PAT_NAME)
-                    .then(|| active_pat_id_text(&ActivePatName::cast(node.clone()).unwrap()))
+                (node.kind() == SyntaxKind::ACTIVE_PAT_NAME).then(|| {
+                    Segment::Notation(active_pat_id_text(
+                        &ActivePatName::cast(node.clone()).unwrap(),
+                    ))
+                })
             } else {
                 None
             }
         })
         .collect()
+}
+
+/// One path segment as FCS's `SynLongIdent` holds it ([`Segment`]). Our tree
+/// holds a name, an operator and the `global` keyword each as an `IDENT_TOK`
+/// (and `new` as a `NEW_TOK`),
+/// so the token's text tells them apart: a name in double backticks is a
+/// name, whatever it spells; `global` is the keyword; `mod` is the one
+/// operator FCS's lexer spells as a keyword (`INFIX_STAR_DIV_MOD_OP "mod"`);
+/// a token that starts as an identifier does (a letter or `_`) is a name; and
+/// anything else is an operator. So a bare keyword other than `global` and
+/// `mod` reads as a name: `new` and `base`, which FCS holds with no trivia,
+/// and `or` from `(or)`, which our parser takes as an operator and FCS
+/// rejects, so no differential compares it.
+fn segment(tok: &SyntaxToken) -> Segment {
+    let text = tok.text();
+    if text.starts_with("``") {
+        Segment::name(strip_backticks(text))
+    } else if text == "global" || text == "mod" {
+        Segment::Notation(text.to_string())
+    } else if text.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        Segment::name(text)
+    } else {
+        Segment::Notation(strip_backticks(text).to_string())
+    }
 }
 
 /// FCS's `Ident.idText` for a one-segment ident: strips the surrounding
