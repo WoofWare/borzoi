@@ -1173,6 +1173,12 @@ pub struct ProjectUse {
     /// an operator's compiled name, `op_Addition`, where [`Self::name`] and
     /// [`Self::full_name`] carry the rendering `(+)`.
     pub logical_name: Option<String>,
+    /// For a value or member, FCS's documentation signature of the symbol the
+    /// use bound (`M:System.String.Substring(System.Int32)`), which tells
+    /// apart two overloads of one name that differ in their parameter types,
+    /// though not two that differ only in their return type (`op_Explicit`).
+    /// `None` for any other symbol, and where FCS gave none.
+    pub xml_doc_sig: Option<String>,
     /// For a value or a field, what a hover could show as its type; `None` for
     /// a symbol with no value type. See [`OracleValue`].
     pub value: Option<OracleValue>,
@@ -1463,6 +1469,8 @@ struct RawUse {
     symbol_name: String,
     #[serde(rename = "LogicalName", default)]
     logical_name: Option<String>,
+    #[serde(rename = "XmlDocSig", default)]
+    xml_doc_sig: Option<String>,
     #[serde(rename = "Range")]
     range: FcsRange,
     #[serde(rename = "IsFromDefinition")]
@@ -1558,6 +1566,7 @@ pub fn parse_project_uses(
                     Ok(ProjectUse {
                         name: u.symbol_name,
                         logical_name: u.logical_name,
+                        xml_doc_sig: u.xml_doc_sig.filter(|s| !s.is_empty()),
                         value: u.value,
                         start: idx.offset(u.range.start.line, u.range.start.col),
                         end: idx.offset(u.range.end.line, u.range.end.col),
