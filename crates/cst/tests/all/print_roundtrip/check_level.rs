@@ -23,7 +23,7 @@
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape. Seven pairs are
+//! would pin `same` for every file that holds the shape. Eight pairs are
 //! ones the comparison is known not to tell apart, pinned `same` beside the
 //! issue that owns them.
 
@@ -815,11 +815,75 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
-    // FCS's checker tells the two texts of each of the seven that follow
+    // A field's record holds the types of its attributes, and so which field
+    // each is on.
+    Pair {
+        name: "an attribute moved from a record's field to the next",
+        original: "type R = { [<System.Obsolete>] F: int; G: int }\n",
+        printing: Printing::Text("type R = { F: int; [<System.Obsolete>] G: int }\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an attribute moved from a class's field to the next",
+        original: "\
+type C() =
+    [<DefaultValue; System.Obsolete>]
+    val mutable F: int
+    [<DefaultValue>]
+    val mutable G: int
+",
+        printing: Printing::Text(
+            "\
+type C() =
+    [<DefaultValue>]
+    val mutable F: int
+    [<DefaultValue; System.Obsolete>]
+    val mutable G: int
+",
+        ),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an attribute moved from a field to its property",
+        original: "type R = { [<field: System.Obsolete>] F: int }\n",
+        printing: Printing::Text("type R = { [<property: System.Obsolete>] F: int }\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a record field's attributes in one list and in two",
+        original: "type R = { [<System.Obsolete \"a\"; System.CLSCompliant false>] mutable F: int }\n",
+        printing: Printing::Text(
+            "type R = { [<System.Obsolete(\"a\")>] [<System.CLSCompliant(false)>] mutable F: int }\n",
+        ),
+        verdict: "same",
+    },
+    // A list of type parameters that declares none is not the absence of one.
+    Pair {
+        name: "a function's empty list of type parameters removed",
+        original: "let f< > x = x\n",
+        printing: Printing::Text("let f x = x\n"),
+        verdict: "differ uses definitions binders exprs",
+    },
+    Pair {
+        name: "an inline value's open list of type parameters removed",
+        original: "let inline z< .. > = 1\n",
+        printing: Printing::Text("let inline z = 1\n"),
+        verdict: "printing-errors FS0832",
+    },
+    // FCS's checker tells the two texts of each of the eight that follow
     // apart, and no currency does: each is pinned `same`, so a currency that
-    // comes to hold what it shows moves it. The first two differ in what no
-    // record's fields hold (#1609): a field's mutability, and which of
-    // two members an object expression overrides and which a `nameof` reads.
+    // comes to hold what it shows moves it. The first three differ in what no
+    // record's fields hold (#1609): what an attribute is given, a field's
+    // mutability, and which of two members an object expression overrides and
+    // which a `nameof` reads.
+    Pair {
+        name: "the arguments of two fields' attributes exchanged",
+        original: "type R = { [<System.Obsolete \"a\">] F: int; [<System.Obsolete \"b\">] G: int }\n",
+        printing: Printing::Text(
+            "type R = { [<System.Obsolete \"b\">] F: int; [<System.Obsolete \"a\">] G: int }\n",
+        ),
+        verdict: "same",
+    },
     Pair {
         name: "a record field's mutable removed",
         original: "type R = { mutable F: int; G: int }\n",
@@ -1158,6 +1222,48 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
         .map(|(text, _)| *text)
         .collect();
     assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// No binding or pattern whose head has a list of type parameters lowers, an
+/// empty list included: the tree has none, and F# generalises a binding that
+/// has no list as it does not one whose list declares nothing.
+#[test]
+fn the_lowering_declines_a_list_of_type_parameters() {
+    // A place for a head, and a head with no list there.
+    const PLACES: &[(&str, &str, &str)] = &[
+        ("let ", "f", " x = x\n"),
+        ("let ", "f", " = 1\n"),
+        ("let inline ", "f", " x = x\n"),
+        ("let rec ", "f", " x = x\nand g y = f y\n"),
+        ("let y = let ", "f", " x = x in f 1\n"),
+        ("let y = async { let ", "f", " x = x in return f 1 }\n"),
+        ("let f x = match x with | ", "Some", " y -> y\n"),
+        ("let f x = match x with | ", "None", " -> 1\n"),
+        ("let f (", "Some", " x) = x\n"),
+    ];
+    const LISTS: &[&str] = &[
+        "< >",
+        "< .. >",
+        "<'a>",
+        "<'a, .. >",
+        "<'a, 'b>",
+        "<'a when 'a : equality>",
+        "<'a, .. when 'a : equality>",
+    ];
+    let mut wrong = Vec::new();
+    for (before, head, after) in PLACES {
+        let text = format!("{before}{head}{after}");
+        if lower_whole(&text, SourceKind::File).is_none() {
+            wrong.push(format!("declined: {text}"));
+        }
+        for list in LISTS {
+            let text = format!("{before}{head}{list}{after}");
+            if lower_whole(&text, SourceKind::File).is_some() {
+                wrong.push(format!("lowered: {text}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join(""));
 }
 
 /// Which spellings of a lambda whose body is a function lower: the printer

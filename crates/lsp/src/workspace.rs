@@ -192,6 +192,10 @@ pub struct Workspace {
     env_counts: Cell<ReadCounts>,
     /// MSBuild evaluations run in the open generation.
     evaluated: Cell<u64>,
+    /// The counts of the asker the environment names, as they stood when
+    /// the open generation began, or when that asker was named
+    /// ([`Self::ask_hostfxr_in`]), whichever was later.
+    hostfxr_at_begin: crate::observed::HostfxrCounts,
     /// What the diagnostics the client was last sent for each `.fsproj`
     /// buffer read, by the buffer's URI (two URIs naming one file are two
     /// buffers): confirmed in every generation for each buffer still open
@@ -249,8 +253,9 @@ pub struct Workspace {
 #[derive(Debug)]
 struct EvaluatedProject {
     parsed: ParsedProject,
-    /// Install root (the directory holding `packs/`) of the entry project's
-    /// **own** SDK — recovered from [`ParsedProject::resolved_sdk_root`].
+    /// Install root (the directory holding `packs/`) that the entry project's
+    /// **own** SDK really lies in — recovered from
+    /// [`ParsedProject::resolved_sdk_root`].
     /// `None` when the entry declares no SDK of its own (SDK-less entry, or
     /// the resolver was disabled / failed); the consumer
     /// ([`Workspace::dotnet_root_for_project`]) then falls back to the probe.
@@ -472,6 +477,10 @@ pub struct WorkspaceCounts {
     pub ownership: ReadCounts,
     /// Confirming cached assembly envs ([`Workspace::confirm_env`]).
     pub envs: ReadCounts,
+    /// Asking hostfxr, through the asker the environment names: its own
+    /// counts' movement over the generation, so another workspace's asker
+    /// moves none of them.
+    pub hostfxr: crate::observed::HostfxrCounts,
 }
 
 /// One cached project evaluation and what it depends on.
@@ -923,6 +932,14 @@ fn hostfxr_asker(env: &SdkDiscoveryEnv) -> Option<crate::sdk_host::HostfxrAsker>
     match &env.hostfxr_helper {
         crate::sdk_discovery::HostfxrHelper::At(asker) => Some(asker.clone()),
         crate::sdk_discovery::HostfxrHelper::Unset => None,
+    }
+}
+
+/// The counts of the asker `env` names, or none where it names none.
+fn hostfxr_counts(env: &SdkDiscoveryEnv) -> crate::observed::HostfxrCounts {
+    match &env.hostfxr_helper {
+        crate::sdk_discovery::HostfxrHelper::At(asker) => asker.counts(),
+        crate::sdk_discovery::HostfxrHelper::Unset => crate::observed::HostfxrCounts::default(),
     }
 }
 
@@ -1447,6 +1464,7 @@ impl Workspace {
             checker,
             env_counts: Cell::new(ReadCounts::default()),
             evaluated: Cell::new(0),
+            hostfxr_at_begin: hostfxr_counts(&env),
             buffers: HashMap::new(),
             documents: RefCell::default(),
             retired: HashMap::new(),
@@ -1500,6 +1518,7 @@ impl Workspace {
     /// when, changes no answer. The asker counts its own asks
     /// ([`crate::sdk_host::HostfxrAsker::asks`]); its owner reads them.
     pub fn ask_hostfxr_in(&mut self, asker: crate::sdk_host::HostfxrAsker) {
+        self.hostfxr_at_begin = asker.counts();
         self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::At(asker);
         self.checker.ask_hostfxr_in(hostfxr_asker(&self.env));
     }
@@ -1729,12 +1748,15 @@ impl Workspace {
         self.dir_listings.checks.begin_generation(now);
         self.evaluated.set(0);
         self.env_counts.set(ReadCounts::default());
+        self.hostfxr_at_begin = hostfxr_counts(&self.env);
     }
 
     /// End the generation, returning what reading evaluations, finding the
-    /// projects that own files and confirming assembly envs cost it.
+    /// projects that own files, confirming assembly envs and asking hostfxr
+    /// cost it.
     pub fn end_generation(&mut self) -> WorkspaceCounts {
         let envs = self.env_counts.take();
+        let now = hostfxr_counts(&self.env);
         WorkspaceCounts {
             evaluations: EvaluationCounts {
                 evaluated: self.evaluated.get(),
@@ -1742,6 +1764,11 @@ impl Workspace {
             },
             ownership: self.dir_listings.checks.end_generation(),
             envs,
+            hostfxr: crate::observed::HostfxrCounts {
+                asks: now.asks - self.hostfxr_at_begin.asks,
+                answered_in_server: now.answered_in_server
+                    - self.hostfxr_at_begin.answered_in_server,
+            },
         }
     }
 
@@ -2080,9 +2107,12 @@ impl Workspace {
     }
 
     /// The dotnet **install root** (the directory containing `sdk/` and
-    /// `packs/`) that the fsproj evaluator actually resolved this project's
-    /// SDK from. The semantic layer's assembly env looks up framework packs
-    /// under it, so it must be the install the project really built against.
+    /// `packs/`) that the SDK the fsproj evaluator resolved for this project
+    /// really lies in. The semantic layer's assembly env looks up framework
+    /// packs under it, so it must be the install the project really built
+    /// against: a build finds them beside its SDK (`$(NetCoreTargetingPackRoot)`),
+    /// which a link can lead to from the root the build is started from
+    /// ([`crate::sdk_discovery::HostLauncher`]).
     ///
     /// **Single source of truth.** Evaluating the project records the install
     /// root of the SDK its `<Project Sdk=...>` resolved to (the cached
@@ -3805,8 +3835,8 @@ fn evaluate_project(
         .as_deref()
         .and_then(install_root_from_sdk_path)
         .map(Path::to_path_buf);
-    // The install the SDK resolved from, as the evaluation spelt its reads
-    // there (a root SDK discovery names may reach it through a symlink).
+    // The install the SDK really lies in, by which the evaluation spelt its
+    // reads there (a root SDK discovery names may reach it through a link).
     immutable.dotnet.extend(sdk_install_root.clone());
     let compiler = crate::sdk_language::project_compiler(&parsed, &env.build_environment, &extras);
     Evaluation {
@@ -9119,9 +9149,11 @@ mod tests {
         #[test]
         fn dotnet_root_for_project_common_microsoft_sdk_reports_install_root() {
             let tmp = TempDir::new().unwrap();
-            let dotnet = tmp.path().join("dotnet");
+            // By its real path, as an SDK in it is named.
+            let tmp = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let dotnet = tmp.join("dotnet");
             install_stub_sdk(&dotnet, "9.0.100", "Microsoft.NET.Sdk", "<Project/>");
-            let proj = tmp.path().join("proj").join("App.fsproj");
+            let proj = tmp.join("proj").join("App.fsproj");
             write_file(&proj, r#"<Project Sdk="Microsoft.NET.Sdk"></Project>"#);
             write_file(&proj.parent().unwrap().join("Lib.fs"), "");
 
@@ -9132,6 +9164,40 @@ mod tests {
             );
         }
 
+        /// An SDK reached through a link, as each of Nix's combined .NET is,
+        /// is read from the install it really lies in, and so are the
+        /// project's reference packs, as a build reads them: that install is
+        /// the root reported, for a project that names its SDK and for one
+        /// that names none, whose root is probed for. Builds are started with
+        /// the root's own launcher all the same.
+        #[cfg(unix)]
+        #[test]
+        fn dotnet_root_for_project_is_the_install_its_sdk_lies_in() {
+            let tmp = TempDir::new().unwrap();
+            let tmp = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let store = tmp.join("store");
+            install_stub_sdk(&store, "9.0.100", "Microsoft.NET.Sdk", "<Project/>");
+            let dotnet = tmp.join("dotnet");
+            crate::sdk_host::hosted::host(&dotnet);
+            fs::create_dir_all(dotnet.join("sdk")).unwrap();
+            std::os::unix::fs::symlink(store.join("sdk/9.0.100"), dotnet.join("sdk/9.0.100"))
+                .unwrap();
+            let env = hermetic_env(dotnet.clone());
+            for project in [r#"<Project Sdk="Microsoft.NET.Sdk" />"#, "<Project />"] {
+                let proj = tmp.join("proj").join("App.fsproj");
+                write_file(&proj, project);
+                let mut ws = Workspace::with_env(env.clone());
+                assert_eq!(
+                    ws.dotnet_root_for_project(&proj).as_deref(),
+                    Some(store.as_path()),
+                    "{project}"
+                );
+            }
+            let launcher =
+                crate::sdk_discovery::HostLauncher::find(&env, &Observer::new()).unwrap();
+            assert_eq!(launcher.install(), dotnet);
+        }
+
         /// A project with no `<Project Sdk=...>` records no SDK resolution, so
         /// the reported root comes from the best-effort probe fallback — here
         /// the single install's bare `Microsoft.NET.Sdk`. Pins that the
@@ -9139,9 +9205,11 @@ mod tests {
         #[test]
         fn dotnet_root_for_project_without_sdk_falls_back_to_probe() {
             let tmp = TempDir::new().unwrap();
-            let dotnet = tmp.path().join("dotnet");
+            // By its real path, as an SDK in it is named.
+            let tmp = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let dotnet = tmp.join("dotnet");
             install_stub_sdk(&dotnet, "9.0.100", "Microsoft.NET.Sdk", "<Project/>");
-            let proj = tmp.path().join("proj").join("App.fsproj");
+            let proj = tmp.join("proj").join("App.fsproj");
             write_file(&proj, r#"<Project></Project>"#);
             write_file(&proj.parent().unwrap().join("Lib.fs"), "");
 

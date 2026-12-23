@@ -99,7 +99,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, SystemTime};
 
-use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
+use borzoi::sdk_discovery::{HostLauncher, HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
 use borzoi::vfs::Nanos;
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::observed::{
@@ -309,22 +309,25 @@ fn oracle_apphost() -> PathBuf {
 /// directory with this process's environment, which our evaluation reads too,
 /// plus `DOTNET_HOST_PATH` when `dotnet_host` is given.
 ///
-/// It runs on the runtime of the SDK's own dotnet root (`DOTNET_ROOT`),
-/// rolled forward to its newest major, prereleases included, for an SDK
-/// newer than the oracle's net10.0: that SDK's MSBuild needs its runtime.
-/// This is how `borzoi_oracle_harness::workload_oracle` runs on SDK 11. Under
-/// `nix develop` the root is the environment's own `DOTNET_ROOT` unless that
-/// was pointed elsewhere.
+/// It runs on the runtime of `dotnet_root` (`DOTNET_ROOT`), the root a build of
+/// the SDK is started from, rolled forward to its newest major, prereleases
+/// included, for an SDK newer than the oracle's net10.0: that SDK's MSBuild
+/// needs its runtime. This is how `borzoi_oracle_harness::workload_oracle` runs
+/// on SDK 11. The SDK need not lie in that root: the devshell links each into
+/// one from an install that holds its own runtime alone, which for SDK 8 is not
+/// one the oracle runs on.
 /// A request that wedges panics rather than respawning: a respawned process
 /// would measure a cold MSBuild as a warm one.
 fn spawn_oracle(
     apphost: &Path,
+    dotnet_root: &Path,
     sdk_dir: &str,
     project_dir: &Path,
     dotnet_host: Option<&Path>,
 ) -> BatchChild {
-    let (apphost, sdk_dir, project_dir, dotnet_host) = (
+    let (apphost, dotnet_root, sdk_dir, project_dir, dotnet_host) = (
         apphost.to_path_buf(),
+        dotnet_root.to_path_buf(),
         sdk_dir.to_string(),
         project_dir.to_path_buf(),
         dotnet_host.map(Path::to_path_buf),
@@ -334,14 +337,9 @@ fn spawn_oracle(
         Box::new(move || {
             let mut cmd = Command::new(&apphost);
             cmd.args(["--msbuild-sdk", &sdk_dir])
-                .current_dir(&project_dir);
-            let sdk = Path::new(&sdk_dir);
-            let dotnet_root = sdk
-                .parent()
-                .and_then(Path::parent)
-                .expect("an SDK directory sits at <dotnet-root>/sdk/<version>");
-            cmd.env("DOTNET_ROOT", dotnet_root);
-            let major: u32 = sdk
+                .current_dir(&project_dir)
+                .env("DOTNET_ROOT", &dotnet_root);
+            let major: u32 = Path::new(&sdk_dir)
                 .file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.split('.').next())
@@ -525,11 +523,14 @@ fn msbuild_rows(
         "globals": extras,
         "scratch": scratch,
     });
+    // The `dotnet` a build is started with, and the root it runs from.
+    let launcher =
+        HostLauncher::find(env, &Observer::new()).expect("a .NET install under nix develop");
     // The `dotnet` CLI sets `DOTNET_HOST_PATH` to itself for the MSBuild it
     // runs, and the `Fsc` task runs the compiler through it, so a design-time
     // build reaching `CoreCompile` fails without it. The evaluation modes run
     // without it, as our evaluation does, so both read one environment.
-    let dotnet_host = Path::new(sdk_dir).join("../../dotnet");
+    let dotnet_host = launcher.dotnet();
     let answers: Vec<Value> = [
         ("oracle.fresh", "fresh", None),
         ("oracle.shared", "shared", None),
@@ -542,7 +543,7 @@ fn msbuild_rows(
     .into_iter()
     .map(|(label, mode, host)| {
         oracle_mode(label, &base, mode, reps, &|| {
-            spawn_oracle(&apphost, sdk_dir, project_dir, host)
+            spawn_oracle(&apphost, launcher.install(), sdk_dir, project_dir, host)
         })
     })
     .collect();

@@ -1440,8 +1440,8 @@ struct Client {
     sweep_projects: bool,
 }
 
-/// A `tracing` subscriber on the server thread that sends a notification the
-/// server ignores at each of the checkpoints numbered in `at`, counting them
+/// A `tracing` subscriber on the server thread that sends a notification that
+/// stops a run and changes nothing at each of the checkpoints numbered in `at`, counting them
 /// all from the session's start ([`CHECKPOINT_EVENT`]). Sent synchronously,
 /// before the checkpoint reads the count, so the running request stops at
 /// that very checkpoint and runs again ([`borzoi::inbox`]). Counts the runs
@@ -1482,10 +1482,15 @@ impl tracing::Subscriber for StopAt {
             .passed
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.at.contains(&n) {
+            // A `didChange` with no content change: it stops the run (a text
+            // sync, by its method) and the loop applies it as nothing.
             self.input
                 .send(Message::Notification(Notification {
-                    method: "$/borzoi-test/ignored".to_string(),
-                    params: Value::Null,
+                    method: "textDocument/didChange".to_string(),
+                    params: json!({
+                        "textDocument": { "uri": "file:///borzoi-test/Harmless.fs", "version": 1 },
+                        "contentChanges": [],
+                    }),
                 }))
                 .expect("the inbox is alive");
         }
@@ -3951,6 +3956,53 @@ fn pinned_scripts() -> Vec<(&'static str, Case)> {
                     Cmd::Open(FileId::Src(Src::A)),
                     Cmd::Open(FileId::Src(Src::B)),
                     Cmd::Edit(FileId::Src(Src::A), source(vec![])),
+                ],
+            },
+        ),
+        (
+            // The same edit with a pull client, which re-pulls diagnostics
+            // after it: that pull's fold finds `A` at its buffer's text and owes
+            // nothing, so only the edit's own refresh reaches `B`'s tokens
+            // (#713).
+            "an edit refreshes the tokens of the files after it for a pull client",
+            Case {
+                mode: Mode::Pull,
+                disk: vec![
+                    (FileId::Proj(Proj::P), project(vec![], vec![Src::A, Src::B])),
+                    (FileId::Src(Src::A), source(vec![x_is_zero()])),
+                    (
+                        FileId::Src(Src::B),
+                        source(vec![Item::Let(Name::Y, Expr::Qual(Src::A, Name::X))]),
+                    ),
+                ],
+                cmds: vec![
+                    Cmd::Open(FileId::Src(Src::A)),
+                    Cmd::Open(FileId::Src(Src::B)),
+                    Cmd::Edit(FileId::Src(Src::A), source(vec![])),
+                ],
+            },
+        ),
+        (
+            // A close not owing a `semanticTokens/refresh`: closing the edited
+            // `A` puts its disk text, which binds `x`, back under `B`, and a
+            // client that re-pulls only on a refresh keeps `B`'s tokens with
+            // `A.x` unbound (#713).
+            "a close refreshes the tokens of the files after it",
+            Case {
+                mode: Mode::Push,
+                disk: vec![
+                    (FileId::Proj(Proj::P), project(vec![], vec![Src::A, Src::B])),
+                    (FileId::Src(Src::A), source(vec![x_is_zero()])),
+                    (
+                        FileId::Src(Src::B),
+                        source(vec![Item::Let(Name::Y, Expr::Qual(Src::A, Name::X))]),
+                    ),
+                ],
+                cmds: vec![
+                    Cmd::Open(FileId::Src(Src::A)),
+                    Cmd::Open(FileId::Src(Src::B)),
+                    Cmd::Edit(FileId::Src(Src::A), source(vec![])),
+                    Cmd::Close(FileId::Src(Src::A)),
                 ],
             },
         ),

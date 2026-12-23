@@ -4585,6 +4585,7 @@ fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
         (Some(assembly), Some(full_name)) => Some(AssemblyDecl {
             assembly: assembly.clone(),
             kind: use_.symbol_kind.clone(),
+            is_constructor: use_.is_constructor,
             // Our names are logical (`op_Addition`), FCS's rendering is not
             // (`Operators.(+)`): compare in our domain.
             full_name: logical_full_name(full_name, &use_.name, use_.logical_name.as_deref()),
@@ -4830,32 +4831,39 @@ fn assembly_resolution_confirms_decl(
     expected: &AssemblyDecl,
 ) -> bool {
     let actual = assembly_resolution_decl(env, res);
-    if !kind_admits(res, expected) || !assembly_names_agree(env, res, &actual, expected) {
+    if !assembly_names_agree(env, res, &actual, expected) {
         return false;
     }
     // The oracle's rendered name and the structural one it certifies are both
     // accepted, and neither replaces the other (see
-    // [`assembly_full_name_agrees_for`]). The prefix rule — FCS naming a member
-    // *below* the entity we resolved — applies to each in turn, since the
-    // rendering is exactly where the arity decoration would break it.
+    // [`assembly_full_name_agrees_for`]).
     let mut candidates = vec![expected.full_name.clone()];
     candidates.extend(certified_expected(env, res, expected));
-    candidates.iter().any(|expected_full| match res {
-        Resolution::Entity(_) => {
-            assembly_full_name_agrees(&actual.full_name, expected_full)
-                || expected_full
-                    .strip_prefix(&actual.full_name)
-                    .is_some_and(|tail| tail.starts_with('.'))
-        }
-        Resolution::Member { .. } | Resolution::UnionCase { .. } => {
-            assembly_full_name_agrees(&actual.full_name, expected_full)
-        }
-        Resolution::Local(_)
+    // An exact name names the record's own declaration, so the record must be
+    // of our answer's sort ([`kind_admits`]).
+    let exact = kind_admits(env, res, expected)
+        && candidates
+            .iter()
+            .any(|expected_full| assembly_full_name_agrees(&actual.full_name, expected_full));
+    // The prefix rule: FCS naming a declaration *below* the entity we
+    // resolved, whatever its sort. It applies to each candidate in turn,
+    // since the rendering is exactly where the arity decoration would break
+    // it.
+    let below = match res {
+        Resolution::Entity(_) => candidates.iter().any(|expected_full| {
+            expected_full
+                .strip_prefix(&actual.full_name)
+                .is_some_and(|tail| tail.starts_with('.'))
+        }),
+        Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Local(_)
         | Resolution::Item(_)
         | Resolution::EarlierFileType { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => false,
-    })
+    };
+    exact || below
 }
 
 fn fcs_use_covers_range(use_: &ProjectUse, start: usize, end: usize) -> bool {
@@ -6107,7 +6115,8 @@ mod tests {
 
     /// An oracle declaration in assembly `Demo`: the name FCS *rendered*, plus
     /// the structural path it reported beside it. `path` is
-    /// `(compiled name, arity)` per segment, outermost first.
+    /// `(compiled name, arity)` per segment, outermost first. Its kind is
+    /// `member`, which is also a constructor's.
     fn oracle_decl(
         rendered: &str,
         path: &[(&str, usize)],
@@ -6116,7 +6125,8 @@ mod tests {
     ) -> AssemblyDecl {
         AssemblyDecl {
             assembly: "Demo".to_string(),
-            kind: None,
+            kind: Some("member".to_string()),
+            is_constructor,
             full_name: rendered.to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
@@ -6370,7 +6380,8 @@ mod tests {
         assert_eq!(ours, "Demo.Outer.Inner");
         let ctor = AssemblyDecl {
             assembly: "Demo".to_string(),
-            kind: None,
+            kind: Some("member".to_string()),
+            is_constructor: true,
             full_name: "Demo.Outer`2.Inner".to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
@@ -6408,7 +6419,8 @@ mod tests {
         assert_eq!(ours, "Demo.SourceHolder.Case");
         let case = AssemblyDecl {
             assembly: "Demo".to_string(),
-            kind: None,
+            kind: Some("member".to_string()),
+            is_constructor: false,
             full_name: "Demo.SourceHolder<_>.Case".to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
@@ -6447,22 +6459,218 @@ mod tests {
             kind: Some(kind.to_string()),
             ..oracle_decl("Demo.Holder<_>.Case", &[("Holder`1", 1)], "Case", false)
         };
-        assert!(kind_admits(res, &record("unioncase")));
+        assert!(kind_admits(&env, res, &record("unioncase")));
         assert!(assembly_resolution_confirms_decl(
             &env,
             res,
             &record("unioncase")
         ));
         for other in ["member", "type", "field"] {
-            assert!(!kind_admits(res, &record(other)), "{other}");
+            assert!(!kind_admits(&env, res, &record(other)), "{other}");
             assert!(
                 !assembly_resolution_confirms_decl(&env, res, &record(other)),
                 "{other}"
             );
         }
-        // An oracle that reported no kind cannot vouch for a case either.
-        let unkinded = oracle_decl("Demo.Holder<_>.Case", &[("Holder`1", 1)], "Case", false);
-        assert!(!kind_admits(res, &unkinded));
+    }
+
+    /// Every oracle record sort the table grades: FCS's `SymbolKind`, and
+    /// whether the record is a constructor's (kind `member`, named by its type).
+    const RECORD_SORTS: [(Option<&str>, bool); 10] = [
+        (Some("module"), false),
+        (Some("type"), false),
+        (Some("member"), false),
+        (Some("member"), true),
+        (Some("field"), false),
+        (Some("unioncase"), false),
+        (Some("namespace"), false),
+        (Some("activepatterncase"), false),
+        (Some("genericparameter"), false),
+        (None, false),
+    ];
+
+    /// Our answer `res` against a record of every sort, each with our own
+    /// rendered name or, when `structural` is given, with that rendering and
+    /// declaring path, so that only the structural route can accept: exactly
+    /// the sorts in `admitted` agree, on both comparators.
+    fn assert_sorts_admitted(
+        env: &AssemblyEnv,
+        res: Resolution,
+        structural: Option<(&str, &[(&str, usize)])>,
+        admitted: &[(Option<&str>, bool)],
+    ) {
+        let ours = assembly_resolution_decl(env, res).full_name;
+        let (rendered, path) = match structural {
+            Some((rendered, path)) => (rendered.to_string(), Some(path)),
+            None => (ours.clone(), None),
+        };
+        for (kind, is_constructor) in RECORD_SORTS {
+            let structural = path.map(|path| StructuralName {
+                declaring: DeclaringEntity {
+                    namespace: vec!["Demo".to_string()],
+                    path: path
+                        .iter()
+                        .map(|(name, arity)| ((*name).to_string(), *arity))
+                        .collect(),
+                    is_constructor,
+                },
+                leaf: ours.rsplit('.').next().expect("a leaf").to_string(),
+                leaf_arity: None,
+            });
+            let record = AssemblyDecl {
+                assembly: "Demo".to_string(),
+                kind: kind.map(str::to_string),
+                is_constructor,
+                full_name: rendered.clone(),
+                structural,
+            };
+            let want = admitted.contains(&(kind, is_constructor));
+            assert_eq!(
+                assembly_answer_agrees(env, res, &record),
+                want,
+                "{ours} against {kind:?} (constructor: {is_constructor})"
+            );
+            assert_eq!(
+                assembly_resolution_confirms_decl(env, res, &record),
+                want,
+                "reverse: {ours} against {kind:?} (constructor: {is_constructor})"
+            );
+        }
+    }
+
+    /// An answer agrees only with a record of its own sort (#1337). A type and
+    /// its companion module render one full name, so the name cannot say
+    /// which of them FCS bound; the record's kind can.
+    #[test]
+    fn a_type_and_its_module_agree_only_with_their_own_sort() {
+        let env = marker_fixture_env();
+        let module = Resolution::Entity(fixture_handle(&env, "Holder", 0, true));
+        let class = Resolution::Entity(fixture_handle(&env, "Holder", 0, false));
+        assert_eq!(
+            assembly_resolution_decl(&env, module).full_name,
+            assembly_resolution_decl(&env, class).full_name
+        );
+        assert_sorts_admitted(&env, module, None, &[(Some("module"), false)]);
+        assert_sorts_admitted(
+            &env,
+            class,
+            None,
+            &[(Some("type"), false), (Some("member"), true)],
+        );
+        // On the structural route, a member of the generic `Holder<'T>`,
+        // whose rendering no answer of ours matches.
+        let (member, _) = fixture_member(&env, "Holder", 1, false, "Empty");
+        assert_sorts_admitted(
+            &env,
+            member,
+            Some(("Demo.Holder<_>.Empty", &[("Holder`1", 1)])),
+            &[(Some("member"), false), (Some("field"), false)],
+        );
+    }
+
+    /// A module value and a nested module of the same name render one full
+    /// name (#1337): each agrees only with its own sort.
+    #[test]
+    fn a_module_value_and_a_same_named_nested_module_agree_only_with_their_own_sort() {
+        let mut outer = fixture_entity("Box", EntityKind::Module, 0, &["Twin"]);
+        outer.nested_types = vec![fixture_entity("Twin", EntityKind::Module, 0, &[])];
+        let env = AssemblyEnv::from_entities(vec![outer]);
+        let parent = fixture_handle(&env, "Box", 0, true);
+        let value = Resolution::Member {
+            parent,
+            idx: env.member(parent, "Twin").expect("Box.Twin"),
+        };
+        let nested = Resolution::Entity(
+            env.children(parent)
+                .iter()
+                .copied()
+                .find(|h| env.entity(*h).name == "Twin")
+                .expect("module Box.Twin"),
+        );
+        assert_eq!(
+            assembly_resolution_decl(&env, value).full_name,
+            "Demo.Box.Twin"
+        );
+        assert_eq!(
+            assembly_resolution_decl(&env, nested).full_name,
+            "Demo.Box.Twin"
+        );
+        assert_sorts_admitted(
+            &env,
+            value,
+            None,
+            &[(Some("member"), false), (Some("field"), false)],
+        );
+        assert_sorts_admitted(&env, nested, None, &[(Some("module"), false)]);
+    }
+
+    /// A `Module` kind read from an assembly whose F# signature the projection
+    /// could not read is fsc's IL marker, a guess at what FCS sees: such an
+    /// entity agrees with no record, of either sort.
+    #[test]
+    fn a_module_the_projection_only_guessed_agrees_with_no_record() {
+        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
+            borzoi_sema::AssemblyProjectionInput {
+                existence: borzoi_sema::ExistenceInput::Synthetic,
+                path: PathBuf::from("Demo.dll"),
+                roots: vec![fixture_entity("Holder", EntityKind::Module, 0, &[])],
+                abbreviation_visibility: borzoi_sema::AbbreviationVisibility::Modelled,
+                extension_index_unknowable: false,
+                signature_non_authoritative: true,
+                auto_opens: Vec::new(),
+                manifest_identity: None,
+                type_forwarders: Vec::new(),
+                doc_id_dialect: None,
+                has_assembly_references: None,
+                qualified_names: None,
+            },
+        ]);
+        let guessed = Resolution::Entity(fixture_handle(&env, "Holder", 0, true));
+        assert_sorts_admitted(&env, guessed, None, &[]);
+    }
+
+    /// A union case agrees with a case record alone, whatever else shares its
+    /// name.
+    #[test]
+    fn a_union_case_agrees_only_with_its_own_sort() {
+        let mut union = fixture_entity("Choice", EntityKind::Union, 1, &[]);
+        union.union_cases = UnionCases::Known(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
+        let env = AssemblyEnv::from_entities(vec![union]);
+        let choice = fixture_handle(&env, "Choice", 1, false);
+        let case = Resolution::UnionCase {
+            union: choice,
+            case: env.union_case_index(choice, "Case").expect("Choice.Case"),
+        };
+        assert_sorts_admitted(&env, case, None, &[(Some("unioncase"), false)]);
+        assert_sorts_admitted(
+            &env,
+            case,
+            Some(("Demo.Choice<_>.Case", &[("Choice`1", 1)])),
+            &[(Some("unioncase"), false)],
+        );
+    }
+
+    /// The reverse check's prefix rule — FCS naming a declaration *below* the
+    /// entity we resolved — reads no sort: what lies below a type may be of
+    /// any.
+    #[test]
+    fn the_prefix_rule_reads_no_sort() {
+        let env = marker_fixture_env();
+        let module = Resolution::Entity(fixture_handle(&env, "Holder", 0, true));
+        for kind in ["member", "field", "type"] {
+            let below = AssemblyDecl {
+                assembly: "Demo".to_string(),
+                kind: Some(kind.to_string()),
+                is_constructor: false,
+                full_name: "Demo.Holder.Empty".to_string(),
+                structural: None,
+            };
+            assert!(
+                assembly_resolution_confirms_decl(&env, module, &below),
+                "{kind}"
+            );
+            assert!(!assembly_answer_agrees(&env, module, &below), "{kind}");
+        }
     }
 
     /// A nested type's arity mangling is a **delta** per segment, so
@@ -6535,7 +6743,8 @@ mod tests {
         let res = Resolution::Entity(inner);
         let nested = |leaf_arity: usize| AssemblyDecl {
             assembly: "Demo".to_string(),
-            kind: None,
+            kind: Some("type".to_string()),
+            is_constructor: false,
             full_name: "Demo.Outer<_>.Inner".to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
@@ -6604,7 +6813,8 @@ mod tests {
         let (res, ours) = fixture_member(&env, "Holder", 1, false, "Empty");
         let bare = AssemblyDecl {
             assembly: "Demo".to_string(),
-            kind: None,
+            kind: Some("member".to_string()),
+            is_constructor: false,
             full_name: "Demo.Holder.Empty".to_string(),
             structural: None,
         };
@@ -6685,7 +6895,8 @@ mod tests {
 
             let expected = AssemblyDecl {
                 assembly: "Demo".to_string(),
-                kind: None,
+                kind: Some("member".to_string()),
+                is_constructor: false,
                 full_name: fcs_rendering(&theirs, instantiate),
                 structural: Some(StructuralName {
                     declaring: DeclaringEntity {
@@ -7146,6 +7357,7 @@ mod tests {
                 expected: AssemblyDecl {
                     assembly: "Synthetic.Assembly".to_string(),
                     kind: None,
+                    is_constructor: false,
                     full_name: "Demo.Widget.Value".to_string(),
                     structural: None,
                 },
