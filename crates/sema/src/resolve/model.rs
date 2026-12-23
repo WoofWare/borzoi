@@ -4191,7 +4191,10 @@ impl ExportedItems {
 /// no use there that such a binder could capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpaqueRegion {
-    /// The whole file: a signature file, where the walk resolves nothing.
+    /// The whole file: a signature file. It covers binders only: the walk
+    /// interns a signature's explicit type parameters and resolves their uses
+    /// (the `signature_walk` module), and declines every other
+    /// binder there, which captures no use it resolves.
     WholeFile,
     /// A range in which the walk resolves no name a binder there could
     /// capture: a member of a type augmentation or an exception, which it does
@@ -5003,10 +5006,6 @@ impl ResolvedFile {
         sig_exports: Vec<SigExport>,
     ) -> ResolvedFile {
         let (declaration_defs, local_defs) = defs.into_spaces();
-        debug_assert!(
-            local_defs.iter().next().is_none(),
-            "a signature binds nothing inside an expression"
-        );
         ResolvedFile {
             local_defs,
             surface: FileSurface {
@@ -5031,7 +5030,8 @@ impl ResolvedFile {
             resolutions: HashMap::default(),
             or_pattern_aliases: HashSet::default(),
             opaque_binders: HashSet::default(),
-            // The walk resolves nothing in a signature file.
+            // The walk declines every binder of a signature file but its
+            // explicit type parameters.
             opaque_regions: vec![OpaqueRegion::WholeFile],
             attribute_resolutions: HashMap::default(),
             field_labels: HashMap::default(),

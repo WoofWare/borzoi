@@ -98,6 +98,7 @@ mod output;
 mod path_set;
 mod prescan;
 mod rooting;
+mod signature_walk;
 mod state;
 #[cfg(feature = "surface-reference")]
 mod surface_reference;
@@ -1569,9 +1570,9 @@ pub fn resolve_project(files: &[ImplFile], assemblies: &AssemblyEnv) -> Resolved
 
 /// Resolve a whole project whose Compile list may interleave `.fsi`
 /// **signature files** (`docs/fsi-signature-restriction-plan.md` Stage 1).
-/// A signature occupies its Compile slot with an inert [`ResolvedFile`]
-/// (empty resolutions and exports — Stage 2 gives it a real surface) and
-/// contributes its screen; the paired implementation (first following equal
+/// A signature occupies its Compile slot with a [`ResolvedFile`] that
+/// exports nothing and records only its explicit type parameters and their
+/// uses, and contributes its screen; the paired implementation (first following equal
 /// QNOF) resolves exactly as an unsigned file but its value/case identity
 /// exports are dropped at the boundary. Unsigned files are untouched.
 pub fn resolve_project_files(files: &[ProjectFile], assemblies: &AssemblyEnv) -> ResolvedProject {
@@ -1649,11 +1650,17 @@ pub(crate) trait FoldOutput: PartialEq {
 impl FoldOutput for ResolvedFile {
     fn build(pf: &ProjectFile, state: &FoldState, assemblies: &AssemblyEnv) -> Self {
         match &pf.file {
-            // A signature file owns no `ItemId` range and records nothing at
-            // its own slot; it carries its screen, its exported idents'
-            // arena, and the stashed surface the paired implementation's
-            // slot materialises.
-            SourceFile::Sig(sig) => signature_slot(sig, pf, state.preceding(), assemblies),
+            // A signature file owns no `ItemId` range; it carries its screen,
+            // its exported idents' arena, and the stashed surface the paired
+            // implementation's slot materialises, and records only its
+            // explicit type parameters and their uses.
+            SourceFile::Sig(sig) => {
+                let mut rf = signature_slot(sig, pf, state.preceding(), assemblies);
+                // Only a full build walks the signature: what it records is
+                // the file's own, and no later file reads it.
+                signature_walk::walk(sig, assemblies.names(), &mut rf);
+                rf
+            }
             SourceFile::Impl(file) => {
                 let mut rf = resolve_file(file, state.preceding(), assemblies, &pf.recovery);
                 state.stamp(&mut rf);
@@ -2002,9 +2009,10 @@ impl<'a> FoldSlot<'a> {
     }
 }
 
-/// The [`ResolvedFile`] a signature file's Compile slot holds, as both the
-/// cold and the incremental fold build it: it owns no `ItemId` range and
-/// records nothing at its own slot; it carries its screen, its exported
+/// The [`ResolvedFile`] a signature file's Compile slot starts from, as both
+/// the cold and the incremental fold build it: it owns no `ItemId` range and
+/// records nothing (a full build then adds the explicit type parameters'
+/// records, [`signature_walk::walk`]); it carries its screen, its exported
 /// idents' arena, the stashed surface the paired implementation's slot
 /// materialises, and its type declarations, every one unplaced.
 fn signature_slot(
