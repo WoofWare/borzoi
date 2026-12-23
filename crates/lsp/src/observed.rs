@@ -339,8 +339,14 @@ pub enum Unobserved {
     /// sidecar DLL, found once and latched for the session. No stage routes
     /// them: they lie outside the workspace and are borzoi's, not the
     /// project's. What the sidecar reads once asked is the `CSharpSources`
-    /// input class, unwitnessed by design (D1), so an env with a C# edge
-    /// names it as an unrecorded reader (`semantic::EnvReads::unrecorded`).
+    /// input class. The files it reports compiling (each project file,
+    /// source, additional file and analyzer config file with a path) are
+    /// read again through the env's observer once it answers, and confirmed
+    /// with the env (`semantic::record_compiled_files`); the rest of
+    /// what it reads (a new file a glob would match, an import such as
+    /// `Directory.Build.props`, what its `dotnet restore` child reads) is
+    /// unwitnessed, so an env with a C# edge names it as an unrecorded
+    /// reader (`semantic::EnvReads::unrecorded`).
     /// What decides whether and how it is asked, the `dotnet` it is launched
     /// with among it, is not this variant's: it asks through the env's
     /// observer (`semantic::plan_csharp_builds`).
