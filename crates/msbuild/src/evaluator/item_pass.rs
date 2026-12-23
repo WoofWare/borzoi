@@ -4077,25 +4077,30 @@ fn evaluate_item_condition_silent_with_sdk_taint(
 fn expand_metadata(state: &mut State<'_>, raw: &str, span: Range<usize>) -> Expansion {
     let before = state.diagnostics.len();
     let mut expansion = state.expand(raw, span.clone());
-    for expression in undecided_metadata_expressions(raw, state) {
-        expansion.had_unsupported = true;
-        // The expansion reports one it did not model already.
-        let reported = state.diagnostics[before..].iter().any(|diagnostic| {
-            matches!(
-                &diagnostic.kind,
-                DiagnosticKind::UnsupportedPropertyExpression { expression: seen }
-                    if seen == expression
-            )
-        });
-        if reported {
-            continue;
+    let undecided = undecided_metadata_expressions(raw, state);
+    if undecided.is_empty() {
+        return expansion;
+    }
+    expansion.had_unsupported = true;
+    // The expansion reports one it did not model already.
+    let mut reported: HashSet<String> = state.diagnostics[before..]
+        .iter()
+        .filter_map(|diagnostic| match &diagnostic.kind {
+            DiagnosticKind::UnsupportedPropertyExpression { expression } => {
+                Some(expression.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    for expression in undecided {
+        if reported.insert(expression.to_owned()) {
+            state.push(
+                DiagnosticKind::UnsupportedPropertyExpression {
+                    expression: expression.to_owned(),
+                },
+                span.clone(),
+            );
         }
-        state.push(
-            DiagnosticKind::UnsupportedPropertyExpression {
-                expression: expression.to_owned(),
-            },
-            span.clone(),
-        );
     }
     expansion
 }

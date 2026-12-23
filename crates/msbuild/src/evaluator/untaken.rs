@@ -177,10 +177,14 @@ pub(super) fn visit_branch(branch: Node<'_, '_>, state: &mut State<'_>) -> HashS
     written
 }
 
-/// Whether `branch` holds a `<ProjectReference>` that may add a reference.
+/// Whether `branch` holds a `<ProjectReference>`, in any case, that may add a
+/// reference.
 fn holds_a_reference(branch: Node<'_, '_>) -> bool {
     branch.descendants().any(|node| {
-        node.is_element() && node.has_tag_name("ProjectReference") && node.has_attribute("Include")
+        node.tag_name()
+            .name()
+            .eq_ignore_ascii_case("ProjectReference")
+            && node.has_attribute("Include")
     })
 }
 
