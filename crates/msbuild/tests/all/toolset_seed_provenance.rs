@@ -109,18 +109,52 @@ fn refused_write_before_the_sdk(name: &str) -> String {
     )
 }
 
+/// The names of the toolset a project may write.
+const OVERRIDABLE: &[&str] = &[
+    "MSBuildSDKsPath",
+    "MSBuildExtensionsPath32",
+    "MSBuildExtensionsPath",
+];
+
+/// Before any SDK resolves, a project writes a name of the toolset by a
+/// condition the walk cannot decide, or by a value it refuses to compute.
+/// MSBuild makes either write, so the toolset's own path is only a guess, and
+/// neither the name nor anything computed from it may read as exact. The import
+/// names the SDK, and so the toolset, without running any SDK file: one that
+/// read the name would fail the build.
 #[test]
 fn an_overridable_toolset_seed_keeps_a_refused_writes_uncertainty() {
-    // MSBuild would have taken `/SPOOFED`. We could not decide the condition,
-    // so we hold our own computed path — which is only a guess. The seed must
-    // not launder it into a certainty.
-    for name in ["MSBuildSDKsPath", "MSBuildExtensionsPath32"] {
-        let parsed = parse_with_real_sdk(&refused_write_before_the_sdk(name));
-        assert!(
-            parsed.property(name).untrusted_cause().is_some(),
-            "{name} takes a project write in the real build, so a refused write \
-             to it must leave the toolset seed untrusted",
-        );
+    let mut oracle = common::Oracle::spawn();
+    for name in OVERRIDABLE {
+        for write in [
+            format!("<{name} Condition=\"'$(X)É' == '$(X)é'\">/custom</{name}>"),
+            format!("<{name}>$([System.String]::Copy('/custom'))</{name}>"),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let empty = tmp.path().join("empty.props");
+            std::fs::write(&empty, "<Project />").unwrap();
+            let project = tmp.path().join("Demo.fsproj");
+            let body = format!(
+                r#"<Project>
+  <PropertyGroup><X>abc</X>{write}</PropertyGroup>
+  <Import Sdk="Microsoft.NET.Sdk" Project="{}" />
+  <PropertyGroup><P>$({name}.StartsWith('/custom'))</P></PropertyGroup>
+</Project>"#,
+                empty.display()
+            );
+            std::fs::write(&project, &body).unwrap();
+            let names = [name.to_string(), "P".to_string()];
+            let theirs = oracle
+                .project(&body, &names, Some(&project), &[])
+                .expect("MSBuild evaluates the project");
+            assert_eq!(theirs[*name], "/custom", "{write}");
+            assert_eq!(theirs["P"], "True", "{write}");
+            let parsed = parse_at_with_real_sdk(&body, &project);
+            for read in &names {
+                let ours = parsed.property(read);
+                assert!(!ours.is_exact(), "{write}: {read} reads {ours:?}");
+            }
+        }
     }
 }
 
