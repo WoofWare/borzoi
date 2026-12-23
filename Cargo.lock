@@ -292,6 +292,8 @@ version = "0.1.0"
 dependencies = [
  "borzoi-cst",
  "borzoi-oracle-harness",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

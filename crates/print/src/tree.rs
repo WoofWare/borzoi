@@ -1728,12 +1728,13 @@ pub enum Type {
     Anon,
 }
 
-/// An array type's rank: 1 for `t[]`, 2 for `t[,]`, up to 32, .NET's limit.
+/// An array type's rank: 1 for `t[]`, 2 for `t[,]`, up to 32. F#'s grammar
+/// has no rank outside 1 to 32, so a text of one would not read back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ArrayRank(u8);
 
 impl ArrayRank {
-    /// `rank`, or `None` outside 1–32.
+    /// `rank`, or `None` outside 1–32, which no text reads back as.
     pub fn new(rank: u8) -> Option<Self> {
         (1..=32).contains(&rank).then_some(ArrayRank(rank))
     }
