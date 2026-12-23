@@ -278,6 +278,11 @@ impl crate::read_checks::Probe for HostDisk {
         })
     }
 
+    fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
+        let meta = std::fs::metadata(path).ok()?;
+        meta.is_file().then(|| stamp_of(&meta))
+    }
+
     fn read_link(&self, path: &Path) -> std::io::Result<std::path::PathBuf> {
         std::fs::read_link(path)
     }

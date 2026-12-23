@@ -1084,7 +1084,8 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 }
             }
         }
-        let installed: std::collections::HashSet<PathBuf> = ours_refs.iter().cloned().collect();
+        let installed: std::collections::HashSet<std::ffi::OsString> =
+            ours_refs.iter().map(Into::into).collect();
         let (env, kept) = build_env_from_dll_paths(
             ours_refs.iter().map(PathBuf::as_path),
             DllCache::Installed {

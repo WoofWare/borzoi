@@ -311,7 +311,7 @@ must reach the cache first.
 | 15 | `SidecarManager` latch (`semantic.rs:438`) | — | never (process lifetime) | the sidecar's own content addressing |
 | 16 | `PublishState` (`publish.rs:49`) | target `Uri` | each publish | none needed (it records what was sent) |
 | 17 | `warned_uncertain_projects` (`server.rs:187`) | project identity | recomputed after every message | derived from state, by design |
-| — | `AssemblyCache`, on disk (`assembly_cache.rs`) | canonical DLL path | never | binary tag + DLL `(size, mtime)` |
+| — | `AssemblyCache`, on disk (`assembly_cache.rs`) | DLL path | never | binary tag + DLL stamp |
 | — | C# sidecar metadata, on disk | input content | never | content-addressed |
 | — | SourceLink sources, on disk (`goto_source.rs`) | URL | never | immutable by URL |
 | — | the pull `resultId`, held by the client (`pull.rs:62`) | 128-bit hash of (text, symbols, version) | — | the hash itself: already the design this plan proposes |
@@ -3983,8 +3983,9 @@ the stop:
   messages and the epoch 4,096 (Stage 8); a client further ahead waits in
   the transport. One request runs at a time. Past a notification's arrival,
   a running request does at most the rest of the unit it is in before it
-  stops: one evaluation, one env build, one Compile item's parse, one fold,
-  one inference, or the handler's own work after its last fold (classifying
+  stops: one evaluation, one env build (a build made again because a
+  package's commit marker moved is another), one Compile item's parse, one
+  fold, one inference, or the handler's own work after its last fold (classifying
   tokens, rendering a hover). Each is measured in `edit_counts`.
 - **Progress.** A run is abandoned only when a notification arrives while
   it runs, and it keeps what it completed. A client whose notifications never
@@ -5112,32 +5113,55 @@ confirm it by. It is its own observation (`Observation::Identity`), held
 while a `stat` finds that device and inode, across any event. A bytes-stamp
 cannot be recorded without its digest.
 
-**The assembly cache serves only the dotnet root's installed contents.**
-An entry is found by the DLL's size and modification time, so it speaks
-for the bytes only where the stamp does: inside the installed contents,
-under D3's axiom. An env build asks the workspace which of its DLLs it may
-serve from the cache (`Workspace::installed_dlls`), which judges each by
-its own path: the version directory the partition of the build's reads
-places it in must be a `packs/<pack>/<version>` of a dotnet root, and it must
-lie under no package folder, matched with the platform's case folded. Where
-any dotnet root or package folder is given as a relative path, no DLL is
-eligible: which DLLs such a folder holds cannot be said from the paths. Reference packs are the only installed
-contents an env reads. It serves only those from the cache, as before: a
-hit opens nothing, and records the read the entry was computed from, its
-digest kept in the entry (schema 4). The checks of what the build read
-(`Workspace::contents_checks`) assert that every settled read of such a
-DLL is exempt, which needs no verdict: eligibility reads the version the
-partition itself chose, even where dotnet roots overlap, and that version
-lies under no package folder since the DLL does not, so it is trusted
-wherever a read shows it. Which version directory
-the partition places any other read in is its own question: a package
-folder nested in the dotnet root's layouts is taken for SDK contents
-there, as on main (#1771). A package version is trusted only
-once its commit marker shows its extraction complete, a verdict the checks
-take after the reads, too late for a hit already served; so a package's
-DLL, like a project-reference output, neither asks nor writes the cache,
-and is read, parsed and projected on every build. Caching it needs the
-marker checked before and after the reads (#1770).
+**The assembly cache serves only installed contents.** An entry is found
+by the DLL's path and serves only the stamp it was read under (device,
+inode, size, modification and change time; schema 5), so it speaks for the
+bytes only where the stamp does: inside the installed contents, under D3's
+axiom. An
+env build asks the workspace which of its DLLs it may serve from the cache
+(`Workspace::installed_dlls`), which judges each by its own path: the version
+directory the partition of the build's reads places it in must be a
+`packs/<pack>/<version>` of a dotnet root, the DLL lying under no package
+folder, or a package version, the DLL lying under exactly one, matched with
+the platform's case folded. Under two nested folders the version the
+partition chose is not the only one whose marker could speak for the DLL.
+Where any dotnet root or package folder is given as a relative path, no DLL
+is eligible: which DLLs such a folder holds cannot be said from the paths. Nor
+is a DLL whose own path is not spelt as its components (a `.` or `..`, a
+doubled or trailing separator), however the roots are spelt: so its version
+directory, and the marker in it, is a leading part of the path opened. A
+project-reference output neither asks nor writes the cache. A hit opens
+nothing, and records the read the entry was computed from, its digest kept
+in the entry.
+
+A package's DLL is eligible only on its version's commit marker, checked on
+both sides of the reads (#1770):
+
+- Before them, the marker must be a regular file with a stamp settled when
+  the reads began: the extraction had finished. Outside a generation there is no such
+  time, so no package DLL is eligible.
+- After them, the marker is stamped again. If any trusted marker moved, the
+  build is rejected (`MovedVersions`): a version may have been removed or
+  extracted again while it was read, so what the build read of it pairs one
+  extraction's stamp with another's bytes. The build is made again with those
+  versions held uncommitted. Each rejection adds a version, so there are at
+  most as many builds as versions, plus one; and after a notification no
+  further build begins. Every build's reads are counted, a rejected one's
+  included.
+- A miss writes its entry during the build, before the second check, so a
+  rejected build leaves entries of versions that moved (#1769). They are
+  harmless: an entry serves only the DLL it was read from, by its settled
+  stamp, which is the opened file's, not one taken before or after. A version
+  extracted again gives its DLLs the modification times of its archive, and an
+  overwrite can put one back, but the change time still moves.
+
+The checks of what the build read (`Workspace::contents_checks`) take the
+same verdicts on package versions, so they assert that every settled read of
+a DLL the cache could serve is exempt. Eligibility reads the version the
+partition itself chose, even where dotnet roots overlap. Which version
+directory the partition places any other read in is its own question: a
+package folder nested in the dotnet root's layouts is taken for SDK contents
+there (#1771).
 
 **Every confirmer goes through a checker.** Besides `ReadChecks`, two
 things confirm a recorded whole-file read. The PDB-image cache that
@@ -5225,46 +5249,64 @@ Oracle:
   as a measurement over one restored project inside a generation
   (`MEASURE_FSPROJ`), which must have no project references and a reference
   set unification leaves whole (the test asserts both, and claims nothing
-  of another shape), the cold build writes an entry for every DLL under
-  the dotnet root, and the warm one opens only the packages' DLLs and
-  rewrites no entry. On WoofWare.Incremental (net5.0, whose reference pack
-  is a NuGet package) no DLL is under the dotnet root, so nothing is cached
-  and a warm build costs what a cold one does until #1770.
+  of another shape), the cold build writes an entry for every DLL in a
+  reference pack or a committed package version, and the warm one opens only
+  the others and rewrites no entry.
+  On WoofWare.Incremental (net5.0, whose reference pack is a NuGet package)
+  all 157 DLLs are packages'; the warm build opens none.
 - `semantic::tests::the_assembly_cache_serves_installed_dlls_only`: a DLL
-  not installed is projected afresh after a rewrite that keeps its size and
-  modification time, though the cache holds an entry that stamp matches,
-  and no entry is written for it.
-- `workspace::installed_dlls_tests`: `installed_dlls` equals a naive
-  reference over path components, crossed over where a package folder lies
+  not installed is projected afresh after a rewrite, though the cache holds
+  an entry of its earlier bytes under the stamp it has now, and no entry is
+  written for it.
+- `workspace::installed_dlls_tests`: which DLLs are eligible, and by which
+  version, equals a naive reference over path components, crossed over where a package folder lies
   (a sibling of the dotnet root, the root, an ancestor, inside the root
   outside a version, `packs`, `packs/<pack>`, inside each version layout at
-  depth one to three, a root inside a package version), how the folder and
-  the DLL are spelt (`..`, a trailing slash, another case) and where the
-  DLL lies; every cached DLL's read is exempt with a package verdict that
-  panics if asked; beside a sibling folder every pack DLL is cached; and on
+  depth one to three, a root inside a package version), how the root,
+  the folder and the DLL are spelt (`.`, `..`, a doubled or trailing
+  separator, another case) and where the
+  DLL lies, and over every ordered pair of package folders; every cached
+  DLL's read is exempt with no package verdict asked but its own version's;
+  beside a sibling folder every pack DLL and the package's is cached; and on
   a real directory, symlinks leave the verdict lexical. The reference has one
   dotnet root. Where two overlap (one inside each of the other's layouts, in
   either order, or one root spelt twice), the test
   asks only that the cache and the partition agree: every cached DLL's read is
-  exempt with no verdict asked, inside a pack version the partition chose.
+  exempt, inside the version the partition chose.
   With any of the evaluation's and the env's roots and folders relative,
   crossed with where the folder lies, nothing is cached; that is graded
   through `EnvRoots::new`, which leaves a relative package folder out of the
   roots the partition trusts.
-- `env_read_set_soundness::only_pack_dlls_touch_the_assembly_cache`:
+- `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`:
   through the workspace's wiring, over a fixture resolving a pack's, a
   committed package's and a sibling's DLL, in a generation and out of one:
-  a cold build writes one entry, the pack's, and a warm build opens exactly
-  the other DLLs and leaves the entry the same file with the same
-  modification time; probed one DLL at a time, only the pack's is a hit.
+  a cold build writes an entry for the pack's and, in a generation, the
+  package's; a warm build opens exactly the other DLLs and leaves each entry
+  the same file with the same modification time; probed one DLL at a time,
+  only those are hits.
 - `semantic::commit_marker_tests`: an env build's seam on the host file
-  system, two package versions, each marker removed, rewritten, put back
-  with its old modification time, or appearing with an old one, before,
-  between or after the reads: no package DLL may be served from the cache,
-  a read is exempt only if its version's marker stood across the span, and
-  every present DLL of a version whose marker stood is exempt. The marker
-  put back with its old modification time after the reads is a test of its
-  own: its change time moved, so it is not trusted.
+  system, two package versions, their DLLs with an entry in the cache,
+  without one, or absent, each marker removed, rewritten, put back with its
+  old modification time, appearing with an old one, or a directory all
+  along, before the versions are judged, before, between or after the reads: in the build that stands,
+  a read is exempt or served from the cache only if its version's marker
+  stood across the span; every present DLL of a version whose marker stood
+  is exempt, and served where there was an entry; and a build is made again
+  exactly for versions that moved, each at most once.
+- `semantic::env_rebuild_tests`: the rebuild loop itself, held to a model
+  over four package versions, their DLLs named or spelt four ways (plainly,
+  through `.`, through a link and `..`, not UTF-8), whose markers move after
+  the reads of the first, second or third build, the DLL left, replaced at the
+  same size and modification time, or gone; a notification arriving after one;
+  and references the caller may not keep. It holds how many builds are made,
+  that none begins after the notification, that the opens and stats reported
+  are of every build, and which entries the cache holds. A later generation
+  then builds again over what is left. Every env given is the one built from
+  the same DLLs, straight after, with no cache. Beside it: an entry does not
+  outlive a DLL replaced by an extraction or in place, and a marker does not
+  speak for a DLL that `..` through a link opened elsewhere.
+- `assembly_cache`'s unit tests: a miss for any part of the stamp, another
+  path or another binary, and a racy stamp bypasses the cache.
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.

@@ -71,7 +71,9 @@ use crate::uri::UriExt as _;
 
 /// A moment, in nanoseconds since the Unix epoch: a file's mtime or ctime, or
 /// the time a generation began.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Nanos(pub i128);
 
 impl Nanos {
@@ -90,7 +92,7 @@ impl Nanos {
 pub const RACY_WINDOW: Duration = Duration::from_secs(2);
 
 /// What identifies one version of a file without reading it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stamp {
     pub dev: u64,
     pub ino: u64,

@@ -46,13 +46,14 @@
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::observed::EvaluationCounts;
 use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
-use crate::vfs::Nanos;
+use crate::vfs::{Nanos, Stamp};
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
     ReadSet,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
@@ -711,7 +712,6 @@ fn partition_reads<'r>(
     committed: impl Fn(&Path) -> bool,
 ) -> Partition<'r> {
     let versions = immutable.versions(reads);
-    let is_package = |version: &Path| immutable.nuget.iter().any(|root| version.starts_with(root));
     // The version directory each read lies strictly inside, found once.
     let containing: Vec<Option<std::borrow::Cow<Path>>> = reads
         .iter()
@@ -725,7 +725,7 @@ fn partition_reads<'r>(
             && answered(&read.observation)
             && !verdicts.contains_key(version.as_os_str())
         {
-            let shown = !is_package(version) || committed(version);
+            let shown = !immutable.is_package(version) || committed(version);
             verdicts.insert(version.as_os_str(), shown);
         }
     }
@@ -845,58 +845,97 @@ pub struct CacheChecks {
 }
 
 /// The DLLs an env build may serve from the assembly cache
-/// ([`Workspace::installed_dlls`]): those inside an installed version under
-/// the dotnet root, whose contents the env's checks trust (D3's axiom)
-/// whenever a read shows the version, with no verdict to take. A package
-/// version's DLLs are never among them: NuGet extracts it in place, and its
-/// contents are trusted only once its commit marker shows the extraction
-/// was complete, which the checks decide after the reads
-/// ([`Workspace::contents_checks`]), too late for a hit the build already
-/// served.
+/// ([`Workspace::installed_dlls`]): those inside an installed version whose
+/// contents the env's checks will trust (D3's axiom). Beside them, for each package version a DLL of the
+/// build lies in, the stamp of its commit marker where that showed the
+/// version committed before the reads began. The checks of what the build
+/// read are made from it ([`Workspace::contents_checks`]), which consumes
+/// it, and only once each marker is found unmoved across the reads.
 #[derive(Debug)]
 pub struct InstalledDlls {
-    dlls: HashSet<PathBuf>,
+    /// Each by its spelling: paths equal as [`Path`]s may be spelt apart, and
+    /// only the spelling judged is eligible.
+    dlls: HashSet<OsString>,
+    markers: HashMap<PathBuf, Option<Stamp>>,
 }
 
 impl InstalledDlls {
-    /// The DLLs the build may serve from the assembly cache.
-    pub fn dlls(&self) -> &HashSet<PathBuf> {
+    /// The DLLs the build may serve from the assembly cache, each by its
+    /// spelling.
+    pub fn dlls(&self) -> &HashSet<OsString> {
         &self.dlls
     }
 }
 
-/// [`Workspace::installed_dlls`]' rule over `roots`.
-fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
+/// The package versions whose commit marker moved across an env build's
+/// reads ([`Workspace::contents_checks`]): their contents may have been
+/// removed or replaced while they were read, so nothing the build read of
+/// them, from the files or from the assembly cache, can be trusted. The
+/// build is made again with them held uncommitted.
+#[derive(Debug)]
+pub struct MovedVersions(Vec<PathBuf>);
+
+impl MovedVersions {
+    pub fn versions(&self) -> &[PathBuf] {
+        &self.0
+    }
+}
+
+/// Why a DLL's path makes it one the assembly cache may serve
+/// ([`cache_eligible`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Eligible {
+    /// It lies in a reference pack's version under a dotnet root.
+    Pack,
+    /// It lies in this package version, whose commit marker must vouch for
+    /// it.
+    Package(PathBuf),
+}
+
+/// The DLLs of `dlls` whose path lets the assembly cache serve them, by the
+/// version the partition of the build's reads places each in
+/// ([`VersionDirs::placing`]): a reference pack's, where no package folder
+/// holds the DLL, or a package's, where exactly one does. Under two nested
+/// folders, the version the partition chose is not the only one whose
+/// commit marker could speak for the DLL. Nothing is eligible where a
+/// dotnet root or package folder is not absolute.
+///
+/// A DLL is eligible only if its own path is spelt as its components
+/// ([`spelt_as_components`]), however the roots are spelt. So the version
+/// directory it is placed in, and with it the commit marker, is a leading
+/// part of the path opened: no `..` reached the DLL through a link that
+/// leads elsewhere. And no two eligible paths are equal but spelt apart, so
+/// each is looked up in the cache by the spelling judged
+/// ([`InstalledDlls`]).
+fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashMap<PathBuf, Eligible> {
     if !roots.all_absolute {
-        return HashSet::new();
+        return HashMap::new();
     }
     let immutable = &roots.immutable;
-    let folders: Vec<crate::paths::PathKey> = immutable
+    let folders: HashSet<crate::paths::PathKey> = immutable
         .nuget
         .iter()
         .map(|folder| path_key(folder))
         .collect();
     let versions = immutable.versions(std::iter::empty());
     dlls.iter()
-        .filter(|dll| {
-            let in_pack = matches!(versions.placing(dll), Some((_, Some(Layout::Pack))));
-            let eligible = in_pack && {
-                let key = path_key(dll);
-                !folders
-                    .iter()
-                    .any(|folder| key.as_path().starts_with(folder.as_path()))
+        .filter(|dll| spelt_as_components(dll.as_os_str().as_encoded_bytes()))
+        .filter_map(|dll| {
+            let (version, layout) = versions.placing(dll)?;
+            let key = crate::paths::path_dedup_key(dll);
+            let holding = folders
+                .iter()
+                .filter(|folder| key.as_path().starts_with(folder.as_path()))
+                .count();
+            let eligible = match (layout?, holding) {
+                (Layout::Pack, 0) => Eligible::Pack,
+                (Layout::Package, 1) => Eligible::Package(version.into_owned()),
+                (Layout::Pack | Layout::Package | Layout::Sdk | Layout::Manifest, _) => {
+                    return None;
+                }
             };
-            debug_assert!(
-                !eligible
-                    || versions.containing(dll).is_some_and(|version| {
-                        !immutable.nuget.iter().any(|root| version.starts_with(root))
-                    }),
-                "a cache-eligible DLL lies in a package version: {}",
-                dll.display()
-            );
-            eligible
+            Some((dll.clone(), eligible))
         })
-        .cloned()
         .collect()
 }
 
@@ -908,14 +947,30 @@ fn path_key(path: &Path) -> crate::paths::PathKey {
 
 /// Whether the package version at `version` under the NuGet folder was
 /// extracted completely before `started`: its `.nupkg.metadata`, which NuGet
-/// writes last, is there with a stamp no later than [`crate::vfs::RACY_WINDOW`]
+/// writes last, is a regular file with a stamp no later than [`crate::vfs::RACY_WINDOW`]
 /// before `started`. Never outside a generation, where there is no `started`.
 fn nuget_committed_before(checker: &ReadChecks, version: &Path, started: Option<Nanos>) -> bool {
-    started.is_some_and(|started| {
-        checker
-            .stamp(&version.join(".nupkg.metadata"))
-            .is_some_and(|stamp| !stamp.is_racy(started))
-    })
+    nuget_commit_stamp(checker, version, started).is_some()
+}
+
+/// The stamp of the commit marker of the package version at `version`,
+/// where it shows the version committed before `started`
+/// ([`nuget_committed_before`]).
+fn nuget_commit_stamp(
+    checker: &ReadChecks,
+    version: &Path,
+    started: Option<Nanos>,
+) -> Option<Stamp> {
+    let started = started?;
+    checker
+        .regular_stamp(&nuget_marker(version))
+        .filter(|stamp| !stamp.is_racy(started))
+}
+
+/// The commit marker of the package version at `version`, which NuGet
+/// writes last.
+fn nuget_marker(version: &Path) -> PathBuf {
+    version.join(".nupkg.metadata")
 }
 
 /// The asker `env` names its hostfxr helper with, if it names one.
@@ -1093,6 +1148,12 @@ impl ImmutableRoots {
                 .into_iter()
                 .collect(),
         }
+    }
+
+    /// Whether the version directory `version` is a package's, whose contents
+    /// are trusted only on its commit marker: it lies under a NuGet folder.
+    fn is_package(&self, version: &Path) -> bool {
+        self.nuget.iter().any(|root| version.starts_with(root))
     }
 
     /// The version directory `path` lies in or names, its layout, and how
@@ -1788,21 +1849,45 @@ impl Workspace {
         reads: &ReadSet,
         began: ReadsBegan,
     ) -> EnvChecks {
+        self.env_checks_with(
+            project,
+            dotnet_root,
+            package_folders,
+            reads,
+            began,
+            |version| nuget_committed_before(&self.checker, version, began.time),
+        )
+    }
+
+    /// The commit markers' stamps `asked` takes are the env's to pay for, not
+    /// the evaluations'.
+    fn counted_to_envs<T>(&self, asked: impl FnOnce() -> T) -> T {
+        let before = self.checker.counts_so_far();
+        let answer = asked();
+        if self.checker.generation().is_some() {
+            let spent = minus(self.checker.counts_so_far(), before);
+            self.env_counts.set(self.env_counts.get() + spent);
+        }
+        answer
+    }
+
+    /// [`Self::env_checks`], with `committed` the verdict on each package
+    /// version some read was answered inside.
+    fn env_checks_with(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+        reads: &ReadSet,
+        began: ReadsBegan,
+        committed: impl Fn(&Path) -> bool,
+    ) -> EnvChecks {
         let immutable = self
             .env_roots(project, dotnet_root, package_folders)
             .immutable;
         let checker = &self.checker;
         let reads = reads.reads();
-        // The commit markers' stamps are the env's to pay for, not the
-        // evaluations'.
-        let before = checker.counts_so_far();
-        let partition = partition_reads(reads, &immutable, |version| {
-            nuget_committed_before(checker, version, began.time)
-        });
-        if checker.generation().is_some() {
-            let spent = minus(checker.counts_so_far(), before);
-            self.env_counts.set(self.env_counts.get() + spent);
-        }
+        let partition = self.counted_to_envs(|| partition_reads(reads, &immutable, committed));
         let (checks, exempt) = partition.checks(checker, began.epoch);
         EnvChecks {
             checker: checker.id(),
@@ -1816,41 +1901,98 @@ impl Workspace {
         }
     }
 
-    /// The DLLs of `dlls`, to be read to build an env for `project` against
-    /// `dotnet_root` and `package_folders`, that the env build may serve
-    /// from the assembly cache ([`InstalledDlls`]): each judged by its own
-    /// path, which the partition of the build's reads must place strictly
-    /// inside a `packs/<pack>/<version>` of a dotnet root, and which must not
-    /// lie under any package folder, matched with the platform's case folded.
-    /// Reference packs are the only installed contents an env reads
-    /// (`project_assets::framework`), so no other layout is eligible. Where
-    /// any dotnet root or package folder is not absolute, no DLL is.
+    /// The DLLs of `dlls`, to be read since `began` to build an env for
+    /// `project` against `dotnet_root` and `package_folders`, that the env
+    /// build may serve from the assembly cache ([`InstalledDlls`]). Each is
+    /// judged by its own path (`cache_eligible`): a reference pack's DLL, or
+    /// a package's whose version's commit marker shows it committed before
+    /// the reads began. Where any dotnet root or package folder is not
+    /// absolute, no DLL is.
     ///
-    /// Why the checks then trust every cached read without asking for a
-    /// package verdict ([`Self::contents_checks`]' assert): the version is
-    /// the one the partition itself finds (`VersionDirs::placing`), whichever
-    /// root it chose among several that hold the DLL, so the read lies in a
-    /// version as far as the partition goes; and since the DLL lies under no
-    /// package folder, nor does that version, an ancestor of it, so it is no
-    /// package and is trusted wherever a read shows it.
+    /// A package version in `pinned` is held uncommitted, whatever its marker
+    /// shows: one whose marker moved across an earlier build's reads
+    /// ([`MovedVersions`]).
+    ///
+    /// The version is the one the partition itself finds
+    /// (`VersionDirs::placing`), whichever root it chose among several that
+    /// hold the DLL. A pack's DLL lies under no package folder, so nor does
+    /// its version, an ancestor of it, which the partition therefore trusts
+    /// with no verdict; a package's is trusted on the marker recorded here.
+    /// So the checks trust every read the cache served
+    /// ([`Self::contents_checks`]' assert).
     pub fn installed_dlls(
         &self,
         project: &ProjectId,
         dotnet_root: Option<&Path>,
         package_folders: &[PathBuf],
         dlls: &[PathBuf],
+        began: ReadsBegan,
+        pinned: &HashSet<PathBuf>,
     ) -> InstalledDlls {
         let roots = self.env_roots(project, dotnet_root, package_folders);
+        let immutable = &roots.immutable;
+        let versions = immutable.versions(std::iter::empty());
+        // Every package version the checks will be asked of, whether or not
+        // its DLLs are eligible.
+        let packages: HashSet<PathBuf> = dlls
+            .iter()
+            .filter_map(|dll| versions.containing(dll))
+            .filter(|version| immutable.is_package(version))
+            .map(std::borrow::Cow::into_owned)
+            .collect();
+        let markers: HashMap<PathBuf, Option<Stamp>> = self.counted_to_envs(|| {
+            packages
+                .into_iter()
+                .map(|version| {
+                    let stamp = if pinned.contains(&version) {
+                        None
+                    } else {
+                        nuget_commit_stamp(&self.checker, &version, began.time)
+                    };
+                    (version, stamp)
+                })
+                .collect()
+        });
+        let mut vouched = HashSet::new();
+        for (dll, eligible) in cache_eligible(&roots, dlls) {
+            match eligible {
+                Eligible::Pack => {
+                    vouched.insert(dll.into_os_string());
+                }
+                Eligible::Package(version) => {
+                    let marker = markers
+                        .get(&version)
+                        .expect("a package version a DLL lies in has its marker's verdict");
+                    if marker.is_some() {
+                        vouched.insert(dll.into_os_string());
+                    }
+                }
+            }
+        }
         InstalledDlls {
-            dlls: cache_eligible(&roots, dlls),
+            dlls: vouched,
+            markers,
         }
     }
 
     /// [`Self::env_checks`] of what building an env from `installed`'s
-    /// DLLs read (`reads`). A settled read of one of `installed`'s DLLs
-    /// must be trusted, since the build may have served it from the
-    /// assembly cache, which no check by content can stand for; a version
-    /// under the dotnet root needs no verdict to be, so it is.
+    /// DLLs read (`reads`), or the package versions whose commit marker
+    /// moved across the reads.
+    ///
+    /// A package version is trusted only if [`Self::installed_dlls`] found
+    /// its marker showing it committed before the reads began, and the
+    /// marker's stamp, taken again now, after the reads, is the one it
+    /// found: its extraction was complete before the reads and was not
+    /// undone or redone across them. A version not committed before is never
+    /// trusted, however its marker looks now. A version whose marker moved
+    /// makes the build no good: a DLL of it the cache served pairs this
+    /// build's stamp with bytes read before, which no check can stand for.
+    /// So the caller builds again with it held uncommitted
+    /// ([`MovedVersions`]).
+    ///
+    /// A settled read of one of `installed`'s DLLs must be trusted, since
+    /// the build may have served it from the assembly cache, which no check
+    /// by content can stand for.
     pub fn contents_checks(
         &self,
         project: &ProjectId,
@@ -1858,9 +2000,31 @@ impl Workspace {
         package_folders: &[PathBuf],
         reads: &ReadSet,
         began: ReadsBegan,
-        installed: &InstalledDlls,
-    ) -> EnvChecks {
-        let checks = self.env_checks(project, dotnet_root, package_folders, reads, began);
+        installed: InstalledDlls,
+    ) -> Result<EnvChecks, MovedVersions> {
+        let mut moved: Vec<PathBuf> = self.counted_to_envs(|| {
+            installed
+                .markers
+                .iter()
+                .filter_map(|(version, stood)| Some((version, stood.as_ref()?)))
+                .filter(|(version, stood)| {
+                    self.checker.regular_stamp(&nuget_marker(version)).as_ref() != Some(*stood)
+                })
+                .map(|(version, _)| version.clone())
+                .collect()
+        });
+        if !moved.is_empty() {
+            moved.sort();
+            return Err(MovedVersions(moved));
+        }
+        let checks = self.env_checks_with(
+            project,
+            dotnet_root,
+            package_folders,
+            reads,
+            began,
+            |version| installed.markers.get(version).is_some_and(Option::is_some),
+        );
         // What a hit records: a settled stamp the read answered. A DLL the
         // build could not read shows nothing of its version, as it does in
         // the partition. Asserted in every build: a DLL the cache served
@@ -1874,12 +2038,12 @@ impl Workspace {
         for read in reads.reads() {
             let served = answered(&read.observation) && a_fact(&read.observation);
             assert!(
-                !(installed.dlls.contains(&read.path) && served)
+                !(installed.dlls.contains(read.path.as_os_str()) && served)
                     || exempt.contains(read.path.as_path()),
                 "a DLL the env build trusted is confirmed by its bytes: {read:?}"
             );
         }
-        checks
+        Ok(checks)
     }
 
     /// The installed roots an env for `project` trusts: the dotnet root it

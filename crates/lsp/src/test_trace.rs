@@ -1,4 +1,5 @@
-//! Tiny in-process tracing subscriber for assertions about span fields.
+//! Tiny in-process tracing subscriber for assertions about span and event
+//! fields.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -29,11 +30,19 @@ impl CapturedSpan {
 #[derive(Debug)]
 pub(crate) struct CapturedTrace {
     spans: Vec<CapturedSpan>,
+    events: Vec<CapturedSpan>,
 }
 
 impl CapturedTrace {
     pub(crate) fn spans_named(&self, name: &str) -> Vec<&CapturedSpan> {
         self.spans.iter().filter(|span| span.name == name).collect()
+    }
+
+    pub(crate) fn events_named(&self, name: &str) -> Vec<&CapturedSpan> {
+        self.events
+            .iter()
+            .filter(|event| event.name == name)
+            .collect()
     }
 
     pub(crate) fn only_span(&self, name: &str) -> &CapturedSpan {
@@ -56,6 +65,7 @@ struct CaptureSubscriber {
 struct Shared {
     next_id: AtomicU64,
     spans: Mutex<Vec<CapturedSpan>>,
+    events: Mutex<Vec<CapturedSpan>>,
 }
 
 impl CaptureSubscriber {
@@ -64,6 +74,7 @@ impl CaptureSubscriber {
             shared: Arc::new(Shared {
                 next_id: AtomicU64::new(1),
                 spans: Mutex::new(Vec::new()),
+                events: Mutex::new(Vec::new()),
             }),
         }
     }
@@ -71,6 +82,7 @@ impl CaptureSubscriber {
     fn trace(&self) -> CapturedTrace {
         CapturedTrace {
             spans: self.shared.spans.lock().unwrap().clone(),
+            events: self.shared.events.lock().unwrap().clone(),
         }
     }
 }
@@ -107,7 +119,18 @@ impl Subscriber for CaptureSubscriber {
 
     fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
 
-    fn event(&self, _event: &Event<'_>) {}
+    fn event(&self, event: &Event<'_>) {
+        let mut captured = CapturedSpan {
+            name: event.metadata().name(),
+            fields: HashMap::new(),
+            signed_fields: HashMap::new(),
+        };
+        event.record(&mut FieldVisitor {
+            fields: &mut captured.fields,
+            signed_fields: &mut captured.signed_fields,
+        });
+        self.shared.events.lock().unwrap().push(captured);
+    }
 
     fn enter(&self, _span: &Id) {}
 

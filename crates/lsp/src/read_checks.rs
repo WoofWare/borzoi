@@ -241,6 +241,12 @@ pub struct Access {
 pub trait Probe: Disk {
     /// What the entry at `path` is, not following it (`lstat`).
     fn lstat(&self, path: &Path) -> io::Result<Lstat>;
+    /// The stamp of the file at `path`, following symlinks, if it is a
+    /// regular one: one `stat` says both. A disk that cannot say what kind
+    /// of file it is has none.
+    fn regular_stamp(&self, _path: &Path) -> Option<Stamp> {
+        None
+    }
     /// The target of the symlink at `path`, as written (`readlink`).
     fn read_link(&self, path: &Path) -> io::Result<PathBuf>;
     /// `query`'s query asked at `path` now, with its answer, as
@@ -729,11 +735,11 @@ impl<D: Probe> ReadChecks<D> {
         self.files.now()
     }
 
-    /// The stamp of the file at `path` now (a counted `stat`), or `None`
-    /// when it has none.
-    pub fn stamp(&self, path: &Path) -> Option<Stamp> {
+    /// The stamp of the regular file at `path` now (a counted `stat`), or
+    /// `None` where it names none.
+    pub fn regular_stamp(&self, path: &Path) -> Option<Stamp> {
         self.count_stat();
-        self.files.disk().stat(path).ok()
+        self.files.disk().regular_stamp(path)
     }
 
     fn count_stat(&self) {

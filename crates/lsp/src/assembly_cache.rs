@@ -17,16 +17,22 @@
 //! every build. Those are **immutable at their path** — the
 //! absolute path already encodes package id+version+TFM
 //! (`…/fantomas.fcs/6.3.15/lib/netstandard2.0/Fantomas.FCS.dll`) or the SDK
-//! version (`…/Microsoft.NETCore.App/9.0.2/System.Runtime.dll`). So the
-//! **canonical absolute path is the content key**. (Assembly *fullname* would be
-//! weaker — `AssemblyVersion` rarely changes across rebuilds, and one fullname
-//! resolves to several TFM variants that project differently.) Against an
-//! in-place overwrite that breaks that immutability (a mutable local feed
-//! republishing a version), the entry also carries the DLL's **size and mtime**
-//! from a single near-free `stat`: a changed size or mtime is a miss, so a
-//! same-length rewrite that size alone would miss is still caught by the mtime.
-//! A benign mtime bump with unchanged content just recomputes once —
-//! correctness-preserving, only a little slower.
+//! version (`…/Microsoft.NETCore.App/9.0.2/System.Runtime.dll`). So an entry
+//! is found by the DLL's **path, as the build spells it**. (Assembly *fullname*
+//! would be weaker — `AssemblyVersion` rarely changes across rebuilds, and one
+//! fullname resolves to several TFM variants that project differently.) Two spellings of
+//! one DLL have an entry each.
+//!
+//! Against a DLL replaced at its path, by an in-place overwrite, by its
+//! version's removal and re-extraction, or by a link on the way to it led
+//! elsewhere, the entry carries the DLL's **whole stamp** (device, inode, size,
+//! modification and change time) and serves only the DLL that still has it. A
+//! package's archive gives its files their modification times and an
+//! overwrite can put one back, so size and modification time are not enough;
+//! user space cannot set the change time. A stamp that had not settled
+//! ([`FileStamp::racy`]) bypasses the cache. A stamp that moved under unchanged
+//! bytes (a copy, a `chmod`, a volume mounted as another device) recomputes
+//! once.
 //!
 //! The invalidation that *does* matter is a **projector change**: a stale entry
 //! would then misrepresent the DLL. That is covered by the validity `tag` —
@@ -45,12 +51,14 @@
 //! a read-only deployment can leave it entirely untouched.
 
 use crate::observed::Unobserved;
+use crate::vfs::{Nanos, Stamp};
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use borzoi_assembly::Entity;
+use borzoi_msbuild::observed::{FileStamp, stamp_now};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -59,7 +67,7 @@ use serde::de::DeserializeOwned;
 /// covered separately by the binary-mtime component of [`AssemblyCache::tag`] (a
 /// projector change means a rebuilt binary), so this only needs bumping for
 /// changes to *this* module's framing.
-const CACHE_SCHEMA: u32 = 4;
+const CACHE_SCHEMA: u32 = 5;
 
 /// Leading marker in every entry, as four little-endian bytes ahead of the
 /// postcard-encoded parts — a corrupt/foreign file (or an entry in an earlier
@@ -99,26 +107,26 @@ pub struct AssemblyCache {
 #[derive(Serialize, serde::Deserialize)]
 struct Header {
     tag: u64,
-    /// The canonical DLL path this entry was computed from — a guard so a
+    /// The bytes of the DLL path this entry was computed from — a guard so a
     /// filename-hash collision cannot hand back another DLL's entities.
-    path: String,
-    /// The DLL's size in bytes when it was cached (a `stat`, no read) — cheap
-    /// insurance against an in-place overwrite at the same path.
-    size: u64,
-    /// The DLL's mtime in nanoseconds since the Unix epoch when it was cached,
-    /// or `None` where the platform/filesystem reports no mtime (or it predates
-    /// the epoch). Together with `size`, a `stat`-only staleness guard: a same-
-    /// length in-place overwrite (a mutable local feed republishing a version)
-    /// slips past `size` but changes `mtime`, so a mismatch ⇒ a miss. A benign
-    /// mtime bump with unchanged content just recomputes once — correctness-
-    /// preserving, only a little slower.
-    mtime: Option<u128>,
+    path: Vec<u8>,
+    /// The DLL's stamp when it was read ([the module's docs](self)).
+    stamp: Stamp,
     /// The digest of the bytes the value was computed from
     /// (`borzoi_msbuild::observed::bytes_digest`): what a hit stands for, so
     /// that its reader records the whole-file read the computation made
     /// ([`Served::Cached`]). The digest is the running binary's hash, which
     /// the `tag` names.
     digest: u128,
+}
+
+/// The whole-file read a computed value came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadOf {
+    /// The stamp the open file had before it was read.
+    pub stamp: FileStamp,
+    /// The digest of the bytes read.
+    pub digest: u128,
 }
 
 /// What [`AssemblyCache::get_or_populate`] serves.
@@ -200,7 +208,8 @@ impl AssemblyCache {
     }
 
     /// The cached projection for `dll`, or `None` on a miss (disabled, absent,
-    /// stale tag, changed size, corrupt, or an IO error). Never fails.
+    /// stale tag, a DLL whose stamp moved, corrupt, or an IO error). Never
+    /// fails.
     pub fn get(&self, dll: &Path) -> Option<Vec<Entity>> {
         self.read(dll)
     }
@@ -212,69 +221,78 @@ impl AssemblyCache {
         self.write(dll, entities, digest);
     }
 
-    /// Return the cached value for `dll`, with the digest of the bytes it
-    /// was computed from, or run `compute` to produce it and that digest and
-    /// (best-effort) persist them for the next warm start.
+    /// Return the cached value for `dll`, whose stamp is `stamp`, with
+    /// the digest of the bytes it was computed from, or run `compute` to
+    /// produce it, with the read it came from, and (best-effort) persist it
+    /// for the next warm start.
     ///
-    /// The staleness stat stored with a fresh entry is snapshotted *before*
-    /// `compute` runs and the entry is persisted only if the DLL is still
-    /// byte-identical (same size+mtime) afterwards — so a DLL overwritten *while*
-    /// `compute` reads its bytes (a concurrent restore) is never cached with the
-    /// post-overwrite metadata against the pre-overwrite value it would then hand
-    /// back on a warm start. The snapshot itself is stored (not a later
-    /// re-`stat`), so nothing that happens after the check can record mismatched
-    /// metadata. `compute` returning `None` (an unreadable/unparseable DLL) is
-    /// propagated and caches nothing.
+    /// A racy `stamp` ([`FileStamp::racy`]) speaks for the DLL only when it was
+    /// taken, since a rewrite can leave it as it is. So under one the cache is
+    /// neither asked nor written, and this is `compute()`.
+    ///
+    /// A fresh entry is persisted only if the file `compute` opened had
+    /// `stamp`: not one that replaced the DLL after `stamp` was taken (a
+    /// concurrent restore), even if the DLL is back by now. A write to the
+    /// open file while it is read moves its change time past the settled
+    /// `stamp` for good, so nothing asks for the entry it leaves. `compute`
+    /// returning `None` (an unreadable/unparseable DLL) is propagated and
+    /// caches nothing.
     ///
     /// A disabled cache always misses, never `stat`s, and never writes, so this
     /// is exactly `compute()` with an off-by-default fast path.
     pub fn get_or_populate<T: Serialize + DeserializeOwned>(
         &self,
         dll: &Path,
-        compute: impl FnOnce() -> Option<(T, u128)>,
+        stamp: FileStamp,
+        compute: impl FnOnce() -> Option<(T, ReadOf)>,
     ) -> Option<Served<T>> {
-        if let Some((value, digest)) = self.read_entry::<T>(dll) {
+        if stamp.racy {
+            return compute().map(|(value, _)| Served::Computed(value));
+        }
+        let stamp = stamp_of(stamp);
+        if let Some((value, digest)) = self.read_entry::<T>(dll, stamp) {
             tracing::debug!(dll = %dll.display(), "assembly-cache hit");
             return Some(Served::Cached { value, digest });
         }
-        // Only snapshot when the cache is live, so a disabled cache pays for no
-        // `stat`. `None` here (disabled, or an unstattable DLL) ⇒ skip the write.
-        let before = self.dir.as_ref().and_then(|_| dll_stat(dll));
-        let (value, digest) = compute()?;
-        if let Some(before) = before
-            && dll_stat(dll) == Some(before)
-        {
-            self.write_with_stat(dll, before, &value, digest);
+        let (value, read) = compute()?;
+        if stamp_of(read.stamp) == stamp {
+            self.write_entry(dll, stamp, &value, read.digest);
         }
         Some(Served::Computed(value))
     }
 
-    /// The entry file path for a canonical DLL path — its hash under the cache
-    /// dir. `None` when disabled.
-    fn entry_path(&self, canonical: &str) -> Option<PathBuf> {
+    /// The entry file path for a DLL path — its hash under the cache dir.
+    /// `None` when disabled.
+    fn entry_path(&self, dll: &Path) -> Option<PathBuf> {
         let dir = self.dir.as_ref()?;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        canonical.hash(&mut h);
+        dll.to_string_lossy().hash(&mut h);
         Some(dir.join(format!("{:016x}.bin", h.finish())))
     }
 
-    fn read<T: DeserializeOwned>(&self, dll: &Path) -> Option<T> {
-        self.read_entry(dll).map(|(value, _)| value)
+    /// Whether the cache holds an entry file for `dll`, whatever it serves.
+    #[cfg(test)]
+    pub(crate) fn has_entry(&self, dll: &Path) -> bool {
+        use crate::observed::host_fs::HostPath as _;
+        self.entry_path(dll)
+            .is_some_and(|entry| entry.host_exists())
     }
 
-    /// The cached value for `dll`, and the digest of the bytes it was
-    /// computed from.
-    fn read_entry<T: DeserializeOwned>(&self, dll: &Path) -> Option<(T, u128)> {
-        // Disabled ⇒ miss without touching the filesystem: bail before
-        // `canonical_string` (a `canonicalize` syscall per DLL) so the opt-out
-        // path stays free, as the default for tests/embedders demands.
+    fn read<T: DeserializeOwned>(&self, dll: &Path) -> Option<T> {
+        // Disabled ⇒ miss without touching the filesystem.
         self.dir.as_ref()?;
-        let canonical = canonical_string(dll);
-        let entry = self.entry_path(&canonical)?;
+        self.read_entry(dll, dll_stamp(dll)?)
+            .map(|(value, _)| value)
+    }
+
+    /// The cached value for `dll`, whose stamp is `stamp`, and the digest of
+    /// the bytes it was computed from.
+    fn read_entry<T: DeserializeOwned>(&self, dll: &Path, stamp: Stamp) -> Option<(T, u128)> {
+        let entry = self.entry_path(dll)?;
         let mut file = Unobserved::AssemblyCache.open(&entry).ok()?;
         // Every allocation is bounded by the entry's own byte length: the header
         // length is checked against it before its buffer is made, and postcard
-        // decodes from a slice, checking each length prefix (the `path` string,
+        // decodes from a slice, checking each length prefix (the `path` bytes,
         // a payload `Vec`) against the bytes left. So a corrupt/foreign entry
         // with a bogus huge length is a miss, not an OOM on a bad file in the
         // cache dir.
@@ -292,14 +310,7 @@ impl AssemblyCache {
         let mut header_bytes = vec![0u8; usize::try_from(header_len).ok()?];
         file.read_exact(&mut header_bytes).ok()?;
         let header: Header = decode_exact(&header_bytes)?;
-        if header.tag != self.tag || header.path != canonical {
-            return None;
-        }
-        // Staleness guard: a single `stat` of the DLL (no read). A changed size
-        // *or* mtime ⇒ the DLL was overwritten in place ⇒ recompute. mtime
-        // catches a same-length rewrite that size alone would miss.
-        let cur = dll_stat(dll)?;
-        if header.size != cur.size || header.mtime != cur.mtime {
+        if header.tag != self.tag || header.path != path_bytes(dll) || header.stamp != stamp {
             return None;
         }
         let payload_len = usize::try_from(len - PREFIX_LEN - header_len).ok()?;
@@ -308,35 +319,35 @@ impl AssemblyCache {
         decode_exact(&payload).map(|value| (value, header.digest))
     }
 
-    /// Store `value` under `dll`, re-`stat`ing it now for the staleness header.
-    /// Best-effort; a no-op when disabled or the DLL can't be `stat`ed. The
-    /// populate path uses [`Self::write_with_stat`] instead so the header records
-    /// the stat taken *before* the bytes were read, not a later re-`stat`.
+    /// Store `value` under `dll`, at the stamp it has now. Best-effort; a
+    /// no-op when disabled or the DLL can't be `stat`ed. The populate path
+    /// uses [`Self::write_entry`] instead so the entry carries the stamp taken
+    /// *before* the bytes were read.
     fn write<T: Serialize + ?Sized>(&self, dll: &Path, value: &T, digest: u128) {
-        if let Some(stat) = dll_stat(dll) {
-            self.write_with_stat(dll, stat, value, digest);
+        if self.dir.is_some()
+            && let Some(stamp) = dll_stamp(dll)
+        {
+            self.write_entry(dll, stamp, value, digest);
         }
     }
 
-    fn write_with_stat<T: Serialize + ?Sized>(
+    fn write_entry<T: Serialize + ?Sized>(
         &self,
         dll: &Path,
-        stat: DllStat,
+        stamp: Stamp,
         value: &T,
         digest: u128,
     ) {
         let Some(dir) = self.dir.as_ref() else {
             return;
         };
-        let canonical = canonical_string(dll);
-        let Some(entry) = self.entry_path(&canonical) else {
+        let Some(entry) = self.entry_path(dll) else {
             return;
         };
         let header = Header {
             tag: self.tag,
-            path: canonical,
-            size: stat.size,
-            mtime: stat.mtime,
+            path: path_bytes(dll),
+            stamp,
             digest,
         };
         if std::fs::create_dir_all(dir).is_err() {
@@ -378,7 +389,7 @@ fn publish<T: Serialize + ?Sized>(tmp: &Path, entry: &Path, header: &Header, val
         // real latency to the cold build we are trying to speed up.
         drop(w.into_inner().map_err(std::io::Error::other)?);
         // Atomic replace: on POSIX `rename` overwrites the destination, so a
-        // stale entry (tag/size change) is replaced in place. This POSIX
+        // stale entry (tag/stamp change) is replaced in place. This POSIX
         // dependency is enforced up front in `AssemblyCache::enabled` (an
         // enabled cache degrades to disabled off-Unix, so a `dir` is only ever
         // set on Unix), so by here we are on Unix.
@@ -398,41 +409,26 @@ fn decode_exact<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     }
 }
 
-/// The DLL's size and mtime — the cheap staleness signals stored in, and
-/// re-checked against, every entry. `mtime` is `None` where the platform/
-/// filesystem reports none (or it predates the epoch), in which case the entry
-/// falls back to the size guard alone. Nanoseconds since the epoch fit `u128`
-/// for any real timestamp, so no precision is lost.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct DllStat {
-    size: u64,
-    mtime: Option<u128>,
+/// The bytes of `dll`'s path.
+fn path_bytes(dll: &Path) -> Vec<u8> {
+    dll.as_os_str().as_encoded_bytes().to_vec()
 }
 
-/// [`DllStat`] from a single `stat` of `dll`, or `None` when it can't be
-/// `stat`ed at all (a write skips the entry; a read misses).
-fn dll_stat(dll: &Path) -> Option<DllStat> {
-    let meta = Unobserved::AssemblyCache.metadata(dll).ok()?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos());
-    Some(DllStat {
-        size: meta.len(),
-        mtime,
-    })
+/// `stamp` as an entry carries it, without whether it was racy, which is of
+/// the moment it was taken.
+fn stamp_of(stamp: FileStamp) -> Stamp {
+    Stamp {
+        dev: stamp.dev,
+        ino: stamp.ino,
+        size: stamp.len,
+        mtime: Nanos(stamp.mtime_ns),
+        ctime: stamp.ctime_ns.map(Nanos),
+    }
 }
 
-/// The canonical string form of a DLL path — symlink-resolved for a stable key,
-/// falling back to the lossy path if canonicalization fails (a missing file,
-/// which `enumerate_dll_type_defs` would also fail to read).
-fn canonical_string(dll: &Path) -> String {
-    Unobserved::AssemblyCache
-        .canonicalize(dll)
-        .unwrap_or_else(|_| dll.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+/// The stamp of `dll` now, or `None` when it can't be `stat`ed.
+fn dll_stamp(dll: &Path) -> Option<Stamp> {
+    stamp_now(dll).ok().map(stamp_of)
 }
 
 /// The shared cache **root** selected by the environment, *without* a per-cache
@@ -540,6 +536,14 @@ mod tests {
         AssemblyCache::enabled_when(dir, true)
     }
 
+    /// A read of `dll` as it is now, whose bytes have the digest `digest`.
+    fn read_of(dll: &Path, digest: u128) -> ReadOf {
+        ReadOf {
+            stamp: stamp_now(dll).unwrap(),
+            digest,
+        }
+    }
+
     #[test]
     fn round_trips_a_payload() {
         let tmp = tempfile::tempdir().unwrap();
@@ -548,7 +552,7 @@ mod tests {
 
         cache.write(&dll, &vec![1u32, 2, 3, 4], 7);
         assert_eq!(
-            cache.read_entry::<Vec<u32>>(&dll),
+            cache.read_entry::<Vec<u32>>(&dll, dll_stamp(&dll).unwrap()),
             Some((vec![1, 2, 3, 4], 7))
         );
     }
@@ -593,6 +597,102 @@ mod tests {
         assert_eq!(cache.read::<Vec<u32>>(&dll), None);
     }
 
+    /// An entry serves only the DLL whose whole stamp is the one it was
+    /// written under.
+    #[test]
+    fn miss_when_any_part_of_the_stamp_differs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = enabled_cache(tmp.path().join("cache"));
+        let dll = tmp.path().join("a.dll");
+        let stamp = Stamp {
+            dev: 1,
+            ino: 2,
+            size: 3,
+            mtime: Nanos(-4),
+            ctime: Some(Nanos(5)),
+        };
+        let stamps = [
+            stamp,
+            Stamp { dev: 9, ..stamp },
+            Stamp { ino: 9, ..stamp },
+            Stamp { size: 9, ..stamp },
+            Stamp {
+                mtime: Nanos(9),
+                ..stamp
+            },
+            Stamp {
+                ctime: Some(Nanos(9)),
+                ..stamp
+            },
+            Stamp {
+                ctime: None,
+                ..stamp
+            },
+        ];
+        for written in stamps {
+            cache.write_entry(&dll, written, &vec![1u32], 0);
+            for asked in stamps {
+                assert_eq!(
+                    cache.read_entry::<Vec<u32>>(&dll, asked).is_some(),
+                    asked == written,
+                    "written {written:?}, asked {asked:?}"
+                );
+            }
+        }
+    }
+
+    /// Under a racy stamp the cache is neither asked nor written: the DLL can
+    /// be rewritten and keep it. A planted entry carries the very stamp.
+    #[test]
+    fn a_racy_stamp_bypasses_the_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = enabled_cache(tmp.path().join("cache"));
+        let planted = dll_fixture(tmp.path(), "a.dll", b"bytes");
+        let fresh = dll_fixture(tmp.path(), "b.dll", b"bytes");
+        for (dll, has_entry) in [(&planted, true), (&fresh, false)] {
+            let stamp = stamp_now(dll).unwrap();
+            assert!(stamp.racy, "precondition: the DLL was just written");
+            if has_entry {
+                cache.write_entry(dll, stamp_of(stamp), &vec![1u32], 0);
+                assert_eq!(cache.read::<Vec<u32>>(dll), Some(vec![1]), "precondition");
+            }
+            assert_eq!(
+                cache.get_or_populate(dll, stamp, || Some((vec![2u32], read_of(dll, 0)))),
+                Some(Served::Computed(vec![2])),
+                "{}",
+                dll.display()
+            );
+            assert_eq!(cache.has_entry(dll), has_entry, "{}", dll.display());
+        }
+        assert_eq!(cache.read::<Vec<u32>>(&planted), Some(vec![1]));
+    }
+
+    /// An entry in the file another DLL's path names serves neither: the file
+    /// names are hashes, which may collide.
+    #[test]
+    fn an_entry_of_another_path_is_a_miss() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = enabled_cache(tmp.path().join("cache"));
+        let dll = dll_fixture(tmp.path(), "a.dll", b"bytes");
+        let other = tmp.path().join("b.dll");
+        let stamp = dll_stamp(&dll).unwrap();
+        cache.write_entry(&dll, stamp, &vec![1u32], 0);
+        std::fs::rename(
+            cache.entry_path(&dll).unwrap(),
+            cache.entry_path(&other).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cache.read_entry::<Vec<u32>>(&other, stamp), None);
+    }
+
+    /// The stamp `dll` has now, as it will be seen once it has settled.
+    fn settled(dll: &Path) -> FileStamp {
+        FileStamp {
+            racy: false,
+            ..stamp_now(dll).unwrap()
+        }
+    }
+
     #[test]
     fn get_or_populate_caches_a_miss_and_hits_the_next_time() {
         let tmp = tempfile::tempdir().unwrap();
@@ -602,13 +702,15 @@ mod tests {
 
         // Miss ⇒ compute runs and the result is persisted.
         assert_eq!(
-            cache.get_or_populate(&dll, || Some((vec![7u32], 3))),
+            cache.get_or_populate(&dll, settled(&dll), || Some((vec![7u32], read_of(&dll, 3)))),
             Some(Served::Computed(vec![7]))
         );
         // Warm hit ⇒ compute must not run again (the file is unchanged), and
         // the hit carries the digest the computation gave.
         assert_eq!(
-            cache.get_or_populate::<Vec<u32>>(&dll, || panic!("should have hit the cache")),
+            cache.get_or_populate::<Vec<u32>>(&dll, settled(&dll), || panic!(
+                "should have hit the cache"
+            )),
             Some(Served::Cached {
                 value: vec![7],
                 digest: 3
@@ -617,23 +719,30 @@ mod tests {
     }
 
     #[test]
-    fn get_or_populate_does_not_persist_a_mid_compute_overwrite() {
-        // TOCTOU: a DLL overwritten *while* its bytes are read+parsed yields a
-        // value from the *old* bytes, but a stat-at-store would record the *new*
-        // file's metadata — a warm start would then hand back the stale value.
-        // `get_or_populate` snapshots the stat before compute and refuses to
-        // persist when the file moved, which we drive from inside compute.
+    fn get_or_populate_does_not_serve_a_mid_compute_overwrite() {
+        // A DLL overwritten *while* its bytes are read+parsed yields a value
+        // from the *old* bytes. An entry of it carries the stamp the file had
+        // when it was opened, which the overwrite moved, so a warm start
+        // recomputes. Driven from inside compute.
         let tmp = tempfile::tempdir().unwrap();
         let cache = enabled_cache(tmp.path().join("cache"));
         let dll = dll_fixture(tmp.path(), "a.dll", b"old contents..");
         set_mtime(&dll, 1_000);
 
-        let got = cache.get_or_populate(&dll, || {
-            // A concurrent restore rewrites the DLL (same length, new mtime)
+        // Settled, as every stamp the cache is asked under is: an overwrite
+        // within the clock's tick of an unsettled one need not move it.
+        std::thread::sleep(
+            borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let stamp = stamp_now(&dll).unwrap();
+        assert!(!stamp.racy, "precondition: the DLL has settled");
+        let got = cache.get_or_populate(&dll, stamp, || {
+            // A concurrent restore rewrites the DLL (same length and mtime)
             // during the read+parse this closure stands in for.
+            let read = read_of(&dll, 0);
             std::fs::write(&dll, b"new contents..").unwrap();
-            set_mtime(&dll, 2_000);
-            Some((vec![42u32], 0)) // "projected from the old bytes"
+            set_mtime(&dll, 1_000);
+            Some((vec![42u32], read)) // "projected from the old bytes"
         });
         assert_eq!(
             got,
@@ -641,12 +750,10 @@ mod tests {
             "the computed value is still returned"
         );
 
-        // Nothing was persisted: a fresh read misses, so a warm start recomputes
-        // rather than trusting an entry whose metadata never matched its value.
         assert_eq!(
             cache.read::<Vec<u32>>(&dll),
             None,
-            "a mid-compute overwrite must not be cached"
+            "the entry must not serve the overwritten DLL"
         );
     }
 
@@ -727,19 +834,25 @@ mod tests {
                         first.display(),
                         second.display()
                     );
-                    let entry = cache.entry_path(&canonical_string(first)).unwrap();
+                    let entry = cache.entry_path(first).unwrap();
                     assert_eq!(
-                        cache.entry_path(&canonical_string(second)).unwrap(),
+                        cache.entry_path(second).unwrap(),
                         entry,
                         "precondition: one entry file; {context}"
                     );
                     let second_items = vec![400u32; second_len];
-                    let stat = |size| DllStat { size, mtime: None };
+                    let stamp = |size| Stamp {
+                        dev: 0,
+                        ino: 0,
+                        size,
+                        mtime: Nanos(0),
+                        ctime: None,
+                    };
                     let value = Interrupted {
                         items: &first_items,
                         at,
                         then: std::cell::RefCell::new(Some(Box::new(|| {
-                            cache.write_with_stat(second, stat(2), &second_items, 2);
+                            cache.write_entry(second, stamp(2), &second_items, 2);
                             assert_eq!(
                                 published(&entry),
                                 (2, Some(second_items.clone())),
@@ -747,7 +860,7 @@ mod tests {
                             );
                         }))),
                     };
-                    cache.write_with_stat(first, stat(1), &value, 1);
+                    cache.write_entry(first, stamp(1), &value, 1);
                     let (writer, payload) = published(&entry);
                     let own = match writer {
                         1 => &first_items,
@@ -770,9 +883,14 @@ mod tests {
     fn header() -> Header {
         Header {
             tag: 0,
-            path: "a.dll".to_string(),
-            size: 0,
-            mtime: None,
+            path: b"a.dll".to_vec(),
+            stamp: Stamp {
+                dev: 0,
+                ino: 0,
+                size: 0,
+                mtime: Nanos(0),
+                ctime: None,
+            },
             digest: 0,
         }
     }
@@ -842,7 +960,7 @@ mod tests {
         cache.write(&dll, &vec![1u32], 0);
 
         // Truncate/garble the entry file.
-        let entry = cache.entry_path(&canonical_string(&dll)).unwrap();
+        let entry = cache.entry_path(&dll).unwrap();
         std::fs::write(&entry, b"garbage").unwrap();
         assert_eq!(cache.read::<Vec<u32>>(&dll), None);
     }
@@ -856,14 +974,14 @@ mod tests {
         let cache = enabled_cache(tmp.join("cache"));
         let dll = dll_fixture(tmp, "a.dll", b"bytes");
         cache.write(&dll, &vec![1u32, 2], 0);
-        let entry = cache.entry_path(&canonical_string(&dll)).unwrap();
+        let entry = cache.entry_path(&dll).unwrap();
         let bytes = crate::observed::host_fs::read(&entry).unwrap();
         let header_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
         (cache, dll, bytes, PREFIX_LEN as usize + header_len)
     }
 
     fn overwrite_entry(cache: &AssemblyCache, dll: &Path, bytes: &[u8]) {
-        std::fs::write(cache.entry_path(&canonical_string(dll)).unwrap(), bytes).unwrap();
+        std::fs::write(cache.entry_path(dll).unwrap(), bytes).unwrap();
     }
 
     #[test]
@@ -946,7 +1064,7 @@ mod tests {
         let cache = AssemblyCache::disabled();
         cache.write(&dll, &vec![1u32], 0);
         assert_eq!(cache.read::<Vec<u32>>(&dll), None);
-        assert!(cache.entry_path("anything").is_none());
+        assert!(cache.entry_path(Path::new("anything")).is_none());
     }
 
     #[test]
