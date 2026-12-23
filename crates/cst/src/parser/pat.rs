@@ -39,6 +39,22 @@ pub(super) enum DottedOpNameHead {
     ActivePat,
 }
 
+/// Whether `v` is one of the lex filter's adjacency markers before a pattern
+/// argument: `HIGH_PRECEDENCE_PAREN_APP` before a `(` glued to the token
+/// before it, or `HIGH_PRECEDENCE_BRACK_APP` before a `[` glued to an
+/// identifier. FCS's pattern grammar takes either after a head name
+/// (`atomicPatternLongIdent HIGH_PRECEDENCE_*_APP atomicPatsOrNamePatPairs`)
+/// and after an atomic argument, with the "Successive patterns" error
+/// (`atomicPattern HIGH_PRECEDENCE_*_APP atomicPatterns`, pars.fsy:3786-3833).
+/// The bracket marker only ever follows an identifier, so it never precedes
+/// `[|` and never follows a parenthesised argument.
+fn is_adjacent_app_marker(v: Virtual) -> bool {
+    matches!(
+        v,
+        Virtual::HighPrecedenceParenApp | Virtual::HighPrecedenceBrackApp
+    )
+}
+
 impl<'src> Parser<'src> {
     /// `pars.fsy:5006 headBindingPattern` — the LHS of a single
     /// `localBinding`. Returns `true` on success (a `NAMED_PAT`,
@@ -371,7 +387,7 @@ impl<'src> Parser<'src> {
                 // arm directly.
                 let after_starts_pat = after.as_ref().is_some_and(|ft| {
                     matches!(ft, FilteredToken::Raw(t) if raw_starts_atomic_pat(t))
-                        || matches!(ft, FilteredToken::Virtual(Virtual::HighPrecedenceParenApp))
+                        || matches!(ft, FilteredToken::Virtual(v) if is_adjacent_app_marker(*v))
                 });
                 let raw_after = self.next_non_trivia_raw_after(end);
                 // A sign-folded arg (`let f -1 = …`) surfaces the folded literal in
@@ -464,10 +480,10 @@ impl<'src> Parser<'src> {
             .is_some_and(raw_starts_atomic_pat)
             || self.folded_signed_literal_at_cursor()
         {
-            // Skip the `HighPrecedenceParenApp` virtual of an adjacent paren arg
-            // so the cursor lands on the `(`.
-            if let Some((Ok(FilteredToken::Virtual(Virtual::HighPrecedenceParenApp)), span)) =
-                self.peek().cloned()
+            // Skip the adjacency marker of an adjacent paren or list arg so
+            // the cursor lands on the `(` or `[`.
+            if let Some((Ok(FilteredToken::Virtual(v)), span)) = self.peek().cloned()
+                && is_adjacent_app_marker(v)
             {
                 if !prev_permits_hpa {
                     self.errors.push(ParseError {
@@ -532,7 +548,7 @@ impl<'src> Parser<'src> {
         // `SynArgPats.Pats`); the named-field form is union-case-only.
         let filtered_starts_arg = match self.peek() {
             Some((Ok(FilteredToken::Raw(t)), _)) => raw_starts_atomic_pat(t),
-            Some((Ok(FilteredToken::Virtual(Virtual::HighPrecedenceParenApp)), _)) => true,
+            Some((Ok(FilteredToken::Virtual(v)), _)) => is_adjacent_app_marker(*v),
             _ => false,
         };
         let has_args = (filtered_starts_arg
@@ -1788,10 +1804,7 @@ impl<'src> Parser<'src> {
         raw_after: Option<Token<'src>>,
     ) -> bool {
         let filtered = matches!(after, Some(FilteredToken::Raw(t)) if raw_starts_atomic_pat(t))
-            || matches!(
-                after,
-                Some(FilteredToken::Virtual(Virtual::HighPrecedenceParenApp))
-            );
+            || matches!(after, Some(FilteredToken::Virtual(v)) if is_adjacent_app_marker(*v));
         let raw = raw_after.as_ref().is_some_and(raw_starts_atomic_pat)
             || (matches!(raw_after, Some(Token::Op(s)) if s == "-" || s == "+")
                 && matches!(after, Some(FilteredToken::Raw(t)) if token_is_folded_signed_literal(t)));

@@ -402,7 +402,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HighPrecedenceApplication/BasicCheck02.fs@452 token	outside-damage 6/6/7 beyond-fcs:3
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HighPrecedenceApplication/RangeOperator01.fsx@454 token	exact 17/17/17
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/LazyValues03NetFx4.fsx@272 token	exact 3/3/3
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/ParamArrayInSignatures.fsx@391 token	outside-damage 1/1/2
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/ParamArrayInSignatures.fsx@391 token	exact 1/1/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/SignatureWithOptionalArgs01.fsx@711 token	outside-damage 3/3/4
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/SignatureWithOptionalArgs01.fsx@949 member	exact 3/3/4
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/UnitsOfMeasureIdentifiersRoundTrip01.fsx@405 token	divergent 1/1/2 at:module[0]/Expr@473,module[0]/Expr@488,module[0]/Expr@502,module[0]/Expr@516
