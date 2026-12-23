@@ -484,3 +484,169 @@ fn a_same_file_qualified_public_value_still_resolves_from_a_sibling() {
     let def = rf.resolved_def(res).expect("in-file def");
     assert_eq!(def.range, nth(src, "answer", 0), "binds A's public answer");
 }
+
+/// An earlier file's module is a qualifier's answer: `Shared` in a later
+/// file's `Shared.foo` names the module that holds `foo`, as FCS does, by
+/// the declaring file and the module's place among its declarations.
+#[test]
+fn an_earlier_files_module_qualifier_resolves() {
+    let src0 = "module Shared\nlet foo = 1\n";
+    let src1 = "module Use\nlet x = Shared.foo\n";
+    let proj =
+        borzoi_sema::resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let res = proj
+        .file(1)
+        .resolution_at(nth(src1, "Shared", 0))
+        .expect("the qualifier is recorded");
+    assert!(
+        matches!(res, Resolution::EarlierFileDecl { file: 0, .. }),
+        "`Shared` names the earlier file's module: {res:?}"
+    );
+    let (file, def) = proj.item_def(res).expect("a definition");
+    assert_eq!(file, 0);
+    assert_eq!(def.range, nth(src0, "Shared", 0));
+    assert_eq!(def.kind, borzoi_sema::DefKind::Module);
+}
+
+/// Through a module abbreviation the written segment does not line up with
+/// the module that holds the value, so it declines.
+#[test]
+fn an_earlier_files_module_through_an_abbreviation_declines() {
+    let src0 = "module Shared\nlet foo = 1\n";
+    let src1 = "module Use\nmodule S = Shared\nlet x = S.foo\n";
+    let proj =
+        borzoi_sema::resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let res = proj.file(1).resolution_at(nth(src1, "S.foo", 0));
+    assert!(
+        res.is_some_and(|r| proj.item_def(r).is_some()),
+        "the control: `S.foo` commits: {res:?}"
+    );
+    let at = proj.file(1).resolution_at(nth(src1, "S", 2));
+    assert!(
+        at.is_none_or(|r| proj.item_def(r).is_none()),
+        "`S` declines: {at:?}"
+    );
+}
+
+/// Whether `range` in file `file` of `proj` names an earlier file's
+/// placed declaration.
+fn names_an_earlier_decl(
+    proj: &borzoi_sema::ResolvedProject,
+    file: usize,
+    range: TextRange,
+) -> bool {
+    matches!(
+        proj.file(file).resolution_at(range),
+        Some(Resolution::EarlierFileDecl { .. })
+    )
+}
+
+/// A module abbreviation of the head's name, which FCS tries first: the
+/// head declines even where the path falls back to the earlier module.
+#[test]
+fn an_abbreviation_named_like_the_head_keeps_it_declined() {
+    let src0 = "module Shared\nlet foo = 1\n";
+    let src1 = "module Other\nlet bar = 2\n";
+    let src2 = "module C\nmodule Shared = Other\nlet x = Shared.foo\n";
+    let proj = borzoi_sema::resolve_project(
+        &[impl_file(src0), impl_file(src1), impl_file(src2)],
+        &AssemblyEnv::default(),
+    );
+    assert!(!names_an_earlier_decl(&proj, 2, nth(src2, "Shared", 1)));
+}
+
+/// An `open` that brings an assembly namespace of the head's name
+/// (`System.IO` as `IO`), which FCS tries before the project's module: the
+/// head declines; without the `open` it names the module.
+#[test]
+fn an_opened_assembly_namespace_of_the_heads_name_keeps_it_declined() {
+    let env = crate::common::full_bcl_env();
+    let src0 = "module IO\nlet parse x = x\n";
+    for (src1, answers) in [
+        ("module B\nopen System\nlet y = IO.parse 1\n", false),
+        ("module B\nlet y = IO.parse 1\n", true),
+    ] {
+        let proj = borzoi_sema::resolve_project(&[impl_file(src0), impl_file(src1)], env);
+        let head = nth(src1, "IO.", 0);
+        let head = TextRange::new(
+            head.start(),
+            head.end() - borzoi_cst::syntax::TextSize::from(1),
+        );
+        assert_eq!(
+            names_an_earlier_decl(&proj, 1, head),
+            answers,
+            "{src1:?}: {:?}",
+            proj.file(1).resolution_at(head)
+        );
+    }
+}
+
+/// A module of the head's name nested in another earlier file's module,
+/// which an `open` puts in scope after the placed one (through an
+/// `[<AutoOpen>]` module), so FCS tries it
+/// first: the head declines; with the nested module renamed it names the
+/// placed module.
+#[test]
+fn an_earlier_nested_module_of_the_heads_name_keeps_it_declined() {
+    let src0 = "namespace N\nmodule M =\n    let x = 1\n";
+    let src2 = "module Use\nopen N\nopen P\nlet z = M.x\n";
+    for (src1, answers) in [
+        (
+            "namespace P\n[<AutoOpen>]\nmodule Q =\n    module M =\n        let y = 2\n",
+            false,
+        ),
+        (
+            "namespace P\n[<AutoOpen>]\nmodule Q =\n    module K =\n        let y = 2\n",
+            true,
+        ),
+    ] {
+        let proj = borzoi_sema::resolve_project(
+            &[impl_file(src0), impl_file(src1), impl_file(src2)],
+            &AssemblyEnv::default(),
+        );
+        let head = nth(src2, "M.x", 0);
+        let head = TextRange::new(
+            head.start(),
+            head.start() + borzoi_cst::syntax::TextSize::from(1),
+        );
+        assert_eq!(
+            names_an_earlier_decl(&proj, 2, head),
+            answers,
+            "{src1:?}: {:?}",
+            proj.file(2).resolution_at(head)
+        );
+    }
+}
+
+/// An enclosing namespace that puts an assembly entity of the head's name
+/// in scope (`System.Math` inside `namespace System`), which FCS tries
+/// before the project's module: the head declines; in another namespace
+/// it names the module.
+#[test]
+fn an_enclosing_namespaces_assembly_entity_of_the_heads_name_keeps_it_declined() {
+    let env = crate::common::full_bcl_env();
+    let src0 = "module Math\nlet parse x = x\n";
+    for (src1, answers) in [
+        (
+            "namespace System\nmodule B =\n    let y = Math.parse 1\n",
+            false,
+        ),
+        (
+            "namespace Other\nmodule B =\n    let y = Math.parse 1\n",
+            true,
+        ),
+    ] {
+        let proj = borzoi_sema::resolve_project(&[impl_file(src0), impl_file(src1)], env);
+        let head = nth(src1, "Math.", 0);
+        let head = TextRange::new(
+            head.start(),
+            head.end() - borzoi_cst::syntax::TextSize::from(1),
+        );
+        assert_eq!(
+            names_an_earlier_decl(&proj, 1, head),
+            answers,
+            "{src1:?}: {:?}",
+            proj.file(1).resolution_at(head)
+        );
+    }
+}

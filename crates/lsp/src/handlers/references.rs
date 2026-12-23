@@ -13,8 +13,9 @@
 //! ordinary Boolean equality; the latter is unambiguously a label, but its
 //! parameter cannot be identified without the callee's type. For
 //! [`Resolution::Local`] only the cursor's file can contain references —
-//! a local, and a module (`DefKind::Module`) as answered today, which a
-//! later file's path does not name — so the iteration short-circuits.
+//! locals are file-scoped by definition — so the iteration short-circuits;
+//! a type or module the file places for later files is keyed as the
+//! [`Resolution::EarlierFileDecl`] later files name it by.
 //!
 //! `include_declaration` excludes the binder's own self-range when `false`,
 //! per LSP spec. The definition's range is `def.range` from
@@ -341,8 +342,7 @@ fn declaration_anchor(
 
 /// Walk every file in the project, collecting the ranges served as
 /// `target_res` ([`matching_in_file`]). For a [`Resolution::Local`] only the
-/// cursor's file can match (the resolver answers a local, and a module, only
-/// in its own file), so the
+/// cursor's file can match (locals never escape their file), so the
 /// iteration is bounded to one file in that case. Each file starts at a
 /// checkpoint of `watch`.
 fn collect_locations(
@@ -361,7 +361,7 @@ fn collect_locations(
         occurrence_key(resolved.file(file), file, target_res)
     });
     let file_range = match target_key {
-        // A type is used by its own file and every later one.
+        // A placed type or module is used by its own file and every later one.
         Resolution::EarlierFileDecl { file, .. } => file as usize..resolved.len(),
         Resolution::Local(_) => {
             // Only the cursor's file can have references to a local. Find
@@ -473,9 +473,10 @@ fn same_path(path: &std::path::Path, request_uri: &Uri) -> bool {
 }
 
 /// The project-wide identity of `res`, an occurrence in Compile-order file
-/// `file_idx` (`file`): a type is [`Resolution::Local`] in the file declaring
-/// it and [`Resolution::EarlierFileDecl`] in every later one, so a `Local`
-/// naming a type the file places for later files is keyed the second way.
+/// `file_idx` (`file`): a placed type or module is [`Resolution::Local`] in
+/// the file declaring it and [`Resolution::EarlierFileDecl`] in every later
+/// one, so a `Local` naming a declaration the file places for later files is
+/// keyed the second way.
 /// Every other resolution is its own key; a `Local` stays file-scoped because
 /// nothing outside its file names it.
 fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Resolution {

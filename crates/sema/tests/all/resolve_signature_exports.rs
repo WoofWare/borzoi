@@ -1034,7 +1034,8 @@ fn signature_exports_agree_with_fcs() {
                 ("Use.fs", "namespace A\n\nmodule Use =\n    let z = M.x\n"),
             ],
             refs: vec![],
-            expected_cross_file: 2,
+            // And `Between`'s qualifier `M`, M.fs's module.
+            expected_cross_file: 3,
             fcs_must_not_declare: vec![],
         },
         // …and the flip: the later signatured fragment exposes `x`, so the

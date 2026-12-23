@@ -830,3 +830,42 @@ fn an_annotation_keeps_the_earlier_files_declaration_across_an_edit() {
         "and equals a cold fold"
     );
 }
+
+/// A module an earlier file places is named by its position among the
+/// file's placed declarations, so an edit that moves it renumbers it: the
+/// later file naming it at a qualifier is refolded, and equals a cold fold.
+#[test]
+fn moving_an_earlier_files_module_refolds_the_files_naming_it() {
+    let env = AssemblyEnv::default();
+    // `Empty` exports nothing, so the swap moves no export: only the placed
+    // declarations differ.
+    let a0 =
+        impl_file("namespace N\nmodule Empty =\n    begin end\nmodule Second =\n    let b = 2\n");
+    let b = impl_file("namespace N\nmodule Use =\n    let x = Second.b\n");
+    let prev_files = vec![a0, b.clone()];
+    let prev = resolve_project(&prev_files, &env);
+    let src_b = "namespace N\nmodule Use =\n    let x = Second.b\n";
+    let at = src_b.find("Second").expect("the qualifier");
+    let range = borzoi_cst::syntax::TextRange::new(
+        u32::try_from(at).unwrap().into(),
+        u32::try_from(at + "Second".len()).unwrap().into(),
+    );
+    let before = prev.file(1).resolution_at(range);
+    assert!(
+        matches!(before, Some(Resolution::EarlierFileDecl { file: 0, .. })),
+        "the control: `Second` names the earlier module: {before:?}"
+    );
+
+    let a1 =
+        impl_file("namespace N\nmodule Second =\n    let b = 2\nmodule Empty =\n    begin end\n");
+    let new_files = vec![a1, b];
+    let (incr, reused) =
+        resolve_project_incremental_with_reuse(&prev_files, &prev, &new_files, &env);
+    assert_eq!(reused, vec![false, false], "the later file is refolded");
+    assert_ne!(incr.file(1).resolution_at(range), before, "renumbered");
+    assert_eq!(
+        incr,
+        resolve_project(&new_files, &env),
+        "and equals a cold fold"
+    );
+}

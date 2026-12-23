@@ -450,6 +450,14 @@ fn a_byte_order_mark_moves_no_line_one_verdict() {
             ),
             (
                 user.find("A.x").unwrap(),
+                "A".to_string(),
+                Verdict::Declined(SourceDocDecline::UnmodelledDeclaration(
+                    borzoi::xml_doc::source::DeclShape::Module
+                )),
+                lines(&[])
+            ),
+            (
+                user.find("A.x").unwrap(),
                 "x".to_string(),
                 Verdict::Agree { attached: true },
                 lines(&[" The x."])

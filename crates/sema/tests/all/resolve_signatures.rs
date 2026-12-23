@@ -922,7 +922,8 @@ fn signature_pairing_agrees_with_fcs() {
                 ),
             ],
             refs: vec![],
-            expected_cross_file: 2,
+            // And each use's qualifier `M`, Imp.fs's module.
+            expected_cross_file: 4,
             fcs_must_not_declare: vec![],
         },
         // Namespace-headed pair (filename-derived QNOF, probes G/G2):
@@ -965,7 +966,8 @@ fn signature_pairing_agrees_with_fcs() {
                 ),
             ],
             refs: vec![],
-            expected_cross_file: 2,
+            // And each use's qualifier `A`, A.fs's module.
+            expected_cross_file: 4,
             fcs_must_not_declare: vec![],
         },
         // Codex review P1: inside `namespace A`, `M.x` binds the signatured

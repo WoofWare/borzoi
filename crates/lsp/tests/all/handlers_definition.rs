@@ -440,9 +440,11 @@ fn orphan_file_under_partial_project_falls_back_to_single_file() {
 }
 
 /// `Shared.foo` records the whole path as `Item(foo)` and the qualifier
-/// `Shared` as `Deferred(QualifiedAccess)`. A cursor on `Shared` is on the
-/// module — FCS reports module `Shared` there — so it must not be sent to
-/// `foo`: with no model of a module as a definition, the honest answer is none.
+/// `Shared` as `Deferred(QualifiedAccess)`: this project loads no assemblies,
+/// so their identities are incomplete and an earlier file's module is never
+/// a qualifier's answer. A cursor on `Shared` is on the module — FCS reports
+/// module `Shared` there — so it must not be sent to `foo`: the honest
+/// answer is none.
 /// A cursor on `foo` still follows the whole-path resolution to `foo`'s binder.
 /// `handlers_qualifier_cursors` generalises this over path depth, namespaces,
 /// placement, leaf kind, and the hover and references handlers.

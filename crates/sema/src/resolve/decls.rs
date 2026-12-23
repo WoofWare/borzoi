@@ -494,6 +494,7 @@ impl<'a> Resolver<'a> {
                     // same-named enclosing type for member access (`X.foo`).
                     if let Some(first) = segs.first() {
                         self.note_module_like_name(first);
+                        self.index.module_abbreviation_names.insert(first.clone());
                         // Mark `X` as an *alias* (not a `Module`): the target may be
                         // cross-file, so the type-qualifier head walk must leave
                         // `X.Color.Red` to the alias-aware cross-file path — but a
@@ -1861,12 +1862,29 @@ impl<'a> Resolver<'a> {
     /// same-file path's segments resolve to. Interned with the module's own
     /// attributes in scope ([`OpenScope::attributed_module`](crate::resolve::open_scope::OpenScope::attributed_module)), so the def is
     /// filed under it; a path whose item sits behind such a module names no
-    /// segment ([`Resolver::same_file_modules_named`](super::state::Resolver)).
-    pub(super) fn define_module(&mut self, name: &SyntaxToken, path: PathId) {
+    /// segment ([`Resolver::modules_named`](super::state::Resolver)).
+    ///
+    /// A module `root` (a top-level header, or a module directly inside a
+    /// namespace) with a real path is also placed for later files; a module
+    /// nested in another is not, so a placed path is never longer than its
+    /// root's, and placing stays linear in the nesting.
+    pub(super) fn define_module(&mut self, name: &SyntaxToken, path: PathId, root: bool) {
         let def = Def::from_token(self.assemblies.names(), name, DefKind::Module);
         let range = def.range;
         let id = self.intern(def);
         self.record(range, Resolution::Local(id));
+        if root && !self.lexical.anonymous_root {
+            let path = self
+                .assemblies
+                .names()
+                .segments(path)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            self.out
+                .placed_decls
+                .push(PlacedDecl::Module { def: id, path });
+        }
         self.index
             .module_defs
             .entry(path)
@@ -1999,7 +2017,7 @@ impl<'a> Resolver<'a> {
         // Interned once the module's own attributes are in scope, so a use
         // outside an attributed module declines it.
         if let Some(name) = li.idents().last() {
-            self.define_module(&name, inner_container);
+            self.define_module(&name, inner_container, !outer.in_exporting_module);
         }
         // A `module private Sub` scopes its contents to its parent (this module's
         // container); stacked private modules take the deepest floor (see

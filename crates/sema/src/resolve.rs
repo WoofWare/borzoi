@@ -328,7 +328,7 @@ fn walk_file(
             && let Some(name) = module.long_id().and_then(|li| li.idents().last())
         {
             let path = r.lexical.container_path.id();
-            r.define_module(&name, path);
+            r.define_module(&name, path, true);
         }
         // Record the project namespaces this header declares — so a later (or
         // same-project) file's `open <namespace>` resolves relatively
@@ -3156,8 +3156,9 @@ mod placed_decl_index_tests {
     use super::*;
     use borzoi_cst::parser::parse;
 
-    /// A full walk indexes its placed declarations by def; a surface walk, whose
-    /// file lends only its surface, builds no index.
+    /// A full walk indexes its placed declarations (here the module `M` and
+    /// its two types) by def; a surface walk, whose file lends only its
+    /// surface, builds no index.
     #[test]
     fn only_a_full_walk_indexes_its_placed_decls() {
         let parsed = parse("module M\ntype A = int\ntype B() = class end\n");
@@ -3168,7 +3169,7 @@ mod placed_decl_index_tests {
         let preceding = ProjectItems::default();
         let full = walk_file(&file, &preceding, &env, &recovery, Walk::Full);
         let defs: Vec<DefId> = full.placed_decl_defs().collect();
-        assert_eq!(defs.len(), 2, "{defs:?}");
+        assert_eq!(defs.len(), 3, "{defs:?}");
         for (index, def) in defs.into_iter().enumerate() {
             assert_eq!(full.placed_decl_index(def), u32::try_from(index).ok());
         }
