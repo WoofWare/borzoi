@@ -546,15 +546,12 @@ fn fcs_component_info_head_type(syn_type: &Value) -> Option<NormalisedType> {
         .map(fcs_type)
 }
 
-/// Extract the segment texts of a `SynLongIdent` (the DU case `SynLongIdent
-/// of id: Ident list * dotRanges: range list * trivia: IdentTrivia option
-/// list`). Field 0 is the ident list, field 2 the parallel trivia list whose
-/// `OriginalNotation` slot — when present — holds the source spelling FCS
-/// rewrote away (`mkSynOperator` mangles `+` to `op_Addition` and stashes
-/// `Some (IdentTrivia.OriginalNotation "+")`), so we prefer it over `idText`
-/// to round-trip operator idents. Shared by every `SynLongIdent` projection
-/// (expr / type / pat / open target).
-fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<String> {
+/// The segments of a `SynLongIdent` (the DU case `SynLongIdent of id: Ident
+/// list * dotRanges: range list * trivia: IdentTrivia option list`): field 0
+/// is the ident list, field 2 the parallel trivia list. Each segment is read
+/// by [`fcs_segment`]. Shared by every `SynLongIdent` projection (expr / type
+/// / pat / open target).
+fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<Segment> {
     let li_fields = fields(syn_long_ident);
     let idents = li_fields[0]
         .as_array()
@@ -565,30 +562,38 @@ fn fcs_syn_long_ident_segments(syn_long_ident: &Value) -> Vec<String> {
     idents
         .iter()
         .enumerate()
-        .map(|(i, id)| {
-            if let Some(tv) = trivia.get(i)
-                && let Some(text) = ident_original_notation(tv)
-            {
-                return text;
-            }
-            let t = id
-                .get("idText")
-                .and_then(Value::as_str)
-                .expect("Ident record has idText");
-            // FCS spells a `global` path head as the single-backtick-quoted
-            // `` `global` `` (a keyword reused as an identifier); our parser
-            // emits the bare `global` text, so strip a surrounding single
-            // backtick pair to line both sides up. A double-backtick-quoted
-            // user identifier (`` ``My Mod`` ``) already has clean `idText`
-            // (the lexer's backtick-normalisation removed the quotes), so this
-            // single-pair strip is a no-op there. Mirrors the same strip in
-            // [`fcs_ident_list_texts`] for the module/namespace-header path.
-            t.strip_prefix('`')
-                .and_then(|s| s.strip_suffix('`'))
-                .unwrap_or(t)
-                .to_string()
-        })
+        .map(|(i, id)| fcs_segment(id, trivia.get(i)))
         .collect()
+}
+
+/// One segment of a `SynLongIdent`: its `Ident` and its `IdentTrivia option`
+/// (absent when FCS's trivia list is shorter than its ident list).
+///
+/// A segment with trivia is a [`Segment::Notation`] of the source spelling:
+/// the `OriginalNotation` or `OriginalNotationWithParen` text of an operator
+/// (whose `idText` is the compiled `op_…` name) or of `global`, or, for
+/// `HasParenthesis`, the `idText` itself (an active pattern's name in
+/// parentheses, `|A|_|`). A segment without is a [`Segment::Name`] of its
+/// `idText`.
+fn fcs_segment(ident: &Value, trivia: Option<&Value>) -> Segment {
+    let id_text = ident
+        .get("idText")
+        .and_then(Value::as_str)
+        .expect("Ident record has idText");
+    if let Some(notation) = trivia.and_then(fcs_opt) {
+        let notation_fields = fields(notation);
+        let text = match case_name(notation) {
+            "OriginalNotation" => notation_fields[0].as_str(),
+            "OriginalNotationWithParen" => notation_fields[1].as_str(),
+            "HasParenthesis" => Some(id_text),
+            other => panic!("unknown IdentTrivia case {other:?}"),
+        };
+        return Segment::Notation(
+            text.expect("IdentTrivia's notation is a string")
+                .to_string(),
+        );
+    }
+    Segment::name(id_text)
 }
 
 fn fcs_decl(v: &Value) -> NormalisedDecl {
@@ -1617,7 +1622,7 @@ fn fcs_pat_access(pat: &Value) -> Option<NormalisedAccess> {
 /// path), field 3 the `SynArgPats.Pats` (the accessor args, whose elements have
 /// no `extraId`, so `fcs_pat` is safe on them). The binding's rhs (field 9) is
 /// the body. `extraId`/`SynValData`/flags/trivia are elided.
-fn fcs_get_set_accessor(binding: &Value) -> (Vec<String>, NormalisedAccessor) {
+fn fcs_get_set_accessor(binding: &Value) -> (Vec<Segment>, NormalisedAccessor) {
     let bf = fields(binding);
     let head_pat = &bf[7];
     let hp = fields(head_pat);
@@ -2118,7 +2123,7 @@ fn fcs_pat(v: &Value) -> NormalisedPat {
             // panics if ever populated so the diff harness flags an unhandled
             // shape. Any other `SynArgPats` case panics too.
             let f = fields(v);
-            let head: Vec<String> = fcs_syn_long_ident_segments(&f[0]);
+            let head: Vec<Segment> = fcs_syn_long_ident_segments(&f[0]);
             if !f[1].is_null() {
                 panic!("Phase 4.4: unsupported SynPat.LongIdent extraId {:?}", f[1]);
             }
@@ -2167,7 +2172,11 @@ fn fcs_pat(v: &Value) -> NormalisedPat {
                                     1,
                                     "namePatPair field name is a single ident, got {segs:?}",
                                 );
-                                let name = segs.into_iter().next().unwrap_or_default();
+                                // A field's name is a name: the pair's name
+                                // is a lone `ident` in FCS's grammar.
+                                let name = segs
+                                    .first()
+                                    .map_or_else(String::new, |s| s.text().to_string());
                                 let pat = fcs_pat(&npf_fields[3]);
                                 (name, pat)
                             })
@@ -3726,7 +3735,7 @@ fn fcs_type(v: &Value) -> NormalisedType {
             // (which already strips backticks).
             let f = fields(v);
             let root = Box::new(fcs_type(&f[0]));
-            let path: Vec<String> = fcs_syn_long_ident_segments(&f[1]);
+            let path: Vec<Segment> = fcs_syn_long_ident_segments(&f[1]);
             let type_args = f[3]
                 .as_array()
                 .expect("SynType.LongIdentApp typeArgs must be an array")

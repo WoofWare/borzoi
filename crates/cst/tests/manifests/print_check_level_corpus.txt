@@ -74,9 +74,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionD
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/PatternMatch_SampleCodeFromSpec01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ImportDeclarations/OpenNestedModule01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ImportDeclarations/openDU.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/SanityCheck.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/parameterizedActivePattern.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/partialActivePattern.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/AsPat01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/AsPat02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/E_Literals02.fs	same
@@ -189,7 +186,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/Seq
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/EqualityDifferentRuntimeType01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/Tuples01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/Tuples02.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/QuoteUtils.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test27.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test09.fs	same
@@ -223,9 +219,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/HashLight/Inde
 tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/InfixTokenPlusOne.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/dummy.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/ValueRestriction/TypeInferenceVariable01.fsx	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern02.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern03.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern04.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Array/TrailingSemi01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Array/arrayMatch01.fs	same
@@ -250,23 +243,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/when
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/whenGuards02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/whenGuardss01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/whenGuardss02.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingBindsValue.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingLocalScope.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingTuplePattern.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingWithGenericRhs.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternOutsideMatch02.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternUnconstrained01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/AsHighOrderFunc01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/MultiActivePatterns01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/NamedLiteral01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/NamedLiteral02.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ParameterizedPartialActivePattern01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/PartialActivePatternInLetBinding.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/RecursiveActivePats.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns01.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns02.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns07.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns08.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/discUnion01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/discUnion02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Null/matchNull01.fs	same
@@ -274,7 +251,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/recordPa
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/recordPatterns02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/structRecordPatterns01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/structRecordPatterns02.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/CodeGenReg01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_constPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_namedLiberal01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/ValueCapture01.fs	same
@@ -283,7 +259,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePa
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns04.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns05.fs	same
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns06.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns07.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns08.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns09.fs	same
@@ -584,7 +559,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationF
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/LastFileExeCanBeAnonb.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/NoWarningForOneCompiland.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/NoWarningWithModNS01a.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/AsPrefix.fsx	printing-errors FS0039
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/InNamespaceByItself.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/DontEscapeCommentFromString01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString001.fs	same
@@ -592,7 +566,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString003.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString004.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle001.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle002.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested001.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested002.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested003.fs	same
@@ -775,9 +748,6 @@ tests/fsharp/regression/literal-value-bug-1/test.fs	same
 tests/fsharp/typecheck/sigs/neg107-pre.fsx	same
 tests/fsharp/typecheck/sigs/neg42.fs	same
 tests/fsharp/typecheck/sigs/pos06.fs	same
-tests/fsharp/typecheck/sigs/pos1281.fs	same
-tests/fsharp/typecheck/sigs/pos18.fs	printing-errors FS0039
-tests/fsharp/typecheck/sigs/pos19.fs	printing-errors FS0039
 tests/fsharp/typecheck/sigs/pos25.fs	same
 tests/fsharp/typecheck/sigs/pos26.fs	same
 tests/fsharp/typecheck/sigs/pos27.fs	same
@@ -863,7 +833,6 @@ tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 05.fs	same
 tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 06.fs	same
 tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 07.fs	same
 tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 08.fs	same
-tests/service/data/SyntaxTree/OperatorName/ActivePatternDefinition.fs	same
 tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 01.fs	same
 tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 02.fs	same
 tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 03.fs	same
