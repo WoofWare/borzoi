@@ -11,14 +11,16 @@
 //!   the tree's types), whatever else the file holds.
 //! * **The manifest: how much of each file the tree models, exactly.** One keyed
 //!   line per file, `kept=K dropped=D` (declarations, counting a nested module's
-//!   own declarations rather than the module), or why the file has no tree
+//!   own declarations rather than the module; D also counts each `#nowarn` or
+//!   `#warnon` directive the parser read), or why the file has no tree
 //!   (a signature file, a parse error) or no grade (`fcs-error`: fcs-dump
 //!   cannot serialise the parse of a stress test this deep). Modelling more of F# moves lines, and
 //!   the regenerated manifest shows which files gained; losing coverage moves
 //!   them back, visibly.
 //! * **The check-level manifest: how each file's printing checks against the
 //!   file.** The population is every `.fs` and `.fsx` file that lowers whole
-//!   ([`lower_whole`]: no declaration dropped and at least one kept) and that
+//!   ([`lower_whole`]: nothing dropped, so it holds no warn directive the
+//!   parser read, and at least one declaration kept) and that
 //!   FCS checks alone, as written, with no error at the version it is lowered
 //!   at. A file is lowered as the oracle reads it, under the symbols FCS
 //!   checks it under ([`super::symbols`]), so the line of a file with a
@@ -71,7 +73,15 @@ fn lower_source(src: &str) -> Result<(ImplFile<DefaultVersion>, Tally), &'static
     lower_parse(&parse(src))
 }
 
-/// [`lower_source`] of the text `parse` is the parse of.
+/// What the tree has no form for: a `#nowarn` or `#warnon` directive the
+/// parser read. It sits in no declaration, so each is counted dropped on its
+/// own: the printing of a file holding one would report the warnings the
+/// file silences.
+pub const WARN_DIRECTIVE: Decline = Decline("a #nowarn or #warnon directive");
+
+/// [`lower_source`] of the text `parse` is the parse of, with one
+/// [`WARN_DIRECTIVE`] dropped for each warn directive in it. A directive in
+/// a branch of an `#if` that is not taken is inactive code, no such token.
 fn lower_parse(parse: &Parse) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
     if !parse.errors.is_empty() {
         return Err("parse errors");
@@ -79,7 +89,17 @@ fn lower_parse(parse: &Parse) -> Result<(ImplFile<DefaultVersion>, Tally), &'sta
     let Ok(root) = catch_unwind_silent(|| normalise_parse(parse)) else {
         return Err("not normalisable");
     };
-    lower_file_lossy::<DefaultVersion>(&root).map_err(|Decline(why)| why)
+    let (tree, mut tally) =
+        lower_file_lossy::<DefaultVersion>(&root).map_err(|Decline(why)| why)?;
+    let directives = parse
+        .root
+        .descendants_with_tokens()
+        .filter(|element| element.kind() == SyntaxKind::WARN_DIRECTIVE)
+        .count();
+    tally
+        .dropped
+        .extend(std::iter::repeat_n(WARN_DIRECTIVE, directives));
+    Ok((tree, tally))
 }
 
 /// Whether the text `parse` is the parse of holds a conditional-compilation
@@ -95,14 +115,14 @@ fn holds_a_conditional_directive(parse: &Parse) -> bool {
 /// The tree whose printing the check-level comparison checks against `src`,
 /// a text of `kind`: `src` parsed as the oracle reads it
 /// ([`read_as_checked`]: at its version and under its symbols) and lowered
-/// with no declaration dropped and at least one kept. `None` for a text with
-/// no such tree.
+/// with nothing dropped, a warn directive ([`WARN_DIRECTIVE`]) included, and
+/// at least one declaration kept. `None` for a text with no such tree.
 pub fn lower_whole(src: &str, kind: SourceKind) -> Option<ImplFile<DefaultVersion>> {
     whole_tree(&read_as_checked(src, kind).parse)
 }
 
-/// The tree of the text `parse` is the parse of, if lowering it drops no
-/// declaration and keeps at least one.
+/// The tree of the text `parse` is the parse of, if lowering it drops
+/// nothing and keeps at least one declaration.
 fn whole_tree(parse: &Parse) -> Option<ImplFile<DefaultVersion>> {
     let (tree, tally) = lower_parse(parse).ok()?;
     (tally.kept > 0 && tally.dropped.is_empty()).then_some(tree)
@@ -178,7 +198,7 @@ fn every_corpus_tree_round_trips() {
         "{} files | {kept_total} declarations printed and round-tripped | {dropped_total} dropped",
         files.len()
     );
-    eprintln!("dropped declarations by reason:");
+    eprintln!("dropped declarations and warn directives by reason:");
     for (why, n) in &ranked {
         eprintln!("  {n:>6}  {why}");
     }
