@@ -103,6 +103,8 @@ mod surface_reference;
 mod surfaces;
 mod types;
 mod unknowables;
+#[cfg(test)]
+mod unread_reference;
 mod windows;
 
 pub use extension_names::{ExtensionNames, NamesUnknowable};
