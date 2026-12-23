@@ -1391,3 +1391,272 @@ fn a_repeated_implementation_is_explained() {
     assert!(text.starts_with("**No definition available**"), "{text}");
     assert!(text.contains("`First.fs`"), "{text}");
 }
+
+// ---- the paragraph for each reason a member's types are withheld ----------
+
+/// Builders for hand-made entities, after `display_member.rs` in
+/// `borzoi-assembly`'s tests: every field defaulted, a test overrides the
+/// few the hover reads.
+mod withheld {
+    use borzoi_assembly::{
+        Access, ArgGroups, AssemblyIdentity, Augmentation, Entity, EntityKind, FSharpConstraints,
+        Member, MemberMeasures, MethodLike, MethodSignature, Nullability, ParamDefault, Parameter,
+        Primitive, TypeParameter, TypeRef, UnionCases, ValFacts, Variance, Version,
+    };
+
+    fn assembly_id() -> AssemblyIdentity {
+        AssemblyIdentity {
+            name: "Asm".to_string(),
+            version: Version {
+                major: 1,
+                minor: 0,
+                build: 0,
+                revision: 0,
+            },
+            public_key_token: None,
+        }
+    }
+
+    pub(super) fn typar(name: &str) -> TypeParameter {
+        TypeParameter {
+            name: name.to_string(),
+            variance: Variance::Invariant,
+            reference_type_constraint: false,
+            value_type_constraint: false,
+            default_constructor_constraint: false,
+            is_unmanaged: false,
+            allows_ref_struct: false,
+            nullability: Nullability::Oblivious,
+            type_constraints: vec![],
+            fsharp_constraints: FSharpConstraints::Unknowable,
+        }
+    }
+
+    /// The entity `Fixture.<name>` of `kind`, whose members are `members`
+    /// and whose measure fact is `measures`.
+    pub(super) fn entity(
+        name: &str,
+        kind: EntityKind,
+        measures: MemberMeasures,
+        members: Vec<MethodLike>,
+    ) -> Entity {
+        Entity {
+            extension_member_names: Vec::new(),
+            union_cases: UnionCases::Unknowable,
+            union_case_makers: Vec::new(),
+            static_extension_member_names: Vec::new(),
+            is_extension_container: false,
+            assembly: assembly_id(),
+            namespace: vec!["Fixture".to_string()],
+            name: name.to_string(),
+            kind,
+            access: Access::Public,
+            generic_parameters: vec![],
+            base_type: None,
+            interfaces: vec![],
+            members: members
+                .into_iter()
+                .map(|m| Member::Method(Box::new(m)))
+                .collect(),
+            skipped_members: vec![],
+            method_def_tokens: vec![],
+            is_sealed: false,
+            nested_types: vec![],
+            is_readonly: false,
+            is_byref_like: false,
+            is_struct: false,
+            is_auto_open: false,
+            is_require_qualified_access: false,
+            metadata_name: Some(name.to_string()),
+            marker_compiled_name: None,
+            is_no_equality: false,
+            is_no_comparison: false,
+            is_structural_equality: false,
+            is_structural_comparison: false,
+            is_allow_null_literal: false,
+            is_no_pia_local: false,
+            obsolete: None,
+            compiler_message: None,
+            experimental: None,
+            default_member: None,
+            compiler_feature_required: vec![],
+            source_name: None,
+            custom_attrs: vec![],
+            abbreviation_target: None,
+            definition_range: None,
+            member_measures: measures,
+        }
+    }
+
+    pub(super) fn int() -> TypeRef {
+        TypeRef::Primitive(Primitive::I4)
+    }
+
+    pub(super) fn method_var(index: u16) -> TypeRef {
+        TypeRef::Var {
+            index,
+            is_method: true,
+        }
+    }
+
+    pub(super) fn fsharp_func(from: TypeRef, to: TypeRef) -> TypeRef {
+        TypeRef::Named {
+            assembly: None,
+            namespace: vec![
+                "Microsoft".to_string(),
+                "FSharp".to_string(),
+                "Core".to_string(),
+            ],
+            name: "FSharpFunc".to_string(),
+            type_args: vec![
+                borzoi_assembly::NullableType::oblivious(from),
+                borzoi_assembly::NullableType::oblivious(to),
+            ],
+            segment_arities: vec![2],
+        }
+    }
+
+    pub(super) fn param(name: &str, ty: TypeRef) -> Parameter {
+        Parameter {
+            name: Some(name.to_string()),
+            ty,
+            is_byref: false,
+            is_out: false,
+            is_readonly_ref: false,
+            default: ParamDefault::None,
+            is_param_array: false,
+            nullability: Nullability::Oblivious,
+        }
+    }
+
+    pub(super) fn method(name: &str, parameters: Vec<Parameter>, ret: TypeRef) -> MethodLike {
+        MethodLike {
+            val_facts: ValFacts::NotFSharp,
+            definition_range: None,
+            name: name.to_string(),
+            access: Access::Public,
+            signature: MethodSignature {
+                parameters,
+                return_type: ret,
+                return_nullability: Nullability::Oblivious,
+            },
+            arg_group_count: Some(1),
+            arg_groups: ArgGroups::NotFSharp,
+            is_static: false,
+            is_virtual: false,
+            is_abstract: false,
+            is_constructor: false,
+            module_value: None,
+            is_module_value_binding: false,
+            is_extension_method: false,
+            augmentation: Augmentation::No,
+            is_final: false,
+            is_newslot: false,
+            is_hide_by_sig: false,
+            generic_parameters: vec![],
+            obsolete: None,
+            experimental: None,
+            sets_required_members: false,
+            compiler_feature_required: vec![],
+            source_name: None,
+            custom_attrs: vec![],
+            metadata_token: 0,
+            implements: Vec::new(),
+            unclassified_impls: Vec::new(),
+            xml_doc_sig: None,
+            drops_optional_modifier: false,
+            custom_operation: None,
+            has_other_method_impl: false,
+        }
+    }
+}
+
+/// Each reason a member hover withholds the member's types writes the
+/// paragraph that names it and neither of the others, and shows no type in
+/// the head: a measure the compiled signature may have dropped, argument
+/// groups the pickle did not record, and an augmentation whose own type
+/// parameters cannot be told from its target's. The phrases are the hover's
+/// text, written out, so a swap of the paragraphs fails here (#1633).
+#[test]
+fn each_reason_for_withholding_a_members_types_writes_its_own_paragraph() {
+    use borzoi_assembly::{ArgGroups, Augmentation, EntityKind, MemberMeasures};
+    use withheld::{entity, fsharp_func, int, method, method_var, param, typar};
+
+    // A method whose measures are unknowable: one parameter, so its groups
+    // are no question.
+    let measured = entity(
+        "Measured",
+        EntityKind::Class,
+        MemberMeasures::Unknowable,
+        vec![method("M", vec![param("a", int())], int())],
+    );
+    // A non-F# measure fact, and two parameters whose grouping is unknown.
+    let mut grouped = method("M", vec![param("a", int()), param("b", int())], int());
+    grouped.arg_groups = ArgGroups::Unknowable;
+    let grouped = entity(
+        "Grouped",
+        EntityKind::Class,
+        MemberMeasures::NotFSharp,
+        vec![grouped],
+    );
+    // A module's static extension method over a generic target, whose target
+    // type parameters were not read.
+    let mut mapx = method(
+        "G`1.MapX",
+        vec![
+            param("x", method_var(0)),
+            param("f", fsharp_func(method_var(0), method_var(1))),
+        ],
+        method_var(1),
+    );
+    mapx.source_name = Some("MapX".to_string());
+    mapx.is_static = true;
+    mapx.is_extension_method = true;
+    mapx.generic_parameters = vec![typar("t"), typar("u")];
+    mapx.augmentation = Augmentation::Certain {
+        target_typars: None,
+    };
+    let augmented = entity(
+        "Augmented",
+        EntityKind::Module,
+        MemberMeasures::NotFSharp,
+        vec![mapx],
+    );
+    let env = AssemblyEnv::from_entities(vec![measured, grouped, augmented]);
+
+    const PHRASES: [&str; 3] = [
+        "drops units of measure",
+        "group into curried arguments",
+        "type parameters are its own",
+    ];
+    for (name, member, phrase) in [
+        ("Measured", "M", PHRASES[0]),
+        ("Grouped", "M", PHRASES[1]),
+        ("Augmented", "MapX", PHRASES[2]),
+    ] {
+        let owner = env
+            .lookup_type(&ns(&["Fixture"]), name, 0)
+            .unwrap_or_else(|| panic!("{name} resolves"));
+        let idx = env
+            .member(owner, member)
+            .unwrap_or_else(|| panic!("{name}.{member} resolves"));
+        let body = member_hover_label(&env, owner, idx);
+        assert_eq!(
+            body.matches("Types not shown:").count(),
+            1,
+            "{name}: {body}"
+        );
+        for other in PHRASES {
+            assert_eq!(
+                body.contains(other),
+                other == phrase,
+                "{name}: {other}: {body}"
+            );
+        }
+        let head = body.split("\n\n").next().expect("a head");
+        assert!(
+            !head.contains(':'),
+            "{name}: the head shows no type: {head}"
+        );
+    }
+}
