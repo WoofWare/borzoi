@@ -840,9 +840,22 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_let_or_use_bang(&mut self) {
         self.builder.start_node(SyntaxKind::LET_OR_USE_EXPR);
 
-        // Head binder `let!`/`use!`, its binding, and the binding's close.
-        self.emit_binder_keyword(SyntaxKind::BINDER_TOK);
+        // Head binder `let!`/`use!`, its binding, and the binding's close. A
+        // raw keyword (no block, [`Parser::parse_minus_expr`]) is FCS's
+        // `BINDER … IN …`, whose `in` is required.
+        let raw = matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::LetBang | Token::UseBang)), _))
+        );
+        if raw {
+            self.bump_into(SyntaxKind::BINDER_TOK);
+        } else {
+            self.emit_binder_keyword(SyntaxKind::BINDER_TOK);
+        }
         self.parse_binding_with_modifiers(false);
+        if raw {
+            self.require_raw_binder_in();
+        }
         self.close_binder_binding();
 
         // `and!` followers form one `LetOrUse` (`SynLetOrUse.Bindings`,
@@ -867,6 +880,20 @@ impl<'src> Parser<'src> {
                 self.close_binder_binding();
                 continue;
             }
+            // A raw head's followers are raw too: `AND_BANG … IN moreBinders`
+            // (`pars.fsy:4209`), each with its own `in`.
+            if raw
+                && matches!(
+                    self.peek(),
+                    Some((Ok(FilteredToken::Raw(Token::AndBang)), _)),
+                )
+            {
+                self.bump_into(SyntaxKind::AND_BANG_TOK);
+                self.parse_binding_with_modifiers(false);
+                self.require_raw_binder_in();
+                self.close_binder_binding();
+                continue;
+            }
             break;
         }
 
@@ -878,6 +905,24 @@ impl<'src> Parser<'src> {
         self.parse_bare_seq_body("expected computation-expression body after binder");
 
         self.builder.finish_node(); // LET_OR_USE_EXPR
+    }
+
+    /// Report a raw bang binding (`let!`, `use!` or `and!` LexFilter gave no
+    /// block) that its `in` does not close: FCS's raw `BINDER … IN …` and
+    /// `AND_BANG … IN …` productions have no other ending. Called after the
+    /// binding, before [`Self::close_binder_binding`] consumes the `in`.
+    fn require_raw_binder_in(&mut self) {
+        if self.next_token_past_rhs_close_is(|t| matches!(t, FilteredToken::Raw(Token::In))) {
+            return;
+        }
+        let span = self
+            .peek()
+            .map_or(self.source.len()..self.source.len(), |(_, s)| s.clone());
+        self.push_in_place_recovery_error(ParseError {
+            message: "expected `in` after a `let!`, `use!` or `and!` binding outside a block"
+                .to_string(),
+            span,
+        });
     }
 
     /// Emit the `let`/`use` keyword backing a `Virtual::Let` as `LET_TOK`,

@@ -154,24 +154,23 @@ impl<'src> Parser<'src> {
             self.parse_do_expr();
             return;
         }
-        // `let! p = e [in/⏎] body` (and `use!`) — LexFilter rewrites raw
-        // `Token::LetBang`/`UseBang` to `Virtual::Binder` and gives the binder
-        // the same `CtxtLetDecl` offside scaffolding as plain `let`. Dispatched
-        // here like `do!`/`fun` (a virtual at expression-start position).
-        //
-        // Only the *block-let* form (`Virtual::Binder`, the CE-body `async {
-        // let! x = e⏎ … }` shape) is handled. In a *non-block* `CtxtLetDecl`
-        // (a parenthesised `(let! x = m in x)`, a `match` guard `when let! …`,
-        // an infix RHS `e + let! …`) LexFilter emits a *raw* `Token::LetBang`/
-        // `UseBang` instead of the virtual. FCS accepts those (a raw `BINDER …
-        // IN …` production); we don't yet — the raw token is kept out of
-        // `raw_starts_minus_expr`, so those forms reject cleanly (never panic;
-        // pinned by `non_block_bang_binders_reject_without_panicking`).
+        // `let! p = e [in/⏎] body` (and `use!`). In a block (a CE body, a
+        // parenthesised `(let! x = m in x)`, where LexFilter opens one after
+        // the `(`) LexFilter rewrites the keyword to `Virtual::Binder` with the
+        // same `CtxtLetDecl` offside scaffolding as plain `let`. Where it gives
+        // no block (an infix RHS `e + let! …`, a `match` guard `when let! …`)
+        // the keyword stays a raw `Token::LetBang`/`UseBang`: FCS's `BINDER …
+        // IN …` production (`pars.fsy:4607`), which needs its `in`, as each raw
+        // `and!` follower does (`parse_let_or_use_bang` reports a missing one).
         // `Virtual::AndBang` only continues an open binder group inside
         // `parse_let_or_use_bang`, never starting a fresh expression.
         if matches!(
             self.peek(),
-            Some((Ok(FilteredToken::Virtual(Virtual::Binder)), _))
+            Some((
+                Ok(FilteredToken::Virtual(Virtual::Binder)
+                    | FilteredToken::Raw(Token::LetBang | Token::UseBang)),
+                _
+            ))
         ) {
             self.parse_let_or_use_bang();
             return;
@@ -1507,6 +1506,9 @@ impl<'src> Parser<'src> {
             // consumes the operator (`a && let x = e in b`). `parse_minus_expr`
             // dispatches it. (`use` is excluded — see that dispatch's note.)
             Some((Ok(FilteredToken::Raw(Token::Let)), _)) => true,
+            // A raw `let!`/`use!` with an explicit `in` as the infix RHS (`m +
+            // let! x = a in x`), kept symmetric with `peek_is_expr_start`'s arm.
+            Some((Ok(FilteredToken::Raw(Token::LetBang | Token::UseBang)), _)) => true,
             // `...e` — FCS reads `DOT_DOT_DOT declExpr` as an operand too
             // (`1 + ...x`), reporting FS3902 and dropping it (see
             // [`Parser::parse_misplaced_spread`]).
