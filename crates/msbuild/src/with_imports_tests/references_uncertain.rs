@@ -240,3 +240,41 @@ fn decided_sdk_imports_keep_references_certain() {
     );
     assert_eq!(parsed.project_references.len(), 1);
 }
+
+/// A gate inside a `<Choose>` arm the walk cannot decide is one MSBuild may
+/// not evaluate, so the reference list does not turn on a file only that gate
+/// asks about, and the read set does not hold it.
+#[test]
+fn a_gate_in_an_undecided_arm_probes_nothing() {
+    let verdicts = [false, true].map(|side| {
+        let tmp = TempDir::new().unwrap();
+        if side {
+            write_at(tmp.path(), "only-here", "");
+        }
+        let project = write_at(
+            tmp.path(),
+            "p.fsproj",
+            r#"<Project>
+  <PropertyGroup><P>$([System.String]::Copy('x'))</P></PropertyGroup>
+  <ItemGroup><ProjectReference Include="A.fsproj" /></ItemGroup>
+  <Choose>
+    <When Condition="'É' == 'é'" />
+    <When Condition="Exists('missing')">
+      <ItemGroup Condition="Exists('only-here')">
+        <ProjectReference Include="$(P).fsproj" Condition="Exists('only-here')" />
+      </ItemGroup>
+    </When>
+  </Choose>
+</Project>"#,
+        );
+        let parsed = parse_file(&project);
+        let probed = format!("{:?}", parsed.read_set).contains("only-here");
+        assert!(!probed, "{:?}", parsed.read_set);
+        (
+            parsed.project_references_uncertain,
+            parsed.project_references_incomplete,
+        )
+    });
+    assert_eq!(verdicts[0], verdicts[1]);
+    assert!(verdicts[0].0, "the arm may hold a reference reading $(P)");
+}

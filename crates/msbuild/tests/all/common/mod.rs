@@ -139,6 +139,17 @@ pub fn oracle_assembly() -> PathBuf {
     ensure_oracle_built().with_extension("dll")
 }
 
+/// Whether a `dotnet msbuild` that ended with `status` and printed `output` (its
+/// two streams) rejected the project: it exited with 1, printing an evaluation
+/// error. Those are of the 4000s, but for MSB4017 (a logger's failure) and
+/// MSB4166 (a node's). Any other failure is the harness's, and no answer.
+pub fn cli_rejects_the_project(status: std::process::ExitStatus, output: &str) -> bool {
+    status.code() == Some(1)
+        && output.split("error MSB").skip(1).any(|after| {
+            after.starts_with('4') && !after.starts_with("4017") && !after.starts_with("4166")
+        })
+}
+
 /// Strip the oracle child's environment down to what the dotnet host needs,
 /// making it hermetic with respect to the shell.
 ///

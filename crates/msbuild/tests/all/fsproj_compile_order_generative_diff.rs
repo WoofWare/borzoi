@@ -1186,14 +1186,6 @@ fn a_metadatum_leaves_the_order_msbuild_gives() {
                         match verdict {
                             Verdict::Exact => exact += 1,
                             Verdict::Rejected => rejected += 1,
-                            // MSBuild's loader refuses an item list in an
-                            // item definition's element, and the walk claims so.
-                            Verdict::Declined
-                                if placed.contains("<ItemDefinitionGroup>")
-                                    && *text == "@(Compile)" =>
-                            {
-                                rejected += 1;
-                            }
                             Verdict::Declined | Verdict::Wrong(_) => failures.push(format!(
                                 "SDK {version}, in the {}: {verdict:?}\n{placed}",
                                 if fixture.sdk_props.is_empty() {
