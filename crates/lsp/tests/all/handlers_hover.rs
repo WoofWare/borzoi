@@ -1170,3 +1170,41 @@ fn static_method_name_hover_shows_the_overload_via_inference() {
         "expected the String.Compare member, got:\n{body}"
     );
 }
+
+/// The text of both implementations of [`a_repeated_implementation_is_explained`]'s
+/// project: one module, given twice.
+const TWIN: &str = "module Twin\n\nlet f x = x\n";
+
+/// An implementation repeating an earlier one's module name is one FCS
+/// rejects whole (FS0239), so hover on a name in it describes nothing and
+/// explains why, naming the earlier file; the first implementation, of the
+/// same text, is described (#1598).
+#[test]
+fn a_repeated_implementation_is_explained() {
+    let tmp = TempDir::new().unwrap();
+    write(
+        &tmp.path().join("P.fsproj"),
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="First.fs" />
+            <Compile Include="Second.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let mut state = crate::common::state();
+    let [first, second] = ["First.fs", "Second.fs"].map(|name| {
+        let path = tmp.path().join(name);
+        write(&path, TWIN);
+        let uri = Uri::from_file_path(&path).unwrap();
+        state.docs.insert(uri.clone(), TWIN.to_string());
+        uri
+    });
+    let byte = TWIN.rfind('x').unwrap();
+    let character = u32::try_from(byte - TWIN[..byte].rfind('\n').unwrap() - 1).unwrap();
+    let described = run(&mut state, &first, 2, character).expect("the first file's parameter");
+    assert!(body(&described).starts_with("`x"), "{}", body(&described));
+    let explained = run(&mut state, &second, 2, character).expect("an explanation");
+    let text = body(&explained);
+    assert!(text.starts_with("**No definition available**"), "{text}");
+    assert!(text.contains("`First.fs`"), "{text}");
+}

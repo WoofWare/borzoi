@@ -21,6 +21,8 @@
 //! referenced-assembly PDB read, which is a separate downstream concern this
 //! layer intentionally does not predict).
 
+use std::path::Path;
+
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::FcsRange as _;
@@ -67,6 +69,15 @@ pub enum UnavailableReason {
     /// ([`ReferenceShortfall::NotBuilt`]): building it is what clears this.
     /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
     ReferencesNotBuilt,
+    /// The cursor's file is an implementation whose qualified name (its
+    /// `module` path, or its file name where it has none) repeats an earlier
+    /// implementation's in the same project
+    /// ([`LocatedFile::repeated_implementation`](crate::semantic::LocatedFile::repeated_implementation)).
+    /// FCS rejects such a file whole (FS0239) and has no symbol in it, whatever
+    /// the project's references hold, so no name in it is answered.
+    /// [`classify_repeated_implementation`] gives it; the earlier file is
+    /// named beside it ([`DefinitionUnavailable::explain_repeating`]).
+    RepeatedImplementation,
     /// The name resolves to nothing in any scope or import we model
     /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
     /// not produce it yet; carried so the mapping is total the day it does.
@@ -118,6 +129,10 @@ impl DefinitionUnavailable {
     /// reference would answer; and every other explanation stands. A
     /// [`UnavailableReason::ShadowableType`] already names a reference among
     /// its possible sources, so no shortfall changes it.
+    ///
+    /// A [`UnavailableReason::RepeatedImplementation`] stands, analysis
+    /// included, under every shortfall: FCS rejects the file whatever the
+    /// references hold, so no note about them may follow it.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
         let reason = match (self.reason, shortfall) {
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
@@ -125,11 +140,12 @@ impl DefinitionUnavailable {
             }
             (reason, _) => reason,
         };
-        let analysis = match (self.analysis, shortfall) {
-            (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
+        let analysis = match (self.reason, self.analysis, shortfall) {
+            (UnavailableReason::RepeatedImplementation, analysis, _) => analysis,
+            (_, Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
                 Analysis::WithoutReferences(declined)
             }
-            (analysis, _) => analysis,
+            (_, analysis, _) => analysis,
         };
         DefinitionUnavailable { reason, analysis }
     }
@@ -139,7 +155,36 @@ impl DefinitionUnavailable {
     /// a file resolved on its own — a note saying why project context was
     /// missing.
     pub fn explain(&self) -> String {
+        self.render(None)
+    }
+
+    /// [`Self::explain`] for a [`UnavailableReason::RepeatedImplementation`],
+    /// naming `earlier`, the file whose qualified name the cursor's file
+    /// repeats, after the reason's sentence.
+    ///
+    /// # Panics
+    ///
+    /// Panics on any other reason.
+    pub fn explain_repeating(&self, earlier: &Path) -> String {
+        assert_eq!(
+            self.reason,
+            UnavailableReason::RepeatedImplementation,
+            "only a repeated implementation names an earlier file"
+        );
+        self.render(Some(format!(
+            "The earlier file is `{}`.",
+            earlier.display()
+        )))
+    }
+
+    /// The header, the reason's sentence and `detail` after it, then the
+    /// analysis's note.
+    fn render(&self, detail: Option<String>) -> String {
         let mut body = format!("**No definition available**\n\n{}", self.reason.sentence());
+        if let Some(detail) = detail {
+            body.push(' ');
+            body.push_str(&detail);
+        }
         let note = match self.analysis {
             Analysis::Project => None,
             Analysis::WithoutReferences(declined) => Some(unresolved_references_note(declined)),
@@ -240,6 +285,11 @@ impl UnavailableReason {
                  referenced assembly could be shadowed by something that project declares — the \
                  analyzer declines all of them rather than guess. Build the referenced projects."
             }
+            UnavailableReason::RepeatedImplementation => {
+                "An earlier implementation file of this project has the same qualified name as \
+                 this one (its `module` path, or its file name where it has none). The F# \
+                 compiler rejects this file whole (FS0239), so nothing in it has a definition."
+            }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
             }
@@ -334,6 +384,23 @@ pub fn classify_signature(
     let unavailable = DefinitionUnavailable {
         reason: UnavailableReason::UntrackedName,
         analysis,
+    };
+    Some((unavailable, range))
+}
+
+/// [`classify`] for an implementation that repeats an earlier one's qualified
+/// name, and the range to anchor the explanation on. FCS has no symbol in
+/// such a file, so an identifier under the cursor is a
+/// [`UnavailableReason::RepeatedImplementation`] whatever the folds recorded
+/// there, and anything else has nothing to explain.
+pub fn classify_repeated_implementation(
+    root: &SyntaxNode,
+    byte: usize,
+) -> Option<(DefinitionUnavailable, TextRange)> {
+    let range = identifier_token_range(root, byte)?;
+    let unavailable = DefinitionUnavailable {
+        reason: UnavailableReason::RepeatedImplementation,
+        analysis: Analysis::Project,
     };
     Some((unavailable, range))
 }
@@ -601,13 +668,14 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 7] = {
+    const REASONS: [UnavailableReason; 8] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
+            UnavailableReason::RepeatedImplementation,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
         ];
@@ -617,6 +685,7 @@ mod tests {
             | UnavailableReason::ShadowableType
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
+            | UnavailableReason::RepeatedImplementation
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
         }
@@ -659,8 +728,9 @@ mod tests {
                         ) => UnavailableReason::ReferencesNotBuilt,
                         _ => reason,
                     };
-                    let want_analysis = match (analysis, shortfall) {
-                        (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
+                    let want_analysis = match (reason, analysis, shortfall) {
+                        (UnavailableReason::RepeatedImplementation, _, _) => analysis,
+                        (_, Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
                             Analysis::WithoutReferences(declined)
                         }
                         _ => analysis,
@@ -825,6 +895,38 @@ mod tests {
                     "{shortfall:?} {analysis:?}: {body}"
                 );
             }
+        }
+    }
+
+    /// A repeated implementation is one FCS rejects whatever the references
+    /// hold, so under every shortfall its explanation names the earlier file
+    /// and says nothing of restoring or building.
+    #[test]
+    fn a_repeated_implementation_carries_no_reference_note() {
+        for shortfall in [
+            None,
+            Some(ReferenceShortfall::Unread),
+            Some(ReferenceShortfall::NotBuilt),
+            Some(ReferenceShortfall::UnreadAndNotBuilt),
+        ]
+        .into_iter()
+        .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
+        {
+            let unavailable = DefinitionUnavailable {
+                reason: UnavailableReason::RepeatedImplementation,
+                analysis: Analysis::Project,
+            };
+            assert_eq!(unavailable.in_env(shortfall), unavailable, "{shortfall:?}");
+            let body = unavailable
+                .in_env(shortfall)
+                .explain_repeating(Path::new("First.fs"));
+            assert!(
+                body.ends_with(&format!(
+                    "{} The earlier file is `First.fs`.",
+                    UnavailableReason::RepeatedImplementation.sentence()
+                )),
+                "{shortfall:?}: {body}"
+            );
         }
     }
 

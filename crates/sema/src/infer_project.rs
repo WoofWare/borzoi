@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use crate::assembly_env::AssemblyEnv;
 use crate::def::{DefId, DefKind};
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 #[cfg(feature = "test-support")]
 use crate::infer::declared_named_file;
 use crate::infer::{InferredFile, ProjectCase, ProjectRecord, ProjectRecords, infer_named_file};
@@ -491,6 +491,32 @@ impl InferredProject {
     }
 }
 
+/// For each file of `files`, the Compile index of the first earlier
+/// implementation with the same [`QualifiedNameOfFile`], where the file is an
+/// implementation and one exists.
+///
+/// FCS rejects such a file whole (FS0239, an implementation of the file or
+/// module already given) and checks nothing in it, so [`infer_project`] does
+/// not infer it, and a consumer that serves answers from the resolver must not
+/// serve any in it either. It reads only the parses, not a fold.
+///
+/// [`QualifiedNameOfFile`]: crate::QualifiedNameOfFile
+pub fn repeated_implementations(files: &[ProjectFile]) -> Vec<Option<usize>> {
+    let mut first: HashMap<&str, usize> = HashMap::default();
+    files
+        .iter()
+        .enumerate()
+        .map(|(idx, file)| {
+            file.file.as_impl()?;
+            let earlier = first.get(file.qnof.text()).copied();
+            if earlier.is_none() {
+                first.insert(file.qnof.text(), idx);
+            }
+            earlier
+        })
+        .collect()
+}
+
 /// Infer every file of `resolved` (the whole project, or a prefix of it) in
 /// Compile order, threading what each publishes to the files after it.
 ///
@@ -565,6 +591,7 @@ pub fn infer_project_reusing_with_reuse(
         files.len()
     );
     let partners = signature_partners(files);
+    let repeated = repeated_implementations(files);
     let mut published = PrecedingTypes::default();
     let mut out = Vec::with_capacity(resolved.len());
     let mut inputs = Vec::with_capacity(resolved.len());
@@ -573,8 +600,6 @@ pub fn infer_project_reusing_with_reuse(
     // Monotone true → false: once a file's contribution differs, every later
     // file reads a different table.
     let mut in_sync = true;
-    // The QNOFs of the implementations so far ([`FileInputs::repeats`]).
-    let mut implementations: HashSet<&str> = HashSet::default();
     for (idx, rf) in resolved.files().iter().enumerate() {
         let is_impl = files[idx].file.as_impl().is_some();
         let input = FileInputs {
@@ -583,7 +608,7 @@ pub fn infer_project_reusing_with_reuse(
             // An implementation's partner is the signature screening it; a
             // signature slot exports nothing of its own.
             screened: is_impl && partners[idx].is_some(),
-            repeats: is_impl && !implementations.insert(files[idx].qnof.text()),
+            repeats: repeated[idx].is_some(),
         };
         let before = prev
             .inputs
@@ -656,14 +681,13 @@ pub(crate) fn whole_prefix_facts_divergence(
     // What a reader that walks no body knows of each file.
     let surfaces = crate::resolve::surface_walks(files, env);
     let mut declared = PrecedingTypes::default();
-    let mut implementations: HashSet<&str> = HashSet::default();
+    let repeated = repeated_implementations(files);
     for (idx, rf) in resolved.files().iter().enumerate() {
         // Which files are inferred, and which screened, as in
         // `infer_project_reusing_with_reuse`.
         let is_impl = files[idx].file.as_impl().is_some();
         let screened = is_impl && partners[idx].is_some();
-        let repeats = is_impl && !implementations.insert(files[idx].qnof.text());
-        let declared_file = if repeats {
+        let declared_file = if repeated[idx].is_some() {
             None
         } else {
             files[idx].file.as_impl().map(|impl_file| {

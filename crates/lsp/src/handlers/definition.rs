@@ -147,9 +147,11 @@ enum ProjectDefinition {
     NotServed,
     /// The folds serve the file, and this is their answer: `None` where they
     /// declined the name under the cursor, recorded nothing there, or named a
-    /// symbol with no source to go to. The single-file analysis reads neither
-    /// the files before this one nor the project's assemblies, so a name it
-    /// resolves where the folds declined is one it resolved by not looking.
+    /// symbol with no source to go to, and everywhere in an implementation
+    /// FCS rejects whole ([`LocatedFile::repeated_implementation`]). The
+    /// single-file analysis reads neither the files before this one nor the
+    /// project's assemblies, so a name it resolves where the folds declined is
+    /// one it resolved by not looking.
     Served(Option<Located>),
 }
 
@@ -247,6 +249,11 @@ fn project_definition(
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
         return Ok(ProjectDefinition::NotServed);
     };
+    // FCS rejects an implementation that repeats an earlier one's qualified
+    // name whole and has no symbol in it, so nothing in it is answered.
+    if located.repeated_implementation().is_some() {
+        return Ok(ProjectDefinition::Served(None));
+    }
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // use under the cursor resolves to a def in this file or an earlier one
     // (`item_def` cross-file targets an earlier file), never in the suffix.
