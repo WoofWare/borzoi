@@ -757,6 +757,24 @@ fn fsharp_output_item_type_matches_msbuild() {
     );
 }
 
+/// A project file that is a symlink is built as it is spelt: MSBuild's
+/// `$(MSBuildProjectDirectory)` is the link's directory, so `ws/R/R.fsproj`,
+/// a link to `vault/Q/Q.fsproj`, compiles the sources beside the link and
+/// writes `R.dll` under `ws/R/bin`. Our locator looks there too, never under
+/// the link target's `vault/Q/bin`.
+#[cfg(unix)]
+#[test]
+fn fsharp_symlinked_project_file_matches_msbuild() {
+    let root = fixture_root("fs-symlinked-fsproj");
+    let target = write_fsproj(&root.join("vault"), "Q", &[]);
+    let link_dir = root.join("ws/R");
+    std::fs::create_dir_all(&link_dir).expect("mkdir ws/R");
+    std::os::unix::fs::symlink(&target, link_dir.join("R.fsproj")).expect("link R.fsproj");
+    std::fs::write(link_dir.join("Q.fs"), "module Q\n\nlet marker = 1\n").expect("write Q.fs");
+    let app = write_fsproj(&root.join("ws"), "App", &["../R/R.fsproj"]);
+    assert_reference_sets_match(&app, &["R"]);
+}
+
 /// An `ExcludeAssets="compile"` project reference keeps the referenced
 /// project's **own** output on `ReferencePath` (the build adds direct
 /// `<ProjectReference>` outputs itself; the asset exclusion filters what
