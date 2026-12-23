@@ -14,7 +14,9 @@
 //!   declaration the fold finds, or a referenced-assembly entity, member or
 //!   union case, the hover's range is the served range, and its head names
 //!   that resolution: a referenced-assembly symbol's label, or a project
-//!   binder's spelling.
+//!   binder's first line exactly: its spelling, the type the fold published
+//!   for it as [`Ty::render_fsharp`](borzoi_sema::Ty::render_fsharp) renders
+//!   it (none where the fold published none), and its kind.
 //! - **Anywhere else, hover names nothing the precedence did not serve.**
 //!   Where the served answer is a deferral, `Unresolved`, a project value
 //!   whose declaration the fold does not find, or nothing, hover answers as
@@ -45,9 +47,10 @@ use borzoi::handlers::{
     served_resolution_with_range,
 };
 use borzoi::position::{is_cursor_offset, offset_to_position, position_to_offset};
+use borzoi::semantic::PrefixInference;
 use borzoi::uri::UriExt as _;
 use borzoi_cst::syntax::{SyntaxNode, TextRange};
-use borzoi_sema::{AssemblyEnv, DefKind, InferredFile, Resolution, ResolvedProject};
+use borzoi_sema::{AssemblyEnv, DefKind, InferredFile, Resolution, ResolvedProject, Ty};
 use lsp_types::{
     Hover, HoverContents, HoverParams, MarkupKind, TextDocumentIdentifier,
     TextDocumentPositionParams, Uri, WorkDoneProgressParams,
@@ -62,42 +65,77 @@ pub(crate) const EXPLANATION: &str = "**No definition available**";
 /// Which case of the claim a cursor byte is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Case {
-    /// The served answer is one hover describes: its kind, and whether
-    /// inference's member record is the one served.
+    /// The served answer is one hover describes: its kind, whether
+    /// inference's member record is the one served, and, for a project
+    /// binder, where the type the fold published for it came from
+    /// ([`TypeFrom::Nowhere`] for a referenced-assembly symbol, whose label
+    /// carries its own signature).
     Described {
         kind: &'static str,
         by_inference: bool,
+        typed: TypeFrom,
     },
     /// The served answer is one hover does not describe (what it is), and
     /// whether inference typed an expression at the cursor.
     Undescribed { served: &'static str, typed: bool },
 }
 
-/// The cases the fixture table reaches.
+/// Where the type a project binder's hover shows comes from
+/// ([`binder_type`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TypeFrom {
+    /// The fold published none.
+    Nowhere,
+    /// The cursor's file's own inference of the binder.
+    OwnFile,
+    /// What an earlier file published for its top-level value.
+    EarlierFile,
+}
+
+/// The cases the fixture table reaches. A project binder's type source is
+/// pinned every way the table reaches it: for an item, none, its own file's
+/// and an earlier file's; it reaches no local the fold types, so only the
+/// untyped one is pinned for a local.
 const REACHED: &[Case] = &[
     Case::Described {
         kind: "entity",
         by_inference: false,
+        typed: TypeFrom::Nowhere,
     },
     Case::Described {
         kind: "item",
         by_inference: false,
+        typed: TypeFrom::Nowhere,
+    },
+    Case::Described {
+        kind: "item",
+        by_inference: false,
+        typed: TypeFrom::OwnFile,
+    },
+    Case::Described {
+        kind: "item",
+        by_inference: false,
+        typed: TypeFrom::EarlierFile,
     },
     Case::Described {
         kind: "local",
         by_inference: false,
+        typed: TypeFrom::Nowhere,
     },
     Case::Described {
         kind: "member",
         by_inference: false,
+        typed: TypeFrom::Nowhere,
     },
     Case::Described {
         kind: "member",
         by_inference: true,
+        typed: TypeFrom::Nowhere,
     },
     Case::Described {
         kind: "type",
         by_inference: false,
+        typed: TypeFrom::Nowhere,
     },
     Case::Undescribed {
         served: "deferral",
@@ -160,18 +198,34 @@ fn kind_label(kind: DefKind) -> &'static str {
     }
 }
 
-/// Whether `head` names `res`, served in file `file`: a referenced-assembly
-/// symbol by its label, a project binder by its signature line, its spelling
-/// alone or with its type, then its kind (`` `x` — value ``,
-/// `` `x : int` — value ``). An inferred expression's line
-/// (`` `x` — `int` ``) names no binder.
-fn names(
-    resolved: &ResolvedProject,
-    env: &AssemblyEnv,
-    file: usize,
-    res: Resolution,
-    head: &str,
-) -> bool {
+/// The type the folds published for the project binder `res`, served in the
+/// file of `folds`, as hover reads it: the file's own binder's inferred
+/// type, else, for an earlier file's top-level value, the type that file
+/// published for it. An earlier file's type has none. Also where it came
+/// from.
+fn binder_type<'a>(folds: &FileFolds<'a>, res: Resolution) -> Option<(&'a Ty, TypeFrom)> {
+    let file = folds.resolved.file(folds.file);
+    file.resolved_def_id(res)
+        .and_then(|def| folds.inferred.def_type(def))
+        .map(|ty| (ty, TypeFrom::OwnFile))
+        .or_else(|| match res {
+            Resolution::Item(id) if !file.owns_item(id) => folds
+                .inference
+                .item_type(id)
+                .ok()
+                .map(|ty| (ty, TypeFrom::EarlierFile)),
+            _ => None,
+        })
+}
+
+/// Whether `head` names `res`, served in the file of `folds`: a
+/// referenced-assembly symbol by its label, a project binder by its first
+/// line exactly: its spelling, then the type the folds published for it
+/// ([`binder_type`]) where they published one, then its kind
+/// (`` `x` — value ``, `` `x : int` — value ``). An inferred expression's
+/// line (`` `x` — `int` ``) names no binder.
+fn names(folds: &FileFolds<'_>, res: Resolution, head: &str) -> bool {
+    let (resolved, env) = (folds.resolved, folds.env);
     let def = match res {
         Resolution::Entity(handle) => return head.starts_with(&entity_hover_label(env, handle)),
         Resolution::Member { parent, idx } => {
@@ -180,7 +234,7 @@ fn names(
         Resolution::UnionCase { union, case } => {
             return head.starts_with(&assembly_union_case_hover_label(env, union, case));
         }
-        Resolution::Local(def) => resolved.file(file).def(def),
+        Resolution::Local(def) => resolved.file(folds.file).def(def),
         Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
             let Some((_, def)) = resolved.item_def(res) else {
                 return false;
@@ -192,8 +246,12 @@ fn names(
     let spelling = def.spelling(env);
     let kind = kind_label(def.kind);
     let line = head.lines().next().unwrap_or_default();
-    line == format!("`{spelling}` — {kind}")
-        || (line.starts_with(&format!("`{spelling} : ")) && line.ends_with(&format!("` — {kind}")))
+    // Fixtures hold no backticks, so a single-backtick code span is exact.
+    let want = match binder_type(folds, res) {
+        Some((ty, _)) => format!("`{spelling} : {}` — {kind}", ty.render_fsharp(env)),
+        None => format!("`{spelling}` — {kind}"),
+    };
+    line == want
 }
 
 fn params(uri: &Uri, text: &str, byte: usize) -> HoverParams {
@@ -245,6 +303,8 @@ fn context(text: &str, byte: usize) -> &str {
 pub(crate) struct FileFolds<'a> {
     pub(crate) resolved: &'a ResolvedProject,
     pub(crate) env: &'a AssemblyEnv,
+    /// The inference of the prefix, for what an earlier file published.
+    pub(crate) inference: &'a PrefixInference,
     pub(crate) inferred: &'a InferredFile,
     pub(crate) tree: &'a SyntaxNode,
     /// The file's place in the Compile order.
@@ -276,17 +336,20 @@ pub(crate) fn judge(
         .and_then(|(range, res, by)| Some((range, res, by, described_kind(folds.resolved, res)?)));
     if let Some((range, res, by_inference, kind)) = described {
         let failure = match hover {
-            Some((head, hovered))
-                if *hovered == span(range)
-                    && names(folds.resolved, folds.env, folds.file, res, head) =>
-            {
-                None
-            }
+            Some((head, hovered)) if *hovered == span(range) && names(folds, res, head) => None,
             _ => Some(format!(
                 "served {res:?} at {range:?}, but hover answered {hover:?}"
             )),
         };
-        return (Case::Described { kind, by_inference }, failure);
+        let typed = binder_type(folds, res).map_or(TypeFrom::Nowhere, |(_, from)| from);
+        return (
+            Case::Described {
+                kind,
+                by_inference,
+                typed,
+            },
+            failure,
+        );
     }
     let typed = innermost_inferred_type_with_range(folds.inferred, folds.tree, byte);
     let case = Case::Undescribed {
@@ -349,6 +412,7 @@ fn hover_names_the_served_resolution_at_every_cursor() {
             let folds = FileFolds {
                 resolved: fold.prefix().resolved(),
                 env: fold.prefix().env(),
+                inference: fold.inference(),
                 inferred: fold
                     .inference()
                     .file(file)
