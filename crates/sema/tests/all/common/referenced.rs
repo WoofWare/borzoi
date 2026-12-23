@@ -29,7 +29,7 @@ use borzoi_assembly::existence::{
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
-use borzoi_oracle_harness::assembly_entities::FcsAccess;
+use borzoi_oracle_harness::assembly_entities::{FcsAccess, FcsEntity};
 use borzoi_oracle_harness::project_graph::{
     CompileResponse, GraphCell, PreparedCell, ReferencedFound, ReferencedResponse, RefusalCause,
     framework_references, parse_response,
@@ -238,12 +238,11 @@ fn sorted(mut rows: Rows) -> Rows {
     rows
 }
 
-/// One entity as both sides are compared, field by field. FCS's view cannot
-/// tell a quoted namespace segment holding a `.` from two segments, so the
-/// namespace alone is compared dotted, as FCS spells it.
+/// One entity as both sides are compared, field by field, the namespace
+/// segment by segment.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct EntityLine<'a> {
-    namespace: String,
+    namespace: &'a [String],
     enclosing: &'a [String],
     logical: &'a str,
     compiled: &'a str,
@@ -256,41 +255,9 @@ struct EntityLine<'a> {
 /// The decoded rows name exactly the entities FCS's view lists, and every
 /// extension member it lists is a decoded row.
 fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
-    let mut theirs: Vec<EntityLine<'_>> = found
-        .entities
-        .iter()
-        .map(|e| EntityLine {
-            namespace: e.namespace.clone(),
-            enclosing: &e.enclosing,
-            logical: &e.logical_name,
-            compiled: &e.compiled_name,
-            kind: format!("{:?}", e.kind).to_lowercase(),
-            public: e.access == FcsAccess::Public,
-            auto_open: e.auto_open,
-            extension: e.extension,
-        })
-        .collect();
-    let mut decoded: Vec<EntityLine<'_>> = rows
-        .entities
-        .iter()
-        .filter(|r| r.kind != PickledEntityKind::Namespace)
-        .map(|r| EntityLine {
-            namespace: r.namespace.join("."),
-            enclosing: &r.enclosing,
-            logical: &r.logical_name,
-            compiled: &r.compiled_name,
-            kind: format!("{:?}", r.kind).to_lowercase(),
-            public: r.public,
-            auto_open: r.auto_open,
-            extension: r.extension,
-        })
-        .collect();
-    theirs.sort();
-    decoded.sort();
-    assert_eq!(
-        decoded, theirs,
-        "{name}: the decoded signature is not FCS's view of it (left decoded, right FCS)"
-    );
+    if let Some(why) = entity_disagreement(&rows.entities, &found.entities) {
+        panic!("{name}: the decoded signature is not FCS's view of it {why}");
+    }
     let index = ExistenceIndex {
         il: Vec::new(),
         pickle: PickleLayer::Read(rows.entities.clone()),
@@ -306,6 +273,46 @@ fn hold_to_fcs_view(name: &str, rows: &Rows, found: &ReferencedFound) {
         "{name}: the decoded extension rows are not FCS's view of them\n{}",
         failures.join("\n")
     );
+}
+
+/// How the decoded non-namespace entities `ours` differ from the entities
+/// FCS lists, `theirs`, as multisets of [`EntityLine`]s, or `None` when they
+/// do not.
+pub(crate) fn entity_disagreement(
+    ours: &[PickledEntityRow],
+    theirs: &[FcsEntity],
+) -> Option<String> {
+    let mut theirs: Vec<EntityLine<'_>> = theirs
+        .iter()
+        .map(|e| EntityLine {
+            namespace: &e.namespace,
+            enclosing: &e.enclosing,
+            logical: &e.logical_name,
+            compiled: &e.compiled_name,
+            kind: format!("{:?}", e.kind).to_lowercase(),
+            public: e.access == FcsAccess::Public,
+            auto_open: e.auto_open,
+            extension: e.extension,
+        })
+        .collect();
+    let mut decoded: Vec<EntityLine<'_>> = ours
+        .iter()
+        .filter(|r| r.kind != PickledEntityKind::Namespace)
+        .map(|r| EntityLine {
+            namespace: &r.namespace,
+            enclosing: &r.enclosing,
+            logical: &r.logical_name,
+            compiled: &r.compiled_name,
+            kind: format!("{:?}", r.kind).to_lowercase(),
+            public: r.public,
+            auto_open: r.auto_open,
+            extension: r.extension,
+        })
+        .collect();
+    theirs.sort();
+    decoded.sort();
+    (decoded != theirs)
+        .then(|| format!("(left decoded, right FCS)\n  left: {decoded:?}\n right: {theirs:?}"))
 }
 
 /// D1 in rows: compile the producer from the same arguments and read the
@@ -364,4 +371,41 @@ fn d1(
         auto_open_split: (dll_auto_opens != auto_opens)
             .then(|| (dll_auto_opens, auto_opens.to_vec())),
     }
+}
+
+/// An entity in the namespace `namespace`, as the decoder and as FCS each
+/// report it.
+fn entity_in(namespace: &[&str]) -> (PickledEntityRow, FcsEntity) {
+    let namespace: Vec<String> = namespace.iter().map(|s| (*s).to_owned()).collect();
+    let ours = PickledEntityRow {
+        namespace: namespace.clone(),
+        enclosing: Vec::new(),
+        logical_name: "T".to_owned(),
+        compiled_name: "T".to_owned(),
+        kind: PickledEntityKind::Type,
+        public: true,
+        auto_open: false,
+        extension: false,
+    };
+    let theirs = FcsEntity {
+        namespace,
+        enclosing: Vec::new(),
+        logical_name: "T".to_owned(),
+        compiled_name: "T".to_owned(),
+        kind: borzoi_oracle_harness::assembly_entities::FcsEntityKind::Type,
+        access: FcsAccess::Public,
+        auto_open: false,
+        extension: false,
+    };
+    (ours, theirs)
+}
+
+/// A decoded entity in `N`, `a`, `b` is not FCS's in `N`, ``` ``a.b`` ```,
+/// though both are `N.a.b` dotted; the same segments agree.
+#[test]
+fn an_entity_namespace_is_compared_segment_by_segment() {
+    let (split, _) = entity_in(&["N", "a", "b"]);
+    let (quoted, fcs) = entity_in(&["N", "a.b"]);
+    assert!(entity_disagreement(&[split], std::slice::from_ref(&fcs)).is_some());
+    assert_eq!(entity_disagreement(&[quoted], &[fcs]), None);
 }

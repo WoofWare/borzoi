@@ -19,13 +19,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use borzoi_assembly::{
-    Ecma335Assembly, EcmaView, ExistenceIndex, IndexLayer, PickleLayer, PickledEntityKind,
-};
+use borzoi_assembly::{Ecma335Assembly, EcmaView, ExistenceIndex, IndexLayer, PickleLayer};
 
 use crate::common::assembly_entities::{
-    AssemblyEntities, ExtensionStyle, FcsAccess, invoke_fcs_dump_assembly_entities,
+    AssemblyEntities, ExtensionStyle, invoke_fcs_dump_assembly_entities,
 };
+use crate::common::referenced::entity_disagreement;
 use crate::common::{
     ensure_abbrev_fixture_built, ensure_active_pattern_fixture_built,
     ensure_attribute_alias_fixture_built, ensure_autoopen_fixture_built,
@@ -75,54 +74,6 @@ fn il_theirs(entities: &AssemblyEntities) -> Vec<String> {
         .collect()
 }
 
-/// One comparable line per non-namespace pickled entity of `index`, or
-/// `None` when the index holds no pickle layer.
-fn pickle_ours(index: &ExistenceIndex) -> Result<Option<Vec<String>>, String> {
-    match &index.pickle {
-        PickleLayer::NotFSharp => Ok(None),
-        PickleLayer::Unreadable(reason) => Err(reason.clone()),
-        PickleLayer::Read(rows) => Ok(Some(
-            rows.iter()
-                .filter(|r| r.kind != PickledEntityKind::Namespace)
-                .map(|r| {
-                    format!(
-                        "{} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
-                        r.namespace.join("."),
-                        r.enclosing.join("+"),
-                        r.logical_name,
-                        r.compiled_name,
-                        r.kind,
-                        r.public,
-                        r.auto_open,
-                        r.extension
-                    )
-                })
-                .collect(),
-        )),
-    }
-}
-
-fn pickle_theirs(entities: &AssemblyEntities) -> Vec<String> {
-    entities
-        .fcs
-        .entities
-        .iter()
-        .map(|e| {
-            format!(
-                "{} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
-                e.namespace,
-                e.enclosing.join("+"),
-                e.logical_name,
-                e.compiled_name,
-                e.kind,
-                e.access == FcsAccess::Public,
-                e.auto_open,
-                e.extension
-            )
-        })
-        .collect()
-}
-
 /// The `TypeDef` layer's extension methods of `index`, one line per
 /// (namespace, declaring type chain, method name).
 fn il_extensions_ours(index: &ExistenceIndex) -> BTreeSet<String> {
@@ -167,16 +118,16 @@ pub(crate) fn pickle_extension_failures(
     members: &[crate::common::assembly_entities::FcsExtensionMember],
     every_row_read: bool,
 ) -> Vec<String> {
-    // A place is the dotted namespace (FCS spells it no other way) and the
-    // enclosing entities as segments, so a quoted `A+B` is not `A` then `B`.
-    let place = |ns: &str, enclosing: &[String]| (ns.to_owned(), enclosing.to_vec());
-    let mut ours: BTreeMap<(String, Vec<String>), Vec<RowNames<'_>>> = BTreeMap::new();
+    // A place is the namespace and the enclosing entities, each as segments,
+    // so a quoted ``a.b`` is not `a` then `b`, nor a quoted `A+B` `A` then `B`.
+    let place = |ns: &[String], enclosing: &[String]| (ns.to_vec(), enclosing.to_vec());
+    let mut ours: BTreeMap<(Vec<String>, Vec<String>), Vec<RowNames<'_>>> = BTreeMap::new();
     for row in index
         .extensions
         .iter()
         .filter(|r| r.layer == IndexLayer::Pickle)
     {
-        ours.entry(place(&row.namespace.join("."), &row.enclosing))
+        ours.entry(place(&row.namespace, &row.enclosing))
             .or_default()
             .push((&row.names, row.instance));
     }
@@ -197,7 +148,7 @@ pub(crate) fn pickle_extension_failures(
             ));
         }
     }
-    let mut theirs: BTreeMap<(String, Vec<String>), BTreeSet<&str>> = BTreeMap::new();
+    let mut theirs: BTreeMap<(Vec<String>, Vec<String>), BTreeSet<&str>> = BTreeMap::new();
     for m in members {
         let names = theirs.entry(place(&m.namespace, &m.enclosing)).or_default();
         names.insert(&m.logical_name);
@@ -300,10 +251,12 @@ fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usiz
                 moved.join("\n")
             ));
         }
-        match pickle_ours(&index) {
-            Ok(None) => {}
-            Err(reason) => failures.push(format!("{file}: the pickle is unreadable: {reason}")),
-            Ok(Some(ours)) => {
+        match &index.pickle {
+            PickleLayer::NotFSharp => {}
+            PickleLayer::Unreadable(reason) => {
+                failures.push(format!("{file}: the pickle is unreadable: {reason}"))
+            }
+            PickleLayer::Read(ours) => {
                 if !entities.fcs.seen || entities.fcs.error.is_some() {
                     failures.push(format!(
                         "{file}: FCS did not read the assembly: {:?}",
@@ -317,8 +270,7 @@ fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usiz
                         entities.fcs.read_errors
                     ));
                 }
-                let theirs = pickle_theirs(entities);
-                pickle_rows += theirs.len();
+                pickle_rows += entities.fcs.entities.len();
                 extension_rows += entities.fcs.extension_members.len();
                 let moved =
                     pickle_extension_failures(&index, &entities.fcs.extension_members, true);
@@ -328,12 +280,8 @@ fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usiz
                         moved.join("\n")
                     ));
                 }
-                let moved = excess(&ours, &theirs, 20);
-                if !moved.is_empty() {
-                    failures.push(format!(
-                        "{file}: the pickle layer differs\n{}",
-                        moved.join("\n")
-                    ));
+                if let Some(why) = entity_disagreement(ours, &entities.fcs.entities) {
+                    failures.push(format!("{file}: the pickle layer differs {why}"));
                 }
             }
         }
@@ -494,5 +442,41 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
         "{} failures:\n{}",
         failures.len(),
         failures.join("\n")
+    );
+}
+
+/// An extension row in `N`, `a`, `b` is not at the place of FCS's member in
+/// `N`, ``` ``a.b`` ```, though both are `N.a.b` dotted; the same segments
+/// agree.
+#[test]
+fn an_extension_namespace_is_compared_segment_by_segment() {
+    let strings = |s: &[&str]| -> Vec<String> { s.iter().map(|s| (*s).to_owned()).collect() };
+    let index = |namespace: &[&str]| ExistenceIndex {
+        il: Vec::new(),
+        pickle: PickleLayer::Read(Vec::new()),
+        extensions: vec![borzoi_assembly::existence::ExtensionRow {
+            layer: IndexLayer::Pickle,
+            namespace: strings(namespace),
+            enclosing: strings(&["M"]),
+            names: strings(&["f"]),
+            instance: Some(false),
+        }],
+    };
+    let fcs = [crate::common::assembly_entities::FcsExtensionMember {
+        namespace: strings(&["N", "a.b"]),
+        enclosing: strings(&["M"]),
+        logical_name: "f".to_owned(),
+        compiled_name: "f".to_owned(),
+        is_instance: false,
+        style: ExtensionStyle::Fsharp,
+    }];
+    assert_eq!(
+        pickle_extension_failures(&index(&["N", "a", "b"]), &fcs, true).len(),
+        2,
+        "FCS's member has no row at its place, and the row no member at its own"
+    );
+    assert_eq!(
+        pickle_extension_failures(&index(&["N", "a.b"]), &fcs, true),
+        Vec::<String>::new()
     );
 }
