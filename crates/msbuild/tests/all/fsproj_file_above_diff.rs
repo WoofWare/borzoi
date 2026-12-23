@@ -92,6 +92,32 @@ const STARTS: &[(&str, &str)] = &[
         "$(MSBuildThisFileDirectory)../nosuch/../",
     ),
     ("nonexistent-leaf", "$(MSBuildThisFileDirectory)nosuch/"),
+    // A backslash. In an argument that holds a property, MSBuild's path fixup
+    // makes it a separator before the search, where the path's first segment is
+    // a directory; in one that holds none (`{here}` is written out) it is a
+    // character of a name, so `c\.` is one level, not `c` itself.
+    (
+        "spliced-parent-backslash",
+        r"$(MSBuildThisFileDirectory)..\",
+    ),
+    ("spliced-dot-backslash", r"$(MSBuildThisFileDirectory).\"),
+    (
+        "spliced-leaf-backslash",
+        r"$(MSBuildThisFileDirectory)nosuch\",
+    ),
+    (
+        "spliced-hop-backslash",
+        r"$(MSBuildThisFileDirectory)..\nosuch\..",
+    ),
+    ("spliced-separator", r"$(MSBuildProjectDirectory)\"),
+    ("spliced-separator-parent", r"$(MSBuildProjectDirectory)\.."),
+    ("literal", "{here}"),
+    ("literal-backslash", r"{here}\"),
+    ("literal-dot-backslash", r"{here}\."),
+    ("literal-parent-backslash", r"{here}\.."),
+    ("literal-backslash-parent", r"{here}\x/.."),
+    ("literal-leaf-backslash", r"{here}\nosuch"),
+    ("literal-escaped-backslash", "{here}%5c."),
     // MSB4184 on `GetPathOfFileAbove`: "The value cannot be an empty string."
     ("empty", ""),
     // Resolved against the MSBuild *process* working directory, which we do not
@@ -239,7 +265,9 @@ fn file_above_intrinsics_are_exact_or_declined() {
                     vec![&STARTS[0]]
                 };
                 for (start_name, start) in starts {
-                    let expression = form.expression(start);
+                    let here = project_path.parent().expect("a project in a directory");
+                    let here = here.to_str().expect("UTF-8").replace('%', "%25");
+                    let expression = form.expression(&start.replace("{here}", &here));
                     let xml = project_xml(&expression);
                     let (ours, theirs) = evaluate(&mut oracle, &project_path, &xml);
                     let label = format!("placement={placement:04b} {form:?} start={start_name}");
