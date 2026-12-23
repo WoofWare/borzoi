@@ -15,18 +15,25 @@
 //! ([`borzoi_cst::parser::Parse::preprocessor`]), which the diagnostics
 //! report. So a source is lexed once, by its parse.
 //!
+//! A parse also keeps what is a pure function of it that more than one
+//! request reads: its outline ([`SourceParse::outline`]), so `workspace/symbol`
+//! and `documentSymbol` compute a file's once per parse.
+//!
 //! The memo counts what it does per generation ([`ParseCounts`]): the parses
 //! it ran and the ones it handed back again.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use borzoi_cst::directives::{Preprocessed, preprocess_at};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse};
+use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_sema::SyntaxRecovery;
 
+use crate::handlers::OutlineEntry;
 use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 
 /// One parse of one text under one set of inputs, as the memo hands it out.
@@ -39,6 +46,9 @@ pub struct SourceParse {
     /// The parse, or `None` if the parser panicked
     /// ([`crate::cst_panic_safe`]).
     parse: Option<Parse>,
+    /// The outline of the parse under each recovery reading it was asked
+    /// for ([`Self::outline`]), each computed once.
+    outlines: Mutex<Vec<(SyntaxRecovery, Arc<[OutlineEntry]>)>>,
 }
 
 impl SourceParse {
@@ -57,6 +67,7 @@ impl SourceParse {
             symbols: symbols.clone(),
             lang,
             parse,
+            outlines: Mutex::default(),
         }
     }
 
@@ -95,6 +106,25 @@ impl SourceParse {
             Some(parse) => Cow::Borrowed(&parse.preprocessor),
             None => Cow::Owned(preprocess_at(&self.text, &self.symbols, self.lang)),
         }
+    }
+
+    /// The outline of this implementation file under `recovery`
+    /// ([`crate::handlers::file_export_symbols`]), computed on the first
+    /// request for that reading and kept with the parse, which it is a pure
+    /// function of. `None` where there is no implementation tree: the parser
+    /// panicked, or this is a signature.
+    pub fn outline(&self, recovery: &SyntaxRecovery) -> Option<Arc<[OutlineEntry]>> {
+        let file = ImplFile::cast(self.parse()?.root.clone())?;
+        // A panic while computing leaves nothing pushed, so a poisoned list
+        // is still whole.
+        let mut outlines = self.outlines.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, outline)) = outlines.iter().find(|(read, _)| read == recovery) {
+            return Some(Arc::clone(outline));
+        }
+        let outline: Arc<[OutlineEntry]> =
+            crate::handlers::file_export_symbols(&self.text, &file, recovery).into();
+        outlines.push((recovery.clone(), Arc::clone(&outline)));
+        Some(outline)
     }
 
     /// Whether this is the parse of `text` under the other inputs: the text

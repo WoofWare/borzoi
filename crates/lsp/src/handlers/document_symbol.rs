@@ -1,7 +1,8 @@
 //! `textDocument/documentSymbol` — the outline view in the editor sidebar.
 //!
 //! File-only: parses the buffer (with the active preprocessor symbols),
-//! extracts its top-level exports via [`crate::handlers::file_export_symbols`],
+//! reads its top-level exports from the parse's outline
+//! ([`crate::parses::SourceParse::outline`], [`crate::handlers::file_export_symbols`]),
 //! and emits one [`DocumentSymbol`] per binding. Cross-file and cross-assembly
 //! enrichment doesn't change the *outline* of this file — it changes what those
 //! names *resolve to*, which lives in the other handlers.
@@ -12,13 +13,12 @@
 //! change required.
 
 use borzoi_cst::parser::FileKind;
-use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::SyntaxRecovery;
 use lsp_types::{
     DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse, SymbolInformation, SymbolKind,
 };
 
-use crate::handlers::{file_export_symbols, symbol_information};
+use crate::handlers::{OutlineEntry, symbol_information};
 use crate::server::State;
 
 /// Run the documentSymbol handler. Returns `None` when there is nothing
@@ -40,20 +40,28 @@ pub fn handle(state: &mut State, params: DocumentSymbolParams) -> Option<Documen
     let text = state.docs.get(&uri).cloned()?;
     // A parse the defines verdict does not decide declines (#1246).
     let source = state.parse_buffer(&uri, &text, FileKind::Impl)?;
-    let recovery = SyntaxRecovery::without_inference();
-    let file = ImplFile::cast(source.parse()?.root.clone())?;
-    let exports = file_export_symbols(&text, &file, &recovery);
+    let exports = source.outline(&SyntaxRecovery::without_inference())?;
 
     if state.supports_hierarchical_document_symbols() {
         let outline: Vec<DocumentSymbol> = exports
-            .into_iter()
-            .map(|(name, kind, range)| document_symbol(name, kind, range))
+            .iter()
+            .cloned()
+            .map(
+                |OutlineEntry {
+                     name, kind, range, ..
+                 }| document_symbol(name, kind, range),
+            )
             .collect();
         Some(DocumentSymbolResponse::Nested(outline))
     } else {
         let flat: Vec<SymbolInformation> = exports
-            .into_iter()
-            .map(|(name, kind, range)| symbol_information(&uri, name, kind, range))
+            .iter()
+            .cloned()
+            .map(
+                |OutlineEntry {
+                     name, kind, range, ..
+                 }| symbol_information(&uri, name, kind, range),
+            )
             .collect();
         Some(DocumentSymbolResponse::Flat(flat))
     }

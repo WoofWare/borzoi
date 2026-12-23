@@ -462,3 +462,138 @@ fn projects_are_searched_in_open_buffer_order() {
     sorted.sort();
     assert_eq!(uris, sorted);
 }
+
+/// A file's outline is computed once per parse (#1477): searching again with
+/// nothing changed computes none, and editing one file's buffer computes that
+/// file's alone, whose answer is the edited text's.
+#[test]
+fn an_outline_is_computed_once_per_parse() {
+    use borzoi::handlers::outline_counts;
+    let (_tmp, mut state, _a_uri, b_uri) = two_file_project();
+    let first = run(&mut state, "");
+    assert_eq!(names(&first), vec!["bar", "foo"], "{first:#?}");
+
+    let before = outline_counts::computed();
+    let second = run(&mut state, "");
+    assert_eq!(
+        outline_counts::computed() - before,
+        0,
+        "an unchanged search"
+    );
+    assert_eq!(second, first);
+
+    state
+        .docs
+        .insert(b_uri.clone(), "module Other\n\nlet bar = 2".to_string());
+    let before = outline_counts::computed();
+    let third = run(&mut state, "");
+    assert_eq!(outline_counts::computed() - before, 1, "one edited file");
+    let bar = third.iter().find(|s| s.name == "bar").expect("bar");
+    assert_eq!(bar.location.uri, b_uri);
+    assert_eq!(bar.location.range.start.line, 2, "{third:#?}");
+}
+
+/// Every symbol a response lists, in a fixed order, so two states' answers
+/// compare whatever order each searched in.
+fn sorted(mut symbols: Vec<SymbolInformation>) -> Vec<SymbolInformation> {
+    symbols.sort_by_key(|s| {
+        let r = s.location.range;
+        (
+            s.name.clone(),
+            s.location.uri.as_str().to_string(),
+            (r.start.line, r.start.character, r.end.line, r.end.character),
+        )
+    });
+    symbols
+}
+
+/// The outlines a state keeps with its parses answer as a fresh state does
+/// (#1477): over an edit script on a file linked into two projects under
+/// different defines and two files of their own, with non-ASCII names, each
+/// `workspace/symbol` and `documentSymbol` answer of a state that has served
+/// every step before equals that of a fresh state holding the same buffers.
+#[test]
+fn kept_outlines_answer_as_fresh_ones_over_an_edit_script() {
+    use borzoi::handlers::document_symbol;
+    use lsp_types::{DocumentSymbolParams, TextDocumentIdentifier};
+
+    let tmp = TempDir::new().unwrap();
+    let shared = tmp.path().join("Shared.fs");
+    let a_own = tmp.path().join("A").join("AOwn.fs");
+    let b_own = tmp.path().join("B").join("BOwn.fs");
+    for (project, defines, own) in [("A", "FOO", "AOwn.fs"), ("B", "", "BOwn.fs")] {
+        write(
+            &tmp.path().join(project).join(format!("{project}.fsproj")),
+            &format!(
+                "<Project><PropertyGroup><DefineConstants>{defines}</DefineConstants>\
+                 </PropertyGroup><ItemGroup><Compile Include=\"{own}\" />\
+                 <Compile Include=\"../Shared.fs\" /></ItemGroup></Project>"
+            ),
+        );
+    }
+    let shared_text = "#if FOO\nlet fooOnly = 1\n#else\nlet elseOnly = 1\n#endif\n";
+    write(&shared, shared_text);
+    write(&a_own, "let aOwnSym = 1\n");
+    write(&b_own, "let bOwnSym = 1\n");
+    let uris = [&a_own, &b_own, &shared].map(|p| Uri::from_file_path(p).unwrap());
+    let [a_uri, b_uri, shared_uri] = uris.clone();
+    let steps: [(&Uri, &str); 6] = [
+        (&a_uri, "let aOwnSym = 1\n"),
+        (
+            &shared_uri,
+            "#if FOO\nlet fooOnlé = 1\n#else\nlet elseÖnly = 1\n#endif\n",
+        ),
+        (&a_uri, "let café = 1\nlet aOwnSym = 2\n"),
+        (&shared_uri, shared_text),
+        (&b_uri, "let bOwnSym = 1\n\nlet CAFÉ2 = 3\n"),
+        (&a_uri, "let café = 1\nlet aOwnSym = 2\n"),
+    ];
+    let mut docs: Vec<(Uri, String)> = vec![
+        (b_uri.clone(), "let bOwnSym = 1\n".to_string()),
+        (shared_uri.clone(), shared_text.to_string()),
+    ];
+    let mut kept = crate::common::state();
+    for (uri, text) in &docs {
+        kept.docs.insert(uri.clone(), text.clone());
+    }
+    for (step, (uri, text)) in steps.into_iter().enumerate() {
+        docs.retain(|(held, _)| held != uri);
+        docs.push((uri.clone(), text.to_string()));
+        kept.docs.insert(uri.clone(), text.to_string());
+        let mut fresh = crate::common::state();
+        for (held, text) in &docs {
+            fresh.docs.insert(held.clone(), text.clone());
+        }
+        for query in ["", "café", "ONLY", "sym", "ö"] {
+            assert_eq!(
+                sorted(run(&mut kept, query)),
+                sorted(run(&mut fresh, query)),
+                "step {step}, query {query:?}"
+            );
+        }
+        for uri in &uris {
+            let ask = |state: &mut State| {
+                document_symbol::handle(
+                    state,
+                    DocumentSymbolParams {
+                        text_document: TextDocumentIdentifier { uri: uri.clone() },
+                        work_done_progress_params: WorkDoneProgressParams::default(),
+                        partial_result_params: PartialResultParams::default(),
+                    },
+                )
+            };
+            assert_eq!(
+                ask(&mut kept),
+                ask(&mut fresh),
+                "step {step}, document symbols of {}",
+                uri.as_str()
+            );
+        }
+    }
+    // The script reached what it exists for: the non-ASCII names, and each
+    // project's branch of the linked file.
+    let all = names(&run(&mut kept, "")).join(" ");
+    for name in ["café", "CAFÉ2", "fooOnly", "elseOnly"] {
+        assert!(all.split(' ').any(|n| n == name), "{name} in {all}");
+    }
+}
