@@ -1199,24 +1199,31 @@ pub fn check_expand_certain_implies_exact(
         map.insert(k.clone(), v.clone());
     }
     let (ours, issues) = substitute(value, &map);
-    // A throw we claim is a claim: MSBuild must error expanding the value,
-    // where every name it reads is one of `props`. One MSBuild defines itself
-    // (`MSBuildVersion`) it holds, where `props` leaves it undefined.
-    let on_props = property_references(value).iter().all(|read| {
-        props
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case(read))
-    });
-    if on_props
-        && issues
-            .iter()
-            .any(|issue| matches!(issue, Issue::Throws { .. }))
-    {
+    // A throw we claim is a claim: MSBuild must error expanding the expression
+    // alone, whatever else the value holds. Unless it reads a name that `props`
+    // leaves undefined and MSBuild holds a value of (`MSBuildVersion`).
+    let mut throws = false;
+    for issue in &issues {
+        let Issue::Throws { expression } = issue else {
+            continue;
+        };
+        let on_props = property_references(expression).iter().all(|read| {
+            props
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(read))
+                || oracle.expand(&format!("|$({read})|"), props).as_deref() == Some("||")
+        });
+        if !on_props {
+            continue;
+        }
         assert!(
-            oracle.expand(&format!("|{value}|"), props).is_none(),
-            "expand certain-implies-exact violated: we classify {value:?} with props \
+            oracle.expand(&format!("|{expression}|"), props).is_none(),
+            "expand certain-implies-exact violated: we classify {expression:?} with props \
              {props:?} as one MSBuild throws on ({issues:?}), and MSBuild expands it"
         );
+        throws = true;
+    }
+    if throws {
         return ExpandVerdict::Throws;
     }
     if !issues.is_empty() {

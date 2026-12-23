@@ -43,9 +43,10 @@ pub use diagnostic::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, Diagnostic, DiagnosticKind, DiagnosticOrigin,
-    ImplicitImportKind, ImportFailReason, LoadTimeError, PackageReferenceUncertaintyCause,
-    PackageReferenceUncertaintyCauseKind, Rejection, RejectionCause,
-    StructuralCompileItemUncertainty, StructuralPackageReferenceUncertainty, UnloadableImport,
+    HiddenContent, ImplicitImportKind, ImportFailReason, LoadTimeError,
+    PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind, Rejection,
+    RejectionCause, StructuralCompileItemUncertainty, StructuralPackageReferenceUncertainty,
+    UnloadableImport,
 };
 pub use evaluator::property_reads::{InexactUnset, PropertyRead, PropertyReads};
 pub use glob::{GlobDecline, SpecFragment, Unmodelled};
@@ -695,14 +696,14 @@ pub struct ParsedProject {
     /// The response file MSBuild's command line reads for the project, whose
     /// switches (a `-p:` global, say) the evaluation did not see.
     pub auto_response_file: AutoResponseFile,
-    /// Why the walk did not see all of the build's content (an import it could
+    /// The first of the build's content the walk did not see (an import it could
     /// not follow, or one whose gate it could not decide), or `None` when it
     /// entered everything the build imports. Content it did not see may define
     /// anything, so [`Self::foreign_definitions`] is complete only when this is
     /// `None`: [`Self::items_uncertain`] is `true` whenever it is `Some`, and
     /// [`Self::project_references()`] and [`Self::define_constants()`] are
     /// unknown.
-    pub hidden_content: Option<UntrustedCause>,
+    pub hidden_content: Option<HiddenContent>,
     /// Why MSBuild rejects the whole project, or `None` where the walk does not
     /// claim it does: the first construct it claims MSBuild rejects, in the
     /// order it met them. MSBuild's rejection is total: the build has no value

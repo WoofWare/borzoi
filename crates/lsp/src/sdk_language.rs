@@ -537,8 +537,8 @@ fn feature_switch_route(parsed: &ParsedProject, reach: SwitchReach) -> Option<Fe
         SwitchReach::Named => None,
         SwitchReach::May => parsed
             .hidden_content
-            .clone()
-            .map(FeatureSwitchRoute::Hidden),
+            .as_ref()
+            .map(|hidden| FeatureSwitchRoute::Hidden(hidden.cause.clone())),
     }
 }
 
@@ -958,7 +958,10 @@ pub fn lang_version_untrusted_cause(parsed: &ParsedProject) -> Option<UntrustedC
             format!("a target that may write `{carrier}` before `CoreCompile` reads it").into(),
         ));
     }
-    parsed.hidden_content.clone()
+    parsed
+        .hidden_content
+        .as_ref()
+        .map(|hidden| hidden.cause.clone())
 }
 
 #[cfg(test)]
@@ -968,6 +971,14 @@ mod tests {
 
     fn sdk(text: &str) -> SdkVersion {
         SdkVersion::parse(text).expect("an SDK version")
+    }
+
+    fn an_import_not_entered() -> borzoi_msbuild::HiddenContent {
+        borzoi_msbuild::HiddenContent {
+            cause: UntrustedCause::Unentered("an import".into()),
+            span: 0..0,
+            origin: borzoi_msbuild::DiagnosticOrigin::Buffer,
+        }
     }
 
     #[test]
@@ -1204,7 +1215,7 @@ mod tests {
             );
         }
         let mut parsed = on_sdk("10.0.401");
-        parsed.hidden_content = Some(UntrustedCause::Unentered("an import".into()));
+        parsed.hidden_content = Some(an_import_not_entered());
         assert_eq!(compiler_of(&parsed, &[]), None, "content unseen");
 
         // `read` is what the evaluation publishes for `name`; a `Value` is one
@@ -1468,7 +1479,7 @@ mod tests {
                 parsed
             };
         let mut hidden = on_sdk("10.0.401");
-        hidden.hidden_content = Some(UntrustedCause::Unentered("an import".into()));
+        hidden.hidden_content = Some(an_import_not_entered());
         let flags = |value: &str| {
             let mut parsed = with_read(PropertyRead::Value(value.to_string()));
             parsed.other_flags = Some(value.to_string());
@@ -1723,7 +1734,7 @@ mod tests {
             .insert("/w/App.fsproj".into());
         assert!(!doubted(&parsed), "an evaluation-time write is evaluated");
         let mut parsed = on_sdk("10.0.401");
-        parsed.hidden_content = Some(UntrustedCause::Unentered("an import".into()));
+        parsed.hidden_content = Some(an_import_not_entered());
         assert!(doubted(&parsed), "content unseen");
         assert_eq!(
             lang_version_value_doubt(&parsed),

@@ -1329,6 +1329,9 @@ struct State<'r> {
     /// `Some` carries what made it so (the first such construct), which is
     /// how a user learns why a name that reads as unset might not be.
     walk_opaque: Option<OpacityCause>,
+    /// Where the construct [`Self::walk_opaque`] is about stands, as a
+    /// diagnostic's span and origin.
+    walk_opaque_at: Option<(Range<usize>, DiagnosticOrigin)>,
     /// The first construct the walk claims makes MSBuild reject the whole project
     /// ([`rejection`]); [`Self::into_project`] withdraws what the walk publishes
     /// when it is set.
@@ -1813,6 +1816,7 @@ impl<'r> State<'r> {
             using_task_names: Vec::new(),
             env_property_names,
             walk_opaque: None,
+            walk_opaque_at: None,
             rejection: None,
             reach_doubted: 0,
             taken_import_path_certain: false,
@@ -2200,7 +2204,12 @@ impl<'r> State<'r> {
         let hidden_content = self
             .walk_opaque
             .as_ref()
-            .map(crate::UntrustedCause::of_opacity);
+            .zip(self.walk_opaque_at.clone())
+            .map(|(cause, (span, origin))| crate::HiddenContent {
+                cause: crate::UntrustedCause::of_opacity(cause),
+                span,
+                origin,
+            });
         let State {
             lookup,
             protected: _,
@@ -2306,6 +2315,7 @@ impl<'r> State<'r> {
                 using_task_names: _,
             env_property_names: _,
             walk_opaque: _,
+            walk_opaque_at: _,
             rejection,
             reach_doubted: _,
             taken_import_path_certain: _,
@@ -2403,8 +2413,10 @@ impl<'r> State<'r> {
                 origin,
             });
             project_references_uncertain = true;
-            hidden_content.get_or_insert_with(|| {
-                crate::UntrustedCause::Rejected(Box::new(rejection.clone()))
+            hidden_content.get_or_insert_with(|| crate::HiddenContent {
+                cause: crate::UntrustedCause::Rejected(Box::new(rejection.clone())),
+                span: rejection.span.clone(),
+                origin: rejection.origin.clone(),
             });
         }
         debug_assert!(
@@ -3021,14 +3033,16 @@ impl<'r> State<'r> {
             .go_stale(&std::sync::Arc::new(cause.clone()), &self.reserved);
         if self.walk_opaque.is_none() {
             self.define_constants_uncertain = true;
+            let (span, origin) = (self.effective_span(span), self.current_origin());
             self.define_constants_uncertainties
                 .push(DefineConstantsUncertaintyCause {
                     kind: DefineConstantsUncertaintyCauseKind::HiddenContent(
                         crate::UntrustedCause::of_opacity(&cause),
                     ),
-                    span: self.effective_span(span),
-                    origin: self.current_origin(),
+                    span: span.clone(),
+                    origin: origin.clone(),
                 });
+            self.walk_opaque_at = Some((span, origin));
             self.walk_opaque = Some(cause);
         }
         // Content the walk could not see may hold the root that settles

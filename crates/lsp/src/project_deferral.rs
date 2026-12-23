@@ -544,7 +544,7 @@ fn feature_switch_route_phrase(route: &FeatureSwitchRoute) -> String {
 /// SDK writes `LangVersion` itself after the project body, so a cause can sit
 /// on a gate the user never wrote; naming it is what tells them whether
 /// pinning `LangVersion` can help.
-fn untrusted_cause_phrase(cause: &UntrustedCause) -> String {
+pub(crate) fn untrusted_cause_phrase(cause: &UntrustedCause) -> String {
     match cause {
         UntrustedCause::UndefinedProperty {
             name,

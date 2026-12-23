@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::{SdkVersion, VersionSpec};
+use crate::{SdkVersion, UntrustedCause, VersionSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -437,6 +437,19 @@ pub enum CompileConditionReason {
     /// **exclusionary** (plan D5), so any gated Compile items were dropped —
     /// possibly wrongly.
     Unsupported,
+}
+
+/// The first content of the build the walk did not see
+/// ([`crate::ParsedProject::hidden_content`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenContent {
+    /// Why the walk did not see it.
+    pub cause: UntrustedCause,
+    /// Byte span of the construct that would have brought it in, in the entry
+    /// project's source, remapped to the `<Import>` site for imported files.
+    pub span: Range<usize>,
+    /// Whether that construct is the entry project's or an imported file's.
+    pub origin: DiagnosticOrigin,
 }
 
 /// One concrete reason the captured Compile item set is not trustworthy.
