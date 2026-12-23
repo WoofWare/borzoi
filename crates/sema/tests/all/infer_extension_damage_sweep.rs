@@ -47,9 +47,19 @@
 //!    list, damaged headers and `[<AutoOpen>]` modules would leak between
 //!    them.
 //!
+//! 5. **A damaged signature** ([`sampled_signatures`]). The signature seeds
+//!    (`tests/fixtures/ext_damage_sig_seeds`: `<name>.fsi`, `<name>.fs` and
+//!    a clean reader, `<name>.reader`) are compiled in that order, each
+//!    perturbation applied to the signature alone. Wherever FCS binds a use
+//!    in the reader to an extension member, the reader's gate declines that
+//!    name in that call shape; and every extension member FCS declares in
+//!    the signature is a name the signature's `extension_names()` may have.
+//!    Some seeds' implementations lack a member their signature declares,
+//!    so that the reader's decline can come from the signature's names alone.
+//!
 //! The ordinary suite runs every seed unperturbed and a fixed sample of the
-//! perturbations ([`SAMPLE`]); [`full_sweep`] and [`full_sweep_next_file`]
-//! (ignored, a pre-push gate) run them all.
+//! perturbations ([`SAMPLE`]); [`full_sweep`], [`full_sweep_next_file`] and
+//! [`full_sweep_signatures`] (ignored, a pre-push gate) run them all.
 
 use borzoi_sema::FcsRange as _;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -57,8 +67,8 @@ use std::sync::Mutex;
 
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_assembly::op_name::compile_op_name;
-use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
+use borzoi_cst::parser::{parse, parse_sig};
+use borzoi_cst::syntax::{AstNode, ImplFile, SigFile, SyntaxNode, TextRange};
 use borzoi_oracle_harness::fcs_position::LineIndex;
 use borzoi_oracle_harness::par_map::par_map;
 use borzoi_sema::{
@@ -183,9 +193,12 @@ impl Perturbation {
 
 /// The non-trivia tokens of `source` as our parser reads it.
 fn significant_tokens(source: &str) -> Vec<(TextRange, String)> {
-    parse(source)
-        .root
-        .descendants_with_tokens()
+    tokens_of(&parse(source).root)
+}
+
+/// The non-trivia tokens of the tree rooted at `root`.
+fn tokens_of(root: &SyntaxNode) -> Vec<(TextRange, String)> {
+    root.descendants_with_tokens()
         .filter_map(|el| el.into_token())
         .filter(|t| !t.kind().is_trivia() && !t.fcs_range().is_empty())
         .map(|t| (t.fcs_range(), t.text().to_string()))
@@ -648,17 +661,27 @@ struct PairGraded {
     reused_reader: bool,
 }
 
-/// Parse `sources` (file name and text, `.fs` only) as a Compile list.
+/// Parse `sources` (file name and text; a name ending `.fsi` is a
+/// signature) as a Compile list.
 fn compile_list(sources: &[(&str, &str)]) -> Vec<ProjectFile> {
     let parsed: Vec<(SourceFile, SyntaxRecovery)> = sources
         .iter()
-        .map(|(_, s)| {
-            let p = parse(s);
-            let recovery = SyntaxRecovery::of(&p);
-            (
-                SourceFile::Impl(ImplFile::cast(p.root).expect("an implementation file")),
-                recovery,
-            )
+        .map(|(name, s)| {
+            if name.ends_with(".fsi") {
+                let p = parse_sig(s);
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Sig(SigFile::cast(p.root).expect("a signature file")),
+                    recovery,
+                )
+            } else {
+                let p = parse(s);
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Impl(ImplFile::cast(p.root).expect("an implementation file")),
+                    recovery,
+                )
+            }
         })
         .collect();
     let files: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
@@ -853,6 +876,283 @@ fn full_sweep_next_file() {
     let seeds = seeds();
     let cases = all_cases(&seeds);
     check_pairs(&pair_cases(&seeds, cases));
+}
+
+// ============================================================================
+// A damaged signature (#863)
+// ============================================================================
+
+/// One signature seed (`tests/fixtures/ext_damage_sig_seeds`): a signature
+/// (`<name>.fsi`), its implementation (`<name>.fs`) and a clean reader
+/// (`<name>.reader`), compiled in that order.
+struct SigSeed {
+    name: String,
+    signature: String,
+    implementation: String,
+    reader: String,
+}
+
+/// What each clean signature seed grades: the reader calls FCS binds to an
+/// extension, and the extension members FCS declares in the signature.
+/// Pinned exactly, so a seed that stops reaching what it covers fails.
+/// `intrinsic_with` is the control: its `with` members augment a type of the
+/// same file, so FCS declares and binds no extension through them.
+/// `csharp_member`'s `[<Extension>] val` is a module value, no member, which
+/// grades nothing.
+const SIG_CLEAN_GRADES: &[(&str, usize, usize)] = &[
+    ("active_pattern_member", 2, 2),
+    ("augmentation_members", 3, 3),
+    ("auto_open_module", 1, 1),
+    ("csharp_member", 1, 1),
+    ("csharp_sig_only", 1, 1),
+    ("intrinsic_with", 0, 0),
+    ("sig_only_members", 2, 2),
+];
+
+fn sig_seeds() -> Vec<SigSeed> {
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/ext_damage_sig_seeds"
+    ));
+    let read = |name: &str, ext: &str| {
+        std::fs::read_to_string(dir.join(format!("{name}.{ext}")))
+            .unwrap_or_else(|e| panic!("{name}.{ext}: {e}"))
+    };
+    let mut seeds: Vec<SigSeed> = std::fs::read_dir(dir)
+        .expect("the signature seed directory")
+        .map(|entry| entry.expect("a seed").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "fsi"))
+        .map(|path| {
+            let name = path
+                .file_stem()
+                .expect("a file stem")
+                .to_string_lossy()
+                .into_owned();
+            SigSeed {
+                signature: read(&name, "fsi"),
+                implementation: read(&name, "fs"),
+                reader: read(&name, "reader"),
+                name,
+            }
+        })
+        .collect();
+    seeds.sort_by(|a, b| a.name.cmp(&b.name));
+    assert!(seeds.len() >= 6, "{} signature seeds", seeds.len());
+    seeds
+}
+
+/// One signature, clean or perturbed, before its seed's clean
+/// implementation and reader.
+struct SigCase<'a> {
+    label: String,
+    seed: &'a SigSeed,
+    signature: String,
+}
+
+/// Every signature seed unperturbed, and every perturbation of its
+/// signature alone (each distinct text once).
+fn sig_cases(seeds: &[SigSeed]) -> Vec<SigCase<'_>> {
+    let mut seen = HashSet::new();
+    let mut cases = Vec::new();
+    for seed in seeds {
+        let mut push = |label: String, signature: String| {
+            if seen.insert((seed.name.clone(), signature.clone())) {
+                cases.push(SigCase {
+                    label,
+                    seed,
+                    signature,
+                });
+            }
+        };
+        push(format!("{}/clean", seed.name), seed.signature.clone());
+        for (range, _) in tokens_of(&parse_sig(&seed.signature).root) {
+            for p in Perturbation::all() {
+                push(
+                    format!("{}/{p:?}@{}", seed.name, u32::from(range.start())),
+                    p.apply(&seed.signature, range),
+                );
+            }
+        }
+    }
+    cases
+}
+
+/// What grading one signature case found.
+#[derive(Default)]
+struct SigGraded {
+    violations: Vec<String>,
+    /// Reader calls FCS binds to an extension.
+    calls: usize,
+    /// Extension members FCS declares in the signature.
+    declarations: usize,
+    /// Whether our parser recovered from the signature.
+    recovered: bool,
+}
+
+/// Grade one signature case: FCS checks the signature, the implementation
+/// and the reader as one project. (1) Wherever FCS binds a use in the reader
+/// to an extension member, the reader's gate declines that name in that call
+/// shape. (2) Every extension member FCS declares in the signature is a name
+/// the signature's `extension_names()` may have. A file FCS does not check
+/// grades nothing.
+fn grade_sig(case: &SigCase<'_>) -> SigGraded {
+    let rows = [
+        ("A.fsi", case.signature.as_str()),
+        ("A.fs", case.seed.implementation.as_str()),
+        ("B.fs", case.seed.reader.as_str()),
+    ];
+    let (_, written) = fixture_tree("ext_damage_signature", &rows);
+    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let census = invoke_fcs_dump_census_project_resident(&paths);
+    let mut graded = SigGraded {
+        recovered: !parse_sig(&case.signature).errors.is_empty(),
+        ..SigGraded::default()
+    };
+    if !census.iter().any(|c| c.ok) {
+        return graded;
+    }
+    let env = oracle_env(&census[..]);
+    let resolved = resolve_project_files(&compile_list(&rows), env);
+    let show = || {
+        format!(
+            "--- A.fsi\n{}--- A.fs\n{}--- B.fs\n{}",
+            case.signature, case.seed.implementation, case.seed.reader
+        )
+    };
+
+    if let Some(signature) = census.first().filter(|c| c.ok) {
+        let declared = resolved.file(0).extension_names();
+        let index = LineIndex::new(&case.signature);
+        for u in signature.uses.iter().filter(|u| {
+            u.is_member && u.is_from_definition && (u.is_extension || u.is_csharp_extension)
+        }) {
+            let (start, end) = u.use_range_bytes(&index);
+            let Some(name) = case.signature.get(start..end).and_then(member_name) else {
+                continue;
+            };
+            // A C#-style method is declared static and called on a value.
+            let is_static = !u.is_csharp_extension && !u.is_instance;
+            graded.declarations += 1;
+            if !declared.may_have(&name, is_static) {
+                graded.violations.push(format!(
+                    "{}: FCS declares extension `{name}` (static: {is_static}) at {start} of the \
+                     signature, which its names miss\n{}",
+                    case.label,
+                    show()
+                ));
+            }
+        }
+    }
+
+    if let Some(reader) = census.get(2).filter(|c| c.ok) {
+        let index = LineIndex::new(&case.seed.reader);
+        for u in reader
+            .uses
+            .iter()
+            .filter(|u| u.is_member && u.is_extension && !u.is_from_definition)
+        {
+            let (start, end) = u.use_range_bytes(&index);
+            let Some(text) = case.seed.reader.get(start..end) else {
+                continue;
+            };
+            let Some(name) = member_name(text) else {
+                continue;
+            };
+            let is_static = !u.is_instance;
+            graded.calls += 1;
+            let declined = borzoi_sema::test_support::extension_gate_decline(
+                resolved.file(2),
+                env,
+                &name,
+                is_static,
+            )
+            .is_some();
+            if !declined {
+                graded.violations.push(format!(
+                    "{}: FCS binds the reader's `{text}` at {start} to an extension `{name}` \
+                     (static: {is_static}), which the gate lets stand\n{}",
+                    case.label,
+                    show()
+                ));
+            }
+        }
+    }
+    graded
+}
+
+/// Grade every signature case, and assert the claim holds on each, that
+/// each clean seed grades what [`SIG_CLEAN_GRADES`] pins, and that some
+/// perturbed, recovered signatures still leave a graded reader call and a
+/// graded declaration.
+fn check_signatures(cases: &[SigCase<'_>]) {
+    let mut graded = par_map(cases.len(), |k| grade_sig(&cases[k]));
+    for (case, g) in cases.iter().zip(graded.iter_mut()) {
+        if let Some(seed) = case.label.strip_suffix("/clean") {
+            let pinned = SIG_CLEAN_GRADES
+                .iter()
+                .find(|(name, _, _)| *name == seed)
+                .map(|&(_, calls, declarations)| (calls, declarations));
+            if pinned != Some((g.calls, g.declarations)) {
+                g.violations.push(format!(
+                    "{}: {} reader calls and {} declarations graded, pinned {pinned:?}",
+                    case.label, g.calls, g.declarations
+                ));
+            }
+        }
+    }
+    let recovered = graded.iter().filter(|g| g.recovered).count();
+    let perturbed_and_recovered =
+        |g: &&SigGraded, case: &SigCase<'_>| g.recovered && !case.label.ends_with("/clean");
+    let recovered_calls = graded
+        .iter()
+        .zip(cases)
+        .filter(|(g, case)| perturbed_and_recovered(g, case) && g.calls > 0)
+        .count();
+    let recovered_declarations = graded
+        .iter()
+        .zip(cases)
+        .filter(|(g, case)| perturbed_and_recovered(g, case) && g.declarations > 0)
+        .count();
+    let calls: usize = graded.iter().map(|g| g.calls).sum();
+    let declarations: usize = graded.iter().map(|g| g.declarations).sum();
+    let violations: Vec<String> = graded.into_iter().flat_map(|g| g.violations).collect();
+    eprintln!(
+        "{} signature cases ({recovered} recovered; {recovered_calls} of them with a graded \
+         reader call, {recovered_declarations} with a graded declaration): {calls} reader calls \
+         and {declarations} declarations graded, {} violations",
+        cases.len(),
+        violations.len()
+    );
+    report(&violations);
+    assert!(
+        recovered_calls > 0,
+        "no recovered signature leaves a graded reader call"
+    );
+    assert!(
+        recovered_declarations > 0,
+        "no recovered signature leaves a graded declaration"
+    );
+}
+
+/// A damaged signature's extensions after every signature seed unperturbed
+/// and a fixed sample of its perturbations.
+#[test]
+fn sampled_signatures() {
+    let seeds = sig_seeds();
+    let cases = sig_cases(&seeds);
+    let stride = (cases.len() as u64 / SAMPLE).max(1);
+    let sample: Vec<SigCase<'_>> = cases
+        .into_iter()
+        .filter(|c| c.label.ends_with("/clean") || fnv(&c.label).is_multiple_of(stride))
+        .collect();
+    check_signatures(&sample);
+}
+
+#[test]
+#[ignore = "every perturbation of every signature seed: a pre-push gate"]
+fn full_sweep_signatures() {
+    let seeds = sig_seeds();
+    check_signatures(&sig_cases(&seeds));
 }
 
 /// The names a token may contribute to a gate query: its text, unquoted and

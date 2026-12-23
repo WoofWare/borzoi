@@ -1,0 +1,5 @@
+module B
+open A
+let r0 = "abc".Shout(1)
+let r1 = "abc".Loud
+let r2 = System.String.Make(1)

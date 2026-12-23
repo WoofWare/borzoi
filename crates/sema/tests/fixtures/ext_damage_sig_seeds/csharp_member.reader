@@ -1,0 +1,3 @@
+module B
+open A
+let r0 = "abc".Shout(1)
