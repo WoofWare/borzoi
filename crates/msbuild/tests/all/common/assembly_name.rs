@@ -8,11 +8,11 @@ use std::path::Path;
 
 use borzoi_msbuild::fsc::{
     CompiledAssemblyName, ContentFiles, NameDecline, NameInputs, ReferencePaths,
-    compiled_assembly_name, default_item_files, resolved_sdk_version,
+    compiled_assembly_name, default_item_files, inner_builds, resolved_sdk_version,
 };
 use borzoi_msbuild::observed::Observer;
 use borzoi_msbuild::observed::host_fs::{self, HostPath};
-use borzoi_msbuild::test_support::compiled_assembly_name_grading;
+use borzoi_msbuild::test_support::{compiled_assembly_name_grading, inner_builds_grading};
 use borzoi_msbuild::{ParsedProject, PropertyRead, glob_resolver, resolve_sdk, workloads};
 
 /// What the restored assets file `assets` names for the target framework
@@ -187,4 +187,40 @@ pub fn derive_from(
         }
         _ => compiled_assembly_name(project, parsed, &inputs),
     }
+}
+
+/// The inner builds the outer evaluation `parsed` of the project at
+/// `project`, made under `globals` and `environment`, dispatches
+/// ([`inner_builds`]): the `TargetFramework` global each is evaluated under.
+pub fn inner_builds_from(
+    project: &Path,
+    parsed: &ParsedProject,
+    globals: &HashMap<String, String>,
+    environment: &HashMap<String, String>,
+    sdks: Sdks,
+) -> Result<Vec<String>, NameDecline> {
+    let files = default_item_files(project, &Observer::new());
+    // Only a compiling build reads the references and content files.
+    let inputs = NameInputs {
+        environment,
+        globals,
+        files: &files,
+        references: &ReferencePaths::Unread,
+        content: &ContentFiles::Unread,
+    };
+    match (sdks, resolved_sdk_version(parsed)) {
+        (Sdks::Resolved, Some(sdk)) => inner_builds_grading(&sdk, project, parsed, &inputs),
+        _ => inner_builds(project, parsed, &inputs),
+    }
+}
+
+/// `globals` with the `TargetFramework` of the inner build `framework`, as the
+/// outer build hands it.
+pub fn inner_globals(
+    globals: &HashMap<String, String>,
+    framework: &str,
+) -> HashMap<String, String> {
+    let mut globals = globals.clone();
+    globals.insert("TargetFramework".to_string(), framework.to_string());
+    globals
 }
