@@ -5494,6 +5494,13 @@ let private extraRefArgs () : string[] =
 let private renderExprType (t: FSharpType) : string =
     try t.Format(FSharpDisplayContext.Empty) with _ -> "?"
 
+/// [`renderExprType`] with every type's arguments after it, in angle brackets.
+/// FCS otherwise displays a type as it was declared, `int node` for a
+/// `type 'a node` and `node<int>` for a `type node<'a>`, which is no part of
+/// the type.
+let private renderDisplayedType (t: FSharpType) : string =
+    try t.Format(FSharpDisplayContext.Empty.WithPrefixGenericParameters()) with _ -> "?"
+
 /// The canonical name of the type parameter at position `i` — the **shared
 /// convention** with the Rust side's `Ty::typar_name` (`crates/sema/src/ty.rs`):
 /// `'a`, `'b`, …, `'z` for the first 26, then a fixed overflow tail `'t26`,
@@ -5530,9 +5537,10 @@ let private canonicalTyparName (i: int) : string =
 /// prevent, since both `*` and `->` bind tighter than `,`. A **measure** or **SRTP**
 /// (`^`-static-req) typar renders *distinctively* — `<measure:name>` /
 /// `<srtp:name>` — a shape the Rust side never emits, so a wrong emission on our
-/// side fails loudly instead of matching by accident. Falls back to FCS's `Format`
-/// for shapes [`renderType`] still does not model (struct tuples), which
-/// inference never produces.
+/// side fails loudly instead of matching by accident. Falls back to FCS's display
+/// ([`renderDisplayedType`]) for a type [`renderType`] does not model, such as
+/// that of a value a match has narrowed to one union case, which FCS presents
+/// with no type definition.
 let private renderTypeCanonical (t: FSharpType) : string =
     // A rename table threaded through one top-level render call, mapping each
     // generic parameter to its canonical index by first appearance. Fresh per
@@ -5625,7 +5633,7 @@ let private renderTypeCanonical (t: FSharpType) : string =
                 let dom = if (strip args.[0]).IsFunctionType then sprintf "(%s)" dom else dom
                 sprintf "%s -> %s" dom (go args.[1])
             else
-                try renderType t with _ -> renderExprType t
+                try renderType t with _ -> renderDisplayedType t
         elif t.IsGenericParameter then
             let tp = t.GenericParameter
             // A measure or SRTP typar renders distinctively — a shape the Rust
@@ -5681,7 +5689,7 @@ let private renderTypeCanonical (t: FSharpType) : string =
             let args = t.GenericArguments |> Seq.map go |> String.concat ", "
             sprintf "%s<%s>" baseName args
         else
-            try renderType t with _ -> renderExprType t
+            try renderType t with _ -> renderDisplayedType t
     go t
 
 /// What identifies the symbol a use binds, where it is not a binder of the
