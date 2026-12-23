@@ -255,13 +255,15 @@ we keep), we do **not** degrade to match it — that is a leniency, not a bug.
 FCS rejects the last; we report the same error and keep the 4.7 tree, as
 `docs/fcs-divergences.md` records.)
 
-- **Non-block CE binders** — `let!`/`use!`/`and!` outside block position
-  (`(let! x = m in x)`, `when let! …`, an infix RHS `e + let! …`) arrive as a
-  raw `Token::LetBang`/`UseBang` and reject cleanly. Parsing the raw
-  `BINDER … IN` form is a follow-up slice. (The non-block plain `let … in`
-  operand parses today; the non-block `use … in` operand stays a rare deferred
-  divergence — FCS relabels its leading keyword to `Let`, which our text-based
-  `is_use` can't reproduce without misrepresenting the source.)
+- **Non-block `use … in` operand** — `let!`/`use!` with an explicit `in`
+  outside a block (`(let! x = m in x)`, `when let! …`, an infix RHS `e + let!
+  … in …`, raw `and! … in` followers) parse; a raw one without its `in`
+  reports an error. The non-block plain `let … in` operand parses too. The
+  non-block `use … in` operand stays a rare deferred divergence — FCS
+  relabels its leading keyword to `Let`, which our text-based `is_use` can't
+  reproduce without misrepresenting the source — in every position, a module
+  header's attribute argument (where LexFilter gives no block at all, and
+  `let!`/`use!` … `in` parse raw) included (issue 1395).
 - **Niche type-defn forms** — `SynMemberDefn.NestedType` (`static type …`
   inside a class). F# 10 and later reject it in the lex filter and every
   version's checker refuses it (`tcTypesCannotContainNestedTypes`), so our

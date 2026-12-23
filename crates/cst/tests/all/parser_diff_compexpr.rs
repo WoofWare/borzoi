@@ -1173,3 +1173,50 @@ fn diff_loop_condition_ending_in_operator_before_do() {
         );
     }
 }
+
+/// A `let!`/`use!` with an explicit `in` outside a block (issue 6): an infix
+/// operator's right operand, parenthesised alone or as an argument, a `when`
+/// guard, and with raw `and! … in` followers. FCS's `BINDER … IN …`
+/// (`pars.fsy:4607`) builds the same `LetOrUse` a block binder does.
+#[test]
+fn diff_ast_non_block_bang_binders_with_in() {
+    for source in [
+        "let v = a + let! x = m in x\n",
+        "let v = a + use! x = m in x\n",
+        "let v = f (let! x = m in x)\n",
+        "let v = f (use! x = m in x)\n",
+        "let v = (let! x = m in x)\n",
+        "let v = if c then (let! y = m in y) else 0\n",
+        "let v =\n    match m with\n    | _ when let! x = m in x -> 1\n",
+        "let v = a + let! x = m in and! y = n in x\n",
+        "let v = a + let! x = m in x\nlet after = 2\n",
+        "let v =\n    a + let! x = m in\n    x\n",
+        "let v =\n    a + let! x = m in\n    and! y = n in\n    x\n",
+        "let v =\n    a +\n    let! x = m in x\n",
+        "let v =\n    a +\n    use! x = m in x\nlet after = 2\n",
+    ] {
+        crate::common::assert_asts_match(source);
+    }
+}
+
+/// Raw bang binders FCS rejects: one without its `in` (and an `and!` without
+/// its own), one after a prefix operator, whose `minusExpr` operand takes no
+/// `declExpr`, and a raw `and! … in` followed by a line break, which `AND_BANG
+/// … IN moreBinders` (`pars.fsy:4209`) has no separator for.
+#[test]
+fn diff_non_block_bang_binders_rejected() {
+    for source in [
+        "let v = a + let! x = m\n          x\n",
+        "let v = a + let! x = m in and! y = n\n          x\n",
+        "let v = - let! x = m in x\n",
+        "let v = - use! x = m in x\n",
+        "let v = a + let! x = m\nlet after = 2\n",
+        "let v =\n    a + let! x = m in and! y = n in\n    x\n",
+        "let v =\n    async {\n        foo (); let! x = a in and! y = b in\n        return x\n    }\n",
+    ] {
+        assert!(
+            !crate::common::assert_parse_verdicts_match(source),
+            "FCS accepts {source:?}"
+        );
+    }
+}

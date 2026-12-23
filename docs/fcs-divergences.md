@@ -139,18 +139,15 @@ exists.
 - **Some semantic-validation diagnostics scoped out** — escape-validity and
   decimal mantissa overflow (>28 significant digits) are not surfaced at parse
   time (the integer out-of-32-bit-range check *is* now emitted). (`00e07d3`)
-- **Non-block inline `use … in` and `let!`/`use!` operands are unsupported** — a
-  *non-block* `let … in` (mid-expression: an infix RHS `a && let x = e in b`, a
-  tuple element, a `lazy`/`assert`/`fixed` operand) now parses: `parse_minus_expr`
-  dispatches the raw `Token::Let` to `parse_let_or_use_expr` (the same
-  `SynExpr.LetOrUse` the block form produces). Two residual cases stay deferred.
-  (1) `use … in` in this position: FCS's inline production relabels the binding's
-  leading keyword to `Let` (the block form keeps `Use`), which our text-based
-  `is_use` can't reproduce without misrepresenting the source — so a non-block
-  `use … in` operand stays a rare reject rather than a wrong-AST. (2) The bang
-  binders `let!`/`use!` surface as a raw `Token::LetBang`/`UseBang` and are not
-  dispatched (`non_block_bang_binders_reject_without_panicking`); they need the
-  raw-`BINDER … IN` production with `and!` grouping.
+- **Non-block inline `use … in` operands are unsupported** — a *non-block* `let
+  … in` (mid-expression: an infix RHS `a && let x = e in b`, a tuple element, a
+  `lazy`/`assert`/`fixed` operand) parses: `parse_minus_expr` dispatches the raw
+  `Token::Let` to `parse_let_or_use_expr` (the same `SynExpr.LetOrUse` the block
+  form produces), as do the bang binders `let!`/`use!` with an explicit `in`.
+  `use … in` in this position stays deferred: FCS's inline production relabels
+  the binding's leading keyword to `Let` (the block form keeps `Use`), which our
+  text-based `is_use` can't reproduce without misrepresenting the source — so a
+  non-block `use … in` operand stays a rare reject rather than a wrong-AST.
 - **Recursion-depth cap rejects pathologically-nested input FCS accepts** — the
   hand-written parser bounds recursion at `MAX_PARSE_DEPTH` (512 counter ticks;
   several chokepoints stack, so the effective nesting bound is ~150). Past it the
