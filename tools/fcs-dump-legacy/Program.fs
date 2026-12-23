@@ -1336,16 +1336,164 @@ let private errorRecords (diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnos
     |> Array.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
     |> Array.map (fun d -> {| Line = d.StartLine; Code = d.ErrorNumber; Message = d.Message |})
 
+/// FCS's diagnostic that it could not determine a script's .NET SDK
+/// (`scriptSdkNotDetermined` and its siblings share the number).
+let private sdkUndetermined = 3384
+
+/// The line hostfxr prints when no installed SDK satisfies a `global.json`'s
+/// pin, before it exits 155 (`SdkResolveFailure`).
+let private hostfxrSdkCommandMarker = "You intended to execute a .NET SDK command:"
+
+/// How long the probe of [`sdkPinVerdict`] waits for `dotnet --version`: the
+/// bound FCS's own run has (`FxResolver`).
+let private sdkProbeTimeout = TimeSpan.FromSeconds 30.0
+
+/// The `dotnet` FCS runs to find a script's SDK, found as FCS finds it
+/// (`CompilerLocation.getDotnetHostPath`): `DOTNET_HOST_PATH` if it names a
+/// file, else the `dotnet` three levels above the runtime's own assembly
+/// directory. FCS goes on to search `PATH`; where neither of the first two
+/// exists this answers `None`, which refuses.
+let private dotnetHostAsFcsFindsIt () : string option =
+    let exists (path: string) =
+        try
+            File.Exists path
+        with _ ->
+            false
+    let name = if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet"
+    match Option.ofObj (Environment.GetEnvironmentVariable "DOTNET_HOST_PATH") with
+    | Some value when value <> "" && exists value -> Some value
+    | _ ->
+        match Option.ofObj (Path.GetDirectoryName(typeof<Int32>.Assembly.Location)) with
+        | Some runtimeDir ->
+            let candidate = Path.GetFullPath(Path.Combine(runtimeDir, "..", "..", "..", name))
+            if exists candidate then Some candidate else None
+        | None -> None
+
+/// What `dotnet` says of the SDK a directory selects, when FCS could not
+/// learn it.
+type private SdkPinVerdict =
+    /// `dotnet --version` exited 155 with hostfxr's own report
+    /// ([`hostfxrSdkCommandMarker`]): no installed SDK satisfies the
+    /// directory's pin, so FCS's fallback SDK is what any run in the
+    /// directory checks against on this toolchain.
+    | NoInstalledSdkSatisfiesThePin
+    /// Anything else: the fallback SDK may not be the one the directory
+    /// selects.
+    | Undetermined of why: string
+
+/// The directories [`probeSdkPin`] found [`NoInstalledSdkSatisfiesThePin`].
+/// Only that verdict is kept: it is a function of the directory's
+/// `global.json` and the installed SDKs, while an [`Undetermined`] one may be
+/// a probe that met a loaded machine, and is asked again next time.
+let private sdkPinVerdicts =
+    System.Collections.Concurrent.ConcurrentDictionary<string, SdkPinVerdict>()
+
+/// Run `dotnet --version` as FCS runs it for the directory `dir`: the same
+/// host ([`dotnetHostAsFcsFindsIt`]), in `dir` if it exists and otherwise in
+/// the current directory, without `MSBuildSDKsPath`, under the same bound.
+/// FCS's message is never read: only this run's exit code and output decide.
+let private probeSdkPin (dir: string) : SdkPinVerdict =
+    match dotnetHostAsFcsFindsIt () with
+    | None -> Undetermined "no dotnet host was found as FCS finds one"
+    | Some host ->
+        try
+            let psi = System.Diagnostics.ProcessStartInfo(host, "--version")
+            if Directory.Exists dir then
+                psi.WorkingDirectory <- dir
+            psi.RedirectStandardInput <- true
+            psi.RedirectStandardOutput <- true
+            psi.RedirectStandardError <- true
+            psi.UseShellExecute <- false
+            psi.Environment.Remove "MSBuildSDKsPath" |> ignore
+            use p = new System.Diagnostics.Process(StartInfo = psi)
+            if not (p.Start()) then
+                Undetermined(sprintf "%s did not start" host)
+            else
+                p.StandardInput.Close()
+                let stdout = p.StandardOutput.ReadToEndAsync()
+                let stderr = p.StandardError.ReadToEndAsync()
+                if not (p.WaitForExit sdkProbeTimeout) then
+                    (try p.Kill true with _ -> ())
+                    Undetermined(sprintf "%s --version did not exit within %O" host sdkProbeTimeout)
+                elif not (System.Threading.Tasks.Task.WaitAll([| stdout :> System.Threading.Tasks.Task; stderr |], sdkProbeTimeout)) then
+                    Undetermined(sprintf "%s --version's output did not end within %O" host sdkProbeTimeout)
+                else
+                    p.WaitForExit()
+                    let reported =
+                        stdout.Result.Contains(hostfxrSdkCommandMarker, StringComparison.Ordinal)
+                        || stderr.Result.Contains(hostfxrSdkCommandMarker, StringComparison.Ordinal)
+                    if p.ExitCode = 155 && reported then
+                        NoInstalledSdkSatisfiesThePin
+                    else
+                        Undetermined(
+                            sprintf
+                                "%s --version exited %d%s"
+                                host
+                                p.ExitCode
+                                (if reported then "" else " without hostfxr's report of an unsatisfied pin")
+                        )
+        with ex ->
+            Undetermined(sprintf "%s --version could not be run: %s" host ex.Message)
+
+/// [`probeSdkPin`] of `dir`, asked again until it is
+/// [`NoInstalledSdkSatisfiesThePin`] ([`sdkPinVerdicts`]).
+let private sdkPinVerdict (dir: string) : SdkPinVerdict =
+    match sdkPinVerdicts.TryGetValue dir with
+    | true, verdict -> verdict
+    | false, _ ->
+        match probeSdkPin dir with
+        | NoInstalledSdkSatisfiesThePin as verdict -> sdkPinVerdicts.GetOrAdd(dir, verdict)
+        | undetermined -> undetermined
+
+/// Why a script resolution of the file `path` whose diagnostics are `diags`
+/// may not be answered from, or `None` when it may.
+///
+/// FCS finds a script's SDK by running `dotnet --version` in the script's
+/// directory (`FxResolver`). When that fails it warns FS3384 and falls back to
+/// the installed SDK whose directory name sorts last. That fallback stands
+/// only where `dotnet` itself says no installed SDK satisfies the directory's
+/// pin ([`sdkPinVerdict`]), a function of the `global.json` and the installed
+/// SDKs. Any other failure (a `dotnet` killed, timed out or crashing, a
+/// `global.json` it cannot read, no host) might have selected another SDK had
+/// it run. The fallback does not depend on how FCS's own run failed, so a
+/// probe that hears `dotnet` say so stands for that run however it failed.
+/// FCS holds its run's failure for the directory until its caches are
+/// cleared, so a directory whose `dotnet` failed for a passing reason, and
+/// whose pin is satisfiable, is refused until then.
+/// FS3384 also names FCS failing to read the chosen SDK's
+/// `dotnet.runtimeconfig.json`, which this does not tell apart: a read of an
+/// installed SDK's own file, failing only on a broken or changing install.
+let private sdkRefusal (path: string) (diags: FSharp.Compiler.Diagnostics.FSharpDiagnostic list) : string option =
+    if diags |> List.exists (fun d -> d.ErrorNumber = sdkUndetermined) then
+        let dir = Option.ofObj (Path.GetDirectoryName path) |> Option.defaultValue ""
+        match sdkPinVerdict dir with
+        | NoInstalledSdkSatisfiesThePin -> None
+        | Undetermined why ->
+            Some(
+                sprintf
+                    "FS%04d: FCS could not learn which .NET SDK the script %s selects, and dotnet does not say that no installed SDK satisfies its directory's pin, so FCS's fallback SDK may not be it (%s)"
+                    sdkUndetermined
+                    path
+                    why
+            )
+    else
+        None
+
 /// Script resolution of `sourceText` as though it were the file `path`, with
 /// the SDK's references: the one place this oracle asks FCS to resolve a
-/// script, and so to pick the .NET SDK its directory selects. A rule about
-/// which resolutions the oracle may answer from is written once, here;
+/// script, and so to pick the .NET SDK its directory selects;
 /// `fcs_dump_script_resolution_site` in `borzoi-sema`'s tests holds the source
-/// to that.
+/// to that. Refused, with an exception that `file-batch` reports as a
+/// `BatchError` line, where FCS's fallback SDK may not be the one the script's
+/// directory selects ([`sdkRefusal`]).
 let private scriptOptions (checker: FSharpChecker) (path: string) (sourceText: ISourceText) =
-    checker.GetProjectOptionsFromScript(
-        path, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
-    |> Async.RunSynchronously
+    let opts, diags =
+        checker.GetProjectOptionsFromScript(
+            path, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
+        |> Async.RunSynchronously
+    match sdkRefusal path diags with
+    | Some why -> failwith why
+    | None -> opts, diags
 
 /// Resident, multi-projection single-file oracle: the checks the `cst` and
 /// `sema` harnesses pin below the current oracle's support floor. Driven as a
