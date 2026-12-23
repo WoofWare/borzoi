@@ -368,7 +368,14 @@ fn unparseable_version_dirs_are_skipped() {
 /// the resolution declines, rather than pick among the rest.
 #[test]
 fn a_counted_sdk_directory_of_an_unmodelled_name_declines() {
-    for stray in ["SDK2", "08.0.401", "9.0", "10.0.100+local.1", "1.0.0.1"] {
+    for stray in [
+        "SDK2",
+        "08.0.401",
+        "9.0",
+        "10.0.100+local.1",
+        "1.0.0.1",
+        "11.0.100-RC.1",
+    ] {
         let tmp = TempDir::new().unwrap();
         install_sdk(tmp.path(), stray, "Microsoft.NET.Sdk");
         install_sdk(tmp.path(), "8.0.401", "Microsoft.NET.Sdk");
