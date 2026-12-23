@@ -226,14 +226,16 @@ fn claim(
         };
     }
     match read {
-        "items" => (!parsed.items_uncertain && parsed.rejection.is_none()).then(|| {
-            parsed
-                .items
-                .iter()
-                .filter(|item| item.kind == ItemKind::Compile)
-                .map(|item| item.include.to_string_lossy().into_owned())
-                .collect()
-        }),
+        "items" => match parsed.compile_items() {
+            borzoi_verdict::Verdict::Certain(items) if parsed.rejection.is_none() => Some(
+                items
+                    .iter()
+                    .filter(|item| item.kind == ItemKind::Compile)
+                    .map(|item| item.include.to_string_lossy().into_owned())
+                    .collect(),
+            ),
+            _ => None,
+        },
         "identities" => {
             let list = reads?.items.get("Foo")?;
             (list.exact && !list.tainted && !list.untracked && parsed.rejection.is_none())

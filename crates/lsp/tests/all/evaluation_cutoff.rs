@@ -31,7 +31,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use borzoi::project_deferral::FoldOutcome;
+use borzoi::project_deferral::{FoldOutcome, ProjectEvaluation};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{ProjectId, ReferenceShortfall};
 use borzoi::server::State;
@@ -40,6 +40,7 @@ use borzoi::workspace::ServedTfm;
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::syntax::{AstNode as _, SyntaxNode};
 use borzoi_msbuild::ItemKind;
+use borzoi_verdict::Verdict;
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -385,11 +386,14 @@ fn env_value(state: &mut State, project: &Path) -> EnvValue {
 }
 
 fn parse_value(state: &mut State, project: &Path) -> ParseValue {
-    let items = state
-        .workspace
-        .project(project)
-        .expect("App evaluates")
-        .items
+    let ProjectEvaluation::Evaluated {
+        compile: Verdict::Certain(compile),
+        ..
+    } = state.workspace.project_evaluation(project)
+    else {
+        panic!("App evaluates, with a certain Compile list")
+    };
+    let items = compile
         .iter()
         .filter(|item| {
             matches!(

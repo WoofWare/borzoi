@@ -559,8 +559,12 @@ fn msbuild_rows(
     // Compared as sorted lists: ours are in the order the compiler reads them
     // (`CompileOrder` applied), MSBuild's in evaluation order, and the question
     // is only whether both found the same items.
-    let mut ours: Vec<PathBuf> = parsed
-        .items
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the census compares the items the walk found, whatever its verdict"
+    )]
+    let walked = parsed.best_guess().compile_items;
+    let mut ours: Vec<PathBuf> = walked
         .iter()
         .filter(|item| item.kind == ItemKind::Compile)
         .map(|item| item.include.clone())

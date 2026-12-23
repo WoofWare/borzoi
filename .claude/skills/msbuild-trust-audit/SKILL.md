@@ -81,13 +81,14 @@ looks like a one-off and is the same family. Sweep all twelve at once.
     `Possible` one withdraw alike; `Certain` is only a claim the differentials
     grade (and the LSP's error on the `.fsproj`), so never gate a commit on
     `Certain` alone. The evaluator withdraws what has a
-    trust channel (every `property()` read, the four `*_uncertain` flags,
-    `target_name`, `hidden_content`), but the trust-blind fields
-    (`properties`, `target_frameworks`, `lang_version`, `other_flags`,
-    `define_constants`, `items`) keep the walk's values. A consumer that
-    commits to one of those must gate on `rejection`, or on the flag or read
-    the withdrawal sets; one that serves a best guess (the single-file
-    `LangVersion`) may read it. A field added to `ParsedProject` joins one
+    trust channel (every `property()` read, the verdicts `compile_items()`,
+    `define_constants()` and `project_references()`,
+    `package_references_uncertain`, `target_name`, `hidden_content`), but the
+    trust-blind public fields (`properties`, `target_frameworks`,
+    `lang_version`, `other_flags`) keep the walk's values, and so do
+    `best_guess()`'s three lists. A consumer that commits to one of those must
+    gate on `rejection`, or on the verdict or read the withdrawal sets; one
+    that serves a best guess (the single-file `LangVersion`) may read it. A field added to `ParsedProject` joins one
     list or the other, in `rejection`'s docs and in `State::into_project`.
 
 **Rule of thumb:** if a consumer starts reading a new evaluated property with

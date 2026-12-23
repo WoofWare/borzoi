@@ -128,9 +128,8 @@ fn theirs(oracle: &mut Oracle, kind: Kind, xml: &str, path: &Path) -> Vec<String
 fn ours(kind: Kind, parsed: &borzoi_msbuild::ParsedProject) -> (bool, Vec<String>) {
     match kind {
         Kind::Compile => (
-            !parsed.items_uncertain,
-            parsed
-                .items
+            matches!(parsed.compile_items(), borzoi_verdict::Verdict::Certain(_)),
+            crate::common::walked_compile_items(parsed)
                 .iter()
                 .filter(|item| item.kind == borzoi_msbuild::ItemKind::Compile)
                 .map(|item| normalised(&item.include))

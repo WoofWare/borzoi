@@ -84,16 +84,18 @@ fn ours(project: &Path, xml: &str) -> Result<Vec<String>, String> {
         Some(glob),
     )
     .expect("well-formed XML parses");
-    if parsed.items_uncertain {
-        let reason = parsed
-            .compile_item_uncertainties
-            .first()
-            .map(|c| format!("{:?}", c.kind))
-            .unwrap_or_else(|| "items_uncertain with no recorded cause".to_string());
-        return Err(reason);
-    }
-    Ok(parsed
-        .items
+    let items = match parsed.compile_items() {
+        borzoi_verdict::Verdict::Certain(items) => items,
+        borzoi_verdict::Verdict::Unknown(causes) => {
+            let reason = causes
+                .items
+                .first()
+                .map(|c| format!("{:?}", c.kind))
+                .unwrap_or_else(|| "items_uncertain with no recorded cause".to_string());
+            return Err(reason);
+        }
+    };
+    Ok(items
         .iter()
         .filter(|item| item.kind == ItemKind::Compile)
         .map(|item| lexical(&item.include))

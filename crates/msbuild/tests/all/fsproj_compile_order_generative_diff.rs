@@ -624,13 +624,12 @@ fn batch_cases_often_commit() {
                 .expect("generate fixture")
                 .current();
             let (_laid, parsed) = write_and_parse(&fixture, sdk);
-            let distinct: std::collections::HashSet<String> = parsed
-                .items
-                .iter()
-                .map(|item| full_path(&item.include))
-                .collect();
-            if !parsed.items_uncertain && distinct.len() >= 2 {
-                observable += 1;
+            if let borzoi_verdict::Verdict::Certain(items) = parsed.compile_items() {
+                let distinct: std::collections::HashSet<String> =
+                    items.iter().map(|item| full_path(&item.include)).collect();
+                if distinct.len() >= 2 {
+                    observable += 1;
+                }
             }
         }
         observable
@@ -661,7 +660,7 @@ fn most_generated_cases_are_certain() {
                 .expect("generate fixture")
                 .current();
             let (_laid, parsed) = write_and_parse(&fixture, sdk);
-            if !parsed.items_uncertain {
+            if matches!(parsed.compile_items(), borzoi_verdict::Verdict::Certain(_)) {
                 certain += 1;
             }
         }
@@ -762,16 +761,10 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
             "SDK {}'s MSBuild oracle changed",
             sdk.version
         );
-        assert!(
-            !parsed.items_uncertain,
-            "the canary must be certain: {:#?}",
-            parsed.diagnostics
-        );
-        let ours: Vec<String> = parsed
-            .items
-            .iter()
-            .map(|item| full_path(&item.include))
-            .collect();
+        let borzoi_verdict::Verdict::Certain(items) = parsed.compile_items() else {
+            panic!("the canary must be certain: {:#?}", parsed.diagnostics)
+        };
+        let ours: Vec<String> = items.iter().map(|item| full_path(&item.include)).collect();
         assert_eq!(names(&ours), expected);
     }
 }
@@ -1882,7 +1875,11 @@ fn stranded_update_prefix_reaches_a_later_include() {
             "SDK {}'s MSBuild no longer strands the prefix: reconsider StrandedUpdatePrefix",
             sdk.version
         );
-        assert!(parsed.items_uncertain, "{:#?}", parsed.diagnostics);
+        assert!(
+            matches!(parsed.compile_items(), borzoi_verdict::Verdict::Unknown(_)),
+            "{:#?}",
+            parsed.diagnostics
+        );
         assert!(
             parsed.diagnostics.iter().any(|d| matches!(
                 d.kind,

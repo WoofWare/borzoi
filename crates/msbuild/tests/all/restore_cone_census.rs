@@ -678,7 +678,7 @@ fn cone_text(cone: &Cone, key: &str) -> ConeText {
 /// the generic item tables, with how many items each bucket holds.
 fn dedicated_bucket(parsed: &borzoi_msbuild::ParsedProject, item_type: &str) -> Option<usize> {
     Some(match item_type.to_ascii_lowercase().as_str() {
-        "compile" => parsed.items.len(),
+        "compile" => crate::common::walked_compile_items(parsed).len(),
         _ => return None,
     })
 }

@@ -111,9 +111,8 @@ fn all_projects_after_the_property_pass_is_exact_or_declined() {
             ) {
                 violations.push(format!("{label}: the final value: {error}"));
             }
-            if !ours.items_uncertain {
-                let our_compile: Vec<String> = ours
-                    .items
+            if let borzoi_verdict::Verdict::Certain(items) = ours.compile_items() {
+                let our_compile: Vec<String> = items
                     .iter()
                     .filter(|item| item.kind == borzoi_msbuild::ItemKind::Compile)
                     .map(|item| item.include.to_string_lossy().into_owned())
@@ -222,9 +221,10 @@ fn a_gate_another_operand_decides_keeps_compile_certain() {
         None,
     )
     .expect("well-formed XML parses");
-    assert!(!ours.items_uncertain, "{:#?}", ours.diagnostics);
-    let compile: Vec<String> = ours
-        .items
+    let borzoi_verdict::Verdict::Certain(items) = ours.compile_items() else {
+        panic!("{:#?}", ours.diagnostics)
+    };
+    let compile: Vec<String> = items
         .iter()
         .map(|item| item.include.to_string_lossy().into_owned())
         .collect();

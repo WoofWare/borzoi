@@ -929,14 +929,16 @@ fn claim(
             PropertyRead::Unset => Some(vec![String::new()]),
             PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => None,
         },
-        Read::Items => (!parsed.items_uncertain && parsed.rejection.is_none()).then(|| {
-            parsed
-                .items
-                .iter()
-                .filter(|item| item.kind == ItemKind::Compile)
-                .map(|item| item.include.to_string_lossy().into_owned())
-                .collect()
-        }),
+        Read::Items => match parsed.compile_items() {
+            borzoi_verdict::Verdict::Certain(items) if parsed.rejection.is_none() => Some(
+                items
+                    .iter()
+                    .filter(|item| item.kind == ItemKind::Compile)
+                    .map(|item| item.include.to_string_lossy().into_owned())
+                    .collect(),
+            ),
+            _ => None,
+        },
     }
 }
 

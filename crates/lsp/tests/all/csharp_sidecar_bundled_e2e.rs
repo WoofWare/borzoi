@@ -61,11 +61,15 @@ fn fsproj_to_csharp_metadata_e2e() {
         "fsproj should parse with only the SDK-shorthand diagnostic, got {:?}",
         parsed.diagnostics,
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the walk's own Compile list: one item, whatever its verdict"
+    )]
+    let walked = parsed.best_guess().compile_items;
     assert_eq!(
-        parsed.items.len(),
+        walked.len(),
         1,
-        "fsproj should declare exactly one Compile, got {:?}",
-        parsed.items,
+        "fsproj should declare exactly one Compile, got {walked:?}",
     );
     // ProjectReference: the fsproj declares `..\csharp\Lib.csproj`.
     // The parser does not canonicalise (no filesystem touch), so the
