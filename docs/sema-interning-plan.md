@@ -1410,7 +1410,7 @@ member, as the owned key of `entry`. That cost comes from the key's type, a
 **Oracle and planted bugs.** Every gate is unchanged, `walk_stack_bound` and
 its ignored cases included, and the `interning-reference` lockstep stays. The
 whole-corpus dump of Stage 7 is byte-identical before and after. Two planted
-bugs are the compiler's to catch, and eleven were run against the whole sema
+bugs are the compiler's to catch, and twelve were run against the whole sema
 suite:
 
 - the walk writing a prescan fact: E0596, since the walk holds the prescan
@@ -1424,18 +1424,16 @@ suite:
   barrier re-adds an earlier file's `[<AutoOpen>]` value
   (`a_self_open_after_a_barrier_re_adds_at_its_own_generation`) now fails on
   it;
-- the replayed fold raising none of its barriers: **passed the whole suite
-  and the sema corpus sweeps, and is not caught**. The corpus dump moves 945
-  lines under it, and the commits it adds are in FSharp.Core's own sources
-  resolved as one project, which no gate grades against FCS. In `printf.fs`,
-  `open Microsoft.FSharp.Core` inside that namespace replays a fold whose
-  `[<AutoOpen>] Operators` fragment hides names, so the referenced
-  FSharp.Core's operators must go stale behind its barrier. Without the
-  barrier, `+` commits to the referenced `Operators.(+)` where FCS binds the
-  project's own. The synthetic shapes probed (an earlier file's
-  `[<AutoOpen>]` module with an active pattern or an `extern`) do not
-  reach it. A test for it needs an implicitly opened name that a project
-  fragment redefines out of the walk's sight, as FSharp.Core's sources do;
+- the replayed fold raising none of its barriers:
+  `a_self_open_replays_the_barrier_of_an_untrusted_auto_open_fragment`. An
+  earlier file's `[<AutoOpen>]` fragment the fold may not trust, because a
+  later file declares a type spelled `AutoOpenAttribute` (as FSharp.Core's
+  own sources do), is a barrier with no name marks, so only the barrier
+  stales the `open H` before `open N`; without it the use commits to `H.x`;
+- the replayed entries written at the barriers' near side (`barriers_before`
+  as 0): `a_self_open_replays_entries_past_the_barriers_recorded_before_them`,
+  where an entry recorded past a fragment's `extern` barrier would be stale
+  and decline;
 - an unlisted contribution that stales nothing: `assembly_union_case_table`
   and `unmodelled_contributor_grid`;
 - a type's members filed under the block's header container instead of the
