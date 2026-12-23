@@ -401,15 +401,15 @@ surface supplies one name. The stage:
 
 - reads the namespace's types from the `types_by_namespace` index instead of
   scanning;
-- memoises the surfaces per namespace inside the env, cleared by the env's
-  `&mut` mutators (`mark_namespace_dropped_type`,
-  `mark_extension_surface_unknowable`), following its `OnceLock` caches;
+- memoises the surfaces per namespace inside the env, following its
+  `OnceLock` caches; an env is told what it lacks when it is built, before
+  any memo fills, so nothing clears them;
 - answers "does a surface supply `head`" from the memo, with no clone.
 
 **Oracle**: a property test holds the memo and the index to the uncached scan,
 kept as a test-only reference in the way #584's `TopLevelLookup::Scan` is.
-It covers every namespace of generated environments and includes a mutation
-after the memo has filled. Every gate is unchanged.
+It covers every namespace of generated environments, complete and lacking
+some reference, auto-open list or dropped type. Every gate is unchanged.
 
 **Expected**: −5% (measured with the memo and two query sites), more once the
 remaining callers borrow the memo instead of cloning it.
@@ -417,9 +417,7 @@ remaining callers borrow the memo instead of cloning it.
 **Measured**: resolve 2642.5 → 2499.1 instructions per byte (−5.4%),
 allocations 2.268 → 2.206 per byte; infer unchanged. `open_namespace_fold_surfaces`
 returns the memo's slice and `ValueSurface` borrows it; the two callers that
-keep surfaces past the query clone them. The fold reads none of what the
-`mark_*` mutators mark, so their reset is defensive: removing it moves no
-case of the property test.
+keep surfaces past the query clone them.
 
 ### Stage 3: the name table, with the walk's container ids as its first consumer
 
@@ -596,8 +594,9 @@ while those two share `PathSet`, so 5c lands first.
   `dropped_type_namespace_prefixes` are `PathIdSet`s; `auto_open_modules` and
   `auto_open_module_paths` are `PathMap`s. Each interns as it is filled, which
   is the rest of the seed. `interned_count` leaves the seed out (the env
-  records the table's size once its indexes are built and again after
-  `mark_namespace_dropped_type`), so the LSP's cap bounds what folds add, as
+  records the table's size once its indexes are built and again after it
+  interns the namespaces of the types its host dropped), so the LSP's cap
+  bounds what folds add, as
   D2 intends.
 - **Keys at the query.** A query takes a `PathKey { id, text }` and a
   `NameKey { id, text }`: the id answers it, and the text is what the caller
