@@ -705,6 +705,11 @@ pub struct CoreRow {
     pub file: &'static str,
     /// The written path; its last identifier is the one graded.
     pub path: &'static str,
+    /// The FSharp.Core namespace of the module the path names there.
+    pub core_namespace: &'static str,
+    /// The declaration of the path's last name in `file`, where the project
+    /// has one: the text up to the name.
+    pub project_leaf: Option<&'static str>,
     /// What the row shows.
     pub what: &'static str,
 }
@@ -718,36 +723,48 @@ pub const CORE_ROWS: [CoreRow; 6] = [
         key: "core:List.rev/enclosing",
         file: "HeadCoreEnclosing.fs",
         path: "List.rev",
+        core_namespace: "Microsoft.FSharp.Collections",
+        project_leaf: None,
         what: "a project `module List` without `rev` in the enclosing namespace",
     },
     CoreRow {
         key: "core:List.rev/open",
         file: "HeadCoreOpen.fs",
         path: "List.rev",
+        core_namespace: "Microsoft.FSharp.Collections",
+        project_leaf: None,
         what: "a project `module List` without `rev` in an opened namespace",
     },
     CoreRow {
         key: "core:List.rev/inside",
         file: "HeadCoreInside.fs",
         path: "List.rev",
+        core_namespace: "Microsoft.FSharp.Collections",
+        project_leaf: None,
         what: "written inside a project `module List` without `rev`",
     },
     CoreRow {
         key: "core:Event.map/earlier-type",
         file: "HeadCoreEvent.fs",
         path: "Event.map",
+        core_namespace: "Microsoft.FSharp.Control",
+        project_leaf: None,
         what: "an earlier file's `type Event` in the enclosing namespace",
     },
     CoreRow {
         key: "core:Option.map/auto-open-without",
         file: "HeadCoreOptionWithout.fs",
         path: "Option.map",
+        core_namespace: "Microsoft.FSharp.Core",
+        project_leaf: None,
         what: "a `module Option` without `map` nested in this file's [<AutoOpen>] module",
     },
     CoreRow {
         key: "core:Option.map/auto-open-with",
         file: "HeadCoreOptionWith.fs",
         path: "Option.map",
+        core_namespace: "Microsoft.FSharp.Core",
+        project_leaf: Some("let "),
         what: "a `module Option` with its own `map` nested in this file's [<AutoOpen>] module",
     },
 ];

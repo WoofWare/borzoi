@@ -172,7 +172,19 @@ fn provider_of_fcs(
             _ => Err(format!("{file}:{}", decl.start)),
         };
     }
-    let leaf = AssemblyLeaf {
+    let leaf = leaf_of_fcs(u);
+    assembly_provider(cell, &leaf).ok_or_else(|| {
+        format!(
+            "{leaf:?} ({}, {})",
+            u.full_name.as_deref().unwrap_or("?"),
+            u.kind.as_deref().unwrap_or("?")
+        )
+    })
+}
+
+/// The assembly declaration FCS's record `u` names.
+fn leaf_of_fcs(u: &NormalisedProjectUse) -> AssemblyLeaf {
+    AssemblyLeaf {
         assembly: u.assembly.clone().unwrap_or_default(),
         namespace: u.declaring_namespace.clone().unwrap_or_default(),
         declaring: u
@@ -185,14 +197,7 @@ fn provider_of_fcs(
         // or type is not.
         in_module: u.value_kind.as_deref() != Some("member"),
         name: u.name.clone(),
-    };
-    assembly_provider(cell, &leaf).ok_or_else(|| {
-        format!(
-            "{leaf:?} ({}, {})",
-            u.full_name.as_deref().unwrap_or("?"),
-            u.kind.as_deref().unwrap_or("?")
-        )
-    })
+    }
 }
 
 /// The entity enclosing `h`, outermost-first chain's last but one.
@@ -212,38 +217,46 @@ fn provider_of_ours(
     sites: &LeafSites,
     res: Resolution,
 ) -> Result<Provider, String> {
-    let project_site = match res {
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => proj.item_def(res),
-        Resolution::Local(_) => proj
-            .file(probe_idx)
-            .resolved_def(res)
-            .map(|d| (probe_idx, d)),
-        _ => None,
-    };
-    if let Some((file_idx, def)) = project_site {
-        let key = (names[file_idx].clone(), usize::from(def.range.start()));
+    if let Some(key) = project_site(proj, names, probe_idx, res) {
         return match sites.get(&key) {
             Some((head, p)) if *head == cell.head => Ok(*p),
             _ => Err(format!("{}:{}", key.0, key.1)),
         };
     }
-    let declared = match res {
+    let leaf = leaf_of_ours(env, res).ok_or_else(|| format!("{res:?}"))?;
+    assembly_provider(cell, &leaf).ok_or_else(|| format!("{leaf:?}"))
+}
+
+/// The file name and byte offset of the project declaration `res`, an answer
+/// in file `idx`, names.
+fn project_site(
+    proj: &ResolvedProject,
+    names: &[String],
+    idx: usize,
+    res: Resolution,
+) -> Option<(String, usize)> {
+    let (file, def) = match res {
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => proj.item_def(res)?,
+        Resolution::Local(_) => (idx, proj.file(idx).resolved_def(res)?),
+        _ => return None,
+    };
+    Some((names[file].clone(), usize::from(def.range.start())))
+}
+
+/// The assembly declaration our answer `res` names.
+fn leaf_of_ours(env: &AssemblyEnv, res: Resolution) -> Option<AssemblyLeaf> {
+    let (owner, name) = match res {
         Resolution::Member { parent, idx } => {
-            Some((parent, env.member_display_name(parent, idx).to_string()))
+            (parent, env.member_display_name(parent, idx).to_string())
         }
         Resolution::UnionCase { union, case } => {
-            Some((union, env.union_case_name(union, case).to_string()))
+            (union, env.union_case_name(union, case).to_string())
         }
-        Resolution::Entity(h) => {
-            parent_of(env, h).map(|parent| (parent, env.entity(h).name.clone()))
-        }
-        _ => None,
-    };
-    let Some((owner, name)) = declared else {
-        return Err(format!("{res:?}"));
+        Resolution::Entity(h) => (parent_of(env, h)?, env.entity(h).name.clone()),
+        _ => return None,
     };
     let chain = env.enclosing_chain_from_root(owner).unwrap_or_default();
-    let leaf = AssemblyLeaf {
+    Some(AssemblyLeaf {
         assembly: env.entity(owner).assembly.name.clone(),
         namespace: chain
             .first()
@@ -252,8 +265,7 @@ fn provider_of_ours(
         declaring: chain.iter().map(|h| env.entity(*h).name.clone()).collect(),
         in_module: env.entity(owner).kind == EntityKind::Module,
         name,
-    };
-    assembly_provider(cell, &leaf).ok_or_else(|| format!("{leaf:?}"))
+    })
 }
 
 /// The issue a wrong commit is a symptom of. An earlier file's module read
@@ -412,32 +424,38 @@ fn our_verdict(
     (verdict, true)
 }
 
-/// Where an answer to a [`head_corpus::CoreRow`] comes from: FSharp.Core,
-/// the project, or something else, spelt out.
-fn core_origin_of_fcs(u: &NormalisedProjectUse) -> String {
-    match (&u.decl, u.assembly.as_deref()) {
-        (Some(_), _) => "project".to_string(),
-        (None, Some("FSharp.Core")) => "core".to_string(),
-        (None, other) => format!("{other:?}:{}", u.full_name.as_deref().unwrap_or("?")),
-    }
-}
-
-fn core_origin_of_ours(env: &AssemblyEnv, res: Resolution) -> String {
-    match res {
-        Resolution::Item(_) | Resolution::Local(_) | Resolution::EarlierFileType { .. } => {
+/// Where an answer to `row` comes from: `core` for the function of
+/// FSharp.Core's own module the path names, `project` for the project's own
+/// declaration of it, or anything else, spelt out.
+fn core_origin(
+    row: &head_corpus::CoreRow,
+    src: &str,
+    site: Option<(String, usize)>,
+    leaf: Option<AssemblyLeaf>,
+) -> String {
+    let (head, name) = row.path.split_once('.').expect("a two-segment path");
+    if let Some((file, at)) = site {
+        let ours = row.project_leaf.is_some_and(|before| {
+            src.find(&format!("{before}{name}"))
+                .is_some_and(|start| at == start + before.len())
+        });
+        return if file == row.file && ours {
             "project".to_string()
+        } else {
+            format!("project:{file}:{at}")
+        };
+    }
+    match leaf {
+        Some(leaf)
+            if leaf.assembly == "FSharp.Core"
+                && leaf.namespace == row.core_namespace
+                && leaf.in_module
+                && leaf.declaring == [format!("{head}Module")]
+                && leaf.name == name =>
+        {
+            "core".to_string()
         }
-        Resolution::Member { parent: h, .. }
-        | Resolution::Entity(h)
-        | Resolution::UnionCase { union: h, .. } => {
-            let asm = &env.entity(h).assembly.name;
-            if asm == "FSharp.Core" {
-                "core".to_string()
-            } else {
-                format!("{asm}:{}", env.entity_full_name(h))
-            }
-        }
-        Resolution::Deferred(_) | Resolution::Unresolved => unreachable!("not a commit"),
+        other => format!("{other:?}"),
     }
 }
 
@@ -466,7 +484,14 @@ fn grade_core_row(
         .uses
         .iter()
         .filter(|u| !u.is_from_definition && u.end == end && u.start >= start && u.name == leaf)
-        .map(core_origin_of_fcs)
+        .map(|u| {
+            let site = u.decl.as_ref().map(|decl| {
+                let file = decl.file.file_name().unwrap_or_default();
+                (file.to_string_lossy().into_owned(), decl.start)
+            });
+            let leaf = site.is_none().then(|| leaf_of_fcs(u));
+            core_origin(row, src, site, leaf)
+        })
         .collect();
     theirs.sort();
     theirs.dedup();
@@ -485,7 +510,14 @@ fn grade_core_row(
     let mut ours: Vec<String> = answers
         .iter()
         .filter(|r| !matches!(r, Resolution::Deferred(_) | Resolution::Unresolved))
-        .map(|r| core_origin_of_ours(env, *r))
+        .map(|r| {
+            core_origin(
+                row,
+                src,
+                project_site(proj, names, idx, *r),
+                leaf_of_ours(env, *r),
+            )
+        })
         .collect();
     ours.sort();
     ours.dedup();

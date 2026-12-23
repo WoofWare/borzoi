@@ -55,7 +55,7 @@
 
 use borzoi_assembly::{
     Access, AssemblyIdentity, Entity, EntityKind, FSharpConstraints, MemberMeasures, Nullability,
-    TypeParameter, UnionCases, Variance, Version,
+    TypeParameter, TypeRef, UnionCases, Variance, Version,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
@@ -1062,6 +1062,36 @@ pub struct EntityShape {
     access: String,
     is_auto_open: bool,
     is_require_qualified_access: bool,
+    base_type: Option<BaseShape>,
+}
+
+/// The type an entity extends: its assembly's name, namespace, name and
+/// argument count, which say how far a lookup can walk its base chain.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct BaseShape {
+    assembly: Option<String>,
+    namespace: Vec<String>,
+    name: String,
+    type_args: usize,
+}
+
+fn base_shape(base: &TypeRef) -> BaseShape {
+    let TypeRef::Named {
+        assembly,
+        namespace,
+        name,
+        type_args,
+        ..
+    } = base
+    else {
+        panic!("a base type is a named type, not {base:?}");
+    };
+    BaseShape {
+        assembly: assembly.as_ref().map(|a| a.name.clone()),
+        namespace: namespace.clone(),
+        name: name.clone(),
+        type_args: type_args.len(),
+    }
 }
 
 /// The [`EntityShape`] of `e` and of everything nested in it.
@@ -1079,6 +1109,7 @@ pub fn entity_shapes(e: &Entity) -> Vec<EntityShape> {
             access: format!("{:?}", e.access),
             is_auto_open: e.is_auto_open,
             is_require_qualified_access: e.is_require_qualified_access,
+            base_type: e.base_type.as_ref().map(base_shape),
         });
         for n in &e.nested_types {
             walk(n, root, &path, out);
@@ -1128,6 +1159,27 @@ fn type_parameter(index: usize) -> TypeParameter {
     }
 }
 
+/// `System.Object`, as the fixtures' compiled classes and modules name their
+/// base.
+fn system_object() -> TypeRef {
+    TypeRef::Named {
+        assembly: Some(AssemblyIdentity {
+            name: "System.Runtime".to_string(),
+            version: Version {
+                major: 0,
+                minor: 0,
+                build: 0,
+                revision: 0,
+            },
+            public_key_token: None,
+        }),
+        namespace: vec!["System".to_string()],
+        name: "Object".to_string(),
+        type_args: vec![],
+        segment_arities: vec![0],
+    }
+}
+
 /// One entity as the projection gives an F# class (`kind` `Class`) or module
 /// (`kind` `Module`, sealed) of `name` at `arity` in `namespace` — `[]` for a
 /// nested one — of assembly `asm`, with no members.
@@ -1160,7 +1212,7 @@ pub fn entity(
         access: Access::Public,
         is_sealed: kind == EntityKind::Module,
         generic_parameters: (0..arity).map(type_parameter).collect(),
-        base_type: None,
+        base_type: matches!(kind, EntityKind::Class | EntityKind::Module).then(system_object),
         interfaces: vec![],
         members: vec![],
         skipped_members: vec![],
