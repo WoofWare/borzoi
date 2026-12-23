@@ -9186,55 +9186,54 @@ let private quoteUtf16 (text: string) : string =
         if c < ' ' || c > '~' || c = '"' || c = '\\' then sprintf "\\u%04X" (int c) else string c
     "\"" + String.collect escape text + "\""
 
-/// What an attribute is given, as FCS evaluates it (`evalFSharpAttribArg`,
-/// `AttributeChecking.fs`): its .NET type and value, a float's by its bits. No
-/// two values FCS tells apart are written alike, but that a type is written
-/// as `renderTypeCanonical` renders it.
-let rec private attributeValue (value: objnull) : string =
+/// The value `value` an attribute is given, as FCS evaluates it
+/// (`evalFSharpAttribArg`, `AttributeChecking.fs`), where F# takes a `t`. No
+/// two values of one `t` are written alike, a float's bits included, but that
+/// a type is written as `renderTypeCanonical` renders it.
+///
+/// Fails for a number or an array passed as an `obj`: an enumeration's value
+/// evaluates to its number and an array to its elements, so what was passed
+/// is lost.
+let rec private attributeValue (t: FSharpType) (value: objnull) : string =
+    let t = t.StripAbbreviations()
+    let isObj = t.HasTypeDefinition && t.TypeDefinition.TryFullName = Some "System.Object"
     match value with
     | null -> "null"
     | :? FSharpType as t -> "typeof " + renderTypeCanonical t
-    | :? (objnull[]) as elements -> "[" + String.concat "; " (Array.map attributeValue elements) + "]"
     | :? string as s -> "String " + quoteUtf16 s
     | :? char as c -> "Char " + quoteUtf16 (string c)
+    | :? bool as b -> if b then "Boolean true" else "Boolean false"
     | :? double as d -> sprintf "Double 0x%016X" (BitConverter.DoubleToInt64Bits d)
     | :? single as d -> sprintf "Single 0x%08X" (BitConverter.SingleToInt32Bits d)
-    | other ->
-        match other with
-        | :? bool
-        | :? sbyte
-        | :? byte
-        | :? int16
-        | :? uint16
-        | :? int
-        | :? uint32
-        | :? int64
-        | :? uint64 ->
-            other.GetType().Name + " " + Convert.ToString(other, Globalization.CultureInfo.InvariantCulture)
-        | _ -> failwithf "check-currencies: an attribute's argument is a %s" (other.GetType().FullName)
+    | _ when isObj ->
+        failwith
+            "check-currencies: a field's attribute is given a number or an array as an `obj`, and FCS does not say of what type"
+    | :? (objnull[]) as elements ->
+        "["
+        + String.concat "; " (Array.map (attributeValue t.GenericArguments.[0]) elements)
+        + "]"
+    | number -> string number
 
-/// An attribute of a field: its type; its arguments by position and by name,
-/// each by its type and value; and FCS's text of it. `Arguments` is `null`
-/// where FCS evaluates one of them to nothing, as it does `typedefof<_>`, and
-/// raises. Neither the arguments nor the text says all: an enumeration's value
-/// passed as an `obj` evaluates to its number, and the text rounds a float and
-/// leaves a string's quotes as they are.
+/// An attribute of a field: its type, and its arguments by position and by
+/// name, each by the type F# takes and its value (`attributeValue`).
+///
+/// Fails where FCS does not evaluate an argument, as it does not
+/// `typedefof<_>`.
 let private currencyAttribute (a: FSharpAttribute) =
     let argument (name: string) (t: FSharpType) (value: objnull) =
-        {| Name = name; Type = renderTypeCanonical t; Value = attributeValue value |}
-    let given =
+        {| Name = name; Type = renderTypeCanonical t; Value = attributeValue t value |}
+    let positional, named =
         try
-            Some(List.ofSeq a.ConstructorArguments, List.ofSeq a.NamedArguments)
-        with _ ->
-            None
+            List.ofSeq a.ConstructorArguments, List.ofSeq a.NamedArguments
+        with e ->
+            failwithf
+                "check-currencies: FCS does not evaluate an argument of a field's attribute `%s`: %s"
+                a.AttributeType.FullName
+                e.Message
     {| Type = a.AttributeType.FullName
-       Text = a.Format FSharpDisplayContext.Empty
        Arguments =
-        match given with
-        | None -> null
-        | Some(positional, named) ->
-            [| for t, value in positional -> argument "" t value
-               for t, name, _, value in named -> argument name t value |] |}
+        [| for t, value in positional -> argument "" t value
+           for t, name, _, value in named -> argument name t value |] |}
 
 /// A field of a record, a union case or a class, in a `Definitions` record,
 /// with the attributes F# puts on it and on the property made for it, each in
@@ -9483,9 +9482,10 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     all (#1713).
 ///
 /// Fails, as every `file-batch` kind does, when the check itself cannot be
-/// read: no implementation file, a typed tree FCS cannot convert, or a name
+/// read: no implementation file, a typed tree FCS cannot convert, a name
 /// FCS made that does not stand where its signature or full name is taken to
-/// hold it.
+/// hold it, or a field's attribute given an argument FCS does not say in full
+/// (`currencyAttribute`).
 let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSharpCheckFileResults) : string =
     let errors, others =
         checkResults.Diagnostics

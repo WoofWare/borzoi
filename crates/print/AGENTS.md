@@ -128,7 +128,10 @@ more parameters in one group, one class of member FCS cannot convert a use
 of, as a union with a null case and compiler-made equality does
 (`print_roundtrip::check_refusal` holds which texts; #1702, #1703 and #1713
 are what the refusal leaves, the last two texts the oracle gives no answer
-for); a refused file fails the sweep, and no file the lowering keeps whole is
+for). It also refuses a text whose field has an attribute given an argument
+FCS does not say in full, a number or an array passed as an `obj` or a
+`typedefof`, and tells every other two arguments of `check_level`'s table
+apart. A refused file fails the sweep, and no file the lowering keeps whole is
 one. It pins the differences that stand, so a printer or
 lowering change that moves a file's line shows there: a line that becomes
 `same` is a fix, any other movement is to be explained.

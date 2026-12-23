@@ -35,6 +35,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::corpus::lower_whole;
+use super::panic_message;
 use crate::common::{catch_unwind_silent, fcs_check_currencies, par_map};
 
 /// A currency of a check that reports no error, other than its warnings: a
@@ -1126,10 +1127,10 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
 }
 
 /// What a field's attribute is applied to, in an attribute whose constructors
-/// and settable members take each: each is another program than every other.
+/// and settable members take each ([`field_attributed`]): each is another
+/// program than every other.
 const FIELD_ATTRIBUTE_ARGUMENTS: &[&str] = &[
     "",
-    "(null)",
     "(true)",
     "(false)",
     "(1y)",
@@ -1138,6 +1139,7 @@ const FIELD_ATTRIBUTE_ARGUMENTS: &[&str] = &[
     "(1us)",
     "(1)",
     "(2)",
+    "(-1)",
     "(1u)",
     "(1L)",
     "(1UL)",
@@ -1166,8 +1168,6 @@ const FIELD_ATTRIBUTE_ARGUMENTS: &[&str] = &[
     "(typeof<int>)",
     "(typeof<string>)",
     "(typeof<int list>)",
-    "(typedefof<int list>)",
-    "(typedefof<int option>)",
     "([| 1 |])",
     "([| 1; 1 |])",
     "([| \"1\" |])",
@@ -1181,26 +1181,75 @@ const FIELD_ATTRIBUTE_ARGUMENTS: &[&str] = &[
     "(1, Q = 1)",
     "(P = 1)",
     "(P = 1, Q = 1)",
+    "(null, 1, 1)",
+    "(\"1\", 1, 1)",
+    "('1', 1, 1)",
+    "(true, 1, 1)",
+    "(1.0, 1, 1)",
+    "(1.0f, 1, 1)",
+    "(typeof<int>, 1, 1)",
+    "(Os = [| \"1\" |])",
+    "(Os = [| '1' |])",
+];
+
+/// What the same attribute may be applied to that FCS does not say in full:
+/// it gives an enumeration's value or an array passed as an `obj` without its
+/// type, and does not evaluate `typedefof`.
+const FIELD_ATTRIBUTE_ARGUMENTS_REFUSED: &[&str] = &[
+    "(1, 1, 1)",
+    "(System.DayOfWeek.Monday, 1, 1)",
+    "(enum<System.DayOfWeek> 1, 1, 1)",
+    "([| 1 |], 1, 1)",
+    "([| \"1\" |], 1, 1)",
+    "(Os = [| 1 |])",
+    "(Os = [| \"1\"; System.DayOfWeek.Monday |])",
+    "(typedefof<int list>)",
+    "(typedefof<int list>, 1, 1)",
 ];
 
 /// A record whose field has an attribute applied to `argument`.
 fn field_attributed(argument: &str) -> String {
+    let constructors: String = [
+        "x: bool",
+        "x: sbyte",
+        "x: byte",
+        "x: int16",
+        "x: uint16",
+        "x: int",
+        "x: uint32",
+        "x: int64",
+        "x: uint64",
+        "x: float32",
+        "x: float",
+        "x: char",
+        "x: string",
+        "x: System.DayOfWeek",
+        "x: System.ConsoleColor",
+        "x: System.Type",
+        "x: int[]",
+        "x: string[]",
+        "x: int, y: int",
+        "x: obj, y: int, z: int",
+    ]
+    .iter()
+    .map(|parameters| format!("    new({parameters}) = AAttribute()\n"))
+    .collect();
     format!(
         "\
-type AAttribute(x: obj, y: obj) =
+type AAttribute() =
     inherit System.Attribute()
-    new() = AAttribute(null, null)
-    new(x: obj) = AAttribute(x, null)
-    member val P = 0 with get, set
+{constructors}    member val P = 0 with get, set
     member val Q = 0 with get, set
+    member val Os: obj[] = null with get, set
 type R = {{ [<A{argument}>] F: int }}
 "
     )
 }
 
-/// No two of [`FIELD_ATTRIBUTE_ARGUMENTS`] have one record.
+/// No two of [`FIELD_ATTRIBUTE_ARGUMENTS`] have one record, and the oracle
+/// refuses each of [`FIELD_ATTRIBUTE_ARGUMENTS_REFUSED`] for the attribute.
 #[test]
-fn a_field_attributes_arguments_are_told_apart() {
+fn a_field_attributes_arguments_are_told_apart_or_refused() {
     let records = par_map(FIELD_ATTRIBUTE_ARGUMENTS.len(), |i| {
         let argument = FIELD_ATTRIBUTE_ARGUMENTS[i];
         match check(&field_attributed(argument), SourceKind::File) {
@@ -1220,6 +1269,18 @@ fn a_field_attributes_arguments_are_told_apart() {
             }
         }
     }
+    let refused = par_map(FIELD_ATTRIBUTE_ARGUMENTS_REFUSED.len(), |i| {
+        let argument = FIELD_ATTRIBUTE_ARGUMENTS_REFUSED[i];
+        let text = field_attributed(argument);
+        match catch_unwind_silent(|| check(&text, SourceKind::File)) {
+            Ok(answer) => Some(format!("{argument} is not refused: {answer:?}")),
+            Err(panic) => {
+                let why = panic_message(&*panic);
+                (!why.contains("s attribute")).then(|| format!("{argument} is refused for: {why}"))
+            }
+        }
+    });
+    wrong.extend(refused.into_iter().flatten());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
