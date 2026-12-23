@@ -1370,8 +1370,8 @@ impl<'src> Parser<'src> {
     /// — used at every "top of an expression" context (file top, module
     /// decl body, infix RHS via [`Parser::is_expr_start_at`], paren-expr
     /// body, tuple element start). Defers to [`raw_starts_minus_expr`]:
-    /// atomic starters plus minus-level prefixes (`-`, `+`, `&`, `&&`,
-    /// `%`, `%%`, `+.`, `-.`).
+    /// atomic starters plus minus-level prefixes (`&`, `&&`, `MINUS`, and
+    /// every `PLUS_MINUS_OP`, `PERCENT_OP` and `INFIX_AT_HAT_OP`).
     ///
     /// Arg-position uses a *narrower* check ([`Parser::peek_starts_app_arg`]):
     /// only atomic + ADJACENT_PREFIX_OP, since `f - x` is infix
@@ -1467,17 +1467,17 @@ impl<'src> Parser<'src> {
             // the virtual surfaces, so recognise `do e` as an expression starter
             // (a module-level decl via `EXPR_DECL`, a sequence/CE-body element,
             // a paren body). Dispatched in `parse_minus_expr`. The `do` of a
-            // `while`/`for` loop never reaches this predicate: that condition is
-            // parsed by `parse_expr`, which terminates *before* the `do` (the
-            // `do` is no tuple/range/infix/app-arg continuation), and the loop's
-            // own `parse_do_block_body` then claims the `Virtual::Do`.
+            // `while`/`for` loop reaches this predicate only when the condition
+            // ends in an infix operator, whose operand it then is (as in FCS).
+            // Otherwise the condition's `parse_expr` terminates *before* the
+            // `do` (the `do` is no tuple/range/app-arg continuation), and the
+            // loop's own `parse_do_block_body` then claims the `Virtual::Do`.
             Some((Ok(FilteredToken::Virtual(Virtual::Do)), _)) => true,
             // `Virtual::Binder` — LexFilter's rewrite of `Token::LetBang`/
             // `UseBang` in a block-let `CtxtLetDecl`. Like `do!`, only the
             // virtual surfaces, so recognise `let!`/`use!` as an expression
-            // starter (CE body, etc.). The non-block raw-`BINDER` form is not
-            // an expr starter here (it isn't parsed yet — see
-            // `parse_minus_expr`). `Virtual::AndBang` is deliberately *not*
+            // starter (CE body, etc.); the raw form is the arm below.
+            // `Virtual::AndBang` is deliberately *not*
             // here: an `and!` only continues an open binder group, never
             // starting a fresh expression.
             Some((Ok(FilteredToken::Virtual(Virtual::Binder)), _)) => true,

@@ -605,6 +605,11 @@ fn non_block_bang_binders_parse_with_in() {
         "let r = m + let! y = m in y\n",
         "let r = m + use! y = m in y\n",
         "let r = m + let! x = a in and! y = b in x\n",
+        // The raw head's `in` may be followed by a line break (`IN
+        // opt_OBLOCKSEP`, `pars.fsy:4607`).
+        "let r =\n    a + let! x = m in\n    x\n",
+        // An operand on the line after its operator is `Virtual::Binder`.
+        "let r =\n    a +\n    let! x = m in x\n",
     ] {
         let parsed = parse(source);
         assert!(parsed.errors.is_empty(), "{source:?}: {:?}", parsed.errors);
@@ -631,6 +636,10 @@ fn non_block_bang_binders_parse_with_in() {
         "let r = m + let! x = a in and! y = b\n          x\n",
         "let r = - let! x = a in x\n",
         "let r = - use! x = a in x\n",
+        // A raw `and!`'s `in` takes no line break after it (`AND_BANG … IN
+        // moreBinders`, `pars.fsy:4209`).
+        "let r =\n    a + let! x = m in and! y = n in\n    x\n",
+        "async {\n    foo (); let! x = a in and! y = b in\n    return x\n}\n",
     ] {
         let parsed = parse(source);
         assert!(
@@ -3550,7 +3559,7 @@ fn try_with_is_not_try_finally() {
 /// (`pars.fsy:370`), so the bare `assert` reduces, FCS reports FS0590 at the
 /// keyword, and the operator is read as infix. A token LexFilter rewrites to
 /// `ADJACENT_PREFIX_OP` (`-y`), and an operator with no infix production
-/// (`&`, `!`, `~~~`), is shifted into `ASSERT declExpr` as before. Measured
+/// (`&`, `!`, `~~~`), is shifted into `ASSERT declExpr`. Measured
 /// with `fcs-dump ast` (issue 1500).
 #[test]
 fn assert_before_spaced_infix_operator_is_bare() {
@@ -3603,6 +3612,54 @@ fn assert_before_spaced_infix_operator_is_bare() {
             assert_expr.text().to_string(),
             format!("assert {op}"),
             "{source:?}"
+        );
+    }
+}
+
+/// A loop whose condition ends in an infix operator: the operator takes the
+/// loop's own `do` as its operand (`declExpr` takes `ODO`, `pars.fsy:4694`), so
+/// the `DO_EXPR` sits under the infix application inside the loop's condition,
+/// and the loop then has no `do` of its own. FCS rejects every form here
+/// (`diff_loop_condition_ending_in_operator_before_do`), and so do we, keeping
+/// the declaration after the loop.
+#[test]
+fn loop_condition_ending_in_operator_takes_the_do_as_operand() {
+    for source in [
+        "while a + do () do ()\nlet after = 2\n",
+        "while a + do ()\nlet after = 2\n",
+        "for x in a + do () do ()\nlet after = 2\n",
+        "for x in a + do ()\nlet after = 2\n",
+        "let f () =\n    while a + do ()\n    1\nlet after = 2\n",
+    ] {
+        let parsed = parse(source);
+        assert!(!parsed.errors.is_empty(), "{source:?} must be rejected");
+        assert_lossless(source, &parsed);
+        let tree = debug_tree(&parsed.root);
+        let operand = parsed
+            .root
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::DO_EXPR)
+            .unwrap_or_else(|| panic!("{source:?} has no DO_EXPR:\n{tree}"));
+        let app = operand.parent().expect("a parent");
+        assert_eq!(app.kind(), SyntaxKind::APP_EXPR, "{source:?}:\n{tree}");
+        assert_eq!(
+            app.first_child().map(|n| n.kind()),
+            Some(SyntaxKind::INFIX_APP_EXPR),
+            "{source:?}:\n{tree}"
+        );
+        assert!(
+            matches!(
+                app.parent().map(|n| n.kind()),
+                Some(SyntaxKind::WHILE_EXPR | SyntaxKind::FOR_EACH_EXPR)
+            ),
+            "{source:?}: the operand is not in the loop's condition:\n{tree}"
+        );
+        let module = parsed.root.first_child().expect("a module");
+        assert!(
+            module
+                .children()
+                .any(|d| d.kind() == SyntaxKind::LET_DECL && d.text().to_string().contains("after")),
+            "{source:?} lost `let after`:\n{tree}"
         );
     }
 }

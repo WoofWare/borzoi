@@ -139,9 +139,11 @@ impl<'src> Parser<'src> {
         // here (a virtual at expression-start position), not via the raw-token
         // match below. At module level this is reached through `parse_module_decl`
         // → `parse_expr` (the `EXPR_DECL` path); in a sequence body it is one
-        // `Sequential` element. (The `do` of a `while`/`for` loop never reaches
-        // this dispatch — `parse_do_block_body` claims that `Virtual::Do`
-        // directly, after the condition's `parse_expr` has already stopped.)
+        // `Sequential` element. (The `do` of a `while`/`for` loop reaches this
+        // dispatch only when the condition ends in an infix operator, whose
+        // operand it then is, as in FCS; otherwise `parse_do_block_body` claims
+        // that `Virtual::Do` directly, after the condition's `parse_expr` has
+        // already stopped.)
         // FCS rejects `- do …` / `& do …` at the grammar level (a `declExpr`,
         // not a `minusExpr` operand); like `do!` above, the prefix-operand path
         // accepts it leniently (an error-recovery tree, no panic), since `do` is
@@ -156,9 +158,11 @@ impl<'src> Parser<'src> {
         }
         // `let! p = e [in/⏎] body` (and `use!`). In a block (a CE body, a
         // parenthesised `(let! x = m in x)`, where LexFilter opens one after
-        // the `(`) LexFilter rewrites the keyword to `Virtual::Binder` with the
-        // same `CtxtLetDecl` offside scaffolding as plain `let`. Where it gives
-        // no block (an infix RHS `e + let! …`, a `match` guard `when let! …`)
+        // the `(`, or an infix RHS on the line after its operator, where it
+        // opens one after the operator) LexFilter rewrites the keyword to
+        // `Virtual::Binder` with the same `CtxtLetDecl` offside scaffolding as
+        // plain `let`. Where it gives no block (an infix RHS on the operator's
+        // own line `e + let! …`, a `match` guard `when let! …`)
         // the keyword stays a raw `Token::LetBang`/`UseBang`: FCS's `BINDER …
         // IN …` production (`pars.fsy:4607`), which needs its `in`, as each raw
         // `and!` follower does (`parse_let_or_use_bang` reports a missing one).
@@ -209,9 +213,7 @@ impl<'src> Parser<'src> {
         // keyword to `Let` (the block form keeps `Use`), which our text-based
         // `is_use` can't reproduce without misrepresenting the source — so a
         // non-block `use … in` operand stays a rare deferred divergence rather
-        // than a wrong-AST one. The bang forms (`let!`/`use!`) are likewise not
-        // dispatched (deferred reject-without-panic,
-        // `non_block_bang_binders_reject_without_panicking`).
+        // than a wrong-AST one.
         if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Let)), _))) {
             self.parse_let_or_use_expr();
             return;
@@ -311,8 +313,9 @@ impl<'src> Parser<'src> {
                     return;
                 }
                 // `^expr` — the from-end index/slice prefix (FCS's `minusExpr:
-                // INFIX_AT_HAT_OP minusExpr` with the op exactly `^`,
-                // `pars.fsy:5143`, → `SynExpr.IndexFromEnd`). A `minusExpr`-level
+                // INFIX_AT_HAT_OP minusExpr`, `pars.fsy:5143`, →
+                // `SynExpr.IndexFromEnd`; every spelling but `^` also reports
+                // FS1208, see [`op_text_is_at_hat`]). A `minusExpr`-level
                 // prefix, so it is valid wherever a `minusExpr` is (an index bound
                 // `arr.[^1]`, but also a plain `let i = ^1` or `[ ^1 ]`); the
                 // prefix-operand recursion re-enters here. Only a leading `^` (no
@@ -394,10 +397,7 @@ impl<'src> Parser<'src> {
             }
         }
         // MINUS | PLUS_MINUS_OP | PERCENT_OP — emit `APP_EXPR > [op-as-long-ident, operand]`
-        // matching FCS's `mkSynPrefix`/`mkSynOperator` shape. Only the
-        // exact eligible operator-text set listed in
-        // [`Parser::op_is_minus_expr_prefix`] qualifies — `-_op`, `-/`,
-        // etc. are explicitly excluded by FCS's grammar carve-out.
+        // matching FCS's `mkSynPrefix`/`mkSynOperator` shape.
         if self.op_is_minus_expr_prefix() {
             let op = match self.peek() {
                 Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) => *text,
@@ -1506,9 +1506,15 @@ impl<'src> Parser<'src> {
             // consumes the operator (`a && let x = e in b`). `parse_minus_expr`
             // dispatches it. (`use` is excluded — see that dispatch's note.)
             Some((Ok(FilteredToken::Raw(Token::Let)), _)) => true,
-            // A raw `let!`/`use!` with an explicit `in` as the infix RHS (`m +
-            // let! x = a in x`), kept symmetric with `peek_is_expr_start`'s arm.
+            // A raw `let!`/`use!` with an explicit `in` as the infix RHS on the
+            // operator's own line (`m + let! x = a in x`), kept symmetric with
+            // `peek_is_expr_start`'s arm.
             Some((Ok(FilteredToken::Raw(Token::LetBang | Token::UseBang)), _)) => true,
+            // `Virtual::Binder` — a `let!`/`use!` infix RHS on the line after
+            // its operator, `a +⏎    let! x = m in x`: LexFilter pushes a
+            // SeqBlock after an infix token that ends its line, so the binder
+            // is `OBINDER`, as the `Virtual::Let` arm below has it for `let`.
+            Some((Ok(FilteredToken::Virtual(Virtual::Binder)), _)) => true,
             // `...e` — FCS reads `DOT_DOT_DOT declExpr` as an operand too
             // (`1 + ...x`), reporting FS3902 and dropping it (see
             // [`Parser::parse_misplaced_spread`]).

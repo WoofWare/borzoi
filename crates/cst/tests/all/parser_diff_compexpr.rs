@@ -1109,9 +1109,12 @@ fn diff_ast_do_and_do_bang_operands() {
     }
 }
 
-/// A loop whose condition ends in an operator: the infix gate now takes the
-/// loop's own `do` as the operand. Held to FCS's verdict (and tree, where it
-/// accepts), with a declaration after.
+/// A loop whose condition ends in an operator: the infix gate takes the loop's
+/// own `do` as the operand, so the loop has no `do` (or, with a second `do` on
+/// the same line, that `do` lands inside the first one's block). FCS rejects
+/// every form, and so must we. Where the `do` lands, and that `let after`
+/// survives, is pinned by the unit test
+/// `loop_condition_ending_in_operator_takes_the_do_as_operand`.
 #[test]
 fn diff_loop_condition_ending_in_operator_before_do() {
     for source in [
@@ -1121,7 +1124,10 @@ fn diff_loop_condition_ending_in_operator_before_do() {
         "for x in a + do ()\nlet after = 2\n",
         "let f () =\n    while a + do ()\n    1\nlet after = 2\n",
     ] {
-        crate::common::assert_parse_verdicts_match(source);
+        assert!(
+            !crate::common::assert_parse_verdicts_match(source),
+            "FCS accepts {source:?}"
+        );
     }
 }
 
@@ -1141,14 +1147,18 @@ fn diff_ast_non_block_bang_binders_with_in() {
         "let v =\n    match m with\n    | _ when let! x = m in x -> 1\n",
         "let v = a + let! x = m in and! y = n in x\n",
         "let v = a + let! x = m in x\nlet after = 2\n",
+        "let v =\n    a + let! x = m in\n    x\n",
+        "let v =\n    a +\n    let! x = m in x\n",
+        "let v =\n    a +\n    use! x = m in x\nlet after = 2\n",
     ] {
         crate::common::assert_asts_match(source);
     }
 }
 
 /// Raw bang binders FCS rejects: one without its `in` (and an `and!` without
-/// its own), and one after a prefix operator, whose `minusExpr` operand takes
-/// no `declExpr`.
+/// its own), one after a prefix operator, whose `minusExpr` operand takes no
+/// `declExpr`, and a raw `and! … in` followed by a line break, which `AND_BANG
+/// … IN moreBinders` (`pars.fsy:4209`) has no separator for.
 #[test]
 fn diff_non_block_bang_binders_rejected() {
     for source in [
@@ -1157,6 +1167,8 @@ fn diff_non_block_bang_binders_rejected() {
         "let v = - let! x = m in x\n",
         "let v = - use! x = m in x\n",
         "let v = a + let! x = m\nlet after = 2\n",
+        "let v =\n    a + let! x = m in and! y = n in\n    x\n",
+        "let v =\n    async {\n        foo (); let! x = a in and! y = b in\n        return x\n    }\n",
     ] {
         assert!(
             !crate::common::assert_parse_verdicts_match(source),

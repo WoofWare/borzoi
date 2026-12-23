@@ -836,7 +836,8 @@ impl<'src> Parser<'src> {
     /// production omits them), so the bindings are parsed with
     /// `parse_binding_with_modifiers(false)`.
     ///
-    /// Caller must have verified `peek()` is `Virtual::Binder`.
+    /// Caller must have verified `peek()` is `Virtual::Binder` or a raw
+    /// `Token::LetBang`/`Token::UseBang`.
     pub(super) fn parse_let_or_use_bang(&mut self) {
         self.builder.start_node(SyntaxKind::LET_OR_USE_EXPR);
 
@@ -864,13 +865,24 @@ impl<'src> Parser<'src> {
         // follows, take another binding. That same `BlockSep` consumption is
         // *also* the body separator when the next token is not `and!` (the
         // offside form); the explicit-`in` form has no separating `BlockSep`.
+        //
+        // A raw `and!`'s `in` takes no `BlockSep` after it: `AND_BANG … IN
+        // moreBinders` (`pars.fsy:4209`) has no `opt_OBLOCKSEP`, unlike the raw
+        // head's `BINDER … IN opt_OBLOCKSEP moreBinders` (`pars.fsy:4607`), and
+        // no body starts with one. FCS reports a syntax error there.
+        let mut after_raw_and_bang = false;
         loop {
-            if matches!(
-                self.peek(),
-                Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _)),
-            ) {
+            if let Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), span)) = self.peek() {
+                if after_raw_and_bang {
+                    let span = span.clone();
+                    self.push_in_place_recovery_error(ParseError {
+                        message: "unexpected line break after a raw `and! … in` binding".to_string(),
+                        span,
+                    });
+                }
                 self.bump_into(SyntaxKind::ERROR);
             }
+            after_raw_and_bang = false;
             if matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::AndBang)), _)),
@@ -892,6 +904,7 @@ impl<'src> Parser<'src> {
                 self.parse_binding_with_modifiers(false);
                 self.require_raw_binder_in();
                 self.close_binder_binding();
+                after_raw_and_bang = true;
                 continue;
             }
             break;
@@ -2282,8 +2295,8 @@ impl<'src> Parser<'src> {
             // `match`/`do!`/… — not atomic) and the deferred `inherit`/`_` records
             // stay on the CE path; (2) [`Self::is_expr_start_at`] must agree the
             // head is a parseable start — notably its `(`-arm applies
-            // `raw_after_lparen_starts_expr`, so a `(` opening an unsupported body
-            // (`{ (let! …) }`) is *not* routed (it would otherwise reach
+            // `raw_after_lparen_starts_expr`, so a `(` opening a body that
+            // predicate refuses is *not* routed (it would otherwise reach
             // `parse_atomic_expr`'s `(` `unreachable!`); it stays a CE and errors
             // gracefully); (3) the nested-brace `{` head is excluded to avoid
             // recursing the brace disambiguation. A PREFIX_OP head (`!anchor`,

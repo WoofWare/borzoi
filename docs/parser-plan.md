@@ -260,8 +260,9 @@ carries a known leniency below F# 4.7; see "Known leniencies".)
   reports an error. The non-block plain `let … in` operand parses too. The
   non-block `use … in` operand stays a rare deferred divergence — FCS
   relabels its leading keyword to `Let`, which our text-based `is_use` can't
-  reproduce without misrepresenting the source — as does a module header's
-  attribute argument, where LexFilter gives no block at all (issue 1395).
+  reproduce without misrepresenting the source — in every position, a module
+  header's attribute argument (where LexFilter gives no block at all, and
+  `let!`/`use!` … `in` parse raw) included (issue 1395).
 - **Niche type-defn forms** — `SynMemberDefn.NestedType` (`static type …`
   inside a class); the narrow residual `SynTypeConstraint` gap
   `default 'a : t`.

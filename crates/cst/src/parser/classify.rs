@@ -411,7 +411,8 @@ fn byte_interp_lit_kind_for(tok: &Token<'_>) -> Option<SyntaxKind> {
 
 /// `true` if `tok` can lead a *minusExpr* (`pars.fsy:5141`) — every
 /// atomic starter plus the minus-level prefix forms (`AMP`, `AMP_AMP`,
-/// `MINUS`, `PLUS_MINUS_OP "+"/"+."/"-."`, `PERCENT_OP "%"/"%%"`). The
+/// `MINUS`, and every `PLUS_MINUS_OP` and `PERCENT_OP`, the class
+/// [`op_text_is_minus_expr_prefix`] tests). The
 /// minus-level prefixes ONLY start a *fresh* expression here (top of
 /// file, paren body, infix RHS, tuple element); they are NOT accepted in
 /// arg position — `f - x` is infix application, not `f (-x)` — which is
