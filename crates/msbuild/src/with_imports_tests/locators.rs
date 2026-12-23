@@ -8,7 +8,7 @@
 use super::*;
 use tempfile::TempDir;
 
-fn roots_resolver(
+pub(super) fn roots_resolver(
     locator_name: &'static str,
     roots: Vec<PathBuf>,
 ) -> impl Fn(&str) -> Result<SdkResolution, SdkResolveError> {
