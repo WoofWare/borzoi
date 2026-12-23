@@ -602,6 +602,10 @@ pub(super) fn raw_after_lparen_starts_expr(tok: &Token<'_>) -> bool {
         Token::RParen
             | Token::Let
             | Token::Use
+            // `(let! x = m in x)` — LexFilter opens a block after `(`, so the
+            // binder arrives as `Virtual::Binder`.
+            | Token::LetBang
+            | Token::UseBang
             | Token::Do
             // `(do! e)` — LexFilter opens a block after `(`, so the `do!`
             // arrives as `Virtual::DoBang`, which `parse_minus_expr` dispatches.

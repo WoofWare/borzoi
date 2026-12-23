@@ -254,13 +254,14 @@ we keep), we do **not** degrade to match it — that is a leniency, not a bug.
 `_`-rooted patterns (`_.M`, FCS's `UNDERSCORE DOT pathOp`, #8). The last
 carries a known leniency below F# 4.7; see "Known leniencies".)
 
-- **Non-block CE binders** — `let!`/`use!`/`and!` outside block position
-  (`(let! x = m in x)`, `when let! …`, an infix RHS `e + let! …`) arrive as a
-  raw `Token::LetBang`/`UseBang` and reject cleanly. Parsing the raw
-  `BINDER … IN` form is a follow-up slice. (The non-block plain `let … in`
-  operand parses today; the non-block `use … in` operand stays a rare deferred
-  divergence — FCS relabels its leading keyword to `Let`, which our text-based
-  `is_use` can't reproduce without misrepresenting the source.)
+- **Non-block `use … in` operand** — `let!`/`use!` with an explicit `in`
+  outside a block (`(let! x = m in x)`, `when let! …`, an infix RHS `e + let!
+  … in …`, raw `and! … in` followers) parse; a raw one without its `in`
+  reports an error. The non-block plain `let … in` operand parses too. The
+  non-block `use … in` operand stays a rare deferred divergence — FCS
+  relabels its leading keyword to `Let`, which our text-based `is_use` can't
+  reproduce without misrepresenting the source — as does a module header's
+  attribute argument, where LexFilter gives no block at all (issue 1395).
 - **Niche type-defn forms** — `SynMemberDefn.NestedType` (`static type …`
   inside a class); the narrow residual `SynTypeConstraint` gap
   `default 'a : t`.
