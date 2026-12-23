@@ -1170,3 +1170,43 @@ fn static_method_name_hover_shows_the_overload_via_inference() {
         "expected the String.Compare member, got:\n{body}"
     );
 }
+
+/// A buffer analysed alone reads no reference, so a use of the file's own
+/// `sqrt` after an `open` that could rebind it is not described as the
+/// file's (`sqrt : int`): FCS binds FSharp.Core's `sqrt` there (#1600). The
+/// hover says why instead.
+#[test]
+fn an_orphans_own_name_after_an_open_is_explained_not_described() {
+    let src = "let sqrt = 1\nopen Microsoft.FSharp.Core.Operators\nlet root = sqrt 4.0\n";
+    let (mut state, uri) = orphan_state(src);
+    let hover = run(&mut state, &uri, 2, 12).expect("an explanation");
+    let text = body(&hover);
+    assert!(!text.contains("sqrt : int"), "{text}");
+    assert!(text.contains("No definition available"), "{text}");
+    assert!(
+        text.contains("An `open` after this name's declaration"),
+        "{text}"
+    );
+}
+
+/// The near miss: with the `open` before the declaration, the use is the
+/// file's own `sqrt`, and hover describes it.
+#[test]
+fn an_orphans_own_name_declared_after_the_open_is_described() {
+    let src = "open Microsoft.FSharp.Core.Operators\nlet sqrt = 1\nlet root = sqrt 4.0\n";
+    let (mut state, uri) = orphan_state(src);
+    let hover = run(&mut state, &uri, 2, 12).expect("a description");
+    assert!(body(&hover).contains("sqrt : int"), "{}", body(&hover));
+}
+
+/// A binder whose type inference would read off a declined use is not
+/// described with that use's type: `abs` after the `open` may be
+/// FSharp.Core's, so `r` is not the file's `abs`'s `string`.
+#[test]
+fn an_orphans_binder_typed_from_a_declined_use_is_not_described_with_it() {
+    let src = "let abs (x: float) = \"s\"\nopen Microsoft.FSharp.Core.Operators\nlet r = abs 2.0\n";
+    let (mut state, uri) = orphan_state(src);
+    if let Some(hover) = run(&mut state, &uri, 2, 4) {
+        assert!(!body(&hover).contains("string"), "{}", body(&hover));
+    }
+}

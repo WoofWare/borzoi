@@ -12,9 +12,9 @@
 //!
 //! The reasons [`classify`] gives mirror sema's [`Resolution`] taxonomy
 //! one-for-one, so the classifier is a total, side-effect-free function of the
-//! resolution at the cursor. One more comes from what only the project's
-//! references know: why the env sema read was incomplete
-//! ([`DefinitionUnavailable::in_env`]). The classifier never claims
+//! resolution at the cursor. The rest come from what only the env sema read
+//! knows ([`DefinitionUnavailable::in_env`]): why a project's env was
+//! incomplete, or that a file analysed alone read no reference at all. The classifier never claims
 //! "unavailable" for a *navigable* resolution ([`Resolution::Local`] /
 //! [`Resolution::Item`] / [`Resolution::Entity`] / [`Resolution::Member`]) —
 //! those are what go-to-definition *can* answer (modulo the
@@ -59,7 +59,8 @@ pub enum UnavailableReason {
     /// an `open` after it could rebind, but one of the project's referenced
     /// DLLs could not be read at all
     /// ([`DeferredReason::IncompleteAssemblies`]), so neither is provably the
-    /// right target. The user's code is fine; the
+    /// right target. A file analysed on its own gets
+    /// [`Self::OpenedOverUnread`] instead. The user's code is fine; the
     /// analyzer's view of the project is not — which is why this is worth
     /// distinguishing from an ordinary unresolved access.
     IncompleteAssemblies,
@@ -68,6 +69,12 @@ pub enum UnavailableReason {
     /// ([`ReferenceShortfall::NotBuilt`]): building it is what clears this.
     /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
     ReferencesNotBuilt,
+    /// [`Self::IncompleteAssemblies`] in a file analysed on its own
+    /// ([`Analysis::SingleFile`], [`Analysis::Signature`]), whose env read
+    /// nothing: an `open` after the name's declaration may bring in another
+    /// of the same name from an assembly or file the analysis hasn't read.
+    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    OpenedOverUnread,
     /// The name resolves to nothing in any scope or import we model
     /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
     /// not produce it yet; carried so the mapping is total the day it does.
@@ -118,9 +125,16 @@ impl DefinitionUnavailable {
     /// ([`Analysis::WithoutReferences`]), as any of its declines may be one a
     /// reference would answer, and its shadowable type names a reference
     /// beside an `open` ([`UnavailableReason::ShadowableByUnresolvedReferences`]);
-    /// and every other explanation stands.
+    /// a file analysed on its own, whose env read nothing, blames the `open`
+    /// after the declaration rather than a project's DLL
+    /// ([`UnavailableReason::OpenedOverUnread`]); and every other explanation
+    /// stands.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
+        let alone = matches!(self.analysis, Analysis::SingleFile | Analysis::Signature);
         let reason = match (self.reason, shortfall) {
+            (UnavailableReason::IncompleteAssemblies, _) if alone => {
+                UnavailableReason::OpenedOverUnread
+            }
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
             }
@@ -247,6 +261,11 @@ impl UnavailableReason {
                  referenced assembly, or that an `open` after its declaration could bring in \
                  again, could be shadowed by something that project declares — the \
                  analyzer declines all of them rather than guess. Build the referenced projects."
+            }
+            UnavailableReason::OpenedOverUnread => {
+                "An `open` after this name's declaration may bring in another of the same name \
+                 from an assembly or file this analysis hasn't read, so the analyzer declines to \
+                 guess which one it refers to."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -609,7 +628,7 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 8] = {
+    const REASONS: [UnavailableReason; 9] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
@@ -617,6 +636,7 @@ mod tests {
             UnavailableReason::ShadowableByUnresolvedReferences,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
+            UnavailableReason::OpenedOverUnread,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
         ];
@@ -627,6 +647,7 @@ mod tests {
             | UnavailableReason::ShadowableByUnresolvedReferences
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
+            | UnavailableReason::OpenedOverUnread
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
         }
@@ -641,7 +662,8 @@ mod tests {
         })
     }
 
-    /// The env's shortfall changes these explanations and no other: an
+    /// The env's shortfall changes these explanations and no other: a file
+    /// analysed alone blames the `open` after the declaration, an
     /// incomplete env that lacks only unbuilt project references says so,
     /// and a file of a project whose references were not resolved says why,
     /// whatever the reason, and names a reference beside an `open` where a
@@ -663,7 +685,11 @@ mod tests {
                 .into_iter()
                 .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
                 {
+                    let alone = matches!(analysis, Analysis::SingleFile | Analysis::Signature);
                     let want = match (reason, shortfall) {
+                        (UnavailableReason::IncompleteAssemblies, _) if alone => {
+                            UnavailableReason::OpenedOverUnread
+                        }
                         (
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),

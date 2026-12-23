@@ -346,6 +346,66 @@ pub fn runtime_project_state_files(
     runtime_project_state_in(tmp.path(), files)
 }
 
+/// A one-file project whose env is **complete and empty**: a plain
+/// `<Project>` compiling `src`, an `obj/project.assets.json` with one target,
+/// no packages and no framework reference, and a `dotnet_root` naming an
+/// empty folder, so it needs no .NET. What a test of a buffer's own names
+/// uses where the single-file analysis, whose env read nothing, would
+/// decline them. Asserts the env has no reference shortfall and names every
+/// assembly it read, so a fixture whose references stop resolving fails
+/// here; that its extension surface is known, sema does not expose. The [`tempfile::TempDir`] is
+/// leaked so the paths outlive the returned state.
+pub fn complete_empty_project_state(src: &str) -> (borzoi::server::State, lsp_types::Uri) {
+    use borzoi::sdk_discovery::SdkDiscoveryEnv;
+
+    let root = Box::leak(Box::new(tempfile::TempDir::new().unwrap())).path();
+    let dotnet_root = root.join("dotnet");
+    std::fs::create_dir_all(&dotnet_root).unwrap();
+    let pkgs = root.join("pkgs");
+    std::fs::create_dir_all(&pkgs).unwrap();
+    let proj = root.join("P.fsproj");
+    std::fs::write(
+        &proj,
+        "<Project><ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup></Project>",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("obj")).unwrap();
+    std::fs::write(
+        root.join("obj").join("project.assets.json"),
+        serde_json::json!({
+            "version": 3,
+            "targets": { "net10.0": {} },
+            "libraries": {},
+            "packageFolders": { pkgs.to_str().unwrap(): {} },
+            "project": { "frameworks": { "net10.0": {} } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let source = root.join("Lib.fs");
+    std::fs::write(&source, src).unwrap();
+    let env = SdkDiscoveryEnv {
+        dotnet_root: Some(dotnet_root),
+        ..SdkDiscoveryEnv::default()
+    };
+    let mut state = crate::common::state();
+    state.workspace = crate::common::workspace(env);
+    let uri = lsp_types::Uri::from_file_path(&source).unwrap();
+    state.docs.insert(uri.clone(), src.to_string());
+    let fold = state
+        .semantic
+        .inferred_prefix_for(&proj, 0, &mut state.workspace, &state.docs)
+        .expect("the project resolves");
+    assert!(
+        fold.prefix().reference_shortfall().is_none()
+            && !fold.prefix().env().identities_incomplete(),
+        "the project's env is complete: {:?}",
+        fold.prefix().reference_shortfall()
+    );
+    drop(fold);
+    (state, uri)
+}
+
 /// [`runtime_project_state_files`] laid out under `root`, which the caller
 /// owns and removes: for a test that builds many such projects.
 pub fn runtime_project_state_in(

@@ -160,3 +160,37 @@ fn cross_file_reference_is_classified() {
         "cross-file `foo` should be a variable; got {toks:?}"
     );
 }
+
+/// The tokens of an orphan buffer, decoded.
+fn orphan_tokens(src: &str) -> Vec<(u32, u32, u32, u32)> {
+    let mut state = crate::common::state();
+    let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
+    state.docs.insert(uri.clone(), src.to_string());
+    let SemanticTokensResult::Tokens(tokens) =
+        semantic_tokens::handle(&mut state, params(&uri)).expect("tokens for the buffer")
+    else {
+        panic!("expected a full token set");
+    };
+    decode(&tokens.data)
+}
+
+/// A buffer analysed alone reads no reference, so a use of the file's own
+/// `sqrt` after an `open` that could rebind it is not classified as the
+/// file's value: FCS binds FSharp.Core's `sqrt` there (#1600).
+#[test]
+fn an_orphans_own_name_after_an_open_is_not_classified_as_its_own() {
+    let variable = token_type_index(SemanticTokenType::VARIABLE);
+    let toks =
+        orphan_tokens("let sqrt = 1\nopen Microsoft.FSharp.Core.Operators\nlet root = sqrt 4.0\n");
+    assert!(!toks.contains(&(2, 11, 4, variable)), "{toks:?}");
+}
+
+/// The near miss: with the `open` before the declaration, the use is the
+/// file's own value.
+#[test]
+fn an_orphans_own_name_declared_after_the_open_is_classified() {
+    let variable = token_type_index(SemanticTokenType::VARIABLE);
+    let toks =
+        orphan_tokens("open Microsoft.FSharp.Core.Operators\nlet sqrt = 1\nlet root = sqrt 4.0\n");
+    assert!(toks.contains(&(2, 11, 4, variable)), "{toks:?}");
+}
