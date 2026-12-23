@@ -11,7 +11,8 @@
 
 use crate::common::{
     assert_asts_match, assert_asts_match_at_langversion, assert_asts_match_with_diagnostic,
-    assert_offside_spans_match, assert_offside_spans_match_at_langversion,
+    assert_filtered_streams_match, assert_offside_spans_match,
+    assert_offside_spans_match_at_langversion,
 };
 use borzoi_cst::language_version::LanguageVersion;
 
@@ -225,4 +226,36 @@ fn diff_offside_let_body_absent_at_eof_unchanged() {
 #[test]
 fn diff_offside_module_body_absent_at_eof_unchanged() {
     assert_offside_spans_match("module M =\n");
+}
+
+/// A `|` exactly one column left of a nested match's leading-bar clauses:
+/// FCS closes the inner match (the `|` belongs to the outer one) and reports
+/// the recoverable "misaligned by one column" FS0058 error over the `|`
+/// (LexFilter.fs, the CtxtMatchClauses arm's `cond1 <> cond2`).
+#[test]
+fn diff_ast_match_bar_misaligned_by_one_column() {
+    assert_asts_match_with_diagnostic(
+        "let f x y =\n  match x with\n  | 0 ->\n   match y with\n   | 1 -> 0\n  | _ -> 1\n",
+        58,
+    );
+}
+
+/// The misaligned-bar FS0058 over its inputs: the outer `|` at every offset
+/// from three columns left to two columns right of the inner match's clauses,
+/// with and without a leading bar on the inner clauses. Only the leading-bar,
+/// one-column-left cell reports it; the stream differential grades the
+/// FS0058 set and the token stream at every version band.
+#[test]
+fn diff_stream_match_bar_offset_grid() {
+    for leading_bar in [true, false] {
+        for offset in -3i32..=2 {
+            let inner_clause = if leading_bar { "| 1 -> 0" } else { "1 -> 0" };
+            let bar_col = usize::try_from(5 + offset).expect("non-negative column");
+            let source = format!(
+                "let f x y =\n match x with\n | 0 ->\n     match y with\n     {inner_clause}\n{}| _ -> 1\n",
+                " ".repeat(bar_col),
+            );
+            assert_filtered_streams_match(&source);
+        }
+    }
 }
