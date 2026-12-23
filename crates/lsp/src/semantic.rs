@@ -7255,6 +7255,140 @@ mod tests {
         }
     }
 
+    /// A cached fold whose env no longer resolves alike (its assets file is
+    /// deleted), where resolving again fails transiently (the on-demand
+    /// restore's `dotnet` cannot be spawned): that request resolves the
+    /// references once, builds one env and folds against exactly it, and
+    /// caches neither the env nor the fold, so the next request resolves
+    /// again, and recovers once the assets file is back (#737).
+    #[test]
+    fn a_transient_failure_while_an_env_is_replaced_caches_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        // Its real path, or the restore declines.
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let dotnet = root.join("dotnet");
+        let sdk = dotnet.join("sdk/9.0.100/Sdks/Microsoft.NET.Sdk/Sdk");
+        std::fs::create_dir_all(&sdk).unwrap();
+        crate::sdk_host::hosted::install_sdk_of(&sdk);
+        std::fs::write(sdk.join("Sdk.props"), "<Project/>").unwrap();
+        std::fs::write(sdk.join("Sdk.targets"), "<Project/>").unwrap();
+        // The install's `dotnet`: a regular file that cannot be run, so the
+        // restore fails to start it.
+        std::fs::set_permissions(
+            dotnet.join("dotnet"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        // A home with the user config NuGet would write, or its settings
+        // cannot be said and the restore declines; no `packages.lock.json`,
+        // for the same reason. The global packages folder is then under the
+        // home, outside the project's tree.
+        let home = root.join("home");
+        write(
+            &home.join(".nuget/NuGet/NuGet.Config"),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<configuration />\n",
+        );
+        let app = root.join("App/App.fsproj");
+        write(&app, &fsproj(&["A.fs"]));
+        write(&root.join("App/A.fs"), "module A\nlet x = 1\n");
+        let app_dir = app.parent().unwrap();
+        write_app_assets(app_dir, false);
+        let assets = app_dir.join("obj/project.assets.json");
+        let assets_text = crate::observed::host_fs::read_to_string(&assets).unwrap();
+
+        let mut ws = Workspace::with_env(crate::sdk_host::hosted::checked(
+            crate::sdk_discovery::SdkDiscoveryEnv {
+                dotnet_root: Some(dotnet.clone()),
+                home_dir: Some(home),
+                ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+            },
+        ));
+        let mut sema = SemanticState::new();
+        sema.set_on_demand_restore_enabled(true);
+        let docs = Vfs::new();
+        let mut at = 0;
+        let mut generation = |ws: &mut Workspace, sema: &mut SemanticState| {
+            // Old enough that no stamp is racy.
+            ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2 + at));
+            at += 1;
+            sema.begin_generation();
+            let (_, env) = sema
+                .resolved_project_and_env_for(&app, ws, &docs)
+                .expect("the project folds");
+            let counts = sema.end_generation();
+            ws.end_generation();
+            (env, counts)
+        };
+        let cached_env = |sema: &SemanticState, env: &Arc<AssemblyEnv>| {
+            sema.assembly_envs
+                .values()
+                .any(|entry| Arc::ptr_eq(&entry.cached.env, env))
+        };
+
+        let (built, _) = generation(&mut ws, &mut sema);
+        let (served, counts) = generation(&mut ws, &mut sema);
+        assert!(
+            Arc::ptr_eq(&built, &served) && counts.env_resolutions == 0,
+            "precondition: the fold and its env are cached: {counts:?}"
+        );
+
+        std::fs::remove_file(&assets).unwrap();
+        let ((replaced, counts), trace) =
+            crate::test_trace::capture(|| generation(&mut ws, &mut sema));
+        // The request found the fold still cached once it was validated, so
+        // it took the fast path, and the references were resolved again
+        // against the env's entry. Only the fast path can do that here: had
+        // it dropped the env without resolving, the slow path would find no
+        // entry, and would not open this span.
+        assert!(
+            trace
+                .only_span("semantic.project_lookup")
+                .i64_field("cached_files")
+                .is_some_and(|files| files > 0),
+            "precondition: the cached fold's fast path ran: {trace:?}"
+        );
+        assert_eq!(
+            trace.spans_named(ENV_RESOLVED_AGAIN_SPAN).len(),
+            1,
+            "precondition: the fast path resolved the env's references again: {trace:?}"
+        );
+        let (_, retryable) =
+            sema.env_reference_dlls_for_project(&app, Some(&dotnet), &ServedTfm::NoneDeclared, &ws);
+        assert!(
+            retryable,
+            "precondition: the restore failed transiently, not declined"
+        );
+        assert!(!Arc::ptr_eq(&built, &replaced), "the old env was served");
+        assert_eq!(
+            (counts.env_resolutions, counts.envs_built),
+            (1, 1),
+            "the references are resolved once and one env built: {counts:?}"
+        );
+        assert!(!cached_env(&sema, &replaced), "the env built is cached");
+        assert_eq!(sema.cached_resolved_len(&app), None, "the fold is cached");
+
+        let (again, counts) = generation(&mut ws, &mut sema);
+        assert!(
+            counts.env_resolutions >= 1 && !cached_env(&sema, &again),
+            "the next request resolves again, and caches no env: {counts:?}"
+        );
+        assert_eq!(sema.cached_resolved_len(&app), None, "nor the fold");
+
+        std::fs::write(&assets, assets_text).unwrap();
+        let (recovered, counts) = generation(&mut ws, &mut sema);
+        assert!(
+            counts.env_resolutions >= 1 && cached_env(&sema, &recovered),
+            "with its assets back the env is cached: {counts:?}"
+        );
+        assert!(sema.cached_resolved_len(&app).is_some(), "and the fold");
+        let (served, counts) = generation(&mut ws, &mut sema);
+        assert!(
+            Arc::ptr_eq(&recovered, &served) && counts.env_resolutions == 0,
+            "and served: {counts:?}"
+        );
+    }
+
     // ---- graph_ref_targets: graph-sourced reference edges ----
 
     fn graph_node(path: &Path, kind: ProjectKind) -> crate::project_graph::ProjectNode {
