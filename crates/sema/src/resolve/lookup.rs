@@ -6371,8 +6371,9 @@ impl<'a> Resolver<'a> {
     /// the one place a path that commits to a project item is recorded.
     /// `owner`, when given, is the answer at the segment before the last (the
     /// type of a `Mod.Type.Case`, given by a channel that read the case
-    /// through its type: [`Self::earlier_case_type`]). Every other qualifier
-    /// segment is recorded by [`Self::record_qualifiers_deferred`].
+    /// through its type: [`Self::earlier_case_type`]). The qualifiers before
+    /// it name this file's modules where they can
+    /// ([`Self::same_file_modules_named`]) and are deferred otherwise.
     fn record_answered_path(
         &mut self,
         segments: &[SyntaxToken],
@@ -6384,14 +6385,65 @@ impl<'a> Resolver<'a> {
         };
         let whole = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
         self.record(whole, answer);
-        match (owner, segments) {
+        let qualifiers = match (owner, segments) {
             (Some(owner), [up_to_owner @ .., _]) => {
-                let owner_seg = up_to_owner.last().expect("an owner has a segment");
+                let (owner_seg, qualifiers) =
+                    up_to_owner.split_last().expect("an owner has a segment");
                 self.record(owner_seg.fcs_range(), owner);
-                self.record_qualifiers_deferred(up_to_owner);
+                qualifiers
             }
-            _ => self.record_qualifiers_deferred(segments),
+            _ => &segments[..segments.len() - 1],
+        };
+        let modules = self.same_file_modules_named(qualifiers, answer);
+        self.record_qualifiers(qualifiers, &modules);
+    }
+
+    /// The module of this file each of `qualifiers` names, when the path they
+    /// qualify commits to `answer`, an item this file declares: the written
+    /// segments line up, last to last, with the modules that hold the item,
+    /// read from the item's own declaration path, and a segment whose module
+    /// this file declares names it ([`DefKind::Module`](crate::DefKind::Module)).
+    /// A segment naming a namespace, or a module this file declares twice,
+    /// names none; so does every segment when they do not line up (a module
+    /// abbreviation), when the item is another file's, when it has no path
+    /// (a headerless file's implicit module), and when it sits behind a
+    /// module that may carry an error-level attribute
+    /// ([`Self::behind_attributed_entity`]): FCS raises there before it
+    /// records any segment of the path (`case_head_grid`'s `pathLocal` rows).
+    fn same_file_modules_named(
+        &self,
+        qualifiers: &[SyntaxToken],
+        answer: Resolution,
+    ) -> Vec<Option<DefId>> {
+        let none = vec![None; qualifiers.len()];
+        let Resolution::Item(id) = answer else {
+            return none;
+        };
+        if self.behind_attributed_entity(answer) {
+            return none;
         }
+        let Some(path) = id
+            .index()
+            .checked_sub(self.item_base as usize)
+            .and_then(|local| self.out.items.get(local))
+            .and_then(|item| item.qualified.as_ref())
+        else {
+            return none;
+        };
+        let names = self.assemblies.names();
+        let path = path.spell(names);
+        let container = &path[..path.len() - 1];
+        let written: Vec<String> = qualifiers.iter().map(|t| id_text(t).to_string()).collect();
+        if !container.ends_with(&written) {
+            return none;
+        }
+        let base = container.len() - written.len();
+        (1..=written.len())
+            .map(|k| {
+                let module = names.lookup_path(&container[..base + k])?;
+                self.index.module_defs.get(&module).copied().flatten()
+            })
+            .collect()
     }
 
     /// [`Self::earlier_case_type`] for a case the type-qualified case table
@@ -6465,15 +6517,23 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    /// Record each segment of `segments` but its last as deferred: the
-    /// qualifiers of a dotted path, which no answer reaches.
-    fn record_qualifiers_deferred(&mut self, segments: &[SyntaxToken]) {
-        for seg in segments.iter().take(segments.len().saturating_sub(1)) {
-            self.record(
-                seg.fcs_range(),
-                Resolution::Deferred(DeferredReason::QualifiedAccess),
-            );
+    /// Record each of a dotted path's `qualifiers`: the module `modules`
+    /// names at its position, or deferred where it names none (or `modules`
+    /// is shorter).
+    fn record_qualifiers(&mut self, qualifiers: &[SyntaxToken], modules: &[Option<DefId>]) {
+        for (n, seg) in qualifiers.iter().enumerate() {
+            let answer = match modules.get(n).copied().flatten() {
+                Some(module) => Resolution::Local(module),
+                None => Resolution::Deferred(DeferredReason::QualifiedAccess),
+            };
+            self.record(seg.fcs_range(), answer);
         }
+    }
+
+    /// Record each segment of `segments` but its last as deferred: the
+    /// qualifiers of a dotted path no answer reaches.
+    fn record_qualifiers_deferred(&mut self, segments: &[SyntaxToken]) {
+        self.record_qualifiers(&segments[..segments.len().saturating_sub(1)], &[]);
     }
 
     /// Resolve a bare `Type.Case` PATTERN against the referenced assemblies — the

@@ -245,13 +245,12 @@ fn fcs_compatible(class: SemanticClass, u: &CensusUse) -> bool {
         SemanticClass::Member => c == "Mfv" && u.is_member,
         // A type parameter — FCS's `GenericParameter`.
         SemanticClass::TypeParameter => c == "GenericParameter",
+        // A project module (`DefKind::Module`): FCS's module entity.
+        SemanticClass::Module => c == "Entity" && u.is_module,
         // Cross-assembly classes: never produced by this single-file, env-less
         // differential (no `AssemblyEnv`), so committing one would be a bug —
         // fail loudly. They are covered by `resolve_assembly`'s classifier test.
-        SemanticClass::Module
-        | SemanticClass::Method
-        | SemanticClass::Property
-        | SemanticClass::Event => false,
+        SemanticClass::Method | SemanticClass::Property | SemanticClass::Event => false,
     }
 }
 

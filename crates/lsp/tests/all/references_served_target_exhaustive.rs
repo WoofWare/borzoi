@@ -86,7 +86,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             "Lib.fs",
             "module M\nlet a = \"hello\".Length\nlet b = \"h\".Length\n",
         )],
-        targets: &[("item", 2), ("member", 1)],
+        targets: &[("item", 2), ("local", 1), ("member", 1)],
     },
     // A member used through a local, a parameter, a chain and a static
     // path, in two files; and module values used across them.
@@ -102,7 +102,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "module B\nlet m = A.s.Length\nlet x = \"x\".Length\nlet k = A.n + A.n\nlet t = System.String.Empty.Length\nlet u = A.e.Length\nlet c = A.s.Contains \"b\"\nlet l = System.String.IsNullOrEmpty A.s\n",
             ),
         ],
-        targets: &[("entity", 1), ("item", 12), ("local", 2), ("member", 3)],
+        targets: &[("entity", 1), ("item", 12), ("local", 4), ("member", 3)],
     },
     // A static member's path glued to an operator: the resolver serves the
     // whole path, and at its last byte, where the operator's deferral is the
@@ -114,7 +114,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             "Lib.fs",
             "module M\nlet a = System.GC.KeepAlive(*)\nlet b = System.GC.KeepAlive 1\n",
         )],
-        targets: &[("entity", 1), ("item", 2), ("member", 1)],
+        targets: &[("entity", 1), ("item", 2), ("local", 1), ("member", 1)],
     },
     // A name of a two-byte character between operators, whose use no cursor
     // is served (the operators claim both its ends, and its one inner byte
@@ -126,7 +126,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             "Lib.fs",
             "module M\nlet π = 10\nlet ab = 1\nlet c = 1+π+ab+1\nlet d = π\n",
         )],
-        targets: &[("item", 4)],
+        targets: &[("item", 4), ("local", 1)],
     },
     // A union declared in one file and matched, constructed and annotated
     // in it and in the next, qualified and not.
@@ -142,7 +142,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "module B\nopen A\nlet describe (b: Body) =\n    match b with\n    | Body.InternalCall -> \"none\"\n    | Body.Il _ -> \"il\"\nlet x = Body.InternalCall\nlet y = A.size (Body.Il 3)\n",
             ),
         ],
-        targets: &[("item", 6), ("local", 3), ("type", 1)],
+        targets: &[("item", 6), ("local", 5), ("type", 1)],
     },
     // Unqualified union cases, a type used across files, and a member on
     // a value of an earlier file's type.
@@ -158,7 +158,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "module B\nopen A\nlet c = Circle 1.0\nlet d : Shape = Square 2.0\nlet f (x: Shape) = area x\nlet g = name.Length\nlet h = A.name.Length\n",
             ),
         ],
-        targets: &[("item", 9), ("local", 4), ("member", 1), ("type", 1)],
+        targets: &[("item", 9), ("local", 6), ("member", 1), ("type", 1)],
     },
     // A generic union in a namespace beside a module of its name, matched
     // in the module and in two later files of the namespace.
@@ -178,7 +178,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "namespace N\n[<RequireQualifiedAccess>]\nmodule Format =\n    let g (b: Body<int>) =\n        match b with\n        | Body.InternalCall -> \"none\"\n        | Body.Il _ -> \"il\"\n",
             ),
         ],
-        targets: &[("item", 5), ("local", 6), ("type", 1)],
+        targets: &[("item", 5), ("local", 9), ("type", 1)],
     },
     // A case reached through its namespace from another namespace: the
     // namespace segment is a deferral inside an expression inference types.
@@ -194,7 +194,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
                 "namespace M\nmodule Use =\n    let k = N.Kind.Const 1\n",
             ),
         ],
-        targets: &[("item", 3), ("type", 1)],
+        targets: &[("item", 3), ("local", 1), ("type", 1)],
     },
 ];
 

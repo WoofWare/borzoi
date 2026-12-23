@@ -254,11 +254,11 @@ fn render_span(sources: &[(PathBuf, String)], (path, start, _): &Span) -> String
 /// query returned nothing.
 ///
 /// Two shapes today, both deferrals rather than wrong answers: a module is
-/// answered nowhere, and a value reached through a qualified path into another
-/// file (`Library.alpha`) is answered neither from that use nor from the
-/// value's definition — the resolver defers the path, so the handler omits it.
+/// answered only in its own file, so another file's use of it is missing, and
+/// a value reached through a qualified path into another file
+/// (`Library.alpha`) is answered neither from that use nor from the value's
+/// definition — the resolver defers the path, so the handler omits it.
 const EXPECTED_DECLINED: &[&str] = &[
-    "Client.fs:1:8 Client (from its definition)",
     "Client.fs:3:6 Library (from its definition)",
     "Client.fs:3:6 Library (from this use)",
     "Client.fs:6:19 Library (from its definition)",
@@ -273,7 +273,6 @@ const EXPECTED_DECLINED: &[&str] = &[
     "Client.fs:9:18 Library (from this use)",
     "Client.fs:9:18 pair (from its definition)",
     "Client.fs:9:18 pair (from this use)",
-    "Library.fs:1:8 Library (from its definition)",
 ];
 
 #[test]
