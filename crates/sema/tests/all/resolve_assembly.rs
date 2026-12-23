@@ -6771,3 +6771,183 @@ fn an_undecidable_carrier_reaches_a_renderer_but_is_never_classified_a_case() {
          `Tags` class, so no consumer may commit either reading"
     );
 }
+
+/// A type of any arity in an assembly `[<AutoOpen>]` module stops a bare
+/// type name: `[<AutoOpen>] module Ns.M = type Foo<'a>` is the only `Foo`,
+/// and FCS's arity preference is a fallback, so the written `Foo` may bind
+/// it. Only a child that is an F# module reads past.
+#[test]
+fn a_generic_auto_open_child_type_still_stops_a_bare_name() {
+    let ents = fixture_entities();
+    let template = ents
+        .iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc");
+    let generic = ents
+        .iter()
+        .find(|e| {
+            e.namespace == vec!["Demo".to_string()]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.len() == 1
+        })
+        .expect("an arity-1 Demo class in the fixture");
+    let mut foo = generic.clone();
+    foo.namespace = vec![];
+    foo.name = "Foo".to_string();
+    foo.members = vec![];
+    foo.nested_types = vec![];
+    let mut m = template.clone();
+    m.namespace = vec!["Ns".to_string()];
+    m.name = "M".to_string();
+    m.kind = EntityKind::Module;
+    m.is_auto_open = true;
+    m.members = vec![];
+    m.nested_types = vec![foo];
+    let env = AssemblyEnv::from_entities(vec![m]);
+    let src = "module Use\nopen Ns\nlet f (x : Foo) = x\n";
+    let rf = resolve(src, &env);
+    assert!(
+        matches!(
+            rf.resolution_at(at(src, "Foo")),
+            Some(Resolution::Deferred(_))
+        ),
+        "got {:?}",
+        rf.resolution_at(at(src, "Foo"))
+    );
+}
+
+/// An env with a visible `Vis.H` holding the nested type `Leaf`, and an
+/// `[<AutoOpen>] module Ns.M` whose only child is `hidden`, renamed `H`.
+fn dotted_head_env(hidden: Entity) -> AssemblyEnv {
+    let ents = fixture_entities();
+    let template = ents
+        .iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc")
+        .clone();
+    let mut leaf = template.clone();
+    leaf.namespace = vec![];
+    leaf.name = "Leaf".to_string();
+    leaf.members = vec![];
+    leaf.nested_types = vec![];
+    let mut visible = template.clone();
+    visible.namespace = vec!["Vis".to_string()];
+    visible.name = "H".to_string();
+    visible.members = vec![];
+    visible.nested_types = vec![leaf];
+    let mut hidden = hidden;
+    hidden.namespace = vec![];
+    hidden.name = "H".to_string();
+    let mut m = template;
+    m.namespace = vec!["Ns".to_string()];
+    m.name = "M".to_string();
+    m.kind = EntityKind::Module;
+    m.is_auto_open = true;
+    m.members = vec![];
+    m.nested_types = vec![hidden];
+    AssemblyEnv::from_entities(vec![visible, m])
+}
+
+/// For a dotted type path `H.Leaf`, an assembly `[<AutoOpen>]` module's
+/// child `H` stops the walk whatever it is: a module, a type with nested
+/// types, or a plain class that cannot hold `Leaf` (FCS's type table keeps
+/// the latest `H`, the auto-open one, and reports `Leaf` missing rather than
+/// read the visible `Vis.H`). The visible `Vis.H.Leaf` is not committed past
+/// it.
+#[test]
+fn an_auto_open_child_of_the_name_still_stops_a_dotted_type_head() {
+    let template = fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc");
+    let mut module = template.clone();
+    module.kind = EntityKind::Module;
+    module.members = vec![];
+    module.nested_types = vec![];
+    let mut other = template.clone();
+    other.namespace = vec![];
+    other.name = "Other".to_string();
+    other.members = vec![];
+    other.nested_types = vec![];
+    let mut container = template.clone();
+    container.members = vec![];
+    container.nested_types = vec![other];
+    let mut plain = template;
+    plain.members = vec![];
+    plain.nested_types = vec![];
+    for hidden in [module, container, plain] {
+        let env = dotted_head_env(hidden);
+        let src = "module Use\nopen Vis\nopen Ns\nlet f (x : H.Leaf) = x\n";
+        let rf = resolve(src, &env);
+        assert!(
+            matches!(
+                rf.resolution_at(at(src, "H.Leaf")),
+                Some(Resolution::Deferred(_)) | None
+            ) && !matches!(rf.resolution_at(at(src, "H")), Some(Resolution::Entity(_))),
+            "got {:?} / {:?}",
+            rf.resolution_at(at(src, "H")),
+            rf.resolution_at(at(src, "H.Leaf")),
+        );
+    }
+}
+
+/// An env with a visible class `Other.Speed` and an `[<AutoOpen>] module
+/// Lib.Units` whose only child is a module of source name `Speed`, compiled
+/// as `compiled`.
+fn companion_module_env(compiled: &str) -> AssemblyEnv {
+    let template = fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc");
+    let mut visible = template.clone();
+    visible.namespace = vec!["Other".to_string()];
+    visible.name = "Speed".to_string();
+    visible.members = vec![];
+    visible.nested_types = vec![];
+    let mut module = template.clone();
+    module.namespace = vec![];
+    module.kind = EntityKind::Module;
+    module.name = compiled.to_string();
+    module.source_name = (compiled != "Speed").then(|| "Speed".to_string());
+    module.members = vec![];
+    module.nested_types = vec![];
+    let mut units = template;
+    units.namespace = vec!["Lib".to_string()];
+    units.name = "Units".to_string();
+    units.kind = EntityKind::Module;
+    units.is_auto_open = true;
+    units.members = vec![];
+    units.nested_types = vec![module];
+    AssemblyEnv::from_entities(vec![visible, units])
+}
+
+/// A module child that fsc compiled with the `Module` suffix has a type of
+/// its source name beside it, which the projection may not see: a measure
+/// (`[<Measure>] type Speed = m / s; module Speed = …`) or a
+/// `[<MeasureAnnotatedAbbreviation>]` writes no TypeDef. FCS binds that
+/// type, so a bare `Speed` declines rather than read past to `Other.Speed`.
+/// A module with no suffix has no companion type and is read past.
+#[test]
+fn a_suffixed_companion_module_still_stops_a_bare_type_name() {
+    let src = "module Use\nopen Other\nopen Lib\nlet f (x : Speed) = x\n";
+    let env = companion_module_env("SpeedModule");
+    let rf = resolve(src, &env);
+    assert!(
+        !matches!(
+            rf.resolution_at(at(src, "Speed")),
+            Some(Resolution::Entity(_))
+        ),
+        "suffixed companion: got {:?}",
+        rf.resolution_at(at(src, "Speed"))
+    );
+    let env = companion_module_env("Speed");
+    let rf = resolve(src, &env);
+    assert!(
+        matches!(
+            rf.resolution_at(at(src, "Speed")),
+            Some(Resolution::Entity(_))
+        ),
+        "plain module: got {:?}",
+        rf.resolution_at(at(src, "Speed"))
+    );
+}

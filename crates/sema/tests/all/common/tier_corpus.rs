@@ -240,9 +240,10 @@ pub enum Risk {
     /// reads.
     HiddenType(Tier),
     /// The same module, holding a **module** of the plant's name (which in turn
-    /// holds a [`MARKER`]), so it can own a dotted tail. The same channel: the
-    /// predicate counts public children by name and does not distinguish the
-    /// two shapes.
+    /// holds a [`MARKER`]), so it can own a dotted tail. The same channel for
+    /// a dotted head, where the predicate counts public children by name and
+    /// does not distinguish the two shapes; a bare type path reads past an
+    /// authoritative module child.
     HiddenModule(Tier),
     /// A project `[<AutoOpen>]` module in the probe's own enclosing namespace
     /// holding **nothing of the plant's name** — the cost cell of the project
