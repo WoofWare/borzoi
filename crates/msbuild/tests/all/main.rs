@@ -94,6 +94,7 @@ mod toolset_visual_studio_version_diff;
 mod untrusted_cause_memory;
 mod using_task_registration_diff;
 mod value_or_default_diff;
+mod version_compare_to_diff;
 mod version_to_string_diff;
 mod workload_locator_diff;
 mod xml_nesting_pump;
