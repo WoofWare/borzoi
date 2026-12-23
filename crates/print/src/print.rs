@@ -262,7 +262,18 @@ impl Printer {
             }
         }
         self.out.push_str(" = ");
-        self.expr(b.body());
+        self.bound(b.body());
+    }
+
+    /// What a `let` binds. A lambda is bare: F# takes the names of a compiled
+    /// method's parameters off the lambdas written directly as its body, and
+    /// stops at a parenthesis, where it makes up a name for a parameter that
+    /// is a pattern.
+    fn bound<V: Version>(&mut self, body: &Expr<V>) {
+        match body {
+            Expr::Lambda { .. } => self.expr_bare(body),
+            _ => self.expr(body),
+        }
     }
 
     fn type_defn<V: Version>(&mut self, d: &TypeDefn<V>) {
@@ -1663,8 +1674,30 @@ mod tests {
                 "fun (x) -> (lazy (function | (_) -> (b)))",
             ),
         ] {
-            assert_eq!(let_x(e), format!("let x = ({printed})\n"));
+            assert_eq!(let_x(e), format!("let x = {printed}\n"));
         }
+    }
+
+    #[test]
+    fn a_let_binds_a_lambda_bare_and_any_other_function_in_parentheses() {
+        let lambda = Expr::Lambda {
+            params: crate::tree::Params::new(Vec1::new(Pat::Wildcard, Vec::new())).unwrap(),
+            body: Box::new(name("a")),
+        };
+        assert_eq!(let_x(lambda.clone()), "let x = fun (_) -> (a)\n");
+        assert_eq!(
+            let_x(Expr::Lazy(Box::new(lambda))),
+            "let x = (lazy (fun (_) -> (a)))\n"
+        );
+        let function = Expr::Function(Vec1::new(
+            crate::tree::MatchClause {
+                pat: LinearPat::new(Pat::Wildcard).unwrap(),
+                guard: None,
+                result: name("a"),
+            },
+            Vec::new(),
+        ));
+        assert_eq!(let_x(function), "let x = (function | (_) -> (a))\n");
     }
 
     #[test]
@@ -2663,7 +2696,7 @@ mod tests {
             params: params(),
             body: Box::new(name("x")),
         };
-        assert_eq!(let_x(lambda), "let x = (fun () ((()), (x)) () -> (x))\n");
+        assert_eq!(let_x(lambda), "let x = fun () ((()), (x)) () -> (x)\n");
 
         let function = ModuleDecl::Let(
             ModuleBindings::new(LetBindings::NonRec(Box::new(binding(

@@ -6,17 +6,17 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but six places: the tree has none, and
+//! Parentheses are dropped everywhere but seven places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
 //! `f ((a, b))` to one tuple ([`application`]). Another is an application's
 //! head, which the checker also reads them round: `(f a) b` is declined, as
-//! the printer writes that head bare ([`written_bare`]). So is a lambda's body
-//! that is a function, `fun x -> (fun y -> y)`, for the same reason
-//! ([`lambda`]), and so is an annotated name, `((x) : t)` ([`annotated`]), and
-//! a copied record's name, `{ (t) with … }` ([`copied`]). The sixth is a unit
-//! parameter: `let f () = …` has no parameter and `let f (()) = …` has one
-//! ([`param`]).
+//! the printer writes that head bare ([`written_bare`]). Declined for the same
+//! reason are a lambda's body that is a function, `fun x -> (fun y -> y)`
+//! ([`lambda`]), an annotated name, `((x) : t)` ([`annotated`]), a copied
+//! record's name, `{ (t) with … }` ([`copied`]), and a lambda a `let` binds,
+//! `let x = (fun y -> y)` ([`bound`]). The seventh is a unit parameter: `let f
+//! () = …` has no parameter and `let f (()) = …` has one ([`param`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
@@ -674,9 +674,23 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
         attributes_of(&b.attributes)?,
         b.is_inline,
         head,
-        expr(&b.expr)?,
+        bound(&b.expr)?,
     )
     .map_err(|(why, _)| refused(why))
+}
+
+/// What a `let` binds.
+///
+/// One in parentheses is refused where it is a lambda, which the printer
+/// writes bare: FCS names the parameters of `let x = fun (1 | 2) -> 1` and of
+/// `let x = (fun (1 | 2) -> 1)` differently (`InferLambdaArgs` in its
+/// `SyntaxTreeOps.fs`), and the parse is all the oracle sees of that.
+fn bound<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
+    let read = expr(e)?;
+    if matches!(e, NormalisedExpr::Paren(_)) && matches!(read, Expr::Lambda { .. }) {
+        return decline("a bound lambda in parentheses");
+    }
+    Ok(read)
 }
 
 fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {

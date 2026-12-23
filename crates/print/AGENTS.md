@@ -46,7 +46,9 @@ F# 11.0 by the values its typed tree binds (`print_roundtrip::unit_parameter`).
 A tenth is the name of the record a copy-and-update copies, `{ t with … }`:
 F# binds one in parentheses to a local first, which changes only what is
 compiled, so the check-level comparison below holds it, on pairs of texts and
-on the corpus.
+on the corpus. An eleventh, held the same way, is a lambda a `let` binds, `let
+x = fun … -> …`: in parentheses, F# makes up the name of a compiled parameter
+that is a pattern.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,
