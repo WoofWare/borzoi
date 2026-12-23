@@ -67,6 +67,13 @@ pub enum UnavailableReason {
     /// ([`ReferenceShortfall::NotBuilt`]): building it is what clears this.
     /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
     ReferencesNotBuilt,
+    /// [`Self::IncompleteAssemblies`] where nothing went unread and nothing
+    /// is unbuilt, and what is missing is the output of a referenced project
+    /// whose sources have changed since its last build
+    /// ([`ReferenceShortfall::OutOfDate`]): rebuilding it is what clears
+    /// this. [`classify`] never gives it; [`DefinitionUnavailable::in_env`]
+    /// does.
+    ReferencesOutOfDate,
     /// The name resolves to nothing in any scope or import we model
     /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
     /// not produce it yet; carried so the mapping is total the day it does.
@@ -122,6 +129,9 @@ impl DefinitionUnavailable {
         let reason = match (self.reason, shortfall) {
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
+            }
+            (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::OutOfDate)) => {
+                UnavailableReason::ReferencesOutOfDate
             }
             (UnavailableReason::ShadowableType, Some(ReferenceShortfall::Declined(_))) => {
                 UnavailableReason::ShadowableByUnresolvedReferences
@@ -244,6 +254,13 @@ impl UnavailableReason {
                  it (usually because it hasn't been built yet), so any name that resolves into a \
                  referenced assembly could be shadowed by something that project declares — the \
                  analyzer declines all of them rather than guess. Build the referenced projects."
+            }
+            UnavailableReason::ReferencesOutOfDate => {
+                "A project this one references has had its sources changed since its last build, \
+                 so its built output may no longer say what its sources do, and any name that \
+                 resolves into a referenced assembly could be shadowed by something it now \
+                 declares — the analyzer declines all of them rather than guess. Rebuild the \
+                 referenced project. The server log names the project and the file."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -606,7 +623,7 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 8] = {
+    const REASONS: [UnavailableReason; 9] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
@@ -614,6 +631,7 @@ mod tests {
             UnavailableReason::ShadowableByUnresolvedReferences,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
+            UnavailableReason::ReferencesOutOfDate,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
         ];
@@ -624,6 +642,7 @@ mod tests {
             | UnavailableReason::ShadowableByUnresolvedReferences
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
+            | UnavailableReason::ReferencesOutOfDate
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
         }
@@ -656,6 +675,7 @@ mod tests {
                     Some(ReferenceShortfall::Unread),
                     Some(ReferenceShortfall::NotBuilt),
                     Some(ReferenceShortfall::UnreadAndNotBuilt),
+                    Some(ReferenceShortfall::OutOfDate),
                 ]
                 .into_iter()
                 .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
@@ -665,6 +685,10 @@ mod tests {
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => UnavailableReason::ReferencesNotBuilt,
+                        (
+                            UnavailableReason::IncompleteAssemblies,
+                            Some(ReferenceShortfall::OutOfDate),
+                        ) => UnavailableReason::ReferencesOutOfDate,
                         (
                             UnavailableReason::ShadowableType,
                             Some(ReferenceShortfall::Declined(_)),
@@ -784,6 +808,21 @@ mod tests {
                 assert_ne!(a, b, "each cause is told in its own words");
             }
         }
+    }
+
+    /// The out-of-date explanation says the sources changed and to rebuild,
+    /// and neither that a reference has no built output nor that one could
+    /// not be read, which are the other causes' texts.
+    #[test]
+    fn the_out_of_date_explanation_says_to_rebuild() {
+        let stale = UnavailableReason::ReferencesOutOfDate.sentence();
+        assert!(
+            stale.contains("sources changed since its last build"),
+            "{stale}"
+        );
+        assert!(stale.contains("Rebuild the referenced project"), "{stale}");
+        assert!(!stale.contains("no built output"), "{stale}");
+        assert!(!stale.contains("couldn't be read"), "{stale}");
     }
 
     /// The unbuilt explanation names the remedy, and does not say a reference

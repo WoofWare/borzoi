@@ -5279,6 +5279,32 @@ Oracle:
   it, read the file on their first confirmation.
 
 
+### Follow-up: a referenced library's sources are confirmed against its build
+
+An F# project reference is served from its last built DLL, and an edit to
+its sources, saved or not, makes that DLL a build of other sources (#1473).
+Each cached env therefore keeps a third set of checks beside `resolution`
+and `contents`: `built_from`, what reading its F# libraries' builds read
+(`crate::built_from::read_build`: each DLL, its debug file, and every
+source the debug file records with a checksum). The reads are a pass over
+the resolution's edges once it returns, so a change to a library's source
+re-reads those builds alone and never resolves the references again (which
+would ask the C# sidecar, #278); and they join the env's `EnvReads`, so
+the read-set soundness sweep holds them to the disk.
+
+The open buffers are the one input of an env that is not a read. Each
+generation that confirms an env asks each library's `Freshness` again with
+the documents (`built_from::freshness`, the pure half), and an answer other
+than the one the env was built under is a moved resolution: the existing
+path resolves again and builds the env with that library left out (or
+served again). With nothing changed a generation costs one `stat` per
+recorded source and no open; after a watch event each of those files is
+read once, as any stamp is then confirmed by its bytes. A second edit to a
+library already left out resolves nothing again. Outside a generation an
+env is served as it is; with no documents (the `&Workspace` entry points)
+the last answer about buffers stands unless the disk moved, which is then
+decided from the disk alone.
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.
