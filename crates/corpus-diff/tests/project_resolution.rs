@@ -15,11 +15,11 @@ use borzoi_corpus_diff::deferral_shape::DeferralCause;
 use borzoi_corpus_diff::manifest::{ManifestError, project_corpus_manifest};
 use borzoi_corpus_diff::{
     Comparison, CorpusRun, CorpusSummary, DeclSite, FcsDiagnostic, FcsErrorFile, FcsPos, FcsRange,
-    FileUses, Graded, ItemOutcome, LoadLimits, LoadOptions, LoadSkip, LoadedProject,
+    FileUses, Graded, ItemOutcome, LoadLimits, LoadOptions, LoadSkip, LoadedProject, OracleValue,
     ProjectAssetsStatus, ProjectCandidates, ProjectCorpusRunOptions, ProjectRecord, ProjectSkip,
     ProjectUse, ProjectVerdict, ServedDecline, SetAside, SkippedUses, UseDecl, UsesProjectOracle,
-    check_project_corpus_run, compare_project_uses, corpus_runner_config_from_env, explain_token,
-    fcs_error_skip_reason, load_lsp_project_with_options, parse_project_uses,
+    ValueKind, check_project_corpus_run, compare_project_uses, corpus_runner_config_from_env,
+    explain_token, fcs_error_skip_reason, load_lsp_project_with_options, parse_project_uses,
     project_candidates_from_env, project_corpus_run_options_from_env,
     render_project_corpus_run_report, run_project_corpus_diff_with_options, write_json_report_line,
 };
@@ -1193,7 +1193,7 @@ fn comparison_matches_assembly_oracle_declarations() {
                 end,
                 is_from_definition: false,
                 is_compiler_generated: false,
-                symbol_kind: Some("member".to_string()),
+                symbol_kind: Some("field".to_string()),
                 decl: UseDecl::Unlocated,
                 assembly: Some("Synthetic.Assembly".to_string()),
                 full_name: Some("Demo.Widget.Value".to_string()),
@@ -1431,7 +1431,10 @@ fn string_length_use(span: (usize, usize)) -> ProjectUse {
     ProjectUse {
         name: "Length".to_string(),
         logical_name: None,
-        value: None,
+        value: Some(OracleValue {
+            kind: Some(ValueKind::Member),
+            type_canon: None,
+        }),
         start: span.0,
         end: span.1,
         is_from_definition: false,
@@ -1629,7 +1632,7 @@ fn comparison_reports_wrong_assembly_resolution() {
                 end,
                 is_from_definition: false,
                 is_compiler_generated: false,
-                symbol_kind: Some("member".to_string()),
+                symbol_kind: Some("field".to_string()),
                 decl: UseDecl::Unlocated,
                 assembly: Some("Synthetic.Assembly".to_string()),
                 full_name: Some("Demo.Widget.Other".to_string()),
