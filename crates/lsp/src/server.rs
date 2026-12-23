@@ -4969,7 +4969,18 @@ mod tests {
         }
     }
 
-    fn pending_at(dest: std::path::PathBuf) -> PendingFetch {
+    /// A pending fetch whose cache file is `name` in `dir`. A fetch that
+    /// succeeds writes its file, whether or not the test waits for the reply,
+    /// so every destination lies in a directory the test owns. A pool joins its
+    /// workers when dropped, so `dir` must be declared before (dropped after)
+    /// the pool.
+    fn pending_in(dir: &TempDir, name: &str) -> PendingFetch {
+        let dest = dir.path().join(name);
+        assert_eq!(
+            dest.parent(),
+            Some(dir.path()),
+            "{name:?} names no file directly in the test's own directory"
+        );
         PendingFetch {
             url: "https://example.com/src.fs".into(),
             dest,
@@ -5007,7 +5018,7 @@ mod tests {
 
         pool.submit(FetchJob {
             id: RequestId::from(7),
-            pending: pending_at(dest.clone()),
+            pending: pending_in(&dir, "src.fs"),
         })
         .expect("queue has room");
 
@@ -5029,12 +5040,13 @@ mod tests {
     #[test]
     fn fetch_pool_surfaces_the_url_when_the_fetch_fails() {
         let (server, client) = Connection::memory();
+        let dir = TempDir::new().unwrap();
         let fetcher: Arc<dyn SourceFetcher> = Arc::new(CannedFetcher(Err("boom".into())));
         let pool = FetchPool::new(&server, fetcher, 1, 8);
 
         pool.submit(FetchJob {
             id: RequestId::from(9),
-            pending: pending_at("/definitely/not/written.fs".into()),
+            pending: pending_in(&dir, "src.fs"),
         })
         .expect("queue has room");
 
@@ -5044,6 +5056,13 @@ mod tests {
         assert_eq!(resp.id, RequestId::from(9));
         assert!(resp.response_result.is_ok());
         assert_eq!(response_uri(&resp), "https://example.com/src.fs");
+        assert!(
+            crate::observed::host_fs::read_dir(dir.path())
+                .unwrap()
+                .next()
+                .is_none(),
+            "a failed fetch writes nothing"
+        );
     }
 
     /// A `SourceFetcher` that signals when it enters `fetch` then blocks until
@@ -5065,6 +5084,7 @@ mod tests {
     #[test]
     fn dispatch_fetch_surfaces_the_url_immediately_when_the_queue_is_full() {
         let (server, client) = Connection::memory();
+        let dir = TempDir::new().unwrap();
         let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel::<()>(4);
         let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
         let fetcher: Arc<dyn SourceFetcher> = Arc::new(GateFetcher {
@@ -5078,7 +5098,7 @@ mod tests {
         // has actually entered the fetch so the queue is known-empty.
         pool.submit(FetchJob {
             id: RequestId::from(1),
-            pending: pending_at("/a.fs".into()),
+            pending: pending_in(&dir, "a.fs"),
         })
         .expect("A enqueued");
         entered_rx
@@ -5087,7 +5107,7 @@ mod tests {
         // Job B fills the single queue slot.
         pool.submit(FetchJob {
             id: RequestId::from(2),
-            pending: pending_at("/b.fs".into()),
+            pending: pending_in(&dir, "b.fs"),
         })
         .expect("B fills the queue");
         // Job C overflows → dispatch surfaces the URL *now*, without blocking.
@@ -5095,7 +5115,7 @@ mod tests {
             &server,
             Some(&pool),
             RequestId::from(3),
-            pending_at("/c.fs".into()),
+            pending_in(&dir, "c.fs"),
         )
         .expect("send ok");
 
@@ -5113,13 +5133,9 @@ mod tests {
         // handler still defers, and dispatch surfaces the SourceLink URL rather
         // than dropping the id or replying `null`.
         let (server, client) = Connection::memory();
-        dispatch_fetch(
-            &server,
-            None,
-            RequestId::from(3),
-            pending_at("/c.fs".into()),
-        )
-        .expect("send ok");
+        let dir = TempDir::new().unwrap();
+        dispatch_fetch(&server, None, RequestId::from(3), pending_in(&dir, "c.fs"))
+            .expect("send ok");
         let resp = recv_response(&client);
         assert_eq!(resp.id, RequestId::from(3));
         assert_eq!(response_uri(&resp), "https://example.com/src.fs");
@@ -5131,11 +5147,10 @@ mod tests {
         // (as it did pre-async, when the fetcher refused it), never ask the
         // client to open an `http://` / arbitrary-scheme URI.
         let (server, client) = Connection::memory();
+        let dir = TempDir::new().unwrap();
         let pending = PendingFetch {
             url: "http://evil.example/x.fs".into(),
-            dest: "/x.fs".into(),
-            line: 1,
-            column: 1,
+            ..pending_in(&dir, "x.fs")
         };
         dispatch_fetch(&server, None, RequestId::from(5), pending).expect("send ok");
         let resp = recv_response(&client);
