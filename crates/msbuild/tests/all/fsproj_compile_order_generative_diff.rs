@@ -420,7 +420,7 @@ impl OracleHits {
     /// Count every SDK that committed exactly in `graded`.
     fn note(&self, graded: &Graded) {
         let mut hits = self.0.borrow_mut();
-        for (version, _, verdict) in &graded.0 {
+        for (version, _, verdict) in &graded.sdks {
             if *verdict == Verdict::Exact {
                 *hits.entry(version.clone()).or_default() += 1;
             }
@@ -479,7 +479,7 @@ fn certain_compile_order_matches_msbuild() {
     for sdk in shared().sdks.iter().filter(|sdk| !sdk.sorts) {
         let graded = hits.0.borrow().get(&sdk.version).copied().unwrap_or(0);
         eprintln!("SDK {}: {graded}/{cases} reach the oracle", sdk.version);
-        assert!(graded * 50 >= cases, "SDK {}: {graded}", sdk.version);
+        assert!(graded * 10 >= cases, "SDK {}: {graded}", sdk.version);
     }
 }
 

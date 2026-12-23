@@ -109,7 +109,8 @@ fn property_values_never_make_the_grammar_throw() {
             if !wrong.is_empty() {
                 failures.push(format!("{writes} read as {read:?} ({why}): {wrong:?}"));
             }
-            outcomes.push(if graded.0.iter().all(|(_, _, v)| *v == Verdict::Exact) {
+            let mut verdicts = graded.sdks.iter().map(|(_, _, verdict)| verdict);
+            outcomes.push(if verdicts.all(|verdict| *verdict == Verdict::Exact) {
                 "commits"
             } else {
                 "declines"
