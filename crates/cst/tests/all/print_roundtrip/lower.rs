@@ -1505,7 +1505,7 @@ fn as_alias<V: Version>(p: &NormalisedPat) -> L<AsAlias<V>> {
     let Some(gate) = gate else {
         return decline("pat: a pattern after `as` before F# 6");
     };
-    // Both constructors refuse a name spelled as an active pattern's.
+    // `AliasPat::new` refuses only what `VarName::new` took above.
     let alias = AliasPat::new(gate, p).map_err(|_| Decline("pat: an alias the tree refuses"))?;
     Ok(AsAlias::Pat(alias))
 }
@@ -1650,10 +1650,22 @@ mod tests {
         lower_file_strict::<V>(&normalise_parse(&parse)).map(|_| ())
     }
 
+    /// `AliasPat::new`'s reason: the reading of `_ as (y)` takes the name as
+    /// `AsAlias::Var`, which prints bare, so a tree holding it as an
+    /// `AliasPat` would not read back. A name no variable takes, an active
+    /// pattern's spelling, is an `AliasPat`, printed in parentheses.
     #[test]
-    fn an_alias_both_constructors_refuse_declines() {
-        let src = "let f x = match x with | _ as ``|x+y|`` -> ()\n";
-        assert!(lowered::<V11_0>(src).is_err());
+    fn an_alias_of_a_variable_name_reads_as_a_variable() {
+        let printed = |src: &str| {
+            let parse = borzoi_cst::parser::parse(src);
+            assert!(parse.errors.is_empty(), "{src:?}: {:?}", parse.errors);
+            let file = lower_file_strict::<V11_0>(&normalise_parse(&parse)).expect("a tree");
+            borzoi_print::print_impl_file(&file)
+        };
+        let var = printed("let f x = match x with | _ as (y) -> y\n");
+        assert!(var.contains(" as y"), "{var}");
+        let pat = printed("let f x = match x with | _ as ``|x+y|`` -> ()\n");
+        assert!(pat.contains(" as ("), "{pat}");
     }
 
     #[test]

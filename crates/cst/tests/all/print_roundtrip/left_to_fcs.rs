@@ -440,6 +440,10 @@ fn rows() -> Vec<Row> {
             "let f (v: int) = match v with _ as ((|A|_|) : int) -> 0\n",
         ),
         row(
+            "AliasPat: an active pattern's spelling, alone",
+            "let f v = match v with _ as (|A|_|) -> 0\n",
+        ),
+        row(
             "AliasPat: an active pattern's spelling, nested",
             "let f v = match v with _ as (y, (|A|_|)) -> 0\n",
         ),
