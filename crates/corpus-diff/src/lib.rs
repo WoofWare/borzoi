@@ -9555,6 +9555,52 @@ mod tests {
         }
     }
 
+    /// FCS names an exception through its mangled path
+    /// (`fullDisplayTextOfExnRef`), so one in the suffixed `M` is
+    /// `Demo.MModule.E` to it (#1423).
+    #[test]
+    fn an_exception_under_a_suffixed_module_agrees_in_fcs_spelling() {
+        let mut inner = fixture_entity("Inner", EntityKind::Module, 0, &[]);
+        inner.nested_types = vec![fixture_entity("E", EntityKind::Exception, 0, &[])];
+        let env = AssemblyEnv::from_entities(vec![suffixed_module(
+            "M",
+            vec![fixture_entity("E", EntityKind::Exception, 0, &[]), inner],
+            &[],
+        )]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let direct = Resolution::Entity(child_named(&env, m, "E"));
+        let nested = Resolution::Entity(child_named(&env, child_named(&env, m, "Inner"), "E"));
+        let record = |name: &str| sorted_record(name, "type", None, None);
+        assert!(both_accept(&env, direct, &record("Demo.MModule.E")));
+        assert!(!both_accept(&env, direct, &record("Demo.M.E")));
+        assert!(both_accept(&env, nested, &record("Demo.MModule.Inner.E")));
+        assert!(!both_accept(&env, nested, &record("Demo.M.Inner.E")));
+    }
+
+    /// Beside a suffixed `DupModule` (compiled `DupModuleModule`), a suffixed
+    /// `Dup` is compiled `DupModule`, so FCS renders `Dup`'s exception `E` as
+    /// it renders a class `E` of `DupModule`: that spelling certifies neither.
+    /// `DupModule`'s own exception is spelled `DupModuleModule.E`, which
+    /// nothing else renders, and agrees.
+    #[test]
+    fn an_exception_under_twin_suffixed_modules_agrees_only_where_unshared() {
+        let module = |logical: &str| {
+            suffixed_module(
+                logical,
+                vec![fixture_entity("E", EntityKind::Exception, 0, &[])],
+                &[],
+            )
+        };
+        let env = AssemblyEnv::from_entities(vec![module("Dup"), module("DupModule")]);
+        let dup_e = Resolution::Entity(nested_in(&env, "DupModule", "E"));
+        let twin_e = Resolution::Entity(nested_in(&env, "DupModuleModule", "E"));
+        let record = |name: &str| sorted_record(name, "type", None, None);
+        assert!(!both_accept(&env, dup_e, &record("Demo.DupModule.E")));
+        assert!(!both_accept(&env, dup_e, &record("Demo.Dup.E")));
+        assert!(both_accept(&env, twin_e, &record("Demo.DupModuleModule.E")));
+        assert!(!both_accept(&env, twin_e, &record("Demo.DupModule.E")));
+    }
+
     /// FCS's spelling is taken from the projection only where the compiled
     /// name is the source name plus `Module`.
     #[test]

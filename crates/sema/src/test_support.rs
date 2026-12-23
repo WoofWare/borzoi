@@ -700,14 +700,14 @@ pub enum SpellingUnknown {
 /// `logical` itself.
 ///
 /// FCS names a module's value through `fullNameOfParentOfValRef`, a union
-/// case through `fullDisplayTextOfTyconRef` of its union, and a module
-/// (`fcs-dump` qualifies one from its `AccessPath`) through the logical names
-/// of its compilation path. Each of those spells every module **enclosing**
+/// case through `fullDisplayTextOfTyconRef` of its union, an exception through
+/// `fullDisplayTextOfExnRef`, and a module (`fcs-dump` qualifies one from its
+/// `AccessPath`) through the logical names of its compilation path. Each of those spells every module **enclosing**
 /// the declaring entity by its logical name, which for a `ModuleSuffix` module
 /// is its compiled one (`ArrayModule`), and the declaring entity itself by its
 /// display name: `Microsoft.FSharp.Collections.ArrayModule.Parallel.init`. A
 /// union case's union is the declaring entity, so every module above it is
-/// spelled compiled. A type, a type's member and an extension member keep the
+/// spelled compiled, as is every module above an exception. A type, a type's member and an extension member keep the
 /// F# spelling, as does a module value whose kind the projection cannot tell
 /// ([`member_value_kind`]).
 ///
@@ -724,7 +724,9 @@ pub fn fcs_spelled_full_name(
     // The declaring entity whose enclosing modules FCS spells compiled, and
     // the identifier that follows it in the full name.
     let (declarer, leaf) = match res {
-        Resolution::Entity(handle) if env.is_module(handle) => (handle, None),
+        Resolution::Entity(handle) if env.is_module(handle) || is_exception(env, handle) => {
+            (handle, None)
+        }
         Resolution::Member { parent, idx }
             if env.is_module(parent)
                 && member_value_kind(env, parent, idx) == Some(ValueKind::Module) =>
@@ -777,6 +779,12 @@ pub fn fcs_spelled_full_name(
     )
 }
 
+/// Whether `handle` is an F# exception, which FCS names through its mangled
+/// path (`fullDisplayTextOfExnRef`) as it does a module.
+fn is_exception(env: &AssemblyEnv, handle: EntityHandle) -> bool {
+    env.entity(handle).kind == borzoi_assembly::EntityKind::Exception
+}
+
 /// How FCS spells `module` when it encloses a declaration: its logical name,
 /// which is its compiled one. A module whose source name differs from its
 /// compiled name is spelled compiled only when that compiled name is the
@@ -827,16 +835,18 @@ fn sibling_modules<'a>(
 }
 
 /// Whether FCS may render another declaration with our answer's rendered
-/// name: `res` is a type or a type's member, and some module enclosing it has
-/// a sibling whose compiled name is that module's logical name while its own
-/// logical name differs. Such a sibling is a suffixed module, or a type whose
-/// compiled name differs from its source name (a `[<CompiledName>]`, for
-/// one); FCS spells a type by its source name, so for the second the refusal
-/// is only a spare one.
+/// name: `res` is a type other than an exception, or a type's member, and
+/// some module enclosing it has a sibling whose compiled name is that module's
+/// logical name while its own logical name differs. Such a sibling is a
+/// suffixed module, or a type whose compiled name differs from its source
+/// name (a `[<CompiledName>]`, for one); FCS spells a type by its source
+/// name, so for the second the refusal is only a spare one.
 ///
-/// FCS renders a module's value, a union case and a module through the
-/// enclosing entities' compiled names, and a type and a type's member through
-/// their logical ones (`SymbolHelpers.FullNameOfItem`). Beside a suffixed
+/// FCS renders a module's value, a union case, an exception and a module
+/// through the enclosing entities' compiled names, and a type and a type's
+/// member through their logical ones (`SymbolHelpers.FullNameOfItem`). We
+/// spell the first four as FCS does ([`fcs_spelled_full_name`]), which
+/// refuses their own collisions, so only the last two are asked here. Beside a suffixed
 /// module `DupModule` (compiled `DupModuleModule`), a suffixed module `Dup`
 /// is compiled `DupModule`, so FCS renders `Dup`'s exception `E` as
 /// `DupModule.E`, which is how we render `DupModule`'s class `E`. Sort and
@@ -845,7 +855,9 @@ fn sibling_modules<'a>(
 /// type is refused too, wherever the structural route cannot certify it.
 pub fn rendering_is_shared(env: &AssemblyEnv, res: Resolution) -> bool {
     let declarer = match res {
-        Resolution::Entity(handle) if !env.is_module(handle) => handle,
+        Resolution::Entity(handle) if !env.is_module(handle) && !is_exception(env, handle) => {
+            handle
+        }
         Resolution::Member { parent, .. } if !env.is_module(parent) => parent,
         Resolution::Entity(_)
         | Resolution::Member { .. }

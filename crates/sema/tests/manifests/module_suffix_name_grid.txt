@@ -3,7 +3,7 @@
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all module_suffix_name_grid::module_suffix_names_agree_with_fcs
 explicit case Ca	fcs Grid.G1aModule.U.Ca:unioncase | ours decline
 explicit case G1a	fcs Grid.G1a:module | ours agree
-explicit exception E	fcs Grid.G1aModule.E:type | ours reject Grid.G1a.E:type
+explicit exception E	fcs Grid.G1aModule.E:type | ours agree
 explicit exception G1a	fcs Grid.G1a:module | ours decline
 explicit field F	fcs Grid.G1aModule.R.F:field | ours decline
 explicit field G1a	fcs Grid.G1a:module | ours decline
@@ -15,7 +15,7 @@ explicit value v	fcs Grid.G1a.v:member | ours agree
 explicit.explicit case Ca	fcs Grid.G7aModule.G7bModule.U.Ca:unioncase | ours decline
 explicit.explicit case G7a	fcs Grid.G7a:module | ours agree
 explicit.explicit case G7b	fcs Grid.G7aModule.G7b:module | ours agree
-explicit.explicit exception E	fcs Grid.G7aModule.G7bModule.E:type | ours reject Grid.G7a.G7b.E:type
+explicit.explicit exception E	fcs Grid.G7aModule.G7bModule.E:type | ours agree
 explicit.explicit exception G7a	fcs Grid.G7a:module | ours decline
 explicit.explicit exception G7b	fcs Grid.G7aModule.G7b:module | ours decline
 explicit.explicit field F	fcs Grid.G7aModule.G7bModule.R.F:field | ours decline
@@ -32,7 +32,7 @@ explicit.explicit.explicit case Ca	fcs Grid.G25aModule.G25bModule.G25cModule.U.C
 explicit.explicit.explicit case G25a	fcs Grid.G25a:module | ours agree
 explicit.explicit.explicit case G25b	fcs Grid.G25aModule.G25b:module | ours agree
 explicit.explicit.explicit case G25c	fcs Grid.G25aModule.G25bModule.G25c:module | ours agree
-explicit.explicit.explicit exception E	fcs Grid.G25aModule.G25bModule.G25cModule.E:type | ours reject Grid.G25a.G25b.G25c.E:type
+explicit.explicit.explicit exception E	fcs Grid.G25aModule.G25bModule.G25cModule.E:type | ours agree
 explicit.explicit.explicit exception G25a	fcs Grid.G25a:module | ours decline
 explicit.explicit.explicit exception G25b	fcs Grid.G25aModule.G25b:module | ours decline
 explicit.explicit.explicit exception G25c	fcs Grid.G25aModule.G25bModule.G25c:module | ours decline
@@ -74,7 +74,7 @@ explicit.explicit.plain case Ca	fcs Grid.G24aModule.G24bModule.G24c.U.Ca:unionca
 explicit.explicit.plain case G24a	fcs Grid.G24a:module | ours agree
 explicit.explicit.plain case G24b	fcs Grid.G24aModule.G24b:module | ours agree
 explicit.explicit.plain case G24c	fcs Grid.G24aModule.G24bModule.G24c:module | ours agree
-explicit.explicit.plain exception E	fcs Grid.G24aModule.G24bModule.G24c.E:type | ours reject Grid.G24a.G24b.G24c.E:type
+explicit.explicit.plain exception E	fcs Grid.G24aModule.G24bModule.G24c.E:type | ours agree
 explicit.explicit.plain exception G24a	fcs Grid.G24a:module | ours decline
 explicit.explicit.plain exception G24b	fcs Grid.G24aModule.G24b:module | ours decline
 explicit.explicit.plain exception G24c	fcs Grid.G24aModule.G24bModule.G24c:module | ours decline
@@ -173,7 +173,7 @@ explicit.implied.plain value v	fcs Grid.G27aModule.G27bModule.G27c.v:member | ou
 explicit.plain case Ca	fcs Grid.G6aModule.G6b.U.Ca:unioncase | ours decline
 explicit.plain case G6a	fcs Grid.G6a:module | ours agree
 explicit.plain case G6b	fcs Grid.G6aModule.G6b:module | ours agree
-explicit.plain exception E	fcs Grid.G6aModule.G6b.E:type | ours reject Grid.G6a.G6b.E:type
+explicit.plain exception E	fcs Grid.G6aModule.G6b.E:type | ours agree
 explicit.plain exception G6a	fcs Grid.G6a:module | ours decline
 explicit.plain exception G6b	fcs Grid.G6aModule.G6b:module | ours decline
 explicit.plain field F	fcs Grid.G6aModule.G6b.R.F:field | ours decline
@@ -190,7 +190,7 @@ explicit.plain.explicit case Ca	fcs Grid.G22aModule.G22b.G22cModule.U.Ca:unionca
 explicit.plain.explicit case G22a	fcs Grid.G22a:module | ours agree
 explicit.plain.explicit case G22b	fcs Grid.G22aModule.G22b:module | ours agree
 explicit.plain.explicit case G22c	fcs Grid.G22aModule.G22b.G22c:module | ours agree
-explicit.plain.explicit exception E	fcs Grid.G22aModule.G22b.G22cModule.E:type | ours reject Grid.G22a.G22b.G22c.E:type
+explicit.plain.explicit exception E	fcs Grid.G22aModule.G22b.G22cModule.E:type | ours agree
 explicit.plain.explicit exception G22a	fcs Grid.G22a:module | ours decline
 explicit.plain.explicit exception G22b	fcs Grid.G22aModule.G22b:module | ours decline
 explicit.plain.explicit exception G22c	fcs Grid.G22aModule.G22b.G22c:module | ours decline
@@ -232,7 +232,7 @@ explicit.plain.plain case Ca	fcs Grid.G21aModule.G21b.G21c.U.Ca:unioncase | ours
 explicit.plain.plain case G21a	fcs Grid.G21a:module | ours agree
 explicit.plain.plain case G21b	fcs Grid.G21aModule.G21b:module | ours agree
 explicit.plain.plain case G21c	fcs Grid.G21aModule.G21b.G21c:module | ours agree
-explicit.plain.plain exception E	fcs Grid.G21aModule.G21b.G21c.E:type | ours reject Grid.G21a.G21b.G21c.E:type
+explicit.plain.plain exception E	fcs Grid.G21aModule.G21b.G21c.E:type | ours agree
 explicit.plain.plain exception G21a	fcs Grid.G21a:module | ours decline
 explicit.plain.plain exception G21b	fcs Grid.G21aModule.G21b:module | ours decline
 explicit.plain.plain exception G21c	fcs Grid.G21aModule.G21b.G21c:module | ours decline
@@ -251,7 +251,7 @@ explicit.plain.plain value G21c	fcs Grid.G21aModule.G21b.G21c:module | ours agre
 explicit.plain.plain value v	fcs Grid.G21aModule.G21b.G21c.v:member | ours agree
 implied case Ca	fcs Grid.G2aModule.U.Ca:unioncase | ours decline
 implied case G2a	fcs Grid.G2a:module | ours agree
-implied exception E	fcs Grid.G2aModule.E:type | ours reject Grid.G2a.E:type
+implied exception E	fcs Grid.G2aModule.E:type | ours agree
 implied exception G2a	fcs Grid.G2a:module | ours decline
 implied field F	fcs Grid.G2aModule.R.F:field | ours decline
 implied field G2a	fcs Grid.G2a:module | ours decline
@@ -263,7 +263,7 @@ implied value v	fcs Grid.G2a.v:member | ours agree
 implied.explicit case Ca	fcs Grid.G10aModule.G10bModule.U.Ca:unioncase | ours decline
 implied.explicit case G10a	fcs Grid.G10a:module | ours agree
 implied.explicit case G10b	fcs Grid.G10aModule.G10b:module | ours agree
-implied.explicit exception E	fcs Grid.G10aModule.G10bModule.E:type | ours reject Grid.G10a.G10b.E:type
+implied.explicit exception E	fcs Grid.G10aModule.G10bModule.E:type | ours agree
 implied.explicit exception G10a	fcs Grid.G10a:module | ours decline
 implied.explicit exception G10b	fcs Grid.G10aModule.G10b:module | ours decline
 implied.explicit field F	fcs Grid.G10aModule.G10bModule.R.F:field | ours decline
@@ -280,7 +280,7 @@ implied.explicit.explicit case Ca	fcs Grid.G34aModule.G34bModule.G34cModule.U.Ca
 implied.explicit.explicit case G34a	fcs Grid.G34a:module | ours agree
 implied.explicit.explicit case G34b	fcs Grid.G34aModule.G34b:module | ours agree
 implied.explicit.explicit case G34c	fcs Grid.G34aModule.G34bModule.G34c:module | ours agree
-implied.explicit.explicit exception E	fcs Grid.G34aModule.G34bModule.G34cModule.E:type | ours reject Grid.G34a.G34b.G34c.E:type
+implied.explicit.explicit exception E	fcs Grid.G34aModule.G34bModule.G34cModule.E:type | ours agree
 implied.explicit.explicit exception G34a	fcs Grid.G34a:module | ours decline
 implied.explicit.explicit exception G34b	fcs Grid.G34aModule.G34b:module | ours decline
 implied.explicit.explicit exception G34c	fcs Grid.G34aModule.G34bModule.G34c:module | ours decline
@@ -322,7 +322,7 @@ implied.explicit.plain case Ca	fcs Grid.G33aModule.G33bModule.G33c.U.Ca:unioncas
 implied.explicit.plain case G33a	fcs Grid.G33a:module | ours agree
 implied.explicit.plain case G33b	fcs Grid.G33aModule.G33b:module | ours agree
 implied.explicit.plain case G33c	fcs Grid.G33aModule.G33bModule.G33c:module | ours agree
-implied.explicit.plain exception E	fcs Grid.G33aModule.G33bModule.G33c.E:type | ours reject Grid.G33a.G33b.G33c.E:type
+implied.explicit.plain exception E	fcs Grid.G33aModule.G33bModule.G33c.E:type | ours agree
 implied.explicit.plain exception G33a	fcs Grid.G33a:module | ours decline
 implied.explicit.plain exception G33b	fcs Grid.G33aModule.G33b:module | ours decline
 implied.explicit.plain exception G33c	fcs Grid.G33aModule.G33bModule.G33c:module | ours decline
@@ -421,7 +421,7 @@ implied.implied.plain value v	fcs Grid.G36aModule.G36bModule.G36c.v:member | our
 implied.plain case Ca	fcs Grid.G9aModule.G9b.U.Ca:unioncase | ours decline
 implied.plain case G9a	fcs Grid.G9a:module | ours agree
 implied.plain case G9b	fcs Grid.G9aModule.G9b:module | ours agree
-implied.plain exception E	fcs Grid.G9aModule.G9b.E:type | ours reject Grid.G9a.G9b.E:type
+implied.plain exception E	fcs Grid.G9aModule.G9b.E:type | ours agree
 implied.plain exception G9a	fcs Grid.G9a:module | ours decline
 implied.plain exception G9b	fcs Grid.G9aModule.G9b:module | ours decline
 implied.plain field F	fcs Grid.G9aModule.G9b.R.F:field | ours decline
@@ -438,7 +438,7 @@ implied.plain.explicit case Ca	fcs Grid.G31aModule.G31b.G31cModule.U.Ca:unioncas
 implied.plain.explicit case G31a	fcs Grid.G31a:module | ours agree
 implied.plain.explicit case G31b	fcs Grid.G31aModule.G31b:module | ours agree
 implied.plain.explicit case G31c	fcs Grid.G31aModule.G31b.G31c:module | ours agree
-implied.plain.explicit exception E	fcs Grid.G31aModule.G31b.G31cModule.E:type | ours reject Grid.G31a.G31b.G31c.E:type
+implied.plain.explicit exception E	fcs Grid.G31aModule.G31b.G31cModule.E:type | ours agree
 implied.plain.explicit exception G31a	fcs Grid.G31a:module | ours decline
 implied.plain.explicit exception G31b	fcs Grid.G31aModule.G31b:module | ours decline
 implied.plain.explicit exception G31c	fcs Grid.G31aModule.G31b.G31c:module | ours decline
@@ -480,7 +480,7 @@ implied.plain.plain case Ca	fcs Grid.G30aModule.G30b.G30c.U.Ca:unioncase | ours 
 implied.plain.plain case G30a	fcs Grid.G30a:module | ours agree
 implied.plain.plain case G30b	fcs Grid.G30aModule.G30b:module | ours agree
 implied.plain.plain case G30c	fcs Grid.G30aModule.G30b.G30c:module | ours agree
-implied.plain.plain exception E	fcs Grid.G30aModule.G30b.G30c.E:type | ours reject Grid.G30a.G30b.G30c.E:type
+implied.plain.plain exception E	fcs Grid.G30aModule.G30b.G30c.E:type | ours agree
 implied.plain.plain exception G30a	fcs Grid.G30a:module | ours decline
 implied.plain.plain exception G30b	fcs Grid.G30aModule.G30b:module | ours decline
 implied.plain.plain exception G30c	fcs Grid.G30aModule.G30b.G30c:module | ours decline
@@ -511,7 +511,7 @@ plain value v	fcs Grid.G0a.v:member | ours agree
 plain.explicit case Ca	fcs Grid.G4a.G4bModule.U.Ca:unioncase | ours decline
 plain.explicit case G4a	fcs Grid.G4a:module | ours agree
 plain.explicit case G4b	fcs Grid.G4a.G4b:module | ours agree
-plain.explicit exception E	fcs Grid.G4a.G4bModule.E:type | ours reject Grid.G4a.G4b.E:type
+plain.explicit exception E	fcs Grid.G4a.G4bModule.E:type | ours agree
 plain.explicit exception G4a	fcs Grid.G4a:module | ours decline
 plain.explicit exception G4b	fcs Grid.G4a.G4b:module | ours decline
 plain.explicit field F	fcs Grid.G4a.G4bModule.R.F:field | ours decline
@@ -528,7 +528,7 @@ plain.explicit.explicit case Ca	fcs Grid.G16a.G16bModule.G16cModule.U.Ca:unionca
 plain.explicit.explicit case G16a	fcs Grid.G16a:module | ours agree
 plain.explicit.explicit case G16b	fcs Grid.G16a.G16b:module | ours agree
 plain.explicit.explicit case G16c	fcs Grid.G16a.G16bModule.G16c:module | ours agree
-plain.explicit.explicit exception E	fcs Grid.G16a.G16bModule.G16cModule.E:type | ours reject Grid.G16a.G16b.G16c.E:type
+plain.explicit.explicit exception E	fcs Grid.G16a.G16bModule.G16cModule.E:type | ours agree
 plain.explicit.explicit exception G16a	fcs Grid.G16a:module | ours decline
 plain.explicit.explicit exception G16b	fcs Grid.G16a.G16b:module | ours decline
 plain.explicit.explicit exception G16c	fcs Grid.G16a.G16bModule.G16c:module | ours decline
@@ -570,7 +570,7 @@ plain.explicit.plain case Ca	fcs Grid.G15a.G15bModule.G15c.U.Ca:unioncase | ours
 plain.explicit.plain case G15a	fcs Grid.G15a:module | ours agree
 plain.explicit.plain case G15b	fcs Grid.G15a.G15b:module | ours agree
 plain.explicit.plain case G15c	fcs Grid.G15a.G15bModule.G15c:module | ours agree
-plain.explicit.plain exception E	fcs Grid.G15a.G15bModule.G15c.E:type | ours reject Grid.G15a.G15b.G15c.E:type
+plain.explicit.plain exception E	fcs Grid.G15a.G15bModule.G15c.E:type | ours agree
 plain.explicit.plain exception G15a	fcs Grid.G15a:module | ours decline
 plain.explicit.plain exception G15b	fcs Grid.G15a.G15b:module | ours decline
 plain.explicit.plain exception G15c	fcs Grid.G15a.G15bModule.G15c:module | ours decline
@@ -686,7 +686,7 @@ plain.plain.explicit case Ca	fcs Grid.G13a.G13b.G13cModule.U.Ca:unioncase | ours
 plain.plain.explicit case G13a	fcs Grid.G13a:module | ours agree
 plain.plain.explicit case G13b	fcs Grid.G13a.G13b:module | ours agree
 plain.plain.explicit case G13c	fcs Grid.G13a.G13b.G13c:module | ours agree
-plain.plain.explicit exception E	fcs Grid.G13a.G13b.G13cModule.E:type | ours reject Grid.G13a.G13b.G13c.E:type
+plain.plain.explicit exception E	fcs Grid.G13a.G13b.G13cModule.E:type | ours agree
 plain.plain.explicit exception G13a	fcs Grid.G13a:module | ours decline
 plain.plain.explicit exception G13b	fcs Grid.G13a.G13b:module | ours decline
 plain.plain.explicit exception G13c	fcs Grid.G13a.G13b.G13c:module | ours decline
