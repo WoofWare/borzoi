@@ -42,8 +42,9 @@ use std::path::{Path, PathBuf};
 use lsp_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, Range};
 
 use borzoi_msbuild::{
-    DiagnosticKind, DiagnosticOrigin, GlobResolver, ImportFailReason, LoadTimeError, ParseError,
-    ProjectFile, ProjectFileError, RejectionCause, ResolvedItem, SdkResolver, SdkVersion,
+    CompileItemUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, GlobResolver,
+    ImportFailReason, LoadTimeError, ParseError, ParsedProject, ProjectFile, ProjectFileError,
+    RejectionCause, ResolvedItem, SdkResolver, SdkVersion, StructuralCompileItemUncertainty,
     UnloadableImport, VersionSpec, parse_fsproj_with_imports,
 };
 
@@ -170,6 +171,7 @@ fn buffer_diagnostics_observed(
                 })
                 .map(|d| to_lsp_diagnostic(text, &d.kind, &d.span, discovery_failure))
                 .collect();
+            diags.extend(skipped_nested_imports(text, &parsed));
             // Only a reference the verdict holds as the build's: MSBuild warns
             // for an item its build has (#1176).
             let references = crate::workspace::buffer_evaluation(&parsed)
@@ -779,6 +781,55 @@ fn lsp_error_at_origin(message: String) -> Diagnostic {
         message,
         ..Default::default()
     }
+}
+
+/// A warning for each import an imported file makes that the walk skipped
+/// because it could not tell which file it names. What it reported on the way
+/// (an expression it does not evaluate, say) is content of the imported file,
+/// which [`buffer_diagnostics_observed`] drops, so without this nothing would
+/// say why the evaluation is partial. The buffer's own skipped imports are
+/// reported there, and a rejected project's evaluation is withdrawn for the
+/// rejection.
+fn skipped_nested_imports(text: &str, parsed: &ParsedProject) -> Vec<Diagnostic> {
+    if parsed.rejection.is_some() {
+        return Vec::new();
+    }
+    let mut warnings = Vec::new();
+    // One import of the buffer's may stand for several of one text.
+    let mut said = HashSet::new();
+    for cause in &parsed.compile_item_uncertainties {
+        let CompileItemUncertaintyCauseKind::Structural(
+            structural @ (StructuralCompileItemUncertainty::ImportProjectUnresolved { .. }
+            | StructuralCompileItemUncertainty::SdkImportProjectUnresolved { .. }
+            | StructuralCompileItemUncertainty::DirectoryBuildImportUndecided {
+                ..
+            }),
+        ) = &cause.kind
+        else {
+            continue;
+        };
+        if !matches!(cause.origin, DiagnosticOrigin::Imported) {
+            continue;
+        }
+        let message = format!(
+            "a file imported here has {} — what this project evaluates to is uncertain",
+            crate::project_deferral::render_structural(structural)
+        );
+        if !said.insert((cause.span.start, message.clone())) {
+            continue;
+        }
+        warnings.push(Diagnostic {
+            range: Range {
+                start: offset_to_position(text, cause.span.start),
+                end: offset_to_position(text, cause.span.end),
+            },
+            severity: Some(DiagnosticSeverity::WARNING),
+            source: Some("borzoi".to_string()),
+            message,
+            ..Default::default()
+        });
+    }
+    warnings
 }
 
 /// `discovery_failure` is why the buffer was evaluated without an SDK
@@ -1806,6 +1857,38 @@ mod tests {
         );
         // Span covers the <Import> element on line 1 (zero-indexed).
         assert_eq!(d.range.start.line, 1);
+    }
+
+    /// An import an imported file makes, of a path the walk does not compute,
+    /// leaves the evaluation partial, and says so at the buffer's import. What
+    /// the imported file holds otherwise says nothing here.
+    #[test]
+    fn a_nested_import_of_an_uncomputed_path_is_a_warning() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("other.props"), "<Project />").unwrap();
+        std::fs::write(
+            tmp.path().join("shared.props"),
+            r#"<Project>
+  <PropertyGroup><P>$([System.String]::Copy('x'))</P></PropertyGroup>
+  <Import Project="$([System.String]::Copy('other.props'))" />
+</Project>"#,
+        )
+        .unwrap();
+        let project = tmp.path().join("App.fsproj");
+        let text = "<Project>\n  <Import Project=\"shared.props\" />\n</Project>";
+        let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
+        let diags = diagnostics_for(text, &project, &env, &default_extras());
+        let [warning] = diags.as_slice() else {
+            panic!("one warning, not {diags:#?}");
+        };
+        assert_eq!(warning.severity, Some(DiagnosticSeverity::WARNING));
+        assert_eq!(warning.range.start.line, 1);
+        assert!(
+            warning
+                .message
+                .contains("<Import Project=\"$([System.String]::Copy('other.props'))\">"),
+            "{warning:#?}"
+        );
     }
 
     #[test]
