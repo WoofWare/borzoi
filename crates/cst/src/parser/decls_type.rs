@@ -1061,16 +1061,6 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// Parse one `SynTypeConstraint` (`typeConstraint`, `pars.fsy:2652`) into a
-    /// [`SyntaxKind::TYPAR_CONSTRAINT`] node — the subject typar
-    /// ([`Self::parse_typar_decl`]) then the constraint operator/keyword. The
-    /// supported forms (see [`SyntaxKind::TYPAR_CONSTRAINT`]): `:> T`, `: struct`,
-    /// `: not struct`, `: null`, `: not null`, the `: comparison`/`equality`/
-    /// `unmanaged` ident constraints, the `enum<…>`/`delegate<…>` and SRTP
-    /// `(member …)` forms, and the subject-less self-constraint `when IFoo<'T>`
-    /// ([`SyntaxKind::SELF_CONSTRAINT`]). The `default 'a : t` library-only form
-    /// and a stray `default`/non-typar subject produce a recoverable error here,
-    /// never a panic.
     /// `true` iff the cursor opens a parenthesised `typeAlts` SRTP constraint
     /// subject — *any* `(` in constraint-subject position, as in `(^a or ^b) :
     /// (member …)` and the general-type `(Witnesses or ^T) : (member …)`. FCS's
@@ -1132,8 +1122,26 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Parse one `SynTypeConstraint` (`typeConstraint`, `pars.fsy:2710`) into a
+    /// [`SyntaxKind::TYPAR_CONSTRAINT`] node — the subject typar
+    /// ([`Self::parse_typar_decl`]) then the constraint operator/keyword. The
+    /// supported forms (see [`SyntaxKind::TYPAR_CONSTRAINT`]): `:> T`, `: struct`,
+    /// `: not struct`, `: null`, `: not null`, the `: comparison`/`equality`/
+    /// `unmanaged` ident constraints, the `enum<…>`/`delegate<…>` and SRTP
+    /// `(member …)` forms, the subject-less self-constraint `when IFoo<'T>`
+    /// ([`SyntaxKind::SELF_CONSTRAINT`]), and the library-only default
+    /// constraint `default 'a : t` ([`SyntaxKind::DEFAULT_CONSTRAINT`]). A
+    /// non-typar subject produces a recoverable error here, never a panic.
     fn parse_typar_constraint(&mut self) {
         self.builder.start_node(SyntaxKind::TYPAR_CONSTRAINT);
+        if matches!(
+            self.peek(),
+            Some((Ok(FilteredToken::Raw(Token::Default)), _))
+        ) {
+            self.parse_default_constraint_tail();
+            self.builder.finish_node(); // TYPAR_CONSTRAINT
+            return;
+        }
         // Parenthesised `typeAlts` subject — `(^a or ^b) : (member …)` /
         // `(Witnesses or ^T) : (member …)` (FCS's `LPAREN typeAlts rparen COLON
         // LPAREN classMemberSpfn rparen`, `pars.fsy:2679`). Only valid before an
@@ -1250,8 +1258,8 @@ impl<'src> Parser<'src> {
             return;
         }
         // Subject typar (`'a` / `^a`) followed by `:` / `:>`. A non-typar /
-        // non-type head (`default 'a : t`, a stray token) records a clean error
-        // inside `parse_typar_decl`.
+        // non-type head (a stray token) records a clean error inside
+        // `parse_typar_decl`.
         self.parse_typar_decl(false);
         match self.peek().cloned() {
             // `'a :> T` — subtype constraint; the type reuses `parse_type`
@@ -1275,6 +1283,47 @@ impl<'src> Parser<'src> {
             }
         }
         self.builder.finish_node(); // TYPAR_CONSTRAINT
+    }
+
+    /// The library-only default constraint `default 'a : t` (FCS's `DEFAULT
+    /// typar COLON typ`, `pars.fsy:2711`, `WhereTyparDefaultsToType`), with
+    /// the cursor at `default`, inside the open
+    /// [`SyntaxKind::TYPAR_CONSTRAINT`]. The type is FCS's full `typ`,
+    /// wrapped in [`SyntaxKind::DEFAULT_CONSTRAINT`]. A complete constraint
+    /// carries FCS's library-only error over the whole constraint (we do not
+    /// model compiling FSharp.Core, where FCS suppresses it); an incomplete one
+    /// (no typar, colon or type) carries the error of the piece that is
+    /// missing instead, as FCS's grammar has no production for it.
+    fn parse_default_constraint_tail(&mut self) {
+        let start = self
+            .peek()
+            .map(|(_, s)| s.start)
+            .unwrap_or(self.source.len());
+        let errors_before = self.errors.len();
+        self.bump_into(SyntaxKind::DEFAULT_TOK);
+        self.parse_typar_decl(false);
+        if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Colon)), _))) {
+            self.bump_into(SyntaxKind::COLON_TOK);
+            self.builder.start_node(SyntaxKind::DEFAULT_CONSTRAINT);
+            self.parse_type();
+            self.builder.finish_node(); // DEFAULT_CONSTRAINT
+        } else {
+            let span = self
+                .peek()
+                .map(|(_, s)| s.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.errors.push(ParseError {
+                message: "expected `:` and a type after `default` and its type parameter"
+                    .to_string(),
+                span,
+            });
+        }
+        if self.errors.len() == errors_before {
+            self.errors.push(ParseError {
+                message: "this construct is for use only in the F# library".to_string(),
+                span: start..self.raw_consumed_end,
+            });
+        }
     }
 
     /// After a `delegate` keyword or `enum` ident in a typar constraint, consume

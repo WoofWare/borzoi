@@ -4348,6 +4348,9 @@ impl TupleTypeExtensionHead {
 }
 
 impl TyparConstraint {
+    pub fn default_constraint(&self) -> Option<Type> {
+        self.0.default_constraint().and_then(Type::from_union)
+    }
     pub fn kind(&self) -> Option<TyparConstraintKind> {
         self.0.kind().map(TyparConstraintKind::from_union)
     }

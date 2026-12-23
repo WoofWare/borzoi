@@ -1011,6 +1011,11 @@ fn fcs_type_constraint(v: &Value) -> NormalisedTypeConstraint {
         // `when IFoo<'T>` (F# 7 IWSAM shorthand) — field 0 is the constraint
         // type (an ordinary `SynType`, no subject typar); field 1 the range.
         "WhereSelfConstrained" => NormalisedTypeConstraint::SelfConstrained(fcs_type(&f[0])),
+        // `default 'a : t` — field 0 the subject `SynTypar`, field 1 the type.
+        "WhereTyparDefaultsToType" => NormalisedTypeConstraint::DefaultsTo {
+            typar: fcs_syntypar(&f[0]),
+            ty: fcs_type(&f[1]),
+        },
         other => {
             panic!("unsupported SynTypeConstraint case {other:?} (phase 9.3b covers a subset)")
         }

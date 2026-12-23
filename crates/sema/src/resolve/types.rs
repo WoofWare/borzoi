@@ -1480,7 +1480,11 @@ impl<'a> Resolver<'a> {
             if let Some(ty) = c.ty() {
                 self.resolve_type(&ty);
             }
-            for ty in c.type_args().chain(c.support_types()) {
+            for ty in c
+                .type_args()
+                .chain(c.support_types())
+                .chain(c.default_constraint())
+            {
                 self.resolve_type(&ty);
             }
         }

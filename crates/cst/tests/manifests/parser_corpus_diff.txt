@@ -4,12 +4,12 @@
 (corpus)	files=6769
 buildtools/fsyacc/fsyaccdriver.fs	range-divergent
 src/Compiler/Service/ServiceErrorResolutionHints.fs	both-reject exact 2/2/3
-src/FSharp.Core/Nullable.fsi	both-reject outside-damage 24/24/59
-src/FSharp.Core/Query.fs	both-reject divergent 206/206/207 at:module[0]/Let@6428,module[0]/Let@6500,module[0]/Let@6539
-src/FSharp.Core/Query.fsi	both-reject outside-damage 15/15/16
+src/FSharp.Core/Nullable.fsi	both-reject exact 24/24/59
+src/FSharp.Core/Query.fs	both-reject exact 206/206/207
+src/FSharp.Core/Query.fsi	both-reject exact 15/15/16
 src/FSharp.Core/array2.fs	we-accept-fcs-rejects divergent 13/13/16 beyond-fcs:14 at:module[0]/Types@1824,module[0]/nested@472/Let@1703
 src/FSharp.Core/array3.fs	we-accept-fcs-rejects outside-damage 10/10/12 beyond-fcs:15
-src/FSharp.Core/fslib-extra-pervasives.fsi	both-reject outside-damage 47/47/53
+src/FSharp.Core/fslib-extra-pervasives.fsi	both-reject exact 47/47/53
 src/FSharp.Core/local.fs	both-reject outside-damage 133/133/136
 src/FSharp.Core/nativeptr.fs	we-accept-fcs-rejects divergent 10/10/14 beyond-fcs:8 at:module[0]/Types@1958,module[0]/nested@195/Let@1640,module[0]/nested@195/Let@1814
 src/FSharp.Core/prim-types-prelude.fs	we-accept-fcs-rejects outside-damage 27/27/62
@@ -599,7 +599,7 @@ tests/service/data/SyntaxTree/ModuleOrNamespace/Nested module 16.fs	both-reject 
 tests/service/data/SyntaxTree/ModuleOrNamespace/Nested module 17.fs	both-reject outside-damage 0/0/2
 tests/service/data/SyntaxTree/NestedModule/IncompleteNestedModuleSigShouldBePresent.fsi	both-reject outside-damage 0/0/3
 tests/service/data/SyntaxTree/Nullness/IntListOrNullOrNullOrNull.fs	both-reject exact 1/1/2
-tests/service/data/SyntaxTree/OperatorName/OperatorNameInValConstraint.fsi	both-reject outside-damage 1/1/2
+tests/service/data/SyntaxTree/OperatorName/OperatorNameInValConstraint.fsi	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Pattern/As 02.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Pattern/As 04.fs	both-reject outside-damage 1/1/2
 tests/service/data/SyntaxTree/Pattern/As 05.fs	both-reject outside-damage 1/1/2
