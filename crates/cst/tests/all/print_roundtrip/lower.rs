@@ -465,8 +465,14 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
 }
 
 fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
-    if d.head_type.is_some() || !d.constraints.is_empty() || d.implicit_ctor.is_some() {
-        return decline("type head, constraints or constructor");
+    if d.head_type.is_some() {
+        return decline("type extension of a tuple type");
+    }
+    if !d.constraints.is_empty() {
+        return decline("type parameter constraints");
+    }
+    if let Some(ctor) = &d.implicit_ctor {
+        return Err(member_kind(ctor));
     }
     if let Some(first) = d.members.first() {
         return Err(match d.repr {
@@ -537,24 +543,17 @@ const TYPE_EXTENSION: Decline = Decline("type extension");
 
 /// Why a type definition holding `m` has no tree: the kind of member `m` is.
 /// Of a definition's members the first is the one whose kind it is dropped
-/// for.
+/// for. `static` makes another kind of a `member` alone: a `static let`, say,
+/// counts with a `let`.
 fn member_kind(m: &NormalisedMember) -> Decline {
-    use NormalisedLeadingKeyword as K;
     use NormalisedMember as M;
     Decline(match m {
-        M::Member(b) => match b.leading_keyword {
-            K::Member => "type member: instance",
-            K::StaticMember => "type member: static",
-            K::Override => "type member: override",
-            K::Default => "type member: default",
-            K::New => "type member: explicit constructor",
-            _ => "type member: another keyword",
-        },
+        M::Member(b) => binding_kind(b.leading_keyword),
         M::ImplicitCtor { .. } => "type member: primary constructor",
-        M::LetBindings { bindings, .. } => match bindings.first().map(|b| b.leading_keyword) {
-            Some(K::Do | K::StaticDo) => "type member: do",
-            _ => "type member: let",
-        },
+        M::LetBindings { bindings, .. } => {
+            let head = bindings.first().expect("a binding group holds a binding");
+            binding_kind(head.leading_keyword)
+        }
         M::ValField(_) => "type member: val field",
         M::Inherit { .. } | M::ImplicitInherit { .. } => "type member: inherit",
         M::Interface { .. } => "type member: interface implementation",
@@ -562,6 +561,34 @@ fn member_kind(m: &NormalisedMember) -> Decline {
         M::AutoProperty { .. } => "type member: auto-property",
         M::AbstractSlot { .. } => "type member: abstract slot",
     })
+}
+
+/// The kind of a type's member that is a binding, or a group of them, opened
+/// by `keyword`. Panics on a keyword that opens no such member.
+fn binding_kind(keyword: NormalisedLeadingKeyword) -> &'static str {
+    use NormalisedLeadingKeyword as K;
+    match keyword {
+        K::Member => "type member: instance",
+        K::StaticMember => "type member: static",
+        K::Override => "type member: override",
+        K::Default => "type member: default",
+        K::New => "type member: explicit constructor",
+        K::Let | K::LetRec | K::StaticLet | K::StaticLetRec => "type member: let",
+        K::Use | K::UseRec => "type member: use",
+        K::Do | K::StaticDo => "type member: do",
+        K::And
+        | K::LetBang
+        | K::UseBang
+        | K::AndBang
+        | K::Synthetic
+        | K::Static
+        | K::Abstract
+        | K::AbstractMember
+        | K::StaticAbstract
+        | K::StaticAbstractMember
+        | K::Val
+        | K::Extern => unreachable!("{keyword:?} opens no member of a type"),
+    }
 }
 
 /// Why a type definition that is a `kind` of `members` has no tree. One

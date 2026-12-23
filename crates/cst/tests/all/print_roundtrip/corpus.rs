@@ -207,7 +207,7 @@ fn every_corpus_tree_round_trips() {
 /// constructs share a reason.
 #[test]
 fn a_dropped_type_definition_is_counted_under_its_construct() {
-    let table: [(&str, &[&str]); 21] = [
+    let table: [(&str, &[&str]); 23] = [
         (
             "type extension",
             &[
@@ -244,10 +244,30 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
             "type member: explicit constructor",
             &["type T =\n    new () = { }\n"],
         ),
-        ("type member: primary constructor", &["type T (x : int)\n"]),
+        (
+            "type member: primary constructor",
+            &[
+                "type T (x : int)\n",
+                "type T () =\n    let a = 1\n    member _.A = a\n",
+            ],
+        ),
+        (
+            "type parameter constraints",
+            &[
+                "type T<'a when 'a : null> = { X : 'a }\n",
+                "type T<'a when 'a : null> (x : 'a) =\n    member _.A = x\n",
+            ],
+        ),
         (
             "type member: let",
             &["type T =\n    | X\n    static let a = 1\n"],
+        ),
+        (
+            "type member: use",
+            &[
+                "type T =\n    use a = f ()\n",
+                "type T =\n    use rec a = f ()\n",
+            ],
         ),
         (
             "type member: do",
