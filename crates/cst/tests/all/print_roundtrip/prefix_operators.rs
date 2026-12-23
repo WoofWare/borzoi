@@ -293,9 +293,21 @@ fn declined<V: Version>(root: &NormalisedRoot) -> Option<Decline> {
 
 /// Why the application of `spelling` to `p` does not lower at `V`, if it does
 /// not: [`application`] alone, which our parser reads as that application,
-/// so that the decline is of nothing else in a cell.
+/// so that the decline is of nothing else in a cell. A spelling F# refuses
+/// before an operand is read as the application too, with FS1208 its only
+/// error, as FCS's parser reads it.
 fn application_declined<V: Version>(spelling: &str) -> Option<Decline> {
-    let root = our_tree(&application(spelling), V::LANGUAGE);
+    let text = application(spelling);
+    let parse = our_parse(&text, V::LANGUAGE);
+    assert!(
+        parse
+            .errors
+            .iter()
+            .all(|e| e.message == "Invalid prefix operator"),
+        "{text:?}: {:?}",
+        parse.errors
+    );
+    let root = normalise_parse(&parse);
     assert_eq!(reading(&root), Reading::Prefix(spelling.to_string()));
     declined::<V>(&root)
 }

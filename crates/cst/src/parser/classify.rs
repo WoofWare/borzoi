@@ -411,7 +411,7 @@ fn byte_interp_lit_kind_for(tok: &Token<'_>) -> Option<SyntaxKind> {
 
 /// `true` if `tok` can lead a *minusExpr* (`pars.fsy:5141`) — every
 /// atomic starter plus the minus-level prefix forms (`AMP`, `AMP_AMP`,
-/// `MINUS`, `PLUS_MINUS_OP "+"/"+."/"-."`, `PERCENT_OP "%"/"%%"`). The
+/// `MINUS`, `PLUS_MINUS_OP`, `PERCENT_OP`, in every spelling). The
 /// minus-level prefixes ONLY start a *fresh* expression here (top of
 /// file, paren body, infix RHS, tuple element); they are NOT accepted in
 /// arg position — `f - x` is infix application, not `f (-x)` — which is
@@ -540,14 +540,13 @@ pub(super) fn raw_starts_minus_expr(tok: &Token<'_>) -> bool {
         // — see [`Parser::parse_fixed`] — because `FIXED declExpr` has no
         // `%prec` and its operand binds looser than every infix operator.)
         Token::Fixed => true,
-        // Same eligible set as `Parser::op_is_minus_expr_prefix` —
-        // `IsValidPrefixOperatorUse`'s named PLUS_MINUS_OP cases plus
-        // bare `-`/PERCENT_OP `%`/`%%`. Keep these two predicates in
+        // The same classifier as `Parser::op_is_minus_expr_prefix`: every
+        // MINUS, PLUS_MINUS_OP and PERCENT_OP spelling. The two must stay in
         // lockstep: `peek_is_expr_start` returning `true` here without
         // `op_is_minus_expr_prefix` accepting in `parse_minus_expr`
         // would loop on a token both "starts an expr" and "can't be
         // consumed", crashing the impl-file separator gate.
-        Token::Op(text) => matches!(*text, "-" | "+" | "+." | "-." | "?+" | "?-" | "%" | "%%"),
+        Token::Op(text) => op_text_is_minus_expr_prefix(text),
         _ => false,
     }
 }
@@ -1253,6 +1252,63 @@ fn is_other_alphabetic_non_letter(c: char) -> bool {
             | 0xABE3..=0xABEA
             | 0xFB1E
     )
+}
+
+/// The operator classes `lex.fsl` gives an `Op` text that FCS's grammar takes
+/// before an operand at `minusExpr` level: `MINUS` and `PLUS_MINUS_OP`
+/// (`lex.fsl:974`, `ignored_op_char* ('+'|'-') op_char*`; no earlier rule
+/// matches a text of that head, so it wins every tie), and `PERCENT_OP`, which
+/// is exactly `%` and `%%` (a longer run is `INFIX_STAR_DIV_MOD_OP`). Every
+/// spelling of them builds `mkSynPrefix` (`pars.fsy:5320-5332`), FS1208 or not.
+pub(super) fn op_text_is_minus_expr_prefix(text: &str) -> bool {
+    matches!(text, "%" | "%%") || head_after_ignored(text).is_some_and(|b| matches!(b, b'+' | b'-'))
+}
+
+/// `true` if `text` is an `INFIX_AT_HAT_OP` (`lex.fsl:976`, `ignored_op_char*
+/// ('@'|'^') op_char*`, which no earlier rule's head matches). Before an operand
+/// every spelling builds `SynExpr.IndexFromEnd` (`pars.fsy:5315`), with FS1208
+/// at the operator unless it is `^`.
+pub(super) fn op_text_is_at_hat(text: &str) -> bool {
+    head_after_ignored(text).is_some_and(|b| matches!(b, b'@' | b'^'))
+}
+
+/// The first byte of `text` after its greedy `[.$?]*` run, which `lex.fsl`
+/// ignores when it classes an operator.
+fn head_after_ignored(text: &str) -> Option<u8> {
+    text.bytes().find(|b| !matches!(b, b'.' | b'$' | b'?'))
+}
+
+/// `PrettyNaming.IsValidPrefixOperatorUse` (`PrettyNaming.fs:624`): the
+/// operator spellings valid before an operand. FCS reports FS1208 at a prefix
+/// application of any other.
+pub(super) fn is_valid_prefix_operator_use(text: &str) -> bool {
+    matches!(
+        text,
+        "?+" | "?-" | "+" | "-" | "+." | "-." | "%" | "%%" | "&" | "&&"
+    ) || text.starts_with('!')
+        || is_tilde_only(text)
+}
+
+/// `PrettyNaming.IsValidPrefixOperatorDefinitionName` (`PrettyNaming.fs:641`):
+/// the `PREFIX_OP` spellings valid as a parenthesised operator name. FCS's
+/// `operatorName: PREFIX_OP` reports FS1208 at any other.
+pub(super) fn is_valid_prefix_operator_definition_name(text: &str) -> bool {
+    match text.as_bytes().first() {
+        Some(b'~') => {
+            is_tilde_only(text)
+                || matches!(
+                    text,
+                    "~?+" | "~?-" | "~+" | "~-" | "~+." | "~-." | "~%" | "~%%" | "~&" | "~&&"
+                )
+        }
+        Some(b'!') => text != "!=",
+        _ => false,
+    }
+}
+
+/// `PrettyNaming.isTildeOnlyString`, on a non-empty text.
+fn is_tilde_only(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b == b'~')
 }
 
 /// `true` if `text` is a `PREFIX_OP` per `lex.fsl:986`

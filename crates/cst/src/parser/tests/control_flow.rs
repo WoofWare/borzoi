@@ -3525,7 +3525,8 @@ fn try_with_is_not_try_finally() {
 #[test]
 fn assert_before_spaced_infix_operator_is_bare() {
     let bare = [
-        "- y", "-  y", "- - y", "+ y", "+. y", "-. y", "?+ y", "?- y", "% y", "%% y", "&& y", "^ y",
+        "- y", "-  y", "- - y", "+ y", "+. y", "-. y", "?+ y", "?- y", "% y", "%% y", "&& y",
+        "^ y", "++ y", "++y", "@ y", "^^ y",
     ];
     for op in bare {
         let source = format!("let x = assert {op}\nlet after = 2\n");
