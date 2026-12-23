@@ -55,10 +55,11 @@ pub enum UnavailableReason {
     /// as the cause. [`classify`] never gives it;
     /// [`DefinitionUnavailable::in_env`] does.
     ShadowableByUnresolvedReferences,
-    /// The name *did* resolve into a referenced assembly, but one of the
-    /// project's referenced DLLs could not be read at all
-    /// ([`DeferredReason::IncompleteAssemblies`]), so nothing read out of the
-    /// others is provably the right target. The user's code is fine; the
+    /// The name *did* resolve into a referenced assembly, or to a declaration
+    /// an `open` after it could rebind, but one of the project's referenced
+    /// DLLs could not be read at all
+    /// ([`DeferredReason::IncompleteAssemblies`]), so neither is provably the
+    /// right target. The user's code is fine; the
     /// analyzer's view of the project is not — which is why this is worth
     /// distinguishing from an ordinary unresolved access.
     IncompleteAssemblies,
@@ -235,14 +236,16 @@ impl UnavailableReason {
             }
             UnavailableReason::IncompleteAssemblies => {
                 "One of this project's referenced assemblies couldn't be read, so any name that \
-                 resolves into a referenced assembly could be shadowed by something in the one \
+                 resolves into a referenced assembly, or that an `open` after its declaration \
+                 could bring in again, could be shadowed by something in the one \
                  that's missing — the analyzer declines all of them rather than guess. The \
                  server log names the DLL."
             }
             UnavailableReason::ReferencesNotBuilt => {
                 "A project this one references has no built output where the analyzer looks for \
                  it (usually because it hasn't been built yet), so any name that resolves into a \
-                 referenced assembly could be shadowed by something that project declares — the \
+                 referenced assembly, or that an `open` after its declaration could bring in \
+                 again, could be shadowed by something that project declares — the \
                  analyzer declines all of them rather than guess. Build the referenced projects."
             }
             UnavailableReason::Unresolved => {

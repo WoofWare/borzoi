@@ -496,9 +496,11 @@ fn a_type_read_through_a_sealed_resolution_goes_with_it() {
     assert_eq!(inferred.def_type(def), None);
 }
 
-/// The demote is scoped to *assembly* readings: a name bound in the file's own
-/// scope tree is unaffected by anything a missing DLL could declare, because
-/// nothing an assembly brings into scope can shadow an in-file binder.
+/// The demote is scoped to *assembly* readings and to names an `open` could
+/// rebind: a name bound in the file's own scope tree with no `open` after it
+/// is unaffected by anything a missing DLL could declare, because an assembly
+/// brings names into scope only through an `open` (an `open` after the binder
+/// is `unread_reference`'s table, in the library's tests).
 #[test]
 fn in_file_bindings_are_untouched() {
     let (complete, incomplete) = complete_and_incomplete();
