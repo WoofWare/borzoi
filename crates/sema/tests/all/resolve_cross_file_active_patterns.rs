@@ -379,11 +379,12 @@ fn active_pattern_case_does_not_mask_an_ordinary_value_qualifier() {
 
 #[test]
 fn active_pattern_declaring_module_still_hidden_by_another_trigger_declines() {
-    // A module hidden for ANOTHER reason (an `extern`, which marks its container
-    // hidden) stays hidden even though it also declares an AP: its AP cases are
-    // not trusted in pattern position (a hidden value/constructor could shadow
-    // them). Sound decline — never a wrong commit.
-    let src0 = "module A\nextern int X()\nlet (|Even|Odd|) n = if n % 2 = 0 then Even else Odd\n";
+    // A module hidden for ANOTHER reason (an `[<AutoOpen>]` type, whose statics
+    // the walk does not list, which marks its container hidden) stays hidden
+    // even though it also declares an AP: its AP cases are not trusted in
+    // pattern position (a hidden value/constructor could shadow them). Sound
+    // decline — never a wrong commit.
+    let src0 = "module A\n[<AutoOpen>]\ntype T =\n    static member X = 1\nlet (|Even|Odd|) n = if n % 2 = 0 then Even else Odd\n";
     let src1 = "module B\nopen A\nlet f n = match n with Even -> 1 | Odd -> 0\n";
     let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
     let use_range = nth(src1, "Even", 0);

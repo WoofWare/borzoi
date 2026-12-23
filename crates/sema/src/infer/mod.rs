@@ -502,11 +502,11 @@ use borzoi_assembly::{
 };
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{
-    AppExpr, AstNode, AttributeList, Binding, ConstExpr, DotGetExpr, Expr, FunExpr, IfThenElseExpr,
-    ImplFile, LetDecl, LetOrUseExpr, LongIdent, LongIdentExpr, LongIdentPat, MatchExpr, MemberDefn,
-    ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat, NestedModuleDecl, ParenPat, Pat,
-    RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind, SyntaxNode, SyntaxToken, TupleSegment,
-    Type, TypeDefn, TypeDefnRepr, UnionRepr, VarType,
+    AppExpr, AstNode, AttributeList, Binding, ConstExpr, DotGetExpr, Expr, ExternDecl, FunExpr,
+    IfThenElseExpr, ImplFile, LetDecl, LetOrUseExpr, LongIdent, LongIdentExpr, LongIdentPat,
+    MatchExpr, MemberDefn, ModuleOrNamespace, ModuleOrNamespaceKind, NamedPat, NestedModuleDecl,
+    ParenPat, Pat, RecordRepr, RecordReprItem, SequentialExpr, SyntaxKind, SyntaxNode, SyntaxToken,
+    TupleSegment, Type, TypeDefn, TypeDefnRepr, UnionRepr, VarType,
 };
 
 use crate::assembly_env::{AssemblyEnv, EntityHandle, MemberIndex};

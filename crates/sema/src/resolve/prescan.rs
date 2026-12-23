@@ -81,8 +81,7 @@ pub(super) struct Prescan {
     /// pre-scanned file-globally (like [`Self::own_type_simple_names`]) from the
     /// resolution-independent [`binders`](crate::binders) walk over every pattern,
     /// *before* its provisional/interning drops, plus each `extern` prototype's
-    /// name (the one value binder that has no pattern to walk, and which the decl
-    /// arm deliberately never interns). The expression-constructor fallback
+    /// name (the one value binder that has no pattern to walk). The expression-constructor fallback
     /// ([`Resolver::opened_constructor_target`](crate::resolve::Resolver::opened_constructor_target)) consults it: the value-frame
     /// [`lookup`](crate::resolve::Resolver::lookup) is deliberately conservative and returns `None` for
     /// names a binder still owns — a provisional uppercase parameter (`let f
@@ -344,9 +343,7 @@ impl Prescan {
                 assemblies.names(),
             ));
         // An `extern` prototype is the one value-namespace binder with no pattern for
-        // the walk above to reach: its name is a `LongIdent`, and the decl arm
-        // deliberately does not intern it as a usable value. Both halves of the
-        // fallback's "not a value" evidence therefore miss it, so it is added to the
+        // the walk above to reach: its name is a `LongIdent`. It is added to the
         // same oracle directly — otherwise `open Demo; extern int Thing(int x);
         // Thing 1` would name the opened `Demo.Thing` where F# binds the prototype.
         // Union and exception **cases** are bare-visible values with no `Pat` for the

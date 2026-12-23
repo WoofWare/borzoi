@@ -4697,13 +4697,9 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElem
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:80:16 "ExplicitPoint"	alt-binder fcs=22:5 ours=19:6 fcs-clean
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:81:16 "ExplicitPoint"	alt-binder fcs=22:5 ours=19:6 fcs-clean
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:84:23 "ExplicitRect"	gap
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:87:18 "PointInRect_Explicit_Sequential"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:87:50 "&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:88:18 "PointInRect_Explicit_Explicit"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:88:48 "&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:90:18 "PointInRect_Explicit_Sequential"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:90:50 "&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:91:18 "PointInRect_Explicit_Explicit"	gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs:91:48 "&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs	compared fcs-clean b1=6 assembly=8 external=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/PublicPrivateInternal01.fs:22:9 "Set<InternalBuilding>"	assembly-gap

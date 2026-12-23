@@ -738,7 +738,7 @@ const CONSTRUCTS: &[Construct] = &[
         id: "extern_name",
         fcs: "SynBinding of an extern declaration",
         template: "module Inner =\n    [<System.Runtime.InteropServices.DllImport(\"x\")>]\n    extern int «X»(int y)\n    let g = ‹X› 1\n",
-        status: Status::Opaque,
+        status: Status::Interned,
     },
     Construct {
         id: "extern_param",

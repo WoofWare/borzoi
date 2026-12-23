@@ -1174,8 +1174,8 @@ impl<'a> Resolver<'a> {
     ///   position): [`own_binder_simple_names`](crate::resolve::prescan::Prescan::own_binder_simple_names) — the
     ///   file's whole value-binder name set, so a would-be-shadowed local, a
     ///   *provisional* uppercase parameter (`let f (Thing: int) = Thing`), or an
-    ///   `extern` prototype (`extern int Thing(int x)`, which is never interned) —
-    ///   each of which FCS binds but `lookup` misses — defers rather than naming
+    ///   `extern` prototype the walk declines (`extern int Thing` from a parse
+    ///   that recovered) — each of which `lookup` misses — defers rather than naming
     ///   the opened type — and [`head_entry_staled`](Self::head_entry_staled), a
     ///   staled *opened* value (which is not a file binder). The sweep
     ///   `bare_constructor_fallback_is_sound_under_every_shadowing_declaration`
@@ -1203,8 +1203,7 @@ impl<'a> Resolver<'a> {
     /// veto above therefore has a value-keyed twin that only this caller needs
     /// ([`AssemblyEnv::assembly_bare_value_surface_could_supply`](crate::AssemblyEnv::assembly_bare_value_surface_could_supply)) — a
     /// module-shaped auto-open's `let` bindings are imported into bare expression
-    /// scope and land in no value frame, so `lookup` misses them exactly as it
-    /// misses an `extern`. Any *further* shadow channel that binds values rather
+    /// scope and land in no value frame, so `lookup` misses them. Any *further* shadow channel that binds values rather
     /// than types will need the same treatment; it will not arrive via
     /// `decide_type_path`.
     ///

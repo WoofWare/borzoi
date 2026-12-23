@@ -240,6 +240,8 @@ impl<'a> FileFacts<'a> {
     /// `&&` rather than the module's), and a qualified use reports the
     /// attribute at the use.
     ///
+    /// An `extern` prototype's name counts as a `let`'s does.
+    ///
     /// Every name the binding's head binds is collected, its parameters
     /// included: a parameter is used only inside the binding, where declining
     /// costs nothing a use outside would not.
@@ -252,6 +254,20 @@ impl<'a> FileFacts<'a> {
         };
         let mut out = HashSet::default();
         for node in file.syntax().descendants() {
+            if let Some(ext) = ExternDecl::cast(node.clone()) {
+                // An `extern` prototype's own attributes sit beside its
+                // `[<DllImport>]`, and FCS checks them at every use as it
+                // checks a `let`'s.
+                if self.attribute_may_be(&node, rejects) || in_rejected_module(&node) {
+                    out.extend(
+                        ext.name()
+                            .into_iter()
+                            .flat_map(|name| name.idents().collect::<Vec<_>>())
+                            .map(|t| t.fcs_range()),
+                    );
+                }
+                continue;
+            }
             let (decl_attributed, bindings): (bool, Vec<Binding>) =
                 if let Some(decl) = LetDecl::cast(node.clone()) {
                     (

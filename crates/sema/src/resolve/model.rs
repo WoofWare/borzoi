@@ -2991,7 +2991,9 @@ pub(super) enum ExportDeclKind {
     /// An `exception E` constructor's tycon-side presence. `path` = container + E.
     /// The value-namespace constructor is a separate [`Self::Item`] record.
     ExceptionTycon,
-    /// An `extern` declaration. `path` = the *container* (its hidden-value path,
+    /// An `extern` declaration with no name, or one not shown to have parsed
+    /// without recovery, which FCS discards (one that parsed cleanly is an
+    /// [`Self::Item`]). `path` = the *container* (its hidden-value path,
     /// recorded unconditionally). `shadow` = `path` extended by the function-name
     /// segments, the nested-module shadow path; `None` for a nameless recovery
     /// node, which records none (matching the legacy

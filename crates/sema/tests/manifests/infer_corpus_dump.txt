@@ -2998,15 +2998,15 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElem
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/SanityCheck02.fs	alone 4551804f85a832cf/0 dir 050143c154b5e5b4/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/ValOKWithoutImplicitCtor.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/WarningforLessGenericthanIndicated.fs	alone 0bd4008336a66e06/0 dir 26e91ec8179c7dba/0
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/CallingConventions01.fs	alone 368fb18cfd78abab/0 dir 26c224eaf7193ad3/0
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/CallingConventions01_Records.fs	alone 368fb18cfd78abab/0 dir 26c224eaf7193ad3/0
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/CallingConventions01.fs	alone 368fb18cfd78abab/0 dir 0a44ee90372a7009/0
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/CallingConventions01_Records.fs	alone 368fb18cfd78abab/0 dir 0a44ee90372a7009/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/ComVisible01.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/ComVisible02.fs	alone 24cbf97ee94a982d/0 dir 07d55f7320c15010/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/E_DLLImportInTypeDef01.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/EntryPoint.fs	alone 7462d89fab442bdb/7 dir dde3afde31261de0/7
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs	alone 4739b50b755721dd/0 dir 08f8963bd0300bb5/0
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01_Records.fs	alone 65a054e3a1fa6300/0 dir a5ce3029892981b3/0
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/SanityCheck01.fs	alone b64fccb7b4c027fd/0 dir 8c0d5a7d4398b23a/0
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/EntryPoint.fs	alone c40be3505769563b/27 dir a9acbb58fac3ddae/27
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01.fs	alone 1d5108382e187c23/0 dir bf9ba69e9cdd3320/0
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/MarshalStruct01_Records.fs	alone 63be8d4b030a218e/0 dir 74e9b91dec8f1680/0
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/SanityCheck01.fs	alone ee44530b179725b2/0 dir 20af72dcbbddc9ce/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/AbstractSlot01.fs	alone 8d0e86892ec6cc99/0 dir cadd71fff86272f9/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/E-SignatureAfterSource.fs	alone 24cbf97ee94a982d/0 dir 865fc18e13ec6866/0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/CheckingOfImplementationFiles/E_AnonSignatureFile.fs	alone 24cbf97ee94a982d/0 dir 8ff124c425d1a70c/0
@@ -3465,7 +3465,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/UserCodeSnippet01.fs	a
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/productioncoverage01.fs	alone 59b11ce8930da370/12 dir c1cc96d2b2f8fe77/12
 tests/FSharp.Compiler.LanguageServer.Tests/Protocol.fs	alone 35c9ec058a9fff7c/0 dir c4f9c64592bf3120/0
 tests/FSharp.Compiler.Private.Scripting.UnitTests/CompletionTests.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-tests/FSharp.Compiler.Private.Scripting.UnitTests/DependencyManagerInteractiveTests.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
+tests/FSharp.Compiler.Private.Scripting.UnitTests/DependencyManagerInteractiveTests.fs	alone 92f38ec6e217e152/0 dir da7878a9f5855d6d/0
 tests/FSharp.Compiler.Private.Scripting.UnitTests/DependencyManagerLineParserTests.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.Private.Scripting.UnitTests/FSharpScriptTests.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/FSharp.Compiler.Service.Tests/AssemblyContentProviderTests.fs	alone 31071d1cbfc7da55/10 dir 536d801f08df53ca/10
@@ -4116,7 +4116,7 @@ tests/fsharp/single-test.fs	alone f3a0d4efbefc8bc3/41 dir 5299c5e215e8d6d6/27
 tests/fsharp/tests.fs	alone d6ba48ea788ee2cf/92 dir 6971a206fdeb31cf/12
 tests/fsharp/typeProviders/helloWorld/TypeMagic.fs	alone 5344764f530ae6d2/1 dir 8f4c6bfbd73c9a86/1
 tests/fsharp/typeProviders/helloWorld/build.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-tests/fsharp/typeProviders/helloWorld/provided.fs	alone 92f38ec6e217e152/0 dir 3d8d10754db36292/0
+tests/fsharp/typeProviders/helloWorld/provided.fs	alone 92f38ec6e217e152/0 dir c4484a12f9c5a159/0
 tests/fsharp/typeProviders/helloWorld/providedJ.fs	alone 8df2cb24e39ce1c2/0 dir 21add6ecc196900b/0
 tests/fsharp/typeProviders/helloWorld/providedK.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/fsharp/typeProviders/helloWorldCSharp/magic.fs	alone 35c06de826899b7a/1 dir 9ee868ffb9a46509/1
@@ -4626,8 +4626,8 @@ tests/service/data/SyntaxTree/Expression/YieldBang 03.fs	alone 92f38ec6e217e152/
 tests/service/data/SyntaxTree/Expression/YieldBang 04.fs	alone 92f38ec6e217e152/0 dir none
 tests/service/data/SyntaxTree/Expression/YieldBang 05.fs	alone 92f38ec6e217e152/0 dir none
 tests/service/data/SyntaxTree/Expression/YieldBang 06.fs	alone 92f38ec6e217e152/0 dir none
-tests/service/data/SyntaxTree/Extern/Extern 01.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-tests/service/data/SyntaxTree/Extern/ExternKeywordIsPresentInTrivia.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
+tests/service/data/SyntaxTree/Extern/Extern 01.fs	alone 92f38ec6e217e152/0 dir 635a76a00bb66d66/0
+tests/service/data/SyntaxTree/Extern/ExternKeywordIsPresentInTrivia.fs	alone 92f38ec6e217e152/0 dir 0665ee7fc0f60740/0
 tests/service/data/SyntaxTree/IfThenElse/Comment after else 01.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/service/data/SyntaxTree/IfThenElse/Comment after else 02.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/service/data/SyntaxTree/IfThenElse/DeeplyNestedIfThenElse.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
@@ -4656,7 +4656,7 @@ tests/service/data/SyntaxTree/LeadingKeyword/AndKeyword.fs	alone 92f38ec6e217e15
 tests/service/data/SyntaxTree/LeadingKeyword/DefaultValKeyword.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/service/data/SyntaxTree/LeadingKeyword/DoKeyword.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
 tests/service/data/SyntaxTree/LeadingKeyword/DoStaticKeyword.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
-tests/service/data/SyntaxTree/LeadingKeyword/ExternKeyword.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0
+tests/service/data/SyntaxTree/LeadingKeyword/ExternKeyword.fs	alone 92f38ec6e217e152/0 dir b9e7034b3f0519a9/0
 tests/service/data/SyntaxTree/LeadingKeyword/LetKeyword.fs	alone 066bd47521757b40/0 dir a1535ef46aa51b4c/0
 tests/service/data/SyntaxTree/LeadingKeyword/LetRecKeyword.fs	alone 92f38ec6e217e152/0 dir 80e7ced12aaa79c6/0
 tests/service/data/SyntaxTree/LeadingKeyword/MemberKeyword.fs	alone 92f38ec6e217e152/0 dir 0d1eb72880c96ebb/0

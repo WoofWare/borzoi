@@ -99,7 +99,7 @@ pub(super) struct FileContributions {
     pub(super) extension_statics: BTreeSet<String>,
     /// For a project module, what an `open` of it adds that the open's fold
     /// ([`Resolver::open_project_namespace_values`]) does not model: its
-    /// `extern`s and constructible types, the `[<AutoOpen>]` children whose
+    /// constructible types, its `extern`s the walk declines, the `[<AutoOpen>]` children whose
     /// attribute is not spelled `AutoOpen`, and the `[<AutoOpen>]` types.
     pub(super) module_opens: Vec<(Vec<String>, Contribution)>,
     /// For a namespace, the same: what an `open` of it adds that the namespace
@@ -762,9 +762,9 @@ impl Resolver<'_> {
         let end = u32::from(nm.syntax().text_range().end());
         match self.fold_back_path(nm) {
             // No generation barrier for the module's own hidden values, which
-            // an `open` of it raises: in a file with a real root, an `extern`
-            // or an `[<AutoOpen>]` type marks a module hidden and is recorded
-            // by name for its `open`s, and an active pattern's cases, which
+            // an `open` of it raises: in a file with a real root, an
+            // `[<AutoOpen>]` type, or an `extern` the walk declines, marks a
+            // module hidden and is recorded by name for its `open`s, and an active pattern's cases, which
             // the fold does not push for a module of this file, are marked
             // here by name, in pattern position only: an active-pattern case
             // is not a value.

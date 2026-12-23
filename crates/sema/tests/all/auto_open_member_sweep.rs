@@ -77,7 +77,6 @@ use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::{
     ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery, resolve_file,
-    resolve_project,
 };
 
 use crate::common::{FileUses, fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
@@ -88,10 +87,10 @@ const NAME: &str = "Nn";
 /// How a fold-back fragment contributes [`NAME`].
 ///
 /// Each variant is a distinct *enumerability* class for the fold, which is what
-/// makes it worth a row: [`Member::Value`] is pushed by `open_module_values`,
-/// [`Member::ActivePattern`] and [`Member::Extern`] cannot be pointed at and are
-/// declined by name, [`Member::TypeCtor`] evicts a same-named value from FCS's
-/// unqualified slot, and [`Member::NestedAuto`] arrives through a second fold.
+/// makes it worth a row: [`Member::Value`] and [`Member::Extern`] are pushed by
+/// `open_module_values`, [`Member::ActivePattern`] is a pattern-only item,
+/// [`Member::TypeCtor`] evicts a same-named value from FCS's unqualified slot,
+/// and [`Member::NestedAuto`] arrives through a second fold.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Member {
     /// `let Nn = 1` — the plainly enumerable case.
@@ -105,7 +104,7 @@ enum Member {
     /// no result to bind, so the pattern probe needs no argument. Not a
     /// value at all to FCS, and not interned as a binder by sema.
     ActivePattern,
-    /// `extern int Nn()` — a value-namespace name sema does not intern.
+    /// `extern int Nn()` — a value of the module, as a `let` function is.
     Extern,
     /// `type Nn() = class end` — a constructible type, which takes FCS's
     /// unqualified slot from a same-named value.
@@ -1613,10 +1612,6 @@ impl ResolvedCell {
 
 fn resolve_cell(cell: &Cell) -> ResolvedCell {
     let env = crate::common::fsharp_core_env();
-    let impl_file = |src: &str| {
-        let parsed = parse(src);
-        ImplFile::cast(parsed.root).expect("impl file")
-    };
     if let [only] = cell.files.as_slice() {
         let parsed = parse(only);
         let recovery = SyntaxRecovery::of(&parsed);
@@ -1628,8 +1623,20 @@ fn resolve_cell(cell: &Cell) -> ResolvedCell {
             &recovery,
         )))
     } else {
-        let files: Vec<ImplFile> = cell.files.iter().map(|s| impl_file(s)).collect();
-        ResolvedCell::Project(resolve_project(&files, env))
+        // Each file with the recovery its parse reports, as the LSP's
+        // project fold hands it.
+        let paths: Vec<String> = (0..cell.files.len())
+            .map(|i| format!("/p/F{i}.fs"))
+            .collect();
+        let rows: Vec<(&str, &str)> = paths
+            .iter()
+            .zip(&cell.files)
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        ResolvedCell::Project(borzoi_sema::resolve_project_files(
+            &crate::resolve_signatures::project(&rows),
+            env,
+        ))
     }
 }
 
