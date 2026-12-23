@@ -64,14 +64,14 @@ exception/nested_open_use_inside/bare/use | fcs SemaUnreadOpenFixture:Ns.Boom:ty
 exception/no_open/applied/use | fcs File0.fs:19:P.Boom:type (clean) | with agrees | without agrees
 exception/no_open/applied_pattern/use | fcs File0.fs:19:P.Boom:type (clean) | with agrees | without agrees
 exception/no_open/bare/use | fcs File0.fs:19:P.Boom:type (clean) | with agrees | without agrees
-extra/applied_active_pattern_before_open/binder | fcs - (erroring) | with WRONG binder | without decline
-extra/applied_active_pattern_before_open/body | fcs - (erroring) | with WRONG | without decline
+extra/applied_active_pattern_before_open/binder | fcs - (erroring) | with decline | without decline
+extra/applied_active_pattern_before_open/body | fcs - (erroring) | with decline | without decline
 extra/applied_active_pattern_before_open/head | fcs SemaUnreadOpenFixture:Ns.Vals.(|Foo|_|).Foo:activepatterncase (erroring) | with decline | without decline
-extra/applied_case_before_open/binder | fcs - (erroring) | with WRONG binder | without decline
-extra/applied_case_before_open/body | fcs - (erroring) | with WRONG | without decline
+extra/applied_case_before_open/binder | fcs - (erroring) | with decline | without decline
+extra/applied_case_before_open/body | fcs - (erroring) | with decline | without decline
 extra/applied_case_before_open/head | fcs SemaUnreadOpenFixture:Ns.Vals.(|Foo|_|).Foo:activepatterncase (erroring) | with decline | without decline
-extra/applied_undeclared_head_after_open/binder | fcs - (erroring) | with WRONG binder | without WRONG binder
-extra/applied_undeclared_head_after_open/body | fcs - (erroring) | with WRONG | without WRONG
+extra/applied_undeclared_head_after_open/binder | fcs - (erroring) | with decline | without WRONG binder
+extra/applied_undeclared_head_after_open/body | fcs - (erroring) | with decline | without WRONG
 extra/applied_undeclared_head_after_open/head | fcs SemaUnreadOpenFixture:Ns.Vals.(|Foo|_|).Foo:activepatterncase (erroring) | with decline | without decline
 extra/applied_undeclared_head_no_open/binder | fcs binder (erroring) | with binder | without binder
 extra/applied_undeclared_head_no_open/body | fcs File0.fs:50:x:member (erroring) | with agrees | without agrees

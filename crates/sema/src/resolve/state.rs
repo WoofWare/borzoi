@@ -73,6 +73,21 @@ impl DottedOpacity {
     }
 }
 
+/// What an opened scope entry says about the active-pattern recognizer behind
+/// its name ([`ScopeEntry::opened_ap_shape`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OpenedApShape {
+    /// Not an opened assembly active-pattern tag: a project entry, a value, a
+    /// union or exception case.
+    NotATag,
+    /// An opened assembly tag whose recognizer shape the fold trusts.
+    Known(ActivePatternShape),
+    /// An opened assembly tag whose shape the fold withheld: it demoted the
+    /// tag because which constructor holds the name is unknown, so how an
+    /// applied use splits its arguments is unknown too.
+    Withheld,
+}
+
 /// A binding visible in a scope frame. `name` is `idText`-normalised,
 /// interned in the env's name table; later entries in a frame shadow earlier
 /// ones (position-ordered shadowing, D4).
@@ -131,13 +146,13 @@ pub(super) struct ScopeEntry {
     pub(super) opened_case: bool,
     /// For an opened **assembly active-pattern tag**
     /// ([`OpenFoldName::ap_shape`](crate::OpenFoldName::ap_shape)), the recognizer
-    /// [`ActivePatternShape`] demangled from its `|A|B|` IL name; `None` for
-    /// every other entry. An assembly AP tag resolves to
-    /// [`Resolution::Deferred`], which carries no identity to key a shape on, so
-    /// the applied-head split
+    /// [`ActivePatternShape`] demangled from its `|A|B|` IL name, or that the
+    /// shape was withheld; [`OpenedApShape::NotATag`] for every other entry. An
+    /// assembly AP tag resolves to [`Resolution::Deferred`], which carries no
+    /// identity to key a shape on, so the applied-head split
     /// ([`applied_active_pattern_case`](Resolver::applied_active_pattern_case))
     /// reads it here instead — `docs/export-decl-model-plan.md` Stage 3b.
-    pub(super) opened_ap_shape: Option<ActivePatternShape>,
+    pub(super) opened_ap_shape: OpenedApShape,
     /// `true` when this **value** entry may be an FCS *constant pattern* — a
     /// `[<Literal>]` (or `decimal`-literal) value. Unlike a plain value, a
     /// literal contests the pattern (constructor) namespace: FCS's `ePatItems`
@@ -218,7 +233,7 @@ impl ScopeEntry {
             pattern_only: false,
             open_pos: 0,
             opened_case: false,
-            opened_ap_shape: None,
+            opened_ap_shape: OpenedApShape::NotATag,
             maybe_constant_pattern: false,
             decline: None,
             mark: None,
@@ -285,7 +300,7 @@ impl ScopeEntry {
             pattern_only: false,
             open_pos: pos,
             opened_case: false,
-            opened_ap_shape: None,
+            opened_ap_shape: OpenedApShape::NotATag,
             maybe_constant_pattern: false,
             decline: Some(DeclineCause::UnmodelledContributor),
             mark: Some(reach),
@@ -323,7 +338,7 @@ impl ScopeEntry {
             pattern_only: false,
             open_pos,
             opened_case: false,
-            opened_ap_shape: None,
+            opened_ap_shape: OpenedApShape::NotATag,
             maybe_constant_pattern: false,
             decline: None,
             mark: None,
@@ -352,7 +367,7 @@ impl ScopeEntry {
             pattern_only: true,
             open_pos,
             opened_case: false,
-            opened_ap_shape: None,
+            opened_ap_shape: OpenedApShape::NotATag,
             maybe_constant_pattern: false,
             decline: None,
             mark: None,
