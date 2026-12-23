@@ -192,6 +192,10 @@ pub struct Workspace {
     env_counts: Cell<ReadCounts>,
     /// MSBuild evaluations run in the open generation.
     evaluated: Cell<u64>,
+    /// The counts of the asker the environment names, as they stood when
+    /// the open generation began, or when that asker was named
+    /// ([`Self::ask_hostfxr_in`]), whichever was later.
+    hostfxr_at_begin: crate::observed::HostfxrCounts,
     /// What the diagnostics the client was last sent for each `.fsproj`
     /// buffer read, by the buffer's URI (two URIs naming one file are two
     /// buffers): confirmed in every generation for each buffer still open
@@ -472,6 +476,10 @@ pub struct WorkspaceCounts {
     pub ownership: ReadCounts,
     /// Confirming cached assembly envs ([`Workspace::confirm_env`]).
     pub envs: ReadCounts,
+    /// Asking hostfxr, through the asker the environment names: its own
+    /// counts' movement over the generation, so another workspace's asker
+    /// moves none of them.
+    pub hostfxr: crate::observed::HostfxrCounts,
 }
 
 /// One cached project evaluation and what it depends on.
@@ -923,6 +931,14 @@ fn hostfxr_asker(env: &SdkDiscoveryEnv) -> Option<crate::sdk_host::HostfxrAsker>
     match &env.hostfxr_helper {
         crate::sdk_discovery::HostfxrHelper::At(asker) => Some(asker.clone()),
         crate::sdk_discovery::HostfxrHelper::Unset => None,
+    }
+}
+
+/// The counts of the asker `env` names, or none where it names none.
+fn hostfxr_counts(env: &SdkDiscoveryEnv) -> crate::observed::HostfxrCounts {
+    match &env.hostfxr_helper {
+        crate::sdk_discovery::HostfxrHelper::At(asker) => asker.counts(),
+        crate::sdk_discovery::HostfxrHelper::Unset => crate::observed::HostfxrCounts::default(),
     }
 }
 
@@ -1447,6 +1463,7 @@ impl Workspace {
             checker,
             env_counts: Cell::new(ReadCounts::default()),
             evaluated: Cell::new(0),
+            hostfxr_at_begin: hostfxr_counts(&env),
             buffers: HashMap::new(),
             documents: RefCell::default(),
             retired: HashMap::new(),
@@ -1500,6 +1517,7 @@ impl Workspace {
     /// when, changes no answer. The asker counts its own asks
     /// ([`crate::sdk_host::HostfxrAsker::asks`]); its owner reads them.
     pub fn ask_hostfxr_in(&mut self, asker: crate::sdk_host::HostfxrAsker) {
+        self.hostfxr_at_begin = asker.counts();
         self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::At(asker);
         self.checker.ask_hostfxr_in(hostfxr_asker(&self.env));
     }
@@ -1729,12 +1747,15 @@ impl Workspace {
         self.dir_listings.checks.begin_generation(now);
         self.evaluated.set(0);
         self.env_counts.set(ReadCounts::default());
+        self.hostfxr_at_begin = hostfxr_counts(&self.env);
     }
 
     /// End the generation, returning what reading evaluations, finding the
-    /// projects that own files and confirming assembly envs cost it.
+    /// projects that own files, confirming assembly envs and asking hostfxr
+    /// cost it.
     pub fn end_generation(&mut self) -> WorkspaceCounts {
         let envs = self.env_counts.take();
+        let now = hostfxr_counts(&self.env);
         WorkspaceCounts {
             evaluations: EvaluationCounts {
                 evaluated: self.evaluated.get(),
@@ -1742,6 +1763,11 @@ impl Workspace {
             },
             ownership: self.dir_listings.checks.end_generation(),
             envs,
+            hostfxr: crate::observed::HostfxrCounts {
+                asks: now.asks - self.hostfxr_at_begin.asks,
+                answered_in_server: now.answered_in_server
+                    - self.hostfxr_at_begin.answered_in_server,
+            },
         }
     }
 

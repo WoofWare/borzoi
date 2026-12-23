@@ -134,9 +134,12 @@
 //!   thread still working on `semanticTokens L` counts too), split at the
 //!   moment the edit was sent; the instructions of `didChange E` and
 //!   `diagnostic E` on their own; and the difference: what the edit waited
-//!   for. It also reports how many requests stopped at a checkpoint
-//!   (`borzoi::inbox::STOPPED_EVENT`). Each round adds the symbol or takes it
-//!   away again, and the run puts the file back as it found it; it still
+//!   for. Those first two windows end inside a message's generation, whose
+//!   counts are published only as it ends, so their rows give `n/a` for every
+//!   column read from [`GENERATION_EVENT`]. It also reports how many requests
+//!   stopped at a checkpoint (`borzoi::inbox::STOPPED_EVENT`). Each round adds
+//!   the symbol or takes it away again, and the run puts the file back as it
+//!   found it; it still
 //!   writes the project file, so point it at a copy of the project, not the
 //!   shared corpus cache. The run fails unless its band holds
 //!   ([`BlockedEditBand`]): what the edit waited for after it was sent, less
@@ -176,6 +179,15 @@
 //!
 //! The **f.new** column counts the Compile-order folds the message computed
 //! (cold or incremental): a request the cached fold answers computes none.
+//!
+//! The **h.asks** column counts the asks SDK discovery's host cross-check put
+//! to hostfxr, and **h.serv** those of them the resident server answered in
+//! its own process rather than in a fork, from each [`GENERATION_EVENT`]:
+//! the measured workspace's own asker's counts (`Workspace::end_generation`),
+//! which no setup workspace shares, so the measured server pays its own
+//! resident server's start. The resident server is a process of its own:
+//! the instructions it executes, in its own process or its forks, are in no
+//! column.
 //!
 //! Built with the `fold-counts` feature (`--features fold-counts`), each row
 //! also splits what the fold's `resolve_file` calls cost into the phases
@@ -542,10 +554,11 @@ const ENV_RESOLUTION_FIELDS: [&str; 6] = [
 /// canonicalisations), what finding the projects that own files cost it
 /// (listings and stats), what the parse memo did (sources parsed, and
 /// parses reused), and what confirming cached envs cost it (opens, stats,
-/// listings and canonicalisations), and how many Compile-order folds it
-/// computed.
-static VALIDATION: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
-const VALIDATION_FIELDS: [&str; 13] = [
+/// listings and canonicalisations), how many Compile-order folds it
+/// computed, and how many hostfxr asks it made and how many of those the
+/// resident server answered in its own process.
+static VALIDATION: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
+const VALIDATION_FIELDS: [&str; 15] = [
     "v_opens",
     "v_stats",
     "v_listings",
@@ -559,6 +572,8 @@ const VALIDATION_FIELDS: [&str; 13] = [
     "av_listings",
     "av_canonicalizations",
     "folded",
+    "hostfxr_asks",
+    "hostfxr_in_server",
 ];
 
 /// A `tracing` subscriber interested in [`PROJECT_LOOKUP_SPAN`],
@@ -607,7 +622,7 @@ impl tracing::field::Visit for ProjectField {
 struct ReadFields {
     opens: Option<u64>,
     stats: Option<u64>,
-    validation: [Option<u64>; 13],
+    validation: [Option<u64>; 15],
 }
 
 impl tracing::field::Visit for ReadFields {
@@ -941,7 +956,7 @@ struct Cost {
     env: [u64; 6],
     /// The validations' and the ownership walks' counts, in
     /// [`VALIDATION_FIELDS`] order.
-    validation: [u64; 13],
+    validation: [u64; 15],
     /// Envs built ([`ENV_BUILD_SPAN`]).
     env_builds: u64,
     /// Cached envs resolved again ([`ENVS_RESOLVED_AGAIN`]).
@@ -987,7 +1002,7 @@ struct Reading {
     stats: u64,
     evaluation: [u64; 5],
     env: [u64; 6],
-    validation: [u64; 13],
+    validation: [u64; 15],
     env_builds: u64,
     envs_resolved_again: u64,
     fold: [u64; 2 + FOLD_SPANS.len()],
@@ -1689,7 +1704,20 @@ fn default_project() -> PathBuf {
 // The report.
 // ---------------------------------------------------------------------------
 
-fn columns(cost: &Cost) -> String {
+/// Whether a row's window holds whole generations, or ends inside one.
+#[derive(Clone, Copy)]
+enum Window {
+    WholeGenerations,
+    /// The counts of the generation it ends in are not published yet, so
+    /// those read from [`GENERATION_EVENT`] are not the window's.
+    EndsInsideOne,
+}
+
+fn columns(cost: &Cost, window: Window) -> String {
+    let published = |count: u64| match window {
+        Window::WholeGenerations => count.to_string(),
+        Window::EndsInsideOne => "n/a".to_string(),
+    };
     let instructions = cost
         .instructions
         .map_or_else(|| "n/a".to_string(), |i| i.to_string());
@@ -1708,14 +1736,16 @@ fn columns(cost: &Cost) -> String {
         av_listings,
         av_canon,
         folded,
-    ] = cost.validation;
+        h_asks,
+        h_in_server,
+    ] = cost.validation.map(published);
     let [a_opens, a_stats, a_listings, a_canon, a_reads, a_unrecorded] = cost.env;
     let mut out = format!(
-        "{instructions:>14} {:>10} {:>13} {:>6} {:>6} {e_opens:>7} {e_stats:>7} {e_listings:>7} {e_canon:>7} {e_reads:>7} {v_opens:>7} {v_stats:>7} {v_listings:>7} {v_canon:>7} {o_listings:>7} {o_stats:>7} {parsed:>7} {reused:>7} {a_opens:>7} {a_stats:>7} {a_listings:>7} {a_canon:>7} {a_reads:>7} {a_unrecorded:>7} {:>7} {:>7} {av_opens:>7} {av_stats:>7} {av_listings:>7} {av_canon:>7} {folded:>7}",
+        "{instructions:>14} {:>10} {:>13} {:>6} {:>6} {e_opens:>7} {e_stats:>7} {e_listings:>7} {e_canon:>7} {e_reads:>7} {v_opens:>7} {v_stats:>7} {v_listings:>7} {v_canon:>7} {o_listings:>7} {o_stats:>7} {parsed:>7} {reused:>7} {a_opens:>7} {a_stats:>7} {a_listings:>7} {a_canon:>7} {a_reads:>7} {a_unrecorded:>7} {:>7} {:>7} {av_opens:>7} {av_stats:>7} {av_listings:>7} {av_canon:>7} {folded:>7} {h_asks:>7} {h_in_server:>7}",
         cost.allocations,
         cost.allocated_bytes,
-        cost.opens,
-        cost.stats,
+        published(cost.opens),
+        published(cost.stats),
         cost.env_builds,
         cost.envs_resolved_again,
     );
@@ -1728,7 +1758,7 @@ fn columns(cost: &Cost) -> String {
 
 fn header() -> String {
     let mut out = format!(
-        "{:<34} {:>14} {:>10} {:>13} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
+        "{:<34} {:>14} {:>10} {:>13} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
         "message",
         "instructions",
         "allocs",
@@ -1760,7 +1790,9 @@ fn header() -> String {
         "av.stat",
         "av.list",
         "av.canon",
-        "f.new"
+        "f.new",
+        "h.asks",
+        "h.serv"
     );
     if FOLD_COUNTS {
         out.push_str(&format!(
@@ -1912,14 +1944,26 @@ fn blocked_edit(
     client_fs::write(project, &original).expect("put the project file back");
 
     println!("per round of BlockedEdit (min, then max, over {rounds}):");
-    for (label, costs) in [
-        ("semanticTokens L .. diagnostic E", &blocked),
-        ("  of which before the edit", &before_edit),
-        ("didChange E + diagnostic E alone", &alone),
+    for (label, costs, window) in [
+        (
+            "semanticTokens L .. diagnostic E",
+            &blocked,
+            Window::EndsInsideOne,
+        ),
+        (
+            "  of which before the edit",
+            &before_edit,
+            Window::EndsInsideOne,
+        ),
+        (
+            "didChange E + diagnostic E alone",
+            &alone,
+            Window::WholeGenerations,
+        ),
     ] {
         let (min, max) = min_max(costs);
-        println!("{:<34} {}", format!("{label} min"), columns(&min));
-        println!("{:<34} {}", format!("{label} max"), columns(&max));
+        println!("{:<34} {}", format!("{label} min"), columns(&min, window));
+        println!("{:<34} {}", format!("{label} max"), columns(&max, window));
     }
     let waited: Vec<Option<i128>> = blocked
         .iter()
@@ -2143,7 +2187,7 @@ fn main() {
     let mut result_ids = BTreeMap::new();
     let once = |client: &mut Client, label: &str, step: Step| {
         let (cost, result) = client.measure(&step);
-        println!("{label:<34} {}", columns(&cost));
+        println!("{label:<34} {}", columns(&cost, Window::WholeGenerations));
         result
     };
     once(&mut client, "didOpen E", did_open(&e));
@@ -2327,20 +2371,44 @@ fn main() {
     }
     println!("per round of {script:?} (min, then max, over {keystrokes}):");
     let (min, max) = min_max(&barriers);
-    println!("{:<34} {}", "barrier min", columns(&min));
-    println!("{:<34} {}", "barrier max", columns(&max));
+    println!(
+        "{:<34} {}",
+        "barrier min",
+        columns(&min, Window::WholeGenerations)
+    );
+    println!(
+        "{:<34} {}",
+        "barrier max",
+        columns(&max, Window::WholeGenerations)
+    );
     for (label, costs) in rows.values() {
         let (min, max) = min_max(costs);
-        println!("{:<34} {}", format!("{label} min"), columns(&min));
-        println!("{:<34} {}", format!("{label} max"), columns(&max));
+        println!(
+            "{:<34} {}",
+            format!("{label} min"),
+            columns(&min, Window::WholeGenerations)
+        );
+        println!(
+            "{:<34} {}",
+            format!("{label} max"),
+            columns(&max, Window::WholeGenerations)
+        );
     }
     let (min, max) = min_max(&totals);
     let total = burst.map_or_else(
         || "keystroke total".to_string(),
         |n| format!("burst of {n} total"),
     );
-    println!("{:<34} {}", format!("{total} min"), columns(&min));
-    println!("{:<34} {}", format!("{total} max"), columns(&max));
+    println!(
+        "{:<34} {}",
+        format!("{total} min"),
+        columns(&min, Window::WholeGenerations)
+    );
+    println!(
+        "{:<34} {}",
+        format!("{total} max"),
+        columns(&max, Window::WholeGenerations)
+    );
     if burst.is_some() {
         println!(
             "burst answers: {} with a result ({} runs, {} from another's run), {} ContentModified, \
