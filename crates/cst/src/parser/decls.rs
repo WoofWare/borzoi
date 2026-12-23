@@ -1340,16 +1340,15 @@ impl<'src> Parser<'src> {
                             // emitted ahead of it). The `declExpr`-but-not-`minusExpr`
                             // starters kept out of the global `raw_starts_minus_expr`
                             // are admitted explicitly: the from-end prefix `^`
-                            // (`[<Obsolete>]⏎ ^1` → attrs + `IndexFromEnd`; `^` is also
+                            // (`[<Obsolete>]⏎ ^1` → attrs + `IndexFromEnd`, and every other
+                            // `INFIX_AT_HAT_OP`; `^` is also
                             // read on the raw stream in type/measure context as a head
                             // typar, hence not global), and the open-lower range
                             // operators `..` / `..^` (`[<Obsolete>]⏎ ..^1` → attrs +
                             // `IndexRange`).
                             raw_starts_minus_expr(&t)
-                                || matches!(
-                                    t,
-                                    Token::Do | Token::Op("^") | Token::DotDot | Token::DotDotHat
-                                )
+                                || matches!(t, Token::Op(text) if op_text_is_at_hat(text))
+                                || matches!(t, Token::Do | Token::DotDot | Token::DotDotHat)
                         }))
                 {
                     // Standalone `SynModuleDecl.Attributes` (phase 10.7) — FCS's

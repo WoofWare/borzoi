@@ -406,7 +406,8 @@ pub enum SyntaxKind {
     /// `typar` rule, line 6764); our lexer emits it via the general
     /// `Token::Op("^")` operator regex, and the parser checks the text
     /// before bumping. Distinguishes `TyparStaticReq.HeadType` from the
-    /// plain `'`-quoted form.
+    /// plain `'`-quoted form. Also the operator of a
+    /// [`SyntaxKind::INDEX_FROM_END_EXPR`], whose text is not always `^`.
     HAT_TOK,
 
     /// `->` punctuator (FCS's `Token::RArrow`). Emitted by
@@ -1388,7 +1389,8 @@ pub enum SyntaxKind {
     /// `arr.[^3..]`, `arr.[..^1]`, phase 10.22b). A `minusExpr`-level prefix in
     /// FCS, so it appears wherever a `declExpr` does (also `let i = ^1`, `[ ^1 ]`).
     /// Shape: `INDEX_FROM_END_EXPR > [HAT_TOK, <expr>]` — the leading `^`
-    /// (`Token::Op("^")`) then the bound; the typed-AST accessor
+    /// (`Token::Op("^")`, or with FS1208 any other `INFIX_AT_HAT_OP` spelling
+    /// FCS's grammar takes there, such as `@`) then the bound; the typed-AST accessor
     /// [`crate::syntax::IndexFromEndExpr::expr`] returns the bound.
     INDEX_FROM_END_EXPR,
 

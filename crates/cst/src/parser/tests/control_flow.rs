@@ -3779,7 +3779,8 @@ fn match_bar_misalignment_needs_leading_bar_and_one_column() {
 #[test]
 fn assert_before_spaced_infix_operator_is_bare() {
     let bare = [
-        "- y", "-  y", "- - y", "+ y", "+. y", "-. y", "?+ y", "?- y", "% y", "%% y", "&& y", "^ y",
+        "- y", "-  y", "- - y", "+ y", "+. y", "-. y", "?+ y", "?- y", "% y", "%% y", "&& y",
+        "^ y", "++ y", "++y", "@ y", "^^ y",
     ];
     for op in bare {
         let source = format!("let x = assert {op}\nlet after = 2\n");

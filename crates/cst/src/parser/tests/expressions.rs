@@ -3514,3 +3514,135 @@ IMPL_FILE@0..41
     assert_eq!(debug_tree(&parse.root), expected);
     assert_lossless(source, &parse);
 }
+
+/// FS1208 (`pars.fsy:5316-5332`, `:5375`, `:5431`, `:7051`): FCS's grammar
+/// takes every `PLUS_MINUS_OP`, `PERCENT_OP`, `PREFIX_OP` and
+/// `INFIX_AT_HAT_OP` before an operand and builds the prefix application,
+/// reporting FS1208 in the semantic action (no recovery) when
+/// `IsValidPrefixOperatorUse` refuses the spelling: at the operand, or at the
+/// operator for an `INFIX_AT_HAT_OP` (an index from the end). A parenthesised
+/// `PREFIX_OP` name `IsValidPrefixOperatorDefinitionName` refuses is FS1208's
+/// definition message, at the name. Measured with `fcs-dump ast`
+/// (`prefix_operator_grid.txt`).
+#[test]
+fn invalid_prefix_operator_reports_fs1208_over_fcs_tree() {
+    const USE: &str = "Invalid prefix operator";
+    const DEFINITION: &str = "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.";
+    /// The errors a case expects, as (message, the text its span covers).
+    type Errors = &'static [(&'static str, &'static str)];
+    // (source, expected errors, a node kind the tree must hold)
+    let cases: &[(&str, Errors, SyntaxKind)] = &[
+        ("let x = ~-p\n", &[(USE, "p")], SyntaxKind::APP_EXPR),
+        ("let x = .!p\n", &[(USE, "p")], SyntaxKind::APP_EXPR),
+        ("let x = ~!(f p)\n", &[(USE, "(f p)")], SyntaxKind::APP_EXPR),
+        ("let x = !p\n", &[], SyntaxKind::APP_EXPR),
+        ("let x = ~~~p\n", &[], SyntaxKind::APP_EXPR),
+        ("let x = ++p\n", &[(USE, "p")], SyntaxKind::APP_EXPR),
+        ("let x = .- p\n", &[(USE, "p")], SyntaxKind::APP_EXPR),
+        (
+            "let x = $+p\n",
+            &[
+                (
+                    "'$' is not permitted as a character in operator names and is reserved for future use",
+                    "$+",
+                ),
+                (USE, "p"),
+            ],
+            SyntaxKind::APP_EXPR,
+        ),
+        ("let x = ++ f p\n", &[(USE, "f p")], SyntaxKind::APP_EXPR),
+        ("let x = ?+p\n", &[], SyntaxKind::APP_EXPR),
+        (
+            "let x = @p\n",
+            &[(USE, "@")],
+            SyntaxKind::INDEX_FROM_END_EXPR,
+        ),
+        (
+            "let x = ^^ p\n",
+            &[(USE, "^^")],
+            SyntaxKind::INDEX_FROM_END_EXPR,
+        ),
+        ("let x = ^p\n", &[], SyntaxKind::INDEX_FROM_END_EXPR),
+        (
+            "let f = (~++)\n",
+            &[(DEFINITION, "~++")],
+            SyntaxKind::LONG_IDENT_EXPR,
+        ),
+        (
+            "let f = (.!)\n",
+            &[(DEFINITION, ".!")],
+            SyntaxKind::LONG_IDENT_EXPR,
+        ),
+        ("let f = (~-)\n", &[], SyntaxKind::LONG_IDENT_EXPR),
+        ("let f = (~~)\n", &[], SyntaxKind::LONG_IDENT_EXPR),
+        ("let f = (!+)\n", &[], SyntaxKind::LONG_IDENT_EXPR),
+        ("let f = (++)\n", &[], SyntaxKind::LONG_IDENT_EXPR),
+        (
+            "let f = x.(~++)\n",
+            &[(DEFINITION, "~++")],
+            SyntaxKind::LONG_IDENT_EXPR,
+        ),
+        (
+            "let (~++) a = a\n",
+            &[(DEFINITION, "~++")],
+            SyntaxKind::BINDING,
+        ),
+        (
+            "type T() =\n    static member (~++) (a: T) = a\n",
+            &[(DEFINITION, "~++")],
+            SyntaxKind::BINDING,
+        ),
+    ];
+    for &(source, expected, kind) in cases {
+        let parsed = parse(source);
+        assert_lossless(source, &parsed);
+        let got: Vec<(&str, &str)> = parsed
+            .errors
+            .iter()
+            .map(|e| (e.message.as_str(), &source[e.span.clone()]))
+            .collect();
+        assert_eq!(got, expected, "{source:?}");
+        assert!(
+            tree_contains_kind(&parsed.root, kind),
+            "{source:?} has no {kind:?}:\n{}",
+            debug_tree(&parsed.root)
+        );
+    }
+    // FS1208 is reported in a semantic action, so the binding stays clean and
+    // the following declaration is kept.
+    for source in [
+        "let x = ~-p\nlet after = 2\n",
+        "let x = ++p\nlet after = 2\n",
+        "let x = @p\nlet after = 2\n",
+        "let f = (~++)\nlet after = 2\n",
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.errors.len(), 1, "{source:?}: {:?}", parsed.errors);
+        assert_eq!(
+            parsed
+                .root
+                .descendants()
+                .filter(|n| n.kind() == SyntaxKind::LET_DECL)
+                .count(),
+            2,
+            "{source:?}:\n{}",
+            debug_tree(&parsed.root)
+        );
+    }
+    // A signature `val` names its operator through the same production.
+    let sig = crate::parser::parse_sig("module M\nval (~++) : int -> int\n");
+    let got: Vec<(&str, &str)> = sig
+        .errors
+        .iter()
+        .map(|e| {
+            (
+                e.message.as_str(),
+                &"module M\nval (~++) : int -> int\n"[e.span.clone()],
+            )
+        })
+        .collect();
+    assert_eq!(got, [(DEFINITION, "~++")]);
+    // `f ++p` stays infix: LexFilter rewrites no `++`.
+    let infix = parse("let x = f ++p\n");
+    assert!(infix.errors.is_empty(), "{:?}", infix.errors);
+}

@@ -139,9 +139,6 @@ exists.
 - **Some semantic-validation diagnostics scoped out** — escape-validity and
   decimal mantissa overflow (>28 significant digits) are not surfaced at parse
   time (the integer out-of-32-bit-range check *is* now emitted). (`00e07d3`)
-- **Invalid prefix-operator shapes not diagnosed** — shapes like `??+` parse via
-  the normal grammar rule; FCS emits an "invalid prefix operator" diagnostic we
-  don't model at the parser layer. (`2c511cd`)
 - **Non-block inline `use … in` and `let!`/`use!` operands are unsupported** — a
   *non-block* `let … in` (mid-expression: an infix RHS `a && let x = e in b`, a
   tuple element, a `lazy`/`assert`/`fixed` operand) now parses: `parse_minus_expr`
