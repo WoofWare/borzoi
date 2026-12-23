@@ -31,14 +31,10 @@ fn assert_doubted(parsed: &ParsedProject) {
 /// The walk claims MSBuild rejects the project, and publishes nothing as the
 /// build's.
 fn assert_rejected(parsed: &ParsedProject, names: &[&str]) {
-    let rejection = parsed
-        .rejection
-        .as_ref()
-        .unwrap_or_else(|| panic!("no rejection: {:#?}", parsed.diagnostics));
-    assert_eq!(
-        rejection.certainty,
-        RejectionCertainty::Certain,
-        "{rejection:#?}"
+    assert!(
+        parsed.rejection.is_some(),
+        "no rejection: {:#?}",
+        parsed.diagnostics
     );
     for name in names {
         let read = parsed.property(name);

@@ -176,7 +176,7 @@ struct Member<'a> {
 // Parser
 // ============================================================================
 
-pub(crate) fn is_name_byte(b: u8) -> bool {
+fn is_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
 }
 
@@ -280,7 +280,7 @@ pub(crate) fn item_spec_references(raw: &str) -> impl Iterator<Item = &str> {
 
 /// The outermost `$(…)` expressions of `raw`, in order. Each opener's close
 /// is found once, from the end of the last, so the scan is linear.
-pub(crate) fn expression_texts(raw: &str) -> impl Iterator<Item = &str> {
+fn expression_texts(raw: &str) -> impl Iterator<Item = &str> {
     let mut found = Vec::new();
     let mut rest = raw;
     while let Some(at) = rest.find("$(") {

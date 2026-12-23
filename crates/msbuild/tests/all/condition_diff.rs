@@ -22,7 +22,7 @@
 
 use crate::common;
 
-use borzoi_msbuild::test_support::{PropertyMap, Throws, judge};
+use borzoi_msbuild::test_support::{Decision, PropertyMap, decide_without};
 use common::case_axis::{CaseContext, gen_case_comparison, respell_case, respell_keys};
 use common::{
     Oracle, SplitMix64, Verdict, breaks_inside_quote, check_certain_implies_exact, gen_bool_expr,
@@ -83,9 +83,7 @@ fn illegal_corners() -> Vec<Case> {
         // evaluation (a build's, an item's condition) does not expand the
         // other, so its throw is not reached. Design-time evaluation of a
         // property's condition expands it all the same, for its table of
-        // conditioned properties, and throws; `evaluator/rejection.rs` judges
-        // by the site (`an_empty_side_does_not_spare_the_other_from_design_
-        // time_expansion`).
+        // conditioned properties, and throws, which `Site` tells apart.
         ("'a$(P[9])' == ''", props(&[("P", "abc")]), Verdict::False),
         ("'' != 'a$(P[9])'", props(&[("P", "abc")]), Verdict::True),
         (
@@ -929,9 +927,7 @@ fn whitespace_variant_sweep_fixed_seed() {
 /// `<ItemGroup>`, and an `Include` item's metadata's under a false item or
 /// group, type errors included; a build (`ProjectInstance`) evaluates neither,
 /// so it accepts every such project. An `Update` item's metadata's condition is
-/// evaluated only where the update applies. `evaluator/rejection.rs` judges
-/// conditions by design-time evaluation's facts, which reject every project a
-/// build rejects.
+/// evaluated only where the update applies.
 #[test]
 fn where_msbuild_evaluates_a_condition() {
     /// Whether MSBuild rejects a document, in each of its two evaluations.
@@ -1154,166 +1150,6 @@ fn where_msbuild_evaluates_a_condition() {
     }
 }
 
-/// Where MSBuild expands a text holding a property function it throws on
-/// (`$(P.Split(';')[3])` with `P` holding `a;b`: MSB4184), each row pinned
-/// against both evaluations (#1009). A property's body is expanded only under
-/// true gates, in a build and design-time evaluation alike. In design-time
-/// evaluation, an item's `Include`, `Exclude`, `Remove` and metadata (child or
-/// attribute) are expanded whatever its group's or its own condition holds,
-/// and a build expands none of them under a false gate; a metadatum under a
-/// false condition of its own, and an `Update` that applies to nothing, are
-/// expanded by neither. A `<UsingTask>`'s attributes are all expanded, and an
-/// item definition's metadata under true gates. `evaluator/rejection.rs`
-/// judges these texts by design-time evaluation's facts, as it does
-/// conditions.
-#[test]
-fn where_msbuild_evaluates_a_text() {
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Rejects {
-        Neither,
-        Both,
-        DesignTimeOnly,
-    }
-    let mut oracle = Oracle::spawn();
-    const T: &str = "$(P.Split(';')[3])";
-    for (body, rejected) in [
-        ("<PropertyGroup><R>{t}</R></PropertyGroup>", Rejects::Both),
-        (
-            "<PropertyGroup><R Condition=\"false\">{t}</R></PropertyGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<PropertyGroup Condition=\"false\"><R>{t}</R></PropertyGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<Target Name=\"T\"><PropertyGroup><R>{t}</R></PropertyGroup></Target>",
-            Rejects::Neither,
-        ),
-        (
-            "<ItemGroup><I Include=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"{t}\" Condition=\"false\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup Condition=\"false\"><I Include=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Exclude=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"false\" Exclude=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup Condition=\"false\"><I Include=\"x\" Exclude=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\"><M>{t}</M></I></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"false\"><M>{t}</M></I></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup Condition=\"false\"><I Include=\"x\"><M>{t}</M></I></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\"><M Condition=\"false\">{t}</M></I></ItemGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<ItemGroup><I Include=\"$(Missing)\"><M>{t}</M></I></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" M=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"false\" M=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" /><I Update=\"x\" M=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Update=\"nothere\" M=\"{t}\" /></ItemGroup>",
-            Rejects::Neither,
-        ),
-        ("<ItemGroup><I Remove=\"{t}\" /></ItemGroup>", Rejects::Both),
-        (
-            "<ItemGroup><I Include=\"x\" /><I Remove=\"{t}\" Condition=\"false\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemDefinitionGroup><I><M>{t}</M></I></ItemDefinitionGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemDefinitionGroup><I M=\"{t}\" /></ItemDefinitionGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemDefinitionGroup Condition=\"false\"><I><M>{t}</M></I></ItemDefinitionGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<ItemDefinitionGroup><I><M Condition=\"false\">{t}</M></I></ItemDefinitionGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<UsingTask TaskName=\"{t}\" AssemblyFile=\"y.dll\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyName=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" TaskFactory=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Runtime=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Architecture=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Condition=\"false\" Runtime=\"{t}\" />",
-            Rejects::Neither,
-        ),
-    ] {
-        let xml = format!(
-            "<Project><PropertyGroup><P>a;b</P></PropertyGroup>{}</Project>",
-            body.replace("{t}", T)
-        );
-        let both = oracle.project_both(&xml, &["P".to_string()], None, &[]);
-        let got = match (both.design_time.is_none(), both.build.is_none()) {
-            (false, _) => Rejects::Neither,
-            (true, true) => Rejects::Both,
-            (true, false) => Rejects::DesignTimeOnly,
-        };
-        assert_eq!(got, rejected, "{xml}");
-    }
-}
-
 /// Fresh-seed twin of [`whitespace_variant_sweep_fixed_seed`].
 #[test]
 #[ignore = "fresh-seed soak; run it when touching condition.rs"]
@@ -1326,20 +1162,20 @@ fn whitespace_variant_sweep_soak() {
 }
 
 // ---------------------------------------------------------------------------
-// `judge`: a condition MSBuild evaluates with some values unknown.
+// `decide_without`: a condition MSBuild evaluates with some values unknown.
 // ---------------------------------------------------------------------------
 
 /// The values an uncertain property is graded under: undefined, empty, a
 /// number, a word, and a boolean, which between them take every branch of
 /// MSBuild's comparison dispatch and boolean coercion.
-const JUDGE_VALUES: &[Option<&str>] = &[None, Some(""), Some("1"), Some("abc"), Some("true")];
-const JUDGE_CERTAIN: &[&str] = &["A", "B"];
-const JUDGE_UNCERTAIN: &[&str] = &["U", "V"];
+const UNKNOWN_VALUES: &[Option<&str>] = &[None, Some(""), Some("1"), Some("abc"), Some("true")];
+const UNKNOWN_CERTAIN: &[&str] = &["A", "B"];
+const UNKNOWN_UNCERTAIN: &[&str] = &["U", "V"];
 
-fn judge_operand(rng: &mut SplitMix64) -> String {
-    let names: Vec<&str> = JUDGE_CERTAIN
+fn unknown_operand(rng: &mut SplitMix64) -> String {
+    let names: Vec<&str> = UNKNOWN_CERTAIN
         .iter()
-        .chain(JUDGE_UNCERTAIN)
+        .chain(UNKNOWN_UNCERTAIN)
         .copied()
         .collect();
     let name = *rng.pick(&names);
@@ -1355,25 +1191,25 @@ fn judge_operand(rng: &mut SplitMix64) -> String {
     }
 }
 
-fn judge_condition(rng: &mut SplitMix64, depth: u32) -> String {
+fn unknown_condition(rng: &mut SplitMix64, depth: u32) -> String {
     if depth == 0 || rng.below(3) == 0 {
         return match rng.below(6) {
             0 => rng.pick(&["true", "false"]).to_string(),
-            1 => judge_operand(rng),
+            1 => unknown_operand(rng),
             _ => format!(
                 "{} {} {}",
-                judge_operand(rng),
+                unknown_operand(rng),
                 rng.pick(&["==", "!=", "<", ">=", ">"]),
-                judge_operand(rng)
+                unknown_operand(rng)
             ),
         };
     }
     match rng.below(3) {
-        0 => format!("!({})", judge_condition(rng, depth - 1)),
+        0 => format!("!({})", unknown_condition(rng, depth - 1)),
         n => {
             let connective = if n == 1 { " And " } else { " Or " };
             let operands: Vec<String> = (0..2 + rng.below(2))
-                .map(|_| judge_condition(rng, depth - 1))
+                .map(|_| unknown_condition(rng, depth - 1))
                 .collect();
             format!("({})", operands.join(connective))
         }
@@ -1389,137 +1225,111 @@ fn property_map<'a>(pairs: impl IntoIterator<Item = &'a (String, String)>) -> Pr
 }
 
 #[derive(Debug, Default)]
-struct JudgeCensus {
+struct DecideCensus {
     cases: usize,
-    /// Conditions judged to have one value though they read an uncertain
-    /// property, and MSBuild gave it somewhere.
-    committed_despite_uncertain: usize,
-    /// Conditions judged to throw on some values, where MSBuild threw on
-    /// some and not others.
-    maybe_both_ways: usize,
-    /// Conditions that read an uncertain property and were judged unable to
-    /// throw.
-    never_despite_uncertain: usize,
-    /// Conditions judged to throw whatever the uncertain values.
-    certainly: usize,
+    /// Conditions decided though they read an uncertain property, where
+    /// MSBuild gave the value somewhere.
+    decided_despite_uncertain: usize,
+    /// Conditions said to depend on the uncertain values, where MSBuild gave
+    /// both booleans.
+    depends_both_ways: usize,
 }
 
-/// [`judge`] graded against MSBuild under every assignment of the uncertain
-/// pair from [`JUDGE_VALUES`]: its value is MSBuild's wherever MSBuild gives
-/// one (certain-implies-exact); it never claims MSBuild cannot throw where an
-/// assignment makes it throw, outside a part we do not model (which claims
-/// nothing); and it claims MSBuild throws for certain only where every
-/// assignment does.
-fn judge_sweep(oracle: &mut Oracle, rng: &mut SplitMix64, cases: usize) -> JudgeCensus {
-    let mut census = JudgeCensus::default();
-    let uncertain = |name: &str| JUDGE_UNCERTAIN.iter().any(|u| u.eq_ignore_ascii_case(name));
+/// [`decide_without`] graded against MSBuild under every assignment of the
+/// uncertain pair from [`UNKNOWN_VALUES`]: a value it decides is MSBuild's
+/// wherever MSBuild gives one (certain-implies-exact).
+fn decide_sweep(oracle: &mut Oracle, rng: &mut SplitMix64, cases: usize) -> DecideCensus {
+    let mut census = DecideCensus::default();
+    let uncertain = |name: &str| {
+        UNKNOWN_UNCERTAIN
+            .iter()
+            .any(|u| u.eq_ignore_ascii_case(name))
+    };
     for _ in 0..cases {
-        let condition = judge_condition(rng, 3);
-        let certain: Vec<(String, String)> = JUDGE_CERTAIN
+        let condition = unknown_condition(rng, 3);
+        let certain: Vec<(String, String)> = UNKNOWN_CERTAIN
             .iter()
             .filter_map(|name| {
-                rng.pick(JUDGE_VALUES)
+                rng.pick(UNKNOWN_VALUES)
                     .map(|v| (name.to_string(), v.to_string()))
             })
             .collect();
         // The values the walk holds for the uncertain names, which a sound
-        // judgement never reads.
-        let held: Vec<(String, String)> = JUDGE_UNCERTAIN
+        // decision never reads.
+        let held: Vec<(String, String)> = UNKNOWN_UNCERTAIN
             .iter()
             .filter_map(|name| {
-                rng.pick(JUDGE_VALUES)
+                rng.pick(UNKNOWN_VALUES)
                     .map(|v| (name.to_string(), v.to_string()))
             })
             .collect();
         let held_map = property_map(certain.iter().chain(&held));
-        // Whether the judgement asked about an uncertain name it reached: an
-        // operand it never reached does not count.
+        // Whether an uncertain name was asked about: one in an operand never
+        // reached does not count.
         let reached_uncertain = std::cell::Cell::new(false);
-        let judged = judge(&condition, &held_map, &|name: &str| {
+        let decision = decide_without(&condition, &held_map, &|name: &str| {
             let is = uncertain(name);
             reached_uncertain.set(reached_uncertain.get() || is);
             is
         });
         census.cases += 1;
-        let reads_uncertain = reached_uncertain.get();
-        let (mut threw, mut held_value) = (false, false);
-        for u in JUDGE_VALUES {
-            for v in JUDGE_VALUES {
+        let mut seen = [false; 2];
+        for u in UNKNOWN_VALUES {
+            for v in UNKNOWN_VALUES {
                 let mut props = certain.clone();
                 props.extend(u.map(|u| ("U".to_string(), u.to_string())));
                 props.extend(v.map(|v| ("V".to_string(), v.to_string())));
-                match oracle.eval(&condition, &props) {
-                    Some(value) => {
-                        held_value = true;
-                        assert!(
-                            judged.value.is_none_or(|judged| judged == value),
-                            "{condition}: judged {judged:?}, MSBuild gives {value} under {props:?}"
-                        );
-                        assert_ne!(
-                            judged.throws,
-                            Throws::Certainly,
-                            "{condition}: MSBuild gives {value} under {props:?}"
-                        );
-                    }
-                    None => {
-                        threw = true;
-                        // A part we cannot evaluate on certain values claims
-                        // nothing; every other verdict is a claim.
-                        if !judged.unevaluated {
-                            assert_ne!(
-                                judged.throws,
-                                Throws::Never,
-                                "{condition}: MSBuild throws under {props:?}"
-                            );
-                        }
-                    }
+                // A condition MSBuild throws on has no value to disagree with.
+                let Some(value) = oracle.eval(&condition, &props) else {
+                    continue;
+                };
+                seen[usize::from(value)] = true;
+                if let Decision::Decided(decided) = decision {
+                    assert_eq!(
+                        decided, value,
+                        "{condition}: decided {decided}, MSBuild gives {value} under {props:?}"
+                    );
                 }
             }
         }
-        census.committed_despite_uncertain +=
-            usize::from(reads_uncertain && judged.value.is_some() && held_value);
-        census.maybe_both_ways +=
-            usize::from(judged.throws == Throws::Maybe && threw && held_value);
-        census.never_despite_uncertain += usize::from(
-            reads_uncertain && judged.throws == Throws::Never && !judged.unevaluated && held_value,
+        census.decided_despite_uncertain += usize::from(
+            reached_uncertain.get()
+                && matches!(decision, Decision::Decided(_))
+                && seen != [false; 2],
         );
-        census.certainly += usize::from(judged.throws == Throws::Certainly);
+        census.depends_both_ways += usize::from(decision == Decision::Depends && seen == [true; 2]);
     }
     census
 }
 
-/// [`judge_sweep`] at a fixed seed.
+/// [`decide_sweep`] at a fixed seed.
 #[test]
-fn judge_sweep_fixed_seed() {
+fn decide_sweep_fixed_seed() {
     let mut oracle = Oracle::spawn();
     let mut rng = SplitMix64(0x0009_0d0e_5eed);
-    let census = judge_sweep(&mut oracle, &mut rng, 400);
-    eprintln!("judge sweep: {census:?}");
-    // Anti-vacuity: each verdict meets conditions that read an uncertain
-    // property, MSBuild both throwing and not.
-    assert!(census.committed_despite_uncertain >= 10, "{census:?}");
-    assert!(census.maybe_both_ways >= 20, "{census:?}");
-    assert!(census.never_despite_uncertain >= 10, "{census:?}");
-    assert!(census.certainly >= 5, "{census:?}");
+    let census = decide_sweep(&mut oracle, &mut rng, 1_200);
+    eprintln!("decide sweep: {census:?}");
+    // Anti-vacuity: decisions made beside an uncertain property, and
+    // conditions the uncertain values really do decide.
+    assert!(census.decided_despite_uncertain >= 10, "{census:?}");
+    assert!(census.depends_both_ways >= 10, "{census:?}");
 }
 
-/// Fresh-seed twin of [`judge_sweep_fixed_seed`].
+/// Fresh-seed twin of [`decide_sweep_fixed_seed`].
 #[test]
 #[ignore = "fresh-seed soak; run it when touching condition.rs"]
-fn judge_sweep_soak() {
-    let (seed, cases) = soak_parameters("condition judge", 5_000);
+fn decide_sweep_soak() {
+    let (seed, cases) = soak_parameters("condition decide", 5_000);
     let mut oracle = Oracle::spawn();
     let mut rng = SplitMix64(seed);
-    let census = judge_sweep(&mut oracle, &mut rng, cases);
-    eprintln!("judge soak: {census:?}");
+    let census = decide_sweep(&mut oracle, &mut rng, cases);
+    eprintln!("decide soak: {census:?}");
 }
 
 /// Equality and order over every pair of an alphabet of spellings at the edge
 /// of what .NET's number, version and boolean parsing accept (NaN, infinity,
 /// signs, padding, a trailing NUL, exponents, hex, fullwidth digits, versions,
-/// booleans, the empty string), held to certain-implies-exact. The rejection
-/// judgement certifies reach through such comparisons, so a committed boolean
-/// here must be MSBuild's.
+/// booleans, the empty string), held to certain-implies-exact.
 #[test]
 fn comparisons_of_edge_spellings_are_certain_implies_exact() {
     const SPELLINGS: &[&str] = &[
@@ -1622,15 +1432,6 @@ fn nan_operands_are_never_committed_wrongly() {
             }
         }
     }
-    // A throw past a NaN comparison is reached only if that comparison is
-    // true, which MSBuild never makes it.
-    let uncertain = |name: &str| name == "U";
-    let judged = judge(
-        "'NaN' == 'NaN' And 1 < abc And '$(U)' == ''",
-        &PropertyMap::new(),
-        &uncertain,
-    );
-    assert_ne!(judged.throws, Throws::Certainly, "{judged:?}");
 }
 
 // ---------------------------------------------------------------------------
