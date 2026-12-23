@@ -14,7 +14,8 @@
 //!
 //! It reads:
 //! - the **`Document` table** (0x30) — source file names, in the portable-PDB
-//!   path-compression encoding;
+//!   path-compression encoding, and the checksum each records of its file
+//!   ([`PortablePdb::document_checksum`]);
 //! - the **`MethodDebugInformation` table** (0x31) — parallel to the partner
 //!   assembly's `MethodDef` table, whose `SequencePoints` blob maps IL offsets to
 //!   source `(document, line, column)` via a delta codec
@@ -69,6 +70,44 @@ const EMBEDDED_SOURCE_GUID: [u8; 16] = [
 const SOURCE_LINK_GUID: [u8; 16] = [
     0x56, 0x05, 0x11, 0xcc, 0x91, 0xa0, 0x38, 0x4d, 0x9f, 0xec, 0x25, 0xab, 0x9a, 0x35, 0x1a, 0x6a,
 ];
+
+/// `SHA1` document hash-algorithm GUID `FF1816EC-AA5E-4D10-87F7-6F4963833460`,
+/// in metadata `#GUID` byte order.
+const SHA1_GUID: [u8; 16] = [
+    0xec, 0x16, 0x18, 0xff, 0x5e, 0xaa, 0x10, 0x4d, 0x87, 0xf7, 0x6f, 0x49, 0x63, 0x83, 0x34, 0x60,
+];
+
+/// `SHA256` document hash-algorithm GUID `8829D00F-11B8-4213-878B-770E8597AC16`,
+/// in metadata `#GUID` byte order.
+const SHA256_GUID: [u8; 16] = [
+    0x0f, 0xd0, 0x29, 0x88, 0xb8, 0x11, 0x13, 0x42, 0x87, 0x8b, 0x77, 0x0e, 0x85, 0x97, 0xac, 0x16,
+];
+
+/// The checksum a `Document` row records for its source file: the hash, under
+/// the row's algorithm, of the file's raw bytes when the compiler wrote the
+/// debug file. The F# compiler hashes the file's raw bytes (`checkSum` in
+/// `ilwritepdb.fs` opens and hashes the file stream), so no decoding of the
+/// text comes between the two. It opens the file again to do so, after
+/// parsing it, so a file saved while the compiler ran is hashed as saved,
+/// which can differ from what it parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceChecksum {
+    /// A SHA-1 hash.
+    Sha1([u8; 20]),
+    /// A SHA-256 hash.
+    Sha256([u8; 32]),
+}
+
+impl SourceChecksum {
+    /// Whether `bytes` hash, under this checksum's algorithm, to its value.
+    pub fn is_checksum_of(&self, bytes: &[u8]) -> bool {
+        use sha1::Digest as _;
+        match self {
+            SourceChecksum::Sha1(hash) => sha1::Sha1::digest(bytes).as_slice() == hash,
+            SourceChecksum::Sha256(hash) => sha2::Sha256::digest(bytes).as_slice() == hash,
+        }
+    }
+}
 
 /// Heap-index byte widths (2 or 4) from the `#~` `HeapSizes` byte.
 #[derive(Clone, Copy)]
@@ -374,6 +413,41 @@ impl<'a> PortablePdb<'a> {
         decode_document_name(self.blobs, name_blob)
     }
 
+    /// The checksum `Document` row `rid` (1-based) records for its source file.
+    /// `Ok(None)` when the row records no algorithm (a document the compiler
+    /// could not hash, such as the `unknown` file fsc names for code with no
+    /// source). Fails (`MalformedDocumentChecksum`) on an algorithm other than
+    /// SHA-1 and SHA-256, a hash whose length is not that algorithm's, or a
+    /// hash with no algorithm.
+    pub fn document_checksum(&self, rid: u32) -> Result<Option<SourceChecksum>, PdbError> {
+        if rid == 0 || rid > self.rows[TABLE_DOCUMENT] {
+            return Err(PdbError::TableIndexOutOfRange);
+        }
+        // `HashAlgorithm` is column 1 (a `#GUID` index), `Hash` column 2 (a
+        // `#Blob` index).
+        let algorithm_idx = self.col_value(TABLE_DOCUMENT, rid - 1, 1)?;
+        let hash_idx = self.col_value(TABLE_DOCUMENT, rid - 1, 2)?;
+        let hash = blob_at(self.blobs, hash_idx)?;
+        if algorithm_idx == 0 {
+            return if hash.is_empty() {
+                Ok(None)
+            } else {
+                Err(PdbError::MalformedDocumentChecksum)
+            };
+        }
+        let algorithm = guid_at(self.guids, algorithm_idx)?;
+        let checksum = if algorithm == SHA1_GUID {
+            hash.try_into().map(SourceChecksum::Sha1).ok()
+        } else if algorithm == SHA256_GUID {
+            hash.try_into().map(SourceChecksum::Sha256).ok()
+        } else {
+            None
+        };
+        checksum
+            .map(Some)
+            .ok_or(PdbError::MalformedDocumentChecksum)
+    }
+
     /// Number of rows in the `MethodDebugInformation` table — equal to the
     /// partner assembly's `MethodDef` count, since the tables are parallel.
     /// A method's `MethodDef` row id is its row id here.
@@ -655,6 +729,25 @@ fn decode_embedded_source(value: &[u8]) -> Result<String, PdbError> {
 mod tests {
     use super::*;
     use std::ops::Range;
+
+    #[test]
+    fn a_checksum_is_of_exactly_the_bytes_it_hashes() {
+        // FIPS 180-2's test vectors for "abc".
+        let sha1 = SourceChecksum::Sha1([
+            0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e, 0x25, 0x71, 0x78, 0x50,
+            0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d,
+        ]);
+        let sha256 = SourceChecksum::Sha256([
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
+            0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
+            0xf2, 0x00, 0x15, 0xad,
+        ]);
+        for checksum in [sha1, sha256] {
+            assert!(checksum.is_checksum_of(b"abc"), "{checksum:?}");
+            assert!(!checksum.is_checksum_of(b"abd"), "{checksum:?}");
+            assert!(!checksum.is_checksum_of(b"\xEF\xBB\xBFabc"), "{checksum:?}");
+        }
+    }
 
     /// A `#Blob` heap with the empty blob at index 0 and `"src"` / `"FSharp.Core"`
     /// / `"printf.fs"` at indices 1 / 5 / 17 (each blob is a 1-byte length prefix
