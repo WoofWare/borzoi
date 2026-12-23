@@ -527,3 +527,56 @@ fn an_earlier_files_module_through_an_abbreviation_declines() {
         "`S` declines: {at:?}"
     );
 }
+
+/// Whether `range` in file `file` of `proj` names an earlier file's
+/// placed declaration.
+fn names_an_earlier_decl(
+    proj: &borzoi_sema::ResolvedProject,
+    file: usize,
+    range: TextRange,
+) -> bool {
+    matches!(
+        proj.file(file).resolution_at(range),
+        Some(Resolution::EarlierFileDecl { .. })
+    )
+}
+
+/// A module abbreviation of the head's name, which FCS tries first: the
+/// head declines even where the path falls back to the earlier module.
+#[test]
+fn an_abbreviation_named_like_the_head_keeps_it_declined() {
+    let src0 = "module Shared\nlet foo = 1\n";
+    let src1 = "module Other\nlet bar = 2\n";
+    let src2 = "module C\nmodule Shared = Other\nlet x = Shared.foo\n";
+    let proj = borzoi_sema::resolve_project(
+        &[impl_file(src0), impl_file(src1), impl_file(src2)],
+        &AssemblyEnv::default(),
+    );
+    assert!(!names_an_earlier_decl(&proj, 2, nth(src2, "Shared", 1)));
+}
+
+/// An `open` that brings an assembly namespace of the head's name
+/// (`System.IO` as `IO`), which FCS tries before the project's module: the
+/// head declines; without the `open` it names the module.
+#[test]
+fn an_opened_assembly_namespace_of_the_heads_name_keeps_it_declined() {
+    let env = crate::common::full_bcl_env();
+    let src0 = "module IO\nlet parse x = x\n";
+    for (src1, answers) in [
+        ("module B\nopen System\nlet y = IO.parse 1\n", false),
+        ("module B\nlet y = IO.parse 1\n", true),
+    ] {
+        let proj = borzoi_sema::resolve_project(&[impl_file(src0), impl_file(src1)], env);
+        let head = nth(src1, "IO.", 0);
+        let head = TextRange::new(
+            head.start(),
+            head.end() - borzoi_cst::syntax::TextSize::from(1),
+        );
+        assert_eq!(
+            names_an_earlier_decl(&proj, 1, head),
+            answers,
+            "{src1:?}: {:?}",
+            proj.file(1).resolution_at(head)
+        );
+    }
+}

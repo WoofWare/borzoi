@@ -6556,8 +6556,12 @@ impl<'a> Resolver<'a> {
     /// earlier one (`resolve_project_diff`'s `xopen_pat`). So the head is
     /// answered only when the project declares exactly one module or
     /// namespace of the name — this file's or an earlier one's, a module
-    /// placed or not — and no explicit `open` brings an assembly entity of it
-    /// ([`Self::assembly_case_head_contends_at_an_open`]).
+    /// placed or not — and no module abbreviation of it, and the referenced
+    /// assemblies are fully read and bring nothing of the name into scope: no
+    /// entity through an explicit `open`
+    /// ([`Self::assembly_case_head_contends_at_an_open`]) and no namespace
+    /// through an `open` or the enclosing namespace
+    /// ([`Self::assembly_namespace_named_in_scope`]).
     fn module_head_contended(&self, head: &str) -> bool {
         let names = self.assemblies.names();
         let named = |path: &[String]| path.last().is_some_and(|last| last == head);
@@ -6584,7 +6588,24 @@ impl<'a> Resolver<'a> {
             .collect();
         earlier + own + namespaces.len() != 1
             || unplaced
+            || self.index.module_abbreviation_names.contains(head)
+            || self.assemblies.identities_incomplete()
             || self.assembly_case_head_contends_at_an_open(head)
+            || self.assembly_namespace_named_in_scope(head)
+    }
+
+    /// Whether an `open` or the enclosing namespace puts an assembly
+    /// namespace named `head` in scope (`open System.Text` brings
+    /// `System.Text.Json` as `Json`), which FCS tries before a project
+    /// module of the name.
+    fn assembly_namespace_named_in_scope(&self, head: &str) -> bool {
+        self.assembly_prefixes_by_priority()
+            .filter(|(_, prefix)| !prefix.path.is_empty())
+            .any(|(_, prefix)| {
+                let mut path = prefix.path.to_vec();
+                path.push(head.to_string());
+                self.assemblies.has_namespace(&path)
+            })
     }
 
     /// Record each of a dotted path's `qualifiers`: the module `modules`

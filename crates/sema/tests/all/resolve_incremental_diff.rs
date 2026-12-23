@@ -804,8 +804,10 @@ fn an_annotation_keeps_the_earlier_files_declaration_across_an_edit() {
 #[test]
 fn moving_an_earlier_files_module_refolds_the_files_naming_it() {
     let env = AssemblyEnv::default();
+    // `Empty` exports nothing, so the swap moves no export: only the placed
+    // declarations differ.
     let a0 =
-        impl_file("namespace N\nmodule First =\n    let a = 1\nmodule Second =\n    let b = 2\n");
+        impl_file("namespace N\nmodule Empty =\n    begin end\nmodule Second =\n    let b = 2\n");
     let b = impl_file("namespace N\nmodule Use =\n    let x = Second.b\n");
     let prev_files = vec![a0, b.clone()];
     let prev = resolve_project(&prev_files, &env);
@@ -822,7 +824,7 @@ fn moving_an_earlier_files_module_refolds_the_files_naming_it() {
     );
 
     let a1 =
-        impl_file("namespace N\nmodule Second =\n    let b = 2\nmodule First =\n    let a = 1\n");
+        impl_file("namespace N\nmodule Second =\n    let b = 2\nmodule Empty =\n    begin end\n");
     let new_files = vec![a1, b];
     let (incr, reused) =
         resolve_project_incremental_with_reuse(&prev_files, &prev, &new_files, &env);

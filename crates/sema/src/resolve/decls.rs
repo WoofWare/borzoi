@@ -494,6 +494,7 @@ impl<'a> Resolver<'a> {
                     // same-named enclosing type for member access (`X.foo`).
                     if let Some(first) = segs.first() {
                         self.note_module_like_name(first);
+                        self.index.module_abbreviation_names.insert(first.clone());
                         // Mark `X` as an *alias* (not a `Module`): the target may be
                         // cross-file, so the type-qualifier head walk must leave
                         // `X.Color.Red` to the alias-aware cross-file path — but a

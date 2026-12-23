@@ -303,6 +303,10 @@ pub(super) struct Indexes {
     /// accumulator keyed by absolute path; not yet merged across files, so an alias
     /// declared in an earlier file stays conservative.
     pub(super) module_aliases: HashMap<Vec<String>, ModuleAlias>,
+    /// The name of every module abbreviation this file declares, resolvable
+    /// or not: a dotted path's head of the name may be read through one
+    /// (`Resolver::module_head_contended`).
+    pub(super) module_abbreviation_names: HashSet<String>,
     /// The ident-token ranges of active-pattern *parameter* arguments the
     /// shape-keyed split has resolved as expressions (Stage 2 of
     /// `docs/parameterized-active-pattern-args-plan.md`): in `match n with DivBy
