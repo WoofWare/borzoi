@@ -26,13 +26,16 @@ pub struct SidecarManager {
     /// The live sidecar, or `None` if not yet spawned / dropped after a
     /// transport failure so the next call respawns.
     handle: Option<SidecarHandle>,
-    /// The `dotnet_root` [`Self::handle`] was spawned against. The sidecar
-    /// registers MSBuild **process-wide** from the `dotnet` it was launched
-    /// with, so one handle can only faithfully evaluate projects that resolve
-    /// to that same SDK root. When a project resolves to a *different* root
-    /// (separate `global.json` / `sdk.paths`), we tear the handle down and
-    /// respawn rather than silently evaluate under the wrong SDK.
-    spawned_root: Option<PathBuf>,
+    /// The `dotnet` [`Self::handle`] was launched with and the `dotnet_root`
+    /// it was spawned against. The sidecar registers MSBuild
+    /// **process-wide** from the `dotnet` it was launched with, so one handle
+    /// can only faithfully evaluate projects asked for with that same
+    /// launcher and SDK root. When either path differs (a launcher at
+    /// another path, or a separate `global.json` / `sdk.paths`), we tear the
+    /// handle down and respawn rather than silently evaluate under the wrong
+    /// SDK. A launcher replaced in place, at the same path, is not noticed:
+    /// the running sidecar is reused.
+    spawned_with: Option<(PathBuf, PathBuf)>,
     /// Latched once the bundled sidecar is found to be *structurally*
     /// unavailable this session (built without a .NET SDK, so there is no DLL
     /// to run at all). Stops us re-probing discovery — and re-logging — on every
@@ -157,7 +160,7 @@ impl SidecarManager {
                     "C# sidecar transport failure; dropping handle to respawn on the next request"
                 );
                 self.handle = None;
-                self.spawned_root = None;
+                self.spawned_with = None;
                 CsharpMetadata {
                     dlls: Vec::new(),
                     retryable: true,
@@ -192,17 +195,19 @@ impl SidecarManager {
         dotnet_root: &Path,
         workspace_root: &Path,
     ) -> HandleAvailability {
-        // A live handle bound to a *different* SDK root can't be reused: the
-        // sidecar's MSBuild registration is process-wide, so it would evaluate
-        // this project under the wrong SDK. Tear it down and respawn.
-        if self.handle.is_some() && self.spawned_root.as_deref() != Some(dotnet_root) {
+        // A live handle launched with a *different* `dotnet`, or bound to a
+        // different SDK root, can't be reused: the sidecar's MSBuild
+        // registration is process-wide, so it would evaluate this project
+        // under the wrong SDK. Tear it down and respawn.
+        let wanted = (dotnet_exe.to_path_buf(), dotnet_root.to_path_buf());
+        if self.handle.is_some() && self.spawned_with.as_ref() != Some(&wanted) {
             tracing::info!(
-                old = ?self.spawned_root,
-                new = %dotnet_root.display(),
-                "dotnet_root changed; restarting the C# sidecar for the new SDK"
+                old = ?self.spawned_with,
+                new = ?wanted,
+                "the C# sidecar's launcher or dotnet_root changed; restarting it"
             );
             self.handle = None; // `Drop` reaps the child.
-            self.spawned_root = None;
+            self.spawned_with = None;
         }
         if self.handle.is_some() {
             return HandleAvailability::Ready;
@@ -214,7 +219,7 @@ impl SidecarManager {
             Ok(handle) => {
                 tracing::info!("started C# sidecar for project-reference metadata");
                 self.handle = Some(handle);
-                self.spawned_root = Some(dotnet_root.to_path_buf());
+                self.spawned_with = Some(wanted);
                 HandleAvailability::Ready
             }
             Err(SidecarError::BundledSidecarUnavailable) => {
@@ -348,7 +353,7 @@ sleep 1
         .expect("fake sidecar should complete initialize");
         let mut mgr = SidecarManager {
             handle: Some(handle),
-            spawned_root: Some(tmp.path().to_path_buf()),
+            spawned_with: Some((PathBuf::from("sh"), tmp.path().to_path_buf())),
             unavailable: false,
         };
 
@@ -365,7 +370,70 @@ sleep 1
         assert!(meta.dlls.is_empty());
         assert!(meta.retryable);
         assert!(mgr.handle.is_none(), "the timed-out handle is poisoned");
-        assert!(mgr.spawned_root.is_none());
+        assert!(mgr.spawned_with.is_none());
+    }
+
+    /// A live sidecar launched with another `dotnet` than the one asked for
+    /// is not reused, though the SDK root is the same: it is torn down and a
+    /// sidecar of the asked launcher started. Here that launcher does not
+    /// exist, so the start fails, which is not retryable; the old sidecar,
+    /// asked instead, would time out, which is.
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_of_another_launcher_is_not_reused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = tmp.path().join("slow-sidecar.sh");
+        std::fs::write(
+            &script,
+            r#"
+read_request() {
+    IFS= read -r header || exit 1
+    length=${header#Content-Length: }
+    length=${length%?}
+    IFS= read -r blank || exit 1
+    dd bs=1 count="$length" of=/dev/null 2>/dev/null
+}
+
+read_request
+body='{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.4.0","runtimeVersion":"fake","roslynVersion":null}}'
+printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"
+read_request
+sleep 1
+"#,
+        )
+        .unwrap();
+        let timeout = Duration::from_millis(100);
+        let handle = start_sidecar_with_timeouts(
+            Path::new("sh"),
+            &script,
+            tmp.path(),
+            tmp.path(),
+            TEST_INITIALIZE_TIMEOUT,
+            timeout,
+        )
+        .expect("fake sidecar should complete initialize");
+        let mut mgr = SidecarManager {
+            handle: Some(handle),
+            spawned_with: Some((PathBuf::from("sh"), tmp.path().to_path_buf())),
+            unavailable: false,
+        };
+
+        let meta = mgr.metadata_dlls_for_csproj(
+            &tmp.path().join("no-such-dir/dotnet"),
+            tmp.path(),
+            tmp.path(),
+            &tmp.path().join("Lib.csproj"),
+            "Debug",
+            "net10.0",
+            &BTreeMap::new(),
+        );
+
+        assert!(meta.dlls.is_empty());
+        assert!(
+            !meta.retryable,
+            "the old sidecar was asked, and timed out, rather than one of the asked launcher"
+        );
+        assert!(mgr.handle.is_none());
     }
 
     #[test]

@@ -40,7 +40,7 @@ use crate::project_assets::{
 use crate::project_deferral::{FoldOutcome, FoldRefusal, ProjectEvaluation};
 use crate::project_graph::{NodeTfm, ProjectGraph, ProjectKind};
 use crate::restore::{RestoreOutcome, restore_to_scratch_assemblies};
-use crate::sdk_discovery::SdkDiscoveryEnv;
+use crate::sdk_discovery::{HostLauncher, SdkDiscoveryEnv};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
 use crate::workspace::{
@@ -1135,7 +1135,11 @@ impl SemanticState {
             project,
             dotnet_root,
             target_framework,
-            CsharpReferences::gated(self.csharp_project_references_enabled, &mut self.sidecar),
+            CsharpReferences::gated(
+                self.csharp_project_references_enabled,
+                &mut self.sidecar,
+                workspace.env(),
+            ),
             &ref_targets,
             &recovered_ref_tfms,
             restore_env,
@@ -3891,7 +3895,7 @@ fn resolve_reference_dlls(
     // failure additionally marks the env non-cacheable so the next request
     // retries against a respawned sidecar rather than serving this incomplete
     // one.
-    let csharp_references_enabled = matches!(sidecar, CsharpReferences::Enabled(_));
+    let csharp_references_enabled = matches!(sidecar, CsharpReferences::Enabled(..));
     let (csharp_edges, retryable) = csharp_project_ref_edges(
         sidecar,
         project,
@@ -4010,15 +4014,16 @@ enum CsharpReferences<'a> {
     /// ([`SemanticState::set_csharp_project_references_enabled`]): every C#
     /// edge is unread with [`CSHARP_REFERENCES_DISABLED`].
     Disabled,
-    /// The host opted in: C# edges are read through this sidecar.
-    Enabled(&'a mut SidecarManager),
+    /// The host opted in: C# edges are read through this sidecar, started
+    /// with the environment's [`HostLauncher`].
+    Enabled(&'a mut SidecarManager, &'a SdkDiscoveryEnv),
 }
 
 impl<'a> CsharpReferences<'a> {
-    /// The sidecar when `enabled`, otherwise [`Self::Disabled`].
-    fn gated(enabled: bool, sidecar: &'a mut SidecarManager) -> Self {
+    /// The sidecar and `env` when `enabled`, otherwise [`Self::Disabled`].
+    fn gated(enabled: bool, sidecar: &'a mut SidecarManager, env: &'a SdkDiscoveryEnv) -> Self {
         if enabled {
-            CsharpReferences::Enabled(sidecar)
+            CsharpReferences::Enabled(sidecar, env)
         } else {
             CsharpReferences::Disabled
         }
@@ -4089,18 +4094,11 @@ fn csharp_project_ref_edges(
             false,
         )
     };
-    let sidecar = match sidecar {
-        CsharpReferences::Enabled(sidecar) => sidecar,
+    let (sidecar, env) = match sidecar {
+        CsharpReferences::Enabled(sidecar, env) => (sidecar, env),
         CsharpReferences::Disabled => return unread(CSHARP_REFERENCES_DISABLED),
     };
-    let plan = match plan_csharp_builds(
-        project,
-        dotnet_root,
-        recovered,
-        csproj_refs,
-        base_tfms,
-        observer,
-    ) {
+    let plan = match plan_csharp_builds(project, env, recovered, csproj_refs, base_tfms, observer) {
         Ok(plan) => plan,
         Err(why) => return unread(why),
     };
@@ -4127,7 +4125,7 @@ fn csharp_project_ref_edges(
             }
         };
         let meta = sidecar.metadata_dlls_for_csproj(
-            &plan.dotnet_exe,
+            plan.launcher.path(),
             dotnet_root,
             &plan.workspace_root,
             csproj,
@@ -4230,7 +4228,7 @@ fn entry_ref_tfms(
 /// ask for or why none is asked.
 #[derive(Debug, PartialEq)]
 struct CsharpPlan {
-    dotnet_exe: PathBuf,
+    launcher: HostLauncher,
     workspace_root: PathBuf,
     references: Vec<(PathBuf, Result<CsharpBuild, &'static str>)>,
 }
@@ -4247,16 +4245,25 @@ struct CsharpBuild {
 /// `recovered`, else from `base_tfms`. Every file-system query deciding it
 /// is asked through `observer`, so an env built from it confirms the
 /// decision; what the sidecar reads once asked is not (the `CSharpSources`
-/// input class, unwitnessed by design). `Err` when no reference can be
-/// asked for at all.
+/// input class, unwitnessed by design). The sidecar is started with `env`'s
+/// [`HostLauncher`]. `Err` when no reference can be asked for at all: no
+/// launcher, or nowhere to publish.
 fn plan_csharp_builds(
     project: &Path,
-    dotnet_root: &Path,
+    env: &SdkDiscoveryEnv,
     recovered: &BTreeMap<PathBuf, String>,
     csproj_refs: &[PathBuf],
     base_tfms: &BTreeMap<PathBuf, String>,
     observer: &Observer,
 ) -> Result<CsharpPlan, &'static str> {
+    let launcher = HostLauncher::of(env, observer).map_err(|why| {
+        tracing::info!(
+            project = %project.display(),
+            why,
+            "C# project references unread: the host root's `dotnet` cannot be started"
+        );
+        CSHARP_NO_LAUNCHER
+    })?;
     // Nowhere to publish the sidecar's output, so *no* C# reference can be
     // read — every edge is unread, not silently absent.
     let workspace_root = project
@@ -4280,28 +4287,16 @@ fn plan_csharp_builds(
         })
         .collect();
     Ok(CsharpPlan {
-        dotnet_exe: dotnet_exe_for(dotnet_root, observer),
+        launcher,
         workspace_root: workspace_root.to_path_buf(),
         references,
     })
 }
 
-/// The `dotnet` executable to launch the sidecar with: prefer the one inside
-/// the resolved SDK root, else fall back to `dotnet` on `PATH`. (`start_sidecar`
-/// spawns `dotnet <sidecar.dll>`.) Asks through `observer`.
-fn dotnet_exe_for(dotnet_root: &Path, observer: &Observer) -> PathBuf {
-    let exe = if cfg!(windows) {
-        "dotnet.exe"
-    } else {
-        "dotnet"
-    };
-    let candidate = dotnet_root.join(exe);
-    if msbuild_observed::is_file(observer, &candidate) {
-        candidate
-    } else {
-        PathBuf::from(exe)
-    }
-}
+/// Why every C# reference is unread where the environment's host root has no
+/// `dotnet` that runs from it ([`HostLauncher::of`]).
+const CSHARP_NO_LAUNCHER: &str = "the host root's `dotnet` cannot be started (no host root, or a launcher that does not \
+     run from it), so the C# sidecar is not started";
 
 /// Locate the on-disk output DLLs for the **F#** project references in
 /// `project_refs` (the graph's F# closure — [`GraphRefTargets::fsharp`]).
@@ -6904,12 +6899,13 @@ mod tests {
     /// What decides whether and how the C# sidecar is asked for each C#
     /// reference ([`plan_csharp_builds`]) is in the env's read set, and the
     /// record is sound: over a tree holding the entry, two C# producers (one
-    /// restored, its assets naming a transitive C# project, one not) and a
-    /// .NET root with or without its `dotnet`, the read-set soundness sweep
-    /// perturbs every file one at a time and creates the `dotnet` and the
-    /// unrestored producer's assets file; whenever every recorded answer
-    /// stands, planning again gives the same plan. Deleting the `dotnet`, and
-    /// restoring the unrestored producer, each move it.
+    /// restored, its assets naming a transitive C# project, one not) and the
+    /// environment's host root with or without its `dotnet`, the read-set
+    /// soundness sweep perturbs every file one at a time and creates the
+    /// `dotnet` and the unrestored producer's assets file; whenever every
+    /// recorded answer stands, planning again gives the same plan. With the
+    /// `dotnet`, deleting it and restoring the unrestored producer each move
+    /// the plan; without it there is no plan, and making it moves that.
     #[test]
     fn the_csharp_plan_s_read_set_is_sound() {
         use borzoi_msbuild::observed::soundness::{Edit, Perturbation, Why, sweep_with};
@@ -6939,7 +6935,11 @@ mod tests {
             );
             let dotnet_root = root.join("dotnet");
             std::fs::create_dir_all(&dotnet_root).unwrap();
-            // The name `dotnet_exe_for` probes for.
+            let env = SdkDiscoveryEnv {
+                dotnet_root: Some(dotnet_root.clone()),
+                ..SdkDiscoveryEnv::default()
+            };
+            // The launcher `HostLauncher` starts.
             let exe = dotnet_root.join(if cfg!(windows) {
                 "dotnet.exe"
             } else {
@@ -6955,14 +6955,8 @@ mod tests {
                 .collect();
             let compute = || {
                 let observer = Observer::new();
-                let plan = plan_csharp_builds(
-                    &entry,
-                    &dotnet_root,
-                    &BTreeMap::new(),
-                    &refs,
-                    &base,
-                    &observer,
-                );
+                let plan =
+                    plan_csharp_builds(&entry, &env, &BTreeMap::new(), &refs, &base, &observer);
                 (plan, observer.finish().0)
             };
             let extras = [
@@ -6993,9 +6987,9 @@ mod tests {
             let tally = sweep_with(&root, &compute, &extras);
             assert_eq!(
                 tally.moved(Why::Extra),
-                2,
-                "with_dotnet {with_dotnet}: the `dotnet` made or deleted, and the producer \
-                 restored, each move the plan: {tally:#?}"
+                if with_dotnet { 2 } else { 1 },
+                "with_dotnet {with_dotnet}: the `dotnet` made or deleted, and (with it) the \
+                 producer restored, each move the plan: {tally:#?}"
             );
         }
     }
@@ -8497,19 +8491,26 @@ mod tests {
             csharp: vec![root.join("Lib/Lib.csproj")],
             ..GraphRefTargets::default()
         };
+        // A host launcher to plan with, which is never started: no producer
+        // TFM is known, so no build is asked for.
+        write(&dotnet.join("dotnet"), "");
+        let launcher_env = SdkDiscoveryEnv {
+            dotnet_root: Some(dotnet.clone()),
+            ..SdkDiscoveryEnv::default()
+        };
         let unread = resolve_reference_dlls(
             &project,
             Some(&dotnet),
             &ServedTfm::NoneDeclared,
-            CsharpReferences::Enabled(&mut sidecar),
+            CsharpReferences::Enabled(&mut sidecar, &launcher_env),
             &targets,
             &BTreeMap::new(),
             None,
             &Observer::new(),
         );
         assert_eq!(
-            unread.unread().count(),
-            1,
+            unread.unread().map(|(_, why)| why).collect::<Vec<_>>(),
+            ["no producer TFM known"],
             "precondition: the C# reference delivers nothing"
         );
         assert_eq!(unread.unrecorded, vec![UNRECORDED_CSHARP]);
@@ -8953,6 +8954,12 @@ mod tests {
     #[test]
     fn csharp_references_opted_into_drive_the_sidecar() {
         let (tmp, app, dotnet_root, sentinel) = csharp_ref_fixture_with_stub_dotnet();
+        // The stub is the environment's host launcher, which starts the
+        // sidecar.
+        let workspace = Workspace::with_env(SdkDiscoveryEnv {
+            dotnet_root: Some(dotnet_root.clone()),
+            ..SdkDiscoveryEnv::default()
+        });
 
         let mut sema = SemanticState::new();
         sema.set_csharp_project_references_enabled(true);
@@ -8960,7 +8967,7 @@ mod tests {
             &app,
             Some(&dotnet_root),
             &ServedTfm::NoneDeclared,
-            &Workspace::default(),
+            &workspace,
         );
 
         assert!(
@@ -8972,7 +8979,7 @@ mod tests {
             &app,
             Some(&dotnet_root),
             &ServedTfm::NoneDeclared,
-            &Workspace::default(),
+            &workspace,
             &borzoi_msbuild::observed::Observer::new(),
         );
         assert_eq!(
@@ -8988,19 +8995,63 @@ mod tests {
         );
     }
 
+    /// The sidecar is started with the environment's host launcher, not the
+    /// `dotnet` of the root the env reads packs from: with the host root R's
+    /// stub and another root's, only R's runs.
+    #[cfg(unix)]
+    #[test]
+    fn the_sidecar_is_started_with_the_host_root_s_dotnet() {
+        let (tmp, app, host_root, host_sentinel) = csharp_ref_fixture_with_stub_dotnet();
+        let packs_root = tmp.path().join("packs-root");
+        let packs_sentinel = tmp.path().join("packs-root-dotnet-was-run");
+        let stub = packs_root.join("dotnet");
+        write(
+            &stub,
+            &format!(
+                "#!/bin/sh\ntouch '{}'\nexit 1\n",
+                packs_sentinel.to_str().expect("utf-8 temp path")
+            ),
+        );
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        let workspace = Workspace::with_env(SdkDiscoveryEnv {
+            dotnet_root: Some(host_root),
+            ..SdkDiscoveryEnv::default()
+        });
+
+        let mut sema = SemanticState::new();
+        sema.set_csharp_project_references_enabled(true);
+        sema.assembly_env_for_project(
+            &app,
+            Some(&packs_root),
+            &ServedTfm::NoneDeclared,
+            &workspace,
+        );
+
+        assert!(host_sentinel.host_exists(), "the host root's dotnet ran");
+        assert!(
+            !packs_sentinel.host_exists(),
+            "the dotnet of the root packs are read from ran"
+        );
+    }
+
     /// The env cache is not keyed on the option, so changing it must drop the
     /// envs built under the old setting rather than serve them.
     #[cfg(unix)]
     #[test]
     fn changing_the_csharp_references_option_drops_cached_envs() {
         let (_tmp, app, dotnet_root, sentinel) = csharp_ref_fixture_with_stub_dotnet();
+        let workspace = Workspace::with_env(SdkDiscoveryEnv {
+            dotnet_root: Some(dotnet_root.clone()),
+            ..SdkDiscoveryEnv::default()
+        });
 
         let mut sema = SemanticState::new();
         let off = sema.assembly_env_for_project(
             &app,
             Some(&dotnet_root),
             &ServedTfm::NoneDeclared,
-            &Workspace::default(),
+            &workspace,
         );
         assert!(!sentinel.host_exists());
 
@@ -9009,7 +9060,7 @@ mod tests {
             &app,
             Some(&dotnet_root),
             &ServedTfm::NoneDeclared,
-            &Workspace::default(),
+            &workspace,
         );
         assert!(
             !Arc::ptr_eq(&off, &on),

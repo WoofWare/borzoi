@@ -3,13 +3,9 @@
 //! (#1622).
 //!
 //! The host cross-check asks the host root R's hostfxr which SDK R's own
-//! launcher runs. The restore is started with the launcher of the install
-//! root the evaluation resolved its SDK from
-//! (`Workspace::dotnet_root_for_project`), or with the `dotnet` on `PATH`
-//! where that root has none. A pick in another root A would start `A/dotnet`
-//! or the `PATH` one, neither of which the cross-check can confirm runs it,
-//! so discovery commits only the host root's picks: every restore it lets run
-//! is started with R's launcher.
+//! launcher runs, and the restore is started with that launcher, R/dotnet
+//! (`sdk_discovery::HostLauncher`), whatever root the evaluation resolved its
+//! SDK from. Discovery commits only the host root's picks.
 //!
 //! Each install is a runnable copy of the devshell's: its launcher copied
 //! (or linked, or absent), each SDK version's entry assemblies copied, and
@@ -265,15 +261,15 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                     root.display()
                 ));
             }
-            // The NuGet tells launchers apart: the same restore started from
-            // `alt`, whose launcher runs from the devshell's install, runs
-            // the devshell's highest SDK.
+            // The NuGet tells launchers apart: the same restore under an
+            // environment whose host root is the devshell's install starts
+            // that install's launcher, which runs its highest SDK.
             if matches!(case.alt_launcher, Launcher::LinkToDevshell) {
                 let elsewhere = restore_to_scratch(
                     &project,
-                    &dir.join("alt"),
+                    root,
                     &served,
-                    Some(&env),
+                    Some(&crate::common::hostfxr::checked(self::env(&real))),
                     &Observer::new(),
                 )
                 .shadow
@@ -282,7 +278,8 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                 let highest = nuget_of(&real.join("sdk").join(high));
                 if elsewhere.as_deref() != Some(highest.as_str()) {
                     failures.push(format!(
-                        "{case:?}: a restore started from `alt` ran NuGet {elsewhere:?}, not \
+                        "{case:?}: a restore started by the devshell's launcher ran NuGet \
+                         {elsewhere:?}, not \
                          the devshell's highest SDK's ({highest}), so the NuGet does not tell \
                          the launchers apart"
                     ));

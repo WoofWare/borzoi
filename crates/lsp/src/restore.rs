@@ -145,7 +145,7 @@ use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
     ResolvedAssemblies, resolve_assemblies_for_tfm, resolve_assemblies_root_only,
 };
-use crate::sdk_discovery::{ObservedSettings, SdkDiscoveryEnv};
+use crate::sdk_discovery::{HostLauncher, ObservedSettings, SdkDiscoveryEnv};
 use crate::workspace::ServedTfm;
 use borzoi_nuget::dgspec::NuGetIdentity;
 use shadow::{RestoreRecord, ShadowVerdict};
@@ -355,9 +355,9 @@ pub fn restore_to_scratch(
     let succeeded = match run_offline_restore(
         &inputs.project,
         &scratch.path,
-        dotnet_root,
         &inputs.packages.folder,
         env,
+        observer,
     ) {
         RunResult::Succeeded => true,
         RunResult::Declined => false,
@@ -787,12 +787,12 @@ pub enum RestoreGraphSource {
 /// would disagree.
 pub fn restore_graph(
     project: &Path,
-    dotnet_root: &Path,
     env: &SdkDiscoveryEnv,
     source: RestoreGraphSource,
 ) -> RestoreGraph {
     // An oracle's single run: nothing confirms what it read.
-    let Some(inputs) = restore_inputs(project, env, &Observer::new()) else {
+    let observer = Observer::new();
+    let Some(inputs) = restore_inputs(project, env, &observer) else {
         return RestoreGraph::Declined;
     };
     let project = inputs.project.as_path();
@@ -816,15 +816,17 @@ pub fn restore_graph(
             (Verb::Restore, written)
         }
     };
-    let Some(cmd) = offline_restore_command(
+    let cmd = match offline_restore_command(
         verb,
         project,
         &scratch.path,
-        dotnet_root,
         &inputs.packages.folder,
         env,
-    ) else {
-        return RestoreGraph::TransientFailure;
+        &observer,
+    ) {
+        Ok(cmd) => cmd,
+        Err(NotStarted::NoScratch) => return RestoreGraph::TransientFailure,
+        Err(NotStarted::NoLauncher) => return RestoreGraph::Declined,
     };
     match (run_bounded(project, cmd), source) {
         (RunResult::Transient, _) => return RestoreGraph::TransientFailure,
@@ -854,21 +856,31 @@ enum RunResult {
 fn run_offline_restore(
     project: &Path,
     scratch: &Path,
-    dotnet_root: &Path,
     packages_folder: &Path,
     env: &SdkDiscoveryEnv,
+    observer: &Observer,
 ) -> RunResult {
-    let Some(cmd) = offline_restore_command(
+    match offline_restore_command(
         Verb::Restore,
         project,
         scratch,
-        dotnet_root,
         packages_folder,
         env,
-    ) else {
-        return RunResult::Transient;
-    };
-    run_bounded(project, cmd)
+        observer,
+    ) {
+        Ok(cmd) => run_bounded(project, cmd),
+        Err(NotStarted::NoScratch) => RunResult::Transient,
+        Err(NotStarted::NoLauncher) => RunResult::Declined,
+    }
+}
+
+/// Why [`offline_restore_command`] built no command.
+enum NotStarted {
+    /// The scratch layout could not be created.
+    NoScratch,
+    /// The environment's host root has no launcher that runs from it
+    /// ([`HostLauncher::of`]), logged with the reason.
+    NoLauncher,
 }
 
 fn run_bounded(project: &Path, cmd: Command) -> RunResult {
@@ -896,42 +908,38 @@ enum Verb {
 /// environment and global properties: an offline, entry-only restore whose
 /// output lands in `scratch`. The dependency-graph oracle ([`restore_graph`])
 /// relies on that sameness, since what it generates is only restore's input if
-/// MSBuild evaluated the project identically. `None` if the scratch layout
-/// could not be created.
+/// MSBuild evaluated the project identically. The command starts `env`'s
+/// [`HostLauncher`], `R/dotnet`, whose reads are asked through `observer`;
+/// where there is none, no command is built.
 fn offline_restore_command(
     verb: Verb,
     project: &Path,
     scratch: &Path,
-    dotnet_root: &Path,
     packages_folder: &Path,
     env: &SdkDiscoveryEnv,
-) -> Option<Command> {
+    observer: &Observer,
+) -> Result<Command, NotStarted> {
+    // The user's `dotnet`, the host root's.
+    let launcher = HostLauncher::of(env, observer).map_err(|why| {
+        tracing::info!(
+            project = %project.display(),
+            why,
+            "on-demand restore declined: the host root's `dotnet` cannot be started"
+        );
+        NotStarted::NoLauncher
+    })?;
     // An empty local folder used as the *only* restore source. As an MSBuild
     // property this overrides the project's `<RestoreSources>` and the ambient
     // config's feeds alike (the property takes precedence over config sources),
     // so restore reads only the global-packages cache — offline.
     let empty_source = scratch.join("empty-source");
-    std::fs::create_dir_all(&empty_source).ok()?;
+    std::fs::create_dir_all(&empty_source).map_err(|_| NotStarted::NoScratch)?;
 
     // `MSBuildProjectExtensionsPath` (trailing slash required — it's an MSBuild
     // directory property) redirects the whole restore output tree into scratch.
     let ext_path = with_trailing_slash(scratch);
 
-    // Invoke the muxer from the discovered SDK root when we can: setting
-    // `DOTNET_ROOT` on the child does not make a `PATH`-resolved muxer use that
-    // root for SDK lookup, so a `dotnet` from a different install could pick the
-    // wrong SDK (or none). Fall back to `PATH` only when the root has no muxer.
-    let dotnet_exe_name = if cfg!(windows) {
-        "dotnet.exe"
-    } else {
-        "dotnet"
-    };
-    let dotnet_exe = dotnet_root.join(dotnet_exe_name);
-    let mut cmd = if Unobserved::Restore.is_file(&dotnet_exe) {
-        Command::new(dotnet_exe)
-    } else {
-        Command::new(dotnet_exe_name)
-    };
+    let mut cmd = Command::new(launcher.path());
     match verb {
         Verb::Restore => {
             cmd.arg("restore").arg(project).arg("-nologo");
@@ -993,7 +1001,7 @@ fn offline_restore_command(
         cmd.current_dir(dir);
     }
     apply_env(&mut cmd, env);
-    Some(cmd)
+    Ok(cmd)
 }
 
 /// The directory the restore child for `project` starts in: the project's

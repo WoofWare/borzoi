@@ -9,8 +9,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use borzoi::restore::{RestoreGraph, RestoreGraphSource, restore_graph};
+use borzoi::restore::{RestoreGraph, RestoreGraphSource, restore_graph, restore_to_scratch};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
+use borzoi::workspace::ServedTfm;
+use borzoi_msbuild::observed::Observer;
 use borzoi_oracle_harness::restore_globals::{
     GENERATE_RESTORE_GRAPH_TARGET, generate_restore_graph_globals,
 };
@@ -53,12 +55,13 @@ fn the_census_globals_are_the_ones_restore_rs_generates_the_graph_with() {
     // once it is there.
     crate::common::seed_user_nuget_config(&root.join("home"));
     let env = SdkDiscoveryEnv {
+        dotnet_root: Some(dotnet_root),
         nuget_packages_dir: Some(cache.clone()),
         home_dir: Some(root.join("home")),
         ..SdkDiscoveryEnv::default()
     };
 
-    let outcome = restore_graph(&project, &dotnet_root, &env, RestoreGraphSource::Generated);
+    let outcome = restore_graph(&project, &env, RestoreGraphSource::Generated);
     assert!(
         matches!(outcome, RestoreGraph::Declined),
         "the recording dotnet fails, so the oracle declines"
@@ -101,4 +104,72 @@ fn the_census_globals_are_the_ones_restore_rs_generates_the_graph_with() {
         "the census list names each global once"
     );
     assert_eq!(census, ran);
+}
+
+/// On-demand restore starts the host root's `dotnet`, the one the user runs,
+/// whatever dotnet root it is handed to read packs from: here `alt`, which
+/// the pack probe names for `sdk.paths` `["alt", "$host$"]` with no SDK in
+/// either root. Each root holds a recording `dotnet`; only R's runs. Where
+/// R's `dotnet` links to alt's, so does not run from R, none runs.
+#[cfg(unix)]
+#[test]
+fn on_demand_restore_starts_the_host_root_s_dotnet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = crate::common::host_fs::canonicalize(tmp.path()).unwrap();
+    let project_dir = root.join("app");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project = project_dir.join("App.fsproj");
+    std::fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />\n").unwrap();
+    let host = root.join("host-root");
+    let alt = root.join("alt");
+    for dir in [&host, &alt] {
+        std::fs::create_dir_all(dir.join("sdk")).unwrap();
+    }
+    let (host_record, alt_record) = (root.join("host-ran.txt"), root.join("alt-ran.txt"));
+    recording_dotnet(&host, &host_record);
+    recording_dotnet(&alt, &alt_record);
+    let cache = root.join("packages");
+    std::fs::create_dir_all(&cache).unwrap();
+    crate::common::seed_user_nuget_config(&root.join("home"));
+    let env = SdkDiscoveryEnv {
+        dotnet_root: Some(host.clone()),
+        nuget_packages_dir: Some(cache),
+        home_dir: Some(root.join("home")),
+        ..SdkDiscoveryEnv::default()
+    };
+
+    restore_to_scratch(
+        &project,
+        &alt,
+        &ServedTfm::NoneDeclared,
+        Some(&env),
+        &Observer::new(),
+    );
+
+    assert!(
+        crate::common::host_fs::read_to_string(&host_record).is_ok(),
+        "the restore ran the host root's dotnet"
+    );
+    assert!(
+        crate::common::host_fs::read_to_string(&alt_record).is_err(),
+        "the restore ran the dotnet of the root it reads packs from"
+    );
+
+    // R's `dotnet` a link to alt's: it would run from alt, so the restore
+    // declines, starting neither.
+    std::fs::remove_file(&host_record).unwrap();
+    std::fs::remove_file(host.join("dotnet")).unwrap();
+    std::os::unix::fs::symlink(alt.join("dotnet"), host.join("dotnet")).unwrap();
+    restore_to_scratch(
+        &project,
+        &alt,
+        &ServedTfm::NoneDeclared,
+        Some(&env),
+        &Observer::new(),
+    );
+    assert!(
+        crate::common::host_fs::read_to_string(&alt_record).is_err()
+            && crate::common::host_fs::read_to_string(&host_record).is_err(),
+        "a restore started a `dotnet` that does not run from the host root"
+    );
 }

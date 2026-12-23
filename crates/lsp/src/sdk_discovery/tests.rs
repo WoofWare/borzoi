@@ -1548,6 +1548,30 @@ fn an_absence_the_host_cannot_confirm_declines_naming_why() {
     );
 }
 
+/// The host launcher is the host root's own `dotnet`, where it runs from the
+/// root, and there is none for a relative root, which this process and the
+/// process started would each resolve from their own directory.
+#[test]
+fn a_host_launcher_runs_from_an_absolute_host_root() {
+    let tmp = TempDir::new().unwrap();
+    let host = tmp.path().join("dotnet");
+    crate::sdk_host::hosted::host(&host);
+    let of = |root: PathBuf| {
+        HostLauncher::of(&env_with(|e| e.dotnet_root = Some(root)), &Observer::new())
+    };
+    assert_eq!(
+        of(host.clone()).map(|launcher| launcher.path().to_path_buf()),
+        Ok(host.join(super::DOTNET_BIN))
+    );
+    let relative = of(PathBuf::from("dotnet"));
+    assert!(
+        relative
+            .as_ref()
+            .is_err_and(|why| why.contains("is relative")),
+        "{relative:?}"
+    );
+}
+
 /// Under `sdk.paths`, an absence is confirmed only by a release hostfxr of
 /// 10 or later: the devshell's library, chosen under a prerelease name of
 /// 10, declines the `NotFound` it confirms under its own.
