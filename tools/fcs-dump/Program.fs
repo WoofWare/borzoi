@@ -5913,8 +5913,24 @@ let private projectSymbolUse (u: FSharpSymbolUse) =
             box {| Kind = kind; TypeCanon = canon (fun () -> m.FullType) |}
         | :? FSharpField as f -> box {| Kind = box "field"; TypeCanon = canon (fun () -> f.FieldType) |}
         | _ -> null
+    // The documentation signature of a value or member
+    // (`M:System.String.Substring(System.Int32)`): what tells apart two
+    // overloads of one name that differ in their parameter types, though not
+    // two that differ only in their return type (`op_Explicit`), since it
+    // encodes none. `null` for any other symbol, where FCS gives none
+    // (empty), and where reading it throws.
+    let xmlDocSig : objnull =
+        match u.Symbol with
+        | :? FSharpMemberOrFunctionOrValue as m ->
+            try
+                let signature = m.XmlDocSig
+                if String.IsNullOrEmpty signature then null else box signature
+            with _ ->
+                null
+        | _ -> null
     {| SymbolName = u.Symbol.DisplayName
        LogicalName = identity.LogicalName
+       XmlDocSig = xmlDocSig
        Value = value
        Range = u.Range
        IsFromDefinition = u.IsFromDefinition
