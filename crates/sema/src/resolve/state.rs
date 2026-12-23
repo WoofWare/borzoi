@@ -11,7 +11,9 @@ use crate::recovery::SyntaxRecovery;
 
 use borzoi_cst::syntax::TextRange;
 
-use crate::assembly_env::{AssemblyEnv, EntityHandle, ImplicitOrigin};
+use crate::assembly_env::{
+    AssemblyEnv, EntityHandle, ImplicitOrigin, OpenFoldSpace, OpenFoldTarget,
+};
 use crate::def::DefId;
 
 use super::indexes::Indexes;
@@ -1224,10 +1226,16 @@ pub(super) fn implicit_seed_entries(
     // entry of theirs. Only an authoritative module has values to open: a
     // target FCS imports through IL opens its nested types alone.
     let implicit = assemblies.implicit_surfaces();
+    let opens_values = |origin: ImplicitOrigin| match origin {
+        ImplicitOrigin::ManifestModule(handle) => {
+            assemblies.entity(handle).kind == borzoi_assembly::EntityKind::Module
+                && assemblies.has_authoritative_fsharp_signature(handle)
+        }
+        ImplicitOrigin::Namespace | ImplicitOrigin::ContestedOrRoot => false,
+    };
     for (i, s) in implicit.surfaces.iter().enumerate() {
         if let ImplicitOrigin::ManifestModule(handle) = s.origin
-            && assemblies.entity(handle).kind == borzoi_assembly::EntityKind::Module
-            && assemblies.has_authoritative_fsharp_signature(handle)
+            && opens_values(s.origin)
         {
             entries.extend(super::lookup::type_static_entries_declining(
                 assemblies,
@@ -1246,6 +1254,47 @@ pub(super) fn implicit_seed_entries(
                     })
                 },
             ));
+        }
+    }
+    // The active-pattern tags of the `[<AutoOpen>]` modules of the implicitly
+    // opened namespaces (`KeyValue`, `Failure`) and of the modules above,
+    // pattern-only, with the shape the explicit-open fold gives them. A tag
+    // another implicit surface could be ordered against enters with its
+    // shape withheld, so the arguments of an applied use decline. So does a
+    // tag beside a maybe-literal value or another case of its name on its own
+    // surface: the seed puts every value before every tag and pushes no
+    // exception, where FCS orders them by declaration (a nested
+    // `[<AutoOpen>]` child's exception or case after the tag), and a later
+    // literal or case would hold the name.
+    for (i, s) in implicit.surfaces.iter().enumerate() {
+        if !(s.origin == ImplicitOrigin::Namespace || opens_values(s.origin)) {
+            continue;
+        }
+        for (k, e) in s.surface.entries.iter().enumerate() {
+            let (OpenFoldSpace::Pattern, Some(shape)) = (e.space, e.ap_shape) else {
+                continue;
+            };
+            let decline = implicit.decline(i, &e.name, false).or_else(|| {
+                s.surface
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .any(|(j, f)| j != k && f.name == e.name && (f.constant_pattern || f.is_case))
+                    .then_some(DeclineCause::OpenFoldCollision)
+            });
+            let cause = match (decline, e.target) {
+                (Some(cause), _) | (None, OpenFoldTarget::Opaque(cause)) => cause,
+                (None, _) => DeclineCause::AssemblyCaseUntargeted,
+            };
+            let mut entry =
+                ScopeEntry::opened_declined(assemblies.names(), &e.name, cause, generation, 0);
+            entry.pattern_only = true;
+            entry.opened_case = true;
+            entry.opened_ap_shape = match decline {
+                None => OpenedApShape::Known(shape),
+                Some(_) => OpenedApShape::Withheld,
+            };
+            entries.push(entry);
         }
     }
     entries.extend(super::lookup::implicit_union_case_entries(

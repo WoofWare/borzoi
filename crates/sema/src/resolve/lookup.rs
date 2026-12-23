@@ -3479,6 +3479,28 @@ impl<'a> Resolver<'a> {
             .map(|entry| entry.resolution)
     }
 
+    /// Whether a value in scope may take an opened assembly active-pattern
+    /// tag's `name` in the pattern namespace as a constant pattern (a
+    /// `[<Literal>]`), which FCS's latest-wins `ePatItems` then puts in
+    /// charge of it: any same-named value written since the tag. A value
+    /// written before it is one the tag shadows (FSharp.Core's function
+    /// `Failure`, which the implicit seed puts before `(|Failure|_|)`).
+    pub(super) fn opened_tag_contested(&self, name: &str) -> bool {
+        let key = NameKey::of(self.assemblies.names(), name);
+        for frame in self.lexical.scopes.iter().rev() {
+            for entry in frame.named_rev(key) {
+                // The tag, or a case nearer than it.
+                if entry.opened_case {
+                    return false;
+                }
+                if !entry.pattern_only {
+                    return self.lookup(name).is_some();
+                }
+            }
+        }
+        false
+    }
+
     /// Like [`case_reference`](Self::case_reference) but also reports the
     /// recognizer [`ActivePatternShape`](super::state::ActivePatternShape) carried on the matched scope entry —
     /// non-`None` only for an opened **assembly** active-pattern tag, whose
