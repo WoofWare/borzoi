@@ -169,8 +169,9 @@ fn without_line_ends(text: &str) -> String {
     text.replace(['\r', '\n'], "")
 }
 
-/// Text from a document [`parse`] admitted, its references decoded.
-fn decode(raw: &str) -> Cow<'_, str> {
+/// Text from a document [`parse`] admitted, its references decoded: an
+/// attribute's source as MSBuild reads the attribute.
+pub(crate) fn decode(raw: &str) -> Cow<'_, str> {
     if !raw.contains('&') {
         return Cow::Borrowed(raw);
     }

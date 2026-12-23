@@ -89,6 +89,7 @@ pub fn msbuild_boolean(value: &str) -> Option<bool> {
 }
 
 use borzoi_verdict::Verdict;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::fmt;
@@ -1049,13 +1050,16 @@ pub struct ForeignDefinitions {
     pub item_definitions: BTreeMap<String, BTreeSet<PathBuf>>,
     /// Item metadata names: every element directly inside one of the item or
     /// item definition elements, and every attribute on one but the item
-    /// operations, their modifiers, its condition and its label.
+    /// operations, their modifiers, its condition and its label. An attribute's
+    /// prefix is part of its name, and a namespace declaration is one.
     pub item_metadata: BTreeMap<String, BTreeSet<PathBuf>>,
     /// The documents holding an element with a `Condition` attribute.
     pub conditioned: BTreeSet<PathBuf>,
     /// The documents holding an expansion (`$(`, `@(` or `%(`) in an
     /// attribute or an element's text (its text nodes joined, as MSBuild
-    /// joins them around a comment), or text the scan cannot read.
+    /// joins them around a comment), text the scan cannot read, or a property,
+    /// a metadatum or an inline task's body that holds markup, which MSBuild
+    /// reads as XML.
     pub expanding: BTreeSet<PathBuf>,
     /// The documents holding a condition or an expansion in an element of a
     /// shape NuGet's restore does not write into `obj/*.nuget.g.props` and
@@ -1160,9 +1164,11 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
         n.is_some_and(|n| n.tag_name().name() == "Project" && n.parent_element().is_none())
     };
     let literal = |text: &str| !expands(text);
+    // Declarations and prefixes included: NuGet writes none here.
     let only = |allowed: &[&str]| {
-        node.attributes()
-            .all(|a| allowed.iter().any(|n| a.name().eq_ignore_ascii_case(n)))
+        evaluator::loader::attribute_names(node)
+            .iter()
+            .all(|a| allowed.iter().any(|n| a.eq_ignore_ascii_case(n)))
     };
     let group_atom = nuget_group_atom;
     let rooted_literal = |text: &str, root: &str| literal(text.strip_prefix(root).unwrap_or(text));
@@ -1182,9 +1188,7 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
             item.parent_element()
                 .is_some_and(|g| g.tag_name().name() == "ItemGroup" && is_root(g.parent_element()))
         });
-        return item_of_group
-            && node.attributes().next().is_none()
-            && joined_text(node).is_some_and(|t| literal(&t));
+        return item_of_group && only(&[]) && joined_text(node).is_some_and(|t| literal(&t));
     }
     match parent_tag {
         "PropertyGroup" => {
@@ -1211,21 +1215,37 @@ fn nuget_shaped(node: roxmltree::Node<'_, '_>) -> bool {
     }
 }
 
-/// The attributes of an item element that are not metadata: its operations,
-/// their modifiers, its condition and its label (lowercased).
-const ITEM_ATTRIBUTES: &[&str] = &[
-    "include",
-    "exclude",
-    "remove",
-    "update",
-    "condition",
-    "label",
-    "keepmetadata",
-    "removemetadata",
-    "keepduplicates",
-    "matchonmetadata",
-    "matchonmetadataoptions",
+/// The operations of an item element.
+const ITEM_OPERATIONS: &[&str] = &["Include", "Exclude", "Remove", "Update"];
+
+/// The other attributes of an item element that are not metadata: its
+/// operations' modifiers, its condition and its label.
+const ITEM_MODIFIERS: &[&str] = &[
+    "Condition",
+    "Label",
+    "KeepMetadata",
+    "RemoveMetadata",
+    "KeepDuplicates",
+    "MatchOnMetadata",
+    "MatchOnMetadataOptions",
 ];
+
+/// What MSBuild reads an element's children as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Within {
+    /// The document: its child is the root.
+    Document,
+    /// The root: its children are the project's top level.
+    Root,
+    PropertyGroup,
+    ItemGroup,
+    ItemDefinitionGroup,
+    /// An item or an item definition, whose children are metadata.
+    Item,
+    UsingTask,
+    /// Any other element.
+    Other,
+}
 
 /// Whether a recorded name may stand for a name other than its spelling: one
 /// the build computes (`$(…)`, `@(…)`, `%(…)`), or one carrying an escape
@@ -1267,14 +1287,17 @@ impl ForeignDefinitions {
     /// does not count: this is what a document names, not all it may write.
     pub fn names_property_at_build_time(&self, name: &str) -> bool {
         self.build_time_properties
-            .contains_key(&name.to_ascii_lowercase())
+            .keys()
+            .any(|key| key.trim().eq_ignore_ascii_case(name.trim()))
     }
 
     /// Whether a document outside the SDK defines an item of type `name`,
     /// spelling it out (case aside). Unlike [`Self::defines_item`], a computed
     /// or escaped name does not count.
     pub fn names_item(&self, name: &str) -> bool {
-        self.items.contains_key(&name.to_ascii_lowercase())
+        self.items
+            .keys()
+            .any(|key| key.trim().eq_ignore_ascii_case(name.trim()))
     }
 
     /// Whether a document outside the SDK may define an item of type `name`.
@@ -1293,76 +1316,126 @@ impl ForeignDefinitions {
     }
 
     /// Whether a document outside the SDK may register a task that an
-    /// invocation `<name>` runs: one registered as `name` or under any
-    /// namespace (`Namespace.name`), as MSBuild matches a short task name.
+    /// invocation `<name>` runs: one registered as `name`, under any namespace
+    /// (`Namespace.name`) or in any class (`Outer+name`), as MSBuild matches a
+    /// short task name.
     pub fn defines_task(&self, name: &str) -> bool {
         Self::matches(&self.tasks, name, |key, name| {
             key == name
                 || key
                     .strip_suffix(name)
-                    .is_some_and(|namespace| namespace.ends_with('.'))
+                    .is_some_and(|namespace| namespace.ends_with(['.', '+']))
         })
     }
 
+    /// Whether some key of `table` is `name`, blanks at either end of both
+    /// aside, or may stand for it ([`computed_name`]).
     fn matches(
         table: &BTreeMap<String, BTreeSet<PathBuf>>,
         name: &str,
         same: impl Fn(&str, &str) -> bool,
     ) -> bool {
-        let name = name.to_ascii_lowercase();
+        let name = name.trim().to_ascii_lowercase();
         table
             .keys()
-            .any(|key| same(key, &name) || computed_name(key))
+            .any(|key| same(key.trim(), &name) || computed_name(key))
     }
 
     /// Record every definition in the document rooted at `root`, read from
     /// `file`.
+    ///
+    /// MSBuild knows each construct by its exact name, prefix and case
+    /// included: `<ITEMGROUP>` in a target is a task, and `<projectextensions>`
+    /// in an item a metadatum. So the record reads them so, and what a name
+    /// defines is the whole of it, blanks included. `tests/all/definitions_diff.rs`
+    /// holds the record to MSBuild's own parse.
     pub(crate) fn record_document(&mut self, root: roxmltree::Node<'_, '_>, file: &Path) {
-        // Preorder, on an explicit stack carrying whether the node sits inside
-        // a `<Target>`, so the pass is linear in the document however deep it
+        // Preorder, on an explicit stack carrying what the node sits within and
+        // whether that is inside a `<Target>`, so that each element's name is
+        // read once and the pass is linear in the document however deep it
         // nests.
-        let mut stack = vec![(root, false)];
-        while let Some((node, in_target)) = stack.pop() {
-            let tag = node.tag_name().name();
-            // MSBuild does not read inside it.
-            if tag.eq_ignore_ascii_case("ProjectExtensions") {
-                continue;
-            }
-            let is_target = tag.eq_ignore_ascii_case("Target");
+        let mut stack = vec![(root, Within::Document, false)];
+        while let Some((node, within, in_target)) = stack.pop() {
+            let tag = evaluator::loader::qname(node);
+            self.record_element(node, tag, within, in_target, file);
+            let children = match (within, tag) {
+                (Within::Document, _) => Within::Root,
+                // MSBuild does not read inside the project's extensions.
+                (Within::Root, "ProjectExtensions") => continue,
+                // Nor for definitions in what it reads the contents of.
+                (Within::PropertyGroup | Within::Item, _) | (Within::UsingTask, "Task") => continue,
+                (Within::ItemGroup | Within::ItemDefinitionGroup, _) => Within::Item,
+                (_, "PropertyGroup") => Within::PropertyGroup,
+                (_, "ItemGroup") => Within::ItemGroup,
+                (_, "ItemDefinitionGroup") => Within::ItemDefinitionGroup,
+                (_, "UsingTask") => Within::UsingTask,
+                _ => Within::Other,
+            };
+            let in_target = in_target || tag == "Target";
             stack.extend(
                 node.children()
                     .filter(roxmltree::Node::is_element)
-                    .map(|child| (child, in_target || is_target))
+                    .map(|child| (child, children, in_target))
                     .collect::<Vec<_>>()
                     .into_iter()
                     .rev(),
             );
-            self.record_element(node, in_target, file);
         }
     }
 
-    fn record_element(&mut self, node: roxmltree::Node<'_, '_>, in_target: bool, file: &Path) {
-        let conditioned = node
-            .attributes()
-            .any(|a| a.name().eq_ignore_ascii_case("Condition"));
+    fn record_element(
+        &mut self,
+        node: roxmltree::Node<'_, '_>,
+        tag: &str,
+        within: Within,
+        in_target: bool,
+        file: &Path,
+    ) {
+        // Every attribute as MSBuild reads it: by its whole name, a namespace
+        // declaration like any other, its value with line breaks kept.
+        let attributes: Vec<(&str, Cow<'_, str>)> = evaluator::loader::attribute_sources(node)
+            .into_iter()
+            .map(|(name, source)| (name, document::decode(source)))
+            .collect();
+        let attribute = |name: &str| {
+            attributes
+                .iter()
+                .find(|(written, _)| *written == name)
+                .map(|(_, value)| value.as_ref())
+        };
+        let conditioned = attributes
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("Condition"));
         if conditioned {
             self.conditioned.insert(file.to_path_buf());
         }
-        let expanding = node.attributes().any(|a| expands(a.value()))
+        // An item's attributes beyond its operations and their modifiers are
+        // its metadata, as its children are.
+        let is_item = matches!(within, Within::ItemGroup | Within::ItemDefinitionGroup);
+        let is_metadata = |name: &&str| {
+            is_item && !ITEM_OPERATIONS.contains(name) && !ITEM_MODIFIERS.contains(name)
+        };
+        // MSBuild reads the contents of a property, a metadatum and an inline
+        // task's body as XML where they hold any: an expansion may stand in a
+        // comment or a processing instruction. It reads a metadatum's attribute
+        // so too, as if its value were an element's contents.
+        let read_as_xml = matches!(within, Within::PropertyGroup | Within::Item)
+            || (within == Within::UsingTask && tag == "Task");
+        let holds_markup = (read_as_xml
+            && node.children().any(|c| !c.is_text() && !c.is_comment()))
+            || attributes
+                .iter()
+                .any(|(name, value)| is_metadata(name) && value.contains('<'));
+        let expanding = holds_markup
+            || attributes.iter().any(|(_, value)| expands(value))
             || joined_text(node).is_none_or(|text| expands(&text));
         if expanding {
             self.expanding.insert(file.to_path_buf());
         }
-        if (conditioned || expanding) && !nuget_shaped(node) {
+        if holds_markup || ((conditioned || expanding) && !nuget_shaped(node)) {
             self.unlike_nuget.insert(file.to_path_buf());
         }
-        let tag = node.tag_name().name();
-        let attribute = |name: &str| {
-            node.attributes()
-                .find(|a| a.name().eq_ignore_ascii_case(name))
-                .map(|a| a.value())
-        };
-        if tag.eq_ignore_ascii_case("Project") && node.parent_element().is_none() {
+        if within == Within::Document {
             for selection in ["DefaultTargets", "InitialTargets"] {
                 if attribute(selection).is_some_and(|v| !v.trim().is_empty()) {
                     self.target_selections
@@ -1373,85 +1446,62 @@ impl ForeignDefinitions {
             }
             return;
         }
-        let in_group = |group: &str| {
-            node.parent_element()
-                .is_some_and(|p| p.tag_name().name().eq_ignore_ascii_case(group))
-        };
-        let in_property_group = in_group("PropertyGroup");
-        let in_definition_group = in_group("ItemDefinitionGroup");
-        let in_item_group = in_group("ItemGroup") || in_definition_group;
-        // An item element's children are its metadata, and so are its
-        // attributes beyond the item operations.
-        let is_metadata = node.parent_element().is_some_and(|item| {
-            item.parent_element().is_some_and(|group| {
-                let group = group.tag_name().name();
-                group.eq_ignore_ascii_case("ItemGroup")
-                    || group.eq_ignore_ascii_case("ItemDefinitionGroup")
-            })
-        });
-        if is_metadata {
-            self.item_metadata
-                .entry(tag.to_ascii_lowercase())
-                .or_default()
-                .insert(file.to_path_buf());
-            return;
-        }
-        if in_item_group {
-            if ["include", "exclude", "remove", "update"]
+        if is_item {
+            if attributes
                 .iter()
-                .any(|op| attribute(op).is_some_and(|value| value.contains(['*', '?'])))
+                .any(|(name, value)| ITEM_OPERATIONS.contains(name) && value.contains(['*', '?']))
             {
                 self.globbing.insert(file.to_path_buf());
             }
-            for attribute in node.attributes() {
-                let name = attribute.name().to_ascii_lowercase();
-                if !ITEM_ATTRIBUTES.contains(&name.as_str()) {
+            for (name, _) in &attributes {
+                if is_metadata(name) {
                     self.item_metadata
-                        .entry(name)
+                        .entry(name.to_ascii_lowercase())
                         .or_default()
                         .insert(file.to_path_buf());
                 }
             }
         }
-        // In an item group an `Output` element is an item type, not a task's
-        // output.
-        let output = tag.eq_ignore_ascii_case("Output") && !in_item_group;
-        let output_property = if output {
-            attribute("PropertyName")
-        } else {
-            None
+        let record = |table: &mut BTreeMap<String, BTreeSet<PathBuf>>, name: Option<&str>| {
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                table
+                    .entry(name.to_ascii_lowercase())
+                    .or_default()
+                    .insert(file.to_path_buf());
+            }
         };
-        let (table, name) = if in_property_group {
-            (&mut self.properties, Some(tag))
-        } else if output_property.is_some() {
-            (&mut self.properties, output_property)
-        } else if output {
-            (&mut self.items, attribute("ItemName"))
-        } else if in_definition_group {
-            (&mut self.item_definitions, Some(tag))
-        } else if in_item_group {
-            (&mut self.items, Some(tag))
-        } else if tag.eq_ignore_ascii_case("Target") {
-            (&mut self.targets, attribute("Name"))
-        } else if tag.eq_ignore_ascii_case("UsingTask") {
-            (&mut self.tasks, attribute("TaskName"))
-        } else {
-            return;
+        let property = match (within, tag) {
+            (Within::PropertyGroup, _) => Some(tag),
+            (Within::ItemGroup, _) => {
+                record(&mut self.items, Some(tag));
+                None
+            }
+            (Within::ItemDefinitionGroup, _) => {
+                record(&mut self.item_definitions, Some(tag));
+                None
+            }
+            (Within::Item, _) => {
+                record(&mut self.item_metadata, Some(tag));
+                None
+            }
+            // An output may name both, one of them blank.
+            (_, "Output") => {
+                record(&mut self.items, attribute("ItemName"));
+                attribute("PropertyName")
+            }
+            (_, "Target") => {
+                record(&mut self.targets, attribute("Name"));
+                None
+            }
+            (_, "UsingTask") => {
+                record(&mut self.tasks, attribute("TaskName"));
+                None
+            }
+            _ => None,
         };
-        let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
-            return;
-        };
-        let name = name.to_ascii_lowercase();
-        let property = in_property_group || output_property.is_some();
-        table
-            .entry(name.clone())
-            .or_default()
-            .insert(file.to_path_buf());
-        if property && in_target {
-            self.build_time_properties
-                .entry(name)
-                .or_default()
-                .insert(file.to_path_buf());
+        record(&mut self.properties, property);
+        if in_target {
+            record(&mut self.build_time_properties, property);
         }
     }
 }
