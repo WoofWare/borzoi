@@ -27,7 +27,9 @@
 //! - **The cursor does not matter.** Every cursor served one target gets
 //!   one answer, in each declaration mode.
 //! - **The declaration mode drops exactly the declaration.** Without it the
-//!   answer is the answer with it, less the target's binder, read off the
+//!   answer is the answer with it, less the target's binder (or, where that
+//!   leaves nothing, a refusal: an empty list is given only where every name
+//!   spelled like the target was answered), read off the
 //!   fold: a local's definition in its file, an item's or a type's in the
 //!   file declaring it. The answer with it holds the binder. A target with
 //!   no source declaration (a referenced-assembly entity, member or union
@@ -364,6 +366,8 @@ fn references_serve_the_served_target_at_every_cursor() {
     let mut declines = 0;
     let mut symbol_reasons = 0;
     let mut single_file_lists = 0;
+    let mut empty_given = 0;
+    let mut empty_refused = 0;
     for fixture in FIXTURES {
         let root = tempfile::TempDir::new().expect("a temporary directory");
         let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
@@ -400,7 +404,7 @@ fn references_serve_the_served_target_at_every_cursor() {
         };
         // Each target's answers in the two declaration modes, from the first
         // cursor served it.
-        type Answers = (Vec<Occurrence>, Vec<Occurrence>);
+        type Answers = (Vec<Occurrence>, Result<Vec<Occurrence>, UsesUnknown>);
         let mut answers: BTreeMap<Key, (String, Answers)> = BTreeMap::new();
         for (file, (_, text)) in fixture.files.iter().enumerate() {
             for byte in (0..=text.len()).filter(|&byte| is_cursor_offset(text, byte)) {
@@ -476,8 +480,7 @@ fn references_serve_the_served_target_at_every_cursor() {
                         ));
                     }
                 }
-                let without = references_at(&mut state, fixture, &uris, file, byte, false)
-                    .unwrap_or_else(|why| panic!("{at}: served {res:?}, yet no list: {why:?}"));
+                let without = references_at(&mut state, fixture, &uris, file, byte, false);
                 let declared = declaration(&resolved, file, res);
                 if let Some(declared) = declared
                     && !with.contains(&declared)
@@ -491,10 +494,17 @@ fn references_serve_the_served_target_at_every_cursor() {
                     .filter(|o| Some(**o) != declared)
                     .copied()
                     .collect();
-                if without != expected {
-                    failures.push(format!(
+                match &without {
+                    // Without the declaration an empty list may be refused,
+                    // where not every name spelled like the target was
+                    // answered; a list that holds anything never is.
+                    Err(_) if expected.is_empty() => empty_refused += 1,
+                    Ok(list) if *list == expected => {
+                        empty_given += usize::from(list.is_empty());
+                    }
+                    _ => failures.push(format!(
                         "{at}: without the declaration {declared:?}, {without:?}, not {expected:?}"
-                    ));
+                    )),
                 }
                 let answer = (with, without);
                 match answers.get(&target) {
@@ -526,6 +536,11 @@ fn references_serve_the_served_target_at_every_cursor() {
     }
     assert!(declines > 0, "no cursor was served a decline");
     assert!(symbol_reasons > 0, "no decline had hover's reason");
+    // The table reaches both an empty list given and one refused.
+    assert!(
+        empty_given > 0 && empty_refused > 0,
+        "empty lists given {empty_given}, refused {empty_refused}"
+    );
     // The single-file fallback lists at no cursor of the fixtures the fold
     // serves nothing at; a change that makes it list at one moves this count.
     assert_eq!(
