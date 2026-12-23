@@ -888,7 +888,8 @@ fn signature_pairing_agrees_with_fcs() {
                 ),
             ],
             refs: vec![],
-            expected_cross_file: 1,
+            // The item, and the signature's module at its qualifier.
+            expected_cross_file: 2,
             fcs_must_not_declare: vec!["M.hidden"],
         },
         // Probe X3: the d2 fragment deduplicates apart and stays unsigned —
@@ -922,7 +923,8 @@ fn signature_pairing_agrees_with_fcs() {
                 ),
             ],
             refs: vec![],
-            // And each use's qualifier `M`, Imp.fs's module.
+            // And each use's qualifier `M`, Imp.fs's module: an unpaired
+            // signature places no module.
             expected_cross_file: 4,
             fcs_must_not_declare: vec![],
         },
@@ -943,7 +945,8 @@ fn signature_pairing_agrees_with_fcs() {
                 ),
             ],
             refs: vec![],
-            expected_cross_file: 1,
+            // The item, and the signature's module at its qualifier.
+            expected_cross_file: 2,
             fcs_must_not_declare: vec!["N.A.hidden"],
         },
         // Filename-derivation control: a different stem does not pair, so the
@@ -966,7 +969,8 @@ fn signature_pairing_agrees_with_fcs() {
                 ),
             ],
             refs: vec![],
-            // And each use's qualifier `A`, A.fs's module.
+            // And each use's qualifier `A`, A.fs's module: an unpaired
+            // signature places no module.
             expected_cross_file: 4,
             fcs_must_not_declare: vec![],
         },
@@ -1373,7 +1377,8 @@ fn assembly_fall_through_agrees_with_fcs() {
         label: "sigdiff_reflib",
         files,
         refs: vec![reflib],
-        expected_cross_file: 1,
+        // The item, and the signature's module at its qualifier.
+        expected_cross_file: 2,
         fcs_must_not_declare: vec!["ProbeNs.Shared.bar", "ProbeNs.Shared.asmOnly"],
     };
     assert_sig_matches_fcs(&p);

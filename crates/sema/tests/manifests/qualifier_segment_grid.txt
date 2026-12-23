@@ -124,9 +124,9 @@ headerRec/B.fs:2/2.v	fcs none | ours nothing
 headerRec/B.fs:2/whole.RecTop.RecInner.v	fcs member A.fs@3:8-3:9 | ours decl A.fs@3:8-3:9
 headerSig/K.fs:1/0.SigTop	fcs module definition K.fs@1:7-1:13 | ours decl K.fs@1:7-1:13
 headerSig/K.fs:3/0.SigInner	fcs module definition K.fs@3:7-3:15 | ours decl K.fs@3:7-3:15
-headerSig/K.fsi:1/0.SigTop	fcs module definition K.fsi@1:7-1:13 | ours nothing
+headerSig/K.fsi:1/0.SigTop	fcs module definition K.fsi@1:7-1:13 | ours decl K.fsi@1:7-1:13
 headerSig/K.fsi:3/0.SigInner	fcs module definition K.fsi@3:7-3:15 | ours nothing
-headerSig/U.fs:2/0.SigTop	fcs module K.fsi@1:7-1:13 | ours decline QualifiedAccess
+headerSig/U.fs:2/0.SigTop	fcs module K.fsi@1:7-1:13 | ours decl K.fsi@1:7-1:13
 headerSig/U.fs:2/1.v	fcs none | ours nothing
 headerSig/U.fs:2/whole.SigTop.v	fcs member K.fsi@2:4-2:5 | ours decl K.fsi@2:4-2:5
 headerSig/U.fs:3/0.SigTop	fcs module K.fsi@1:7-1:13 | ours decline UnboundName
@@ -193,7 +193,7 @@ modCase.Sibling/B.fs:7/0.Mc	fcs module A.fs@2:7-2:9 | ours decl A.fs@2:7-2:9
 modCase.Sibling/B.fs:7/1.K	fcs type A.fs@3:9-3:10 | ours decl A.fs@3:9-3:10
 modCase.Sibling/B.fs:7/2.A	fcs none | ours nothing
 modCase.Sibling/B.fs:7/whole.Mc.K.A	fcs unioncase A.fs@3:13-3:14 | ours decl A.fs@3:13-3:14
-modCase.SigPair/B.fs:3/0.Mc	fcs module A.fsi@2:7-2:9 | ours decline QualifiedAccess
+modCase.SigPair/B.fs:3/0.Mc	fcs module A.fsi@2:7-2:9 | ours decl A.fsi@2:7-2:9
 modCase.SigPair/B.fs:3/1.A	fcs none | ours nothing
 modCase.SigPair/B.fs:3/whole.Mc.A	fcs unioncase A.fsi@3:13-3:14 | ours decl A.fsi@3:13-3:14
 modCase.SigPair/B.fs:4/0.Mc	fcs module A.fsi@2:7-2:9 | ours nothing
@@ -236,11 +236,11 @@ modValue.Sibling/B.fs:5/1.Sib	fcs namespace A.fs@1:12-1:15 | ours decline Qualif
 modValue.Sibling/B.fs:5/2.Shared	fcs module A.fs@2:7-2:13 | ours decl A.fs@2:7-2:13
 modValue.Sibling/B.fs:5/3.foo	fcs none | ours nothing
 modValue.Sibling/B.fs:5/whole.N.Sib.Shared.foo	fcs member A.fs@3:8-3:11 | ours decl A.fs@3:8-3:11
-modValue.SigPair/B.fs:3/0.Shared	fcs module A.fsi@2:7-2:13 | ours decline QualifiedAccess
+modValue.SigPair/B.fs:3/0.Shared	fcs module A.fsi@2:7-2:13 | ours decl A.fsi@2:7-2:13
 modValue.SigPair/B.fs:3/1.foo	fcs none | ours nothing
 modValue.SigPair/B.fs:3/whole.Shared.foo	fcs member A.fsi@3:8-3:11 | ours decl A.fsi@3:8-3:11
 modValue.SigPair/B.fs:4/0.N	fcs namespace A.fsi@1:10-1:11 | ours decline QualifiedAccess
-modValue.SigPair/B.fs:4/1.Shared	fcs module A.fsi@2:7-2:13 | ours decline QualifiedAccess
+modValue.SigPair/B.fs:4/1.Shared	fcs module A.fsi@2:7-2:13 | ours decl A.fsi@2:7-2:13
 modValue.SigPair/B.fs:4/2.foo	fcs none | ours nothing
 modValue.SigPair/B.fs:4/whole.N.Shared.foo	fcs member A.fsi@3:8-3:11 | ours decl A.fsi@3:8-3:11
 namesake.Between/Mid.fs:3/0.Shape	fcs none errors [39] | ours decline UnboundName
@@ -285,7 +285,7 @@ namesake.SigPair/B.fs:3/whole.Shape.Circle	fcs unioncase A.fsi@2:13-2:19 | ours 
 namesake.SigPair/B.fs:4/0.Shape	fcs type A.fsi@2:5-2:10 | ours nothing
 namesake.SigPair/B.fs:4/1.Circle	fcs none | ours nothing
 namesake.SigPair/B.fs:4/whole.Shape.Circle	fcs unioncase A.fsi@2:13-2:19 | ours nothing
-namesake.SigPair/B.fs:5/0.Shape	fcs module A.fsi@3:7-3:12 | ours decline QualifiedAccess
+namesake.SigPair/B.fs:5/0.Shape	fcs module A.fsi@3:7-3:12 | ours decl A.fsi@3:7-3:12
 namesake.SigPair/B.fs:5/1.area	fcs none | ours nothing
 namesake.SigPair/B.fs:5/whole.Shape.area	fcs member A.fsi@4:8-4:12 | ours decl A.fsi@4:8-4:12
 nested.Between/Mid.fs:3/0.Outer	fcs none errors [39] | ours decline UnboundName
