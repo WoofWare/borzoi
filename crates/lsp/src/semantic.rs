@@ -3644,9 +3644,9 @@ struct GraphRefTargets {
     suppressed: Vec<PathBuf>,
     /// Nodes whose edges may contribute fewer assemblies than the build
     /// references: the `<ProjectReference>` list may lack references the build
-    /// has, or a kept reference's contribution turns on metadata the evaluator
-    /// could not resolve
-    /// ([`crate::project_graph::ProjectNode::references_incomplete`]). Their
+    /// has, or a kept reference's compile contribution is inexact
+    /// (`workspace::CompileContribution::exact`,
+    /// [`crate::project_graph::ProjectNode::references_incomplete`]). Their
     /// edges are kept, so they are in [`Self::fsharp`] and [`Self::csharp`];
     /// what is missing is not, and one [`ReferenceOutcome::Unread`] per such
     /// node says so, as for [`Self::suppressed`].
@@ -3974,8 +3974,9 @@ fn resolve_reference_dlls(
 /// suppressed ([`GraphRefTargets::suppressed`]), and one whose edges may
 /// contribute fewer assemblies than the build references
 /// ([`GraphRefTargets::incomplete`]). There is nothing to look for — the edges
-/// are gone, were never found, or their contribution turns on metadata the
-/// evaluator could not resolve — so each is a pure incompleteness claim, and `transient: false`
+/// are gone, were never found, or a kept reference's compile contribution is
+/// inexact (`workspace::CompileContribution::exact`) — so each is a pure
+/// incompleteness claim, and `transient: false`
 /// because only an edit to that project can change it. It holds whether or
 /// not the resolution reached the edges the walk kept.
 ///

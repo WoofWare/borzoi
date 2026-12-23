@@ -334,13 +334,7 @@ fn our_reference_identities(fsproj: &Path) -> BTreeSet<ManifestIdentity> {
     // The process's MSBuild property environment, as the server builds it:
     // without its `MSBuildUserExtensionsPath` the SDK's import chain is
     // opaque, and no reference list is certain.
-    let mut workspace = match std::env::var_os("DOTNET_ROOT").map(PathBuf::from) {
-        Some(root) => crate::common::workspace(SdkDiscoveryEnv {
-            dotnet_root: Some(root),
-            ..SdkDiscoveryEnv::from_process_env()
-        }),
-        None => crate::common::workspace(SdkDiscoveryEnv::from_process_env()),
-    };
+    let mut workspace = server_workspace();
     let dotnet_root = workspace.dotnet_root_for_project(fsproj);
     assert!(
         dotnet_root.is_some(),
@@ -365,6 +359,18 @@ fn our_reference_identities(fsproj: &Path) -> BTreeSet<ManifestIdentity> {
         fsproj.display()
     );
     dlls.iter().map(|dll| manifest_identity(dll)).collect()
+}
+
+/// A workspace over the process's MSBuild property environment, as the server
+/// builds it.
+fn server_workspace() -> borzoi::workspace::Workspace {
+    match std::env::var_os("DOTNET_ROOT").map(PathBuf::from) {
+        Some(root) => crate::common::workspace(SdkDiscoveryEnv {
+            dotnet_root: Some(root),
+            ..SdkDiscoveryEnv::from_process_env()
+        }),
+        None => crate::common::workspace(SdkDiscoveryEnv::from_process_env()),
+    }
 }
 
 /// Both sides' reference identities for the built entry: MSBuild's, then ours.
@@ -621,18 +627,28 @@ fn fsharp_reference_output_assembly_false_matches_msbuild() {
     );
 }
 
-/// `ReferenceOutputAssembly` is decided by the common targets'
-/// `'%(...)'=='true'` (after empty defaults to `true`) — an MSBuild `==`, so
-/// the boolean vocabulary counts as true while `"0"` falls through to string
-/// comparison and is *stripped* despite looking truthy-adjacent. Pins the
-/// probe (dotnet 10.0.301, 2026-07-10) live: `on` keeps the target on
-/// `ReferencePath`, `0` removes it. Treating only literal `false` as
-/// build-order-only would fabricate the `0` edge's DLL.
+/// `ReferenceOutputAssembly` decides two things, and they read it apart: the
+/// common targets keep the entry's direct output under `'%(...)'=='true'`
+/// (an MSBuild `==`, untrimmed, after empty defaults to `true`), and NuGet's
+/// restore keeps the reference in the restore graph, through which what the
+/// target references flows, when the trimmed value is empty or `true` in any
+/// case. So `on` references OnLib and not its OnDeep, `0` references neither
+/// ZeroLib nor its ZeroDeep, and `" true "` references PadDeep and not PadLib
+/// (probed, SDK 10.0.401).
+///
+/// No edge kind is the target's subtree without the target, so the graph
+/// follows nothing through the `" true "` reference and marks the entry
+/// incomplete: our set is MSBuild's less PadDeep, which it leaves out on
+/// purpose.
 #[test]
 fn fsharp_reference_output_assembly_vocabulary_matches_msbuild() {
     let root = fixture_root("fs-roa-vocab");
-    write_fsproj(&root, "OnLib", &[]);
-    write_fsproj(&root, "ZeroLib", &[]);
+    write_fsproj(&root, "OnDeep", &[]);
+    write_fsproj(&root, "OnLib", &["../OnDeep/OnDeep.fsproj"]);
+    write_fsproj(&root, "ZeroDeep", &[]);
+    write_fsproj(&root, "ZeroLib", &["../ZeroDeep/ZeroDeep.fsproj"]);
+    write_fsproj(&root, "PadDeep", &[]);
+    write_fsproj(&root, "PadLib", &["../PadDeep/PadDeep.fsproj"]);
     let dir = root.join("App");
     std::fs::create_dir_all(&dir).expect("mkdir App");
     std::fs::write(
@@ -645,18 +661,99 @@ fn fsharp_reference_output_assembly_vocabulary_matches_msbuild() {
          \x20   <Compile Include=\"App.fs\" />\n\
          \x20   <ProjectReference Include=\"../OnLib/OnLib.fsproj\" ReferenceOutputAssembly=\"on\" />\n\
          \x20   <ProjectReference Include=\"../ZeroLib/ZeroLib.fsproj\" ReferenceOutputAssembly=\"0\" />\n\
+         \x20   <ProjectReference Include=\"../PadLib/PadLib.fsproj\" ReferenceOutputAssembly=\" true \" />\n\
          \x20 </ItemGroup>\n\
          </Project>\n",
     )
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let ours = matching_reference_identities(&app);
-    let ours = names(&ours);
-    assert!(ours.contains("OnLib"), "`on` compares true to `true`");
+    let (theirs, ours) = both_reference_identities(&app);
+    let their_names = names(&theirs);
     assert!(
-        !ours.contains("ZeroLib"),
-        "`0` is not an MSBuild boolean and must not be a compile reference"
+        their_names.contains("OnLib"),
+        "`on` compares true to `true`"
+    );
+    assert!(
+        !their_names.contains("OnDeep"),
+        "NuGet's restore refuses `on`, so nothing flows through it"
+    );
+    assert!(!their_names.contains("ZeroLib") && !their_names.contains("ZeroDeep"));
+    assert!(
+        their_names.contains("PadDeep") && !their_names.contains("PadLib"),
+        "`\" true \"` flows through NuGet's restore but keeps its own output off: \
+         {their_names:?}"
+    );
+    let missing = only_in(&theirs, &ours);
+    let extra = only_in(&ours, &theirs);
+    assert!(extra.is_empty(), "ours-only (we fabricate): {extra:#?}");
+    assert!(
+        missing.len() == 1 && missing[0].starts_with("PadDeep,"),
+        "msbuild-only should be PadDeep alone: {missing:#?}"
+    );
+    let graph = server_workspace().project_graph_with_producer_tfms(
+        &app,
+        &std::collections::BTreeMap::new(),
+        &borzoi_msbuild::observed::Observer::new(),
+    );
+    let entry = &graph.nodes[0];
+    assert!(
+        entry.references_incomplete,
+        "the entry's env leaves PadDeep out, so it is marked incomplete"
+    );
+}
+
+/// The common targets also emit a reference's output into the item type
+/// `OutputItemType` names, whatever `ReferenceOutputAssembly` says, and
+/// `Reference` feeds `ResolveAssemblyReference`: under
+/// `ReferenceOutputAssembly="false"` it still puts RefLib on `ReferencePath`,
+/// while `Analyzer` puts nothing there (probed, SDK 10.0.401). We follow no
+/// edge for RefLib and mark the entry incomplete; our set is MSBuild's less
+/// RefLib.
+#[test]
+fn fsharp_output_item_type_matches_msbuild() {
+    let root = fixture_root("fs-output-item-type");
+    write_fsproj(&root, "RefLib", &[]);
+    write_fsproj(&root, "AnalyzerLib", &[]);
+    let dir = root.join("App");
+    std::fs::create_dir_all(&dir).expect("mkdir App");
+    std::fs::write(
+        dir.join("App.fsproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+         \x20 <PropertyGroup>\n\
+         \x20   <TargetFramework>net10.0</TargetFramework>\n\
+         \x20 </PropertyGroup>\n\
+         \x20 <ItemGroup>\n\
+         \x20   <Compile Include=\"App.fs\" />\n\
+         \x20   <ProjectReference Include=\"../RefLib/RefLib.fsproj\" ReferenceOutputAssembly=\"false\" OutputItemType=\"Reference\" />\n\
+         \x20   <ProjectReference Include=\"../AnalyzerLib/AnalyzerLib.fsproj\" ReferenceOutputAssembly=\"false\" OutputItemType=\"Analyzer\" />\n\
+         \x20 </ItemGroup>\n\
+         </Project>\n",
+    )
+    .expect("write App.fsproj");
+    std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
+    let app = dir.join("App.fsproj");
+    let (theirs, ours) = both_reference_identities(&app);
+    let their_names = names(&theirs);
+    assert!(
+        their_names.contains("RefLib") && !their_names.contains("AnalyzerLib"),
+        "{their_names:?}"
+    );
+    let missing = only_in(&theirs, &ours);
+    let extra = only_in(&ours, &theirs);
+    assert!(extra.is_empty(), "ours-only (we fabricate): {extra:#?}");
+    assert!(
+        missing.len() == 1 && missing[0].starts_with("RefLib,"),
+        "msbuild-only should be RefLib alone: {missing:#?}"
+    );
+    let graph = server_workspace().project_graph_with_producer_tfms(
+        &app,
+        &std::collections::BTreeMap::new(),
+        &borzoi_msbuild::observed::Observer::new(),
+    );
+    assert!(
+        graph.nodes[0].references_incomplete,
+        "the entry's env leaves RefLib out, so it is marked incomplete"
     );
 }
 
