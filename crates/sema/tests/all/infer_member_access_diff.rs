@@ -21,6 +21,7 @@
 //! must block generalisation).
 
 use borzoi_sema::FcsRange as _;
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::collections::HashMap;
 
 use crate::common::{
@@ -332,8 +333,8 @@ fn open_of_extension_bearing_namespace_defers_only_colliding_names() {
 /// holds the index to every TypeDef row whatever the projection drops, and
 /// `infer_assembly_extension_grid`'s dropped cells hold the gate to FCS.
 ///
-/// Driven at the resolver, no FCS: `mark_namespace_dropped_type` is what the LSP
-/// host calls after projection, so setting it directly reproduces the drop.
+/// Driven at the resolver, no FCS: an env lacking `Gap::DroppedType` is what the
+/// LSP host builds after projection observes the drop, so it reproduces it.
 #[test]
 fn a_dropped_prefix_split_moves_the_open_only_through_the_index() {
     let fixture = ensure_assembly_fixture_built();
@@ -365,8 +366,10 @@ fn a_dropped_prefix_split_moves_the_open_only_through_the_index() {
     // A drop marker at the prefix split `Demo.Sub`, with no row at the path
     // behind it, moves nothing: the index holds every row the projection
     // could have dropped, and none sits on `Demo.Sub.Extra`.
-    let mut dropped_env = build_env();
-    dropped_env.mark_namespace_dropped_type(vec!["Demo".to_owned(), "Sub".to_owned()]);
+    let dropped_env = lacking(
+        &build_env(),
+        &[Gap::DroppedType(vec!["Demo".to_owned(), "Sub".to_owned()])],
+    );
     let dropped = resolve_file(&file, &ProjectItems::default(), &dropped_env, &recovery);
     assert!(
         !dropped.opens_unenumerated(),
@@ -1206,8 +1209,10 @@ fn unproven_object_base_edge_sinks_the_chain_rather_than_capping() {
         "with the base edge provable, the receiver's own nullary method commits"
     );
 
-    let mut dropped = env_with_object_derived_demo_type();
-    dropped.mark_namespace_dropped_type(vec!["System".to_string()]);
+    let dropped = lacking(
+        &env_with_object_derived_demo_type(),
+        &[Gap::DroppedType(vec!["System".to_string()])],
+    );
     assert_eq!(
         typed(&dropped),
         None,
@@ -1816,8 +1821,7 @@ fn a_projection_drop_moves_the_overload_gate_only_through_the_index() {
             .map(|(_, ty)| ty.render(env))
     };
 
-    let mut env = bcl_env();
-    env.mark_namespace_dropped_type(vec!["Demo".to_string()]);
+    let env = lacking(&bcl_env(), &[Gap::DroppedType(vec!["Demo".to_string()])]);
 
     assert_eq!(
         commit(
@@ -1885,8 +1889,7 @@ fn dropped_type_in_the_receiver_namespace_defers_the_member() {
         (vec!["Demo".to_string()], Some(())),
     ] {
         for (src, binder, member, committed) in shapes {
-            let mut env = bcl_env();
-            env.mark_namespace_dropped_type(marked.clone());
+            let env = lacking(&bcl_env(), &[Gap::DroppedType(marked.clone())]);
             let parsed = parse(src);
             assert!(
                 parsed.errors.is_empty(),
@@ -1953,8 +1956,7 @@ fn dropped_type_in_the_receiver_namespace_defers_the_member() {
 fn annotated_receiver_door_is_sealed_by_the_resolver() {
     let src = "module M\nlet s : System.String = \"hi\"\nlet n = s.Length\n";
     let clean = bcl_env();
-    let mut dropped = bcl_env();
-    dropped.mark_namespace_dropped_type(vec!["System".to_string()]);
+    let dropped = lacking(&bcl_env(), &[Gap::DroppedType(vec!["System".to_string()])]);
 
     let typed = |env: &AssemblyEnv| -> Option<String> {
         let parsed = parse(src);
@@ -1994,12 +1996,11 @@ fn annotated_receiver_door_is_sealed_by_the_resolver() {
 #[test]
 fn unknowable_auto_opens_defer_the_overload_gate() {
     // OV-6 review (GPT-5.6): when a referenced assembly's assembly-level `[<AutoOpen>]`
-    // list could not be read, its implicit-open surface is *unknown* — the host marks
-    // the env `mark_extension_surface_unknowable`, and the gate must defer (the DLL might
+    // list could not be read, its implicit-open surface is *unknown* — the host's env
+    // lacks `Gap::UnreadAutoOpens`, and the gate must defer (the DLL might
     // auto-open a namespace with a competing extension). `s.Substring(1)`, which
     // commits in the plain BCL env, defers once the env is marked.
-    let mut env = bcl_env();
-    env.mark_extension_surface_unknowable();
+    let env = lacking(&bcl_env(), &[Gap::UnreadAutoOpens]);
     let src = "module M\nlet s = \"hi\"\nlet n = s.Substring(1)\n";
     let parsed = parse(src);
     assert!(

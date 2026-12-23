@@ -9,6 +9,7 @@
 //! the named cases pin which entries must *expand* (so the comparison cannot
 //! pass by declining everything) and which must decline.
 
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -2218,10 +2219,8 @@ public class U
         "{:?}",
         verdicts(&v).get("M:F.U.Cref")
     );
-    let mut env = (*fx.env).clone();
-    env.mark_referenced_assemblies_incomplete();
     let incomplete = Fixture {
-        env: Arc::new(env),
+        env: Arc::new(lacking(&fx.env, &[Gap::UnreadReference])),
         ..fx
     };
     let v = compare(&incomplete);

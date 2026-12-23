@@ -41,6 +41,7 @@ use crate::resolve_signatures::project;
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::manifest::Manifest;
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::test_support::{DeclaringEntity, StructuralName, certified_expected};
 use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project_files};
 
@@ -1380,11 +1381,13 @@ fn grade(all: &[Cell], manifest: &str, test: &str) {
             let dlls: Vec<&Path> = std::iter::once(fsharp_core.as_path())
                 .chain(cell.refs.iter().copied())
                 .collect();
-            let mut env = env_of(&dlls);
-            // The host's marks for a reference it could not read.
-            if !cell.unread.is_empty() {
-                env.mark_referenced_assemblies_incomplete();
-            }
+            let env = env_of(&dlls);
+            // The env a host builds when it could not read a reference.
+            let env = if cell.unread.is_empty() {
+                env
+            } else {
+                lacking(&env, &[Gap::UnreadReference])
+            };
             envs.push((key, env));
         }
     }
