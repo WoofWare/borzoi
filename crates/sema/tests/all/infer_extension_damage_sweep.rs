@@ -306,7 +306,7 @@ impl Resolved {
 /// as the gate is asked it. `None` for text that spells no single name.
 fn member_name(text: &str) -> Option<String> {
     // An operator's definition, its range with or without the parentheses:
-    // `(*)`, `( .. .. )`, `+.@`.
+    // `(*)`, `( .. .. )`, `( <@ @> )`, `+.@`.
     let inner = text
         .strip_prefix('(')
         .and_then(|t| t.strip_suffix(')'))
@@ -316,6 +316,8 @@ fn member_name(text: &str) -> Option<String> {
         return Some(match joined.as_str() {
             "*" => "op_Multiply".to_string(),
             "...." => "op_RangeStep".to_string(),
+            "<@@>" => "op_Quotation".to_string(),
+            "<@@@@>" => "op_QuotationUntyped".to_string(),
             other => compile_op_name(other).into_owned(),
         });
     }
@@ -511,6 +513,10 @@ fn token_names(text: &str) -> Vec<String> {
     }
     if text == ".." {
         names.push("op_RangeStep".into());
+    }
+    if text == "<@" || text == "<@@" {
+        names.push("op_Quotation".into());
+        names.push("op_QuotationUntyped".into());
     }
     names
 }

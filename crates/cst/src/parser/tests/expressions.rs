@@ -2702,6 +2702,51 @@ IMPL_FILE@0..4
     assert_lossless(source, &parse);
 }
 
+/// `(<@ @>)` — the typed quotation operator's name (FCS's `operatorName:
+/// LQUOTE RQUOTE`, `op_Quotation`): two tokens, one `IDENT_TOK` spanning
+/// both and the spaces between them, as the range-step's `.. ..` is.
+#[test]
+fn paren_operator_value_quotation() {
+    let source = "(<@ @>)\n";
+    let parse = parse(source);
+    assert!(parse.errors.is_empty(), "errors: {:?}", parse.errors);
+    let expected = "\
+IMPL_FILE@0..8
+  MODULE_OR_NAMESPACE@0..8
+    EXPR_DECL@0..7
+      LONG_IDENT_EXPR@0..7
+        LONG_IDENT@0..7
+          LPAREN_TOK@0..1 \"(\"
+          IDENT_TOK@1..6 \"<@ @>\"
+          RPAREN_TOK@6..7 \")\"
+    NEWLINE@7..8 \"\\n\"
+";
+    assert_eq!(debug_tree(&parse.root), expected);
+    assert_lossless(source, &parse);
+}
+
+/// The quotation operator's names are a matching pair separated by spaces
+/// alone: a mismatched pair, an empty-gap pair, and a pair split by a
+/// comment or a line break stay errors.
+#[test]
+fn paren_operator_value_quotation_near_misses_are_errors() {
+    for source in [
+        "(<@ @@>)\n",
+        "(<@@ @>)\n",
+        "(<@ (* c *) @>)\n",
+        "let x =\n    (<@\n      @>)\n",
+    ] {
+        let parse = parse(source);
+        assert!(!parse.errors.is_empty(), "{source:?} parses clean");
+        assert_lossless(source, &parse);
+    }
+    for source in ["(<@@ @@>)\n", "(<@   @>)\n", "( <@ @> )\n"] {
+        let parse = parse(source);
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+        assert_lossless(source, &parse);
+    }
+}
+
 /// `Checked.(-)` — a *qualified* operator-value. `mkSynDot` folds the
 /// operator onto the `Checked` long-ident, so the operator becomes a
 /// trailing `LONG_IDENT` segment (`( - )`) after the `.`, all inside the
