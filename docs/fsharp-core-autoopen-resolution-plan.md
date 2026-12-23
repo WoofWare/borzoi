@@ -44,8 +44,11 @@ AutoOpen("Microsoft.FSharp.Linq.QueryRunExtensions.{Low,High}Priority")
 
 Note an AutoOpen path may name a **namespace** *or* a **module**
 (`…IntrinsicOperators`). The namespace-shaped entries are opened; the
-module-shaped ones surface only operators (A4/S4) and *extension members*, and
-are deliberately **not** opened yet — see [§Still to do](#still-to-do).
+module-shaped ones are opened as modules by the implicit seed: an effectively
+public authoritative module's public, non-extension values (`&&`, `||`) enter
+bare scope, each declined where another surface F# opens without an `open`
+lists the name or any of them hides names (#50). Their *extension members*
+(`TaskBuilderExtensions`, `QueryRunExtensions`) stay out.
 `ListModule`/`ArrayModule`/`SeqModule` are `[<RequireQualifiedAccess>]`, hence
 `List.map`, never bare `map`.
 
@@ -77,7 +80,7 @@ Stage IDs (A = `borzoi-assembly`, S = `borzoi-sema`) are cited from
   occurrence); contested namespaces (a sibling declares the same name) are
   dropped entirely — a data-driven entry applies only when no sibling declares
   the namespace, so env-wide ≡ contributor-scoped. Module-shaped AutoOpen paths
-  are deliberately not opened (see below).
+  are opened as modules by the implicit seed (#50, above).
 - **Slice D** (PR #916) — the extension-member D5 soundness fix. Bare
   `Force`/`Create` no longer resolve into an auto-open module's extension
   augmentations where FCS reports FS0039. The rule as the fsi oracle reports it:
@@ -156,8 +159,7 @@ Stage IDs (A = `borzoi-assembly`, S = `borzoi-sema`) are cited from
 ### A4 / S4 — operators (`op_Addition` ⇒ `+`)
 
 The one outstanding stage of the original plan. Not on the `printfn` critical
-path; deferred behind the function milestone. `assembly_env.rs` already notes
-module-shaped AutoOpen entries stay closed "until the A4/S4 demangle slice."
+path; deferred behind the function milestone.
 
 - **A4 (assembly).** A deterministic demangle table: port the `opNameTable` /
   `decompileOpName` subset of
@@ -168,13 +170,12 @@ module-shaped AutoOpen entries stay closed "until the A4/S4 demangle slice."
   uses resolve through the existing `opened_static_member` path with no further
   change. The parser models operator uses as expressions; confirm the resolver
   reaches them as names.
-- **Revisit module-shaped AutoOpen entries when A4/S4 lands.** Open
-  `Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicOperators` first — it is
-  operators-only (`&&`/`||`). The `TaskBuilderExtensions.{Low,LowPlus,Medium,High}Priority`
-  and `QueryRunExtensions.{Low,High}Priority` entries additionally rely on the
-  Slice-D extension-member filter so their statics (`Bind`/`Source`) stay
-  un-bare-resolvable — opening them via `open_type_statics` before Slice D would
-  have made bare `Bind`/`Source` wrongly resolve.
+- **Module-shaped AutoOpen entries (landed, #50).**
+  `Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicOperators`' values
+  (`&&`/`||`) are in bare scope. The `TaskBuilderExtensions.{Low,LowPlus,Medium,High}Priority`
+  and `QueryRunExtensions.{Low,High}Priority` entries rely on the Slice-D
+  extension-member filter, so their statics (`Bind`/`Source`) stay
+  un-bare-resolvable.
 
 ### Assembly-scoped namespace opens (follow-up slice)
 

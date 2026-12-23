@@ -3443,8 +3443,14 @@ impl<'a> Resolver<'a> {
         // A case behind an entity that may carry an error-level attribute
         // ([`Self::behind_attributed_entity`]) may be out of FCS's reach, and
         // the head a variable to it.
+        // With no case reference, a name some unfolded implicit surface could
+        // supply as a case may be one; but a name the walk holds an entry for
+        // (a seeded manifest-module value, which no pattern table lists) may
+        // still be a variable, so it declines too.
         let a_variable = match res {
-            None => self.unfolded_implicit_surface(name).is_none(),
+            None => {
+                self.unfolded_implicit_surface(name).is_none() || self.lookup_entry(name).is_some()
+            }
             Some(r) => matches!(r, Resolution::Deferred(_)) || self.behind_attributed_entity(r),
         };
         if a_variable {
@@ -7165,6 +7171,34 @@ impl<'a> Resolver<'a> {
                 note(open.pos, assembly_slot_class(kind, is_struct));
             }
         }
+        // …and, against a value the implicit seed took from a module a
+        // manifest `[<assembly: AutoOpen>]` names, a referenced-assembly type
+        // the enclosing namespace could supply (one it lists, one its
+        // `[<AutoOpen>]` modules nest, or one its uncertainty hides), which
+        // `ImplicitlyOpenOwnNamespace` adds at the block's start, after the
+        // assembly-level auto-opens: unordered against the value. A value the
+        // own namespace's fold supplies is ordered by that fold.
+        let manifest_value = |parent: EntityHandle| {
+            self.assemblies
+                .implicit_surfaces()
+                .surfaces
+                .iter()
+                .any(|s| s.origin == crate::assembly_env::ImplicitOrigin::ManifestModule(parent))
+        };
+        if !namespace.is_empty()
+            && self.lookup_entry(head).is_some_and(|e| {
+                matches!(e.resolution, Resolution::Member { parent, .. } if manifest_value(parent))
+            })
+        {
+            let namespace_id = self.lexical.container_path.prefix_id(namespace.len());
+            let prefix = PathKey::new(Some(namespace_id), namespace);
+            if self
+                .assemblies
+                .namespace_could_supply_slot_type(prefix, head_key)
+            {
+                at_block_start.push((SlotClass::Unknown, None));
+            }
+        }
         // The value's slot position. An OPENED value sits at its `open`'s
         // offset — FCS enters it in the slot where the open is written, so an
         // `open M` after the type re-takes the slot for `M.Color` and one
@@ -7815,11 +7849,25 @@ pub(super) fn type_static_entries(
     certain: bool,
     generation: usize,
 ) -> Vec<ScopeEntry> {
+    type_static_entries_declining(assemblies, handle, open_pos, generation, |_| {
+        (!certain).then_some(DeclineCause::OpenFoldResidue)
+    })
+}
+
+/// [`type_static_entries`], where `decline` says, by name, why a uniquely
+/// selectable static must decline rather than commit, if it must.
+pub(super) fn type_static_entries_declining(
+    assemblies: &AssemblyEnv,
+    handle: EntityHandle,
+    open_pos: u32,
+    generation: usize,
+    decline: impl Fn(&str) -> Option<DeclineCause>,
+) -> Vec<ScopeEntry> {
     let mut entries: Vec<ScopeEntry> = assemblies
         .open_static_entries(handle)
         .into_iter()
-        .map(|(name, idx)| match idx {
-            Some(idx) if certain => ScopeEntry::opened(
+        .map(|(name, idx)| match (idx, decline(name)) {
+            (Some(idx), None) => ScopeEntry::opened(
                 assemblies.names(),
                 name,
                 Resolution::Member {
@@ -7829,14 +7877,10 @@ pub(super) fn type_static_entries(
                 generation,
                 open_pos,
             ),
-            Some(_) => ScopeEntry::opened_declined(
-                assemblies.names(),
-                name,
-                DeclineCause::OpenFoldResidue,
-                generation,
-                open_pos,
-            ),
-            None => ScopeEntry::opened_declined(
+            (Some(_), Some(cause)) => {
+                ScopeEntry::opened_declined(assemblies.names(), name, cause, generation, open_pos)
+            }
+            (None, _) => ScopeEntry::opened_declined(
                 assemblies.names(),
                 name,
                 DeclineCause::OpenedOverloadSet,

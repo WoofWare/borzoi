@@ -11,7 +11,7 @@ use crate::recovery::SyntaxRecovery;
 
 use borzoi_cst::syntax::TextRange;
 
-use crate::assembly_env::{AssemblyEnv, EntityHandle};
+use crate::assembly_env::{AssemblyEnv, EntityHandle, ImplicitOrigin};
 use crate::def::DefId;
 
 use super::indexes::Indexes;
@@ -1214,6 +1214,37 @@ pub(super) fn implicit_seed_entries(
         for &handle in assemblies.auto_open_modules_in_namespace(&namespace) {
             entries.extend(super::lookup::type_static_entries(
                 assemblies, handle, 0, true, generation,
+            ));
+        }
+    }
+    // The values of the modules a manifest `[<assembly: AutoOpen>]` names
+    // (`&&` and `||` from `LanguagePrimitives.IntrinsicOperators`), each
+    // declined where another implicit surface could be ordered against it.
+    // After the namespaces' modules, so such a decline shadows a same-named
+    // entry of theirs. Only an authoritative module has values to open: a
+    // target FCS imports through IL opens its nested types alone.
+    let implicit = assemblies.implicit_surfaces();
+    for (i, s) in implicit.surfaces.iter().enumerate() {
+        if let ImplicitOrigin::ManifestModule(handle) = s.origin
+            && assemblies.entity(handle).kind == borzoi_assembly::EntityKind::Module
+            && assemblies.has_authoritative_fsharp_signature(handle)
+        {
+            entries.extend(super::lookup::type_static_entries_declining(
+                assemblies,
+                handle,
+                0,
+                generation,
+                |name| {
+                    implicit.decline(i, name, true).or_else(|| {
+                        // The module's own surface lists the name again (an
+                        // `[<AutoOpen>]` child's value, which FCS folds after
+                        // the parent's, or a nested case or type): the seed
+                        // pushes the module's values alone, unordered against
+                        // it.
+                        (s.surface.entries.iter().filter(|e| e.name == name).count() > 1)
+                            .then_some(DeclineCause::OpenFoldCollision)
+                    })
+                },
             ));
         }
     }

@@ -1202,9 +1202,11 @@ impl<'a> Resolver<'a> {
     /// while expression position is precisely where a value wins. The manifest
     /// veto above therefore has a value-keyed twin that only this caller needs
     /// ([`AssemblyEnv::assembly_bare_value_surface_could_supply`](crate::AssemblyEnv::assembly_bare_value_surface_could_supply)) — a
-    /// module-shaped auto-open's `let` bindings are imported into bare expression
-    /// scope and land in no value frame, so `lookup` misses them exactly as it
-    /// misses an `extern`. Any *further* shadow channel that binds values rather
+    /// module-shaped auto-open's `[<AutoOpen>]` children, and the contested and
+    /// root surfaces, are imported into bare expression scope and land in no
+    /// value frame (the implicit seed holds the named modules' own values and
+    /// the implicit namespaces' `[<AutoOpen>]` modules' statics), so `lookup`
+    /// misses them exactly as it misses an `extern`. Any *further* shadow channel that binds values rather
     /// than types will need the same treatment; it will not arrive via
     /// `decide_type_path`.
     ///
@@ -1507,10 +1509,10 @@ impl<'a> Resolver<'a> {
     pub(super) fn bare_constructor_unshadowed(&self, name: &str) -> bool {
         !(self.prescan.own_binder_simple_names.contains(name)
             || self.head_entry_staled(name)
-            // Every assembly-side surface F# makes bare-visible without an
-            // explicit `open` — auto-opened module values, contested contributor
-            // surfaces, global union cases — lands in no value frame, so the
-            // miss above is conservative there too. This is the one guard
+            // Not every assembly-side surface F# makes bare-visible without an
+            // explicit `open` is in a value frame — a named module's
+            // `[<AutoOpen>]` children, contested contributor surfaces, the root
+            // — so the miss above is conservative there too. This is the one guard
             // `decide_type_path` cannot supply: its vetoes scan nested entities,
             // which is correct for type position (a value does not shadow a
             // type) and blind in exactly this position.

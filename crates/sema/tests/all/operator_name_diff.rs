@@ -338,9 +338,9 @@ fn fsharp_core_operators_resolve_by_either_name() {
     }
     let mut tally = Tally::default();
     assert_agrees(&check("op_core", src), full_bcl_env(), &mut tally);
-    // Measured: 77 of the 84 sites. The floor guards against losing them.
+    // Measured: 83 of the 84 sites. The floor guards against losing them.
     assert!(
-        tally.assembly_agreed >= 77,
+        tally.assembly_agreed >= 83,
         "too few FSharp.Core agreements: {tally:?}"
     );
 }

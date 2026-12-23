@@ -175,41 +175,20 @@ src/Compiler/AbstractIL/ilwrite.fs:1121:29 "kvp.Key"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1122:29 "kvp.Value"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1133:54 "KeyValue"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1133:54 "KeyValue(mdkey2, _)"	gap
-src/Compiler/AbstractIL/ilwrite.fs:1134:45 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1154:25 "MethodDefKey"	gap
 src/Compiler/AbstractIL/ilwrite.fs:1158:109 "exn.Message"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1173:39 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1173:61 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1183:109 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1183:125 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1183:36 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1183:54 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1183:72 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1183:91 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1193:27 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:119:15 "b.Length"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:121:19 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1232:5 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:1246:5 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:1251:5 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:1256:5 "FieldDefKey"	gap
-src/Compiler/AbstractIL/ilwrite.fs:125:10 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:125:25 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1263:5 "MethodDefKey"	gap
-src/Compiler/AbstractIL/ilwrite.fs:126:10 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:126:24 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:127:10 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1286:67 "PropKey (_, n, _, _)"	gap
-src/Compiler/AbstractIL/ilwrite.fs:128:10 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1290:5 "UnsharedRow"	gap
-src/Compiler/AbstractIL/ilwrite.fs:129:10 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1302:61 "EventKey(_, b)"	gap
-src/Compiler/AbstractIL/ilwrite.fs:130:10 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1315:18 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:1331:9 "cenv.implementsIdxs[tidx]"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1342:67 "exn.Message"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1382:30 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1382:52 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1422:38 "minst.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1483:8 "data.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1494:5 "UnsharedRow"	gap
@@ -237,12 +216,10 @@ src/Compiler/AbstractIL/ilwrite.fs:167:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1699:28 "'T"	gap
 src/Compiler/AbstractIL/ilwrite.fs:169:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:171:11 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1725:44 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1731:35 "origCode.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:173:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1742:106 "::"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:175:11 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1775:51 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:177:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1793:91 "::"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1797:90 "::"	assembly-gap
@@ -262,8 +239,6 @@ src/Compiler/AbstractIL/ilwrite.fs:1879:36 "encodingsForNoArgInstrs[si]"	assembl
 src/Compiler/AbstractIL/ilwrite.fs:187:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:189:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:191:11 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1920:22 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1928:26 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:193:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:195:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:197:11 "Literal"	assembly-gap
@@ -277,17 +252,11 @@ src/Compiler/AbstractIL/ilwrite.fs:211:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:213:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:215:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:217:11 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2193:21 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:219:11 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2211:37 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2211:60 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2212:34 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:221:3 "Struct"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2234:51 "::"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2241:59 "::"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2241:67 "::"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2251:64 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2257:57 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2264:28 "s1, e1"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2264:38 "s2, e2"	gap
 src/Compiler/AbstractIL/ilwrite.fs:228:26 "RowElement"	gap
@@ -310,9 +279,6 @@ src/Compiler/AbstractIL/ilwrite.fs:237:21 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:237:32 "RowElementTags"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2401:62 "Codebuf"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2402:20 "code.Length"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2405:24 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2405:44 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2405:57 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:240:21 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:240:32 "RowElementTags"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2413:38 "methbuf.AsMemory"	assembly-gap
@@ -320,10 +286,6 @@ src/Compiler/AbstractIL/ilwrite.fs:2413:38 "methbuf.AsMemory().ToArray"	assembly
 src/Compiler/AbstractIL/ilwrite.fs:2439:30 "seh.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:243:24 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:243:35 "RowElementTags"	gap
-src/Compiler/AbstractIL/ilwrite.fs:2441:33 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2443:33 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2443:50 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2443:65 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:246:31 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:246:42 "RowElementTags"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2471:32 "seh.Length"	assembly-gap
@@ -348,11 +310,6 @@ src/Compiler/AbstractIL/ilwrite.fs:2571:5 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:258:35 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:258:46 "RowElementTags"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2602:5 "UnsharedRow"	gap
-src/Compiler/AbstractIL/ilwrite.fs:2608:125 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2608:23 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2608:42 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2608:66 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2608:97 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:260:35 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:260:46 "RowElementTags"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2618:18 "UnsharedRow"	gap
@@ -360,7 +317,6 @@ src/Compiler/AbstractIL/ilwrite.fs:2624:16 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:262:32 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:262:43 "RowElementTags"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2631:5 "UnsharedRow"	gap
-src/Compiler/AbstractIL/ilwrite.fs:2637:38 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2644:18 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:264:34 "RowElement"	gap
 src/Compiler/AbstractIL/ilwrite.fs:264:45 "RowElementTags"	gap
@@ -386,13 +342,10 @@ src/Compiler/AbstractIL/ilwrite.fs:2896:5 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2916:21 "cenv.implementsIdxs[tidx]"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:291:24 "elems2.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:291:8 "elems.Length"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:2929:42 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2931:22 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:293:13 "elems.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2941:68 "exn.Message"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2959:69 "exn.Message"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:295:14 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:296:42 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:2976:10 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:2994:10 "UnsharedRow"	gap
 src/Compiler/AbstractIL/ilwrite.fs:3011:5 "UnsharedRow"	gap
@@ -407,14 +360,6 @@ src/Compiler/AbstractIL/ilwrite.fs:3087:9 "System.Array.Sort"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3113:3 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3116:3 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3119:3 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3155:50 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3156:48 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3157:48 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3158:43 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3159:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3160:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3161:49 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3162:52 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3164:39 "MetadataTable"	gap
 src/Compiler/AbstractIL/ilwrite.fs:3164:39 "MetadataTable<SharedRow>"	gap
 src/Compiler/AbstractIL/ilwrite.fs:3164:39 "MetadataTable<SharedRow>.New"	gap
@@ -487,47 +432,6 @@ src/Compiler/AbstractIL/ilwrite.fs:3420:33 "blobs.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3422:22 "blobs.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3425:26 "blob.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3429:17 "blobAddressTable.Length"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3452:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3453:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3457:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3461:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3462:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3466:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3467:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3468:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3469:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3470:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3471:53 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3472:49 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3473:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3474:50 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3475:48 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3476:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3477:53 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3478:49 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3479:48 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3480:48 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3481:51 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3482:44 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3483:52 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3484:56 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3485:52 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3486:62 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3491:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3495:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3496:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3500:47 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3501:49 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3502:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3506:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3510:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3514:45 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3518:44 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3519:51 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3523:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3527:46 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3528:49 "||"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3529:51 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3552:16 "rows.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3566:34 "RowElementTags"	gap
 src/Compiler/AbstractIL/ilwrite.fs:3567:34 "RowElementTags"	gap
@@ -559,7 +463,6 @@ src/Compiler/AbstractIL/ilwrite.fs:365:3 "NoEquality"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:366:28 "'T"	gap x2
 src/Compiler/AbstractIL/ilwrite.fs:3680:7 "mdbuf.AsMemory"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3680:7 "mdbuf.AsMemory().ToArray"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3687:45 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3696:68 "requiredDataFixups.Value"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:371:22 "x.rows.Count"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3731:5 "os.Write"	assembly-gap
@@ -602,7 +505,6 @@ src/Compiler/AbstractIL/ilwrite.fs:386:9 "tbl.dict[x]"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:387:9 "tbl.rows.Add"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:3918:72 "exn.Message"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:391:17 "tbl.rows.Count"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:3923:35 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:392:9 "tbl.rows.Add"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:396:15 "tbl.dict.TryGetValue"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4002:19 "options.pdbfile.IsSome"	assembly-gap
@@ -619,7 +521,6 @@ src/Compiler/AbstractIL/ilwrite.fs:4134:78 "exn.Message"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4136:37 "nativeResources.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:413:34 "tbl.dict[x]"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4160:40 "dataOffset, kind"	gap
-src/Compiler/AbstractIL/ilwrite.fs:4162:39 "||"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4162:60 "metadata.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4188:19 "os.Flush"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4189:40 "os.BaseStream.Position"	assembly-gap
@@ -637,21 +538,11 @@ src/Compiler/AbstractIL/ilwrite.fs:4230:16 "sha.ComputeHash"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:43:33 "BitConverter.ToInt32"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:43:54 "BitConverter.GetBytes"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4545:14 "options.pdbfile.IsSome"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:456:77 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:459:21 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:460:21 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4614:17 "stream.Close"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:463:30 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:464:37 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4651:9 "stream.Seek"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:465:25 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4672:5 "stream.Close"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:4674:5 "stream.ToArray"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:467:108 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:467:47 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:47:3 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:489:30 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:490:25 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:49:91 "bb.AsMemory"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:49:91 "bb.AsMemory().ToArray"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:504:17 "NoEquality"	assembly-gap
@@ -666,7 +557,6 @@ src/Compiler/AbstractIL/ilwrite.fs:600:29 "cenv.codeChunks.AsMemory"	assembly-ga
 src/Compiler/AbstractIL/ilwrite.fs:610:13 "(this.codeChunks :> IDisposable).Dispose"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:611:13 "(this.data :> IDisposable).Dispose"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:612:13 "(this.resources :> IDisposable).Dispose"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:626:64 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:648:15 "NoComparison"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:648:3 "NoEquality"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:656:51 "'T"	gap
@@ -676,10 +566,7 @@ src/Compiler/AbstractIL/ilwrite.fs:657:47 "requiredDataFixups.Value"	assembly-ga
 src/Compiler/AbstractIL/ilwrite.fs:657:5 "requiredDataFixups.Value"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:669:8 "bytes.Length"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:693:61 "TdKey (_, n)"	gap
-src/Compiler/AbstractIL/ilwrite.fs:761:45 "&&"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:761:69 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:826:38 "ILArrayShape shape"	gap
-src/Compiler/AbstractIL/ilwrite.fs:869:23 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:912:103 "ty"	gap
 src/Compiler/AbstractIL/ilwrite.fs:913:58 "ty"	gap
 src/Compiler/AbstractIL/ilwrite.fs:925:30 "ty"	gap
@@ -687,37 +574,17 @@ src/Compiler/AbstractIL/ilwrite.fs:928:30 "ty"	gap
 src/Compiler/AbstractIL/ilwrite.fs:937:30 "ty"	gap
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs	compared fcs-check-errors b1=21 assembly=12 external=11
 src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:110:24 "elems.Length"	assembly-gap
-src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:65:25 "&&"	assembly-gap
-src/Compiler/Checking/Expressions/CheckArrayOrListComputedExpressions.fs:85:25 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs	compared fcs-check-errors b1=428 assembly=222 external=22
-src/Compiler/Checking/OverloadResolutionRules.fs:100:18 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:108:33 "struct (hasPositive, hasNegative)"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:109:24 "&&"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:110:26 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:125:28 "ParamData(_, _, _, _, _, _, _, ty)"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:148:5 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:150:5 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:182:53 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:182:80 "||"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:229:33 "formalParams2.Length"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:229:9 "formalParams1.Length"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:230:9 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:231:9 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:232:9 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:233:9 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:242:108 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:272:16 "meth1Better.IsEmpty"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:272:36 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:272:43 "meth2Better.IsEmpty"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:287:29 "'T"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:287:35 "'T"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:28:25 "System.Collections.Generic.Dictionary"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:30:20 "System.Collections.Generic.Dictionary"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:311:21 "&&"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:314:21 "&&"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:315:21 "&&"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:320:44 "&&"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:323:45 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:347:47 "struct (_, usesTDC, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:353:49 "struct (_, usesTDC, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:359:53 "struct (_, usesTDC, _)"	gap
@@ -725,18 +592,14 @@ src/Compiler/Checking/OverloadResolutionRules.fs:365:52 "struct (_, _, warnCount
 src/Compiler/Checking/OverloadResolutionRules.fs:368:54 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:375:22 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:375:49 "struct (other, _, _)"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:376:55 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:383:51 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:386:56 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:38:3 "RequireQualifiedAccess"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:393:22 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:393:49 "struct (other, _, _)"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:399:63 "&&"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:410:26 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:420:60 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:427:20 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:427:47 "struct (other, _, _)"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:428:55 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:435:58 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:437:116 "'v"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:437:31 "System.Collections.Generic.Dictionary"	assembly-gap
@@ -745,8 +608,6 @@ src/Compiler/Checking/OverloadResolutionRules.fs:441:15 "cache.TryGetValue"	asse
 src/Compiler/Checking/OverloadResolutionRules.fs:445:13 "cache[key]"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:461:22 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:461:49 "struct (other, _, _)"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:470:21 "&&"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:472:55 "||"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:474:26 "formalParams1.Length"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:474:49 "formalParams2.Length"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:490:22 "struct (candidate, _, _)"	gap
@@ -760,24 +621,8 @@ src/Compiler/Checking/OverloadResolutionRules.fs:90:60 "'a"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:90:74 "'b"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:95:13 "::"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:95:22 "::"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:97:33 "||"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:98:33 "||"	assembly-gap
 src/Compiler/Checking/infos.fs	compared fcs-check-errors b1=1970 assembly=500 external=25
-src/Compiler/Checking/infos.fs:1015:25 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1035:82 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1044:22 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1046:45 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1046:99 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:1107:39 "pri.IsSome"	assembly-gap
-src/Compiler/Checking/infos.fs:1107:50 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1114:21 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1114:49 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:111:20 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1178:22 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1179:20 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1182:38 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1197:29 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1394:17 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:146:32 "memberMethodTypars.Length"	assembly-gap
 src/Compiler/Checking/infos.fs:147:37 "methTyArgs.Length"	assembly-gap
 src/Compiler/Checking/infos.fs:1558:84 "ParamNameAndType(nmOpt, pty)"	gap
@@ -791,53 +636,24 @@ src/Compiler/Checking/infos.fs:1787:3 "NoComparison"	assembly-gap
 src/Compiler/Checking/infos.fs:1826:29 "x.TyconRef.ToString"	assembly-gap
 src/Compiler/Checking/infos.fs:1829:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:1829:3 "NoComparison"	assembly-gap
-src/Compiler/Checking/infos.fs:1873:21 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1880:22 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1880:51 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1881:22 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1885:22 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:1885:51 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:1886:22 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:1926:31 "x.ILTypeInfo.ToString"	assembly-gap
 src/Compiler/Checking/infos.fs:1929:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:1929:3 "NoComparison"	assembly-gap
-src/Compiler/Checking/infos.fs:1968:46 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2058:49 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2120:33 "||"	assembly-gap
 src/Compiler/Checking/infos.fs:2147:27 "Value"	assembly-gap
-src/Compiler/Checking/infos.fs:2173:33 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:225:55 "Attrib (_, _, exprs, _, _, _, _)"	gap
 src/Compiler/Checking/infos.fs:2273:27 "ParamNameAndType(nmOpt, paramTy)"	gap
 src/Compiler/Checking/infos.fs:2277:58 "ParamNameAndType(_, ty)"	gap
-src/Compiler/Checking/infos.fs:2317:42 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2325:21 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:2347:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:2347:3 "NoComparison"	assembly-gap
 src/Compiler/Checking/infos.fs:2387:31 "x.ILTypeInfo.ToString"	assembly-gap
-src/Compiler/Checking/infos.fs:2404:30 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:2429:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:2429:3 "NoComparison"	assembly-gap
 src/Compiler/Checking/infos.fs:244:3 "RequireQualifiedAccess"	assembly-gap
-src/Compiler/Checking/infos.fs:2467:46 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:254:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:254:3 "NoComparison"	assembly-gap
-src/Compiler/Checking/infos.fs:2595:63 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2595:91 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:264:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:264:3 "NoComparison"	assembly-gap
-src/Compiler/Checking/infos.fs:2651:48 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2652:18 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:2652:53 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2665:46 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2670:46 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2677:85 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:2687:73 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:2696:11 "Struct"	assembly-gap
-src/Compiler/Checking/infos.fs:2698:29 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:288:100 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:288:119 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:289:117 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:289:98 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:401:86 "'T"	gap
 src/Compiler/Checking/infos.fs:421:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:421:3 "NoComparison"	assembly-gap
@@ -846,26 +662,13 @@ src/Compiler/Checking/infos.fs:477:3 "NoComparison"	assembly-gap
 src/Compiler/Checking/infos.fs:488:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:488:3 "NoComparison"	assembly-gap
 src/Compiler/Checking/infos.fs:551:26 "x.ParamMetadata.Length"	assembly-gap
-src/Compiler/Checking/infos.fs:562:30 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:563:35 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:564:44 "||"	assembly-gap
-src/Compiler/Checking/infos.fs:577:35 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:584:47 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:673:34 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:674:32 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:714:3 "System.Diagnostics.DebuggerDisplay"	assembly-gap
 src/Compiler/Checking/infos.fs:715:17 "NoEquality"	assembly-gap
 src/Compiler/Checking/infos.fs:715:3 "NoComparison"	assembly-gap
-src/Compiler/Checking/infos.fs:767:58 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:851:30 "x.ApparentEnclosingType.ToString"	assembly-gap
-src/Compiler/Checking/infos.fs:931:28 "&&"	assembly-gap
-src/Compiler/Checking/infos.fs:932:66 "&&"	assembly-gap
 src/Compiler/Checking/infos.fs:937:26 "x.NumArgs.Length"	assembly-gap
-src/Compiler/Checking/infos.fs:943:58 "||"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs	compared fcs-check-errors b1=681 assembly=598 external=34
-src/Compiler/Driver/CompilerConfig.fs:1002:15 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1037:16 "compilerToolPath.IsNone"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1046:63 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:107:19 "Int32.TryParse"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1080:11 "NonNull"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1080:25 "Null"	assembly-gap
@@ -874,11 +677,9 @@ src/Compiler/Driver/CompilerConfig.fs:1088:11 "Null"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1088:17 "Null"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1090:11 "Null"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1090:17 "Null"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1095:63 "||"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1103:17 "ri.IndexOf"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1107:17 "ri.IndexOf"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1108:36 "ri.Substring"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1111:29 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1111:43 "file.Length"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1112:17 "file.Substring"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1112:35 "file.Length"	assembly-gap
@@ -891,9 +692,6 @@ src/Compiler/Driver/CompilerConfig.fs:1238:50 "Path.Combine"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1243:46 "Path.Combine"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1259:52 "Path.Combine"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1261:39 "Path.Combine"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1282:13 "||"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:132:13 "&&"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:133:13 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1428:13 "ImportReuseKey"	gap
 src/Compiler/Driver/CompilerConfig.fs:1429:13 "ImportReuseKey"	gap
 src/Compiler/Driver/CompilerConfig.fs:1438:9 "TcConfig"	gap
@@ -901,10 +699,6 @@ src/Compiler/Driver/CompilerConfig.fs:1449:17 "sourceFiles.Length"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:147:20 "path.Replace"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:150:13 "Path.Combine"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1511:29 "Path.GetDirectoryName"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1515:13 "&&"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1516:17 "||"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1517:17 "||"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:1522:33 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:1543:66 "validate"	gap
 src/Compiler/Driver/CompilerConfig.fs:160:3 "RequireQualifiedAccess"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:173:3 "RequireQualifiedAccess"	assembly-gap
@@ -920,14 +714,9 @@ src/Compiler/Driver/CompilerConfig.fs:280:13 "projects[projectReference]"	assemb
 src/Compiler/Driver/CompilerConfig.fs:283:7 "RequireQualifiedAccess"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:314:10 "String.Compare"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:315:17 "x.Text.Contains"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:315:9 "||"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:316:12 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:316:20 "x.Text.Contains"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:317:12 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:317:20 "x.Text.EndsWith"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:318:12 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:318:20 "x.Text.EndsWith"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:319:12 "&&"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:320:32 "System.Reflection.AssemblyName"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:321:20 "aname.Name"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:342:33 "Microsoft.FSharp.Control.Lazy"	assembly-gap
@@ -954,7 +743,6 @@ src/Compiler/Driver/CompilerConfig.fs:860:21 "TypeCheckingConfig"	gap
 src/Compiler/Driver/CompilerConfig.fs:88:3 "RequireQualifiedAccess"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:930:23 "::"	assembly-gap
 src/Compiler/Driver/CompilerConfig.fs:93:3 "RequireQualifiedAccess"	assembly-gap
-src/Compiler/Driver/CompilerConfig.fs:953:54 "&&"	assembly-gap
 src/Compiler/Driver/ILLinkSubstitutions.fs	compared fcs-clean b1=14 assembly=14 external=4
 src/Compiler/Driver/ILLinkSubstitutions.fs:15:13 "XName.Get"	assembly-gap
 src/Compiler/Driver/ILLinkSubstitutions.fs:19:9 "assembly.Add"	assembly-gap
@@ -984,30 +772,6 @@ src/Compiler/Facilities/Hashing.fs:92:49 "BitConverter.ToString"	assembly-gap
 src/Compiler/Optimize/DelegateForwarding.fs	compared fcs-check-errors b1=183 assembly=132 external=7
 src/Compiler/Optimize/DelegateForwarding.fs:125:17 "::"	assembly-gap
 src/Compiler/Optimize/DelegateForwarding.fs:19:3 "RequireQualifiedAccess"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:200:31 "||"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:212:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:231:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:232:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:233:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:234:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:235:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:236:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:237:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:238:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:239:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:240:9 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:258:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:259:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:260:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:261:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:262:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:263:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:264:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:265:5 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:285:38 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:290:18 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:54:65 "&&"	assembly-gap
-src/Compiler/Optimize/DelegateForwarding.fs:77:52 "&&"	assembly-gap
 src/Compiler/Optimize/DelegateForwarding.fs:77:90 "args.Length"	assembly-gap
 src/Compiler/Optimize/DelegateForwarding.fs:80:22 "args.Length"	assembly-gap
 src/Compiler/Optimize/DelegateForwarding.fs:80:36 "invokeParams.Length"	assembly-gap
@@ -1041,39 +805,23 @@ src/Compiler/Service/ExternalSymbol.fs:96:16 "Option.map"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:99:59 "Option"	gap
 src/Compiler/Service/ServiceAnalysis.fs	compared fcs-check-errors b1=230 assembly=219 external=14
 src/Compiler/Service/ServiceAnalysis.fs:115:27 "::"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:228:21 "||"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:233:25 "&&"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:234:25 "&&"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:244:62 "::"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:249:13 "newlyOpenedModules.IsEmpty"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:262:29 "::"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:273:44 "::"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:28:40 "&&"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:305:55 "||"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:305:80 "||"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:320:22 "Dictionary"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:341:20 "openStatements.Length"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:351:46 "plid.Length"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:355:26 "ResizeArray"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:361:54 "||"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:377:29 "||"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:398:37 "::"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:405:58 "::"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:424:21 "result.Add"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:472:13 "HashSet"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:479:17 "&&"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:480:17 "&&"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:480:30 "||"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:481:17 "&&"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:482:17 "&&"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:484:26 "usages.Contains"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:57:51 "&&"	assembly-gap
-src/Compiler/Service/ServiceAnalysis.fs:63:55 "&&"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:70:17 "HashSet"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:74:52 "revealedSymbols.Force"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:74:52 "revealedSymbols.Force().Contains"	assembly-gap
 src/Compiler/Service/ServiceAnalysis.fs:84:27 "OpenedModule"	gap
-src/Compiler/Service/ServiceAnalysis.fs:86:47 "&&"	assembly-gap
 src/Compiler/Service/ServiceXmlDocParser.fs	compared fcs-check-errors b1=146 assembly=109 external=5
 src/Compiler/Service/ServiceXmlDocParser.fs:19:64 "_"	gap
 src/Compiler/Service/ServiceXmlDocParser.fs:221:19 "s.TrimStart"	assembly-gap
@@ -1092,7 +840,6 @@ src/Compiler/Service/ServiceXmlDocParser.fs:26:62 "pat"	gap
 src/Compiler/Service/ServiceXmlDocParser.fs:30:53 "pat"	gap
 src/Compiler/Service/ServiceXmlDocParser.fs:31:42 "id"	assembly-gap
 src/Compiler/Service/ServiceXmlDocParser.fs:63:17 "::"	assembly-gap
-src/Compiler/Service/ServiceXmlDocParser.fs:72:35 "&&"	assembly-gap
 src/Compiler/Service/ServiceXmlDocParser.fs:88:46 "SynBinding(xmlDoc = preXmlDoc)"	gap
 src/Compiler/Service/ServiceXmlDocParser.fs:92:66 "SynBinding(attributes = a)"	gap
 src/Compiler/SyntaxTree/LexHelpers.fs	compared fcs-check-errors b1=265 assembly=177 external=21
@@ -1119,10 +866,6 @@ src/Compiler/SyntaxTree/LexHelpers.fs:210:12 "bytes.Span"	assembly-gap
 src/Compiler/SyntaxTree/LexHelpers.fs:210:12 "bytes.Span[i * 2 + 1]"	assembly-gap
 src/Compiler/SyntaxTree/LexHelpers.fs:212:14 "bytes.Span"	assembly-gap
 src/Compiler/SyntaxTree/LexHelpers.fs:212:14 "bytes.Span[i * 2]"	assembly-gap
-src/Compiler/SyntaxTree/LexHelpers.fs:230:17 "&&"	assembly-gap
-src/Compiler/SyntaxTree/LexHelpers.fs:236:17 "&&"	assembly-gap
-src/Compiler/SyntaxTree/LexHelpers.fs:237:19 "&&"	assembly-gap
-src/Compiler/SyntaxTree/LexHelpers.fs:238:19 "&&"	assembly-gap
 src/Compiler/SyntaxTree/LexHelpers.fs:242:8 "s.Length"	assembly-gap
 src/Compiler/SyntaxTree/LexHelpers.fs:248:8 "s.Length"	assembly-gap
 src/Compiler/SyntaxTree/LexHelpers.fs:254:8 "s.Length"	assembly-gap
@@ -1133,41 +876,32 @@ src/Compiler/TypedTree/GeneratedNames.fs:106:9 "name.IndexOf"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:111:24 "name.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:112:45 "HotReloadGenerationSuffixedNameInfix.Length"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:116:13 "name.IndexOf"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:120:13 "||"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:120:37 "ordinalMarker.Length"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:120:61 "name.Length"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:121:13 "||"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:122:13 "||"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:122:16 "baseName.IndexOf"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:127:41 "name.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:128:44 "name.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:128:80 "ordinalMarker.Length"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:148:5 "&&"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:14:3 "Literal"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:157:64 "_"	gap
 src/Compiler/TypedTree/GeneratedNames.fs:161:23 "name.LastIndexOf"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:166:41 "marker.Length"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:167:22 "name.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:168:24 "name.Substring"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:172:13 "||"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:172:16 "baseName.IndexOf"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:179:22 "suffix.StartsWith"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:180:42 "suffix.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:200:31 "name.LastIndexOf"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:201:28 "name.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:210:19 "name.LastIndexOf"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:212:21 "||"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:212:34 "name.Length"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:215:24 "name.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:216:22 "name.Substring"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:227:21 "||"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:227:24 "baseName.IndexOf"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:228:21 "||"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:228:24 "baseName.StartsWith"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:40:11 "Int32.TryParse"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:45:11 "Int32.TryParse"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:50:21 "suffix.IndexOf"	assembly-gap
-src/Compiler/TypedTree/GeneratedNames.fs:54:24 "&&"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:54:39 "suffix.Length"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:55:36 "suffix.Substring"	assembly-gap
 src/Compiler/TypedTree/GeneratedNames.fs:55:93 "suffix.Substring"	assembly-gap
@@ -1193,38 +927,20 @@ src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1373:16 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1392:7 "RequireQualifiedAccess"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1404:21 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1418:25 "vsl.Length"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:141:21 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1427:28 "partialArgAttribsL.Length"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1436:35 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1442:36 "tys.Length"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1448:24 "partialAttribs.Length"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1448:48 "tys.Length"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1519:58 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1519:77 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1524:13 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1525:13 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1539:55 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1584:13 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1694:41 "Attrib(tcref, kind, args, props, isGetOrSetAttr, targets, m)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1707:37 "AttribExpr(e1, e2)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1723:38 "ValReprInfo(tpNames, arginfosl, retInfo)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1756:25 "ParentNone"	gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1950:23 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1950:43 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1961:23 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1961:41 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1961:63 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1966:41 "TTarget(vs, e, flags)"	gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1989:42 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1994:11 "LinearMatchExpr"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2007:11 "LinearOpExpr"	gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2021:26 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2022:26 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2023:26 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:206:61 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2108:35 "TCase(test, subTree)"	gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:213:28 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:213:9 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2145:53 "TBind(_, repr, letSeqPtOpt)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2148:41 "TObjExprMethod(slotsig, attribs, tps, vs, e, m)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:240:67 "::"	assembly-gap
@@ -1233,18 +949,11 @@ src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2593:36 "TTarget(vs, e, flags)"
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2649:32 "TObjExprMethod(slotsig, attribs, tps, vs, e, _)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2664:41 "TCase(test, y)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2674:23 "TBind(v, repr, _)"	gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2681:78 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2695:34 "||"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2714:32 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2714:80 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2715:9 "||"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2718:18 "||"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2850:32 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2862:41 "TCase(x, t)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2868:12 "used.Length"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2868:26 "targets.Length"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2870:28 "targets.Length"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2899:13 "||"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2913:50 "targets.Length"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2926:87 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2927:76 "::"	assembly-gap
@@ -1257,17 +966,10 @@ src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:3032:15 "Struct"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:3039:15 "Struct"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:3048:15 "Struct"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:36:3 "AutoOpen"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:414:13 "||"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:417:13 "||"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:476:26 "::"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:498:13 "||"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:500:30 "::"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:503:21 "||"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:552:68 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:555:51 "::"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:584:9 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:585:9 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:586:9 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:691:17 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:756:15 "Struct"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:774:29 "defs"	gap
@@ -1275,10 +977,6 @@ src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:784:31 "emptyModuleOrNamespaces
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:790:3 "AutoOpen"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:798:15 "Struct"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:809:15 "Struct"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:905:42 "||"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:914:16 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:936:16 "&&"	assembly-gap
-src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:953:35 "||"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:990:30 "TBind(_, repr, _)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:995:35 "TCase(discrim, dtree)"	gap
 src/Compiler/Utilities/ImmutableArray.fs	compared fcs-clean b1=204 assembly=208 external=3
@@ -1291,11 +989,9 @@ src/Compiler/Utilities/ImmutableArray.fs:107:17 "OptimizedClosures.FSharpFunc<_,
 src/Compiler/Utilities/ImmutableArray.fs:107:17 "OptimizedClosures.FSharpFunc<_, _, _>.Adapt"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:108:20 "arr1.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:10:3 "RequireQualifiedAccess"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:111:23 "||"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:111:27 "f.Invoke"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:111:36 "arr1[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:111:45 "arr2[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:111:54 "&&"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:115:48 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:117:21 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:118:31 "arr[i]"	assembly-gap
@@ -1330,10 +1026,7 @@ src/Compiler/Utilities/ImmutableArray.fs:157:9 "builder.Capacity"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:158:9 "builder.MoveToImmutable"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:160:47 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:161:19 "arr.Length"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:164:21 "&&"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:164:35 "arr[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:164:42 "||"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:166:17 "&&"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:168:26 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:168:32 "'U"	gap
 src/Compiler/Utilities/ImmutableArray.fs:168:64 "'T"	gap
@@ -1423,9 +1116,7 @@ src/Compiler/Utilities/ImmutableArray.fs:91:34 "arrs[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:93:13 "builder.MoveToImmutable"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:95:47 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:96:19 "arr.Length"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:99:22 "||"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:99:36 "arr[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:99:43 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs	compared fcs-check-errors b1=1578 assembly=1031 external=20
 src/Compiler/Utilities/illib.fs:1007:3 "Sealed"	assembly-gap
 src/Compiler/Utilities/illib.fs:100:48 "string"	assembly-gap
@@ -1547,10 +1238,8 @@ src/Compiler/Utilities/illib.fs:1298:9 "List.rev"	assembly-gap
 src/Compiler/Utilities/illib.fs:1300:32 "'T"	gap
 src/Compiler/Utilities/illib.fs:1300:41 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1300:41 "Map.foldBack"	assembly-gap
-src/Compiler/Utilities/illib.fs:1303:46 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:1303:9 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1303:9 "Map.foldBack"	assembly-gap
-src/Compiler/Utilities/illib.fs:1306:46 "||"	assembly-gap
 src/Compiler/Utilities/illib.fs:1306:9 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1306:9 "Map.foldBack"	assembly-gap
 src/Compiler/Utilities/illib.fs:1309:37 "Map"	assembly-gap
@@ -1588,7 +1277,6 @@ src/Compiler/Utilities/illib.fs:1335:9 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1335:9 "Map.foldBack"	assembly-gap
 src/Compiler/Utilities/illib.fs:1338:26 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1338:26 "Map.find"	assembly-gap
-src/Compiler/Utilities/illib.fs:1345:51 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:1347:33 "'T"	gap
 src/Compiler/Utilities/illib.fs:1348:68 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1348:68 "Map.add"	assembly-gap
@@ -1642,7 +1330,6 @@ src/Compiler/Utilities/illib.fs:137:68 "'T"	gap x2
 src/Compiler/Utilities/illib.fs:1380:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:1380:37 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1380:37 "Map.isEmpty"	assembly-gap
-src/Compiler/Utilities/illib.fs:1383:42 "||"	assembly-gap
 src/Compiler/Utilities/illib.fs:1383:9 "Map"	assembly-gap
 src/Compiler/Utilities/illib.fs:1383:9 "Map.foldBack"	assembly-gap
 src/Compiler/Utilities/illib.fs:1386:9 "Map"	assembly-gap
@@ -1815,15 +1502,12 @@ src/Compiler/Utilities/illib.fs:235:63 "pxOrder.Compare"	assembly-gap
 src/Compiler/Utilities/illib.fs:248:23 "inp.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:24:55 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:24:55 "Unchecked.defaultof"	assembly-gap
-src/Compiler/Utilities/illib.fs:252:22 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:260:27 "InlineIfLambda"	assembly-gap
 src/Compiler/Utilities/illib.fs:260:53 "'T"	gap
 src/Compiler/Utilities/illib.fs:260:59 "'U"	gap
 src/Compiler/Utilities/illib.fs:260:76 "'T"	gap
 src/Compiler/Utilities/illib.fs:264:15 "res.IsNone"	assembly-gap
-src/Compiler/Utilities/illib.fs:264:26 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:264:33 "arr.Length"	assembly-gap
-src/Compiler/Utilities/illib.fs:271:43 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:273:36 "'T"	gap
 src/Compiler/Utilities/illib.fs:274:25 "'T"	gap
 src/Compiler/Utilities/illib.fs:275:22 "Compare"	assembly-gap
@@ -1831,15 +1515,8 @@ src/Compiler/Utilities/illib.fs:277:33 "xs.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:277:43 "ys.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:283:33 "xs.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:286:37 "eltOrder.Compare"	assembly-gap
-src/Compiler/Utilities/illib.fs:294:35 "||"	assembly-gap
-src/Compiler/Utilities/illib.fs:294:46 "&&"	assembly-gap
-src/Compiler/Utilities/illib.fs:298:13 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:307:18 "arr.Length"	assembly-gap
-src/Compiler/Utilities/illib.fs:307:30 "&&"	assembly-gap
-src/Compiler/Utilities/illib.fs:307:41 "||"	assembly-gap
-src/Compiler/Utilities/illib.fs:313:31 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:314:28 "arr.Length"	assembly-gap
-src/Compiler/Utilities/illib.fs:314:40 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:314:50 "arr.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:329:16 "arr.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:332:28 "'T"	gap
@@ -1859,7 +1536,6 @@ src/Compiler/Utilities/illib.fs:370:41 "'T"	gap
 src/Compiler/Utilities/illib.fs:373:18 "xs.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:373:31 "ys.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:379:23 "xs.Length"	assembly-gap
-src/Compiler/Utilities/illib.fs:379:33 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:390:23 "'T"	gap
 src/Compiler/Utilities/illib.fs:391:36 "'T"	gap
 src/Compiler/Utilities/illib.fs:391:42 "array.Length"	assembly-gap
@@ -1885,7 +1561,6 @@ src/Compiler/Utilities/illib.fs:447:47 "struct (a1, a2)"	gap
 src/Compiler/Utilities/illib.fs:457:26 "InlineIfLambda"	assembly-gap
 src/Compiler/Utilities/illib.fs:457:54 "'T"	gap
 src/Compiler/Utilities/illib.fs:457:73 "'T"	gap
-src/Compiler/Utilities/illib.fs:461:26 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:461:33 "rest.IsEmpty"	assembly-gap
 src/Compiler/Utilities/illib.fs:462:33 "rest.Head"	assembly-gap
 src/Compiler/Utilities/illib.fs:463:21 "rest.Tail"	assembly-gap
@@ -1893,7 +1568,6 @@ src/Compiler/Utilities/illib.fs:468:26 "InlineIfLambda"	assembly-gap
 src/Compiler/Utilities/illib.fs:468:54 "'T"	gap
 src/Compiler/Utilities/illib.fs:468:73 "'T"	gap
 src/Compiler/Utilities/illib.fs:472:20 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:472:46 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:477:27 "InlineIfLambda"	assembly-gap
 src/Compiler/Utilities/illib.fs:477:55 "'T"	gap
 src/Compiler/Utilities/illib.fs:477:74 "'T"	gap
@@ -1931,10 +1605,8 @@ src/Compiler/Utilities/illib.fs:541:37 "'T"	gap
 src/Compiler/Utilities/illib.fs:542:24 "Order"	gap
 src/Compiler/Utilities/illib.fs:549:57 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:557:17 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:557:31 "||"	assembly-gap
 src/Compiler/Utilities/illib.fs:55:37 "'T"	gap
 src/Compiler/Utilities/illib.fs:561:39 "InlineIfLambda"	assembly-gap
-src/Compiler/Utilities/illib.fs:562:41 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:562:44 "ListInline"	gap
 src/Compiler/Utilities/illib.fs:567:13 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:573:17 "::"	assembly-gap
@@ -1943,15 +1615,11 @@ src/Compiler/Utilities/illib.fs:576:48 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:57:3 "AutoOpen"	assembly-gap
 src/Compiler/Utilities/illib.fs:582:14 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:582:24 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:582:43 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:585:24 "InlineIfLambda"	assembly-gap
 src/Compiler/Utilities/illib.fs:585:44 "'T"	gap
 src/Compiler/Utilities/illib.fs:585:50 "'T"	gap
 src/Compiler/Utilities/illib.fs:586:20 "typeof<'T>.IsValueType"	assembly-gap
 src/Compiler/Utilities/illib.fs:586:27 "'T"	gap
-src/Compiler/Utilities/illib.fs:597:28 "&&"	assembly-gap
-src/Compiler/Utilities/illib.fs:603:28 "&&"	assembly-gap
-src/Compiler/Utilities/illib.fs:603:43 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:608:23 "ListInline"	gap
 src/Compiler/Utilities/illib.fs:615:17 "Debug.Assert"	assembly-gap
 src/Compiler/Utilities/illib.fs:618:17 "::"	assembly-gap
@@ -1976,9 +1644,7 @@ src/Compiler/Utilities/illib.fs:678:16 "KeyNotFoundException"	assembly-gap
 src/Compiler/Utilities/illib.fs:67:15 "Struct"	assembly-gap
 src/Compiler/Utilities/illib.fs:683:18 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:688:18 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:688:32 "||"	assembly-gap
 src/Compiler/Utilities/illib.fs:693:13 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:693:61 "||"	assembly-gap
 src/Compiler/Utilities/illib.fs:699:17 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:699:44 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:699:57 "::"	assembly-gap
@@ -2013,7 +1679,6 @@ src/Compiler/Utilities/illib.fs:835:36 "'t"	gap
 src/Compiler/Utilities/illib.fs:844:26 "InlineIfLambda"	assembly-gap
 src/Compiler/Utilities/illib.fs:844:54 "'T"	gap
 src/Compiler/Utilities/illib.fs:844:78 "'T"	gap
-src/Compiler/Utilities/illib.fs:848:25 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:848:32 "span.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:849:32 "span[i]"	assembly-gap
 src/Compiler/Utilities/illib.fs:855:44 "String"	assembly-gap
@@ -2024,7 +1689,6 @@ src/Compiler/Utilities/illib.fs:867:33 "s.ToUpperInvariant"	assembly-gap
 src/Compiler/Utilities/illib.fs:877:27 "Char.IsUpper"	assembly-gap
 src/Compiler/Utilities/illib.fs:879:26 "Char.IsLower"	assembly-gap
 src/Compiler/Utilities/illib.fs:880:17 "Char.IsLetter"	assembly-gap
-src/Compiler/Utilities/illib.fs:884:23 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:884:9 "s.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:887:12 "s.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:890:40 "s.Length"	assembly-gap
@@ -2035,7 +1699,6 @@ src/Compiler/Utilities/illib.fs:898:60 "s.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:900:53 "s.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:900:64 "t.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:902:44 "str.ToCharArray"	assembly-gap
-src/Compiler/Utilities/illib.fs:905:37 "||"	assembly-gap
 src/Compiler/Utilities/illib.fs:905:40 "Char.IsLower"	assembly-gap
 src/Compiler/Utilities/illib.fs:910:19 "Array"	assembly-gap
 src/Compiler/Utilities/illib.fs:910:19 "Array.tryHead"	assembly-gap
@@ -2123,7 +1786,6 @@ src/FSharp.Build/Fsi.fs:353:23 "base"	gap
 src/FSharp.Build/Fsi.fs:358:29 "(host.GetType())\n                                .InvokeMember"	assembly-gap
 src/FSharp.Build/Fsi.fs:358:30 "host.GetType"	assembly-gap
 src/FSharp.Build/Fsi.fs:380:37 "tie.InnerException"	assembly-gap
-src/FSharp.Build/Fsi.fs:381:25 "&&"	assembly-gap
 src/FSharp.Build/Fsi.fs:381:28 "(tie.InnerException).GetType"	assembly-gap
 src/FSharp.Build/Fsi.fs:381:28 "(tie.InnerException).GetType().FullName"	assembly-gap
 src/FSharp.Build/Fsi.fs:381:29 "tie.InnerException"	assembly-gap
@@ -3516,13 +3178,10 @@ tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:93:49 "Task.Run"	assembly-g
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs	compared fcs-check-errors b1=292 assembly=110 external=7
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:107:15 "System.Int32.TryParse"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:107:37 "System.Environment.GetEnvironmentVariable"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:108:30 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:108:38 "testData.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:108:58 "testData[n-1]"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:112:9 "expected.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:113:58 "error, line"	gap
-tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:113:9 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:113:95 "||"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:119:37 "sb.AppendLine"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:121:39 "testData.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs:129:29 "text.Split"	assembly-gap
@@ -3670,7 +3329,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttr
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/W_StructLayoutSequentialPos_AbstractClass.fs:8:7 "AbstractClass"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_twoentrypoints001.fs	compared fcs-check-errors b1=8 assembly=9 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_twoentrypoints001.fs:11:12 "args.Length"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_twoentrypoints001.fs:11:26 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_twoentrypoints001.fs:13:7 "EntryPoint"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_twoentrypoints001.fs:18:7 "EntryPoint"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/noarguments001.fs	compared fcs-clean b1=1 assembly=4 external=0
@@ -3722,10 +3380,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:15:44 "two"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:15:51 "one"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:15:59 "three"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:17:13 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:17:25 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:17:37 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs:17:49 "||"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityOptArgsFromCS.fs	compared fcs-check-errors b1=2 assembly=0 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs	compared fcs-check-errors b1=24 assembly=9 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/E_OperatorOverloading01.fs:17:75 "MyPoint"	gap
@@ -3740,7 +3394,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:21:14 "C.F"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:22:14 "C"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:22:14 "C.F"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/TieBreakerRule03.fs:24:11 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleAbbreviations/ModuleAbbreviations.fs	compared fcs-check-errors b1=22 assembly=35 external=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/E_ObsoleteAttribOnModules01.fs	compared fcs-check-errors b1=11 assembly=3 external=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/E_ObsoleteAttribOnModules01.fs:15:7 "System.Obsolete"	assembly-gap
@@ -3756,7 +3409,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/E_ObsoleteAttribOnModules01.fs:27:5 "level"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/E_ObsoleteAttribOnModules01.fs:8:3 "System.Obsolete"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceDeclGroups/E_BeginWithNamespace01a.fs	compared fcs-clean b1=35 assembly=28 external=2
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceDeclGroups/E_BeginWithNamespace01a.fs:21:42 "||"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceDeclGroups/E_BeginWithNamespace01a.fs:8:11 "System.Random"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceDeclGroups/E_BeginWithNamespace01a.fs:9:38 "ran.NextDouble"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/OperatorNames/OperatorNames.fs	compared fcs-check-errors b1=7 assembly=29 external=2
@@ -3896,11 +3548,9 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/Que
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:29:13 "where"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:307:13 "takeWhile"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:316:13 "find"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:316:30 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:325:13 "minBy"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:334:13 "maxBy"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:343:13 "groupValBy"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:346:24 "||"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:346:27 "r.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:346:8 "q35.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/OperatorsOverClass01.fs:38:13 "sumBy"	assembly-gap
@@ -3953,12 +3603,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotation
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:25:52 "Expr.Lambda"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:26:28 "ShapeCombination"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:3:34 "Patterns"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:41:19 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:4:34 "DerivedPatterns"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:5:34 "ExprShape"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/MethodWithReflectedDefinition.fs:8:3 "ReflectedDefinition"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/Quote.fs	compared fcs-check-errors b1=4 assembly=20 external=6
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/Quote.fs:12:19 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/Quote.fs:3:34 "Patterns"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/Quote.fs:7:10 "Expr"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/Quote.fs:7:10 "Expr.Quote"	assembly-gap
@@ -3979,7 +3627,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotation
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/TypeTest.fs:11:57 "Expr.Value"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/TypeTest.fs:11:86 "Expr"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/TypeTest.fs:11:86 "Expr.Value"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/TypeTest.fs:16:19 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/TypeTest.fs:4:34 "DerivedPatterns"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/TypeTest.fs:5:34 "Patterns"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/E_DecomposeArray01.fs	compared fcs-check-errors b1=9 assembly=6 external=0
@@ -4001,21 +3648,14 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Diags/E_AdjustUses01a.fs:7:3 "StructuralComparison"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs	compared fcs-check-errors b1=12 assembly=15 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:10:5 "StructuralEquality"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:21:14 "&&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:21:20 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:8:5 "ReferenceEquality"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test11.fs:9:5 "StructuralComparison"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs	compared fcs-check-errors b1=12 assembly=13 external=0
-tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:18:14 "&&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:18:20 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test24.fs:6:5 "StructuralComparison"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs	compared fcs-check-errors b1=8 assembly=10 external=0
-tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:19:9 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:6:5 "ReferenceEquality"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test08.fs:8:5 "NoEquality"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs	compared fcs-check-errors b1=12 assembly=13 external=0
-tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:18:14 "&&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:18:20 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test21.fs:6:5 "StructuralComparison"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/E_ExceptionsNoComparison.fs	compared fcs-check-errors b1=4 assembly=4 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/E_ExceptionsNoComparison.fs:7:16 "int"	assembly-gap
@@ -4071,7 +3711,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/FunctionApp
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/FunctionApplicationResolution/InferGenericArgAsTuple02.fs:20:15 "expireEvent.Trigger"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/FunctionApplicationResolution/InferGenericArgAsTuple02.fs:22:29 "expireEvent.Publish"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/FunctionApplicationResolution/InferGenericArgAsTuple02.fs:26:1 "apple.OnExpire.Add"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/FunctionApplicationResolution/InferGenericArgAsTuple02.fs:26:57 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/MethodApplicationResolution/E_OverloadedGenericArgs.fs	compared fcs-check-errors b1=12 assembly=5 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/MethodApplicationResolution/E_OverloadedGenericArgs.fs:13:9 "T"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/MethodApplicationResolution/E_OverloadedGenericArgs.fs:13:9 "T.M"	gap
@@ -4170,15 +3809,11 @@ tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/C
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/AbstractClassMultipleConstructors01.fs:15:20 "x"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/AbstractClassMultipleConstructors01.fs:15:22 "s"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/AbstractClassMultipleConstructors01.fs:18:9 "A"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/AbstractClassMultipleConstructors01.fs:19:20 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/AbstractClassMultipleConstructors01.fs:7:3 "AbstractClass"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/Misc.fs	compared fcs-check-errors b1=17 assembly=86 external=2
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/StaticLetDoDeclarations/WithValueType.fs	compared fcs-clean b1=18 assembly=10 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/StaticLetDoDeclarations/WithValueType.fs:10:18 "S"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/StaticLetDoDeclarations/WithValueType.fs:11:12 "S"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/StaticLetDoDeclarations/WithValueType.fs:17:24 "&&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/StaticLetDoDeclarations/WithValueType.fs:17:39 "&&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/StaticLetDoDeclarations/WithValueType.fs:17:54 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/StaticLetDoDeclarations/WithValueType.fs:4:3 "Struct"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/EnumTypes/E_BoolUnderlyingType.fs	compared fcs-check-errors b1=0 assembly=0 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/EnumTypes/NonInt32Enums01.fs	compared fcs-clean b1=0 assembly=1 external=0
@@ -4197,7 +3832,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/S
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/ExplicitCtor.fs:23:13 "S2"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/StructConstruction02.fs	compared fcs-clean b1=5 assembly=8 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/StructConstruction02.fs:11:18 "MyInt"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/StructConstruction02.fs:12:26 "||"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/StructTypes/StructConstruction02.fs:6:3 "Struct"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/basic/E_InvalidExtensions03.fs	compared fcs-check-errors b1=2 assembly=4 external=2
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/TypeExtensions/basic/E_InvalidExtensions03.fs:7:31 "this"	gap
@@ -4242,8 +3876,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/PatternMa
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Null/E_notNullCompatible01.fs	compared fcs-check-errors b1=2 assembly=1 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_ValueCapture01.fs	compared fcs-check-errors b1=1 assembly=5 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns04.fs	compared fcs-clean b1=6 assembly=12 external=0
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns04.fs:8:27 "&&"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns04.fs:9:25 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns17.fs	compared fcs-clean b1=7 assembly=11 external=1
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns17.fs:16:13 "null"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns17.fs:6:17 "Type.GetType"	assembly-gap
@@ -4260,10 +3892,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/Assembly
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:12:8 "attrs.Length"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:14:19 "Assembly.GetExecutingAssembly().GetName"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:14:19 "Assembly.GetExecutingAssembly().GetName().Version"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:15:28 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:15:31 "version.Minor"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:15:8 "version.Major"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:16:26 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:16:29 "version.Revision"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:16:8 "version.Build"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/PseudoCustomAttributes/AssemblyVersion_002.fs:8:12 "AssemblyVersion"	assembly-gap
@@ -4295,16 +3925,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/TypeForwardingHe
 tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/TypeForwardingHelpers.fs:88:13 "targetDir.Create"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs	compared fcs-clean b1=6 assembly=8 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:10:10 "r1.Equals"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:12:8 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs:9:10 "r1.Equals"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs	compared fcs-clean b1=28 assembly=34 external=0
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:15:14 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:17:17 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:17:33 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:21:17 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:21:33 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:23:16 "||"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:24:17 "||"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs:6:3 "Struct"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingSyntacticTypes/E_CannotInlineVirtualMethod2.fs	compared fcs-check-errors b1=12 assembly=8 external=0
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/CheckingSyntacticTypes/E_CannotInlineVirtualMethod2.fs:23:12 "Ellipse"	gap x4
@@ -4570,9 +4192,7 @@ tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerabl
 tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerableLowLevel.fs:83:48 "task.GetAwaiter().GetResult"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerableLowLevel.fs:87:24 "task.GetAwaiter"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerableLowLevel.fs:87:24 "task.GetAwaiter().GetResult"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerableLowLevel.fs:91:9 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerableLowLevel.fs:92:23 "TimeSpan.FromMilliseconds"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/RuntimeAsyncEnumerableLowLevel.fs:92:9 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Language/SequenceExpressions/SequenceExpressions01.fs	compared fcs-clean b1=29 assembly=85 external=0
 tests/FSharp.Compiler.ComponentTests/Language/SequenceExpressions/SequenceExpressions01.fs:13:19 ".."	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Language/SequenceExpressions/SequenceExpressions01.fs:17:18 ".."	assembly-gap
@@ -4729,7 +4349,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicOperators/E_CantUseDollarSign.fs	our-parse-errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicOperators/QMarkPrecedenceArray.fs	compared fcs-clean b1=8 assembly=10 external=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicOperators/QMarkPrecedenceArray.fs:12:21 "?"	gap
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicOperators/QMarkPrecedenceArray.fs:18:20 "&&"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HashLight/E_SpacesAfterLetBinding.fs	our-parse-errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/DisposeOnSprintfA.fs	compared fcs-clean b1=1 assembly=5 external=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/InternalAccessibility03.fs	compared fcs-check-errors b1=14 assembly=1 external=0
@@ -4812,7 +4431,6 @@ tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:40:20 "base"	gap
 tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:41:47 "MyFileSystem"	gap
 tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:41:47 "MyFileSystem.FilesCache"	gap
 tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:41:47 "MyFileSystem.FilesCache.ContainsKey"	assembly-gap
-tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:41:93 "||"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:41:96 "base"	gap
 tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:46:37 "Dispose"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/FileSystemTests.fs:51:6 "Environment.OSVersion.Platform"	assembly-gap
@@ -4838,7 +4456,6 @@ tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:667:40 "Project
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:668:45 "Project2A"	gap
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:799:5 "divisibleBySymbol.ToString"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:813:5 "divisibleByEntity.ToString"	assembly-gap
-tests/FSharp.Compiler.Service.Tests/MultiProjectAnalysisTests.fs:945:69 "&&"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/ParameterInfo/ParameterInfoTests.Interfaces.fs	compared fcs-check-errors b1=0 assembly=0 external=1
 tests/FSharp.Compiler.Service.Tests/ParameterInfo/ParameterInfoTests.SeqListArrayExprs.fs	compared fcs-check-errors b1=0 assembly=0 external=1
 tests/FSharp.Compiler.Service.Tests/ProductVersion.fs	compared fcs-check-errors b1=14 assembly=38 external=11
@@ -4850,9 +4467,7 @@ tests/FSharp.Compiler.Service.Tests/ProductVersion.fs:39:31 "typeof<System.Refle
 tests/FSharp.Compiler.Service.Tests/ProductVersion.fs:39:38 "System.Reflection.AssemblyFileVersionAttribute"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/SynPatTests.fs	compared fcs-check-errors b1=17 assembly=5 external=3
 tests/FSharp.Compiler.Service.Tests/Tooltip/TooltipTests.Modules.fs	compared fcs-check-errors b1=3 assembly=8 external=3
-tests/FSharp.Compiler.Service.Tests/Tooltip/TooltipTests.Modules.fs:81:46 "&&"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/XmlDocInheritanceTests.fs	compared fcs-check-errors b1=92 assembly=79 external=7
-tests/FSharp.Compiler.Service.Tests/XmlDocInheritanceTests.fs:901:56 "&&"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/XmlDocInheritanceTests.fs:905:37 "(string p.Type).EndsWith"	assembly-gap
 tests/FSharp.Compiler.Service.Tests/XmlDocInheritanceTests.fs:923:22 ".."	assembly-gap
 tests/FSharp.Compiler.Service.Tests/XmlDocInheritanceTests.fs:939:22 ".."	assembly-gap
@@ -4879,7 +4494,6 @@ tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.f
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.fs:143:43 ".."	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.fs:144:28 "Set<char>"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.fs:163:31 "Set<string * int>"	assembly-gap
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.fs:164:56 "&&"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.fs:176:12 "nullSet.Count"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.fs:178:12 "filteredNull.Count"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Collections/SetModule.fs:180:26 "Set<int>"	assembly-gap
@@ -4978,21 +4592,16 @@ tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailu
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:57:108 "id.IsSome"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:57:171 "id.Value"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:62:51 "id.IsNone"	assembly-gap
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:62:61 "||"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:62:70 "pendingTransfers.Contains"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:62:96 "id.Value"	assembly-gap
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:73:106 "&&"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:73:109 "o.IsSome"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:73:92 "loanid.IsSome"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:74:103 "o.Value"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:74:89 "loanid.Value"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:106 "id.Value"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:118 "o.Value"	assembly-gap
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:68 "||"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:71 "o.IsNone"	assembly-gap
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:80 "||"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:83 "id.IsNone"	assembly-gap
-tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:93 "||"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/NestedTaskFailures.fs:81:96 "minOrder.[id.Value]"	assembly-gap
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Linq/NullableOperators.fs	compared fcs-check-errors b1=0 assembly=4 external=5
 tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Linq/NullableOperators.fs:12:24 "Nullable"	assembly-gap
@@ -5020,7 +4629,6 @@ tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs	comp
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:10:11 "CustomEquality"	assembly-gap
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:10:27 "NoComparison"	assembly-gap
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:10:3 "Struct"	assembly-gap
-tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:18:43 "&&"	assembly-gap
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:25:46 "MyPoint"	gap
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:39:26 "points.[i].ToString().Length"	assembly-gap
 tests/benchmarks/CompiledCodeBenchmarks/ILGenCodegen/CallVirtOnValueType.fs:45:22 "points.Length"	assembly-gap
@@ -5603,25 +5211,17 @@ vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvid
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:104:17 "Debug.Fail"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:129:33 "Debug.Fail"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:151:29 "Debug.Assert"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:153:33 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:167:9 "Debug.Assert"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:202:9 "Debug.Assert"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:220:17 "caretPos.IsSome"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:221:17 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:221:29 "Value"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:222:17 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:222:30 "Value"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:223:17 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:22:3 "AutoOpen"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:236:21 "Debug.Fail"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:258:46 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:261:21 "Debug.Assert"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:261:34 "caretPos.IsSome"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:261:50 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:261:62 "Value"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:267:25 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:280:29 "Debug.Fail"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:315:21 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:342:7 "Literal"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:345:7 "Literal"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:350:7 "Literal"	assembly-gap
@@ -5634,15 +5234,11 @@ vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvid
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:379:7 "Literal"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:386:7 "Literal"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:389:7 "Literal"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:38:9 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:395:7 "Literal"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:398:7 "Literal"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:39:9 "&&"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:40:9 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:42:7 "Literal"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:438:50 "CurlyBrackets"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:438:78 "CurlyBrackets"	gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:439:13 "||"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:439:53 "SquareBrackets"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:439:82 "SquareBrackets"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:454:50 "SquareBrackets"	gap
@@ -5665,11 +5261,8 @@ vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvid
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:489:11 "Asterisk"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:489:11 "Asterisk.OpenCharacter"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:499:36 "ResizeArray"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:499:9 "||"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:512:13 "colorizationData.Count"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:513:13 "||"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:513:16 "colorizationData.Exists"	assembly-gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:515:17 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:537:11 "Parenthesis"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:537:11 "Parenthesis.OpenCharacter"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:537:40 "ParenthesisCompletionSession"	gap
@@ -5691,7 +5284,6 @@ vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvid
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:543:11 "Asterisk"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:543:11 "Asterisk.OpenCharacter"	gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:543:37 "AsteriskCompletionSession"	gap
-vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:551:17 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/AutomaticCompletion/BraceCompletionSessionProvider.fs:57:3 "AllowNullLiteral"	assembly-gap
 vsintegration/src/FSharp.Editor/CodeFixes/ChangeEqualsInFieldTypeToColon.fs	compared fcs-check-errors b1=4 assembly=8 external=11
 vsintegration/src/FSharp.Editor/CodeFixes/ChangeEqualsInFieldTypeToColon.fs:29:39 "ImmutableArray.Create"	assembly-gap
@@ -5791,7 +5383,6 @@ vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs:18:37 "pat
 vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs:18:50 "path.Length"	assembly-gap
 vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs:19:25 "path.LastIndexOf"	assembly-gap
 vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs:23:13 "path.Substring"	assembly-gap
-vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs:28:32 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs:28:47 "quotedPath.Length"	assembly-gap
 vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs:28:9 "quotedPath.Length"	assembly-gap
 vsintegration/src/FSharp.Editor/Formatting/EditorFormattingService.fs	compared fcs-check-errors b1=51 assembly=52 external=17
@@ -5810,9 +5401,6 @@ vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:126:99 "&
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:136:67 "&"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:136:81 "&"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:136:95 "&"	assembly-gap
-vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:144:17 "||"	assembly-gap
-vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:145:17 "||"	assembly-gap
-vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:146:17 "||"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:15:3 "RequireQualifiedAccess"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:18:7 "Literal"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:21:7 "Literal"	assembly-gap
@@ -5825,7 +5413,6 @@ vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:42:9 "ser
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:53:24 "byref"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:54:24 "byref"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:55:30 "byref"	assembly-gap
-vsintegration/src/FSharp.Editor/LanguageService/FSharpEditorFactory.fs:69:18 "&&"	assembly-gap
 vsintegration/src/FSharp.Editor/LanguageService/TextViewCreationListener.fs	compared fcs-check-errors b1=4 assembly=0 external=16
 vsintegration/src/FSharp.Editor/QuickInfo/QuickInfoProvider.fs	compared fcs-check-errors b1=8 assembly=4 external=19
 vsintegration/src/FSharp.Editor/QuickInfo/QuickInfoProvider.fs:151:65 "System.IServiceProvider"	assembly-gap
@@ -5849,28 +5436,12 @@ vsintegration/src/FSharp.LanguageService/FSharpSource.fs:219:41 "site.GetService
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:248:40 "System.IServiceProvider"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:251:31 "site.GetService"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:269:116 "System.IServiceProvider"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:330:40 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:334:40 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:334:59 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:334:72 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:391:55 "&&"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:391:62 "source.CancellationTokenSource.IsCancellationRequested"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:392:17 "source.CancellationTokenSource.Cancel"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:411:25 "Async.Sleep"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:413:24 "source.FSharpIntelliSenseToAppearAdornment_DEPRECATED.IsNone"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:421:25 "Debug.Assert"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:423:78 "source.CancellationTokenSource.Token"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:443:21 "||"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:466:38 "||"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:476:40 "||"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:476:60 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:489:57 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:490:150 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:490:79 "||"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:490:95 "||"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:491:51 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:500:35 "&&"	assembly-gap
-vsintegration/src/FSharp.LanguageService/FSharpSource.fs:531:55 "&&"	assembly-gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:538:13 "base"	gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:555:17 "base"	gap
 vsintegration/src/FSharp.LanguageService/FSharpSource.fs:557:17 "((box iSource):?>IDisposable).Dispose"	assembly-gap
@@ -5970,7 +5541,6 @@ vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:457:29 "fileC
 vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:457:60 "marker.Length"	assembly-gap
 vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:46:61 "results.Contains"	assembly-gap
 vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:48:58 "unexpectedNotFound.Contains"	assembly-gap
-vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:54:32 "||"	assembly-gap
 vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:77:29 "fileContents.IndexOf"	assembly-gap
 vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:77:60 "marker.Length"	assembly-gap
 vsintegration/tests/FSharp.Editor.Tests/CompletionProviderTests.fs:98:18 "String.Join"	assembly-gap
@@ -6100,7 +5670,6 @@ vsintegration/tests/UnitTests/Tests.Watson.fs:18:61 "'TException"	gap
 vsintegration/tests/UnitTests/Tests.Watson.fs:18:76 "exn"	assembly-gap
 vsintegration/tests/UnitTests/Tests.Watson.fs:38:27 "e.ToString"	assembly-gap
 vsintegration/tests/UnitTests/Tests.Watson.fs:39:20 "msg.Contains"	assembly-gap
-vsintegration/tests/UnitTests/Tests.Watson.fs:39:47 "||"	assembly-gap
 vsintegration/tests/UnitTests/Tests.Watson.fs:39:50 "msg.Contains"	assembly-gap
 vsintegration/tests/UnitTests/Tests.Watson.fs:45:90 "e"	gap
 vsintegration/tests/UnitTests/Tests.Watson.fs:45:90 "e.ToString"	assembly-gap
