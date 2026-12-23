@@ -58,7 +58,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
-use borzoi_cst::directives::{Directive, recognise_directive};
+use borzoi_cst::directives::line::recognise_line_directive_mid_line;
+use borzoi_cst::directives::{Directive, Recognised, recognise_directive};
 use borzoi_cst::lexfilter::{ContextPush, Opener, PushedContext};
 use borzoi_cst::parser::Parse;
 use borzoi_cst::syntax::{
@@ -468,27 +469,47 @@ pub fn fcs_error_spans(json: &str, source: &str, parse: &Parse) -> Vec<Range<usi
     spans
 }
 
-/// Each active `#line` directive in `parse` (of `source`): the 1-based
-/// physical line it sits on, and the line it names for the line after it.
-/// FCS counts lines by `\n` alone, as [`LineIndex`] does.
+/// Each active `#line` directive in `parse` (of `source`), at a line start or
+/// after other tokens on its line: the 1-based physical line it sits on, and
+/// the line it names for the line after it. FCS counts lines by `\n` alone,
+/// as [`LineIndex`] does.
+///
+/// # Panics
+///
+/// On a `HASH_LINE` token that neither recogniser reads as a line directive:
+/// the parse and the harness disagree about what the token is.
 fn line_directives(parse: &Parse, source: &str) -> Vec<(i64, i64)> {
     parse
         .root
         .descendants_with_tokens()
         .filter_map(|el| el.into_token())
         .filter(|t| t.kind() == SyntaxKind::HASH_LINE)
-        .filter_map(|t| {
+        .map(|t| {
             let at = usize::from(t.text_range().start());
-            let Some(Ok(recognised)) = recognise_directive(source, at) else {
-                return None;
+            let recognised = match recognise_directive(source, at) {
+                Some(Ok(recognised)) => Some(recognised),
+                _ => recognise_line_directive_mid_line(source, at),
             };
-            let Directive::Line { number, .. } = recognised.directive else {
-                return None;
+            let Some(Recognised {
+                directive: Directive::Line { number, .. },
+                ..
+            }) = recognised
+            else {
+                panic!("HASH_LINE token at {at} of {source:?} is no line directive");
             };
             let line = source[..at].matches('\n').count() as i64 + 1;
-            Some((line, i64::from(number)))
+            (line, i64::from(number))
         })
         .collect()
+}
+
+/// A mid-line `#line` directive is one of the directives FCS's error lines
+/// are mapped through, as one at a line start is.
+#[test]
+fn line_directives_include_mid_line_ones() {
+    let source = "let a = (1) # 10\nlet b =\nlet c = 3\n# 20\nlet d = 4\n";
+    let parse = borzoi_cst::parser::parse(source);
+    assert_eq!(line_directives(&parse, source), [(1, 10), (4, 20)]);
 }
 
 /// How far back to shift a diagnostic that FCS reports on `line`, once for

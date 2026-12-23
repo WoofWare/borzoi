@@ -958,6 +958,27 @@ fn a_long_run_of_ignored_operator_characters_lexes_in_linear_time() {
     }
 }
 
+/// A long line of `#` tokens lexes through the directive driver in time
+/// linear in its length: the mid-line `# N` recogniser tried at each `#` reads
+/// only the bytes its own prefix matches, never on to the line's end.
+/// Scanned to the line's end from every `#`, the 2 MB here take minutes.
+#[test]
+fn a_long_line_of_hash_tokens_lexes_in_linear_time() {
+    let symbols = std::collections::HashSet::new();
+    for unit in ["# ", "# 1 x ", "#line 1 x ", "# 1 \"f\" x "] {
+        let src = unit.repeat(2_000_000 / unit.len());
+        let started = std::time::Instant::now();
+        let count = crate::directives::lex_with_symbols(&src, &symbols).count();
+        let elapsed = started.elapsed();
+        assert!(count > 0);
+        assert!(
+            elapsed < std::time::Duration::from_secs(30),
+            "lexing {} bytes of {unit:?} took {elapsed:?}",
+            src.len()
+        );
+    }
+}
+
 /// A byte-order mark is trivia only as the file's first character; anywhere
 /// else, outside an identifier, it is FCS's unexpected character (#1381).
 #[test]

@@ -332,7 +332,8 @@ pub fn recognise_directive(
             return None;
         }
         let number = parse_line_number(&source[digit_start..pos]);
-        let file = line_directive_tail(bytes, source, pos, line_end)?;
+        let (file, end) = line_directive_tail(bytes, source, pos)?;
+        debug_assert_eq!(end, line_end);
         return Some(Ok(Recognised {
             directive: Directive::Line { number, file },
             range: line_start..line_end,
@@ -462,7 +463,8 @@ pub fn recognise_directive(
                 return None;
             }
             let number = parse_line_number(&source[digit_start..pos]);
-            let file = line_directive_tail(bytes, source, pos, line_end)?;
+            let (file, end) = line_directive_tail(bytes, source, pos)?;
+            debug_assert_eq!(end, line_end);
             Some(Ok(Recognised {
                 directive: Directive::Line { number, file },
                 range,
@@ -488,21 +490,22 @@ pub fn recognise_directive(
 ///   `#line 1 "foo` without closing quote, `#line 1 @foo` without quotes, or
 ///   a line ending in EOF / lone `\r`). The caller falls through to ordinary
 ///   lexing.
-/// - `Some(None)` — the tail matched and carried no filename (`#line 5`).
-/// - `Some(Some(file))` — the tail matched with a quoted filename; `file` is
+/// - `Some((None, _))` — the tail matched and carried no filename (`#line 5`).
+/// - `Some((Some(file), _))` — the tail matched with a quoted filename; `file` is
 ///   the raw text between the quotes (no unescaping; a leading `@` is not part
 ///   of it).
 ///
 /// The FCS regex anchors the tail with `newline = '\n' | '\r' '\n'`, so a
 /// `#line` line that runs straight into EOF, or that ends with a lone `\r`,
-/// does *not* match.
+/// does *not* match. A match also returns the offset of that line break.
 fn line_directive_tail(
     bytes: &[u8],
     source: &str,
     mut pos: usize,
-    line_end: usize,
-) -> Option<Option<String>> {
-    while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
+) -> Option<(Option<String>, usize)> {
+    // Every class below excludes `\n` and `\r`, so each scan stops at the
+    // line's end without that end being found first.
+    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
         pos += 1;
     }
     // Optional `'@'? "..."` filename. FCS regex `@?"` requires `@` to be
@@ -510,20 +513,19 @@ fn line_directive_tail(
     // follows, the rule does not match. We model this with a `saved`
     // rollback rather than a `peek-2` so the structure stays linear.
     let saved = pos;
-    if pos < line_end && bytes[pos] == b'@' {
+    if bytes.get(pos) == Some(&b'@') {
         pos += 1;
     }
     let mut file: Option<String> = None;
-    if pos < line_end && bytes[pos] == b'"' {
+    if bytes.get(pos) == Some(&b'"') {
         pos += 1;
         let body_start = pos;
-        while pos < line_end && bytes[pos] != b'"' {
+        while pos < bytes.len() && !matches!(bytes[pos], b'"' | b'\n' | b'\r') {
             pos += 1;
         }
         // FCS regex `[^'\n''\r''"']+` requires ≥1 body char, plus a closing
-        // `"`. Newlines inside don't apply because we already stop at
-        // `line_end`; an unterminated quote (`pos == line_end`) fails here.
-        if pos == body_start || pos >= line_end {
+        // `"` on the same line; an unterminated quote fails here.
+        if pos == body_start || bytes.get(pos) != Some(&b'"') {
             return None;
         }
         // `body_start..pos` lies between two ASCII `"` bytes, so it's a valid
@@ -534,18 +536,14 @@ fn line_directive_tail(
         // We consumed a `@` but found no `"` — the FCS regex does not match.
         return None;
     }
-    while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
+    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
         pos += 1;
     }
-    if pos != line_end {
-        return None;
-    }
-    // FCS rule requires `newline` at the tail: `'\n' | '\r' '\n'`. A lone
-    // `\r` (which the outer scan stops at) or EOF (`line_end == bytes.len()`)
-    // does not match.
-    match bytes.get(line_end) {
-        Some(b'\n') => Some(file),
-        Some(b'\r') if bytes.get(line_end + 1) == Some(&b'\n') => Some(file),
+    // FCS rule requires `newline` at the tail: `'\n' | '\r' '\n'`. Any
+    // other byte, a lone `\r`, or EOF does not match.
+    match bytes.get(pos) {
+        Some(b'\n') => Some((file, pos)),
+        Some(b'\r') if bytes.get(pos + 1) == Some(&b'\n') => Some((file, pos)),
         _ => None,
     }
 }
@@ -607,6 +605,52 @@ pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Re
     let directive = warn_directive_after_hash(source, hash + 1, line_end)?;
     Some(Recognised {
         directive,
+        range: hash..line_end,
+    })
+}
+
+/// A `# N` / `#line N` line directive whose `#` sits at `hash` after other
+/// tokens on its line. FCS's rule, `('#' anywhite* | "#line" anywhite+)
+/// digit+ anywhite* ('@'? "\"" [^'\n''\r''"']+ '"')? anywhite* newline`, is
+/// a token rule with no check of the column, so it matches wherever a token
+/// starts; it needs a real line break after it. The range runs from the `#`
+/// to the line end.
+pub fn recognise_line_directive_mid_line(source: &str, hash: usize) -> Option<Recognised> {
+    let bytes = source.as_bytes();
+    if bytes.get(hash) != Some(&b'#') {
+        return None;
+    }
+    // No scan to the line's end up front: each step stops at the first byte
+    // that doesn't fit, as FCS's rule does, so a failed match reads only the
+    // bytes its own prefix matched, never the rest of the line.
+    let white = |mut pos: usize| {
+        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        pos
+    };
+    let after_hash = hash + 1;
+    let digit_start = if bytes[after_hash..].starts_with(b"line") {
+        let after_keyword = after_hash + "line".len();
+        let pos = white(after_keyword);
+        if pos == after_keyword {
+            return None;
+        }
+        pos
+    } else {
+        white(after_hash)
+    };
+    let mut pos = digit_start;
+    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+        pos += 1;
+    }
+    if pos == digit_start {
+        return None;
+    }
+    let number = parse_line_number(&source[digit_start..pos]);
+    let (file, line_end) = line_directive_tail(bytes, source, pos)?;
+    Some(Recognised {
+        directive: Directive::Line { number, file },
         range: hash..line_end,
     })
 }

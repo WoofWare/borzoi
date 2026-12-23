@@ -46,7 +46,7 @@ use std::ops::Range;
 use crate::directives::expr::Expr;
 use crate::directives::line::{
     Directive, DirectiveError, DirectiveErrorKind, DirectiveKind, Recognised, recognise_directive,
-    recognise_warn_directive_mid_line,
+    recognise_line_directive_mid_line, recognise_warn_directive_mid_line,
 };
 use crate::directives::line_store::{LineDirective, LineDirectiveStore, line_index};
 use crate::language_version::{LanguageFeature, LanguageVersion};
@@ -129,6 +129,11 @@ pub enum PreprocError {
     /// A `#nowarn` / `#warnon` after other tokens on its line (FS3874). The
     /// directive still takes the rest of the line, as in FCS.
     WarnDirectiveNotFirst { range: Range<usize> },
+    /// A `#!` that is not the file's first character (after an optional
+    /// byte-order mark), over `#!` and the operator characters after it
+    /// (`lex.fsl`'s `"#!" op_char*`, `shouldStartFile`). It is still a
+    /// comment to the end of its line.
+    ShebangNotFirst { range: Range<usize> },
 }
 
 impl PreprocError {
@@ -170,6 +175,9 @@ impl PreprocError {
             PreprocError::WarnDirectiveNotFirst { .. } => {
                 "#nowarn/#warnon directives must appear as the first non-whitespace characters on a line"
                     .to_string()
+            }
+            PreprocError::ShebangNotFirst { .. } => {
+                "#! may only appear as the first line at the start of a file.".to_string()
             }
         }
     }
@@ -705,6 +713,40 @@ impl<'a, 'b> DriverCore<'a, 'b> {
                     ));
                     return true;
                 }
+                // A `# N` / `#line N` after other tokens on its line: FCS's
+                // line-directive rule is a token rule too, with no check of
+                // the column, so it is a line directive here as well.
+                if matches!(tok, Ok(Token::Hash))
+                    && let Some(r) = recognise_line_directive_mid_line(self.source, start)
+                {
+                    self.hash_end = None;
+                    let line_start = self.source[..start]
+                        .rfind(['\n', '\r'])
+                        .map_or(0, |i| i + 1);
+                    self.record_line_directive(&r, line_start, out);
+                    self.pos = r.range.end;
+                    self.invalidate_lexer();
+                    return true;
+                }
+                // A `#!` anywhere but the file's start is FCS's comment too,
+                // but also an error.
+                let text = &self.source[start..end];
+                if matches!(tok, Ok(Token::LineComment))
+                    && text.starts_with("#!")
+                    && start != file_start(self.source)
+                {
+                    let ops = text[2..]
+                        .bytes()
+                        .take_while(|b| b"!$%&*+-./<=>?@^|~:".contains(b))
+                        .count();
+                    let range = start..start + 2 + ops;
+                    out.push((
+                        Err(PreprocError::ShebangNotFirst {
+                            range: range.clone(),
+                        }),
+                        range,
+                    ));
+                }
                 self.hash_end = matches!(tok, Ok(Token::Hash)).then_some(end);
                 self.pos = end;
                 let item = (tok.map(TriviaToken::Lexed).map_err(PreprocError::Lex), span);
@@ -835,6 +877,32 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         self.invalidate_lexer();
     }
 
+    /// An active trivia directive `r` (`#line`, `#nowarn`, `#warnon`) on the
+    /// line starting at `line_start`: a `#line` is recorded for span
+    /// remapping, and in full-trivia mode the directive surfaces as one
+    /// trivia token over its range (gap-filling any dead region before it).
+    /// Swallow mode writes nothing.
+    fn record_line_directive(
+        &mut self,
+        r: &Recognised,
+        line_start: usize,
+        out: &mut impl Sink<'a>,
+    ) {
+        if let Directive::Line { number, file } = &r.directive {
+            let generated_line = self.generated_line_at(line_start);
+            self.line_directives.push(LineDirective {
+                generated_line,
+                virtual_line: *number,
+                file: file.clone(),
+            });
+        }
+        if self.trivia_mode
+            && let Some(tt) = directive_trivia_token(&r.directive)
+        {
+            self.emit_trivia_marker(tt, r.range.clone(), out);
+        }
+    }
+
     fn handle_directive_result(
         &mut self,
         result: Result<Recognised, DirectiveError>,
@@ -863,22 +931,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             if self.currently_active() {
                 // Record active-branch `#line` directives for later span
                 // remapping.
-                if let Directive::Line { number, file } = &r.directive {
-                    let generated_line = self.generated_line_at(r.range.start);
-                    self.line_directives.push(LineDirective {
-                        generated_line,
-                        virtual_line: *number,
-                        file: file.clone(),
-                    });
-                }
-                // Full-trivia mode: surface the directive as a single trivia
-                // token over its recognised range (gap-filling any dead
-                // region before it). Swallow mode writes nothing.
-                if self.trivia_mode
-                    && let Some(tt) = directive_trivia_token(&r.directive)
-                {
-                    self.emit_trivia_marker(tt, r.range.clone(), out);
-                }
+                self.record_line_directive(r, r.range.start, out);
             }
             self.pos = r.range.end;
             self.invalidate_lexer();
@@ -1152,6 +1205,16 @@ fn resume_live(stack: &mut Vec<Frame>) {
     }
 }
 
+/// Where a file's first character is: past a byte-order mark, which FCS's
+/// reader strips.
+fn file_start(source: &str) -> usize {
+    if source.starts_with('\u{FEFF}') {
+        '\u{FEFF}'.len_utf8()
+    } else {
+        0
+    }
+}
+
 /// Whether `lex.fsl`'s dead-code rule (`ifdefSkip`) reads the line at
 /// `line_start` as the directive `result`, rather than as text. Its
 /// directive rules compete there with `[^ ' ' '\n' '\r']+`, the longest
@@ -1369,6 +1432,11 @@ mod reference {
                 i = r.range.end;
                 continue;
             }
+            // So does a mid-line line directive.
+            if lit && let Some(r) = recognise_line_directive_mid_line(source, i) {
+                i = r.range.end;
+                continue;
+            }
             active[i] = lit;
             i += 1;
         }
@@ -1461,6 +1529,20 @@ mod reference {
                     let _ = apply_directive(&mut stack, range.clone(), kind, expr_value, pa);
                 }
                 i = range.end;
+                continue;
+            }
+            // A mid-line line directive, as in `active_mask`.
+            if stack.iter().all(|f| f.arm_lit)
+                && let Some(r) = recognise_line_directive_mid_line(source, i)
+                && let Directive::Line { number, file } = &r.directive
+            {
+                let line_start = source[..i].rfind(['\n', '\r']).map_or(0, |j| j + 1);
+                store.push(LineDirective {
+                    generated_line: line_index_ref(source, line_start),
+                    virtual_line: *number,
+                    file: file.clone(),
+                });
+                i = r.range.end;
                 continue;
             }
             i += 1;
@@ -1571,6 +1653,14 @@ mod reference {
                 && let Some(r) = recognise_warn_directive_mid_line(source, i)
             {
                 out.push((SyntaxKind::WARN_DIRECTIVE, r.range.clone()));
+                i = r.range.end;
+                continue;
+            }
+            // A mid-line line directive, as in `active_mask`.
+            if stack.iter().all(|f| f.arm_lit)
+                && let Some(r) = recognise_line_directive_mid_line(source, i)
+            {
+                out.push((SyntaxKind::HASH_LINE, r.range.clone()));
                 i = r.range.end;
                 continue;
             }
@@ -1931,6 +2021,56 @@ mod tests {
         let s = sym(&[]);
         let got = full_trivia_directives("#warnon \"3218\"\nlet x = 1\n", &s);
         assert_eq!(got, vec![(SyntaxKind::WARN_DIRECTIVE, 0..14)]);
+    }
+
+    /// A `#!` that is not the file's first character is still a comment to
+    /// the end of its line, and an error over `#!` and the operator
+    /// characters after it (`lex.fsl`'s `"#!" op_char*` and
+    /// `shouldStartFile`).
+    #[test]
+    fn a_late_shebang_is_a_comment_and_an_error() {
+        let s = sym(&[]);
+        let items: Vec<_> = lex_with_symbols("let x = foo #!\n", &s).collect();
+        let errs: Vec<_> = items
+            .iter()
+            .filter_map(|(t, sp)| t.as_ref().err().map(|e| (e.clone(), sp.clone())))
+            .collect();
+        assert_eq!(
+            errs,
+            vec![(PreprocError::ShebangNotFirst { range: 12..14 }, 12..14)]
+        );
+        let items: Vec<_> = lex_with_symbols("#!/usr/bin/env fsi\nlet x = 1\n", &s).collect();
+        assert!(items.iter().all(|(t, _)| t.is_ok()), "{items:?}");
+    }
+
+    /// A mid-line `# N` or `#line N` that matches FCS's rule through its
+    /// newline is a line directive: no token, no diagnostic, recorded.
+    #[test]
+    fn a_mid_line_line_directive_is_consumed() {
+        let s = sym(&[]);
+        let src = "let x = f foo # 1\nlet y = 2\n";
+        let tokens: Vec<_> = lex_with_symbols(src, &s)
+            .filter_map(|(t, sp)| t.ok().map(|t| (t, sp)))
+            .filter(|(t, _)| !matches!(t, Token::Whitespace))
+            .collect();
+        assert!(
+            tokens
+                .iter()
+                .all(|(t, sp)| sp.start < 13 || sp.start >= 18 || matches!(t, Token::Newline)),
+            "{tokens:?}"
+        );
+        assert!(
+            !tokens.iter().any(|(t, _)| matches!(t, Token::Hash)),
+            "{tokens:?}"
+        );
+        let mut driver = lex_with_symbols(src, &s);
+        assert!(driver.by_ref().all(|(t, _)| t.is_ok()));
+        let recorded = driver.line_directives().directives();
+        assert_eq!(recorded.len(), 1, "{recorded:?}");
+        assert_eq!(
+            (recorded[0].generated_line, recorded[0].virtual_line),
+            (0, 1)
+        );
     }
 
     /// A warn directive after other tokens on its line still takes the rest

@@ -1813,12 +1813,11 @@ impl<'src> Parser<'src> {
             // normaliser reads the absent name as an empty `longId`, matching FCS.
             //
             // The *trivia* after a nameless namespace inherits our documented
-            // leniencies over *invalid* trailing content that FCS's lexer /
-            // directive layer rejects but ours does not: an out-of-first-line
-            // `#!` shebang (we accept `#!` anywhere), and a malformed `#nowarn`/
+            // leniency over *invalid* trailing content that FCS's directive
+            // layer rejects but ours does not: a malformed `#nowarn`/
             // `#warnon` argument (we parse but don't validate the warning number —
-            // see `docs/fcs-divergences.md`, Lexer / Directives). So a pathological
-            // `namespace`⏎`#!x` / `#nowarn FS` reads as clean here where
+            // see `docs/fcs-divergences.md`, Directives). So a pathological
+            // `namespace`⏎`#nowarn FS` reads as clean here where
             // FCS errors on the invalid input. These are all "purely FCS erroring
             // on invalid F# code" — left as-is (per the maintainer) rather than
             // reimplementing FCS's lexer/directive validation in this recovery:
