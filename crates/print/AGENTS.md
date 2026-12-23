@@ -133,6 +133,14 @@ one. It pins the differences that stand, so a printer or
 lowering change that moves a file's line shows there: a line that becomes
 `same` is a fix, any other movement is to be explained.
 
+What the tree still lacks for a source generator is pinned by a second corpus:
+the files WoofWare.Myriad's generators write, at a commit `flake.nix` pins
+(`myriad-src`). `print_roundtrip::corpus` holds each to the round trip
+(`print_roundtrip_myriad.txt`) and counts the declarations dropped for each
+reason (`print_census_myriad.txt`), each under the first reason the lowering
+meets, so a count is a lower bound. A tree form that lands moves its reason's
+line, and a reason that surfaces behind it needs an issue, linked from #1742.
+
 A prefix application, `-x` (`tree::Expr::Prefix`), takes a
 `names::PrefixOperator`, not an `Operator`: F# renames six operators before an
 operand (`-x` applies `~-`) and refuses the names they apply there (`~-x`,
