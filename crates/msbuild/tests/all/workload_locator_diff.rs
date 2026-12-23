@@ -74,7 +74,7 @@ const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
 
 /// The devshell's SDK 8 root (flake.nix, `dotnet-sdk-sdk8`): SDK 8, beside
 /// release SDKs the corpus root holds too.
-const SDK8_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8";
+pub(crate) const SDK8_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8";
 
 /// More SDK directories to grade, separated as `PATH` is: how one the devshell
 /// does not install (8.0.400 or later, as an older host declines) is graded by
@@ -626,7 +626,7 @@ fn populate_band(
     contents
 }
 
-fn write(path: &Path, content: &str) {
+pub(crate) fn write(path: &Path, content: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
 }
@@ -635,7 +635,7 @@ const MANIFEST_JSON: &str = r#"{"version": "1.0.0", "workloads": {}, "packs": {}
 
 /// The file `WorkloadResolver.Create` reads the runtime identifiers from, in
 /// the host SDK directory, and what a linux-x64 SDK holds there.
-const RID_CHAIN: &str = "NETCoreSdkRuntimeIdentifierChain.txt";
+pub(crate) const RID_CHAIN: &str = "NETCoreSdkRuntimeIdentifierChain.txt";
 const RID_CHAIN_CONTENT: &str = "linux-x64\nlinux\nunix\nany\nbase\n";
 
 /// A generated layout. A `plain` one keeps to the domain we must resolve: a
@@ -969,7 +969,7 @@ impl Probe {
 /// `RuntimeInformation.ProcessArchitecture`'s name for this machine, which
 /// the install-state folder is keyed by.
 #[cfg(unix)]
-fn process_architecture() -> &'static str {
+pub(crate) fn process_architecture() -> &'static str {
     match std::env::consts::ARCH {
         "x86_64" => "X64",
         "aarch64" => "Arm64",
@@ -977,9 +977,21 @@ fn process_architecture() -> &'static str {
     }
 }
 
+/// The last component of `path`, which the tests name in ASCII.
+#[cfg(unix)]
+pub(crate) fn name_of(path: &Path) -> &str {
+    path.file_name().unwrap().to_str().unwrap()
+}
+
+/// The SDK directories of the devshell's SDK 8 root ([`SDK8_ROOT_VAR`]).
+#[cfg(unix)]
+pub(crate) fn sdk8_root_sdks() -> Vec<PathBuf> {
+    sdks_of(SDK8_ROOT_VAR)
+}
+
 /// The directories in `dir`, sorted.
 #[cfg(unix)]
-fn subdirectories(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn subdirectories(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = host_fs::read_dir(dir) else {
         return Vec::new();
     };
