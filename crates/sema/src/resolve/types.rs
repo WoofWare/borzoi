@@ -2127,6 +2127,15 @@ impl<'a> Resolver<'a> {
             ));
         }
 
+        // A module nested in one of this file's project `[<AutoOpen>]`
+        // modules in scope that may hold a dotted path's tail: it enters after
+        // every contributor ([`Self::this_file_auto_open_module_may_supply`]).
+        if self.this_file_auto_open_module_may_supply(names) {
+            return TypePathResolution::Deferred(DeclineSite::pre_walk(
+                DeclineCause::ProjectAutoOpenShadow,
+            ));
+        }
+
         // A **dropped TypeDef** anywhere the walk would look may be the very
         // type FCS binds. Path-scoped and pre-walk, not a per-tier
         // [`ShadowVeto`] — see [`Self::dropped_type_could_root_this_path`].
@@ -2807,18 +2816,6 @@ impl<'a> Resolver<'a> {
             || self.preceding.project_type_simple_names.contains(name)
     }
 
-    /// [`Self::project_type_named`]'s module twin: whether any project
-    /// **module** — declared or abbreviated anywhere in this file
-    /// ([`Prescan::own_module_simple_names`](crate::resolve::prescan::Prescan::own_module_simple_names)) or in a preceding Compile-order
-    /// file
-    /// ([`ProjectItems::project_module_simple_names`](super::model::ProjectItems))
-    /// — has the simple name `name`. The dotted head's owner; see
-    /// [`Self::project_shadow_at`].
-    fn project_module_named(&self, name: &str) -> bool {
-        self.prescan.own_module_simple_names.contains(name)
-            || self.preceding.project_module_simple_names.contains(name)
-    }
-
     /// Record that a *single-segment* type-position name is deferred because a
     /// shadow is **possible** but unpinnable — an opaque/unmodelled `open`, a
     /// project shadow, or an ambiguous multi-open match. This distinguishes
@@ -2900,12 +2897,9 @@ impl<'a> Resolver<'a> {
         let Some(head) = names.first() else {
             return false;
         };
-        self.project_auto_open_module_in_namespace(prefix)
-            && if names.len() == 1 {
-                self.project_type_named(head)
-            } else {
-                self.project_module_named(head)
-            }
+        names.len() == 1
+            && self.project_auto_open_module_in_namespace(prefix)
+            && self.project_type_named(head)
     }
 
     /// Whether `prefix` is a namespace declared into by an assembly whose
@@ -3026,7 +3020,9 @@ impl<'a> Resolver<'a> {
     ///
     ///    That argument does not reach the project channel, whose every form is
     ///    keyed on a name the project actually declares, so it answers for
-    ///    dotted heads too — asking the module index rather than the type one.
+    ///    dotted heads too: an earlier file's auto-open module's nested module
+    ///    of the head's name, asked by path where it enters
+    ///    ([`Self::earlier_auto_open_shadow_at`]).
     pub(super) fn type_position_shadow_at(
         &self,
         prefix: PrefixRef<'_>,
@@ -3048,6 +3044,9 @@ impl<'a> Resolver<'a> {
         };
         if auto_open_child {
             return ShadowVeto::Vetoed(DeclineCause::AssemblyAutoOpenShadow);
+        }
+        if names.len() > 1 && self.earlier_auto_open_shadow_at(prefix, names) {
+            return ShadowVeto::Vetoed(DeclineCause::ProjectAutoOpenShadow);
         }
         let prefix = prefix.path;
         if self.project_shadow_at(prefix, names) {

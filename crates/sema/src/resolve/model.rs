@@ -491,12 +491,10 @@ pub struct ProjectItems {
     pub(super) earlier_type_arities: HashMap<String, Vec<EarlierArity>>,
     /// Every earlier-file project **module**'s simple name, from each file's
     /// syntactic whole-file pre-scan
-    /// ([`FileSurface::own_module_simple_names`]). The dotted half of the
-    /// project `[<AutoOpen>]` shadow
-    /// ([`Resolver::project_module_named`](super::state::Resolver)): a module
-    /// nested inside such a module is not indexed for the tiered walk, so
-    /// without this set a cross-file one would be invisible and a qualified
-    /// path whose head it owns would wrongly commit an assembly type.
+    /// ([`FileSurface::own_module_simple_names`]): a module nested inside a
+    /// project `[<AutoOpen>]` module is not indexed for the tiered walk, so
+    /// without this set a cross-file one would be invisible to a head asked
+    /// by name.
     /// Syntactic rather than export-derived for the same reason as
     /// [`Self::project_type_simple_names`], and over-approximate by design.
     pub(super) project_module_simple_names: HashSet<String>,
