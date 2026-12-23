@@ -401,6 +401,35 @@ fn every_interleaving_answers_after_every_counted_notification() {
     }
 }
 
+/// A run examines each cancellation once: a checkpoint leaves the watch past
+/// every one that is of no request it answers, and at the first that is, so
+/// that every later checkpoint stops for it too. A watch made for other
+/// requests starts again from what the step read.
+#[test]
+fn a_checkpoint_reads_on_from_the_last_cancellation_examined() {
+    let (sender, inbox) = channel(16);
+    let (step, _) = inbox.begin_step(16);
+    let watch = step.for_requests([RequestId::from(RUNNING.to_owned())]);
+    for sent in 1..=3 {
+        sender.send(Kind::CancelOther.message(sent)).unwrap();
+        assert_eq!(watch.check(), Ok(()));
+        assert_eq!(watch.examined.get(), sent as u64);
+        assert_eq!(watch.check(), Ok(()));
+        assert_eq!(watch.examined.get(), sent as u64);
+    }
+    sender.send(Kind::CancelRunning.message(4)).unwrap();
+    sender.send(Kind::CancelOther.message(5)).unwrap();
+    for _ in 0..2 {
+        assert_eq!(watch.check(), Err(Superseded));
+        assert_eq!(watch.examined.get(), 3);
+    }
+
+    assert_eq!(step.check(), Ok(()));
+    assert_eq!(step.examined.get(), 5);
+    let same = step.for_requests([RequestId::from(RUNNING.to_owned())]);
+    assert_eq!(same.check(), Err(Superseded));
+}
+
 /// A watch that nothing can stop holds through any number of notifications.
 #[test]
 fn an_unwatched_computation_is_never_stopped() {

@@ -41,7 +41,8 @@
 //! nothing either: one of a request still waiting is planned when the run
 //! ends, as is one of a `workspace/diagnostic` sweep in flight.
 
-use std::collections::VecDeque;
+use std::cell::Cell;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -251,11 +252,14 @@ impl Inbox {
         room: usize,
         mut between: impl FnMut(),
     ) -> (Watch, Vec<Message>) {
+        let stops = self.published.stops.load(Ordering::Acquire);
+        let cancellations = self.published.cancellations.load(Ordering::Acquire);
         let watch = Watch {
             published: Some(Arc::clone(&self.published)),
-            stops: self.published.stops.load(Ordering::Acquire),
-            cancellations: self.published.cancellations.load(Ordering::Acquire),
-            requests: Vec::new(),
+            stops,
+            cancellations,
+            examined: Cell::new(cancellations),
+            requests: HashSet::new(),
         };
         {
             // The previous step's watch is gone, and this one reads from
@@ -299,8 +303,14 @@ pub struct Watch {
     published: Option<Arc<Published>>,
     stops: u64,
     cancellations: u64,
+    /// The cancellations before this one are examined, and none of them is
+    /// of a request in [`Self::requests`]: a checkpoint reads on from here,
+    /// so a run examines each cancellation once however many checkpoints it
+    /// passes. A checkpoint that finds one to stop for leaves it here, so
+    /// the next stops too.
+    examined: Cell<u64>,
     /// A cancellation of one of these stops the run.
-    requests: Vec<RequestId>,
+    requests: HashSet<RequestId>,
 }
 
 impl std::fmt::Debug for Published {
@@ -321,7 +331,8 @@ impl Watch {
             published: None,
             stops: 0,
             cancellations: 0,
-            requests: Vec::new(),
+            examined: Cell::new(0),
+            requests: HashSet::new(),
         }
     }
 
@@ -331,6 +342,7 @@ impl Watch {
     pub fn for_requests(&self, requests: impl IntoIterator<Item = RequestId>) -> Watch {
         Watch {
             requests: requests.into_iter().collect(),
+            examined: Cell::new(self.cancellations),
             ..self.clone()
         }
     }
@@ -347,23 +359,22 @@ impl Watch {
         if published.stops.load(Ordering::Acquire) != self.stops {
             return Err(Superseded);
         }
-        if published.cancellations.load(Ordering::Acquire) != self.cancellations {
+        if published.cancellations.load(Ordering::Acquire) != self.examined.get() {
             let log = published.log();
             // Every entry from this watch's length on is still in the log:
             // the loop forgets only those before the length its current
             // step read.
-            let skip = self
-                .cancellations
+            let from = self
+                .examined
+                .get()
                 .checked_sub(log.first)
-                .and_then(|skip| usize::try_from(skip).ok())
+                .and_then(|from| usize::try_from(from).ok())
                 .expect("a watch is checked only within the step that read it");
-            if log
-                .ids
-                .iter()
-                .skip(skip)
-                .any(|id| self.requests.contains(id))
-            {
-                return Err(Superseded);
+            for id in log.ids.range(from..) {
+                if self.requests.contains(id) {
+                    return Err(Superseded);
+                }
+                self.examined.set(self.examined.get() + 1);
             }
         }
         Ok(())
