@@ -1038,6 +1038,13 @@ let private parseBench (cache: bool) (iterations: int) =
     | Some ex -> raise ex
     | None -> ()
 
+/// The case name of `kind`, which is its `ToString()`. An F# union's default
+/// `ToString()` is `sprintf "%+A"`, about a millisecond of reflection a call,
+/// and a token dump names every token, so each kind is printed once.
+let private tokenKindName: FSharpTokenKind -> string =
+    let names = System.Collections.Concurrent.ConcurrentDictionary<FSharpTokenKind, string>()
+    fun kind -> names.GetOrAdd(kind, (fun (k: FSharpTokenKind) -> k.ToString()))
+
 /// Token-stream dump.
 ///
 /// `withLexFilter = false` returns the raw `lex.fsl` output (one token
@@ -1071,7 +1078,7 @@ let private dumpTokens (absolute: string) (withLexFilter: bool) (compact: bool) 
     let tokens = ResizeArray<_>()
     FSharpLexer.Tokenize(
         sourceText,
-        (fun tok -> tokens.Add({| Kind = tok.Kind.ToString(); Range = tok.Range |})),
+        (fun tok -> tokens.Add({| Kind = tokenKindName tok.Kind; Range = tok.Range |})),
         filePath = absolute,
         flags = flags)
 
@@ -1123,7 +1130,7 @@ let private dumpTokensBatch (withLexFilter: bool) =
                     let tokens = ResizeArray<_>()
                     FSharpLexer.Tokenize(
                         sourceText,
-                        (fun tok -> tokens.Add({| Kind = tok.Kind.ToString(); Range = tok.Range |})),
+                        (fun tok -> tokens.Add({| Kind = tokenKindName tok.Kind; Range = tok.Range |})),
                         filePath = absolute,
                         flags = flags)
                     box {| Path = path
@@ -1193,15 +1200,24 @@ let private internalLex =
             with
             | None -> failwith "fcs-dump: FSharpToken(token, range) constructor not found"
             | Some c -> c
-        lex, (param "lexCallback").ParameterType, langVersionType, pathMap, tokenCtor)
+        let callbackType = (param "lexCallback").ParameterType
+        // The case name of a boxed `token`, by its tag: `GetUnionFields` would
+        // read its fields by reflection too, once per token.
+        let tokenType = callbackType.GetGenericArguments().[0]
+        let tagOf = FSharpValue.PreComputeUnionTagReader(tokenType, true)
+        let caseNames =
+            FSharpType.GetUnionCases(tokenType, true)
+            |> Array.map (fun case -> case.Tag, case.Name)
+            |> dict
+        let caseName token = caseNames.[tagOf token]
+        lex, callbackType, langVersionType, pathMap, tokenCtor, caseName)
 
 /// Lex `text` through FCS's internal lexer and LexFilter at `langVersionText`
 /// (a `<LangVersion>` token such as `latestmajor` or `4.6`), which decides every
 /// `SupportsFeature` gate the lexer and lex-filter consult.
 let private lexInternal (langVersionText: string) (text: string) =
-    let lex, callbackType, langVersionType, pathMap, tokenCtor = internalLex.Force()
+    let lex, callbackType, langVersionType, pathMap, tokenCtor, caseName = internalLex.Force()
     let langVersion = Activator.CreateInstance(langVersionType, [| box langVersionText; null |])
-    let tokenType = callbackType.GetGenericArguments().[0]
     let innerType = callbackType.GetGenericArguments().[1]
     let tokens = ResizeArray()
     let callback =
@@ -1214,11 +1230,8 @@ let private lexInternal (langVersionText: string) (text: string) =
                         let m = unbox<range> r
                         let kind = (tokenCtor.Invoke([| tok; r |]) :?> FSharpToken).Kind
                         let name =
-                            if kind = FSharpTokenKind.None then
-                                let case, _ = FSharpValue.GetUnionFields(tok, tokenType, true)
-                                case.Name
-                            else
-                                kind.ToString()
+                            if kind = FSharpTokenKind.None then caseName tok
+                            else tokenKindName kind
                         if not (name.EndsWith("_COMING_SOON", StringComparison.Ordinal)) then
                             tokens.Add(
                                 {| Kind = name
