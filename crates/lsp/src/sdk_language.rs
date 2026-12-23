@@ -922,7 +922,10 @@ fn evaluated_value_doubt(parsed: &ParsedProject, name: &str) -> Option<Untrusted
     match parsed.property(name) {
         PropertyRead::Untrusted(cause) => Some(cause),
         PropertyRead::UnsetInexact(
-            why @ (InexactUnset::Refused | InexactUnset::Environment | InexactUnset::Rejected(_)),
+            why @ (InexactUnset::Refused
+            | InexactUnset::Environment
+            | InexactUnset::Rejected(_)
+            | InexactUnset::ThisFile),
         ) => Some(why.cause(name)),
         PropertyRead::Value(_)
         | PropertyRead::Unset
