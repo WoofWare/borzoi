@@ -410,6 +410,7 @@ crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3
 crates/sema/tests/all/module_open_matrix.rs	pending	3
+crates/sema/tests/all/module_suffix_name_grid.rs	not-applicable	a closed grid of every chain of one to three modules, each compiled under its own name, with an explicit ModuleSuffix or beside a type of its name, holding one leaf of each sort, with fixed plain identifiers, held to FCS's record of each use through the comparator; the variable is how a module is compiled, so no name, path, value or source text of the input varies
 crates/sema/tests/all/namespace_block_type_grid.rs	pending	3
 crates/sema/tests/all/namespace_fold_matrix.rs	pending	3
 crates/sema/tests/all/namespace_value_grid.rs	pending	3

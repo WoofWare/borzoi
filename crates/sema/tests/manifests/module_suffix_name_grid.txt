@@ -1,0 +1,763 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all module_suffix_name_grid::module_suffix_names_agree_with_fcs
+cross X.BModule class BModule	fcs Grid.XModule.BModule:module | ours agree
+cross X.BModule class E	fcs Grid.X.BModule.E:member | ours agree
+cross X.BModule class X	fcs Grid.X:module | ours agree
+cross X.BModule type BModule	fcs Grid.XModule.BModule:module | ours decline
+cross X.BModule type E	fcs Grid.X.BModule.E:type | ours decline
+cross X.BModule type X	fcs Grid.X:module | ours agree
+explicit case Ca	fcs Grid.G1aModule.U.Ca:unioncase | ours decline
+explicit case G1a	fcs Grid.G1a:module | ours agree
+explicit exception E	fcs Grid.G1aModule.E:type | ours reject Grid.G1a.E:type
+explicit exception G1a	fcs Grid.G1a:module | ours decline
+explicit field F	fcs Grid.G1aModule.R.F:field | ours decline
+explicit field G1a	fcs Grid.G1a:module | ours decline
+explicit typed-case Cb	fcs Grid.G1aModule.U.Cb:unioncase | ours agree
+explicit typed-case G1a	fcs Grid.G1a:module | ours agree
+explicit typed-case U	fcs Grid.G1a.U:type | ours agree
+explicit value G1a	fcs Grid.G1a:module | ours agree
+explicit value v	fcs Grid.G1a.v:member | ours agree
+explicit.explicit case Ca	fcs Grid.G7aModule.G7bModule.U.Ca:unioncase | ours decline
+explicit.explicit case G7a	fcs Grid.G7a:module | ours agree
+explicit.explicit case G7b	fcs Grid.G7aModule.G7b:module | ours agree
+explicit.explicit exception E	fcs Grid.G7aModule.G7bModule.E:type | ours reject Grid.G7a.G7b.E:type
+explicit.explicit exception G7a	fcs Grid.G7a:module | ours decline
+explicit.explicit exception G7b	fcs Grid.G7aModule.G7b:module | ours decline
+explicit.explicit field F	fcs Grid.G7aModule.G7bModule.R.F:field | ours decline
+explicit.explicit field G7a	fcs Grid.G7a:module | ours decline
+explicit.explicit field G7b	fcs Grid.G7aModule.G7b:module | ours decline
+explicit.explicit typed-case Cb	fcs Grid.G7aModule.G7bModule.U.Cb:unioncase | ours agree
+explicit.explicit typed-case G7a	fcs Grid.G7a:module | ours agree
+explicit.explicit typed-case G7b	fcs Grid.G7aModule.G7b:module | ours agree
+explicit.explicit typed-case U	fcs Grid.G7a.G7b.U:type | ours agree
+explicit.explicit value G7a	fcs Grid.G7a:module | ours agree
+explicit.explicit value G7b	fcs Grid.G7aModule.G7b:module | ours agree
+explicit.explicit value v	fcs Grid.G7aModule.G7b.v:member | ours agree
+explicit.explicit.explicit case Ca	fcs Grid.G25aModule.G25bModule.G25cModule.U.Ca:unioncase | ours decline
+explicit.explicit.explicit case G25a	fcs Grid.G25a:module | ours agree
+explicit.explicit.explicit case G25b	fcs Grid.G25aModule.G25b:module | ours agree
+explicit.explicit.explicit case G25c	fcs Grid.G25aModule.G25bModule.G25c:module | ours agree
+explicit.explicit.explicit exception E	fcs Grid.G25aModule.G25bModule.G25cModule.E:type | ours reject Grid.G25a.G25b.G25c.E:type
+explicit.explicit.explicit exception G25a	fcs Grid.G25a:module | ours decline
+explicit.explicit.explicit exception G25b	fcs Grid.G25aModule.G25b:module | ours decline
+explicit.explicit.explicit exception G25c	fcs Grid.G25aModule.G25bModule.G25c:module | ours decline
+explicit.explicit.explicit field F	fcs Grid.G25aModule.G25bModule.G25cModule.R.F:field | ours decline
+explicit.explicit.explicit field G25a	fcs Grid.G25a:module | ours decline
+explicit.explicit.explicit field G25b	fcs Grid.G25aModule.G25b:module | ours decline
+explicit.explicit.explicit field G25c	fcs Grid.G25aModule.G25bModule.G25c:module | ours decline
+explicit.explicit.explicit typed-case Cb	fcs Grid.G25aModule.G25bModule.G25cModule.U.Cb:unioncase | ours agree
+explicit.explicit.explicit typed-case G25a	fcs Grid.G25a:module | ours agree
+explicit.explicit.explicit typed-case G25b	fcs Grid.G25aModule.G25b:module | ours agree
+explicit.explicit.explicit typed-case G25c	fcs Grid.G25aModule.G25bModule.G25c:module | ours agree
+explicit.explicit.explicit typed-case U	fcs Grid.G25a.G25b.G25c.U:type | ours agree
+explicit.explicit.explicit value G25a	fcs Grid.G25a:module | ours agree
+explicit.explicit.explicit value G25b	fcs Grid.G25aModule.G25b:module | ours agree
+explicit.explicit.explicit value G25c	fcs Grid.G25aModule.G25bModule.G25c:module | ours agree
+explicit.explicit.explicit value v	fcs Grid.G25aModule.G25bModule.G25c.v:member | ours agree
+explicit.explicit.implied case Ca	fcs Grid.G26aModule.G26bModule.G26cModule.U.Ca:unioncase | ours decline
+explicit.explicit.implied case G26a	fcs Grid.G26a:module | ours agree
+explicit.explicit.implied case G26b	fcs Grid.G26aModule.G26b:module | ours agree
+explicit.explicit.implied case G26c	fcs Grid.G26aModule.G26bModule.G26c:module | ours reject Grid.G26a.G26b.G26c:type
+explicit.explicit.implied exception E	fcs Grid.G26aModule.G26bModule.G26cModule.E:type | ours decline
+explicit.explicit.implied exception G26a	fcs Grid.G26a:module | ours agree
+explicit.explicit.implied exception G26b	fcs Grid.G26aModule.G26b:module | ours agree
+explicit.explicit.implied exception G26c	fcs Grid.G26aModule.G26bModule.G26c:module | ours reject Grid.G26a.G26b.G26c:type
+explicit.explicit.implied field F	fcs Grid.G26aModule.G26bModule.G26cModule.R.F:field | ours decline
+explicit.explicit.implied field G26a	fcs Grid.G26a:module | ours decline
+explicit.explicit.implied field G26b	fcs Grid.G26aModule.G26b:module | ours decline
+explicit.explicit.implied field G26c	fcs Grid.G26aModule.G26bModule.G26c:module | ours decline
+explicit.explicit.implied typed-case Cb	fcs Grid.G26aModule.G26bModule.G26cModule.U.Cb:unioncase | ours decline
+explicit.explicit.implied typed-case G26a	fcs Grid.G26a:module | ours agree
+explicit.explicit.implied typed-case G26b	fcs Grid.G26aModule.G26b:module | ours agree
+explicit.explicit.implied typed-case G26c	fcs Grid.G26aModule.G26bModule.G26c:module | ours reject Grid.G26a.G26b.G26c:type
+explicit.explicit.implied typed-case U	fcs Grid.G26a.G26b.G26c.U:type | ours decline
+explicit.explicit.implied value G26a	fcs Grid.G26a:module | ours agree
+explicit.explicit.implied value G26b	fcs Grid.G26aModule.G26b:module | ours agree
+explicit.explicit.implied value G26c	fcs Grid.G26aModule.G26bModule.G26c:module | ours reject Grid.G26a.G26b.G26c:type
+explicit.explicit.implied value v	fcs Grid.G26aModule.G26bModule.G26c.v:member | ours decline
+explicit.explicit.plain case Ca	fcs Grid.G24aModule.G24bModule.G24c.U.Ca:unioncase | ours decline
+explicit.explicit.plain case G24a	fcs Grid.G24a:module | ours agree
+explicit.explicit.plain case G24b	fcs Grid.G24aModule.G24b:module | ours agree
+explicit.explicit.plain case G24c	fcs Grid.G24aModule.G24bModule.G24c:module | ours agree
+explicit.explicit.plain exception E	fcs Grid.G24aModule.G24bModule.G24c.E:type | ours reject Grid.G24a.G24b.G24c.E:type
+explicit.explicit.plain exception G24a	fcs Grid.G24a:module | ours decline
+explicit.explicit.plain exception G24b	fcs Grid.G24aModule.G24b:module | ours decline
+explicit.explicit.plain exception G24c	fcs Grid.G24aModule.G24bModule.G24c:module | ours decline
+explicit.explicit.plain field F	fcs Grid.G24aModule.G24bModule.G24c.R.F:field | ours decline
+explicit.explicit.plain field G24a	fcs Grid.G24a:module | ours decline
+explicit.explicit.plain field G24b	fcs Grid.G24aModule.G24b:module | ours decline
+explicit.explicit.plain field G24c	fcs Grid.G24aModule.G24bModule.G24c:module | ours decline
+explicit.explicit.plain typed-case Cb	fcs Grid.G24aModule.G24bModule.G24c.U.Cb:unioncase | ours agree
+explicit.explicit.plain typed-case G24a	fcs Grid.G24a:module | ours agree
+explicit.explicit.plain typed-case G24b	fcs Grid.G24aModule.G24b:module | ours agree
+explicit.explicit.plain typed-case G24c	fcs Grid.G24aModule.G24bModule.G24c:module | ours agree
+explicit.explicit.plain typed-case U	fcs Grid.G24a.G24b.G24c.U:type | ours agree
+explicit.explicit.plain value G24a	fcs Grid.G24a:module | ours agree
+explicit.explicit.plain value G24b	fcs Grid.G24aModule.G24b:module | ours agree
+explicit.explicit.plain value G24c	fcs Grid.G24aModule.G24bModule.G24c:module | ours agree
+explicit.explicit.plain value v	fcs Grid.G24aModule.G24bModule.G24c.v:member | ours agree
+explicit.implied case Ca	fcs Grid.G8aModule.G8bModule.U.Ca:unioncase | ours decline
+explicit.implied case G8a	fcs Grid.G8a:module | ours agree
+explicit.implied case G8b	fcs Grid.G8aModule.G8b:module | ours reject Grid.G8a.G8b:type
+explicit.implied exception E	fcs Grid.G8aModule.G8bModule.E:type | ours decline
+explicit.implied exception G8a	fcs Grid.G8a:module | ours agree
+explicit.implied exception G8b	fcs Grid.G8aModule.G8b:module | ours reject Grid.G8a.G8b:type
+explicit.implied field F	fcs Grid.G8aModule.G8bModule.R.F:field | ours decline
+explicit.implied field G8a	fcs Grid.G8a:module | ours decline
+explicit.implied field G8b	fcs Grid.G8aModule.G8b:module | ours decline
+explicit.implied typed-case Cb	fcs Grid.G8aModule.G8bModule.U.Cb:unioncase | ours decline
+explicit.implied typed-case G8a	fcs Grid.G8a:module | ours agree
+explicit.implied typed-case G8b	fcs Grid.G8aModule.G8b:module | ours reject Grid.G8a.G8b:type
+explicit.implied typed-case U	fcs Grid.G8a.G8b.U:type | ours decline
+explicit.implied value G8a	fcs Grid.G8a:module | ours agree
+explicit.implied value G8b	fcs Grid.G8aModule.G8b:module | ours reject Grid.G8a.G8b:type
+explicit.implied value v	fcs Grid.G8aModule.G8b.v:member | ours decline
+explicit.implied.explicit case Ca	fcs Grid.G28aModule.G28bModule.G28cModule.U.Ca:unioncase | ours decline
+explicit.implied.explicit case G28a	fcs Grid.G28a:module | ours agree
+explicit.implied.explicit case G28b	fcs Grid.G28aModule.G28b:module | ours reject Grid.G28a.G28b:type
+explicit.implied.explicit case G28c	fcs Grid.G28aModule.G28bModule.G28c:module | ours decline
+explicit.implied.explicit exception E	fcs Grid.G28aModule.G28bModule.G28cModule.E:type | ours decline
+explicit.implied.explicit exception G28a	fcs Grid.G28a:module | ours agree
+explicit.implied.explicit exception G28b	fcs Grid.G28aModule.G28b:module | ours reject Grid.G28a.G28b:type
+explicit.implied.explicit exception G28c	fcs Grid.G28aModule.G28bModule.G28c:module | ours decline
+explicit.implied.explicit field F	fcs Grid.G28aModule.G28bModule.G28cModule.R.F:field | ours decline
+explicit.implied.explicit field G28a	fcs Grid.G28a:module | ours decline
+explicit.implied.explicit field G28b	fcs Grid.G28aModule.G28b:module | ours decline
+explicit.implied.explicit field G28c	fcs Grid.G28aModule.G28bModule.G28c:module | ours decline
+explicit.implied.explicit typed-case Cb	fcs Grid.G28aModule.G28bModule.G28cModule.U.Cb:unioncase | ours decline
+explicit.implied.explicit typed-case G28a	fcs Grid.G28a:module | ours agree
+explicit.implied.explicit typed-case G28b	fcs Grid.G28aModule.G28b:module | ours reject Grid.G28a.G28b:type
+explicit.implied.explicit typed-case G28c	fcs Grid.G28aModule.G28bModule.G28c:module | ours decline
+explicit.implied.explicit typed-case U	fcs Grid.G28a.G28b.G28c.U:type | ours decline
+explicit.implied.explicit value G28a	fcs Grid.G28a:module | ours agree
+explicit.implied.explicit value G28b	fcs Grid.G28aModule.G28b:module | ours reject Grid.G28a.G28b:type
+explicit.implied.explicit value G28c	fcs Grid.G28aModule.G28bModule.G28c:module | ours decline
+explicit.implied.explicit value v	fcs Grid.G28aModule.G28bModule.G28c.v:member | ours decline
+explicit.implied.implied case Ca	fcs Grid.G29aModule.G29bModule.G29cModule.U.Ca:unioncase | ours decline
+explicit.implied.implied case G29a	fcs Grid.G29a:module | ours agree
+explicit.implied.implied case G29b	fcs Grid.G29aModule.G29b:module | ours reject Grid.G29a.G29b:type
+explicit.implied.implied case G29c	fcs Grid.G29aModule.G29bModule.G29c:module | ours decline
+explicit.implied.implied exception E	fcs Grid.G29aModule.G29bModule.G29cModule.E:type | ours decline
+explicit.implied.implied exception G29a	fcs Grid.G29a:module | ours agree
+explicit.implied.implied exception G29b	fcs Grid.G29aModule.G29b:module | ours reject Grid.G29a.G29b:type
+explicit.implied.implied exception G29c	fcs Grid.G29aModule.G29bModule.G29c:module | ours decline
+explicit.implied.implied field F	fcs Grid.G29aModule.G29bModule.G29cModule.R.F:field | ours decline
+explicit.implied.implied field G29a	fcs Grid.G29a:module | ours decline
+explicit.implied.implied field G29b	fcs Grid.G29aModule.G29b:module | ours decline
+explicit.implied.implied field G29c	fcs Grid.G29aModule.G29bModule.G29c:module | ours decline
+explicit.implied.implied typed-case Cb	fcs Grid.G29aModule.G29bModule.G29cModule.U.Cb:unioncase | ours decline
+explicit.implied.implied typed-case G29a	fcs Grid.G29a:module | ours agree
+explicit.implied.implied typed-case G29b	fcs Grid.G29aModule.G29b:module | ours reject Grid.G29a.G29b:type
+explicit.implied.implied typed-case G29c	fcs Grid.G29aModule.G29bModule.G29c:module | ours decline
+explicit.implied.implied typed-case U	fcs Grid.G29a.G29b.G29c.U:type | ours decline
+explicit.implied.implied value G29a	fcs Grid.G29a:module | ours agree
+explicit.implied.implied value G29b	fcs Grid.G29aModule.G29b:module | ours reject Grid.G29a.G29b:type
+explicit.implied.implied value G29c	fcs Grid.G29aModule.G29bModule.G29c:module | ours decline
+explicit.implied.implied value v	fcs Grid.G29aModule.G29bModule.G29c.v:member | ours decline
+explicit.implied.plain case Ca	fcs Grid.G27aModule.G27bModule.G27c.U.Ca:unioncase | ours decline
+explicit.implied.plain case G27a	fcs Grid.G27a:module | ours agree
+explicit.implied.plain case G27b	fcs Grid.G27aModule.G27b:module | ours reject Grid.G27a.G27b:type
+explicit.implied.plain case G27c	fcs Grid.G27aModule.G27bModule.G27c:module | ours decline
+explicit.implied.plain exception E	fcs Grid.G27aModule.G27bModule.G27c.E:type | ours decline
+explicit.implied.plain exception G27a	fcs Grid.G27a:module | ours agree
+explicit.implied.plain exception G27b	fcs Grid.G27aModule.G27b:module | ours reject Grid.G27a.G27b:type
+explicit.implied.plain exception G27c	fcs Grid.G27aModule.G27bModule.G27c:module | ours decline
+explicit.implied.plain field F	fcs Grid.G27aModule.G27bModule.G27c.R.F:field | ours decline
+explicit.implied.plain field G27a	fcs Grid.G27a:module | ours decline
+explicit.implied.plain field G27b	fcs Grid.G27aModule.G27b:module | ours decline
+explicit.implied.plain field G27c	fcs Grid.G27aModule.G27bModule.G27c:module | ours decline
+explicit.implied.plain typed-case Cb	fcs Grid.G27aModule.G27bModule.G27c.U.Cb:unioncase | ours decline
+explicit.implied.plain typed-case G27a	fcs Grid.G27a:module | ours agree
+explicit.implied.plain typed-case G27b	fcs Grid.G27aModule.G27b:module | ours reject Grid.G27a.G27b:type
+explicit.implied.plain typed-case G27c	fcs Grid.G27aModule.G27bModule.G27c:module | ours decline
+explicit.implied.plain typed-case U	fcs Grid.G27a.G27b.G27c.U:type | ours decline
+explicit.implied.plain value G27a	fcs Grid.G27a:module | ours agree
+explicit.implied.plain value G27b	fcs Grid.G27aModule.G27b:module | ours reject Grid.G27a.G27b:type
+explicit.implied.plain value G27c	fcs Grid.G27aModule.G27bModule.G27c:module | ours decline
+explicit.implied.plain value v	fcs Grid.G27aModule.G27bModule.G27c.v:member | ours decline
+explicit.plain case Ca	fcs Grid.G6aModule.G6b.U.Ca:unioncase | ours decline
+explicit.plain case G6a	fcs Grid.G6a:module | ours agree
+explicit.plain case G6b	fcs Grid.G6aModule.G6b:module | ours agree
+explicit.plain exception E	fcs Grid.G6aModule.G6b.E:type | ours reject Grid.G6a.G6b.E:type
+explicit.plain exception G6a	fcs Grid.G6a:module | ours decline
+explicit.plain exception G6b	fcs Grid.G6aModule.G6b:module | ours decline
+explicit.plain field F	fcs Grid.G6aModule.G6b.R.F:field | ours decline
+explicit.plain field G6a	fcs Grid.G6a:module | ours decline
+explicit.plain field G6b	fcs Grid.G6aModule.G6b:module | ours decline
+explicit.plain typed-case Cb	fcs Grid.G6aModule.G6b.U.Cb:unioncase | ours agree
+explicit.plain typed-case G6a	fcs Grid.G6a:module | ours agree
+explicit.plain typed-case G6b	fcs Grid.G6aModule.G6b:module | ours agree
+explicit.plain typed-case U	fcs Grid.G6a.G6b.U:type | ours agree
+explicit.plain value G6a	fcs Grid.G6a:module | ours agree
+explicit.plain value G6b	fcs Grid.G6aModule.G6b:module | ours agree
+explicit.plain value v	fcs Grid.G6aModule.G6b.v:member | ours agree
+explicit.plain.explicit case Ca	fcs Grid.G22aModule.G22b.G22cModule.U.Ca:unioncase | ours decline
+explicit.plain.explicit case G22a	fcs Grid.G22a:module | ours agree
+explicit.plain.explicit case G22b	fcs Grid.G22aModule.G22b:module | ours agree
+explicit.plain.explicit case G22c	fcs Grid.G22aModule.G22b.G22c:module | ours agree
+explicit.plain.explicit exception E	fcs Grid.G22aModule.G22b.G22cModule.E:type | ours reject Grid.G22a.G22b.G22c.E:type
+explicit.plain.explicit exception G22a	fcs Grid.G22a:module | ours decline
+explicit.plain.explicit exception G22b	fcs Grid.G22aModule.G22b:module | ours decline
+explicit.plain.explicit exception G22c	fcs Grid.G22aModule.G22b.G22c:module | ours decline
+explicit.plain.explicit field F	fcs Grid.G22aModule.G22b.G22cModule.R.F:field | ours decline
+explicit.plain.explicit field G22a	fcs Grid.G22a:module | ours decline
+explicit.plain.explicit field G22b	fcs Grid.G22aModule.G22b:module | ours decline
+explicit.plain.explicit field G22c	fcs Grid.G22aModule.G22b.G22c:module | ours decline
+explicit.plain.explicit typed-case Cb	fcs Grid.G22aModule.G22b.G22cModule.U.Cb:unioncase | ours agree
+explicit.plain.explicit typed-case G22a	fcs Grid.G22a:module | ours agree
+explicit.plain.explicit typed-case G22b	fcs Grid.G22aModule.G22b:module | ours agree
+explicit.plain.explicit typed-case G22c	fcs Grid.G22aModule.G22b.G22c:module | ours agree
+explicit.plain.explicit typed-case U	fcs Grid.G22a.G22b.G22c.U:type | ours agree
+explicit.plain.explicit value G22a	fcs Grid.G22a:module | ours agree
+explicit.plain.explicit value G22b	fcs Grid.G22aModule.G22b:module | ours agree
+explicit.plain.explicit value G22c	fcs Grid.G22aModule.G22b.G22c:module | ours agree
+explicit.plain.explicit value v	fcs Grid.G22aModule.G22b.G22c.v:member | ours agree
+explicit.plain.implied case Ca	fcs Grid.G23aModule.G23b.G23cModule.U.Ca:unioncase | ours decline
+explicit.plain.implied case G23a	fcs Grid.G23a:module | ours agree
+explicit.plain.implied case G23b	fcs Grid.G23aModule.G23b:module | ours agree
+explicit.plain.implied case G23c	fcs Grid.G23aModule.G23b.G23c:module | ours reject Grid.G23a.G23b.G23c:type
+explicit.plain.implied exception E	fcs Grid.G23aModule.G23b.G23cModule.E:type | ours decline
+explicit.plain.implied exception G23a	fcs Grid.G23a:module | ours agree
+explicit.plain.implied exception G23b	fcs Grid.G23aModule.G23b:module | ours agree
+explicit.plain.implied exception G23c	fcs Grid.G23aModule.G23b.G23c:module | ours reject Grid.G23a.G23b.G23c:type
+explicit.plain.implied field F	fcs Grid.G23aModule.G23b.G23cModule.R.F:field | ours decline
+explicit.plain.implied field G23a	fcs Grid.G23a:module | ours decline
+explicit.plain.implied field G23b	fcs Grid.G23aModule.G23b:module | ours decline
+explicit.plain.implied field G23c	fcs Grid.G23aModule.G23b.G23c:module | ours decline
+explicit.plain.implied typed-case Cb	fcs Grid.G23aModule.G23b.G23cModule.U.Cb:unioncase | ours decline
+explicit.plain.implied typed-case G23a	fcs Grid.G23a:module | ours agree
+explicit.plain.implied typed-case G23b	fcs Grid.G23aModule.G23b:module | ours agree
+explicit.plain.implied typed-case G23c	fcs Grid.G23aModule.G23b.G23c:module | ours reject Grid.G23a.G23b.G23c:type
+explicit.plain.implied typed-case U	fcs Grid.G23a.G23b.G23c.U:type | ours decline
+explicit.plain.implied value G23a	fcs Grid.G23a:module | ours agree
+explicit.plain.implied value G23b	fcs Grid.G23aModule.G23b:module | ours agree
+explicit.plain.implied value G23c	fcs Grid.G23aModule.G23b.G23c:module | ours reject Grid.G23a.G23b.G23c:type
+explicit.plain.implied value v	fcs Grid.G23aModule.G23b.G23c.v:member | ours decline
+explicit.plain.plain case Ca	fcs Grid.G21aModule.G21b.G21c.U.Ca:unioncase | ours decline
+explicit.plain.plain case G21a	fcs Grid.G21a:module | ours agree
+explicit.plain.plain case G21b	fcs Grid.G21aModule.G21b:module | ours agree
+explicit.plain.plain case G21c	fcs Grid.G21aModule.G21b.G21c:module | ours agree
+explicit.plain.plain exception E	fcs Grid.G21aModule.G21b.G21c.E:type | ours reject Grid.G21a.G21b.G21c.E:type
+explicit.plain.plain exception G21a	fcs Grid.G21a:module | ours decline
+explicit.plain.plain exception G21b	fcs Grid.G21aModule.G21b:module | ours decline
+explicit.plain.plain exception G21c	fcs Grid.G21aModule.G21b.G21c:module | ours decline
+explicit.plain.plain field F	fcs Grid.G21aModule.G21b.G21c.R.F:field | ours decline
+explicit.plain.plain field G21a	fcs Grid.G21a:module | ours decline
+explicit.plain.plain field G21b	fcs Grid.G21aModule.G21b:module | ours decline
+explicit.plain.plain field G21c	fcs Grid.G21aModule.G21b.G21c:module | ours decline
+explicit.plain.plain typed-case Cb	fcs Grid.G21aModule.G21b.G21c.U.Cb:unioncase | ours agree
+explicit.plain.plain typed-case G21a	fcs Grid.G21a:module | ours agree
+explicit.plain.plain typed-case G21b	fcs Grid.G21aModule.G21b:module | ours agree
+explicit.plain.plain typed-case G21c	fcs Grid.G21aModule.G21b.G21c:module | ours agree
+explicit.plain.plain typed-case U	fcs Grid.G21a.G21b.G21c.U:type | ours agree
+explicit.plain.plain value G21a	fcs Grid.G21a:module | ours agree
+explicit.plain.plain value G21b	fcs Grid.G21aModule.G21b:module | ours agree
+explicit.plain.plain value G21c	fcs Grid.G21aModule.G21b.G21c:module | ours agree
+explicit.plain.plain value v	fcs Grid.G21aModule.G21b.G21c.v:member | ours agree
+implied case Ca	fcs Grid.G2aModule.U.Ca:unioncase | ours decline
+implied case G2a	fcs Grid.G2a:module | ours agree
+implied exception E	fcs Grid.G2aModule.E:type | ours reject Grid.G2a.E:type
+implied exception G2a	fcs Grid.G2a:module | ours decline
+implied field F	fcs Grid.G2aModule.R.F:field | ours decline
+implied field G2a	fcs Grid.G2a:module | ours decline
+implied typed-case Cb	fcs Grid.G2aModule.U.Cb:unioncase | ours agree
+implied typed-case G2a	fcs Grid.G2a:module | ours agree
+implied typed-case U	fcs Grid.G2a.U:type | ours agree
+implied value G2a	fcs Grid.G2a:module | ours agree
+implied value v	fcs Grid.G2a.v:member | ours agree
+implied.explicit case Ca	fcs Grid.G10aModule.G10bModule.U.Ca:unioncase | ours decline
+implied.explicit case G10a	fcs Grid.G10a:module | ours agree
+implied.explicit case G10b	fcs Grid.G10aModule.G10b:module | ours agree
+implied.explicit exception E	fcs Grid.G10aModule.G10bModule.E:type | ours reject Grid.G10a.G10b.E:type
+implied.explicit exception G10a	fcs Grid.G10a:module | ours decline
+implied.explicit exception G10b	fcs Grid.G10aModule.G10b:module | ours decline
+implied.explicit field F	fcs Grid.G10aModule.G10bModule.R.F:field | ours decline
+implied.explicit field G10a	fcs Grid.G10a:module | ours decline
+implied.explicit field G10b	fcs Grid.G10aModule.G10b:module | ours decline
+implied.explicit typed-case Cb	fcs Grid.G10aModule.G10bModule.U.Cb:unioncase | ours agree
+implied.explicit typed-case G10a	fcs Grid.G10a:module | ours agree
+implied.explicit typed-case G10b	fcs Grid.G10aModule.G10b:module | ours agree
+implied.explicit typed-case U	fcs Grid.G10a.G10b.U:type | ours agree
+implied.explicit value G10a	fcs Grid.G10a:module | ours agree
+implied.explicit value G10b	fcs Grid.G10aModule.G10b:module | ours agree
+implied.explicit value v	fcs Grid.G10aModule.G10b.v:member | ours agree
+implied.explicit.explicit case Ca	fcs Grid.G34aModule.G34bModule.G34cModule.U.Ca:unioncase | ours decline
+implied.explicit.explicit case G34a	fcs Grid.G34a:module | ours agree
+implied.explicit.explicit case G34b	fcs Grid.G34aModule.G34b:module | ours agree
+implied.explicit.explicit case G34c	fcs Grid.G34aModule.G34bModule.G34c:module | ours agree
+implied.explicit.explicit exception E	fcs Grid.G34aModule.G34bModule.G34cModule.E:type | ours reject Grid.G34a.G34b.G34c.E:type
+implied.explicit.explicit exception G34a	fcs Grid.G34a:module | ours decline
+implied.explicit.explicit exception G34b	fcs Grid.G34aModule.G34b:module | ours decline
+implied.explicit.explicit exception G34c	fcs Grid.G34aModule.G34bModule.G34c:module | ours decline
+implied.explicit.explicit field F	fcs Grid.G34aModule.G34bModule.G34cModule.R.F:field | ours decline
+implied.explicit.explicit field G34a	fcs Grid.G34a:module | ours decline
+implied.explicit.explicit field G34b	fcs Grid.G34aModule.G34b:module | ours decline
+implied.explicit.explicit field G34c	fcs Grid.G34aModule.G34bModule.G34c:module | ours decline
+implied.explicit.explicit typed-case Cb	fcs Grid.G34aModule.G34bModule.G34cModule.U.Cb:unioncase | ours agree
+implied.explicit.explicit typed-case G34a	fcs Grid.G34a:module | ours agree
+implied.explicit.explicit typed-case G34b	fcs Grid.G34aModule.G34b:module | ours agree
+implied.explicit.explicit typed-case G34c	fcs Grid.G34aModule.G34bModule.G34c:module | ours agree
+implied.explicit.explicit typed-case U	fcs Grid.G34a.G34b.G34c.U:type | ours agree
+implied.explicit.explicit value G34a	fcs Grid.G34a:module | ours agree
+implied.explicit.explicit value G34b	fcs Grid.G34aModule.G34b:module | ours agree
+implied.explicit.explicit value G34c	fcs Grid.G34aModule.G34bModule.G34c:module | ours agree
+implied.explicit.explicit value v	fcs Grid.G34aModule.G34bModule.G34c.v:member | ours agree
+implied.explicit.implied case Ca	fcs Grid.G35aModule.G35bModule.G35cModule.U.Ca:unioncase | ours decline
+implied.explicit.implied case G35a	fcs Grid.G35a:module | ours agree
+implied.explicit.implied case G35b	fcs Grid.G35aModule.G35b:module | ours agree
+implied.explicit.implied case G35c	fcs Grid.G35aModule.G35bModule.G35c:module | ours reject Grid.G35a.G35b.G35c:type
+implied.explicit.implied exception E	fcs Grid.G35aModule.G35bModule.G35cModule.E:type | ours decline
+implied.explicit.implied exception G35a	fcs Grid.G35a:module | ours agree
+implied.explicit.implied exception G35b	fcs Grid.G35aModule.G35b:module | ours agree
+implied.explicit.implied exception G35c	fcs Grid.G35aModule.G35bModule.G35c:module | ours reject Grid.G35a.G35b.G35c:type
+implied.explicit.implied field F	fcs Grid.G35aModule.G35bModule.G35cModule.R.F:field | ours decline
+implied.explicit.implied field G35a	fcs Grid.G35a:module | ours decline
+implied.explicit.implied field G35b	fcs Grid.G35aModule.G35b:module | ours decline
+implied.explicit.implied field G35c	fcs Grid.G35aModule.G35bModule.G35c:module | ours decline
+implied.explicit.implied typed-case Cb	fcs Grid.G35aModule.G35bModule.G35cModule.U.Cb:unioncase | ours decline
+implied.explicit.implied typed-case G35a	fcs Grid.G35a:module | ours agree
+implied.explicit.implied typed-case G35b	fcs Grid.G35aModule.G35b:module | ours agree
+implied.explicit.implied typed-case G35c	fcs Grid.G35aModule.G35bModule.G35c:module | ours reject Grid.G35a.G35b.G35c:type
+implied.explicit.implied typed-case U	fcs Grid.G35a.G35b.G35c.U:type | ours decline
+implied.explicit.implied value G35a	fcs Grid.G35a:module | ours agree
+implied.explicit.implied value G35b	fcs Grid.G35aModule.G35b:module | ours agree
+implied.explicit.implied value G35c	fcs Grid.G35aModule.G35bModule.G35c:module | ours reject Grid.G35a.G35b.G35c:type
+implied.explicit.implied value v	fcs Grid.G35aModule.G35bModule.G35c.v:member | ours decline
+implied.explicit.plain case Ca	fcs Grid.G33aModule.G33bModule.G33c.U.Ca:unioncase | ours decline
+implied.explicit.plain case G33a	fcs Grid.G33a:module | ours agree
+implied.explicit.plain case G33b	fcs Grid.G33aModule.G33b:module | ours agree
+implied.explicit.plain case G33c	fcs Grid.G33aModule.G33bModule.G33c:module | ours agree
+implied.explicit.plain exception E	fcs Grid.G33aModule.G33bModule.G33c.E:type | ours reject Grid.G33a.G33b.G33c.E:type
+implied.explicit.plain exception G33a	fcs Grid.G33a:module | ours decline
+implied.explicit.plain exception G33b	fcs Grid.G33aModule.G33b:module | ours decline
+implied.explicit.plain exception G33c	fcs Grid.G33aModule.G33bModule.G33c:module | ours decline
+implied.explicit.plain field F	fcs Grid.G33aModule.G33bModule.G33c.R.F:field | ours decline
+implied.explicit.plain field G33a	fcs Grid.G33a:module | ours decline
+implied.explicit.plain field G33b	fcs Grid.G33aModule.G33b:module | ours decline
+implied.explicit.plain field G33c	fcs Grid.G33aModule.G33bModule.G33c:module | ours decline
+implied.explicit.plain typed-case Cb	fcs Grid.G33aModule.G33bModule.G33c.U.Cb:unioncase | ours agree
+implied.explicit.plain typed-case G33a	fcs Grid.G33a:module | ours agree
+implied.explicit.plain typed-case G33b	fcs Grid.G33aModule.G33b:module | ours agree
+implied.explicit.plain typed-case G33c	fcs Grid.G33aModule.G33bModule.G33c:module | ours agree
+implied.explicit.plain typed-case U	fcs Grid.G33a.G33b.G33c.U:type | ours agree
+implied.explicit.plain value G33a	fcs Grid.G33a:module | ours agree
+implied.explicit.plain value G33b	fcs Grid.G33aModule.G33b:module | ours agree
+implied.explicit.plain value G33c	fcs Grid.G33aModule.G33bModule.G33c:module | ours agree
+implied.explicit.plain value v	fcs Grid.G33aModule.G33bModule.G33c.v:member | ours agree
+implied.implied case Ca	fcs Grid.G11aModule.G11bModule.U.Ca:unioncase | ours decline
+implied.implied case G11a	fcs Grid.G11a:module | ours agree
+implied.implied case G11b	fcs Grid.G11aModule.G11b:module | ours reject Grid.G11a.G11b:type
+implied.implied exception E	fcs Grid.G11aModule.G11bModule.E:type | ours decline
+implied.implied exception G11a	fcs Grid.G11a:module | ours agree
+implied.implied exception G11b	fcs Grid.G11aModule.G11b:module | ours reject Grid.G11a.G11b:type
+implied.implied field F	fcs Grid.G11aModule.G11bModule.R.F:field | ours decline
+implied.implied field G11a	fcs Grid.G11a:module | ours decline
+implied.implied field G11b	fcs Grid.G11aModule.G11b:module | ours decline
+implied.implied typed-case Cb	fcs Grid.G11aModule.G11bModule.U.Cb:unioncase | ours decline
+implied.implied typed-case G11a	fcs Grid.G11a:module | ours agree
+implied.implied typed-case G11b	fcs Grid.G11aModule.G11b:module | ours reject Grid.G11a.G11b:type
+implied.implied typed-case U	fcs Grid.G11a.G11b.U:type | ours decline
+implied.implied value G11a	fcs Grid.G11a:module | ours agree
+implied.implied value G11b	fcs Grid.G11aModule.G11b:module | ours reject Grid.G11a.G11b:type
+implied.implied value v	fcs Grid.G11aModule.G11b.v:member | ours decline
+implied.implied.explicit case Ca	fcs Grid.G37aModule.G37bModule.G37cModule.U.Ca:unioncase | ours decline
+implied.implied.explicit case G37a	fcs Grid.G37a:module | ours agree
+implied.implied.explicit case G37b	fcs Grid.G37aModule.G37b:module | ours reject Grid.G37a.G37b:type
+implied.implied.explicit case G37c	fcs Grid.G37aModule.G37bModule.G37c:module | ours decline
+implied.implied.explicit exception E	fcs Grid.G37aModule.G37bModule.G37cModule.E:type | ours decline
+implied.implied.explicit exception G37a	fcs Grid.G37a:module | ours agree
+implied.implied.explicit exception G37b	fcs Grid.G37aModule.G37b:module | ours reject Grid.G37a.G37b:type
+implied.implied.explicit exception G37c	fcs Grid.G37aModule.G37bModule.G37c:module | ours decline
+implied.implied.explicit field F	fcs Grid.G37aModule.G37bModule.G37cModule.R.F:field | ours decline
+implied.implied.explicit field G37a	fcs Grid.G37a:module | ours decline
+implied.implied.explicit field G37b	fcs Grid.G37aModule.G37b:module | ours decline
+implied.implied.explicit field G37c	fcs Grid.G37aModule.G37bModule.G37c:module | ours decline
+implied.implied.explicit typed-case Cb	fcs Grid.G37aModule.G37bModule.G37cModule.U.Cb:unioncase | ours decline
+implied.implied.explicit typed-case G37a	fcs Grid.G37a:module | ours agree
+implied.implied.explicit typed-case G37b	fcs Grid.G37aModule.G37b:module | ours reject Grid.G37a.G37b:type
+implied.implied.explicit typed-case G37c	fcs Grid.G37aModule.G37bModule.G37c:module | ours decline
+implied.implied.explicit typed-case U	fcs Grid.G37a.G37b.G37c.U:type | ours decline
+implied.implied.explicit value G37a	fcs Grid.G37a:module | ours agree
+implied.implied.explicit value G37b	fcs Grid.G37aModule.G37b:module | ours reject Grid.G37a.G37b:type
+implied.implied.explicit value G37c	fcs Grid.G37aModule.G37bModule.G37c:module | ours decline
+implied.implied.explicit value v	fcs Grid.G37aModule.G37bModule.G37c.v:member | ours decline
+implied.implied.implied case Ca	fcs Grid.G38aModule.G38bModule.G38cModule.U.Ca:unioncase | ours decline
+implied.implied.implied case G38a	fcs Grid.G38a:module | ours agree
+implied.implied.implied case G38b	fcs Grid.G38aModule.G38b:module | ours reject Grid.G38a.G38b:type
+implied.implied.implied case G38c	fcs Grid.G38aModule.G38bModule.G38c:module | ours decline
+implied.implied.implied exception E	fcs Grid.G38aModule.G38bModule.G38cModule.E:type | ours decline
+implied.implied.implied exception G38a	fcs Grid.G38a:module | ours agree
+implied.implied.implied exception G38b	fcs Grid.G38aModule.G38b:module | ours reject Grid.G38a.G38b:type
+implied.implied.implied exception G38c	fcs Grid.G38aModule.G38bModule.G38c:module | ours decline
+implied.implied.implied field F	fcs Grid.G38aModule.G38bModule.G38cModule.R.F:field | ours decline
+implied.implied.implied field G38a	fcs Grid.G38a:module | ours decline
+implied.implied.implied field G38b	fcs Grid.G38aModule.G38b:module | ours decline
+implied.implied.implied field G38c	fcs Grid.G38aModule.G38bModule.G38c:module | ours decline
+implied.implied.implied typed-case Cb	fcs Grid.G38aModule.G38bModule.G38cModule.U.Cb:unioncase | ours decline
+implied.implied.implied typed-case G38a	fcs Grid.G38a:module | ours agree
+implied.implied.implied typed-case G38b	fcs Grid.G38aModule.G38b:module | ours reject Grid.G38a.G38b:type
+implied.implied.implied typed-case G38c	fcs Grid.G38aModule.G38bModule.G38c:module | ours decline
+implied.implied.implied typed-case U	fcs Grid.G38a.G38b.G38c.U:type | ours decline
+implied.implied.implied value G38a	fcs Grid.G38a:module | ours agree
+implied.implied.implied value G38b	fcs Grid.G38aModule.G38b:module | ours reject Grid.G38a.G38b:type
+implied.implied.implied value G38c	fcs Grid.G38aModule.G38bModule.G38c:module | ours decline
+implied.implied.implied value v	fcs Grid.G38aModule.G38bModule.G38c.v:member | ours decline
+implied.implied.plain case Ca	fcs Grid.G36aModule.G36bModule.G36c.U.Ca:unioncase | ours decline
+implied.implied.plain case G36a	fcs Grid.G36a:module | ours agree
+implied.implied.plain case G36b	fcs Grid.G36aModule.G36b:module | ours reject Grid.G36a.G36b:type
+implied.implied.plain case G36c	fcs Grid.G36aModule.G36bModule.G36c:module | ours decline
+implied.implied.plain exception E	fcs Grid.G36aModule.G36bModule.G36c.E:type | ours decline
+implied.implied.plain exception G36a	fcs Grid.G36a:module | ours agree
+implied.implied.plain exception G36b	fcs Grid.G36aModule.G36b:module | ours reject Grid.G36a.G36b:type
+implied.implied.plain exception G36c	fcs Grid.G36aModule.G36bModule.G36c:module | ours decline
+implied.implied.plain field F	fcs Grid.G36aModule.G36bModule.G36c.R.F:field | ours decline
+implied.implied.plain field G36a	fcs Grid.G36a:module | ours decline
+implied.implied.plain field G36b	fcs Grid.G36aModule.G36b:module | ours decline
+implied.implied.plain field G36c	fcs Grid.G36aModule.G36bModule.G36c:module | ours decline
+implied.implied.plain typed-case Cb	fcs Grid.G36aModule.G36bModule.G36c.U.Cb:unioncase | ours decline
+implied.implied.plain typed-case G36a	fcs Grid.G36a:module | ours agree
+implied.implied.plain typed-case G36b	fcs Grid.G36aModule.G36b:module | ours reject Grid.G36a.G36b:type
+implied.implied.plain typed-case G36c	fcs Grid.G36aModule.G36bModule.G36c:module | ours decline
+implied.implied.plain typed-case U	fcs Grid.G36a.G36b.G36c.U:type | ours decline
+implied.implied.plain value G36a	fcs Grid.G36a:module | ours agree
+implied.implied.plain value G36b	fcs Grid.G36aModule.G36b:module | ours reject Grid.G36a.G36b:type
+implied.implied.plain value G36c	fcs Grid.G36aModule.G36bModule.G36c:module | ours decline
+implied.implied.plain value v	fcs Grid.G36aModule.G36bModule.G36c.v:member | ours decline
+implied.plain case Ca	fcs Grid.G9aModule.G9b.U.Ca:unioncase | ours decline
+implied.plain case G9a	fcs Grid.G9a:module | ours agree
+implied.plain case G9b	fcs Grid.G9aModule.G9b:module | ours agree
+implied.plain exception E	fcs Grid.G9aModule.G9b.E:type | ours reject Grid.G9a.G9b.E:type
+implied.plain exception G9a	fcs Grid.G9a:module | ours decline
+implied.plain exception G9b	fcs Grid.G9aModule.G9b:module | ours decline
+implied.plain field F	fcs Grid.G9aModule.G9b.R.F:field | ours decline
+implied.plain field G9a	fcs Grid.G9a:module | ours decline
+implied.plain field G9b	fcs Grid.G9aModule.G9b:module | ours decline
+implied.plain typed-case Cb	fcs Grid.G9aModule.G9b.U.Cb:unioncase | ours agree
+implied.plain typed-case G9a	fcs Grid.G9a:module | ours agree
+implied.plain typed-case G9b	fcs Grid.G9aModule.G9b:module | ours agree
+implied.plain typed-case U	fcs Grid.G9a.G9b.U:type | ours agree
+implied.plain value G9a	fcs Grid.G9a:module | ours agree
+implied.plain value G9b	fcs Grid.G9aModule.G9b:module | ours agree
+implied.plain value v	fcs Grid.G9aModule.G9b.v:member | ours agree
+implied.plain.explicit case Ca	fcs Grid.G31aModule.G31b.G31cModule.U.Ca:unioncase | ours decline
+implied.plain.explicit case G31a	fcs Grid.G31a:module | ours agree
+implied.plain.explicit case G31b	fcs Grid.G31aModule.G31b:module | ours agree
+implied.plain.explicit case G31c	fcs Grid.G31aModule.G31b.G31c:module | ours agree
+implied.plain.explicit exception E	fcs Grid.G31aModule.G31b.G31cModule.E:type | ours reject Grid.G31a.G31b.G31c.E:type
+implied.plain.explicit exception G31a	fcs Grid.G31a:module | ours decline
+implied.plain.explicit exception G31b	fcs Grid.G31aModule.G31b:module | ours decline
+implied.plain.explicit exception G31c	fcs Grid.G31aModule.G31b.G31c:module | ours decline
+implied.plain.explicit field F	fcs Grid.G31aModule.G31b.G31cModule.R.F:field | ours decline
+implied.plain.explicit field G31a	fcs Grid.G31a:module | ours decline
+implied.plain.explicit field G31b	fcs Grid.G31aModule.G31b:module | ours decline
+implied.plain.explicit field G31c	fcs Grid.G31aModule.G31b.G31c:module | ours decline
+implied.plain.explicit typed-case Cb	fcs Grid.G31aModule.G31b.G31cModule.U.Cb:unioncase | ours agree
+implied.plain.explicit typed-case G31a	fcs Grid.G31a:module | ours agree
+implied.plain.explicit typed-case G31b	fcs Grid.G31aModule.G31b:module | ours agree
+implied.plain.explicit typed-case G31c	fcs Grid.G31aModule.G31b.G31c:module | ours agree
+implied.plain.explicit typed-case U	fcs Grid.G31a.G31b.G31c.U:type | ours agree
+implied.plain.explicit value G31a	fcs Grid.G31a:module | ours agree
+implied.plain.explicit value G31b	fcs Grid.G31aModule.G31b:module | ours agree
+implied.plain.explicit value G31c	fcs Grid.G31aModule.G31b.G31c:module | ours agree
+implied.plain.explicit value v	fcs Grid.G31aModule.G31b.G31c.v:member | ours agree
+implied.plain.implied case Ca	fcs Grid.G32aModule.G32b.G32cModule.U.Ca:unioncase | ours decline
+implied.plain.implied case G32a	fcs Grid.G32a:module | ours agree
+implied.plain.implied case G32b	fcs Grid.G32aModule.G32b:module | ours agree
+implied.plain.implied case G32c	fcs Grid.G32aModule.G32b.G32c:module | ours reject Grid.G32a.G32b.G32c:type
+implied.plain.implied exception E	fcs Grid.G32aModule.G32b.G32cModule.E:type | ours decline
+implied.plain.implied exception G32a	fcs Grid.G32a:module | ours agree
+implied.plain.implied exception G32b	fcs Grid.G32aModule.G32b:module | ours agree
+implied.plain.implied exception G32c	fcs Grid.G32aModule.G32b.G32c:module | ours reject Grid.G32a.G32b.G32c:type
+implied.plain.implied field F	fcs Grid.G32aModule.G32b.G32cModule.R.F:field | ours decline
+implied.plain.implied field G32a	fcs Grid.G32a:module | ours decline
+implied.plain.implied field G32b	fcs Grid.G32aModule.G32b:module | ours decline
+implied.plain.implied field G32c	fcs Grid.G32aModule.G32b.G32c:module | ours decline
+implied.plain.implied typed-case Cb	fcs Grid.G32aModule.G32b.G32cModule.U.Cb:unioncase | ours decline
+implied.plain.implied typed-case G32a	fcs Grid.G32a:module | ours agree
+implied.plain.implied typed-case G32b	fcs Grid.G32aModule.G32b:module | ours agree
+implied.plain.implied typed-case G32c	fcs Grid.G32aModule.G32b.G32c:module | ours reject Grid.G32a.G32b.G32c:type
+implied.plain.implied typed-case U	fcs Grid.G32a.G32b.G32c.U:type | ours decline
+implied.plain.implied value G32a	fcs Grid.G32a:module | ours agree
+implied.plain.implied value G32b	fcs Grid.G32aModule.G32b:module | ours agree
+implied.plain.implied value G32c	fcs Grid.G32aModule.G32b.G32c:module | ours reject Grid.G32a.G32b.G32c:type
+implied.plain.implied value v	fcs Grid.G32aModule.G32b.G32c.v:member | ours decline
+implied.plain.plain case Ca	fcs Grid.G30aModule.G30b.G30c.U.Ca:unioncase | ours decline
+implied.plain.plain case G30a	fcs Grid.G30a:module | ours agree
+implied.plain.plain case G30b	fcs Grid.G30aModule.G30b:module | ours agree
+implied.plain.plain case G30c	fcs Grid.G30aModule.G30b.G30c:module | ours agree
+implied.plain.plain exception E	fcs Grid.G30aModule.G30b.G30c.E:type | ours reject Grid.G30a.G30b.G30c.E:type
+implied.plain.plain exception G30a	fcs Grid.G30a:module | ours decline
+implied.plain.plain exception G30b	fcs Grid.G30aModule.G30b:module | ours decline
+implied.plain.plain exception G30c	fcs Grid.G30aModule.G30b.G30c:module | ours decline
+implied.plain.plain field F	fcs Grid.G30aModule.G30b.G30c.R.F:field | ours decline
+implied.plain.plain field G30a	fcs Grid.G30a:module | ours decline
+implied.plain.plain field G30b	fcs Grid.G30aModule.G30b:module | ours decline
+implied.plain.plain field G30c	fcs Grid.G30aModule.G30b.G30c:module | ours decline
+implied.plain.plain typed-case Cb	fcs Grid.G30aModule.G30b.G30c.U.Cb:unioncase | ours agree
+implied.plain.plain typed-case G30a	fcs Grid.G30a:module | ours agree
+implied.plain.plain typed-case G30b	fcs Grid.G30aModule.G30b:module | ours agree
+implied.plain.plain typed-case G30c	fcs Grid.G30aModule.G30b.G30c:module | ours agree
+implied.plain.plain typed-case U	fcs Grid.G30a.G30b.G30c.U:type | ours agree
+implied.plain.plain value G30a	fcs Grid.G30a:module | ours agree
+implied.plain.plain value G30b	fcs Grid.G30aModule.G30b:module | ours agree
+implied.plain.plain value G30c	fcs Grid.G30aModule.G30b.G30c:module | ours agree
+implied.plain.plain value v	fcs Grid.G30aModule.G30b.G30c.v:member | ours agree
+plain case Ca	fcs Grid.G0a.U.Ca:unioncase | ours decline
+plain case G0a	fcs Grid.G0a:module | ours agree
+plain exception E	fcs Grid.G0a.E:type | ours agree
+plain exception G0a	fcs Grid.G0a:module | ours decline
+plain field F	fcs Grid.G0a.R.F:field | ours decline
+plain field G0a	fcs Grid.G0a:module | ours decline
+plain typed-case Cb	fcs Grid.G0a.U.Cb:unioncase | ours agree
+plain typed-case G0a	fcs Grid.G0a:module | ours agree
+plain typed-case U	fcs Grid.G0a.U:type | ours agree
+plain value G0a	fcs Grid.G0a:module | ours agree
+plain value v	fcs Grid.G0a.v:member | ours agree
+plain.explicit case Ca	fcs Grid.G4a.G4bModule.U.Ca:unioncase | ours decline
+plain.explicit case G4a	fcs Grid.G4a:module | ours agree
+plain.explicit case G4b	fcs Grid.G4a.G4b:module | ours agree
+plain.explicit exception E	fcs Grid.G4a.G4bModule.E:type | ours reject Grid.G4a.G4b.E:type
+plain.explicit exception G4a	fcs Grid.G4a:module | ours decline
+plain.explicit exception G4b	fcs Grid.G4a.G4b:module | ours decline
+plain.explicit field F	fcs Grid.G4a.G4bModule.R.F:field | ours decline
+plain.explicit field G4a	fcs Grid.G4a:module | ours decline
+plain.explicit field G4b	fcs Grid.G4a.G4b:module | ours decline
+plain.explicit typed-case Cb	fcs Grid.G4a.G4bModule.U.Cb:unioncase | ours agree
+plain.explicit typed-case G4a	fcs Grid.G4a:module | ours agree
+plain.explicit typed-case G4b	fcs Grid.G4a.G4b:module | ours agree
+plain.explicit typed-case U	fcs Grid.G4a.G4b.U:type | ours agree
+plain.explicit value G4a	fcs Grid.G4a:module | ours agree
+plain.explicit value G4b	fcs Grid.G4a.G4b:module | ours agree
+plain.explicit value v	fcs Grid.G4a.G4b.v:member | ours agree
+plain.explicit.explicit case Ca	fcs Grid.G16a.G16bModule.G16cModule.U.Ca:unioncase | ours decline
+plain.explicit.explicit case G16a	fcs Grid.G16a:module | ours agree
+plain.explicit.explicit case G16b	fcs Grid.G16a.G16b:module | ours agree
+plain.explicit.explicit case G16c	fcs Grid.G16a.G16bModule.G16c:module | ours agree
+plain.explicit.explicit exception E	fcs Grid.G16a.G16bModule.G16cModule.E:type | ours reject Grid.G16a.G16b.G16c.E:type
+plain.explicit.explicit exception G16a	fcs Grid.G16a:module | ours decline
+plain.explicit.explicit exception G16b	fcs Grid.G16a.G16b:module | ours decline
+plain.explicit.explicit exception G16c	fcs Grid.G16a.G16bModule.G16c:module | ours decline
+plain.explicit.explicit field F	fcs Grid.G16a.G16bModule.G16cModule.R.F:field | ours decline
+plain.explicit.explicit field G16a	fcs Grid.G16a:module | ours decline
+plain.explicit.explicit field G16b	fcs Grid.G16a.G16b:module | ours decline
+plain.explicit.explicit field G16c	fcs Grid.G16a.G16bModule.G16c:module | ours decline
+plain.explicit.explicit typed-case Cb	fcs Grid.G16a.G16bModule.G16cModule.U.Cb:unioncase | ours agree
+plain.explicit.explicit typed-case G16a	fcs Grid.G16a:module | ours agree
+plain.explicit.explicit typed-case G16b	fcs Grid.G16a.G16b:module | ours agree
+plain.explicit.explicit typed-case G16c	fcs Grid.G16a.G16bModule.G16c:module | ours agree
+plain.explicit.explicit typed-case U	fcs Grid.G16a.G16b.G16c.U:type | ours agree
+plain.explicit.explicit value G16a	fcs Grid.G16a:module | ours agree
+plain.explicit.explicit value G16b	fcs Grid.G16a.G16b:module | ours agree
+plain.explicit.explicit value G16c	fcs Grid.G16a.G16bModule.G16c:module | ours agree
+plain.explicit.explicit value v	fcs Grid.G16a.G16bModule.G16c.v:member | ours agree
+plain.explicit.implied case Ca	fcs Grid.G17a.G17bModule.G17cModule.U.Ca:unioncase | ours decline
+plain.explicit.implied case G17a	fcs Grid.G17a:module | ours agree
+plain.explicit.implied case G17b	fcs Grid.G17a.G17b:module | ours agree
+plain.explicit.implied case G17c	fcs Grid.G17a.G17bModule.G17c:module | ours reject Grid.G17a.G17b.G17c:type
+plain.explicit.implied exception E	fcs Grid.G17a.G17bModule.G17cModule.E:type | ours decline
+plain.explicit.implied exception G17a	fcs Grid.G17a:module | ours agree
+plain.explicit.implied exception G17b	fcs Grid.G17a.G17b:module | ours agree
+plain.explicit.implied exception G17c	fcs Grid.G17a.G17bModule.G17c:module | ours reject Grid.G17a.G17b.G17c:type
+plain.explicit.implied field F	fcs Grid.G17a.G17bModule.G17cModule.R.F:field | ours decline
+plain.explicit.implied field G17a	fcs Grid.G17a:module | ours decline
+plain.explicit.implied field G17b	fcs Grid.G17a.G17b:module | ours decline
+plain.explicit.implied field G17c	fcs Grid.G17a.G17bModule.G17c:module | ours decline
+plain.explicit.implied typed-case Cb	fcs Grid.G17a.G17bModule.G17cModule.U.Cb:unioncase | ours decline
+plain.explicit.implied typed-case G17a	fcs Grid.G17a:module | ours agree
+plain.explicit.implied typed-case G17b	fcs Grid.G17a.G17b:module | ours agree
+plain.explicit.implied typed-case G17c	fcs Grid.G17a.G17bModule.G17c:module | ours reject Grid.G17a.G17b.G17c:type
+plain.explicit.implied typed-case U	fcs Grid.G17a.G17b.G17c.U:type | ours decline
+plain.explicit.implied value G17a	fcs Grid.G17a:module | ours agree
+plain.explicit.implied value G17b	fcs Grid.G17a.G17b:module | ours agree
+plain.explicit.implied value G17c	fcs Grid.G17a.G17bModule.G17c:module | ours reject Grid.G17a.G17b.G17c:type
+plain.explicit.implied value v	fcs Grid.G17a.G17bModule.G17c.v:member | ours decline
+plain.explicit.plain case Ca	fcs Grid.G15a.G15bModule.G15c.U.Ca:unioncase | ours decline
+plain.explicit.plain case G15a	fcs Grid.G15a:module | ours agree
+plain.explicit.plain case G15b	fcs Grid.G15a.G15b:module | ours agree
+plain.explicit.plain case G15c	fcs Grid.G15a.G15bModule.G15c:module | ours agree
+plain.explicit.plain exception E	fcs Grid.G15a.G15bModule.G15c.E:type | ours reject Grid.G15a.G15b.G15c.E:type
+plain.explicit.plain exception G15a	fcs Grid.G15a:module | ours decline
+plain.explicit.plain exception G15b	fcs Grid.G15a.G15b:module | ours decline
+plain.explicit.plain exception G15c	fcs Grid.G15a.G15bModule.G15c:module | ours decline
+plain.explicit.plain field F	fcs Grid.G15a.G15bModule.G15c.R.F:field | ours decline
+plain.explicit.plain field G15a	fcs Grid.G15a:module | ours decline
+plain.explicit.plain field G15b	fcs Grid.G15a.G15b:module | ours decline
+plain.explicit.plain field G15c	fcs Grid.G15a.G15bModule.G15c:module | ours decline
+plain.explicit.plain typed-case Cb	fcs Grid.G15a.G15bModule.G15c.U.Cb:unioncase | ours agree
+plain.explicit.plain typed-case G15a	fcs Grid.G15a:module | ours agree
+plain.explicit.plain typed-case G15b	fcs Grid.G15a.G15b:module | ours agree
+plain.explicit.plain typed-case G15c	fcs Grid.G15a.G15bModule.G15c:module | ours agree
+plain.explicit.plain typed-case U	fcs Grid.G15a.G15b.G15c.U:type | ours agree
+plain.explicit.plain value G15a	fcs Grid.G15a:module | ours agree
+plain.explicit.plain value G15b	fcs Grid.G15a.G15b:module | ours agree
+plain.explicit.plain value G15c	fcs Grid.G15a.G15bModule.G15c:module | ours agree
+plain.explicit.plain value v	fcs Grid.G15a.G15bModule.G15c.v:member | ours agree
+plain.implied case Ca	fcs Grid.G5a.G5bModule.U.Ca:unioncase | ours decline
+plain.implied case G5a	fcs Grid.G5a:module | ours agree
+plain.implied case G5b	fcs Grid.G5a.G5b:module | ours reject Grid.G5a.G5b:type
+plain.implied exception E	fcs Grid.G5a.G5bModule.E:type | ours decline
+plain.implied exception G5a	fcs Grid.G5a:module | ours agree
+plain.implied exception G5b	fcs Grid.G5a.G5b:module | ours reject Grid.G5a.G5b:type
+plain.implied field F	fcs Grid.G5a.G5bModule.R.F:field | ours decline
+plain.implied field G5a	fcs Grid.G5a:module | ours decline
+plain.implied field G5b	fcs Grid.G5a.G5b:module | ours decline
+plain.implied typed-case Cb	fcs Grid.G5a.G5bModule.U.Cb:unioncase | ours decline
+plain.implied typed-case G5a	fcs Grid.G5a:module | ours agree
+plain.implied typed-case G5b	fcs Grid.G5a.G5b:module | ours reject Grid.G5a.G5b:type
+plain.implied typed-case U	fcs Grid.G5a.G5b.U:type | ours decline
+plain.implied value G5a	fcs Grid.G5a:module | ours agree
+plain.implied value G5b	fcs Grid.G5a.G5b:module | ours reject Grid.G5a.G5b:type
+plain.implied value v	fcs Grid.G5a.G5b.v:member | ours decline
+plain.implied.explicit case Ca	fcs Grid.G19a.G19bModule.G19cModule.U.Ca:unioncase | ours decline
+plain.implied.explicit case G19a	fcs Grid.G19a:module | ours agree
+plain.implied.explicit case G19b	fcs Grid.G19a.G19b:module | ours reject Grid.G19a.G19b:type
+plain.implied.explicit case G19c	fcs Grid.G19a.G19bModule.G19c:module | ours decline
+plain.implied.explicit exception E	fcs Grid.G19a.G19bModule.G19cModule.E:type | ours decline
+plain.implied.explicit exception G19a	fcs Grid.G19a:module | ours agree
+plain.implied.explicit exception G19b	fcs Grid.G19a.G19b:module | ours reject Grid.G19a.G19b:type
+plain.implied.explicit exception G19c	fcs Grid.G19a.G19bModule.G19c:module | ours decline
+plain.implied.explicit field F	fcs Grid.G19a.G19bModule.G19cModule.R.F:field | ours decline
+plain.implied.explicit field G19a	fcs Grid.G19a:module | ours decline
+plain.implied.explicit field G19b	fcs Grid.G19a.G19b:module | ours decline
+plain.implied.explicit field G19c	fcs Grid.G19a.G19bModule.G19c:module | ours decline
+plain.implied.explicit typed-case Cb	fcs Grid.G19a.G19bModule.G19cModule.U.Cb:unioncase | ours decline
+plain.implied.explicit typed-case G19a	fcs Grid.G19a:module | ours agree
+plain.implied.explicit typed-case G19b	fcs Grid.G19a.G19b:module | ours reject Grid.G19a.G19b:type
+plain.implied.explicit typed-case G19c	fcs Grid.G19a.G19bModule.G19c:module | ours decline
+plain.implied.explicit typed-case U	fcs Grid.G19a.G19b.G19c.U:type | ours decline
+plain.implied.explicit value G19a	fcs Grid.G19a:module | ours agree
+plain.implied.explicit value G19b	fcs Grid.G19a.G19b:module | ours reject Grid.G19a.G19b:type
+plain.implied.explicit value G19c	fcs Grid.G19a.G19bModule.G19c:module | ours decline
+plain.implied.explicit value v	fcs Grid.G19a.G19bModule.G19c.v:member | ours decline
+plain.implied.implied case Ca	fcs Grid.G20a.G20bModule.G20cModule.U.Ca:unioncase | ours decline
+plain.implied.implied case G20a	fcs Grid.G20a:module | ours agree
+plain.implied.implied case G20b	fcs Grid.G20a.G20b:module | ours reject Grid.G20a.G20b:type
+plain.implied.implied case G20c	fcs Grid.G20a.G20bModule.G20c:module | ours decline
+plain.implied.implied exception E	fcs Grid.G20a.G20bModule.G20cModule.E:type | ours decline
+plain.implied.implied exception G20a	fcs Grid.G20a:module | ours agree
+plain.implied.implied exception G20b	fcs Grid.G20a.G20b:module | ours reject Grid.G20a.G20b:type
+plain.implied.implied exception G20c	fcs Grid.G20a.G20bModule.G20c:module | ours decline
+plain.implied.implied field F	fcs Grid.G20a.G20bModule.G20cModule.R.F:field | ours decline
+plain.implied.implied field G20a	fcs Grid.G20a:module | ours decline
+plain.implied.implied field G20b	fcs Grid.G20a.G20b:module | ours decline
+plain.implied.implied field G20c	fcs Grid.G20a.G20bModule.G20c:module | ours decline
+plain.implied.implied typed-case Cb	fcs Grid.G20a.G20bModule.G20cModule.U.Cb:unioncase | ours decline
+plain.implied.implied typed-case G20a	fcs Grid.G20a:module | ours agree
+plain.implied.implied typed-case G20b	fcs Grid.G20a.G20b:module | ours reject Grid.G20a.G20b:type
+plain.implied.implied typed-case G20c	fcs Grid.G20a.G20bModule.G20c:module | ours decline
+plain.implied.implied typed-case U	fcs Grid.G20a.G20b.G20c.U:type | ours decline
+plain.implied.implied value G20a	fcs Grid.G20a:module | ours agree
+plain.implied.implied value G20b	fcs Grid.G20a.G20b:module | ours reject Grid.G20a.G20b:type
+plain.implied.implied value G20c	fcs Grid.G20a.G20bModule.G20c:module | ours decline
+plain.implied.implied value v	fcs Grid.G20a.G20bModule.G20c.v:member | ours decline
+plain.implied.plain case Ca	fcs Grid.G18a.G18bModule.G18c.U.Ca:unioncase | ours decline
+plain.implied.plain case G18a	fcs Grid.G18a:module | ours agree
+plain.implied.plain case G18b	fcs Grid.G18a.G18b:module | ours reject Grid.G18a.G18b:type
+plain.implied.plain case G18c	fcs Grid.G18a.G18bModule.G18c:module | ours decline
+plain.implied.plain exception E	fcs Grid.G18a.G18bModule.G18c.E:type | ours decline
+plain.implied.plain exception G18a	fcs Grid.G18a:module | ours agree
+plain.implied.plain exception G18b	fcs Grid.G18a.G18b:module | ours reject Grid.G18a.G18b:type
+plain.implied.plain exception G18c	fcs Grid.G18a.G18bModule.G18c:module | ours decline
+plain.implied.plain field F	fcs Grid.G18a.G18bModule.G18c.R.F:field | ours decline
+plain.implied.plain field G18a	fcs Grid.G18a:module | ours decline
+plain.implied.plain field G18b	fcs Grid.G18a.G18b:module | ours decline
+plain.implied.plain field G18c	fcs Grid.G18a.G18bModule.G18c:module | ours decline
+plain.implied.plain typed-case Cb	fcs Grid.G18a.G18bModule.G18c.U.Cb:unioncase | ours decline
+plain.implied.plain typed-case G18a	fcs Grid.G18a:module | ours agree
+plain.implied.plain typed-case G18b	fcs Grid.G18a.G18b:module | ours reject Grid.G18a.G18b:type
+plain.implied.plain typed-case G18c	fcs Grid.G18a.G18bModule.G18c:module | ours decline
+plain.implied.plain typed-case U	fcs Grid.G18a.G18b.G18c.U:type | ours decline
+plain.implied.plain value G18a	fcs Grid.G18a:module | ours agree
+plain.implied.plain value G18b	fcs Grid.G18a.G18b:module | ours reject Grid.G18a.G18b:type
+plain.implied.plain value G18c	fcs Grid.G18a.G18bModule.G18c:module | ours decline
+plain.implied.plain value v	fcs Grid.G18a.G18bModule.G18c.v:member | ours decline
+plain.plain case Ca	fcs Grid.G3a.G3b.U.Ca:unioncase | ours decline
+plain.plain case G3a	fcs Grid.G3a:module | ours agree
+plain.plain case G3b	fcs Grid.G3a.G3b:module | ours agree
+plain.plain exception E	fcs Grid.G3a.G3b.E:type | ours agree
+plain.plain exception G3a	fcs Grid.G3a:module | ours decline
+plain.plain exception G3b	fcs Grid.G3a.G3b:module | ours decline
+plain.plain field F	fcs Grid.G3a.G3b.R.F:field | ours decline
+plain.plain field G3a	fcs Grid.G3a:module | ours decline
+plain.plain field G3b	fcs Grid.G3a.G3b:module | ours decline
+plain.plain typed-case Cb	fcs Grid.G3a.G3b.U.Cb:unioncase | ours agree
+plain.plain typed-case G3a	fcs Grid.G3a:module | ours agree
+plain.plain typed-case G3b	fcs Grid.G3a.G3b:module | ours agree
+plain.plain typed-case U	fcs Grid.G3a.G3b.U:type | ours agree
+plain.plain value G3a	fcs Grid.G3a:module | ours agree
+plain.plain value G3b	fcs Grid.G3a.G3b:module | ours agree
+plain.plain value v	fcs Grid.G3a.G3b.v:member | ours agree
+plain.plain.explicit case Ca	fcs Grid.G13a.G13b.G13cModule.U.Ca:unioncase | ours decline
+plain.plain.explicit case G13a	fcs Grid.G13a:module | ours agree
+plain.plain.explicit case G13b	fcs Grid.G13a.G13b:module | ours agree
+plain.plain.explicit case G13c	fcs Grid.G13a.G13b.G13c:module | ours agree
+plain.plain.explicit exception E	fcs Grid.G13a.G13b.G13cModule.E:type | ours reject Grid.G13a.G13b.G13c.E:type
+plain.plain.explicit exception G13a	fcs Grid.G13a:module | ours decline
+plain.plain.explicit exception G13b	fcs Grid.G13a.G13b:module | ours decline
+plain.plain.explicit exception G13c	fcs Grid.G13a.G13b.G13c:module | ours decline
+plain.plain.explicit field F	fcs Grid.G13a.G13b.G13cModule.R.F:field | ours decline
+plain.plain.explicit field G13a	fcs Grid.G13a:module | ours decline
+plain.plain.explicit field G13b	fcs Grid.G13a.G13b:module | ours decline
+plain.plain.explicit field G13c	fcs Grid.G13a.G13b.G13c:module | ours decline
+plain.plain.explicit typed-case Cb	fcs Grid.G13a.G13b.G13cModule.U.Cb:unioncase | ours agree
+plain.plain.explicit typed-case G13a	fcs Grid.G13a:module | ours agree
+plain.plain.explicit typed-case G13b	fcs Grid.G13a.G13b:module | ours agree
+plain.plain.explicit typed-case G13c	fcs Grid.G13a.G13b.G13c:module | ours agree
+plain.plain.explicit typed-case U	fcs Grid.G13a.G13b.G13c.U:type | ours agree
+plain.plain.explicit value G13a	fcs Grid.G13a:module | ours agree
+plain.plain.explicit value G13b	fcs Grid.G13a.G13b:module | ours agree
+plain.plain.explicit value G13c	fcs Grid.G13a.G13b.G13c:module | ours agree
+plain.plain.explicit value v	fcs Grid.G13a.G13b.G13c.v:member | ours agree
+plain.plain.implied case Ca	fcs Grid.G14a.G14b.G14cModule.U.Ca:unioncase | ours decline
+plain.plain.implied case G14a	fcs Grid.G14a:module | ours agree
+plain.plain.implied case G14b	fcs Grid.G14a.G14b:module | ours agree
+plain.plain.implied case G14c	fcs Grid.G14a.G14b.G14c:module | ours reject Grid.G14a.G14b.G14c:type
+plain.plain.implied exception E	fcs Grid.G14a.G14b.G14cModule.E:type | ours decline
+plain.plain.implied exception G14a	fcs Grid.G14a:module | ours agree
+plain.plain.implied exception G14b	fcs Grid.G14a.G14b:module | ours agree
+plain.plain.implied exception G14c	fcs Grid.G14a.G14b.G14c:module | ours reject Grid.G14a.G14b.G14c:type
+plain.plain.implied field F	fcs Grid.G14a.G14b.G14cModule.R.F:field | ours decline
+plain.plain.implied field G14a	fcs Grid.G14a:module | ours decline
+plain.plain.implied field G14b	fcs Grid.G14a.G14b:module | ours decline
+plain.plain.implied field G14c	fcs Grid.G14a.G14b.G14c:module | ours decline
+plain.plain.implied typed-case Cb	fcs Grid.G14a.G14b.G14cModule.U.Cb:unioncase | ours decline
+plain.plain.implied typed-case G14a	fcs Grid.G14a:module | ours agree
+plain.plain.implied typed-case G14b	fcs Grid.G14a.G14b:module | ours agree
+plain.plain.implied typed-case G14c	fcs Grid.G14a.G14b.G14c:module | ours reject Grid.G14a.G14b.G14c:type
+plain.plain.implied typed-case U	fcs Grid.G14a.G14b.G14c.U:type | ours decline
+plain.plain.implied value G14a	fcs Grid.G14a:module | ours agree
+plain.plain.implied value G14b	fcs Grid.G14a.G14b:module | ours agree
+plain.plain.implied value G14c	fcs Grid.G14a.G14b.G14c:module | ours reject Grid.G14a.G14b.G14c:type
+plain.plain.implied value v	fcs Grid.G14a.G14b.G14c.v:member | ours decline
+plain.plain.plain case Ca	fcs Grid.G12a.G12b.G12c.U.Ca:unioncase | ours decline
+plain.plain.plain case G12a	fcs Grid.G12a:module | ours agree
+plain.plain.plain case G12b	fcs Grid.G12a.G12b:module | ours agree
+plain.plain.plain case G12c	fcs Grid.G12a.G12b.G12c:module | ours agree
+plain.plain.plain exception E	fcs Grid.G12a.G12b.G12c.E:type | ours agree
+plain.plain.plain exception G12a	fcs Grid.G12a:module | ours decline
+plain.plain.plain exception G12b	fcs Grid.G12a.G12b:module | ours decline
+plain.plain.plain exception G12c	fcs Grid.G12a.G12b.G12c:module | ours decline
+plain.plain.plain field F	fcs Grid.G12a.G12b.G12c.R.F:field | ours decline
+plain.plain.plain field G12a	fcs Grid.G12a:module | ours decline
+plain.plain.plain field G12b	fcs Grid.G12a.G12b:module | ours decline
+plain.plain.plain field G12c	fcs Grid.G12a.G12b.G12c:module | ours decline
+plain.plain.plain typed-case Cb	fcs Grid.G12a.G12b.G12c.U.Cb:unioncase | ours agree
+plain.plain.plain typed-case G12a	fcs Grid.G12a:module | ours agree
+plain.plain.plain typed-case G12b	fcs Grid.G12a.G12b:module | ours agree
+plain.plain.plain typed-case G12c	fcs Grid.G12a.G12b.G12c:module | ours agree
+plain.plain.plain typed-case U	fcs Grid.G12a.G12b.G12c.U:type | ours agree
+plain.plain.plain value G12a	fcs Grid.G12a:module | ours agree
+plain.plain.plain value G12b	fcs Grid.G12a.G12b:module | ours agree
+plain.plain.plain value G12c	fcs Grid.G12a.G12b.G12c:module | ours agree
+plain.plain.plain value v	fcs Grid.G12a.G12b.G12c.v:member | ours agree
+twin Dup exception Dup	fcs Grid.Dup:module | ours decline
+twin Dup exception E	fcs Grid.DupModule.E:type | ours reject Grid.Dup.E:type
+twin Dup value Dup	fcs Grid.Dup:module | ours agree
+twin Dup value v	fcs Grid.Dup.v:member | ours agree
+twin DupModule class DupModule	fcs Grid.DupModule:module | ours agree
+twin DupModule class E	fcs Grid.DupModule.E:member | ours agree
+twin DupModule exception DupModule	fcs Grid.DupModule:module | ours decline
+twin DupModule exception X	fcs Grid.DupModuleModule.X:type | ours reject Grid.DupModule.X:type
+twin DupModule type DupModule	fcs Grid.DupModule:module | ours agree
+twin DupModule type E	fcs Grid.DupModule.E:type | ours reject Grid.DupModule.E:type
