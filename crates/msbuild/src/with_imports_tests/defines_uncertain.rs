@@ -150,6 +150,92 @@ fn an_append_to_a_define_the_environment_holds_unseen_makes_defines_uncertain() 
     );
 }
 
+/// The same environment, and no write of `DefineConstants` at all: MSBuild's
+/// define set is `A` or `C`, whichever spelling it picks, and nothing reads
+/// the name to doubt it. So too where an SDK file appends to it, as the F#
+/// SDK does, which raises no define doubt. Where the spellings agree, the
+/// value is theirs and the set is certain. A plain write would settle the
+/// value, but the set is withdrawn all the same.
+#[test]
+fn a_define_the_environment_spells_two_ways_makes_defines_uncertain() {
+    let parse = |source: &str, values: [&str; 2]| {
+        let tmp = TempDir::new().unwrap();
+        let project_path = canon(&write_at(tmp.path(), "Demo.fsproj", source));
+        let environment: HashMap<String, String> = [
+            ("DefineConstants".to_owned(), values[0].to_owned()),
+            ("DEFINECONSTANTS".to_owned(), values[1].to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        sound(&project_path, |through| {
+            through
+                .evaluate(
+                    source,
+                    &project_path,
+                    &HashMap::new(),
+                    &environment,
+                    None,
+                    None,
+                )
+                .expect("well-formed XML parses")
+        })
+    };
+    let unwritten = "<Project><PropertyGroup><X>1</X></PropertyGroup></Project>";
+    let parsed = parse(unwritten, ["A", "C"]);
+    assert!(
+        parsed.define_constants_uncertain,
+        "MSBuild's DefineConstants is `A` or `C`; the walk published {:?} as certain",
+        parsed.define_constants
+    );
+    let parsed = parse(unwritten, ["A", "A"]);
+    assert!(!parsed.define_constants_uncertain);
+    assert_eq!(parsed.define_constants, ["A"]);
+    let written =
+        "<Project><PropertyGroup><DefineConstants>B</DefineConstants></PropertyGroup></Project>";
+    assert!(parse(written, ["A", "C"]).define_constants_uncertain);
+    // An SDK's append.
+    let tmp = TempDir::new().unwrap();
+    let (root, props, targets) = write_synthetic_sdk_with_extras(
+        tmp.path(),
+        "MySdk",
+        "<Project><PropertyGroup><DefineConstants>$(DefineConstants);TRACE</DefineConstants></PropertyGroup></Project>",
+        "<Project />",
+        &[],
+    );
+    let project_path = write_at(
+        &tmp.path().join("proj"),
+        "Demo.fsproj",
+        "<Project Sdk=\"MySdk\"><PropertyGroup><X>1</X></PropertyGroup></Project>",
+    );
+    let environment: HashMap<String, String> = [
+        ("DefineConstants".to_owned(), "A".to_owned()),
+        ("DEFINECONSTANTS".to_owned(), "C".to_owned()),
+    ]
+    .into_iter()
+    .collect();
+    let parsed = parse_file_with_sdk_env(
+        &project_path,
+        |name: &str| {
+            if name == "MySdk" {
+                Ok(SdkResolution::from(SdkPaths {
+                    root: root.clone(),
+                    props: props.clone(),
+                    targets: targets.clone(),
+                }))
+            } else {
+                Err(SdkResolveError::NotFound)
+            }
+        },
+        HashMap::new(),
+        environment,
+    );
+    assert!(
+        parsed.define_constants_uncertain,
+        "MSBuild's DefineConstants is `A;TRACE` or `C;TRACE`; the walk published {:?} as certain",
+        parsed.define_constants
+    );
+}
+
 /// #862: the hidden user file is the last writer, so no later read sees what
 /// it wrote. MSBuild's value is `;FOO`.
 #[test]

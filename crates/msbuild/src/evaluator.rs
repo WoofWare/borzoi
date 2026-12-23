@@ -1367,6 +1367,11 @@ struct State<'r> {
     /// of them, so an undefined read of such a name is never exact
     /// (see [`State::undefined_read_is_exact`]).
     env_property_names: HashSet<String>,
+    /// Whether the environment holds `DefineConstants` in spellings whose
+    /// values disagree, so that promotion bound none of them: MSBuild holds
+    /// one, which may reach the define set through any write that reads the
+    /// name, an SDK's append among them, so the set is never certain.
+    env_define_constants_unknown: bool,
     /// Whether the walk has passed a construct that could hide arbitrary
     /// property writes: an unfollowed/unresolved/failed import or SDK, or
     /// an import whose gate we could not decide. Once set it never
@@ -1880,6 +1885,10 @@ impl<'r> State<'r> {
                 sticky_globals.insert(lower);
             }
         }
+        // After the globals: a global `DefineConstants` outranks the
+        // environment's.
+        let env_define_constants_unknown =
+            env_property_names.contains("defineconstants") && !lookup.is_bound("DefineConstants");
         let entry_project_dir = project_path
             .parent()
             .map(Path::to_path_buf)
@@ -1993,6 +2002,7 @@ impl<'r> State<'r> {
             initial_targets_named: false,
             #[cfg(any(test, feature = "test-support"))]
             using_task_names: Vec::new(),
+            env_define_constants_unknown,
             env_property_names,
             walk_opaque: None,
             rejection: None,
@@ -2490,6 +2500,7 @@ impl<'r> State<'r> {
             #[cfg(any(test, feature = "test-support"))]
                 using_task_names: _,
             env_property_names: _,
+            env_define_constants_unknown,
             walk_opaque: _,
             rejection,
             noted_sites: _,
@@ -2568,6 +2579,20 @@ impl<'r> State<'r> {
         let mut compile_item_uncertainties = compile_item_uncertainties;
         let mut define_constants_uncertain = define_constants_uncertain;
         let mut define_constants_uncertainties = define_constants_uncertainties;
+        // The environment names `DefineConstants` in spellings that disagree
+        // ([`State::env_define_constants_unknown`]).
+        if env_define_constants_unknown {
+            define_constants_uncertain = true;
+            define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                kind: DefineConstantsUncertaintyCauseKind::Diagnostic(
+                    DiagnosticKind::UndefinedProperty {
+                        name: "DefineConstants".to_owned(),
+                    },
+                ),
+                span: 0..0,
+                origin: DiagnosticOrigin::Imported,
+            });
+        }
         let mut project_references_uncertain = project_references_uncertain;
         let mut hidden_content = hidden_content;
         if let Some(rejection) = &rejection {
