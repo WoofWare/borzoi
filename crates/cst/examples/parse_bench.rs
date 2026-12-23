@@ -91,8 +91,8 @@ fn main() {
                 Ok(mut text) => {
                     // Strip a leading UTF-8 BOM so both sides parse byte-identical,
                     // BOM-free source. FCS's real consumers strip it; our lexer
-                    // treats U+FEFF as whitespace, so removing it changes neither
-                    // the resulting tree nor the timing.
+                    // reads a file-start U+FEFF as whitespace, so removing it
+                    // changes neither the resulting tree nor the timing.
                     if text.starts_with('\u{feff}') {
                         text.drain(..'\u{feff}'.len_utf8());
                     }

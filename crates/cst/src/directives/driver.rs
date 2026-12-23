@@ -50,7 +50,7 @@ use crate::directives::line::{
 };
 use crate::directives::line_store::{LineDirective, LineDirectiveStore, line_index};
 use crate::language_version::{LanguageFeature, LanguageVersion};
-use crate::lexer::interp::{Frame as InterpFrame, InterpDriver};
+use crate::lexer::interp::{FileStart, Frame as InterpFrame, InterpDriver};
 use crate::lexer::{LexError, Token};
 use crate::syntax::SyntaxKind;
 
@@ -979,10 +979,18 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             // `}` closes the frame, we don't want a later recreation to
             // resurrect it.
             let frames = std::mem::take(&mut self.pending_interp_frames);
+            // Only at offset 0 is a byte-order mark the file's: a slice from
+            // later in the file can start with one too.
+            let file_start = if self.pos == 0 {
+                FileStart::Here
+            } else {
+                FileStart::Earlier
+            };
             let iter = InterpDriver::new_with_frames(
                 &self.source[self.pos..],
                 frames,
                 self.extended_interpolation,
+                file_start,
             );
             self.lexer = Some(LexerState {
                 base: self.pos,

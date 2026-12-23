@@ -272,9 +272,9 @@ pub fn recognise_directive(
     let mut pos = line_start;
 
     // At the very start of source, skip a UTF-8 BOM (`U+FEFF` = `EF BB BF`).
-    // The Logos lexer's whitespace class includes the BOM as well, so the
-    // directive layer must too; otherwise a BOM-prefixed file with a
-    // first-line directive would slip past the `#` check.
+    // The lexer reads a mark there as whitespace too, so the directive layer
+    // must; otherwise a BOM-prefixed file with a first-line directive would
+    // slip past the `#` check.
     if line_start == 0 {
         const BOM: &[u8] = b"\xEF\xBB\xBF";
         if bytes.starts_with(BOM) && BOM.len() <= line_end {
