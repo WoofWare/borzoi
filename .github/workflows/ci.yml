@@ -641,6 +641,13 @@ jobs:
         # to the text MSBuild reads of it. A failure prints the seed.
         run: bash tools/ci/corpus-sweeps.sh element-contents-soak
 
+      - name: Soak the definitions differential at a fresh seed
+        if: steps.gate.outputs.run == 'true'
+        # Generated documents, each definition, condition and expansion in
+        # MSBuild's parse of one held to be on borzoi's record. A failure
+        # prints the seed.
+        run: bash tools/ci/corpus-sweeps.sh definitions-soak
+
       - name: Report the slowest tests
         if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
         run: bash tools/ci/slowest-tests.sh | tee -a "$GITHUB_STEP_SUMMARY"
