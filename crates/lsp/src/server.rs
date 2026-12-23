@@ -3869,6 +3869,7 @@ mod tests {
     /// name classifies alike however its bytes are spelt (#1285).
     mod file_name_classifiers {
         use super::*;
+        use crate::uri::tests::spelt;
         use proptest::prelude::*;
 
         /// `s` as the server reads it off the wire, without respelling.
@@ -4083,47 +4084,6 @@ mod tests {
                 cased,
                 prop::collection::vec(prop::sample::select(NAME_BYTES), 1..10),
             ]
-        }
-
-        /// `name` spelt in a URI segment: each byte as it is where RFC 3986
-        /// allows that (a `pchar`: unreserved, a sub-delimiter, `:` or `@`),
-        /// else escaped (a `%` included, which is a literal one), and where
-        /// `escape` says so escaped anyway, in upper- or lower-case hex.
-        fn spelt(name: &[u8], escape: &[bool], upper: bool) -> String {
-            let pchar = |b: u8| {
-                b.is_ascii_alphanumeric()
-                    || matches!(
-                        b,
-                        b'-' | b'.'
-                            | b'_'
-                            | b'~'
-                            | b'!'
-                            | b'$'
-                            | b'&'
-                            | b'\''
-                            | b'('
-                            | b')'
-                            | b'*'
-                            | b'+'
-                            | b','
-                            | b';'
-                            | b'='
-                            | b':'
-                            | b'@'
-                    )
-            };
-            name.iter()
-                .zip(escape.iter().copied().chain(std::iter::repeat(false)))
-                .map(|(&b, escape)| {
-                    if !escape && pchar(b) {
-                        char::from(b).to_string()
-                    } else if upper {
-                        format!("%{b:02X}")
-                    } else {
-                        format!("%{b:02x}")
-                    }
-                })
-                .collect()
         }
 
         proptest! {
