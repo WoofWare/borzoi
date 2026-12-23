@@ -270,6 +270,41 @@ fn an_escaped_name_matches_every_query_and_extensions_define_nothing() {
     assert_eq!(names(&foreign.properties), ["lang%56ersion"]);
 }
 
+/// Whatever the project's `<ProjectExtensions>` holds, its own text included,
+/// leaves the record as the empty element does.
+#[test]
+fn the_projects_extensions_leave_nothing_on_the_record() {
+    let recorded = |document: &str| {
+        let doc = crate::document::parse(document).unwrap();
+        let mut foreign = ForeignDefinitions::default();
+        foreign.record_document(doc.root_element(), Path::new("/w/x.targets"));
+        format!("{foreign:?}")
+    };
+    let empty = recorded("<Project></Project>");
+    for contents in [
+        "",
+        "$(P)",
+        "a@(I)<!-- c -->%(M)",
+        "<?p $(P)?>",
+        "<A Condition=\"$(P)\">$(P)</A>",
+        "<ItemGroup><Compile Include=\"*.fs\" Link=\"$(P)\" /></ItemGroup>",
+    ] {
+        let extensions = format!("<ProjectExtensions>{contents}</ProjectExtensions>");
+        assert_eq!(
+            recorded(&format!("<Project>{extensions}</Project>")),
+            empty,
+            "{contents}"
+        );
+    }
+    // Only the project's own is skipped.
+    assert_ne!(
+        recorded(
+            "<Project><PropertyGroup><ProjectExtensions>$(P)</ProjectExtensions></PropertyGroup></Project>"
+        ),
+        empty
+    );
+}
+
 /// Only a file the walk reached as SDK content counts as a workload manifest:
 /// one a project imports from a directory that happens to be named
 /// `sdk-manifests` is foreign.

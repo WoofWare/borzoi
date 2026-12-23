@@ -1357,12 +1357,16 @@ impl ForeignDefinitions {
         let mut stack = vec![(root, Within::Document, false)];
         while let Some((node, within, in_target)) = stack.pop() {
             let tag = evaluator::loader::qname(node);
+            // MSBuild reads nothing in the project's extensions, their own text
+            // included.
+            if within == Within::Root && tag == "ProjectExtensions" {
+                continue;
+            }
             self.record_element(node, tag, within, in_target, file);
             let children = match (within, tag) {
                 (Within::Document, _) => Within::Root,
-                // MSBuild does not read inside the project's extensions.
-                (Within::Root, "ProjectExtensions") => continue,
-                // Nor for definitions in what it reads the contents of.
+                // MSBuild reads the contents of these as text, not for
+                // definitions.
                 (Within::PropertyGroup | Within::Item, _) | (Within::UsingTask, "Task") => continue,
                 (Within::ItemGroup | Within::ItemDefinitionGroup, _) => Within::Item,
                 (_, "PropertyGroup") => Within::PropertyGroup,
