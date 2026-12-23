@@ -308,6 +308,22 @@ pub(super) struct DeclaredType {
     pub(super) access_root: Option<usize>,
 }
 
+/// The simple names of the types an implementation file declares, as the
+/// fold adds them to [`ProjectItems::project_type_simple_names`]: the last
+/// segment of each of its placed types and each name it declares unplaced.
+/// Every entry of `placed_types` is read as a type, so a list that also
+/// held other declarations would have to be filtered here first.
+pub(super) fn own_type_simple_names(
+    placed_types: &[DeclaredType],
+    unplaced_types: &HashMap<String, usize>,
+) -> HashSet<String> {
+    placed_types
+        .iter()
+        .map(|t| t.path.last().expect("a placed type has a name").clone())
+        .chain(unplaced_types.keys().cloned())
+        .collect()
+}
+
 impl DeclaredType {
     /// What the Compile-order fold gives a later file of this type
     /// ([`LaterFileType`]): everything but the def.
@@ -471,9 +487,9 @@ pub struct ProjectItems {
     /// normally, while a *value* path must still defer (the extension's members
     /// join the augmented type's method groups).
     pub(super) augmentation_head_paths: PathSet,
-    /// Every earlier-file project **type**'s simple name, from each file's
-    /// syntactic whole-file pre-scan
-    /// ([`FileSurface::own_type_simple_names`]). The attribute resolution's
+    /// Every earlier-file project **type**'s simple name, from each
+    /// implementation's placed and unplaced types ([`own_type_simple_names`],
+    /// which equal its syntactic whole-file pre-scan's). The attribute resolution's
     /// cross-file guard (EX-3 §2(d)): a `[<Foo>]` candidate must defer when a
     /// preceding file could declare `type FooAttribute = …` — the tiered walk
     /// does not index bare cross-file project types, so without this set a
@@ -1846,7 +1862,6 @@ impl ProjectItems {
     ) {
         let DirectContribution {
             item_count,
-            own_type_simple_names,
             placed_types,
             unplaced_types,
             unplaced_type_places,
@@ -1874,13 +1889,16 @@ impl ProjectItems {
         // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
         // attribute name a preceding file's type could satisfy must defer,
         // because bare cross-file project types are not otherwise indexed for
-        // the tiered walk. Fed from the file's *syntactic* whole-file
-        // pre-scan, not its qualified exports — a headerless (anonymous
+        // the tiered walk. Fed from every type the file declares, placed or
+        // not, rather than its qualified exports — a headerless (anonymous
         // module) file exports no type paths, yet F# still exposes its types
         // to later files through the implicit filename module (codex on this
-        // stage).
-        self.project_type_simple_names
-            .extend(own_type_simple_names.iter().cloned());
+        // stage). A signature adds nothing here: its types reach later files
+        // as unplaced entries, and its implementation's own names follow.
+        if sig_screen.is_none() {
+            self.project_type_simple_names
+                .extend(own_type_simple_names(placed_types.0, unplaced_types));
+        }
         // A signature screens its implementation: what a later file sees is
         // the signature's declaration, which may differ, so the
         // implementation's placements are withheld.
@@ -4146,12 +4164,6 @@ pub struct FileSurface {
     /// ([`DefSpace::Declaration`]), which every
     /// export and placed type names.
     pub(super) defs: SpaceDefs,
-    /// The file's syntactic whole-file type-simple-name pre-scan (see
-    /// [`Resolver::own_type_simple_names`](super::state::Resolver)), carried
-    /// into [`ProjectItems::project_type_simple_names`] by the Compile-order
-    /// fold — header-independent, so a headerless file's types guard later
-    /// files' attribute candidates too.
-    pub(super) own_type_simple_names: HashSet<String>,
     /// Every type definition the walk placed — a real path, a def, an arity,
     /// an access root — in walk order, for [`ProjectItems::earlier_types`].
     /// A later file names one by its position here
@@ -4173,7 +4185,7 @@ pub struct FileSurface {
     /// The file's syntactic whole-file module-simple-name pre-scan (see
     /// [`Resolver::own_module_simple_names`](super::state::Resolver)), carried
     /// into [`ProjectItems::project_module_simple_names`] by the Compile-order
-    /// fold beside [`Self::own_type_simple_names`].
+    /// fold beside the file's type names ([`own_type_simple_names`]).
     pub(super) own_module_simple_names: HashSet<String>,
     /// What the file contributes to later files through routes the walk does
     /// not model ([`FileContributions`]), carried into
@@ -4292,7 +4304,6 @@ impl FileSurface {
             // earlier declaration by its `ItemId` or by its position among
             // the placed types.
             defs: _,
-            own_type_simple_names,
             placed_types,
             unplaced_types,
             unplaced_type_places,
@@ -4318,7 +4329,6 @@ impl FileSurface {
         } = self;
         DirectContribution {
             item_count: exports.items.len(),
-            own_type_simple_names,
             placed_types: LaterFileTypes(placed_types),
             unplaced_types,
             unplaced_type_places,
@@ -4497,9 +4507,6 @@ pub(super) struct DirectContribution<'a> {
     /// accumulator's item count by it, so it is the base of every later
     /// file's [`ItemId`]s.
     item_count: usize,
-    /// `fold_direct` adds these to
-    /// [`ProjectItems::project_type_simple_names`].
-    own_type_simple_names: &'a HashSet<String>,
     /// Each placed type's [`LaterFileType`], in walk order: `fold_direct`
     /// copies them, with their positions, into
     /// [`ProjectItems::earlier_types`] and
@@ -4606,8 +4613,6 @@ macro_rules! fold_field_enum {
 fold_field_enum! {
     /// [`DirectContribution::item_count`].
     ItemCount,
-    /// [`DirectContribution::own_type_simple_names`].
-    OwnTypeSimpleNames,
     /// [`DirectContribution::placed_types`].
     PlacedTypes,
     /// [`DirectContribution::unplaced_types`].
@@ -4643,7 +4648,6 @@ impl FoldField {
             direct:
                 DirectContribution {
                     item_count,
-                    own_type_simple_names,
                     placed_types,
                     unplaced_types,
                     unplaced_type_places,
@@ -4659,7 +4663,6 @@ impl FoldField {
         let direct = &b.direct;
         match self {
             FoldField::ItemCount => *item_count == direct.item_count,
-            FoldField::OwnTypeSimpleNames => *own_type_simple_names == direct.own_type_simple_names,
             FoldField::PlacedTypes => *placed_types == direct.placed_types,
             FoldField::UnplacedTypes => *unplaced_types == direct.unplaced_types,
             FoldField::UnplacedTypePlaces => *unplaced_type_places == direct.unplaced_type_places,
@@ -4735,7 +4738,7 @@ pub struct ResolvedFile {
     /// walk could answer for, keyed by the label token's range
     /// ([`Self::field_label_on_unknown_receiver`]).
     pub(super) field_labels: HashMap<TextRange, FieldLabelEntry>,
-    /// The abbreviation-declared subset of [`FileSurface::own_type_simple_names`] —
+    /// The abbreviation-declared subset of [`Prescan::own_type_simple_names`](super::prescan::Prescan::own_type_simple_names) —
     /// a committed [`Resolution::Local`] attribute resolution of such a name
     /// may alias `ExtensionAttribute`, so [`Self::attribute_may_be`] treats it
     /// as possibly any attribute.
@@ -4938,7 +4941,6 @@ impl ResolvedFile {
             local_defs,
             surface: FileSurface {
                 defs: declaration_defs,
-                own_type_simple_names: HashSet::default(),
                 placed_types: Vec::new(),
                 // Filled by the fold from the signature's own declarations.
                 unplaced_types: HashMap::default(),
