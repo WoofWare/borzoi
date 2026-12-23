@@ -448,7 +448,9 @@ pub struct ParsedProject {
     /// Compile items in compile order:
     /// `[Compile CompileOrder=CompileFirst…, CompileBefore…, Compile
     /// CompileOrder=CompileBefore…, Compile…, Compile CompileOrder=CompileAfter…,
-    /// CompileAfter…, Compile CompileOrder=CompileLast…]`. Within each
+    /// CompileAfter…, Compile CompileOrder=CompileLast…]`, or, where the .NET SDK
+    /// is older than 8.0.400, whose F# targets do not read `CompileOrder`,
+    /// `[CompileBefore…, Compile…, CompileAfter…]`. Within each
     /// effective category, document order is preserved. `ProjectReference`
     /// items are *not* in this list — they live on
     /// [`Self::project_references`].
