@@ -24,13 +24,14 @@
 
 use crate::common;
 
-use borzoi_msbuild::test_support::{PropertyMap, substitute};
+use borzoi_msbuild::test_support::{PropertyMap, substitute, substitute_with_fs};
 use common::case_axis::{CaseContext, non_ascii_lookalike, respell_case, respell_keys};
 use common::{
     CONTROLLED_PROPERTY_NAMES, ExpandVerdict, Oracle, SplitMix64, breaks_inside_quote,
     check_expand_certain_implies_exact, gen_expand_props, gen_expand_value, gen_grammar_value,
     gen_grammar_value_spelled, respell_whitespace, soak_parameters,
 };
+use tempfile::TempDir;
 
 fn props(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs
@@ -1430,6 +1431,281 @@ fn functions_over_edge_arguments_are_msbuilds() {
         violations[..violations.len().min(40)].join("\n")
     );
     assert!(exact >= 3000, "{exact}");
+}
+
+/// Every string of up to `length` of `pieces`, joined.
+fn strings_of(pieces: &[&str], length: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut last = all.clone();
+    for _ in 0..length {
+        last = last
+            .iter()
+            .flat_map(|head| pieces.iter().map(move |piece| format!("{head}{piece}")))
+            .collect();
+        all.extend(last.iter().cloned());
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// An oracle in an empty directory, and one in a directory holding, as
+/// directories, the relative names [`strings_of`] makes of `a` and `.`.
+fn oracles_from_two_directories() -> ([TempDir; 2], [Oracle; 2]) {
+    let dirs = [TempDir::new().unwrap(), TempDir::new().unwrap()];
+    for name in [
+        "a", ".a", "aa", "a.", "b", "..a", ".aa", "a.a", "aa.", "a..", ".a.", "aaa",
+    ] {
+        std::fs::create_dir(dirs[1].path().join(name)).unwrap();
+    }
+    let oracles = [0, 1].map(|at| Oracle::spawn_in_dir(dirs[at].path()));
+    (dirs, oracles)
+}
+
+/// Hold what we commit for each of `calls` to MSBuild's, and return how many we
+/// commit.
+fn assert_calls_are_msbuilds(what: &str, calls: impl Iterator<Item = String>) -> usize {
+    assert_calls_with_are_msbuilds(what, calls.map(|call| (call, Vec::new())))
+}
+
+/// [`assert_calls_are_msbuilds`], each call with the properties it is made
+/// under, and the file system asked. MSBuild answers from two directories, an
+/// empty one and one holding each relative name the calls use as a directory:
+/// what we commit must be its answer from both.
+fn assert_calls_with_are_msbuilds(
+    what: &str,
+    calls: impl Iterator<Item = (String, Vec<(String, String)>)>,
+) -> usize {
+    let (_dirs, mut oracles) = oracles_from_two_directories();
+    let (mut asked, mut exact) = (0usize, 0usize);
+    let mut violations = Vec::new();
+    for (call, props) in calls {
+        asked += 1;
+        let mut map = PropertyMap::new();
+        for (name, value) in &props {
+            map.insert(name.clone(), value.clone());
+        }
+        let (committed, issues) = substitute_with_fs(&call, &map);
+        if !issues.is_empty() {
+            continue;
+        }
+        exact += 1;
+        for (oracle, from) in oracles.iter_mut().zip(["an empty", "the other"]) {
+            let theirs = oracle.expand(&format!("|{call}|"), &props);
+            if theirs.as_deref() != Some(format!("|{committed}|").as_str()) {
+                violations.push(format!(
+                    "{call} {props:?}: we commit {committed:?}, MSBuild gives {theirs:?} \
+                     from {from} directory"
+                ));
+            }
+        }
+    }
+    eprintln!("{what}: {exact} exact of {asked}");
+    assert!(
+        violations.is_empty(),
+        "{what}: {} of {exact} wrong:\n{}",
+        violations.len(),
+        violations[..violations.len().min(40)].join("\n")
+    );
+    exact
+}
+
+/// The path functions over every argument of up to four of a name, a dot and a
+/// separator of each kind; those of more arguments over every pair of up to
+/// three and two, the first rooted and not; and `NormalizePath` over every
+/// three of up to two.
+#[test]
+fn path_functions_over_every_short_argument_are_msbuilds() {
+    const PIECES: &[&str] = &["a", ".", "/", "\\"];
+    const ONE: &[&str] = &[
+        "[MSBuild]::EnsureTrailingSlash",
+        "[MSBuild]::NormalizePath",
+        "[MSBuild]::NormalizeDirectory",
+        "[System.IO.Path]::GetFileName",
+        "[System.IO.Path]::GetDirectoryName",
+        "[System.IO.Path]::GetFileNameWithoutExtension",
+        "[System.IO.Path]::IsPathRooted",
+        "[System.IO.Path]::Combine",
+    ];
+    const TWO: &[&str] = &[
+        "[MSBuild]::NormalizePath",
+        "[MSBuild]::NormalizeDirectory",
+        "[System.IO.Path]::Combine",
+    ];
+    let one = ONE.iter().flat_map(|function| {
+        strings_of(PIECES, 4)
+            .into_iter()
+            .map(move |a| format!("$({function}('{a}'))"))
+    });
+    let two = TWO.iter().flat_map(|function| {
+        strings_of(PIECES, 3).into_iter().flat_map(move |a| {
+            strings_of(PIECES, 2).into_iter().flat_map(move |b| {
+                [
+                    format!("$({function}('{a}', '{b}'))"),
+                    format!("$({function}('/r/{a}', '{b}'))"),
+                ]
+            })
+        })
+    });
+    let three = strings_of(PIECES, 2).into_iter().flat_map(|a| {
+        strings_of(PIECES, 2).into_iter().flat_map(move |b| {
+            let a = a.clone();
+            strings_of(PIECES, 2)
+                .into_iter()
+                .map(move |c| format!("$([MSBuild]::NormalizePath('/{a}', '{b}', '{c}'))"))
+        })
+    });
+    let exact = assert_calls_are_msbuilds("path functions", one.chain(two).chain(three));
+    assert!(exact >= 10_000, "{exact}");
+}
+
+/// The same functions over an argument that splices a property: a directory
+/// that exists, one that does not, and a relative one, each with and without a
+/// separator of each kind at its end, before every tail of up to three pieces.
+/// MSBuild's Unix path adjustment meets such an argument before the function
+/// does, and turns on whether the directory exists.
+#[test]
+fn path_functions_over_spliced_arguments_are_msbuilds() {
+    const PIECES: &[&str] = &["a", ".", "/", "\\"];
+    const VALUES: &[&str] = &[
+        "/usr",
+        "/usr/",
+        "/usr\\",
+        "/usr/bin/",
+        "/r",
+        "/r/",
+        "/r\\",
+        "a",
+        "a/",
+        "..",
+        "\\",
+        "\\usr",
+    ];
+    const FUNCTIONS: &[&str] = &[
+        "[MSBuild]::EnsureTrailingSlash",
+        "[MSBuild]::NormalizePath",
+        "[MSBuild]::NormalizeDirectory",
+        "[System.IO.Path]::GetFileName",
+        "[System.IO.Path]::GetDirectoryName",
+        "[System.IO.Path]::GetFileNameWithoutExtension",
+        "[System.IO.Path]::IsPathRooted",
+        "[System.IO.Path]::Combine",
+    ];
+    let calls = VALUES.iter().flat_map(|value| {
+        strings_of(PIECES, 3).into_iter().flat_map(move |tail| {
+            FUNCTIONS.iter().flat_map(move |function| {
+                let spliced = format!("$(P){tail}");
+                let mut calls = vec![format!("$({function}('{spliced}'))")];
+                if function.contains("Normalize") || function.contains("Combine") {
+                    calls.push(format!("$({function}('{spliced}', 'b'))"));
+                    calls.push(format!("$({function}('{spliced}', '..'))"));
+                    calls.push(format!("$({function}('/usr/c', '{spliced}'))"));
+                    calls.push(format!("$({function}('/usr\\c', '{spliced}'))"));
+                }
+                let props = vec![("P".to_string(), value.to_string())];
+                calls.into_iter().map(move |call| (call, props.clone()))
+            })
+        })
+    });
+    let exact = assert_calls_with_are_msbuilds("spliced path functions", calls);
+    assert!(exact >= 3000, "{exact}");
+}
+
+/// The functions that resolve a path, over a property whose own body spliced
+/// another: what MSBuild's path adjustment made of that body, when it was
+/// written, may turn on the working directory, and is in the value they read.
+#[test]
+fn path_functions_over_stored_paths_are_msbuilds() {
+    const PIECES: &[&str] = &["a", ".", "/", "\\"];
+    const BASES: &[&str] = &["/usr/", "/r/", "/r", "a/"];
+    let mut body = String::new();
+    let mut names = Vec::new();
+    for (at, base) in BASES.iter().enumerate() {
+        body.push_str(&format!("<B{at}>{base}</B{at}>"));
+        for (number, tail) in strings_of(PIECES, 4).iter().enumerate() {
+            let stored = format!("P{at}_{number}");
+            body.push_str(&format!("<{stored}>$(B{at}){tail}</{stored}>"));
+            for (form, call) in [
+                format!("$([MSBuild]::NormalizePath('$({stored})'))"),
+                format!("$([MSBuild]::NormalizePath('$({stored})', '..'))"),
+                format!("$([MSBuild]::NormalizePath('$({stored})', 'b'))"),
+                format!("$([MSBuild]::NormalizePath('/usr/c', '$({stored})'))"),
+                format!("$([MSBuild]::NormalizeDirectory('$({stored})/b'))"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let name = format!("R{at}_{number}_{form}");
+                body.push_str(&format!("<{name}>{call}</{name}>"));
+                names.push(name);
+            }
+        }
+    }
+    let xml = format!("<Project><PropertyGroup>{body}</PropertyGroup></Project>");
+    let tmp = TempDir::new().unwrap();
+    let path = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path())
+        .unwrap()
+        .join("Demo.fsproj");
+    std::fs::write(&path, &xml).unwrap();
+    let parsed = common::parse_fsproj_with_imports(
+        &borzoi_msbuild::ProjectFile::buffer(&path, &xml).expect("a full path"),
+        &std::collections::HashMap::new(),
+        &common::oracle_environment(),
+        None,
+        None,
+    )
+    .expect("well-formed");
+    let (_dirs, mut oracles) = oracles_from_two_directories();
+    let theirs = oracles.each_mut().map(|oracle| {
+        oracle
+            .project(&xml, &names, Some(&path), &[])
+            .expect("MSBuild evaluates the project")
+    });
+    let (mut exact, mut violations) = (0usize, Vec::new());
+    for name in &names {
+        let read = parsed.property(name);
+        let Some(ours) = read.value() else { continue };
+        exact += 1;
+        for theirs in &theirs {
+            if theirs[name] != ours {
+                violations.push(format!(
+                    "{name}: ours {ours:?}, MSBuild's {:?}",
+                    theirs[name]
+                ));
+            }
+        }
+    }
+    eprintln!("stored paths: {exact} exact of {}", names.len());
+    assert!(
+        violations.is_empty(),
+        "{} wrong:\n{}",
+        violations.len(),
+        violations[..violations.len().min(40)].join("\n")
+    );
+    assert!(exact >= 1000, "{exact}");
+}
+
+/// The target framework functions over every platform suffix of up to three
+/// pieces: words, versions, a dot, a hyphen and an architecture.
+#[test]
+fn framework_functions_over_every_short_platform_are_msbuilds() {
+    const PIECES: &[&str] = &["win", "windows", "ios", "x64", "10", "0", ".", "-", "a"];
+    const BASES: &[&str] = &["net8.0", "net472", "netstandard2.0", "netcoreapp3.1"];
+    const FUNCTIONS: &[&str] = &[
+        "GetTargetFrameworkIdentifier",
+        "GetTargetFrameworkVersion",
+        "GetTargetPlatformIdentifier",
+        "GetTargetPlatformVersion",
+    ];
+    let calls = BASES.iter().flat_map(|base| {
+        strings_of(PIECES, 3).into_iter().flat_map(move |platform| {
+            FUNCTIONS
+                .iter()
+                .map(move |function| format!("$([MSBuild]::{function}('{base}-{platform}'))"))
+        })
+    });
+    let exact = assert_calls_are_msbuilds("framework functions", calls);
+    assert!(exact >= 500, "{exact}");
 }
 
 /// `[System.IO.Path]::GetFileNameWithoutExtension` over every string of up to

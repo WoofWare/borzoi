@@ -1327,9 +1327,8 @@ fn eval_msbuild_static(
         if !path_args_are_bare(args) {
             return Err(Unsupported);
         }
-        let parts =
-            super::eval_exact_path_args(&join_args(args), props, false).ok_or(Unsupported)?;
-        return super::normalize_path(&parts)
+        let parts = resolved_path_args(args, props, fs).ok_or(Unsupported)?;
+        return super::normalize_resolved_path(parts)
             .map(|p| str_result(&p))
             .ok_or(Unsupported);
     }
@@ -1339,9 +1338,8 @@ fn eval_msbuild_static(
         if !path_args_are_bare(args) {
             return Err(Unsupported);
         }
-        let parts =
-            super::eval_exact_path_args(&join_args(args), props, false).ok_or(Unsupported)?;
-        return super::normalize_path(&parts)
+        let parts = resolved_path_args(args, props, fs).ok_or(Unsupported)?;
+        return super::normalize_resolved_path(parts)
             .and_then(|p| ensure_trailing_slash(&p))
             .map(|p| str_result(&p))
             .ok_or(Unsupported);
@@ -1356,8 +1354,12 @@ fn eval_msbuild_static(
         if !path_args_are_bare(&[start, file]) {
             return Err(Unsupported);
         }
-        let start = super::eval_exact_path_arg(start, props, false).ok_or(Unsupported)?;
-        let file = super::eval_exact_path_arg(file, props, false).ok_or(Unsupported)?;
+        let start = super::eval_resolved_path_arg(start, props, fs)
+            .and_then(super::ResolvedPathArg::decided)
+            .ok_or(Unsupported)?;
+        let file = super::eval_resolved_path_arg(file, props, fs)
+            .and_then(super::ResolvedPathArg::decided)
+            .ok_or(Unsupported)?;
         return super::get_directory_name_of_file_above(observer, &start, &file)
             .map(|p| str_result(&p))
             .ok_or(Unsupported);
@@ -1390,15 +1392,21 @@ fn eval_msbuild_static(
                 if !path_args_are_bare(&[file]) {
                     return Err(Unsupported);
                 }
-                let file = super::eval_exact_path_arg(file, props, false).ok_or(Unsupported)?;
+                let file = super::eval_resolved_path_arg(file, props, fs)
+                    .and_then(super::ResolvedPathArg::decided)
+                    .ok_or(Unsupported)?;
                 (file, this_dir)
             }
             [file, start] => {
                 if !path_args_are_bare(&[file, start]) {
                     return Err(Unsupported);
                 }
-                let file = super::eval_exact_path_arg(file, props, false).ok_or(Unsupported)?;
-                let start = super::eval_exact_path_arg(start, props, false).ok_or(Unsupported)?;
+                let file = super::eval_resolved_path_arg(file, props, fs)
+                    .and_then(super::ResolvedPathArg::decided)
+                    .ok_or(Unsupported)?;
+                let start = super::eval_resolved_path_arg(start, props, fs)
+                    .and_then(super::ResolvedPathArg::decided)
+                    .ok_or(Unsupported)?;
                 (file, start)
             }
             _ => return Err(Unsupported),
@@ -1932,6 +1940,20 @@ fn eval_str_template(
     Ok(super::escaping::unescape(&out))
 }
 
+/// Each of `args` as a function that resolves paths receives it.
+fn resolved_path_args(
+    args: &[&str],
+    props: &Reads<'_>,
+    fs: Option<&Observer>,
+) -> Option<Vec<super::ResolvedPathArg>> {
+    if args.is_empty() {
+        return None;
+    }
+    args.iter()
+        .map(|arg| super::eval_resolved_path_arg(arg, props, fs))
+        .collect()
+}
+
 /// Path-function arguments (`Combine`/`NormalizePath`/`GetDirectoryNameOfFileAbove`)
 /// are held to the same bare-reference restriction as string arguments: a
 /// nested property *function* in a path arg — `Combine('$([MSBuild]::…())','b')`
@@ -2193,16 +2215,20 @@ mod tests {
             ev("[MSBuild]::NormalizeDirectory('/tmp', 'null')", &map(&[])),
             Some(("/tmp/null/".into(), vec![]))
         );
-        // Where it would be resolved past, or collapsed, a backslash is
-        // still a name character to MSBuild: declined.
-        for path in ["'/r','a%5cb/..'", "'/r/a%5c.'", "'/r/a%5c/b'"] {
-            for function in ["NormalizePath", "NormalizeDirectory"] {
-                assert_eq!(
-                    ev(&format!("[MSBuild]::{function}({path})"), &map(&[])),
-                    None,
-                    "{function}({path})"
-                );
-            }
+        // Where a path is resolved or collapsed, a backslash is still a name
+        // character: only the path that leaves has it read as a separator.
+        // (Those `path_functions_over_every_short_argument_are_msbuilds` holds
+        // to MSBuild.)
+        for (path, expected) in [
+            ("'/r','a%5cb/..'", "/r"),
+            ("'/r/a%5c.'", "/r/a/."),
+            ("'/r/a%5c/b'", "/r/a//b"),
+        ] {
+            assert_eq!(
+                ev(&format!("[MSBuild]::NormalizePath({path})"), &map(&[])),
+                Some((expected.into(), vec![])),
+                "{path}"
+            );
         }
     }
 
