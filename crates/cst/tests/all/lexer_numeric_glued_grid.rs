@@ -14,11 +14,9 @@
 //! verdict and every diagnostic, by span and severity (never by message, which
 //! FCS localises).
 //!
-//! A non-ASCII `\Nd` digit is a `digit` to FCS, so it continues a numeric
-//! literal there, where ours take ASCII digits alone and read it as an
-//! identifier character: one malformed lexeme over the same span (#1346).
-//! Those lines and cells are told apart by FCS's own reading and pinned to
-//! ours, and must keep diverging.
+//! A non-ASCII `\Nd` digit is a `digit` to both sides, so it starts and
+//! continues a numeric literal (#1346); the alphabet and the literals hold one,
+//! U+0663.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -30,8 +28,8 @@ use tempfile::NamedTempFile;
 
 use crate::common::{
     NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_diagnostic_spans,
-    fcs_parse_had_errors, fcs_tokens_parser_stream_batch, fcs_tokens_raw_batch, fmt_token,
-    is_trivia, normalised_ast, parse_fcs_dump, rust_kind_name,
+    fcs_parse_had_errors, fcs_tokens_parser_stream_batch, fcs_tokens_raw_batch, is_trivia,
+    normalised_ast, parse_fcs_dump, rust_kind_name,
 };
 use crate::lexer_ident_class_grid::CATEGORY_CHARS;
 
@@ -150,15 +148,6 @@ impl SweepLine {
             && self.fcs.malformed.is_empty()
             && self.fcs.failures.is_empty()
     }
-
-    /// Our reading of a line FCS continues with a digit, while #1346 stands:
-    /// the same one token, read as one malformed lexeme, as we read the digit
-    /// as an identifier character.
-    fn ours_is_the_pinned_digit_reading(&self) -> bool {
-        self.ours.tokens == self.fcs.tokens
-            && self.ours.malformed == [self.whole()]
-            && self.ours.failures.is_empty()
-    }
 }
 
 /// Lex one source holding `texts` a line each, from both sides, and split each
@@ -211,35 +200,20 @@ fn sweep_lines(texts: &[String]) -> Vec<SweepLine> {
 }
 
 /// Sweep `texts` in sources of a bounded size, graded in parallel across the
-/// oracle pool. Returns the lines that fail and the count of pinned lines.
-/// Where `pin_digits`, a line FCS continues with a digit (#1346) is pinned:
-/// it fails unless ours is the pinned reading, even where ours agrees with
-/// FCS. Every other line fails where it diverges from FCS.
-fn sweep(texts: &[String], pin_digits: bool) -> (Vec<SweepLine>, Vec<String>, usize) {
+/// oracle pool. Returns the lines and those that diverge from FCS.
+fn sweep(texts: &[String]) -> (Vec<SweepLine>, Vec<String>) {
     let chunks: Vec<&[String]> = texts.chunks(2048).collect();
     let lines: Vec<SweepLine> = crate::common::par_map(chunks.len(), |i| sweep_lines(chunks[i]))
         .into_iter()
         .flatten()
         .collect();
     assert_eq!(lines.len(), texts.len(), "every text is swept once");
-    let mut divergent = Vec::new();
-    let mut known = 0;
-    for l in &lines {
-        if pin_digits && l.fcs_continues_with_a_digit() {
-            if l.ours_is_the_pinned_digit_reading() {
-                known += 1;
-            } else {
-                divergent.push(format!(
-                    "{}\n  (FCS continues the literal with a non-ASCII digit, #1346: pinned to \
-                     our one malformed lexeme over the line)",
-                    l.show()
-                ));
-            }
-        } else if l.ours != l.fcs {
-            divergent.push(l.show());
-        }
-    }
-    (lines, divergent, known)
+    let divergent = lines
+        .iter()
+        .filter(|l| l.ours != l.fcs)
+        .map(SweepLine::show)
+        .collect();
+    (lines, divergent)
 }
 
 fn assert_no_divergence(what: &str, total: usize, divergent: &[String]) {
@@ -254,13 +228,13 @@ fn assert_no_divergence(what: &str, total: usize, divergent: &[String]) {
 /// The characters `lex.fsl`'s numeric rules are spelled in, one of each class
 /// they distinguish: binary, octal-only and decimal-only digits, a hex-only
 /// digit, the separator, `.`, an exponent's sign, the exponent and radix
-/// letters, every suffix letter, and an identifier character of each other
-/// kind (an ASCII letter no rule names, `'`, a non-ASCII letter and a
-/// combining mark).
+/// letters, every suffix letter, a non-ASCII decimal digit, and an
+/// identifier character of each other kind (an ASCII letter no rule names,
+/// `'`, a non-ASCII letter and a combining mark).
 const ALPHABET: &[&str] = &[
     "0", "1", "7", "9", "a", "_", ".", "+", "-", "e", "E", "x", "X", "o", "O", "b", "B", "y", "u",
     "s", "l", "n", "L", "U", "f", "F", "m", "M", "I", "N", "Z", "Q", "R", "G", "z", "'", "\u{e9}",
-    "\u{301}",
+    "\u{301}", "\u{663}",
 ];
 
 /// Numeric literals of each shape the rules build a longer match on: a
@@ -290,13 +264,13 @@ fn strings_upto(n: usize) -> Vec<String> {
 #[test]
 fn diff_numeric_lexemes_exhaustive_short() {
     let mut texts: Vec<String> = Vec::new();
-    for d in ["0", "1"] {
+    for d in ["0", "1", "\u{663}"] {
         texts.extend(strings_upto(3).into_iter().map(|s| format!("{d}{s}")));
     }
     for p in LONG_PREFIXES {
         texts.extend(strings_upto(2).into_iter().map(|s| format!("{p}{s}")));
     }
-    let (lines, divergent, _) = sweep(&texts, false);
+    let (lines, divergent) = sweep(&texts);
     assert_no_divergence("short numeric lines", lines.len(), &divergent);
     let malformed = lines.iter().filter(|l| !l.fcs.malformed.is_empty()).count();
     let failed = lines.iter().filter(|l| !l.fcs.failures.is_empty()).count();
@@ -309,16 +283,19 @@ fn diff_numeric_lexemes_exhaustive_short() {
 }
 
 /// Every non-ASCII BMP character glued to the literal `1` continues it, as a
-/// malformed literal, or ends it, exactly where FCS's lexer does. A
-/// non-ASCII `\Nd` digit continues it as a well-formed literal to FCS
-/// (#1346); such a line is pinned to our malformed reading of it.
+/// malformed literal, or ends it, exactly where FCS's lexer does; a
+/// non-ASCII `\Nd` digit continues it as a well-formed literal (#1346).
 #[test]
 fn diff_numeric_glued_every_bmp_character() {
     let texts: Vec<String> = (0x80u32..=0xFFFF)
         .filter_map(char::from_u32)
         .map(|c| format!("1{c}"))
         .collect();
-    let (lines, divergent, known) = sweep(&texts, true);
+    let (lines, divergent) = sweep(&texts);
+    let digits = lines
+        .iter()
+        .filter(|l| l.fcs_continues_with_a_digit())
+        .count();
     assert_no_divergence(
         "lines of `1` and a non-ASCII BMP character",
         lines.len(),
@@ -326,18 +303,56 @@ fn diff_numeric_glued_every_bmp_character() {
     );
     let malformed = lines.iter().filter(|l| !l.fcs.malformed.is_empty()).count();
     assert!(
-        malformed > 0 && malformed < lines.len() && known > 0,
+        malformed > 0 && malformed < lines.len() && digits > 0,
         "the sweep should meet characters FCS glues to the literal and ones it does not, and \
-         its non-ASCII digits, but of {} lines {malformed} were malformed and {known} digits",
+         its non-ASCII digits, but of {} lines {malformed} were malformed and {digits} digits",
         lines.len(),
     );
 }
 
 /// One literal of each of `lex.fsl`'s numeric rules.
 const LITERALS: &[&str] = &[
-    "1", "0x1", "0o1", "0b1", "1y", "0x1y", "1uy", "1s", "1us", "1l", "1u", "1ul", "1n", "1un",
-    "1L", "1UL", "1uL", "1f", "1.0f", "1.0", "1.", "1e5", "1.0e-5", "1m", "1.0m", "0x1lf", "0x1LF",
-    "1I", "1N",
+    "1",
+    "0x1",
+    "0o1",
+    "0b1",
+    "1y",
+    "0x1y",
+    "1uy",
+    "1s",
+    "1us",
+    "1l",
+    "1u",
+    "1ul",
+    "1n",
+    "1un",
+    "1L",
+    "1UL",
+    "1uL",
+    "1f",
+    "1.0f",
+    "1.0",
+    "1.",
+    "1e5",
+    "1.0e-5",
+    "1m",
+    "1.0m",
+    "0x1lf",
+    "0x1LF",
+    "1I",
+    "1N",
+    "\u{663}",
+    "1\u{663}",
+    "\u{663}y",
+    "\u{663}.0",
+    "1e\u{663}",
+    "\u{663}f",
+    "\u{663}m",
+    "\u{663}I",
+    "\u{966}",
+    "1\u{966}",
+    "1.\u{ff13}",
+    "\u{966}I",
 ];
 
 /// The glued shapes: a character of each general category ([`CATEGORY_CHARS`],
@@ -363,13 +378,11 @@ fn glued_shapes() -> Vec<(String, String)> {
     shapes
 }
 
-/// What grading one grid cell established.
-enum CellGrade {
-    /// The cell is held to FCS.
-    Graded { malformed: bool, fcs_rejects: bool },
-    /// FCS continues the literal with the shape's non-ASCII digit (#1346), and
-    /// the cell is held to the reading it is pinned to.
-    Pinned,
+/// What grading one grid cell established: FCS read a malformed literal in
+/// it, and FCS rejects it.
+struct CellGrade {
+    malformed: bool,
+    fcs_rejects: bool,
 }
 
 /// Hold one cell to FCS: its reading ([`Lexed`]), its parse verdict, every
@@ -378,21 +391,10 @@ enum CellGrade {
 /// recovered tree included, in which that literal is FCS's `INT32` 0. A tree
 /// FCS recovers from another error (a character no token takes after a
 /// well-formed literal) is the parser's recovery to grade, not this claim's.
-///
-/// `digit_shape` is the span of the literal and its glued shape where that
-/// shape opens with a non-ASCII `\Nd` digit. A cell where FCS's own reading
-/// takes that span as one well-formed token is pinned instead
-/// ([`pinned_digit_reading`]), whatever ours is.
-fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGrade, String> {
+fn grade_cell(source: &str) -> Result<CellGrade, String> {
     let tmp = temp_source(source);
     let (theirs, json) = fcs(tmp.path(), source);
     let mine = ours(source);
-    if let Some(at) = digit_shape
-        && theirs.malformed.is_empty()
-        && theirs.tokens.iter().any(|t| (t.start..t.end) == at)
-    {
-        return pinned_digit_reading(source, &mine, &theirs, at).map(|()| CellGrade::Pinned);
-    }
     if mine != theirs {
         return Err(format!(
             "{source:?}: readings differ\n  rust: {}\n  fcs:  {}",
@@ -442,41 +444,10 @@ fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGra
             ));
         }
     }
-    Ok(CellGrade::Graded {
+    Ok(CellGrade {
         malformed: !theirs.malformed.is_empty(),
         fcs_rejects,
     })
-}
-
-/// Hold a cell in which FCS reads the literal and its glued shape, `at`, as
-/// one well-formed token taking the shape's non-ASCII `\Nd` digit, to what our
-/// side owes while #1346 stands: FCS's tokens but for the kind of the one over
-/// `at`, which we read as one malformed lexeme, as we read the digit as an
-/// identifier character.
-fn pinned_digit_reading(
-    source: &str,
-    mine: &Lexed,
-    theirs: &Lexed,
-    at: Range<usize>,
-) -> Result<(), String> {
-    let same_but_kind = mine.tokens.len() == theirs.tokens.len()
-        && mine.tokens.iter().zip(&theirs.tokens).all(|(a, b)| {
-            a.start == b.start && a.end == b.end && (a.kind == b.kind || (a.start..a.end) == at)
-        });
-    if same_but_kind && mine.failures == theirs.failures && mine.malformed == [at.clone()] {
-        Ok(())
-    } else {
-        let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
-        Err(format!(
-            "{source:?}: a non-ASCII digit FCS continues the literal with should be our one \
-             malformed lexeme over {at:?}\n  rust: {} (malformed {:?})\n  fcs:  {} (FS1156 \
-             {:?})",
-            show(&mine.tokens),
-            mine.malformed,
-            show(&theirs.tokens),
-            theirs.malformed,
-        ))
-    }
 }
 
 /// One literal of each numeric rule × a glued identifier of each shape, after
@@ -492,26 +463,20 @@ fn diff_numeric_glued_identifier_grid() {
                 .map(move |(name, shape)| (lit, name, format!("{PREFIX}{lit}{shape}\n")))
         })
         .collect();
-    let graded = crate::common::par_map(cells.len(), |i| {
-        let (_, name, source) = &cells[i];
-        let digit_shape = name
-            .starts_with("Nd")
-            .then(|| PREFIX.len()..source.len() - 1);
-        grade_cell(source, digit_shape)
-    });
-    let (mut malformed, mut rejected, mut accepted, mut known) = (0, 0, 0, 0);
+    let graded = crate::common::par_map(cells.len(), |i| grade_cell(&cells[i].2));
+    let (mut malformed, mut rejected, mut accepted, mut digits) = (0, 0, 0, 0);
     let mut failures = Vec::new();
     for ((lit, name, _), result) in cells.iter().zip(graded) {
         match result {
-            Ok(CellGrade::Graded {
+            Ok(CellGrade {
                 malformed: m,
                 fcs_rejects,
             }) => {
                 malformed += usize::from(m);
                 rejected += usize::from(fcs_rejects);
                 accepted += usize::from(!fcs_rejects);
+                digits += usize::from(!m && (!lit.is_ascii() || name.starts_with("Nd")));
             }
-            Ok(CellGrade::Pinned) => known += 1,
             Err(e) => failures.push(format!("{lit} + {name}: {e}")),
         }
     }
@@ -523,10 +488,10 @@ fn diff_numeric_glued_identifier_grid() {
         failures.join("\n"),
     );
     assert!(
-        malformed > 0 && rejected > malformed && accepted > 0 && known > 0,
+        malformed > 0 && rejected > malformed && accepted > 0 && digits > 0,
         "the grid should meet malformed literals, other rejections, accepted cells and \
          non-ASCII digits, but of {} cells {malformed} were malformed, {rejected} rejected, \
-         {accepted} accepted and {known} digit continuations",
+         {accepted} accepted and {digits} with a non-ASCII digit and no malformed literal",
         cells.len(),
     );
 }
@@ -550,11 +515,11 @@ fn diff_malformed_literal_values() {
         sources.push(format!("[<Measure>] type m\nlet x = 1.0<m^{s}>\n"));
         sources.push(format!("[<Measure>] type m\nlet x = 1.0<m^-{s}>\n"));
     }
-    let graded = crate::common::par_map(sources.len(), |i| grade_cell(&sources[i], None));
+    let graded = crate::common::par_map(sources.len(), |i| grade_cell(&sources[i]));
     let mut failures = Vec::new();
     for (source, result) in sources.iter().zip(graded) {
         match result {
-            Ok(CellGrade::Graded {
+            Ok(CellGrade {
                 malformed: true, ..
             }) => {}
             Ok(_) => failures.push(format!("{source:?}: FCS reads no malformed literal here")),
@@ -567,5 +532,89 @@ fn diff_malformed_literal_values() {
         failures.len(),
         sources.len(),
         failures.join("\n"),
+    );
+}
+
+/// A literal with a non-ASCII `\Nd` digit (U+0663, two bytes in UTF-8;
+/// U+0966 and U+FF13, three) against FCS: a constant of each kind, a range's
+/// bounds written apart from `..`, and an integer measure exponent (`m^D`,
+/// `m^-D`). Every kind but the
+/// big-number literal is FCS's value error over the literal, which .NET's
+/// parsers raise for a digit outside ASCII (#1346); FCS reads a big number's
+/// digits only as text.
+///
+/// Left out, as they diverge on the span of every value error, an ASCII
+/// literal out of range included: a folded sign (our error covers the sign,
+/// FCS's does not), the integer glued to `..` (FCS's error covers the `..`),
+/// a cons-field number (FCS reports the value error beside the library-only
+/// one, we do not), and the other measure positions: a rational exponent's
+/// denominator and a measure's integer power (FCS reads the failed value as 0
+/// and reports FS0625 or FS0620 beside it, we do not), and an `l`-suffixed
+/// exponent (which FCS reads as an `INT32` and we do not).
+#[test]
+fn diff_non_ascii_digit_literal_values() {
+    const D: &str = "\u{663}";
+    let literals = [
+        D.to_string(),
+        format!("1{D}"),
+        format!("{D}_{D}"),
+        format!("{D}y"),
+        format!("{D}uy"),
+        format!("{D}L"),
+        format!("{D}UL"),
+        format!("{D}un"),
+        format!("{D}.0"),
+        format!("1.{D}"),
+        format!("1e-{D}"),
+        format!("{D}f"),
+        format!("{D}.0m"),
+        format!("{D}I"),
+        format!("{D}_{D}N"),
+        "\u{966}".to_string(),
+        "1\u{966}\u{966}".to_string(),
+        "1.\u{ff13}".to_string(),
+        "1e\u{966}".to_string(),
+        "\u{966}y".to_string(),
+        "\u{966}m".to_string(),
+        "\u{966}\u{ff13}I".to_string(),
+    ];
+    let mut sources: Vec<String> = literals
+        .iter()
+        .map(|lit| format!("let x = {lit}\n"))
+        .collect();
+    sources.extend([
+        format!("let x = [1..{D}]\n"),
+        format!("let x = [{D} .. 2]\n"),
+        format!("[<Measure>] type m\nlet x = 1.0<m^{D}>\n"),
+        format!("[<Measure>] type m\nlet x = 1.0<m^-{D}>\n"),
+    ]);
+    let graded = crate::common::par_map(sources.len(), |i| grade_cell(&sources[i]));
+    let (mut rejected, mut accepted) = (0, 0);
+    let mut failures = Vec::new();
+    for (source, result) in sources.iter().zip(graded) {
+        match result {
+            Ok(CellGrade {
+                malformed: false,
+                fcs_rejects,
+            }) => {
+                rejected += usize::from(fcs_rejects);
+                accepted += usize::from(!fcs_rejects);
+            }
+            Ok(_) => failures.push(format!("{source:?}: FCS reads a malformed literal here")),
+            Err(e) => failures.push(e),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} non-ASCII digit sources diverge from FCS:\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        rejected > 0 && accepted > 0,
+        "FCS should reject the value errors and accept the big-number literals, but of {} \
+         sources it rejected {rejected} and accepted {accepted}",
+        sources.len(),
     );
 }

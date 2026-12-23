@@ -3550,12 +3550,20 @@ impl<'src> Parser<'src> {
                 // `value`, and never reads the digits' value.
                 self.bump_into(SyntaxKind::USER_NUM_LIT);
             }
-            Some((Ok(FilteredToken::Raw(Token::Decimal(_))), _)) => {
+            Some((Ok(FilteredToken::Raw(Token::Decimal(text))), span)) => {
                 // `SynConst.Decimal` — lex.fsl:489-497 strips the trailing
                 // `m`/`M`, removes `_`, then `System.Decimal.Parse(...)` with
-                // `AllowExponent | Number` under `InvariantCulture`.
-                // Out-of-range values (FS1154 `lexOutsideDecimal`) belong
-                // to the diagnostic phase.
+                // `AllowExponent | Number` under `InvariantCulture`, which
+                // reads ASCII digits only: a non-ASCII `\Nd` digit, which the
+                // lexer's `digit` takes, fails it (FS1154 `lexOutsideDecimal`).
+                // Out-of-range ASCII values (also FS1154) belong to the
+                // diagnostic phase.
+                if !text.is_ascii() {
+                    self.errors.push(ParseError {
+                        message: format!("invalid decimal literal {text:?}"),
+                        span,
+                    });
+                }
                 self.bump_into(SyntaxKind::DECIMAL_LIT);
             }
             Some((Ok(FilteredToken::Raw(Token::Float32(text))), span)) => {
