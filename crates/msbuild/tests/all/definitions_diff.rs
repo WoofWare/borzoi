@@ -609,6 +609,16 @@ fn unescaped(name: &str) -> String {
     out
 }
 
+/// The first text MSBuild may expand something in.
+fn expansion(theirs: &OracleDefinitions) -> Option<&String> {
+    theirs
+        .operations
+        .iter()
+        .chain(&theirs.metadata_texts)
+        .chain(&theirs.texts)
+        .find(|text| expands(text))
+}
+
 /// What MSBuild's parse holds and the record `ours` does not, each said once.
 fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -688,12 +698,7 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
     if theirs.conditioned && ours.conditioned.is_empty() {
         out.insert("a condition".to_owned());
     }
-    let expanding = theirs
-        .operations
-        .iter()
-        .chain(&theirs.metadata_texts)
-        .chain(&theirs.texts)
-        .find(|text| expands(text));
+    let expanding = expansion(theirs);
     if let Some(text) = expanding
         && ours.expanding.is_empty()
     {
@@ -842,8 +847,8 @@ fn enumerated(texts: &[hostile::Entry<String>]) -> Vec<(String, BTreeSet<Dimensi
     out
 }
 
-/// Every construct MSBuild reads, `@` where an attribute may be added to it, and
-/// the attributes that may hold an expansion. An attribute the construct has
+/// Each construct MSBuild reads, `@` where an attribute may be added to it, and
+/// a selection of the attributes that may hold an expansion. An attribute the construct has
 /// already is one the added one replaces.
 const CONSTRUCTS: &[(&str, &str, &[&str])] = &[
     (
@@ -878,7 +883,7 @@ const CONSTRUCTS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "ProjectItemElement",
-        "<Project><ItemGroup><Foo Remove=\"@(I)\"@/></ItemGroup></Project>",
+        "<Project><ItemGroup><Foo Remove=\"a\"@/></ItemGroup></Project>",
         &["Remove", "MatchOnMetadata", "MatchOnMetadataOptions"],
     ),
     (
@@ -1002,14 +1007,17 @@ const CONSTRUCTS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
+/// `construct` before its `@` and after it.
+fn marked(construct: &str) -> [&str; 2] {
+    let (before, after) = construct
+        .split_once('@')
+        .expect("each construct marks its element");
+    [before, after]
+}
+
 /// `construct` with `attribute` added at its `@`, in place of the one it has.
 fn with_attribute(construct: &str, attribute: &str, value: &str) -> String {
-    let at = construct
-        .match_indices('@')
-        .map(|(at, _)| at)
-        .find(|at| construct[at + 1..].starts_with(['/', '>']))
-        .expect("each construct marks its element");
-    let (before, after) = (&construct[..at], &construct[at + 1..]);
+    let [before, after] = marked(construct);
     let tag = before.rfind('<').expect("in a start tag");
     let has = format!(" {attribute}=\"");
     let before = match before[tag..].find(&has) {
@@ -1036,20 +1044,39 @@ fn a_lone_condition_or_expansion_is_recorded() {
     let mut unreached = Vec::new();
     for (kind, construct, attributes) in CONSTRUCTS {
         // The condition, then each attribute; and what MSBuild refuses of them.
-        let conditioned = ["Condition"].iter().map(|name| (*name, "true"));
+        // MSBuild reads no condition on the project itself.
+        let conditioned = (*kind != "ProjectRootElement").then_some(("Condition", "true"));
         let expanding = attributes.iter().map(|name| (*name, "$(P)"));
-        for (attribute, value) in conditioned.chain(expanding) {
+        for (attribute, value) in conditioned.into_iter().chain(expanding) {
             let source = with_attribute(construct, attribute, value);
-            let held = oracle.definitions(&source, &path);
-            let reached = held.is_some_and(|d| {
-                *kind == "ProjectRootElement" || d.constructs.iter().any(|c| c == kind)
-            });
             grade(&mut oracle, &source, &path, &mut tally);
-            if !reached {
+            let Some(held) = oracle.definitions(&source, &path) else {
                 unreached.push(format!("{kind} {attribute}"));
+                continue;
+            };
+            // MSBuild holds what was added, and nothing of the kind without it.
+            let bare = if value == "true" {
+                marked(construct).concat()
+            } else {
+                with_attribute(construct, attribute, "a")
+            };
+            let bare = oracle
+                .definitions(&bare, &path)
+                .unwrap_or_else(|| panic!("MSBuild refuses {bare}"));
+            if value == "true" {
+                // A `<When>` must have one, which the added one replaces.
+                assert!(held.conditioned, "{source}");
+                assert!(
+                    !bare.conditioned || *kind == "ProjectWhenElement",
+                    "{source}"
+                );
+            } else {
+                assert!(expansion(&held).is_some(), "{source}");
+                assert!(expansion(&bare).is_none(), "{source}");
             }
         }
     }
+    assert_eq!(tally.unread, 0, "borzoi reads each document");
     assert_recorded(&tally);
     // An inline task's parameters and its body take no condition; MSBuild loads
     // every other.
