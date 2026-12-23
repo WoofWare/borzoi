@@ -1047,3 +1047,62 @@ mod import_point_target_tests {
         assert!(read.exact, "{read:?}");
     }
 }
+
+#[cfg(test)]
+mod namespace_declaration_tests {
+    use super::tests::read;
+
+    /// An `xmlns` an item or item definition declares is an attribute to
+    /// MSBuild, and so a metadatum it expands, which the walk does not read:
+    /// its value is unknown, on the item, on an item a definition gives it to
+    /// (a copy among them), on one an `Update` gives it to, and on a reference.
+    #[test]
+    fn a_namespace_declaration_is_a_metadatum_of_unknown_value() {
+        let rows = [
+            (
+                "<ItemGroup><I Include=\"a\" xmlns=\"urn:x\" /></ItemGroup>",
+                "I",
+            ),
+            (
+                "<ItemDefinitionGroup><I xmlns=\"urn:x\" /></ItemDefinitionGroup>\
+                 <ItemGroup><I Include=\"a\" /></ItemGroup>",
+                "I",
+            ),
+            (
+                "<ItemGroup><ProjectReference Include=\"a.fsproj\" xmlns=\"urn:x\" /></ItemGroup>",
+                "ProjectReference",
+            ),
+            // A copy takes its type's definitions beneath what it carries.
+            (
+                "<ItemDefinitionGroup><PackageReference xmlns=\"urn:x\" /></ItemDefinitionGroup>\
+                 <ItemGroup><Helper Include=\"a\" Version=\"1.0\" />\
+                 <PackageReference Include=\"@(Helper)\" /></ItemGroup>",
+                "PackageReference",
+            ),
+            // An `Update` that writes no captured metadatum, which the
+            // dependency capture does not read.
+            (
+                "<ItemGroup><PackageReference Include=\"a\" Version=\"1.0\" />\
+                 <PackageReference Update=\"a\" xmlns=\"urn:x\" /></ItemGroup>",
+                "PackageReference",
+            ),
+        ];
+        for (body, item_type) in rows {
+            let reads =
+                crate::test_support::without_judged_rejections(|| read(body, &[], &[item_type]));
+            let read = &reads.items[item_type];
+            let items = read
+                .items
+                .as_ref()
+                .unwrap_or_else(|| panic!("{body}: {read:?}"));
+            assert_eq!(items.len(), 1, "{body}: {read:?}");
+            assert!(
+                items[0]
+                    .uncertain_metadata
+                    .iter()
+                    .any(|name| name == "xmlns"),
+                "{body}: {read:?}"
+            );
+        }
+    }
+}

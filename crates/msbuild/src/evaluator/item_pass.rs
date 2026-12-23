@@ -2849,6 +2849,7 @@ fn walk_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
                         .filter(Node::is_element)
                         .map(|child| child.tag_name().name()),
                 )
+                .chain(declares_default_namespace(node).then_some("xmlns"))
                 .map(item_key);
             state.package_reference_unknown_names.extend(written);
         }
@@ -4205,7 +4206,27 @@ fn read_generic_item_metadata(node: Node<'_, '_>, state: &mut State<'_>) -> Gene
         let name = child.tag_name().name();
         read_generic_metadata_child(child, name, state, &mut metadata);
     }
+    // A default namespace declaration is an attribute to MSBuild, and so a
+    // metadatum it expands, but `roxmltree` keeps it out of the attributes:
+    // its value is unknown. A prefixed one (`xmlns:x`) is an attribute the
+    // loader refuses.
+    if declares_default_namespace(node) {
+        metadata.values.remove(&item_key("xmlns"));
+        metadata.exact.remove(&item_key("xmlns"));
+        mark_generic_metadata_uncertain(
+            "xmlns",
+            node.default_namespace().unwrap_or_default(),
+            &mut metadata.uncertainties,
+        );
+    }
     metadata.finish()
+}
+
+/// Whether the start tag of `node` declares the default namespace (`xmlns`):
+/// an attribute to MSBuild, and so on an item or an item definition a
+/// metadatum, which `roxmltree` keeps out of the attributes.
+fn declares_default_namespace(node: Node<'_, '_>) -> bool {
+    super::loader::attribute_names(node).contains(&"xmlns")
 }
 
 /// Whether `attr`'s value is its source text verbatim, free of what XML
@@ -5133,6 +5154,11 @@ fn item_definition_child_metadata_names(
                 name: attr.name().to_string(),
             });
         }
+    }
+    if declares_default_namespace(node) && seen.insert(item_key("xmlns")) {
+        names.push(ItemDefinitionMetadataName {
+            name: "xmlns".to_owned(),
+        });
     }
     for child in node.children().filter(Node::is_element) {
         let name = child.tag_name().name();
