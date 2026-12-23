@@ -1058,15 +1058,13 @@ impl<'s, 'r> Engine<'s, 'r> {
     fn decide_text(&mut self, raw: &str) -> Result<bool, Decline> {
         let raw = self.with_items(raw, true)?;
         self.check_references(&raw)?;
-        let (expanded, issues) = properties::substitute_in_target(&raw, &self.lookup);
+        let (expanded, issues) =
+            properties::substitute_declining_relative_probes(&raw, &self.lookup);
         if holds_reference(expanded.ignoring_trust().as_escaped()) {
             return decline(format!(
                 "the condition {raw} expands to an item or metadata reference"
             ));
         }
-        // The condition evaluator takes a relative probe of project text to
-        // miss, as an evaluation does; a target runs in the project's
-        // directory, so a backslash that meets one declines here.
         if issues
             .iter()
             .any(|issue| matches!(issue, Issue::PathAdjustmentUndecided { .. }))
@@ -1112,7 +1110,7 @@ impl<'s, 'r> Engine<'s, 'r> {
                 return decline(format!("{name} may assemble an item reference"));
             }
         }
-        let (value, issues) = properties::substitute_in_target(raw, &self.lookup);
+        let (value, issues) = properties::substitute_declining_relative_probes(raw, &self.lookup);
         if issues
             .iter()
             .any(|issue| !matches!(issue, Issue::Undefined { .. }))
@@ -1131,7 +1129,7 @@ impl<'s, 'r> Engine<'s, 'r> {
     /// wrote it itself.
     fn substitute(&self, raw: &str) -> Result<escaping::Escaped, Decline> {
         self.check_references(raw)?;
-        let (value, issues) = properties::substitute_in_target(raw, &self.lookup);
+        let (value, issues) = properties::substitute_declining_relative_probes(raw, &self.lookup);
         let value = value.into_ignoring_trust();
         if issues
             .iter()

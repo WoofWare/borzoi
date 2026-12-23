@@ -699,12 +699,13 @@ pub(crate) fn substitute_with_fs(
     substitute_adjusting(input, props, Some(observer), Relative::MissForProjectText)
 }
 
-/// [`substitute`] as a target's body expands: with the project's directory as
-/// MSBuild's working directory (a build request sets it), which the
-/// evaluation's assumption that a relative probe misses does not describe. So
-/// every relative probe is an [`Issue::PathAdjustmentUndecided`].
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn substitute_in_target(
+/// [`substitute`] where nothing says which directory MSBuild's working
+/// directory holds, so that every relative probe is an
+/// [`Issue::PathAdjustmentUndecided`]: a condition decided with no file system
+/// (a `<When>` after an undecided one, a gate judged without its directory),
+/// and a target's body, which expands with the project's directory as
+/// MSBuild's working directory (a build request sets it).
+pub(crate) fn substitute_declining_relative_probes(
     input: &str,
     props: &PropertyMap,
 ) -> (Provenanced<Escaped>, Vec<Issue>) {
@@ -745,9 +746,8 @@ pub(crate) enum Relative {
     /// `obj\`, and with it every import `MSBuildProjectExtensionsPath`
     /// chooses. A seed's backslash is not project text, and declines.
     MissForProjectText,
-    /// Every relative probe declines: a target's expansion
-    /// ([`substitute_in_target`]).
-    #[cfg(any(test, feature = "test-support"))]
+    /// Every relative probe declines
+    /// ([`substitute_declining_relative_probes`]).
     Undecided,
 }
 
@@ -1745,9 +1745,9 @@ mod tests {
         // Without a file system an absolute probe declines.
         let (_, issues) = substitute("$(AbsSeed)", &props);
         assert!(undecided(&issues), "{issues:?}");
-        // A target runs in the project's directory: every relative probe
-        // declines there.
-        let (_, issues) = substitute_in_target("$(RelWritten)", &props);
+        // Where the working directory is not known, every relative probe
+        // declines.
+        let (_, issues) = substitute_declining_relative_probes("$(RelWritten)", &props);
         assert!(undecided(&issues), "{issues:?}");
     }
 

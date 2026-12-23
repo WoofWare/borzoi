@@ -162,3 +162,64 @@ fn a_self_default_after_an_import_the_startup_directory_selects_commits_only_wit
     );
     assert_eq!(committed_seen(&elsewhere), Some("default"));
 }
+
+/// A `<Choose>` whose first `<When>` the walk cannot decide (MSBuild compares
+/// `É` and `Ê` as different; the walk does not model the fold), and whose
+/// second compares `obj\$(N)` with `obj/obj`, with an `obj/` folder beside the
+/// project. The walk decides the second gate with no file system, and nothing
+/// says what MSBuild's working directory holds: MSBuild started in the
+/// project's folder takes the branch, and started elsewhere does not. So
+/// `branch`, written in it, leaves what it writes undecided.
+#[cfg(unix)]
+fn after_an_undecided_when(branch: &str) -> ParsedProject {
+    let source = format!(
+        "<Project>\n  <PropertyGroup><N>obj</N><R>before</R></PropertyGroup>\n  <Choose>\n    \
+         <When Condition=\"'É' == 'Ê'\" />\n    \
+         <When Condition=\"'obj\\$(N)' == 'obj/obj'\">\n      {branch}\n    </When>\n  \
+         </Choose>\n</Project>"
+    );
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let project = write_at(&root, "proj/App.fsproj", &source);
+    std::fs::create_dir_all(root.join("proj/obj")).unwrap();
+    parse(&project, &source)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_when_after_an_undecided_one_on_a_relative_backslash_leaves_its_write_undecided() {
+    let result = after_an_undecided_when("<PropertyGroup><R>taken</R></PropertyGroup>");
+    assert!(
+        matches!(
+            result.property("R"),
+            PropertyRead::Untrusted(_) | PropertyRead::UnsetInexact(_)
+        ),
+        "R is {:?}",
+        result.property("R")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_when_after_an_undecided_one_on_a_relative_backslash_leaves_the_target_name_unknown() {
+    let result = after_an_undecided_when(
+        "<PropertyGroup><AssemblyName>Taken</AssemblyName></PropertyGroup>",
+    );
+    assert_eq!(result.target_name, ItemMetadataValue::Unknown);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_when_after_an_undecided_one_on_a_relative_backslash_leaves_the_references_uncertain() {
+    let result = after_an_undecided_when(
+        "<ItemGroup><ProjectReference Include=\"../Lib/Lib.fsproj\" /></ItemGroup>",
+    );
+    assert!(
+        matches!(
+            result.project_references(),
+            borzoi_verdict::Verdict::Unknown(_)
+        ),
+        "{:?}",
+        result.project_references()
+    );
+}
