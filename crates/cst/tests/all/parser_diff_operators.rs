@@ -1036,6 +1036,75 @@ fn diff_ast_paren_op_value_range_step() {
     ));
 }
 
+/// `(<@ @>)` and `(<@@ @@>)` — the quotation operators' names
+/// (`op_Quotation`, `op_QuotationUntyped`), FCS's `operatorName: LQUOTE
+/// RQUOTE`, two tokens, as a value, dot-qualified, defined by a `let`, and
+/// as a static member. FCS spells the name with one space whatever the
+/// source has.
+#[test]
+fn diff_ast_paren_op_value_quotation() {
+    assert_asts_match("let x = (<@ @>)\n");
+    assert_asts_match("let x = (<@@ @@>)\n");
+    assert_asts_match("let x = ( <@   @> )\n");
+    assert_asts_match("let (<@ @>) a = a\n");
+    assert_asts_match("let (<@@ @@>) a = a\n");
+    assert_asts_match("let x = M.(<@ @>) 1\n");
+    assert_asts_match("let x = (<@ @>).GetType\n");
+    assert_asts_match("let x = f (<@ @>) (<@@ @@>)\n");
+    assert_asts_match(concat!(
+        "type T() =\n",
+        "    static member (<@ @>) (a: T) = a\n",
+        "    static member (<@@ @@>) (a: T) = a\n",
+    ));
+    // A member signature's name in a trait call and in a member constraint.
+    assert_asts_match("let inline g (x: ^a) = (^a : (static member (<@ @>) : ^a -> ^a) x)\n");
+    assert_asts_match("let inline h (x: ^a) = (^a : (static member (<@@  @@>) : ^a -> ^a) x)\n");
+    assert_asts_match("let inline k (x: ^a when ^a : (static member (<@ @>) : ^a -> ^a)) = x\n");
+}
+
+/// The quotation operators' names in a signature file: a `val` and a member.
+#[test]
+fn diff_sig_paren_op_value_quotation() {
+    assert_sig_asts_match(concat!(
+        "module M\n",
+        "val (<@ @>) : int -> int\n",
+        "val (<@@ @@>) : int -> int\n",
+        "type T =\n",
+        "    static member (<@ @>) : T -> T\n",
+    ));
+}
+
+/// The quotation operators' names that FCS reads and our parser does not:
+/// a comment or a line break between the two markers, which FCS accepts,
+/// and a mismatched pair (which FCS names with an error, after the opener).
+/// Each is an error on our side (`two_token_op_name_at` takes only spaces
+/// and matching pairs, recorded in `docs/fcs-divergences.md`). Pinned so
+/// the divergence is seen to close if it ever does.
+#[test]
+fn quotation_name_near_misses_are_our_errors() {
+    use std::io::Write;
+    let accepted = [
+        "let (<@ (* c *) @>) a = a\n",
+        "let x =\n    (<@\n      @>)\n",
+        "let (<@@\n @@>) a = a\n",
+    ];
+    for source in accepted {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = crate::common::fcs_ast_batch(tmp.path());
+        assert!(
+            !crate::common::fcs_parse_had_errors(&json),
+            "FCS accepts {source:?}"
+        );
+    }
+    let mismatched = ["let (<@ @@>) a = a\n", "let (<@@ @>) a = a\n"];
+    for source in accepted.into_iter().chain(mismatched) {
+        let parse = borzoi_cst::parser::parse(source);
+        assert!(!parse.errors.is_empty(), "we reject {source:?}");
+        assert_eq!(parse.root.text().to_string(), source);
+    }
+}
+
 /// The range-step operator's name in a signature file: a `val` and a member.
 #[test]
 fn diff_sig_paren_op_value_range_step() {
@@ -1048,7 +1117,7 @@ fn diff_sig_paren_op_value_range_step() {
 }
 
 /// A comment between the range-step operator's `..`s: FCS reads the name
-/// through it, and our parser does not (`range_step_op_at` takes only
+/// through it, and our parser does not (`two_token_op_name_at` takes only
 /// spaces, recorded in `docs/fcs-divergences.md`), so the file is an error
 /// on our side. Pinned so the divergence is seen to close if it ever does.
 #[test]

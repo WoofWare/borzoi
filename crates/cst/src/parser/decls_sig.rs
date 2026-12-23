@@ -855,7 +855,8 @@ impl<'src> Parser<'src> {
         // `parse_member_sig`, an under-accept leaves a valid one on the error path.
         // Two forms turn on trivia this token-only gate cannot see, so it admits
         // them and they fail in [`Parser::parse_member_sig`]: a `&` with trivia
-        // before its `)` (`( & )`), and a `.. ..` pair with a comment between.
+        // before its `)` (`( & )`), and a `.. ..` or quotation pair with a comment
+        // or line break between.
         match tok {
             Some(Token::Ident(_) | Token::QuotedIdent(_)) => true,
             Some(Token::LParenStarRParen) => true,
@@ -870,6 +871,16 @@ impl<'src> Parser<'src> {
                     Some(Token::DotDot) => matches!(sig.next(), Some(Token::RParen)),
                     _ => false,
                 },
+                // The quotation operators' names `( <@ @> )` and
+                // `( <@@ @@> )`, under the same spaces-only proviso.
+                Some(Token::LQuote) => {
+                    matches!(sig.next(), Some(Token::RQuote))
+                        && matches!(sig.next(), Some(Token::RParen))
+                }
+                Some(Token::LQuoteRaw) => {
+                    matches!(sig.next(), Some(Token::RQuoteRaw))
+                        && matches!(sig.next(), Some(Token::RParen))
+                }
                 // Operator name (`(+)`, `( * )`): `( op )`.
                 Some(t) if is_paren_operator_name(&t) || matches!(t, Token::Op("*")) => {
                     matches!(sig.next(), Some(Token::RParen))
