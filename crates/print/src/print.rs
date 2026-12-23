@@ -483,7 +483,11 @@ impl Printer {
                 self.out.push_str("; ");
                 self.expr(b);
             }
-            Expr::Typed { expr, ty } => self.expr_and_type(expr, " : ", ty),
+            Expr::Typed { expr, ty } => {
+                self.annotated(expr);
+                self.out.push_str(" : ");
+                self.ty(ty);
+            }
             Expr::TypeTest { expr, ty } => self.expr_and_type(expr, " :? ", ty),
             Expr::Upcast { expr, ty } => self.expr_and_type(expr, " :> ", ty),
             Expr::Downcast { expr, ty } => self.expr_and_type(expr, " :?> ", ty),
@@ -570,6 +574,17 @@ impl Printer {
                 self.expr_bare(body)
             }
             _ => self.expr(body),
+        }
+    }
+
+    /// What an annotation annotates. A name or an operator's value is bare:
+    /// F#'s checker looks for the name `nameof (x : t)` gives through
+    /// parentheses only until it meets the annotation, so `nameof ((x) : t)`
+    /// has none. Each is atomic, an operator's value in its own parentheses.
+    fn annotated<V: Version>(&mut self, e: &Expr<V>) {
+        match e {
+            Expr::Name(_) | Expr::OpValue(_) => self.expr_bare(e),
+            _ => self.expr(e),
         }
     }
 

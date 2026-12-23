@@ -2,16 +2,16 @@
 //! only F#'s checker reads.
 //!
 //! The printer parenthesises every expression and pattern, with exceptions.
-//! Eight of them are spellings whose parentheses F#'s parser reads as nothing
+//! Nine of them are spellings whose parentheses F#'s parser reads as nothing
 //! and its checker as a difference, so a printer that wrote the parentheses
 //! would print a file that parses back to the tree it was given and means
-//! something else. Seven differ in what type-checks ([`Site`]), and are this
-//! module's. The eighth is a unit parameter, whose two spellings both check
+//! something else. Eight differ in what type-checks ([`Site`]), and are this
+//! module's. The ninth is a unit parameter, whose two spellings both check
 //! and differ in what is compiled, so no error shows it and no generated
 //! file grades it: [`super::unit_parameter`] holds a closed table of it to
 //! FCS's typed tree. [`super::lower`] refuses each parenthesised spelling,
 //! which shows the round trip a printer that writes one; but that refusal is
-//! this oracle's own transcription of the checker's rule, and the eight are all
+//! this oracle's own transcription of the checker's rule, and the nine are all
 //! of its refusals of a spelling in parentheses but a computation
 //! expression's statement, which [`super::statements`] grades exhaustively.
 //!
@@ -101,6 +101,10 @@ pub enum Site {
     /// at a parenthesis, so `fun x -> (fun y -> y.Length)` looks a member up
     /// on a value of no known type (FS0072).
     LambdaBody(Nested),
+    /// `nameof (x : t)`, of a name or an operator's value. F# looks for the
+    /// name through parentheses only until it meets an annotation, so `nameof
+    /// ((x) : t)` has none (FS3250).
+    AnnotatedName(Annotated),
     /// `:? t as x` in a clause whose guard or result holds `(x : t)`, the
     /// alias annotated with the type tested, outside every construct that
     /// binds names; and `:? t as c`, the alias a constant. `(:? t) as x`
@@ -127,14 +131,25 @@ pub enum Nested {
     Accessor,
 }
 
+/// What an annotation in `nameof` annotates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Annotated {
+    /// `x : t`
+    Name,
+    /// `( + ) : t`
+    Operator,
+}
+
 impl Site {
-    const ALL: [Site; 9] = [
+    const ALL: [Site; 11] = [
         Site::UnitArgument,
         Site::Callee,
         Site::ApplicationHead,
         Site::LambdaBody(Nested::Lambda),
         Site::LambdaBody(Nested::Function),
         Site::LambdaBody(Nested::Accessor),
+        Site::AnnotatedName(Annotated::Name),
+        Site::AnnotatedName(Annotated::Operator),
         Site::TypeTestAlias,
         Site::VariableAlias,
         Site::RecursiveWildcard,
@@ -145,6 +160,7 @@ impl Site {
         match self {
             Site::VariableAlias => V::NonVariablePatternsToRightOfAsPatterns::WITNESS.is_none(),
             Site::LambdaBody(Nested::Accessor) => V::AccessorFunctionShorthand::WITNESS.is_some(),
+            Site::AnnotatedName(_) => has_nameof::<V>(),
             Site::UnitArgument
             | Site::Callee
             | Site::ApplicationHead
@@ -153,6 +169,11 @@ impl Site {
             | Site::RecursiveWildcard => true,
         }
     }
+}
+
+/// Whether `V` has `nameof`, a function of FSharp.Core's to a tree.
+fn has_nameof<V: Version>() -> bool {
+    V::LANGUAGE >= LanguageVersion::V5_0
 }
 
 /// A node of a file, as [`each_node`] visits it.
@@ -681,7 +702,7 @@ fn nested_function<V: Version>(arg: &Expr<V>) -> Option<Nested> {
 
 /// The sites `file` holds, each in a shape of its own ([`Site`]). The shapes
 /// are read as [`typed`](super::typed) draws them: `B`, `Meth` and `pick` are
-/// the prelude's. A type test's alias is counted whatever the type of the test's
+/// the prelude's, and `nameof` is F#'s. A type test's alias is counted whatever the type of the test's
 /// subject.
 pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
     let mut out = BTreeSet::new();
@@ -703,6 +724,19 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
         }
         Node::Expr(Expr::App { func, arg }) if names(func, "Meth.L") => {
             out.extend(nested_function(arg).map(Site::LambdaBody));
+        }
+        Node::Expr(Expr::App { func, arg }) if names(func, "nameof") => {
+            if let Expr::Typed { expr, .. } = &**arg {
+                match &**expr {
+                    Expr::Name(_) => {
+                        out.insert(Site::AnnotatedName(Annotated::Name));
+                    }
+                    Expr::OpValue(_) => {
+                        out.insert(Site::AnnotatedName(Annotated::Operator));
+                    }
+                    _ => {}
+                }
+            }
         }
         Node::Expr(Expr::MethodApp { func, args }) if names(func, "Meth.F") => {
             let third = match args {
@@ -1375,6 +1409,49 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             "(_.Length)",
         ));
     }
+    if has_nameof::<V>() {
+        let nameof = |e| expr_file(ignore(apply(name("nameof"), e)));
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Name),
+            Counted(&[3250]),
+            nameof(typed_int(name("a"))),
+            "a : (int)",
+            "(a) : (int)",
+        ));
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Name),
+            Counted(&[3250]),
+            nameof(typed_int(name("w.Length"))),
+            "w.Length : (int)",
+            "(w.Length) : (int)",
+        ));
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Operator),
+            Counted(&[3250]),
+            nameof(Expr::Typed {
+                expr: Box::new(Expr::OpValue(Operator::new("+").expect("an operator"))),
+                ty: Type::Anon,
+            }),
+            "( + ) : (_)",
+            "(( + )) : (_)",
+        ));
+        // With no annotation, F# looks through the parentheses.
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Name),
+            Alike,
+            nameof(name("a")),
+            "nameof (a)",
+            "nameof ((a))",
+        ));
+    }
+    // Any other annotation reads its value through the parentheses.
+    rows.push(row(
+        Site::AnnotatedName(Annotated::Name),
+        Alike,
+        expr_file(ignore(typed_int(name("a")))),
+        "a : (int)",
+        "(a) : (int)",
+    ));
     // A name F# could read as a constructor's is an alias only as a pattern.
     if let Some(gate) = V::NonVariablePatternsToRightOfAsPatterns::WITNESS {
         let alias = AliasPat::new(gate, Pat::Name(path("Item"))).expect("no variable");
@@ -1780,7 +1857,8 @@ fn unreported<V: Version>() -> Vec<String> {
 /// site's shape at a version fails the site's test, naming the version.
 mod default_run {
     use super::{
-        DEFAULT_RUN, Nested, Site, assert_arguments, assert_reach, par_map, type_tests_unrejected,
+        Annotated, DEFAULT_RUN, Nested, Site, assert_arguments, assert_reach, par_map,
+        type_tests_unrejected,
     };
 
     /// The checker grades an active pattern's arguments in the ordinary
@@ -1834,6 +1912,16 @@ mod default_run {
     #[test]
     fn a_lambdas_body_that_is_an_accessor() {
         assert_reach(Site::LambdaBody(Nested::Accessor));
+    }
+
+    #[test]
+    fn a_name_annotated_in_nameof() {
+        assert_reach(Site::AnnotatedName(Annotated::Name));
+    }
+
+    #[test]
+    fn an_operator_annotated_in_nameof() {
+        assert_reach(Site::AnnotatedName(Annotated::Operator));
     }
 
     #[test]

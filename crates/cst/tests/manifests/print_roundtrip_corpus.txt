@@ -29,7 +29,7 @@ buildtools/fsyacc/fsyacc.fs	kept=20 dropped=1
 buildtools/fsyacc/fsyaccast.fs	kept=51 dropped=11
 buildtools/fsyacc/fsyaccdriver.fs	kept=15 dropped=9
 buildtools/fsyacc/fsyacclex.fs	kept=12 dropped=4
-buildtools/fsyacc/fsyaccpars.fs	kept=28 dropped=0
+buildtools/fsyacc/fsyaccpars.fs	kept=27 dropped=1
 docs/fcs-samples/EditorService/Program.fs	kept=11 dropped=3
 docs/fcs-samples/FscExe/FscMain.fs	kept=10 dropped=2
 docs/fcs-samples/FsiExe/console.fs	kept=10 dropped=5
