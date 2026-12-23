@@ -46,6 +46,7 @@ mod fsproj_file_above_diff;
 mod fsproj_generic_items_generative_diff;
 mod fsproj_glob_case_generative_diff;
 mod fsproj_global_perturbation_diff;
+mod fsproj_hostile_text_generative_diff;
 mod fsproj_implicit_imports;
 mod fsproj_item_escape_generative_diff;
 mod fsproj_msbuild_corpus_diff;
