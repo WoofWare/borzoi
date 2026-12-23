@@ -1555,6 +1555,11 @@ impl<'src> Parser<'src> {
             // with `peek_is_expr_start`'s arm; `parse_minus_expr` dispatches it to
             // `parse_lazy_or_assert`.
             Some((Ok(FilteredToken::Virtual(Virtual::Lazy | Virtual::Assert)), _)) => true,
+            // `ODO`/`ODO_BANG` (`Virtual::Do`/`Virtual::DoBang`) — `do e` / `do!
+            // e` as the infix RHS (`a + do f`, FCS's `declExpr` operand,
+            // `pars.fsy:4694`). Kept symmetric with `peek_is_expr_start`'s
+            // arm; `parse_minus_expr` dispatches both.
+            Some((Ok(FilteredToken::Virtual(Virtual::Do | Virtual::DoBang)), _)) => true,
             _ => false,
         }
     }
