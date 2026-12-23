@@ -17,8 +17,8 @@
 use std::path::{Path, PathBuf};
 
 use borzoi_sema::{
-    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
-    qualified_names, resolve_project_files, resolve_project_files_incremental,
+    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, resolve_project_files,
+    resolve_project_files_incremental,
 };
 
 use crate::common::{
@@ -26,7 +26,7 @@ use crate::common::{
 };
 use crate::resolve_signatures::{
     SigProject, assert_item_in, assert_sig_matches_fcs, assert_uncommitted, ensure_reflib_built,
-    project, reflib_env, res_at, source_file, span,
+    parsed_source_file, project, project_at, reflib_env, res_at, span,
 };
 
 /// Assert the use committed to an `Item` whose def is the (unique) `ident`
@@ -458,13 +458,9 @@ fn incremental_matches_cold_when_sig_gains_a_val() {
             "module B\n\nlet u1 = A.shown\nlet u2 = A.hidden\n",
         ),
     ];
-    let v2_sig = source_file("/p/A.fsi", v2[0].1);
+    let (v2_sig, v2_sig_recovery) = parsed_source_file("/p/A.fsi", v2[0].1);
     let mut new_files = prev_files.clone();
-    new_files[0] = ProjectFile::new(
-        v2_sig,
-        new_files[0].qnof.clone(),
-        SyntaxRecovery::Unretained,
-    );
+    new_files[0] = ProjectFile::new(v2_sig, new_files[0].qnof.clone(), v2_sig_recovery);
     let (incr, reused) = resolve_project_files_incremental(&prev_files, &prev, &new_files, &env);
     let cold = resolve_project_files(&new_files, &env);
     assert_eq!(incr, cold, "incremental ≡ batch after exposing a new val");
@@ -723,17 +719,8 @@ fn intervening_collision_agrees_with_fcs() {
     let json = invoke_fcs_dump_project_with_refs(&paths, &[reflib]);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
-    let srcs: Vec<SourceFile> = files
-        .iter()
-        .map(|(rel, src)| source_file(rel, src))
-        .collect();
     let full_paths: Vec<PathBuf> = written.iter().map(|(path, _)| path.clone()).collect();
-    let qnofs = qualified_names(&srcs, &full_paths);
-    let input: Vec<ProjectFile> = srcs
-        .into_iter()
-        .zip(qnofs)
-        .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
-        .collect();
+    let input = project_at(&files, &full_paths);
     let proj = resolve_project_files(&input, &reflib_env());
 
     // The FCS premise: the intervening use resolves to the assembly.
@@ -1312,19 +1299,9 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                 let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
                 let fcs_files = parse_fcs_uses_project(&json, &written);
 
-                let srcs: Vec<SourceFile> = row_refs
-                    .iter()
-                    .zip(&written)
-                    .map(|((rel, src), _)| source_file(rel, src))
-                    .collect();
                 let full_paths: Vec<PathBuf> =
                     written.iter().map(|(path, _)| path.clone()).collect();
-                let qnofs = qualified_names(&srcs, &full_paths);
-                let input: Vec<ProjectFile> = srcs
-                    .into_iter()
-                    .zip(qnofs)
-                    .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
-                    .collect();
+                let input = project_at(&row_refs, &full_paths);
                 let proj = resolve_project_files(&input, &AssemblyEnv::default());
 
                 let use_idx = written.len() - 1;
@@ -2982,18 +2959,9 @@ fn accessibility_matrix_agrees_with_fcs() {
                 let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
                 let fcs_files = parse_fcs_uses_project(&json, &written);
 
-                let srcs: Vec<SourceFile> = files
-                    .iter()
-                    .map(|(rel, src)| source_file(rel, src))
-                    .collect();
                 let full_paths: Vec<PathBuf> =
                     written.iter().map(|(path, _)| path.clone()).collect();
-                let qnofs = qualified_names(&srcs, &full_paths);
-                let input: Vec<ProjectFile> = srcs
-                    .into_iter()
-                    .zip(qnofs)
-                    .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
-                    .collect();
+                let input = project_at(&files, &full_paths);
                 let env = if collision {
                     reflib_env()
                 } else {
@@ -3155,20 +3123,9 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                     let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
                     let fcs_files = parse_fcs_uses_project(&json, &written);
 
-                    let srcs: Vec<SourceFile> = files
-                        .iter()
-                        .map(|(rel, src)| source_file(rel, src))
-                        .collect();
                     let full_paths: Vec<PathBuf> =
                         written.iter().map(|(path, _)| path.clone()).collect();
-                    let qnofs = qualified_names(&srcs, &full_paths);
-                    let input: Vec<ProjectFile> = srcs
-                        .into_iter()
-                        .zip(qnofs)
-                        .map(|(file, qnof)| {
-                            ProjectFile::new(file, qnof, SyntaxRecovery::Unretained)
-                        })
-                        .collect();
+                    let input = project_at(&files, &full_paths);
                     let env = if collision {
                         reflib_env()
                     } else {
