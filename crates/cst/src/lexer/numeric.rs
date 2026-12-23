@@ -234,7 +234,7 @@ mod tests {
     use logos::Logos;
     use proptest::prelude::*;
 
-    use super::{Token, ident_char_run, scan_numeric};
+    use super::{NumericKind, Token, ident_char_run, scan_numeric};
 
     /// [`ident_char_run`]'s class is [`Token::Ident`]'s continuation class:
     /// over every scalar value `c`, `x{c}` lexes as one identifier exactly
@@ -477,6 +477,87 @@ mod tests {
             .take(20)
             .collect();
         assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
+
+    /// Whether every run of `_` in `text` has a character `is_digit` holds
+    /// on both sides: `lex.fsl`'s rule that a separator stands only between
+    /// digits (`digit ((digit | separator)* digit)?` and its radix forms).
+    fn separators_between_digits(text: &str, is_digit: impl Fn(char) -> bool) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        chars.iter().enumerate().all(|(i, &c)| {
+            if c != '_' {
+                return true;
+            }
+            let left = chars[..i].iter().rev().find(|&&c| c != '_');
+            let right = chars[i + 1..].iter().find(|&&c| c != '_');
+            left.is_some_and(|&c| is_digit(c)) && right.is_some_and(|&c| is_digit(c))
+        })
+    }
+
+    /// Every lexeme [`scan_numeric`] gives a kind other than the malformed
+    /// literal places its separators between digits of its radix, so the
+    /// parser need not check where a separator stands. Over every text that
+    /// opens with a digit and continues with up to five characters of a small
+    /// alphabet, or four of a wide one that reaches every rule's separator
+    /// positions: each radix prefix and its digits, `.`, both exponent letters
+    /// and signs, and the letters of every suffix.
+    #[test]
+    fn only_the_malformed_literal_misplaces_a_separator() {
+        const SMALL: &[char] = &['0', '1', '_', '.', 'e', 'x', 'f', 'm', 'I', 'L', 'u'];
+        const WIDE: &[char] = &[
+            '0', '1', '7', '9', '_', '.', 'e', 'E', '+', '-', 'x', 'X', 'o', 'O', 'b', 'B', 'a',
+            'f', 'F', 'm', 'M', 'I', 'G', 'L', 'l', 'u', 'U', 'y', 's', 'n',
+        ];
+        let mut texts: Vec<String> = Vec::new();
+        for (alphabet, tail) in [(SMALL, 5), (WIDE, 4)] {
+            let mut frontier: Vec<String> = ["0", "1", "9"].map(String::from).to_vec();
+            texts.extend(frontier.iter().cloned());
+            for _ in 0..tail {
+                frontier = frontier
+                    .iter()
+                    .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                    .collect();
+                texts.extend(frontier.iter().cloned());
+            }
+        }
+        let mut misplaced = Vec::new();
+        for text in &texts {
+            let (kind, len) = scan_numeric(text);
+            let lexeme = &text[..len];
+            let well_placed = match kind {
+                NumericKind::Malformed => continue,
+                NumericKind::XInt
+                | NumericKind::XIntSuffixed
+                | NumericKind::XIeee32
+                | NumericKind::XIeee64 => {
+                    let radix = match lexeme.as_bytes().get(1) {
+                        Some(b'x' | b'X') => 16,
+                        Some(b'o' | b'O') => 8,
+                        Some(b'b' | b'B') => 2,
+                        _ => panic!("{lexeme:?} lexes {kind:?} without a radix prefix"),
+                    };
+                    separators_between_digits(&lexeme[2..], |c| c.is_digit(radix))
+                }
+                NumericKind::Int
+                | NumericKind::IntSuffixed
+                | NumericKind::BigNum
+                | NumericKind::Decimal
+                | NumericKind::Float32
+                | NumericKind::Float64
+                | NumericKind::IntDotDot => {
+                    separators_between_digits(lexeme, |c| c.is_ascii_digit())
+                }
+            };
+            if !well_placed {
+                misplaced.push(format!("{text:?} lexes {kind:?} {lexeme:?}"));
+            }
+        }
+        assert!(
+            misplaced.is_empty(),
+            "{} misplaced (first 20): {:?}",
+            misplaced.len(),
+            &misplaced[..misplaced.len().min(20)]
+        );
     }
 
     proptest! {

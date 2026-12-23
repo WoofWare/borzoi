@@ -115,7 +115,7 @@ impl<'a> Filter<'a> {
         // Split `INT32_DOT_DOT` (`1..`) into `INT32` + `DOT_DOT` so range
         // specifications (`1..10`, `arr.[2..]`) reach the parser as a plain
         // integer literal followed by the `..` operator. The lexer fuses the
-        // two (regex `[0-9][0-9_]*\.\.`) only to stop the float regex eating
+        // two (`lex.fsl`'s `int '.' '.'`) only to stop the float rule eating
         // `1.` as `Float64`; once lexed, the float ambiguity is resolved and
         // the fused token can be split back. FCS does the identical split in
         // its LexFilter (LexFilter.fs:2680-2684, `ShiftColumnBy(-2)`), so this

@@ -2916,20 +2916,13 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_const_payload(&mut self) {
         match self.peek().cloned() {
             Some((Ok(FilteredToken::Raw(Token::Int(text))), span)) => {
-                // The Int regex over-accepts trailing underscores and any
-                // width (see the `Token::Int` doc in `src/lexer/mod.rs`). FCS
-                // rejects both malformed shapes and out-of-i32-range values;
-                // surface the same error so we match the oracle.
-                match validate_decimal_int(text) {
-                    Ok(()) => {}
-                    Err(DecimalIntError::Malformed) => self.errors.push(ParseError {
-                        message: format!("malformed integer literal {text:?}"),
-                        span: span.clone(),
-                    }),
-                    Err(DecimalIntError::OutOfRangeInt32) => self.errors.push(ParseError {
+                // The lexer takes any width; FCS rejects an out-of-i32-range
+                // value, so surface the same error.
+                if validate_decimal_int(text).is_err() {
+                    self.errors.push(ParseError {
                         message: format!("integer literal {text:?} outside 32-bit signed range"),
                         span,
-                    }),
+                    });
                 }
                 self.bump_into(SyntaxKind::INT32_LIT);
             }
@@ -2988,20 +2981,16 @@ impl<'src> Parser<'src> {
                 }
             }
             Some((Ok(FilteredToken::Raw(Token::Float64(text))), span)) => {
-                // Decimal/exponent doubles: FCS's `floatp`/`floate` regexes
-                // (`lex.fsl`:283-285) require separators to sit between
-                // digits, then `float(removeUnderscores ...)` parses the
-                // cleaned text. Our lexer regex is more permissive, so the
-                // parser checks separator placement and then defers to
-                // `f64::from_str` on the cleaned text for the value-range
-                // verdict.
-                if !separators_well_placed(text, |c| c.is_ascii_digit())
-                    || text
-                        .chars()
-                        .filter(|c| *c != '_')
-                        .collect::<String>()
-                        .parse::<f64>()
-                        .is_err()
+                // Decimal/exponent doubles: FCS's `floatp`/`floate`
+                // (`lex.fsl`:283-285), then `float(removeUnderscores ...)`
+                // parses the cleaned text; `f64::from_str` on the cleaned
+                // text gives the value verdict.
+                if text
+                    .chars()
+                    .filter(|c| *c != '_')
+                    .collect::<String>()
+                    .parse::<f64>()
+                    .is_err()
                 {
                     self.errors.push(ParseError {
                         message: format!("invalid float literal {text:?}"),
@@ -3154,36 +3143,18 @@ impl<'src> Parser<'src> {
                 let lit_kind = byte_interp_lit_kind(&kind).expect("gated to bare byte interp");
                 self.recover_byte_interp(lit_kind, span);
             }
-            Some((Ok(FilteredToken::Raw(Token::BigNum(text))), span)) => {
+            Some((Ok(FilteredToken::Raw(Token::BigNum(_))), _)) => {
                 // `SynConst.UserNum(value, suffix)` — lex.fsl:511-513 splits
                 // the token at the last character, with `_` removed from
-                // `value`. The FCS regex (`integer` at lex.fsl:249) requires
-                // separators to sit between digits; check that, since our
-                // lexer is more permissive.
-                let body = &text[..text.len() - 1];
-                if !separators_well_placed(body, |c| c.is_ascii_digit()) {
-                    self.errors.push(ParseError {
-                        message: format!("invalid bignum literal {text:?}"),
-                        span,
-                    });
-                }
+                // `value`, and never reads the digits' value.
                 self.bump_into(SyntaxKind::USER_NUM_LIT);
             }
-            Some((Ok(FilteredToken::Raw(Token::Decimal(text))), span)) => {
+            Some((Ok(FilteredToken::Raw(Token::Decimal(_))), _)) => {
                 // `SynConst.Decimal` — lex.fsl:489-497 strips the trailing
                 // `m`/`M`, removes `_`, then `System.Decimal.Parse(...)` with
-                // `AllowExponent | Number` under `InvariantCulture`. FCS's
-                // float regex requires `_` between digits only; check that
-                // here (our lexer regex over-accepts `1_.5m` and similar).
+                // `AllowExponent | Number` under `InvariantCulture`.
                 // Out-of-range values (FS1154 `lexOutsideDecimal`) belong
                 // to the diagnostic phase.
-                let body = &text[..text.len() - 1];
-                if !separators_well_placed(body, |c| c.is_ascii_digit()) {
-                    self.errors.push(ParseError {
-                        message: format!("invalid decimal literal {text:?}"),
-                        span,
-                    });
-                }
                 self.bump_into(SyntaxKind::DECIMAL_LIT);
             }
             Some((Ok(FilteredToken::Raw(Token::Float32(text))), span)) => {
