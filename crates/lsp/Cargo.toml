@@ -128,6 +128,7 @@ proptest.workspace = true
 # never as Markdown structure. Test-only; the server never parses Markdown.
 pulldown-cmark.workspace = true
 # Reads sema's and msbuild's sources for the published-facts inventory
-# (`tests/all/published_facts.rs`).
+# (`tests/all/published_facts.rs`), and this crate's `src` for parses outside
+# the memo (`tests/all/parse_entry_points.rs`).
 syn.workspace = true
 tempfile.workspace = true

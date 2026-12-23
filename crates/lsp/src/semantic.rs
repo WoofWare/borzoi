@@ -32,7 +32,6 @@ use borzoi_sema::{
 };
 
 use crate::assembly_cache::{AssemblyCache, Served};
-use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
     resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
@@ -2898,10 +2897,12 @@ fn build_parses(
                 if other_side == own_band || other_side < lowest_band {
                     continue;
                 }
+                // By full path: a module-level import would hand the
+                // wrappers to this module's children through `super`.
                 let other = if signature {
-                    parse_sig_with_symbols(&text, symbols, other_side)
+                    crate::cst_panic_safe::parse_sig_with_symbols(&text, symbols, other_side)
                 } else {
-                    parse_with_symbols(&text, symbols, other_side)
+                    crate::cst_panic_safe::parse_with_symbols(&text, symbols, other_side)
                 };
                 let Some(other) = other else {
                     tracing::warn!(
