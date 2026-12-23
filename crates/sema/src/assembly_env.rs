@@ -4994,7 +4994,7 @@ impl AssemblyEnv {
     /// [`Self::open_namespace_fold_surfaces`]), then, in declaration order per child,
     /// optionally the type name as
     /// a value-space constructor-slot contestant (`push_type_names`), a
-    /// non-`[<RequireQualifiedAccess>]` union's accessible cases, and an
+    /// non-`[<RequireQualifiedAccess>]` union's cases (the hidden ones opaque), and an
     /// `[<AutoOpen>]` type's opaque statics (residue). Shared by the module fold
     /// ([`Self::fold_container_into`], `true` — Q2, a nested type is bare-nameable
     /// through the opened module) and the namespace fold
