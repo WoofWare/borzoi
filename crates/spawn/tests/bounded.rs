@@ -351,3 +351,91 @@ fn a_wedged_child_is_killed_and_reaped_before_run_returns() {
     let (succeeded, text) = run_copy(NAME, copy_for(NAME), Duration::from_secs(300));
     assert!(succeeded, "{text}");
 }
+
+/// Whether the process `id` is running: there, and not a zombie awaiting a
+/// reaper that may never come (a container's first process need not reap).
+fn running(id: libc::pid_t) -> bool {
+    if cfg!(target_os = "linux") {
+        // The state is the field after the parenthesised command name.
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{id}/stat")) else {
+            return false;
+        };
+        let state = stat.rsplit_once(") ").map(|(_, rest)| rest.chars().next());
+        return !matches!(state, Some(Some('Z' | 'X')));
+    }
+    // SAFETY: `kill` with signal 0 only checks that the process is there.
+    unsafe { libc::kill(id, 0) == 0 }
+}
+
+/// Whether the process `id` has stopped running within a generous bound:
+/// one killed with `SIGKILL` stops at once, but is reaped by whoever
+/// inherits it, which can take a moment on a loaded machine.
+fn stops_running(id: libc::pid_t) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(30) {
+        if !running(id) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Run `script`, which writes the id of a `sleep 600` it backgrounds to the
+/// file named by `$1`, until it wedges with that id written; then report the
+/// id. A loaded machine can reach the deadline before `sh` has written it,
+/// so the run is repeated with a longer budget, and a run that never writes
+/// it is inconclusive: a failure, never a pass.
+fn wedge_with_a_descendant(script: &str) -> libc::pid_t {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("descendant");
+    for budget in [2, 8, 30].map(Duration::from_secs) {
+        let mut cmd = sh(script);
+        cmd.arg("sh").arg(&file);
+        let err = BoundedCommand::new(cmd)
+            .timeout(budget)
+            .run()
+            .expect_err("the descendant holds the pipes, so the run cannot end");
+        assert!(
+            matches!(err, ChildFailure::Wedged { after } if after == budget),
+            "{script}: expected a wedge, got {err:?}"
+        );
+        let written = std::fs::read_to_string(&file).unwrap_or_default();
+        if let Ok(id) = written.trim().parse() {
+            return id;
+        }
+    }
+    panic!("{script}: inconclusive, the descendant's id was never written");
+}
+
+/// A run that wedges kills the child's whole process group: a descendant
+/// that holds the pipes is killed with it, whether the child is still
+/// waiting for it or has exited and left it holding stdout.
+#[test]
+fn a_wedged_run_kills_the_childs_process_group() {
+    for script in [
+        r#"sleep 600 & echo $! > "$1"; wait"#,
+        r#"sleep 600 & echo $! > "$1""#,
+    ] {
+        let id = wedge_with_a_descendant(script);
+        assert!(
+            stops_running(id),
+            "{script}: the descendant {id} is still running"
+        );
+    }
+}
+
+/// A child that stops itself, its pipes closed, has not exited: the run
+/// wedges at its deadline and kills it, rather than taking the stop for an
+/// exit and then waiting forever to reap a child that never ends.
+#[test]
+fn a_stopped_child_is_not_taken_for_an_exited_one() {
+    let err = BoundedCommand::new(sh("exec <&- >&- 2>&-; kill -STOP $$"))
+        .timeout(Duration::from_secs(2))
+        .run()
+        .expect_err("a stopped child never exits");
+    assert!(
+        matches!(err, ChildFailure::Wedged { .. }),
+        "expected a wedge, got {err:?}"
+    );
+}

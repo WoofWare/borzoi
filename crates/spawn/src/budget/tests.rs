@@ -69,7 +69,7 @@ fn the_exit_poll_sleeps_no_further_than_the_deadline() {
     );
     assert_eq!(
         run.next(t0 + secs(1), RunEvent::Running),
-        RunStep::KillWedged(secs(1))
+        RunStep::Wedged(secs(1))
     );
 }
 
@@ -81,7 +81,7 @@ fn a_failed_wait_kills_the_child() {
     run.next(t0, RunEvent::Started);
     assert_eq!(
         run.next(t0 + secs(1), RunEvent::WaitFailed),
-        RunStep::KillWedged(secs(10))
+        RunStep::Wedged(secs(10))
     );
 }
 
@@ -156,7 +156,7 @@ proptest! {
             let left = expected(t0, budget, now);
             let step = run.next(now, RunEvent::Running);
             if left.is_zero() {
-                prop_assert_eq!(step, RunStep::KillWedged(budget));
+                prop_assert_eq!(step, RunStep::Wedged(budget));
                 return Ok(());
             }
             prop_assert_eq!(step, RunStep::Poll(left.min(EXIT_POLL)));

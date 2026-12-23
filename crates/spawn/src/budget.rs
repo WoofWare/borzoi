@@ -43,7 +43,7 @@ pub(crate) enum RunEvent {
     Started,
     /// The poll found the child still running.
     Running,
-    /// The poll found the child exited, and reaped it.
+    /// The poll found the child exited (and left it unreaped).
     Exited,
     /// The poll could not wait for the child.
     WaitFailed,
@@ -60,9 +60,8 @@ pub(crate) enum RunStep {
     Poll(Duration),
     /// Wait at most this long for this collection.
     Collect(Collection, Duration),
-    /// Kill and reap the child, then report it wedged after this budget.
-    KillWedged(Duration),
-    /// Report the child, already reaped, wedged after this budget.
+    /// Kill the child's group and reap the child, then report it wedged
+    /// after this budget.
     Wedged(Duration),
     /// Every collection has arrived: the run has its answer.
     Done,
@@ -116,11 +115,9 @@ impl Run {
         let left = left(self.deadline, now);
         let step = match (self.phase, event) {
             (RunPhase::Exit, RunEvent::Started) => RunStep::Poll(Duration::ZERO),
-            (RunPhase::Exit, RunEvent::Running) if left.is_zero() => {
-                RunStep::KillWedged(self.budget)
-            }
+            (RunPhase::Exit, RunEvent::Running) if left.is_zero() => RunStep::Wedged(self.budget),
             (RunPhase::Exit, RunEvent::Running) => RunStep::Poll(left.min(EXIT_POLL)),
-            (RunPhase::Exit, RunEvent::WaitFailed) => RunStep::KillWedged(self.budget),
+            (RunPhase::Exit, RunEvent::WaitFailed) => RunStep::Wedged(self.budget),
             (RunPhase::Exit, RunEvent::Exited) => RunStep::Collect(Collection::Stdout, left),
             (RunPhase::Collecting(_), RunEvent::Missed) => RunStep::Wedged(self.budget),
             (RunPhase::Collecting(Collection::Stdout), RunEvent::Collected)
@@ -138,7 +135,7 @@ impl Run {
         self.phase = match step {
             RunStep::Poll(_) => RunPhase::Exit,
             RunStep::Collect(collection, _) => RunPhase::Collecting(collection),
-            RunStep::KillWedged(_) | RunStep::Wedged(_) | RunStep::Done => RunPhase::Over,
+            RunStep::Wedged(_) | RunStep::Done => RunPhase::Over,
         };
         step
     }

@@ -13,7 +13,9 @@ each of their waits lasts from instants they report, so its tests choose the
 instants. Everything that
 shells out goes through it — the LSP library, every test harness, the oracle
 drivers — because a per-crate lock is not an exclusion. `clippy.toml` bans
-direct `Command::{spawn,status,output}` to enforce that. No dependencies.
+direct `Command::{spawn,status,output}` to enforce that. One dependency,
+`libc` on Unix, for the process group a bounded child leads and the kill of
+it (`group`).
 
 ## Working here
 

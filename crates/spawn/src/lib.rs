@@ -42,6 +42,16 @@
 //! everything here assumes the process does not ignore `SIGCHLD`, nothing
 //! else in it reaps children, and a killed child becomes waitable promptly.
 //! #1462 tracks enforcing that.
+//!
+//! **Process groups.** On Unix a [`BoundedCommand`]'s child leads a process
+//! group of its own, and a run that wedges kills the whole group, so a
+//! descendant that holds the child's pipes (an MSBuild worker node) is killed
+//! with it, unless it has left the group. The group is killed while its
+//! leader is still unreaped, so its id cannot have been reused. A child in
+//! its own group does not get the terminal's signals: Ctrl-C on a test run,
+//! or an editor killing the server's group, does not reach it. While this
+//! process lives, the run's deadline ends it; once this process is gone,
+//! nothing does, and the child runs until it ends by itself.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -55,6 +65,7 @@ use budget::{Collection, Run, RunEvent, RunStep};
 
 mod budget;
 pub mod frame;
+mod group;
 mod resident;
 mod timeout;
 
@@ -133,7 +144,8 @@ pub enum ChildFailure {
     Spawn(io::Error),
     /// The child outlived its deadline — either it never exited, or it exited but
     /// its pipes stayed open past the budget because a descendant still holds
-    /// them. It has been killed and reaped.
+    /// them. It has been killed and reaped, and on Unix every process still in
+    /// its process group has been sent `SIGKILL`.
     Wedged {
         /// The budget it blew.
         after: Duration,
@@ -293,6 +305,7 @@ impl BoundedCommand {
                 Stderr::Capture => Stdio::piped(),
                 Stderr::Inherit => Stdio::inherit(),
             });
+        group::lead_own_group(&mut self.cmd);
         let mut child = spawn_serialised(&mut self.cmd).map_err(ChildFailure::Spawn)?;
 
         // One deadline for the whole run, kept by `clock`. Three threads, so no
@@ -316,7 +329,6 @@ impl BoundedCommand {
             .eq(&Stderr::Capture)
             .then(|| in_thread_drain(child.stderr.take().expect("stderr piped")));
 
-        let mut status = None;
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut unwritten = None;
@@ -327,17 +339,14 @@ impl BoundedCommand {
                     if !pause.is_zero() {
                         thread::sleep(pause);
                     }
-                    event = match child.try_wait() {
-                        Ok(Some(exited)) => {
-                            status = Some(exited);
-                            RunEvent::Exited
-                        }
-                        Ok(None) => RunEvent::Running,
+                    event = match group::exited(&mut child) {
+                        Ok(true) => RunEvent::Exited,
+                        Ok(false) => RunEvent::Running,
                         Err(_) => RunEvent::WaitFailed,
                     };
                 }
-                // The child is gone and reaped. Its pipes are at EOF *unless* a
-                // surviving descendant still holds them, so these collections
+                // The child has exited, unreaped. Its pipes are at EOF *unless*
+                // a surviving descendant still holds them, so these collections
                 // stay on the clock.
                 RunStep::Collect(Collection::Stdout, wait) => {
                     event = collected(out_rx.recv_timeout(wait).ok(), &mut stdout);
@@ -351,18 +360,24 @@ impl BoundedCommand {
                 RunStep::Collect(Collection::Stdin, wait) => {
                     event = collected(writer.recv_timeout(wait).ok(), &mut unwritten);
                 }
-                RunStep::KillWedged(after) => {
-                    // Killing closes the pipes, so the drain threads finish and
-                    // the writer's next write fails: nothing is left dangling.
-                    let _ = child.kill();
+                RunStep::Wedged(after) => {
+                    // Killing the group closes every pipe its members hold, so
+                    // the drain threads finish and the writer's next write
+                    // fails: nothing is left dangling. The leader is reaped
+                    // only now, so the group's id is still its own when killed.
+                    group::kill_group(&mut child);
                     let _ = child.wait();
                     return Err(ChildFailure::Wedged { after });
                 }
-                RunStep::Wedged(after) => return Err(ChildFailure::Wedged { after }),
                 RunStep::Done => break,
             }
         }
-        let status = status.expect("the run is done only once the child has exited");
+        // Every collection has come, so no member of the group holds a pipe;
+        // the exited leader is reaped here.
+        let Ok(status) = child.wait() else {
+            group::kill_group(&mut child);
+            return Err(ChildFailure::Wedged { after: timeout });
+        };
 
         // Input we could not deliver means the child answered about a *prefix* of
         // what it was asked — a truncated result the caller cannot detect. Report
@@ -406,9 +421,9 @@ impl BoundedCommand {
 ///
 /// A channel rather than a [`JoinHandle`](thread::JoinHandle) because a join cannot
 /// be bounded, and the whole point is to stop waiting once the deadline has passed.
-/// A thread abandoned that way stays blocked on its pipe until the process exits —
-/// the price of not being able to kill a descendant we never spawned — but it is a
-/// leaked *thread*, not a hung caller.
+/// A thread abandoned that way stays blocked on its pipe until whatever holds the
+/// pipe's other end lets go — for a descendant that left the child's process group,
+/// that can be the process's exit — but it is a leaked *thread*, not a hung caller.
 pub fn in_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
