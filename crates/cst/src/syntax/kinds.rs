@@ -3118,6 +3118,17 @@ pub enum SyntaxKind {
     /// [`SyntaxKind::DOT_GET_EXPR`] / [`SyntaxKind::APP_EXPR`] postfix tail.
     TYPAR_EXPR,
 
+    /// The type of the library-only default constraint `default 'a : t`
+    /// (FCS's `SynTypeConstraint.WhereTyparDefaultsToType(typar, ty, range)`,
+    /// `pars.fsy:2711`), wrapping the constraint's single
+    /// [`crate::syntax::Type`] child. The wrapper keeps this type from being
+    /// read as the subtype form's direct constraint type (`'a :> T`,
+    /// [`crate::syntax::TyparConstraint::ty`]) or an SRTP support alternative
+    /// ([`crate::syntax::TyparConstraint::support_types`]). Shape:
+    /// `TYPAR_CONSTRAINT > [DEFAULT_TOK, TYPAR_DECL, COLON_TOK,
+    /// DEFAULT_CONSTRAINT > [<type>]]`.
+    DEFAULT_CONSTRAINT,
+
     /// Sentinel last variant. Never appears in a tree; exists so
     /// [`SyntaxKind::from_raw`] can range-check.
     #[doc(hidden)]

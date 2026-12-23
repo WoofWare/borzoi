@@ -470,6 +470,21 @@ impl TyparConstraint {
             .and_then(|n| child::<Type>(&n))
     }
 
+    /// The default type — present only for the library-only default
+    /// constraint `default 'a : t` (`WhereTyparDefaultsToType`), whose type is
+    /// wrapped in a [`SyntaxKind::DEFAULT_CONSTRAINT`] child; its subject is
+    /// [`Self::typar`] and its [`Self::kind`] is `None`. `None` for every other
+    /// constraint. The wrapper keeps this type from being read as the subtype
+    /// form's constraint type ([`Self::ty`]) or an SRTP support alternative
+    /// ([`Self::support_types`]).
+    pub fn default_constraint(&self) -> Option<Type> {
+        accessor!("TyparConstraint::default_constraint");
+        self.0
+            .children()
+            .find(|n| n.kind() == SyntaxKind::DEFAULT_CONSTRAINT)
+            .and_then(|n| child::<Type>(&n))
+    }
+
     /// Which constraint this is, read from the operator/keyword tokens. `None`
     /// on a malformed/unsupported constraint (see [`TyparConstraintKind`]).
     pub fn kind(&self) -> Option<TyparConstraintKind> {

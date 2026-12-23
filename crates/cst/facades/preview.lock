@@ -747,6 +747,7 @@ accessor	TupleType	is_struct	bool	union.is_struct
 accessor	TupleType	segments	vec value TupleSegment	union.segments
 accessor	TupleTypeExtensionHead	is_struct	bool	union.is_struct
 accessor	TupleTypeExtensionHead	ty	option enum Type	union.ty
+accessor	TyparConstraint	default_constraint	option enum Type	union.default_constraint
 accessor	TyparConstraint	kind	option value TyparConstraintKind	union.kind
 accessor	TyparConstraint	member_sig	option node MemberSig	union.member_sig
 accessor	TyparConstraint	self_constraint	option enum Type	union.self_constraint

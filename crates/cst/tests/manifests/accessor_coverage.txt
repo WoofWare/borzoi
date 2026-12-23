@@ -316,6 +316,7 @@ TupleType::is_struct
 TupleType::segments
 TupleTypeExtensionHead::is_struct
 TupleTypeExtensionHead::ty
+TyparConstraint::default_constraint
 TyparConstraint::kind
 TyparConstraint::member_sig
 TyparConstraint::self_constraint
