@@ -487,8 +487,9 @@ fn read_heap_index(bytes: &[u8]) -> u32 {
     value
 }
 
-/// The length-prefixed blob at `index` in `#Blob` (II.24.2.4). Index 0 is the
-/// empty blob.
+/// The length-prefixed blob at `index` in `#Blob` (II.24.2.4). Index 0 is
+/// read like any other: it is the empty blob on a heap whose first byte is 0,
+/// as II.24.2.4 requires.
 fn blob_at(blobs: &[u8], index: u32) -> Result<&[u8], PdbError> {
     let rest = blobs
         .get(index as usize..)
@@ -526,48 +527,72 @@ fn guid_at(guids: &[u8], index: u32) -> Result<[u8; 16], PdbError> {
 
 /// Decode a portable-PDB *document-name blob*: a single separator byte followed
 /// by a sequence of compressed `#Blob` heap indices ("parts"). The name is the
-/// parts joined by the separator char; a part index of 0 is an empty string,
-/// and a 0 separator joins the parts with nothing between them.
+/// parts' blobs joined by the separator char, and a 0 separator joins them
+/// with nothing between. Every part, index 0 included, is read from the heap
+/// as `System.Reflection.Metadata` reads it, so part 0 is the empty string
+/// only on a heap whose first byte is 0 (II.24.2.4 requires it, but neither
+/// this reader nor the reference checks it).
+///
+/// Refused where `System.Reflection.Metadata`'s `BlobHeap.GetDocumentName`
+/// refuses — an empty blob (no separator), a separator past 0x7F, a part that
+/// is no compressed integer, a part whose blob overruns the heap — and
+/// beyond it: a part whose blob length is cut short, has a reserved lead
+/// byte or sits at the heap's end (the reference reads those parts as
+/// empty), and a part that is not UTF-8 on its own (the reference answers
+/// with replacement characters).
 fn decode_document_name(blobs: &[u8], name_blob: &[u8]) -> Result<String, PdbError> {
-    if name_blob.is_empty() {
-        return Ok(String::new());
+    let err = || PdbError::MalformedDocumentName;
+    let (&separator, parts) = name_blob.split_first().ok_or_else(err)?;
+    if separator > 0x7F {
+        return Err(err());
     }
-    let separator = name_blob[0];
-    let parts = &name_blob[1..];
-    let mut out: Vec<u8> = Vec::new();
+    let mut out = String::new();
     let mut c = Cursor::new(parts);
     let mut first = true;
     while c.position() < parts.len() {
-        let idx = c
-            .read_compressed_u32()
-            .ok_or(PdbError::MalformedDocumentName)?;
+        let idx = c.read_compressed_u32().ok_or_else(err)?;
         if !first && separator != 0 {
-            out.push(separator);
+            out.push(char::from(separator));
         }
         first = false;
-        if idx != 0 {
-            let part = blob_at(blobs, idx).map_err(|_| PdbError::MalformedDocumentName)?;
-            out.extend_from_slice(part);
-        }
+        let part = blob_at(blobs, idx).map_err(|_| err())?;
+        out.push_str(std::str::from_utf8(part).map_err(|_| err())?);
     }
-    String::from_utf8(out).map_err(|_| PdbError::MalformedDocumentName)
+    Ok(out)
 }
+
+/// The largest line `System.Reflection.Metadata` (as .NET 10 ships it)
+/// accepts as a point's end: `AddLines` refuses from `0xFEEFEE`, the hidden
+/// line, up.
+const MAX_END_LINE: u32 = 0xFE_EFED;
+
+/// The largest row id a document handle can carry (`TokenTypeIds.RIDMask`).
+const MAX_ROW_ID: u32 = 0xFF_FFFF;
 
 /// Decode a method's sequence-points blob far enough to return its **first
 /// non-hidden** sequence point — the method's first mapped source location —
-/// or `None` if every point is hidden / the blob holds no points.
+/// or `None` if every point is hidden.
 ///
 /// `document_column` is the `MethodDebugInformation.Document` value: nonzero
 /// names the method's single document; 0 means the document comes from the
 /// blob header's `InitialDocument` and may change mid-stream via document
-/// records. Only the fields up to the first non-hidden point are decoded — its
-/// `StartLine`/`StartColumn` are absolute (unsigned), so no signed-delta state
-/// is needed.
+/// records. Only the records up to the first non-hidden point are decoded.
+///
+/// Up to that point the blob is refused wherever `System.Reflection.Metadata`'s
+/// `SequencePointCollection` enumerator refuses it (in .NET 10, which refuses
+/// everything the later releases do): an integer cut short or with a reserved
+/// lead byte; a blob ending after its header or after a document record (the
+/// reader then expects a record); a document row id read from the blob that
+/// is 0 or past [`MAX_ROW_ID`]; an IL offset, accumulated over every record,
+/// past `i32::MAX`; and on the first visible point, a start column past
+/// `0xFFFF`, an end line past [`MAX_END_LINE`] or an end column outside
+/// `0..0xFFFF`. An empty blob is refused too, where the reference reads no
+/// points.
 ///
 /// `document_count` is the `Document` table's row count. The document RID that
 /// ends up on the returned point is a 1-based row id into that table, so any
-/// value outside `1..=document_count` is a malformed reference and is rejected
-/// loudly (rather than surfacing later as an apparently-valid point whose name
+/// value outside `1..=document_count` is refused as a malformed reference
+/// (rather than surfacing later as an apparently-valid point whose name
 /// happens not to resolve) — every returned [`SequencePoint`] names a real
 /// document by construction.
 fn decode_first_sequence_point(
@@ -577,48 +602,70 @@ fn decode_first_sequence_point(
 ) -> Result<Option<SequencePoint>, PdbError> {
     let err = || PdbError::MalformedSequencePoints;
     let mut c = Cursor::new(blob);
+    let read_document = |c: &mut Cursor| -> Result<u32, PdbError> {
+        let row = c.read_compressed_u32().ok_or_else(err)?;
+        if row == 0 || row > MAX_ROW_ID {
+            return Err(err());
+        }
+        Ok(row)
+    };
 
     // Header: LocalSignature (always), then InitialDocument iff Document == 0.
     let _local_signature = c.read_compressed_u32().ok_or_else(err)?;
     let mut current_document = if document_column == 0 {
-        c.read_compressed_u32().ok_or_else(err)?
+        read_document(&mut c)?
     } else {
         document_column
     };
 
-    let mut first_record = true;
-    while c.position() < blob.len() {
+    // The IL offset so far; the first record's δILOffset is absolute.
+    let mut offset: Option<i32> = None;
+    loop {
         let delta_il = c.read_compressed_u32().ok_or_else(err)?;
         // A δILOffset of 0 on a *non-first* record is a document record (a
         // document switch), not a sequence point. The first record's δIL is the
         // absolute IL offset and may legitimately be 0.
-        if delta_il == 0 && !first_record {
-            current_document = c.read_compressed_u32().ok_or_else(err)?;
+        if delta_il == 0 && offset.is_some() {
+            current_document = read_document(&mut c)?;
             continue;
         }
-        first_record = false;
+        let delta_il = i32::try_from(delta_il).map_err(|_| err())?;
+        offset = Some(match offset {
+            None => delta_il,
+            Some(o) => o.checked_add(delta_il).ok_or_else(err)?,
+        });
 
-        let delta_lines = c.read_compressed_u32().ok_or_else(err)?;
         // ΔColumns is unsigned when ΔLines == 0, signed otherwise. A point is
         // hidden iff ΔLines == 0 and ΔColumns == 0 (and then carries no start
         // line/column); a ΔLines > 0 point is never hidden.
-        let is_hidden = if delta_lines == 0 {
-            c.read_compressed_u32().ok_or_else(err)? == 0
+        let delta_lines = c.read_compressed_u32().ok_or_else(err)?;
+        let delta_columns = if delta_lines == 0 {
+            i64::from(c.read_compressed_u32().ok_or_else(err)?)
         } else {
-            c.read_compressed_i32().ok_or_else(err)?;
-            false
+            i64::from(c.read_compressed_i32().ok_or_else(err)?)
         };
-        if is_hidden {
+        if delta_lines == 0 && delta_columns == 0 {
+            if c.position() == blob.len() {
+                return Ok(None);
+            }
             continue;
         }
 
         // First non-hidden point: StartLine/StartColumn are absolute (unsigned).
         let start_line = c.read_compressed_u32().ok_or_else(err)?;
         let start_column = c.read_compressed_u32().ok_or_else(err)?;
+        if start_column > 0xFFFF {
+            return Err(err());
+        }
+        let end_line = u64::from(start_line) + u64::from(delta_lines);
+        let end_column = i64::from(start_column) + delta_columns;
+        if end_line > u64::from(MAX_END_LINE) || !(0..0xFFFF).contains(&end_column) {
+            return Err(err());
+        }
         // The document RID is 1-based into the `Document` table; a value of 0 or
         // past the last row is a malformed reference, not a usable location.
         if current_document == 0 || current_document > document_count {
-            return Err(PdbError::MalformedSequencePoints);
+            return Err(err());
         }
         return Ok(Some(SequencePoint {
             document: current_document,
@@ -626,8 +673,6 @@ fn decode_first_sequence_point(
             start_column,
         }));
     }
-
-    Ok(None)
 }
 
 /// Decode an `Embedded Source` `CustomDebugInformation` value blob: a 4-byte
@@ -686,12 +731,28 @@ mod tests {
     #[test]
     fn empty_leading_part_yields_leading_separator() {
         let mut heap = blob_heap();
-        // Part 0 (empty), then "src" → "/src" (the empty first part gives the
-        // leading separator). Part 0 is empty without a heap lookup: the
-        // heap's first byte here is no blob length at all.
-        heap[0] = 0xE0;
+        // Part 0 (the empty blob), then "src" → "/src" (the empty first part
+        // gives the leading separator).
         let name = decode_document_name(&heap, &name_blob(b'/', &[0, 1])).unwrap();
         assert_eq!(name, "/src");
+        // Part 0 is read from the heap: where its first byte is no blob
+        // length at all, the part is refused.
+        heap[0] = 0xE0;
+        assert!(matches!(
+            decode_document_name(&heap, &name_blob(b'/', &[0, 1])),
+            Err(PdbError::MalformedDocumentName)
+        ));
+    }
+
+    /// Part 0 is read from the heap like any other part: on a heap whose
+    /// first byte is not 0 (malformed, but neither the reader nor the
+    /// reference checks it) it is the blob there, as the reference reads it.
+    #[test]
+    fn part_zero_reads_the_blob_at_offset_zero() {
+        let heap = [3, b's', b'r', b'c', 2, b'/', 0];
+        let name_blob = blob_at(&heap, 4).unwrap();
+        assert_eq!(name_blob, [b'/', 0]);
+        assert_eq!(decode_document_name(&heap, name_blob).unwrap(), "src");
     }
 
     #[test]
@@ -703,9 +764,13 @@ mod tests {
     }
 
     #[test]
-    fn empty_name_blob_is_empty_string() {
-        assert_eq!(decode_document_name(&[0u8], &[]).unwrap(), "");
-        // A lone separator with no parts is also empty.
+    fn empty_name_blob_is_refused_and_a_lone_separator_is_empty() {
+        // No separator byte: `System.Reflection.Metadata` fails to read one.
+        assert!(matches!(
+            decode_document_name(&[0u8], &[]),
+            Err(PdbError::MalformedDocumentName)
+        ));
+        // A lone separator with no parts is the empty name.
         assert_eq!(
             decode_document_name(&[0u8], &name_blob(b'/', &[])).unwrap(),
             ""
@@ -718,6 +783,16 @@ mod tests {
         // Index 99 isn't a blob in this heap.
         assert!(matches!(
             decode_document_name(&heap, &name_blob(b'/', &[99])),
+            Err(PdbError::MalformedDocumentName)
+        ));
+    }
+
+    /// `System.Reflection.Metadata` refuses a separator past 0x7F
+    /// (`BlobHeap.GetDocumentName`: `Invalid document name.`).
+    #[test]
+    fn separator_past_ascii_is_refused() {
+        assert!(matches!(
+            decode_document_name(&blob_heap(), &name_blob(0xFF, &[1])),
             Err(PdbError::MalformedDocumentName)
         ));
     }
@@ -804,10 +879,14 @@ mod tests {
     }
 
     #[test]
-    fn no_records_or_all_hidden_is_none() {
-        // Header only (LocalSig=0), no records.
-        assert_eq!(decode_first_sequence_point(&[0], 5, 8).unwrap(), None);
-        // Header + a single hidden record → still no source location.
+    fn no_records_is_refused_and_all_hidden_is_none() {
+        // Header only (LocalSig=0), no records: the reference reads a record
+        // after the header and finds none.
+        assert!(matches!(
+            decode_first_sequence_point(&[0], 5, 8),
+            Err(PdbError::MalformedSequencePoints)
+        ));
+        // Header + a single hidden record → no source location.
         assert_eq!(
             decode_first_sequence_point(&[0, 0, 0, 0], 5, 8).unwrap(),
             None
@@ -871,6 +950,21 @@ mod tests {
         ];
         assert!(matches!(
             decode_first_sequence_point(&blob, 0, 5),
+            Err(PdbError::MalformedSequencePoints)
+        ));
+    }
+
+    /// An `InitialDocument` of row 0 is refused when it is read, even when a
+    /// document record moves to a valid row before the first point
+    /// (`System.Reflection.Metadata`'s `ReadDocumentHandle`: `Invalid
+    /// handle.`).
+    #[test]
+    fn initial_document_row_zero_is_refused() {
+        let blob = [
+            0, 0, /*hidden*/ 0, 0, 0, /*doc-record*/ 0, 1, /*point*/ 3, 0, 10, 42, 7,
+        ];
+        assert!(matches!(
+            decode_first_sequence_point(&blob, 0, 8),
             Err(PdbError::MalformedSequencePoints)
         ));
     }
@@ -1039,13 +1133,13 @@ mod tests {
 
     /// The model's `#Blob` heap and where its blobs start: the empty blob at
     /// index 0, blobs whose length takes one, two (`0x81` bytes) and four
-    /// bytes, an empty blob, the first half of a two-byte UTF-8 character
-    /// (no blob starts with a byte that would complete it) and a byte that is
-    /// no UTF-8 anywhere, a length with a reserved lead byte whose
+    /// bytes, an empty blob, the first half of a two-byte UTF-8 character, a
+    /// byte that is no UTF-8 anywhere, and the second half of that character
+    /// (so two parts that are not UTF-8 alone join to UTF-8), a length with a reserved lead byte whose
     /// four bytes would read as 0, and last a blob whose length runs one past
     /// the heap's end.
     fn model_heap() -> (Vec<u8>, Vec<u32>) {
-        let blobs: [(Vec<u8>, Vec<u8>); 10] = [
+        let blobs: [(Vec<u8>, Vec<u8>); 11] = [
             (enc_u32(0, 1), vec![]),
             (enc_u32(3, 1), b"src".to_vec()),
             (enc_u32(4, 2), b"F.fs".to_vec()),
@@ -1054,6 +1148,7 @@ mod tests {
             (enc_u32(0, 1), vec![]),
             (enc_u32(1, 1), vec![0xC3]),
             (enc_u32(1, 1), vec![0xFF]),
+            (enc_u32(1, 1), vec![0xA9]),
             (vec![0xE0, 0, 0, 0], vec![]),
             (enc_u32(3, 1), b"zz".to_vec()),
         ];
@@ -1097,54 +1192,42 @@ mod tests {
         Bad(&'static [u8]),
     }
 
-    /// The document name an ASCII separator and parts describe, as
-    /// `System.Reflection.Metadata` reads it: the parts' blobs (index 0 the
-    /// empty one), each UTF-8 alone, joined by the separator, or by nothing
-    /// when it is 0. Refused at a part that is no integer or no blob of the
-    /// heap; a part that is not UTF-8 alone, which the reference decodes
-    /// with replacement characters, is declined.
-    ///
-    /// The cases hold no separator past 0x7F, which the reference refuses,
-    /// and no parts that are UTF-8 only when joined: the decoder answers
-    /// both (#1728).
+    /// The document name a separator and parts describe, as
+    /// `System.Reflection.Metadata` reads it: the parts' blobs (index 0 read
+    /// from the heap like any other), each UTF-8 alone, joined by the separator, or by nothing
+    /// when it is 0. Refused for a separator past 0x7F, and at a part that is
+    /// no integer, as the reference refuses them. Declined at a part that is
+    /// no blob of the heap (the reference reads one whose length prefix is
+    /// cut short, reserved or at the heap's end as empty), and at a part that
+    /// is not UTF-8 alone (which the reference decodes with replacement
+    /// characters), even where the joined bytes are UTF-8.
     fn model_name(heap: &[u8], separator: u8, parts: &[Part]) -> Result<String, ()> {
-        assert!(
-            separator < 0x80,
-            "the reference refuses separator {separator:#x}"
-        );
-        let mut joined = vec![];
-        let mut each_utf8 = true;
+        if separator > 0x7F {
+            return Err(());
+        }
+        let mut name = String::new();
         for (i, part) in parts.iter().enumerate() {
             let Part::Index(index, _) = *part else {
                 return Err(());
             };
             if i > 0 && separator != 0 {
-                joined.push(separator);
+                name.push(char::from(separator));
             }
-            if index != 0 {
-                let bytes = &heap[model_blob(heap, index).ok_or(())?];
-                each_utf8 &= std::str::from_utf8(bytes).is_ok();
-                joined.extend(bytes);
-            }
+            let bytes = &heap[model_blob(heap, index).ok_or(())?];
+            name.push_str(std::str::from_utf8(bytes).map_err(|_| ())?);
         }
-        let name = String::from_utf8(joined);
-        if !each_utf8 {
-            assert!(
-                name.is_err(),
-                "the parts of {name:?} are UTF-8 only when joined"
-            );
-            return Err(());
-        }
-        Ok(name.expect("UTF-8 parts and an ASCII separator join to UTF-8"))
+        Ok(name)
     }
 
-    /// `decode_document_name` on every blob of a separator (none, `/`, `\`,
-    /// `:`) and up to three parts, each an index (every blob's start, inside
+    /// `decode_document_name` on the empty blob, and on every blob of a
+    /// separator (none, `/`, `\`, `:`, the last ASCII byte, and two past it)
+    /// and up to three parts, each an index (every blob's start, inside
     /// a blob, at, one past and far past the heap's end, 2^16 and 2^16 + 1)
     /// in each width it fits, or a compressed integer cut short or with a
     /// reserved lead byte;
-    /// over the model's heap and the same heap with a reserved lead at
-    /// offset 0, so part 0 reads as empty only if it is never looked up;
+    /// over the model's heap, the same heap with a reserved lead at offset 0
+    /// (so part 0 is no blob), and the same heap with a length of 3 at
+    /// offset 0 (so part 0 is a non-empty blob);
     /// and, under `/`, on each blob cut inside each of its parts.
     #[test]
     fn every_document_name_matches_the_model() {
@@ -1185,8 +1268,17 @@ mod tests {
                 assert!(matches!(e, PdbError::MalformedDocumentName), "{e:?}");
             })
         };
-        let mut odd = heap.clone();
-        odd[0] = 0xE0;
+        assert_eq!(decode(&heap, &[]), Err(()));
+        let mut reserved = heap.clone();
+        reserved[0] = 0xE0;
+        let mut nonempty = heap.clone();
+        nonempty[0] = 3;
+        assert_eq!(
+            model_name(&nonempty, b'/', &[Part::Index(0, 1)])
+                .unwrap()
+                .len(),
+            3
+        );
         let mut seqs: Vec<Vec<Part>> = vec![vec![]];
         for _ in 0..3 {
             let longer: Vec<Vec<Part>> = seqs
@@ -1205,8 +1297,8 @@ mod tests {
                 .collect();
             seqs.extend(longer);
         }
-        for heap in [&heap, &odd] {
-            for separator in [0, b'/', b'\\', b':'] {
+        for heap in [&heap, &reserved, &nonempty] {
+            for separator in [0, b'/', b'\\', b':', 0x7F, 0x80, 0xFF] {
                 for seq in &seqs {
                     let mut blob = vec![separator];
                     let mut inside = vec![];
@@ -1251,26 +1343,14 @@ mod tests {
         Doc(u32),
     }
 
-    /// What the decoder owes on a sequence-points blob.
-    #[derive(Debug)]
-    enum Want {
-        /// Exactly this.
-        Exactly(Result<Option<SequencePoint>, ()>),
-        /// A refusal, or none: `System.Reflection.Metadata` refuses a blob
-        /// that ends after its header or after a document record, and the
-        /// decoder answers none there (#1728).
-        NoneOrRefused,
-    }
-
     /// A sequence-points blob, what it decodes to, and where: its bytes;
-    /// where each point record ends, and where its header and each document
-    /// record end; where each integer starts; and the answer with where it
-    /// was decided (the end of the first point that is not hidden), or none
-    /// when the blob is read to its end.
+    /// where each point record ends; where each integer starts; and the
+    /// answer with where it was decided (the end of the integer that is
+    /// refused, or of the first point that is not hidden), or none when the
+    /// blob is read to its end.
     struct SpWire {
         bytes: Vec<u8>,
         ends: Vec<usize>,
-        open: Vec<usize>,
         ints: Vec<usize>,
         answer: Result<Option<SequencePoint>, ()>,
         decided: Option<usize>,
@@ -1287,23 +1367,37 @@ mod tests {
             self.int(enc_u32(value, width));
         }
 
+        /// Decide the answer here, unless it is decided already.
+        fn decide(&mut self, answer: Result<Option<SequencePoint>, ()>) {
+            if self.decided.is_none() {
+                self.decided = Some(self.bytes.len());
+                self.answer = answer;
+            }
+        }
+
+        /// Refuse a document row id `System.Reflection.Metadata` refuses
+        /// when it reads one from the blob.
+        fn document(&mut self, row: u32, document: &mut u32) {
+            if row == 0 || row > MAX_ROW_ID {
+                self.decide(Err(()));
+            } else if self.decided.is_none() {
+                *document = row;
+            }
+        }
+
         /// The blob of a header (`LocalSignature`, and `InitialDocument` when
         /// the method's `Document` column is 0) and `recs`, for a `Document`
-        /// table of `count` rows.
-        ///
-        /// The cases hold no document row id 0 and no point whose start or
-        /// end is out of range (a line from `0xFEEFEE`, a column from
-        /// `0x1_0000`), which `System.Reflection.Metadata` refuses and the
-        /// decoder answers (#1728).
+        /// table of `count` rows, and what `System.Reflection.Metadata` reads
+        /// of it up to its first visible point: refused at a document row id
+        /// 0 or past [`MAX_ROW_ID`], at an IL offset past `i32::MAX`, and at
+        /// a first visible point whose start column is past `0xFFFF`, whose
+        /// end line is past [`MAX_END_LINE`] or whose end column is outside
+        /// `0..0xFFFF`; and else that point, which the decoder refuses when
+        /// its document is past the table.
         fn new(column: u32, count: u32, local: (u32, usize), initial: u32, recs: &[Rec]) -> Self {
-            assert!(
-                column != 0 || initial != 0,
-                "the reference refuses document 0"
-            );
             let mut w = SpWire {
                 bytes: vec![],
                 ends: vec![],
-                open: vec![],
                 ints: vec![],
                 answer: Ok(None),
                 decided: None,
@@ -1312,25 +1406,29 @@ mod tests {
             let mut document = column;
             if column == 0 {
                 w.u(initial);
-                document = initial;
+                w.document(initial, &mut document);
             }
-            w.open.push(w.bytes.len());
+            let mut offset: Option<i64> = None;
             let mut previous: Option<(u32, u32)> = None;
+            let mut il_offset = |w: &mut SpWire, il: u32| {
+                w.u(il);
+                let next = offset.unwrap_or(0) + i64::from(il);
+                offset = Some(next);
+                if next > i64::from(i32::MAX) {
+                    w.decide(Err(()));
+                }
+            };
             for &rec in recs {
                 match rec {
                     Rec::Hidden(il) => {
-                        w.u(il);
+                        il_offset(&mut w, il);
                         w.u(0);
                         w.u(0);
                     }
                     Rec::Doc(d) => {
-                        assert!(d != 0, "the reference refuses document 0");
                         w.u(0);
                         w.u(d);
-                        if w.decided.is_none() {
-                            document = d;
-                        }
-                        w.open.push(w.bytes.len());
+                        w.document(d, &mut document);
                         continue;
                     }
                     Rec::Point {
@@ -1340,7 +1438,7 @@ mod tests {
                         line,
                         column,
                     } => {
-                        w.u(il);
+                        il_offset(&mut w, il);
                         w.u(lines);
                         if lines == 0 {
                             assert!(cols > 0, "an unsigned ΔColumns of 0 is a hidden point");
@@ -1361,25 +1459,22 @@ mod tests {
                             }
                         }
                         previous = Some((line, column));
-                        if w.decided.is_none() {
-                            let end_column = i64::from(column) + i64::from(cols);
-                            assert!(
-                                line.checked_add(lines).is_some_and(|end| end < 0xFE_EFEE)
-                                    && column < 0x1_0000
-                                    && (0..0x1_0000).contains(&end_column),
-                                "the reference refuses {rec:?}"
-                            );
-                            w.decided = Some(w.bytes.len());
-                            w.answer = if document > count {
-                                Err(())
-                            } else {
-                                Ok(Some(SequencePoint {
-                                    document,
-                                    start_line: line,
-                                    start_column: column,
-                                }))
-                            };
-                        }
+                        let end_line = u64::from(line) + u64::from(lines);
+                        let end_column = i64::from(column) + i64::from(cols);
+                        let answer = if column > 0xFFFF
+                            || end_line > u64::from(MAX_END_LINE)
+                            || !(0..0xFFFF).contains(&end_column)
+                            || document > count
+                        {
+                            Err(())
+                        } else {
+                            Ok(Some(SequencePoint {
+                                document,
+                                start_line: line,
+                                start_column: column,
+                            }))
+                        };
+                        w.decide(answer);
                     }
                 }
                 w.ends.push(w.bytes.len());
@@ -1389,30 +1484,55 @@ mod tests {
 
         /// What the decoder owes on the blob cut to `len` bytes: the whole
         /// blob's answer once it is decided; before that, none at the end of
-        /// a hidden point, a refusal or none at the end of the header or of
-        /// a document record, and else a refusal.
-        fn cut(&self, len: usize) -> Want {
+        /// a hidden point, and else a refusal (the reference reads a record
+        /// after the header and after a document record).
+        fn cut(&self, len: usize) -> Result<Option<SequencePoint>, ()> {
             match self.decided {
-                Some(end) if len >= end => Want::Exactly(self.answer),
-                _ if self.ends.contains(&len) => Want::Exactly(Ok(None)),
-                _ if self.open.contains(&len) => Want::NoneOrRefused,
-                _ => Want::Exactly(Err(())),
+                Some(end) if len >= end => self.answer,
+                _ if self.ends.contains(&len) => Ok(None),
+                _ => Err(()),
             }
+        }
+    }
+
+    /// The IL offset accumulates over every record, hidden points included,
+    /// and the reference refuses it past `i32::MAX` (`AddOffsets`), which
+    /// takes more records than the grid below lays.
+    #[test]
+    fn il_offset_past_i32_is_refused() {
+        let max = 0x1FFF_FFFF;
+        for (last, want) in [(3, true), (4, false)] {
+            let mut recs = vec![Rec::Hidden(max); 4];
+            recs.push(Rec::Point {
+                il: last,
+                lines: 0,
+                cols: 1,
+                line: 1,
+                column: 1,
+            });
+            let w = SpWire::new(1, 1, (0, 1), 0, &recs);
+            let got = decode_first_sequence_point(&w.bytes, 1, 1).map_err(|_| ());
+            assert_eq!(got, w.answer, "{last}");
+            assert_eq!(got.is_ok(), want, "{last}");
         }
     }
 
     /// `decode_first_sequence_point` on every blob of up to three records
     /// over a palette (a first record whose δILOffset is 0, which is a point
     /// and not a document record; hidden points; document records naming
-    /// rows inside, at and past the table's end, and 2^16 past a row inside
-    /// it; points whose ΔLines is 0 or not, whose signed ΔColumns
-    /// takes each width, whose start takes each width, and one whose
-    /// δILOffset and unsigned ΔColumns are past 14 and 8 bits), over methods
-    /// whose `Document` column names a row inside, at the end of and past
-    /// the table, or is 0 (so the header carries `InitialDocument`, from the
-    /// same domain, at the end of a 2^16-row table too), with a one- or
-    /// two-byte `LocalSignature`; on each blob whole, with a byte after it,
-    /// cut at every length, and with a reserved lead byte at each integer.
+    /// row 0, rows inside, at and past the table's end, 2^16 past a row
+    /// inside it, and the last row id and the one past it; points whose
+    /// ΔLines is 0 or not, whose signed ΔColumns takes each width, whose
+    /// start takes each width, and one whose δILOffset and unsigned ΔColumns
+    /// are past 14 and 8 bits; and first points on each side of each range
+    /// the reference checks: start column `0xFFFF`, end column `0xFFFF` and
+    /// -1, end line [`MAX_END_LINE`]), over methods whose `Document` column
+    /// names a row inside, at the end of and past the table, or is 0 (so the
+    /// header carries `InitialDocument`, from the same domain, at the end of
+    /// a 2^16-row table too, row 0, and the last row id and the one past it
+    /// in a table that long), with a one- or two-byte `LocalSignature`; on
+    /// each blob whole, with a byte after it, cut at every length, and with a
+    /// reserved lead byte at each integer.
     #[test]
     fn every_sequence_point_blob_matches_the_model() {
         let point = |il, lines, cols, line, column| Rec::Point {
@@ -1431,10 +1551,25 @@ mod tests {
             point(2, 1, -65, 0x3FFF, 0x4000),
             point(0x4000, 0, 0x100, 7, 8),
         ];
+        // Points at the edges of the ranges the reference accepts.
+        let edges = [
+            point(1, 1, -1, 1, 0xFFFF),
+            point(1, 0, 1, 1, 0xFFFF),
+            point(1, 1, 0, 1, 0x1_0000),
+            point(1, 1, -2, 1, 0x1_0000),
+            point(1, 0, 1, 1, 0xFFFE),
+            point(1, 0, 1, 1, 0xFFFD),
+            point(1, 1, -2, 1, 1),
+            point(1, 1, 0, MAX_END_LINE - 1, 0),
+            point(1, 1, 0, MAX_END_LINE, 0),
+            point(1, 0, 1, MAX_END_LINE + 1, 0),
+            point(1, 0x0FFF_FFFF, 1, 0x0FFF_FFFF, 0),
+        ];
         let mut first = vec![Rec::Hidden(0), Rec::Hidden(5), point(0, 0, 1, 9, 9)];
         first.extend(points);
+        first.extend(edges);
         let mut rest = vec![Rec::Hidden(5), Rec::Hidden(0x80)];
-        rest.extend([1, 7, 8, 0x4000, 0x1_0001].map(Rec::Doc));
+        rest.extend([0, 1, 7, 8, 0x4000, 0x1_0001, MAX_ROW_ID, MAX_ROW_ID + 1].map(Rec::Doc));
         rest.extend(points);
         let mut lists: Vec<Vec<Rec>> = vec![vec![]];
         lists.extend(first.iter().map(|&r| vec![r]));
@@ -1463,6 +1598,9 @@ mod tests {
             (0, 0, 1),
             (0, 0x1_0000, 0x1_0000),
             (0, 8, 0x1_0001),
+            (0, 8, 0),
+            (0, MAX_ROW_ID + 1, MAX_ROW_ID),
+            (0, MAX_ROW_ID + 1, MAX_ROW_ID + 1),
         ];
         let decode = |blob: &[u8], column, count| {
             decode_first_sequence_point(blob, column, count).map_err(|e| {
@@ -1477,13 +1615,7 @@ mod tests {
                     let what = (column, count, initial, local, recs);
                     for len in 0..=w.bytes.len() {
                         let got = decode(&w.bytes[..len], column, count);
-                        let want = w.cut(len);
-                        match want {
-                            Want::Exactly(want) => assert_eq!(got, want, "{what:?} cut {len}"),
-                            Want::NoneOrRefused => {
-                                assert!(matches!(got, Ok(None) | Err(())), "{what:?} cut {len}")
-                            }
-                        }
+                        assert_eq!(got, w.cut(len), "{what:?} cut {len}");
                     }
                     // A byte after the blob is not read once it is decided,
                     // and is else a record cut after its δILOffset.
