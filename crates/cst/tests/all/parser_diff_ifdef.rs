@@ -125,8 +125,7 @@ fn diff_ast_ifdef_nested_both_defined() {
 /// the verdict and the spans of the preprocessor's diagnostics (#1335).
 ///
 /// The grid crosses the two keywords, what follows them (each operator
-/// character but `~`, whose token the harness names otherwise (#1321), `#`, a
-/// bracket, a spaced word, a word after a tab), what comes
+/// character, `#`, a bracket, a spaced word, a word after a tab), what comes
 /// before the `#` (nothing, spaces, a tab), and four states: no `#if` open, a
 /// live branch, a dead branch at depth 0, and a dead branch nested one deeper.
 /// `#if` and `#elif` with the same text after them are controls, graded on
@@ -175,8 +174,8 @@ fn diff_else_endif_with_trailing_text_grid() {
     ];
     const KEYWORDS: &[&str] = &["#else", "#endif", "#if", "#elif"];
     const FOLLOWING: &[&str] = &[
-        "!", "$", "%", "&", "*", "+", "-", ".", "/", "<", "=", ">", "?", "@", "^", "|", ":", "#",
-        "(", "[", "{", " X", " (", "\tX", " X Y",
+        "!", "$", "%", "&", "*", "+", "-", ".", "/", "<", "=", ">", "?", "@", "^", "|", "~", ":",
+        "#", "(", "[", "{", " X", " (", "\tX", " X Y",
     ];
     const INDENTS: &[&str] = &["", "  ", "\t"];
     // `@` is the line under test; nothing is defined, so `#if !U` is live.
