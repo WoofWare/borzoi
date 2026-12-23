@@ -58,6 +58,7 @@ mod project_file_answers;
 mod project_load;
 mod published_facts;
 mod reference_set_msbuild_diff;
+mod references_refusals;
 mod references_served_target_exhaustive;
 mod resolve_real_project_diff;
 mod restore_cone_globals;
