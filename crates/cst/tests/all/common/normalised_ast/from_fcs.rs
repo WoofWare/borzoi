@@ -1899,6 +1899,25 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
             other => panic!("unexpected SynValData thisIdOpt Option case {other:?}"),
         }
     };
+    // Field 8 is `returnInfo: SynBindingReturnInfo option`, whose type
+    // (its field 0) FCS wraps round every binding's body but a bang
+    // binder's ([`NormalisedBinding::return_type`]).
+    let is_bang = matches!(
+        leading_keyword,
+        NormalisedLeadingKeyword::LetBang
+            | NormalisedLeadingKeyword::UseBang
+            | NormalisedLeadingKeyword::AndBang
+    );
+    let return_info = &f[8];
+    let return_type = if !is_bang || return_info.is_null() {
+        None
+    } else {
+        match case_name(return_info) {
+            "Some" => bang_return_type(Some(fcs_type(&fields(&fields(return_info)[0])[0]))),
+            "None" => None,
+            other => panic!("unexpected SynBinding returnInfo Option case {other:?}"),
+        }
+    };
     NormalisedBinding {
         leading_keyword,
         is_mutable,
@@ -1908,6 +1927,7 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         self_id,
         pat,
         expr,
+        return_type,
     }
 }
 
