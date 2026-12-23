@@ -922,10 +922,7 @@ fn message(kind: &DiagnosticKind, discovery_failure: Option<&DiscoveryError>) ->
             )
         }
         DiagnosticKind::SdkResolutionUnsupported { name, reason } => {
-            format!(
-                "SDK '{name}' resolution declined — the on-disk state is \
-                 outside what can be resolved exactly: {reason}"
-            )
+            format!("SDK '{name}' resolution declined: {reason}")
         }
         DiagnosticKind::SdkResolverAbsent { name } => {
             // `diagnostics_for` passes a resolver exactly when discovery
@@ -1881,6 +1878,13 @@ mod tests {
         assert!(
             declined[0].message.contains("MSBuildSDKsPath"),
             "the decline should name the culprit, got: {}",
+            declined[0].message
+        );
+        // The cause is a variable's value, not the disk: the message names
+        // the reason alone, whatever it is.
+        assert!(
+            !declined[0].message.contains("on-disk"),
+            "the decline blames the disk: {}",
             declined[0].message
         );
     }
