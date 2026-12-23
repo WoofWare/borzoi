@@ -1082,7 +1082,7 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
     )
 }
 
-fn render_structural(structural: &StructuralCompileItemUncertainty) -> String {
+pub(crate) fn render_structural(structural: &StructuralCompileItemUncertainty) -> String {
     match structural {
         StructuralCompileItemUncertainty::ProjectSdkUnsupported { sdk } => format!(
             "the project's SDK `{sdk}` couldn't be resolved, so its default items are unknown"
