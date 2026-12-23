@@ -621,14 +621,26 @@ let c = { (t) with A = 2 }
         ),
         verdict: "printing-errors FS0001 FS0043",
     },
-    // The three that follow change nothing a program computes, and FCS's
-    // checks differ all the same.
+    // A postfix declaration's style does not reach the records of a type the
+    // lowering keeps. It does reach them through an anonymous record type that
+    // holds a type parameter, which the oracle writes in FCS's display format,
+    // and which the lowering declines.
     Pair {
         name: "a type's postfix parameter declared in angle brackets",
         original: "type 'a node = INT of int | ALPHA of 'a\n",
         printing: Printing::Text("type node<'a> = INT of int | ALPHA of 'a\n"),
-        verdict: "differ exprs",
+        verdict: "same",
     },
+    Pair {
+        name: "a type's postfix parameter declared in angle brackets, under an anonymous record",
+        original: "type 'a node = INT of int | ALPHA of 'a\nlet f (x: 'a) = {| V = ALPHA x |}\n",
+        printing: Printing::Text(
+            "type node<'a> = INT of int | ALPHA of 'a\nlet f (x: 'a) = {| V = ALPHA x |}\n",
+        ),
+        verdict: "differ uses definitions binders exprs",
+    },
+    // The two that follow change nothing a program computes, and FCS's
+    // checks differ all the same.
     Pair {
         name: "a misplaced documentation comment dropped",
         original: "let f x =\n    /// misplaced\n    x + 1\n",

@@ -136,7 +136,19 @@ use of a static member of the second class to a quotation, in a quotation or
 a `[<ReflectedDefinition>]` body); a refused file fails the sweep, and no file the lowering keeps whole is
 one. It pins the differences that stand, so a printer or
 lowering change that moves a file's line shows there: a line that becomes
-`same` is a fix, any other movement is to be explained.
+`same` is a fix, any other movement is to be explained. Two differences
+stand for good, since the printer writes correct code, not pretty code, and
+neither changes what a program computes: a misplaced `///` the lowering
+drops, which takes FCS's FS3520 with it (`differ warnings(-FS3520)`), and a
+reserved identifier the printer quotes, which takes FS0046 with it
+(`differ warnings(-FS0046)`). `check_level`'s table holds a pair of each. A
+type declared with a postfix parameter (`type 'a node`) and printed in angle
+brackets compares `same` wherever the lowering keeps the text: the
+oracle's records of the types it keeps do not hold how a declaration wrote
+its parameters. An anonymous record type that holds such a type and a type
+parameter, which the lowering declines, is still written in the
+declaration's style (`differ uses definitions binders exprs`, a pair of
+`check_level`'s table).
 
 A prefix application, `-x` (`tree::Expr::Prefix`), takes a
 `names::PrefixOperator`, not an `Operator`: F# renames six operators before an
