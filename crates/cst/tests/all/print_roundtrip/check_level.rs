@@ -815,6 +815,48 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
+    // A field's record holds its attributes: which field each is on, and what
+    // it is applied to.
+    Pair {
+        name: "an attribute moved from a record's field to the next",
+        original: "type R = { [<System.Obsolete>] F: int; G: int }\n",
+        printing: Printing::Text("type R = { F: int; [<System.Obsolete>] G: int }\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an attribute moved from a class's field to the next",
+        original: "\
+type C() =
+    [<DefaultValue; System.Obsolete>]
+    val mutable F: int
+    [<DefaultValue>]
+    val mutable G: int
+",
+        printing: Printing::Text(
+            "\
+type C() =
+    [<DefaultValue>]
+    val mutable F: int
+    [<DefaultValue; System.Obsolete>]
+    val mutable G: int
+",
+        ),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an attribute moved from a field to its property",
+        original: "type R = { [<field: System.Obsolete>] F: int }\n",
+        printing: Printing::Text("type R = { [<property: System.Obsolete>] F: int }\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a record field's attributes in one list and in two",
+        original: "type R = { [<System.Obsolete \"a\"; System.CLSCompliant false>] mutable F: int }\n",
+        printing: Printing::Text(
+            "type R = { [<System.Obsolete(\"a\")>] [<System.CLSCompliant(false)>] mutable F: int }\n",
+        ),
+        verdict: "same",
+    },
     // FCS's checker tells the two texts of each of the seven that follow
     // apart, and no currency does: each is pinned `same`, so a currency that
     // comes to hold what it shows moves it. The first two differ in what no
@@ -1080,6 +1122,104 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
             )
         })
         .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a field's attribute is applied to, in an attribute whose constructors
+/// and settable members take each: each is another program than every other.
+const FIELD_ATTRIBUTE_ARGUMENTS: &[&str] = &[
+    "",
+    "(null)",
+    "(true)",
+    "(false)",
+    "(1y)",
+    "(1uy)",
+    "(1s)",
+    "(1us)",
+    "(1)",
+    "(2)",
+    "(1u)",
+    "(1L)",
+    "(1UL)",
+    "(1.0f)",
+    "(0.0f)",
+    "(-0.0f)",
+    "(1.0)",
+    "(1.0000000000000002)",
+    "(0.0)",
+    "(-0.0)",
+    "('1')",
+    "('\\uD800')",
+    "('\\uD801')",
+    "(\"\")",
+    "(\"1\")",
+    "(\"null\")",
+    "(\"\\\"\")",
+    "(\"\\\\\")",
+    "(\"\\\\\\\"\")",
+    "(\"\\uD800\")",
+    "(\"\\uD801\")",
+    "(\"\\\\uD801\")",
+    "(System.DayOfWeek.Monday)",
+    "(System.DayOfWeek.Tuesday)",
+    "(System.ConsoleColor.DarkBlue)",
+    "(typeof<int>)",
+    "(typeof<string>)",
+    "(typeof<int list>)",
+    "(typedefof<int list>)",
+    "(typedefof<int option>)",
+    "([| 1 |])",
+    "([| 1; 1 |])",
+    "([| \"1\" |])",
+    "([| \"1; 1\" |])",
+    "([| \"1\"; \"1\" |])",
+    "(1, 1)",
+    "(1, 2)",
+    "(2, 1)",
+    "(1, P = 1)",
+    "(1, P = 2)",
+    "(1, Q = 1)",
+    "(P = 1)",
+    "(P = 1, Q = 1)",
+];
+
+/// A record whose field has an attribute applied to `argument`.
+fn field_attributed(argument: &str) -> String {
+    format!(
+        "\
+type AAttribute(x: obj, y: obj) =
+    inherit System.Attribute()
+    new() = AAttribute(null, null)
+    new(x: obj) = AAttribute(x, null)
+    member val P = 0 with get, set
+    member val Q = 0 with get, set
+type R = {{ [<A{argument}>] F: int }}
+"
+    )
+}
+
+/// No two of [`FIELD_ATTRIBUTE_ARGUMENTS`] have one record.
+#[test]
+fn a_field_attributes_arguments_are_told_apart() {
+    let records = par_map(FIELD_ATTRIBUTE_ARGUMENTS.len(), |i| {
+        let argument = FIELD_ATTRIBUTE_ARGUMENTS[i];
+        match check(&field_attributed(argument), SourceKind::File) {
+            Check::Clean(clean) => Ok(clean.definitions),
+            Check::Rejected(codes) => Err(format!("{argument}: FCS reports {codes:?}")),
+        }
+    });
+    let mut wrong = Vec::new();
+    let mut seen: BTreeMap<&Multiset<String>, &str> = BTreeMap::new();
+    for (argument, record) in FIELD_ATTRIBUTE_ARGUMENTS.iter().zip(&records) {
+        match record {
+            Err(why) => wrong.push(why.clone()),
+            Ok(record) => {
+                if let Some(earlier) = seen.insert(record, argument) {
+                    wrong.push(format!("`{earlier}` and `{argument}` have one record"));
+                }
+            }
+        }
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

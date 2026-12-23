@@ -9178,12 +9178,73 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
-/// A field of a record, a union case or a class, in a `Definitions` record.
-/// A field the compiler adds to a class is named for a line (`init@4`),
-/// which is removed.
+/// `text` in quotes, with every character that is not printable ASCII, and
+/// `"` and `\`, as its UTF-16 code: no two strings are written alike, lone
+/// surrogates included, which JSON's encoder does not tell apart.
+let private quoteUtf16 (text: string) : string =
+    let escape (c: char) =
+        if c < ' ' || c > '~' || c = '"' || c = '\\' then sprintf "\\u%04X" (int c) else string c
+    "\"" + String.collect escape text + "\""
+
+/// What an attribute is given, as FCS evaluates it (`evalFSharpAttribArg`,
+/// `AttributeChecking.fs`): its .NET type and value, a float's by its bits. No
+/// two values FCS tells apart are written alike, but that a type is written
+/// as `renderTypeCanonical` renders it.
+let rec private attributeValue (value: objnull) : string =
+    match value with
+    | null -> "null"
+    | :? FSharpType as t -> "typeof " + renderTypeCanonical t
+    | :? (objnull[]) as elements -> "[" + String.concat "; " (Array.map attributeValue elements) + "]"
+    | :? string as s -> "String " + quoteUtf16 s
+    | :? char as c -> "Char " + quoteUtf16 (string c)
+    | :? double as d -> sprintf "Double 0x%016X" (BitConverter.DoubleToInt64Bits d)
+    | :? single as d -> sprintf "Single 0x%08X" (BitConverter.SingleToInt32Bits d)
+    | other ->
+        match other with
+        | :? bool
+        | :? sbyte
+        | :? byte
+        | :? int16
+        | :? uint16
+        | :? int
+        | :? uint32
+        | :? int64
+        | :? uint64 ->
+            other.GetType().Name + " " + Convert.ToString(other, Globalization.CultureInfo.InvariantCulture)
+        | _ -> failwithf "check-currencies: an attribute's argument is a %s" (other.GetType().FullName)
+
+/// An attribute of a field: its type; its arguments by position and by name,
+/// each by its type and value; and FCS's text of it. `Arguments` is `null`
+/// where FCS evaluates one of them to nothing, as it does `typedefof<_>`, and
+/// raises. Neither the arguments nor the text says all: an enumeration's value
+/// passed as an `obj` evaluates to its number, and the text rounds a float and
+/// leaves a string's quotes as they are.
+let private currencyAttribute (a: FSharpAttribute) =
+    let argument (name: string) (t: FSharpType) (value: objnull) =
+        {| Name = name; Type = renderTypeCanonical t; Value = attributeValue value |}
+    let given =
+        try
+            Some(List.ofSeq a.ConstructorArguments, List.ofSeq a.NamedArguments)
+        with _ ->
+            None
+    {| Type = a.AttributeType.FullName
+       Text = a.Format FSharpDisplayContext.Empty
+       Arguments =
+        match given with
+        | None -> null
+        | Some(positional, named) ->
+            [| for t, value in positional -> argument "" t value
+               for t, name, _, value in named -> argument name t value |] |}
+
+/// A field of a record, a union case or a class, in a `Definitions` record,
+/// with the attributes F# puts on it and on the property made for it, each in
+/// the order written. A field the compiler adds to a class is named for a
+/// line (`init@4`), which is removed.
 let private currencyField (f: FSharpField) =
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
-       Type = renderTypeCanonical f.FieldType |}
+       Type = renderTypeCanonical f.FieldType
+       FieldAttributes = f.FieldAttributes |> Seq.map currencyAttribute |> Seq.toArray
+       PropertyAttributes = f.PropertyAttributes |> Seq.map currencyAttribute |> Seq.toArray |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
@@ -9359,7 +9420,9 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///   * `Definitions`: each declaration of the implementation file. A type or
 ///     module with its kind, documentation signature, type-parameter count,
 ///     abbreviated type, and its fields and its union cases' fields, each by
-///     name and type; a value, function or member with its documentation
+///     name, type and attributes, an attribute by its type and what it is
+///     given (`currencyAttribute`); no other declaration's attributes are
+///     held; a value, function or member with its documentation
 ///     signature (which holds the compiled parameter list), its type, and
 ///     its curried parameter groups by name and type.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
