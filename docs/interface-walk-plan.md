@@ -11,8 +11,8 @@
 > axes. The primitive (`interface_member_chain`), interface data members, and
 > interface methods have landed on branch `sema-interface-walk` (one FCS
 > differential + five synthetic unit tests, GPT-5.6-reviewed); **IW-3
-> (re-declaration hiding, `qualified_path_occupied` precision, inherited
-> dot-completion) remains, optional and data-gated.**
+> (re-declaration hiding, `qualified_path_occupied` precision) remains, optional
+> and data-gated; its inherited dot-completion has landed (#25).**
 
 ## Scope — exactly one situation
 
@@ -160,8 +160,10 @@ already builds an `AssemblyEnv` over the real BCL `System.Runtime.dll`).
   (b) `qualified_path_occupied` (`assembly_env.rs:2706`) precision — replace the
   conservative `return true` on an interface root with a precise membership probe
   over the closure, so an interface-rooted qualified path with a genuinely-absent
-  member falls through instead of deferring; (c) inherited-member dot-completion
-  for interface receivers (ties into the separate "inherited dot-completion" pile).
+  member falls through instead of deferring. (c) inherited-member dot-completion
+  for interface receivers has landed (#25): `public_instance_member_names` offers
+  a name declared on exactly one inherited level, and `GetType`/`ToString` from
+  `System.Object`.
 
 ## Non-goals
 
