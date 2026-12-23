@@ -41,6 +41,12 @@ const CASES: &[(&str, &[&str])] = &[
     ("let f11 (s: string) = s.Length", &["s"]),
     // A statically resolved operator over a known operand.
     ("let f12 (a: int) b = a + inc b", &["a", "b"]),
+    // Fixed by an argument check while the prefix is faithful, before a list
+    // expression inference does not model ends it.
+    (
+        "let f13 p =\n    let n = inc p\n    let l = [n]\n    2",
+        &["p"],
+    ),
     // Generic: silent, since FCS renumbers a parameter's type on its own.
     ("let g1 x y = x", &[]),
     ("let g2 (a: int) b = (a, b)", &["a"]),
@@ -51,6 +57,13 @@ const CASES: &[(&str, &[&str])] = &[
     // A parameter used before anything fixes it, so FCS rejects the member
     // access; the binding's type is not FCS's to agree with.
     ("let o2 s = (s.Length, incs s)", &[]),
+    // Fixed to `int` inside a list expression inference does not model,
+    // which ends the prefix: the condition after it is FCS's error, and
+    // must not type the parameter `bool`.
+    (
+        "let o3 c =\n    let l = [inc c]\n    if c then 1 else 2",
+        &[],
+    ),
 ];
 
 #[test]

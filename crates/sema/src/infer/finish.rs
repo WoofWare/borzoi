@@ -122,10 +122,8 @@ impl<'a> Gen<'a> {
         }
         let mut def_types = HashMap::default();
         for (def, var) in binders.vars() {
-            // A **parameter** is published below, from what fixes it, never
-            // from its binder variable: on an incomplete binding that variable
-            // is decoupled from the function type's slot, and can be grounded
-            // by a use the binding's unmodelled constraints contradict.
+            // A **parameter** is published below, from its annotation or
+            // where its function's type is.
             if binders.is_param(def) || binders.is_withheld(def) {
                 continue;
             }
@@ -154,9 +152,10 @@ impl<'a> Gen<'a> {
         // - its annotation, exact in F# — subsumption applies at a call, never
         //   at the binder — and kept on the binder even where FCS rejects the
         //   body (`let f (c: int) = if c then …` leaves `c : int`);
-        // - otherwise its slot in a function type published above, whose
-        //   domains are the parameters' types, when the slot is ground. A
-        //   slot is the type itself, or an element of a tuple parameter's.
+        // - otherwise its variable, when ground, where its function's type
+        //   is published above: the function's domains are built from the
+        //   parameters' variables, the type itself or an element of a tuple
+        //   parameter's.
         //
         // A generic parameter is not published: FCS renders a parameter's type
         // renumbered on its own (`'a` for the second of `'a -> 'b -> 'a`),
@@ -171,14 +170,13 @@ impl<'a> Gen<'a> {
                 annotated_params.insert(def);
                 continue;
             }
-            let (Some(owner), Some(slot)) = (binders.param_owner(def), binders.param_slot(def))
-            else {
+            let (Some(owner), Some(var)) = (binders.param_owner(def), binders.var(def)) else {
                 continue;
             };
             if !def_types.contains_key(&owner) {
                 continue;
             }
-            let ty = solver.table.resolve(tys.var(slot));
+            let ty = solver.table.resolve(tys.var(var));
             if tys.is_ground(ty) {
                 def_types.insert(def, ty);
             }

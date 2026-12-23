@@ -55,8 +55,7 @@ impl<'a> Gen<'a> {
     /// builder's `Bind`. Each binding is solved and finalised on its own (Stage
     /// 3.2c-2c): for a value binding, type the RHS and link it to the binder's
     /// variable so a `let z = y` chain propagates; for a function binding, walk the
-    /// body, reunify parameter slots on a complete binding, then **generalise** or
-    /// emit the function type.
+    /// body, then **generalise** or emit the function type.
     fn let_binding(&mut self, let_decl: &LetDecl) {
         // A declaration is typed only if nothing up to its end recovered.
         // Recovery can spill past the declaration it broke out of — `let f
@@ -242,12 +241,11 @@ impl<'a> Gen<'a> {
                 Census::Record
             }
             // A function binding `let f x … = <body>` — a `LongIdentPat` head
-            // with arguments. The parameter slot variables are collected
-            // *first* (each simple-named parameter gets a private slot recorded
-            // in `param_slots`, so the body's condition typing can ground that
-            // slot); then the body is walked in synth mode for its own
-            // emissions (e.g. a body that is an `if` emits its result), and its
-            // return variable curries with the parameter slots into the
+            // with arguments. The parameters' variables are collected *first*
+            // (each named parameter's is its binder's, which the body's uses
+            // and conditions decide); then the body is walked in synth mode for
+            // its own emissions (e.g. a body that is an `if` emits its result),
+            // and its return variable curries with the parameters' into the
             // function's own `TyKind::Fun` type ([`Self::function_type`]). The
             // arguments span both `SynArgPats` shapes, matching `binders`'s
             // function-head test: the curried list (`args()`) and the
@@ -274,11 +272,6 @@ impl<'a> Gen<'a> {
                     self.out.discard_since(body_mark);
                 }
                 let f_def = self.function_type(scope, &head, &arg_vars, ret);
-                // On a complete binding, undo the 2b slot/binder decoupling so
-                // `let id x = x` generalises to `'a -> 'a`, not `'a -> 'b`.
-                if scope.complete {
-                    self.slot_binder_reunify(scope);
-                }
                 self.solve(scope);
                 self.withhold_if_not_rigid(scope, f_def);
                 if let Some(f_def) = f_def {
@@ -380,7 +373,7 @@ impl<'a> Gen<'a> {
     /// application's argument is against its domain ([`Self::infer_arg`]):
     /// the relation is decided where FCS takes it inside the body (R6's
     /// `let h x : int = x` grounds `x` through it). The function type curries
-    /// the parameter slots over the annotation variable, so a ground
+    /// the parameters' variables over the annotation variable, so a ground
     /// parameter side emits the annotated return even when the body relation
     /// is declined (`let f (b: bool) : obj = b` ⇒ `bool -> obj`).
     ///
@@ -418,9 +411,6 @@ impl<'a> Gen<'a> {
             scope.mark_incomplete(Incomplete::Recovery);
         }
         let f_def = self.function_type(scope, head, &arg_vars, Some(r));
-        if scope.complete {
-            self.slot_binder_reunify(scope);
-        }
         self.solve(scope);
         self.withhold_if_not_rigid(scope, f_def);
         if let Some(f_def) = f_def {
@@ -486,27 +476,6 @@ impl<'a> Gen<'a> {
         census
     }
 
-    /// On a **complete** function binding, emit `Eq(slot, binder_var)` for each
-    /// simple named parameter (Stage 3.2c-2c). The 2b private-slot decoupling
-    /// fences a condition-derived `bool` off from a parameter read-off when an
-    /// *unmodelled* constraint might contradict it — but every unmodelled shape
-    /// already sets the binding incomplete, and on a complete binding the two
-    /// variables genuinely *are* one (F# has a single variable per parameter), so
-    /// reunifying them lets the parameter generalise together with the function
-    /// (`let id x = x` ⇒ `'a -> 'a`). Incomplete bindings skip this entirely,
-    /// preserving the exact soundness boundary the #701 review rounds settled.
-    fn slot_binder_reunify(&mut self, scope: &mut Scope) {
-        for (def, slot) in scope.params.clone() {
-            let dv = self.def_var(def);
-            self.eq(
-                scope,
-                self.solver.tys.var(slot),
-                self.solver.tys.var(dv),
-                Own::var(slot),
-            );
-        }
-    }
-
     /// Emit a **monomorphic** function type on a `let`-function binder. Curries
     /// the pre-collected parameter variables `arg_vars` over the body's return
     /// variable `ret` into a [`TyKind::Fun`] and unifies it with the function's own
@@ -515,13 +484,13 @@ impl<'a> Gen<'a> {
     /// return still an open variable) silently defers until let-generalisation
     /// (3.2c-2c).
     ///
-    /// `arg_vars` come from [`Self::param_var`], collected *before* the body walk
-    /// so a named parameter's private slot is recorded in time for the body's
-    /// condition typing to ground it. Sound by construction: a named parameter
-    /// (alone or inside a tuple) contributes a private slot variable (grounded,
-    /// if at all, by its annotation or by condition typing, and read off *only*
-    /// through this function type); an unmodelled parameter shape contributes a
-    /// fresh unbound variable, leaving the function type non-ground so it defers.
+    /// `arg_vars` come from [`Self::param_var`], collected *before* the body walk.
+    /// A named parameter (alone or inside a tuple) contributes its own variable,
+    /// which its annotation, and the decisions its uses and conditions take
+    /// while the prefix is faithful, bind; a ground type read off it is FCS's
+    /// whether or not the binding is complete (*The faithful prefix and taint*,
+    /// in the module docs). An unmodelled parameter shape contributes a fresh
+    /// unbound variable, leaving the function type non-ground so it defers.
     ///
     /// Returns the function's `DefId` when it built and constrained the type, so
     /// [`Self::let_binding`] can finalise it ([`Self::finalise_function`]);
@@ -562,28 +531,25 @@ impl<'a> Gen<'a> {
         self.eq(scope, self.solver.tys.var(fv), fun_ty, Own::var(fv));
         // This binding's parameters are this head's: the scope is the
         // binding's own, and a local function is not walked.
-        for &(param, _) in &scope.params {
+        for &param in &scope.binding_params {
             self.binders.own_param(param, f_def);
         }
         Some(f_def)
     }
 
-    /// The inference variable for a function parameter's slot *inside* the
-    /// function type. A simple named (or parenthesised named) parameter gets a
-    /// **fresh private slot** variable, recorded in [`BinderEnv::param_slot`] under
-    /// its `DefId` so condition typing can ground it — but deliberately **not**
-    /// its binder's [`def_var`](Self::def_var), so the condition-derived `bool`
-    /// never leaks into a standalone parameter read-off (its expression uses or
-    /// `def_type`).
+    /// The inference variable for a function parameter's type *inside* the
+    /// function type. A simple named (or parenthesised named) parameter's is its
+    /// binder's own [`def_var`](Self::def_var), registered as a parameter
+    /// ([`BinderEnv::register_param`]): F# has one variable per parameter, which
+    /// its uses, its conditions and the function's type all share.
     ///
     /// An **annotated** parameter `(x: T)` whose annotation passes the R2-a
     /// gate ([`FileFacts::annotation_ty`]) is a modelled shape too (Stage R2-b): a
     /// parameter annotation is *exact* in F# — subsumption applies at call
     /// sites, never at the binder, and the annotation wins on the binder even
     /// on ill-typed code (`let f (c: int) = if c then …` keeps `c : int` in
-    /// FCS, the condition being the error site) — so it grounds **both** the
-    /// slot and the binder variable with genuine `Eq`s. Grounding the binder
-    /// eagerly (unlike the bare-named decoupling) is what keeps a conflicting
+    /// FCS, the condition being the error site) — so it grounds the parameter's
+    /// variable with a genuine `Eq`. Grounding it eagerly is what keeps a conflicting
     /// later constraint sound: the annotation's `Eq` lands first in generation
     /// order, so a contradicting condition or decision fails and rolls back
     /// instead of retyping the parameter. The binding stays *complete* —
@@ -591,8 +557,8 @@ impl<'a> Gen<'a> {
     /// modelled constraint, not a dropped one.
     ///
     /// A tuple, wildcard or parenthesised parameter is typed structurally by
-    /// [`Self::pattern_ty`]: a tuple's slot is the tuple of its elements'
-    /// slots, each named element registered exactly as a simple parameter is,
+    /// [`Self::pattern_ty`]: a tuple's type is the tuple of its elements'
+    /// variables, each named element registered exactly as a simple parameter is,
     /// and a wildcard is a fresh variable that nothing grounds, so it
     /// generalises like an unused parameter.
     ///
@@ -607,7 +573,7 @@ impl<'a> Gen<'a> {
             .pattern_ty(scope, pat, BinderSite::Param, cx)
             .map(|t| (t, self.solver.tys.kind(t)))
         {
-            Ok((_, TyKind::Var(slot))) => *slot,
+            Ok((_, TyKind::Var(v))) => *v,
             Ok((t, _)) => self.fresh_equal(scope, t),
             Err(why) => {
                 scope.mark_incomplete(why);
@@ -712,13 +678,13 @@ impl<'a> Gen<'a> {
         Some(typars)
     }
 
-    /// The slot variables of a function head's parameters ([`Self::param_var`]).
+    /// The variables of a function head's parameters ([`Self::param_var`]).
     ///
     /// A name bound twice among them is not typed at all: FCS rejects every
     /// such head but one — a nested tuple, `((a, b), a)`, whose body sees the
     /// inner `a` — and which binder a use means there is FCS's elaboration
     /// order, not the resolver's scoping. Each parameter then gets a fresh,
-    /// unregistered variable, so no condition can ground a slot through a use
+    /// unregistered variable, so no condition can ground one through a use
     /// resolved to the wrong binder, and the binding is incomplete.
     fn param_vars(
         &mut self,

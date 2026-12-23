@@ -121,28 +121,20 @@
 //! branch. `let f c = if c then …` thus makes `c : bool` *inside* the function
 //! type.
 //!
-//! The subtlety is that condition typing is one *modelled* constraint among
-//! possibly-**unmodelled** others: a parameter can also carry a use-site
-//! ascription (`(c : int)`) or an annotation inference does not read, and on
-//! ill-typed mid-edit code F# resolves the conflict differently (keeping `int`,
-//! reporting the condition error). So the condition-derived `bool` must not reach
-//! any place we publish a parameter's *own* type. The mechanism:
-//! [`Gen::param_var`] gives each named parameter — alone, or an element of a
-//! tupled parameter ([`Gen::pattern_ty`]) — a **private slot**
-//! variable that is the parameter's type *inside* the function's `TyKind::Fun`, and
-//! condition typing grounds **that slot** ([`BinderEnv::param_slot`]), *not* the
-//! parameter's binder [`def_var`](Gen::def_var). The binder's variable — which
-//! its expression uses and `def_type` read off — is therefore never grounded by a
-//! condition, so `bool` flows *only* into the function signature and never into a
-//! standalone parameter read-off (D5). A parameter pattern outside the modelled
-//! shapes (a constructor, a literal, an annotation outside the modelled set) gets no
-//! slot, so it never grounds and the function defers.
-//!
-//! Publishing only the function type is provably sound: a ground `TyKind::Fun` means
-//! every parameter slot is ground, and any unmodelled constraint on a parameter
-//! would have blocked the function's groundness (so it would have deferred) —
-//! hence a ground function matches FCS, while still surfacing the parameter types
-//! *within* the signature (`f : bool -> int`).
+//! A parameter has one variable, its binder's ([`Gen::param_var`]): its uses
+//! read it, a condition decides it, and the function's `TyKind::Fun` is built
+//! from it — alone, or as an element of a tupled parameter
+//! ([`Gen::pattern_ty`]). A condition is a decision ([`Gen::decide`]), taken
+//! only while the binding's prefix is faithful, so on ill-typed mid-edit code
+//! (`let f c = (c, (c : int), if c then 1 else 2)`, where FCS keeps `int` and
+//! reports the condition) the unmodelled ascription has ended the prefix before
+//! the condition, which then binds nothing. A ground type read off the
+//! parameter's variable is FCS's whether or not the binding is complete
+//! (*The faithful prefix and taint*, below), so a function's type is published
+//! when ground, and each parameter's with it ([`Gen::finish`]). A parameter
+//! pattern outside the modelled shapes (a constructor, a literal, an annotation
+//! outside the modelled set) gets a fresh variable no use reaches, so it never
+//! grounds and the function defers.
 //!
 //! **`let`-generalisation, instantiation, and typar rendering.**
 //! A function binding whose type is still *open* after solving may be
@@ -177,13 +169,8 @@
 //!   poisoned variable is never generalised (but *poisoned-and-ground* is fine,
 //!   for the same reason).
 //!
-//! On a **complete** function binding the private-slot decoupling is undone:
-//! [`Gen::slot_binder_reunify`] emits `Eq(slot, binder_var)` per simple parameter
-//! (F# has one variable for the parameter — the decoupling only exists to fence
-//! off *unmodelled* constraints, and every unmodelled shape already sets
-//! incomplete). A parameter's binder var can then be ground (or a `Param`), but
-//! [`Gen::finish`] never publishes a parameter from it: it publishes the
-//! parameter's annotation, or its ground slot in a published function type, and
+//! A parameter's variable can be ground (or a `Param`), but [`Gen::finish`]
+//! publishes a parameter only where its function's type is published, and
 //! nothing for a generic one. Parameter uses in
 //! synth positions may emit (`let f x = if x then (1, x) else (2, x)` types the
 //! tuple's `x` as `bool`), sound on a complete binding.
@@ -438,8 +425,9 @@
 //!   receiver of `(1).Length` or `s.Length.Foo` too.
 //! - **A condition is a decision on the parameter.** While the prefix is
 //!   faithful a condition on a parameter is FCS's equality at that point, on
-//!   the parameter's one variable: it binds the binder's variable, which the
-//!   uses read, to `bool`, and the slot with it ([`Gen::constrain_bool`]);
+//!   the parameter's one variable: it binds that variable, which the uses
+//!   read and the function's type is built from, to `bool`
+//!   ([`Gen::constrain_bool`]);
 //!   an earlier use that fixed the parameter makes it a failure between ground
 //!   types, which binds nothing. Once the prefix has ended, or on a tainted
 //!   binder, a condition binds nothing. A parameter whose annotation names an
@@ -451,7 +439,7 @@
 //!   the body may fix (FS0064) and what is left generalises. So the head's
 //!   annotations — parameters and return — read each name as one fresh
 //!   variable ([`Gen::open_head_typars`]); a parameter so annotated is an
-//!   unannotated one whose binder and slot are tied to that structure, and a
+//!   unannotated one whose variable is tied to that structure, and a
 //!   return annotation's check discharges as the equality FCS tries first.
 //!   A mention anywhere else (a lambda's annotation, a local's, a type
 //!   application) is the same variable, so a body mentioning one of the
@@ -820,8 +808,8 @@ impl InferredFile {
     /// The type of the parameter `def` when it is its annotation, which FCS
     /// knows at every use in the function's body, whatever the body does:
     /// it checks the parameters' patterns before the body. `None` for a
-    /// parameter with no annotation, whose published type is its slot in
-    /// the function's type at the binding's end.
+    /// parameter with no annotation, whose published type is its variable's
+    /// at the binding's end, where its function's type is published.
     pub fn parameter_annotation(&self, def: DefId) -> Option<&Ty> {
         if self.annotated_params.contains(&def) {
             self.def_types.get(&def)
@@ -1015,11 +1003,6 @@ pub enum Incomplete {
     /// A use of a referenced assembly's union case whose F# type is not read
     /// off its maker, and why (`function_ty::union_case_scheme`).
     AssemblyCase(FunctionTyGap),
-    /// A `match` pattern that would get ahead of a relation FCS applied before
-    /// it in source order which inference has not (a dropped check-mode
-    /// relation, a parameter's slot and binder), or that
-    /// would refine an open scrutinee after an unmodelled construct.
-    PatternAfterCheck,
     /// A `match` pattern that does not fit its scrutinee's type.
     PatternMismatch,
     /// A `match` clause no value may reach, which FCS's decision compiler
