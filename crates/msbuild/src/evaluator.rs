@@ -1796,7 +1796,17 @@ impl<'r> State<'r> {
         let mut env_extensions_path = EnvExtensionsPath::Absent;
         let mut env_property_names: HashSet<String> = HashSet::new();
         for (key, value) in environment {
-            if !properties::is_referenceable_name(key) {
+            // MSBuild promotes only a variable whose name is a valid XML element
+            // name (`Utilities.GetEnvironmentProperties`:
+            // `XmlUtilities.IsValidElementName(name)`): ASCII letters and `_`,
+            // then also digits and `-`. Unix happily exports `1FOO=bar`; MSBuild
+            // leaves `$(1FOO)` empty (probed against dotnet msbuild 10.0.301),
+            // so seeding it would commit a value the real build never has. Every
+            // such name also fits the `$(…)` reference grammar, so what is
+            // promoted can be read back; what is not (`LC_ALL=C zsh` exports
+            // like `%exit_code`, or names with dots, which the grammar reads as
+            // member access) could not be read anyway.
+            if !is_valid_name(key) {
                 continue;
             }
             let lower = key.to_ascii_lowercase();

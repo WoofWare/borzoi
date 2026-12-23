@@ -98,11 +98,12 @@ pub enum SdkResolveError {
     },
     /// The SDK is a resolver-backed locator (the workload locators) and
     /// was recognised, but the on-disk state is outside the layout
-    /// envelope [`workloads`] can resolve *exactly* — a workload set,
-    /// an install-state pin, ambiguous manifest versions, a user-local
-    /// install with no supplied root. Resolving approximately could
-    /// import the wrong file set, so the resolver declines (the
-    /// "degrade, don't guess" rule).
+    /// envelope [`workloads`] can resolve *exactly* — for example a
+    /// workload set or install state outside what it certifies, manifest
+    /// versions it cannot order, a user-local install with no supplied
+    /// root, or a directory it cannot enumerate; its module documentation
+    /// lists them all. Resolving approximately could import the wrong file
+    /// set, so the resolver declines (the "degrade, don't guess" rule).
     UnsupportedLayout { reason: String },
 }
 
