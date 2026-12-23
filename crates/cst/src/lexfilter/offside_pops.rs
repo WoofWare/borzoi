@@ -86,8 +86,8 @@ impl<'a> Filter<'a> {
         // check entirely: `;;` forces the SeqBlock closed regardless
         // of indentation — UNLESS the next context underneath is a
         // namespace body or a whole-file module body, in which case
-        // `;;` is preserved as a real top-level token. Skipped: the
-        // infix `grace` adjustment.
+        // `;;` is preserved as a real top-level token. The infix `grace`
+        // adjustment is applied below.
         if let Some(Context::SeqBlock {
             pos, add_block_end, ..
         }) = self.head().cloned()
