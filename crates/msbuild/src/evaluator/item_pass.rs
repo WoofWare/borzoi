@@ -306,7 +306,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
         };
         let replay = |node: Node<'_, '_>, state: &mut State<'_>| {
             if group.untaken {
-                taint_group_references_on_doubted_reads(node, state);
+                taint_group_references_on_doubted_reads(node, None, state);
             } else {
                 evaluate(node, state);
             }
@@ -687,7 +687,8 @@ fn evaluate_item_group(node: Node<'_, '_>, state: &mut State<'_>) {
             }
             // One the build makes there holds items the list lacks where it
             // reads a name the walk doubts.
-            taint_group_references_on_doubted_reads(node, state);
+            let dir = state.entry_project_dir.clone();
+            taint_group_references_on_doubted_reads(node, Some(&dir), state);
             restore(state);
             judge_update_batches_of(node, state);
         }
@@ -705,7 +706,8 @@ fn evaluate_item_group(node: Node<'_, '_>, state: &mut State<'_>) {
             if reference_risk.list_op {
                 state.project_reference_includes_hidden = true;
             }
-            taint_group_references_on_doubted_reads(node, state);
+            let dir = state.entry_project_dir.clone();
+            taint_group_references_on_doubted_reads(node, Some(&dir), state);
             restore(state);
             judge_update_batches_of(node, state);
         }
@@ -714,12 +716,10 @@ fn evaluate_item_group(node: Node<'_, '_>, state: &mut State<'_>) {
 
 /// Whether the gate of `element` (a reference, or its group) is false
 /// whatever the names the walk doubts hold
-/// ([`State::reference_gate_decision`]).
-fn reference_gate_is_dead(element: Node<'_, '_>, state: &State<'_>) -> bool {
-    let dir = state.entry_project_dir.clone();
-    attribute(element, "Condition").is_some_and(|condition| {
-        state.reference_gate_decision(&condition, Some(&dir)) == Some(false)
-    })
+/// ([`State::reference_gate_decision`], which `dir` is passed to).
+fn reference_gate_is_dead(element: Node<'_, '_>, dir: Option<&Path>, state: &State<'_>) -> bool {
+    attribute(element, "Condition")
+        .is_some_and(|condition| state.reference_gate_decision(&condition, dir) == Some(false))
 }
 
 /// Whether `node` is a `<ProjectReference>` `Include` whose `Include` or
@@ -779,7 +779,9 @@ fn reads_a_doubted_name(node: Node<'_, '_>, state: &State<'_>) -> bool {
 /// `@(ProjectReference)` before it in the group sees the list as it stood.
 /// Its gate is probed only for a spec that reads a doubted name.
 fn taint_walked_reference_on_doubted_reads(node: Node<'_, '_>, state: &mut State<'_>) {
-    if reads_a_doubted_name(node, state) && !reference_gate_is_dead(node, state) {
+    if reads_a_doubted_name(node, state)
+        && !reference_gate_is_dead(node, Some(&state.entry_project_dir), state)
+    {
         state.project_references_uncertain = true;
     }
 }
@@ -790,18 +792,23 @@ fn taint_walked_reference_on_doubted_reads(node: Node<'_, '_>, state: &mut State
 /// in an arm of a `<Choose>` it could not decide. A group whose
 /// own gate is dead holds none the build makes. Gates are probed only where
 /// a reference's spec reads a doubted name, so a group with none adds
-/// nothing to the read set.
-fn taint_group_references_on_doubted_reads(node: Node<'_, '_>, state: &mut State<'_>) {
+/// nothing to the read set; and never in such an arm (`dir` is `None`), whose
+/// gates MSBuild may not evaluate at all.
+fn taint_group_references_on_doubted_reads(
+    node: Node<'_, '_>,
+    dir: Option<&Path>,
+    state: &mut State<'_>,
+) {
     let doubted: Vec<Node<'_, '_>> = node
         .children()
         .filter(|child| reads_a_doubted_name(*child, state))
         .collect();
-    if doubted.is_empty() || reference_gate_is_dead(node, state) {
+    if doubted.is_empty() || reference_gate_is_dead(node, dir, state) {
         return;
     }
     if doubted
         .into_iter()
-        .any(|child| !reference_gate_is_dead(child, state))
+        .any(|child| !reference_gate_is_dead(child, dir, state))
     {
         state.project_references_uncertain = true;
     }

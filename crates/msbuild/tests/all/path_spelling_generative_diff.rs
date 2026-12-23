@@ -619,7 +619,7 @@ fn cli_properties(project: &Path, sdks: &Path) -> Option<HashMap<String, String>
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(
-            printed.contains(": error MSB4"),
+            common::cli_rejects_the_project(out.status, &printed),
             "dotnet msbuild fails, and not evaluating {}:\n{printed}",
             project.display()
         );

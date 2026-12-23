@@ -675,9 +675,9 @@ pub fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedP
 
 /// What grading a fixture found under one SDK: our evaluator declined it
 /// under that SDK's layout, committed to the order that SDK's MSBuild gives,
-/// committed to an order for a project its MSBuild rejects, which is out of
-/// domain and grades nothing, or committed to an order MSBuild does not give,
-/// said how.
+/// committed to an order, or claimed a rejection, for a project its MSBuild
+/// rejects, which is out of domain and grades nothing, or committed to an order
+/// MSBuild does not give, or a rejection it does not make, said how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Declined,
@@ -797,7 +797,9 @@ pub fn grade(fixture: &Fixture) -> Graded {
         .collect();
     let mut graded = Vec::new();
     for (sdk, laid, parsed) in &evaluated {
-        if parsed.items_uncertain {
+        // A claimed rejection is held to MSBuild's as an order is.
+        let claimed = parsed.rejection.as_ref();
+        if parsed.items_uncertain && claimed.is_none() {
             graded.push((sdk.version.clone(), sdk.major, Verdict::Declined));
             continue;
         }
@@ -809,6 +811,11 @@ pub fn grade(fixture: &Fixture) -> Graded {
             graded.push((sdk.version.clone(), sdk.major, Verdict::Rejected));
             continue;
         };
+        if let Some(claimed) = claimed {
+            let wrong = format!("claimed rejected, and its MSBuild gives {theirs:?}: {claimed:?}");
+            graded.push((sdk.version.clone(), sdk.major, Verdict::Wrong(wrong)));
+            continue;
+        }
         let ours: Vec<String> = parsed
             .items
             .iter()

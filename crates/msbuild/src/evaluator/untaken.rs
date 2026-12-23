@@ -225,11 +225,18 @@ fn arm_is_dead(branch: Node<'_, '_>, state: &mut State<'_>) -> bool {
         .arm_decisions
         .remove(&choose_key(choose))
         .unwrap_or_default();
-    let from = fates.next;
-    for arm in choose
-        .children()
-        .filter(|arm| arm.is_element() && arm.range().start >= from)
+    // From the arm after the last one taken, which is found at once.
+    let mut next = match fates.last {
+        Some(last) => choose
+            .document()
+            .get_node(last)
+            .and_then(|arm| arm.next_sibling_element()),
+        None => choose.first_element_child(),
+    };
+    while !fates.dead.contains_key(&branch.range().start)
+        && let Some(arm) = next
     {
+        next = arm.next_sibling_element();
         let gate = attribute(arm, "Condition").filter(|_| arm.has_tag_name("When"));
         let dead = fates.taken
             || match gate {
@@ -247,10 +254,7 @@ fn arm_is_dead(branch: Node<'_, '_>, state: &mut State<'_>) -> bool {
                 None => false,
             };
         fates.dead.insert(arm.range().start, dead);
-        fates.next = arm.range().end;
-        if arm.id() == branch.id() {
-            break;
-        }
+        fates.last = Some(arm.id());
     }
     let dead = fates
         .dead
@@ -270,8 +274,8 @@ pub(super) struct ArmFates {
     /// Whether an arm taken so far holds whatever the doubted names hold, so
     /// that every later one is dead.
     taken: bool,
-    /// The offset past the last arm taken so far.
-    next: usize,
+    /// The last arm taken so far.
+    last: Option<roxmltree::NodeId>,
 }
 
 /// The key of the `<Choose>` at `choose` in `State::arm_decisions`.

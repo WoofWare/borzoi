@@ -312,13 +312,8 @@ fn msbuild_seen_from(
         Ok(stdout.trim().to_string())
     } else {
         let output = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
-        // An evaluation error's code is of the 4000s; MSB4166 and MSB4017 are
-        // a node's and a logger's failures.
-        let rejects = output.split("error MSB").skip(1).any(|after| {
-            after.starts_with('4') && !after.starts_with("4166") && !after.starts_with("4017")
-        });
         assert!(
-            out.status.code() == Some(1) && rejects,
+            common::cli_rejects_the_project(out.status, &output),
             "dotnet msbuild for {} failed ({}) without rejecting the project:\n{output}",
             proj.display(),
             out.status
