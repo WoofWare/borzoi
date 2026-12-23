@@ -1181,26 +1181,37 @@ const FIELD_ATTRIBUTE_ARGUMENTS: &[&str] = &[
     "(1, Q = 1)",
     "(P = 1)",
     "(P = 1, Q = 1)",
-    "(null, 1, 1)",
+    "([| typeof<X> |])",
+    "([| typeof<X>; typeof<Y> |])",
+    "([| typeof<``X; typeof Y``> |])",
     "(\"1\", 1, 1)",
-    "('1', 1, 1)",
-    "(true, 1, 1)",
-    "(1.0, 1, 1)",
-    "(1.0f, 1, 1)",
-    "(typeof<int>, 1, 1)",
+    "(\"typeof X\", 1, 1)",
+    "(typeof<X>, 1, 1)",
+    "(Os = null)",
+    "(Os = [||])",
     "(Os = [| \"1\" |])",
-    "(Os = [| '1' |])",
+    "(Os = [| \"X\"; typeof<Y> |])",
+    "(Os = [| typeof<X>; \"Y\" |])",
 ];
 
-/// What the same attribute may be applied to that FCS does not say in full:
-/// it gives an enumeration's value or an array passed as an `obj` without its
-/// type, and does not evaluate `typedefof`.
+/// What the same attribute may be applied to that FCS does not say in full, or
+/// that the oracle does not tell from such a thing: an `obj` that is neither a
+/// string nor a type, as FCS gives an enumeration's value or an array passed
+/// as one without its type, and a `typedefof`, which FCS does not evaluate.
 const FIELD_ATTRIBUTE_ARGUMENTS_REFUSED: &[&str] = &[
     "(1, 1, 1)",
     "(System.DayOfWeek.Monday, 1, 1)",
     "(enum<System.DayOfWeek> 1, 1, 1)",
     "([| 1 |], 1, 1)",
     "([| \"1\" |], 1, 1)",
+    "('a', 1, 1)",
+    "(E.A, 1, 1)",
+    "(true, 1, 1)",
+    "(1.0, 1, 1)",
+    "(1.0f, 1, 1)",
+    "(null, 1, 1)",
+    "(Os = [| 'a' |])",
+    "(Os = [| E.A |])",
     "(Os = [| 1 |])",
     "(Os = [| \"1\"; System.DayOfWeek.Monday |])",
     "(typedefof<int list>)",
@@ -1228,6 +1239,7 @@ fn field_attributed(argument: &str) -> String {
         "x: System.Type",
         "x: int[]",
         "x: string[]",
+        "x: System.Type[]",
         "x: int, y: int",
         "x: obj, y: int, z: int",
     ]
@@ -1236,6 +1248,10 @@ fn field_attributed(argument: &str) -> String {
     .collect();
     format!(
         "\
+type X = class end
+type Y = class end
+type ``X; typeof Y`` = class end
+type E = | A = 'a'
 type AAttribute() =
     inherit System.Attribute()
 {constructors}    member val P = 0 with get, set

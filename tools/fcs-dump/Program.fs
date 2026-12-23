@@ -9187,32 +9187,29 @@ let private quoteUtf16 (text: string) : string =
     "\"" + String.collect escape text + "\""
 
 /// The value `value` an attribute is given, as FCS evaluates it
-/// (`evalFSharpAttribArg`, `AttributeChecking.fs`), where F# takes a `t`. No
-/// two values of one `t` are written alike, a float's bits included, but that
-/// a type is written as `renderTypeCanonical` renders it.
+/// (`evalFSharpAttribArg`, `AttributeChecking.fs`), where F# takes a `t`: a
+/// string, or for an array the array of its elements. No two values of one
+/// `t` are written alike, a float's bits included, but that a type is written
+/// as `renderTypeCanonical` renders it.
 ///
-/// Fails for a number or an array passed as an `obj`: an enumeration's value
-/// evaluates to its number and an array to its elements, so what was passed
-/// is lost.
-let rec private attributeValue (t: FSharpType) (value: objnull) : string =
+/// Where F# takes an `obj`, only a string or a type is accepted, and any other
+/// value fails: FCS gives an enumeration's value as its number or character
+/// and an array as its elements, so what was passed is lost.
+let rec private attributeValue (t: FSharpType) (value: objnull) : objnull =
     let t = t.StripAbbreviations()
     let isObj = t.HasTypeDefinition && t.TypeDefinition.TryFullName = Some "System.Object"
     match value with
-    | null -> "null"
-    | :? FSharpType as t -> "typeof " + renderTypeCanonical t
-    | :? string as s -> "String " + quoteUtf16 s
-    | :? char as c -> "Char " + quoteUtf16 (string c)
-    | :? bool as b -> if b then "Boolean true" else "Boolean false"
-    | :? double as d -> sprintf "Double 0x%016X" (BitConverter.DoubleToInt64Bits d)
-    | :? single as d -> sprintf "Single 0x%08X" (BitConverter.SingleToInt32Bits d)
+    | :? string as s -> box ("String " + quoteUtf16 s)
+    | :? FSharpType as t -> box ("typeof " + renderTypeCanonical t)
     | _ when isObj ->
         failwith
-            "check-currencies: a field's attribute is given a number or an array as an `obj`, and FCS does not say of what type"
-    | :? (objnull[]) as elements ->
-        "["
-        + String.concat "; " (Array.map (attributeValue t.GenericArguments.[0]) elements)
-        + "]"
-    | number -> string number
+            "check-currencies: a field's attribute is given an `obj` that is no string or type, and FCS does not say of what type"
+    | null -> box "null"
+    | :? (objnull[]) as elements -> box (Array.map (attributeValue t.GenericArguments.[0]) elements)
+    | :? char as c -> box (quoteUtf16 (string c))
+    | :? double as d -> box (sprintf "0x%016X" (BitConverter.DoubleToInt64Bits d))
+    | :? single as d -> box (sprintf "0x%08X" (BitConverter.SingleToInt32Bits d))
+    | other -> box (string other)
 
 /// An attribute of a field: its type, and its arguments by position and by
 /// name, each by the type F# takes and its value (`attributeValue`).
