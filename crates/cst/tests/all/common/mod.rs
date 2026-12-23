@@ -1131,7 +1131,7 @@ pub fn rust_kind_name(tok: &Token<'_>) -> String {
         QMark => "QuestionMark",
         Hash => "Hash",
         Dollar => "Dollar",
-        Tilde => "PrefixOperator",
+        Tilde => "Reserved",
         // Standalone `'` (e.g. in type parameters `'T`) maps to FCS's
         // `QUOTE`, which `ServiceLexing.fs:1472` collapses into
         // `FSharpTokenKind.RightQuote` (the *same* kind it uses for the

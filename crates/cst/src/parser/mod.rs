@@ -1168,7 +1168,8 @@ pub struct LexicalDiagnostics {
 /// The lexer-level diagnostics a parse reports beside its tree, scanned off
 /// the raw table: the FS1161 tab errors (`tab_diagnostics`), the FS1141
 /// suffixed-identifier errors (`ident_suffix_diagnostics`), the errors over
-/// FCS's offside-token words (`offside_keyword_diagnostics`), the
+/// FCS's offside-token words (`offside_keyword_diagnostics`), the FS3563
+/// errors over a lone `~` (`lone_tilde_diagnostics`), the
 /// operator-character errors (`operator_char_diagnostics`), the FS3909
 /// misplaced-`#:` errors (`colon_directive_diagnostics`) and the FS1156
 /// malformed numeric literals (`malformed_numeric_diagnostics`), and the FS0046
@@ -1178,6 +1179,7 @@ pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> LexicalD
         tab_diagnostics(source, raw_tokens),
         ident_suffix_diagnostics(raw_tokens),
         offside_keyword_diagnostics(raw_tokens),
+        lone_tilde_diagnostics(raw_tokens),
         operator_char_diagnostics(raw_tokens),
         colon_directive_diagnostics(source, raw_tokens),
         malformed_numeric_diagnostics(raw_tokens),
@@ -1395,6 +1397,21 @@ fn offside_keyword_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
                 "'{}' is the compiler's own offside token and cannot be used in source",
                 raw_tokens.text(i)
             ),
+            span: raw_tokens.span(i),
+        })
+        .collect()
+}
+
+/// FS3563 over each [`Token::Tilde`], a `~` that is a whole operator run:
+/// FCS's lexer reads it as `RESERVED` and reports `lexInvalidIdentifier`
+/// over it (`lex.fsl`'s `"~"`). The productions report what they report
+/// beside it: FCS's parser does too (FS0010) wherever its grammar takes no
+/// `RESERVED`, which is everywhere but an atomic expression.
+fn lone_tilde_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
+    (0..raw_tokens.len())
+        .filter(|&i| raw_tokens.kind(i) == RawKind::Lexed(TokenKind::Tilde))
+        .map(|i| ParseError {
+            message: "This is not a valid identifier".to_string(),
             span: raw_tokens.span(i),
         })
         .collect()
