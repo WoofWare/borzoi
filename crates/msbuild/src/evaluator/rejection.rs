@@ -1,6 +1,15 @@
 //! What may make MSBuild reject the whole project (#820, #845, #783), and the
 //! withdrawal that follows: [`crate::ParsedProject::rejection`].
 //!
+//! **What is recorded.** Of the sites below, the walk records only those
+//! [`is_kept`] holds of: a file MSBuild's loader certainly refuses, and an
+//! import the walk certainly makes whose certain path is empty or names no
+//! file. Every other site, possible or certain, is judged and records
+//! nothing, pushes nothing and withdraws nothing: the walk's own marks
+//! (hidden content, an unpinned root, a refused write, a stale value) decide
+//! each facet there (#1779). The rest of these docs describe the judgement,
+//! which still runs.
+//!
 //! MSBuild fails the evaluation when an import it makes names no file it can
 //! load, when a file it loads breaks its loader's schema ([`judge_load_time`],
 //! #888, #917), or when a condition it evaluates throws, and then has no value
@@ -172,51 +181,20 @@ use super::{
     sdk_root_is_reparsed,
 };
 
-/// Whether a rejection of `certainty` for `cause` takes no judgement of a
-/// value: a file MSBuild's loader certainly refuses, or an import the walk
-/// certainly makes whose path is certain and names no file it can load (the
-/// only certain [`RejectionCause::Import`]): an empty path, a missing file or
-/// directory, a dangling link, or an SDK import whose `Project` ends in a
-/// separator.
-#[cfg(any(test, feature = "test-support"))]
+/// Whether a rejection of `certainty` for `cause` is one the walk claims: one
+/// that takes no judgement of a value, a file MSBuild's loader certainly
+/// refuses, or an import the walk certainly makes whose path is certain and
+/// names no file it can load (the only certain [`RejectionCause::Import`]): an
+/// empty path, a missing file or directory, a dangling link, or an SDK import
+/// whose `Project` ends in a separator. Every other site is no claim: the
+/// walk's own marks (hidden content, an unpinned root, a refused write, a
+/// stale value) decide each facet there (#1779).
 fn is_kept(certainty: RejectionCertainty, cause: &RejectionCause) -> bool {
     certainty == RejectionCertainty::Certain
         && matches!(
             cause,
             RejectionCause::LoadTime(_) | RejectionCause::Import { .. }
         )
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Whether [`without_judged_rejections`] is running on this thread.
-    static WITHOUT_JUDGED_REJECTIONS: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
-/// Run `walk` with judged rejections switched off on this thread
-/// ([`crate::test_support::without_judged_rejections`]).
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn without_judged_rejections<T>(walk: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            WITHOUT_JUDGED_REJECTIONS.with(|switch| switch.set(self.0));
-        }
-    }
-    let _restore = Restore(WITHOUT_JUDGED_REJECTIONS.with(|switch| switch.replace(true)));
-    walk()
-}
-
-/// Whether judged rejections are switched off: inside
-/// [`without_judged_rejections`] on this thread, or for the whole run where
-/// `BORZOI_WITHOUT_JUDGED_REJECTIONS` is set.
-#[cfg(any(test, feature = "test-support"))]
-fn judged_rejections_are_off() -> bool {
-    static FOR_THE_RUN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    WITHOUT_JUDGED_REJECTIONS.with(std::cell::Cell::get)
-        || *FOR_THE_RUN
-            .get_or_init(|| std::env::var_os("BORZOI_WITHOUT_JUDGED_REJECTIONS").is_some())
 }
 
 impl State<'_> {
@@ -244,8 +222,7 @@ impl State<'_> {
     ) {
         // Before anything is recorded or pushed: a site's diagnostic itself
         // moves what the walk counts as a gate's doubt.
-        #[cfg(any(test, feature = "test-support"))]
-        if judged_rejections_are_off() && !is_kept(certainty, &cause) {
+        if !is_kept(certainty, &cause) {
             return;
         }
         let replaces = match &self.rejection {
@@ -1492,8 +1469,8 @@ fn parses_as_boolean(value: &str) -> bool {
 
 /// The `ParameterType` names MSBuild resolves to a type it takes as an input
 /// and as an output parameter, as written (`Type.GetType`, case-sensitive in
-/// the core library; probed, `msbuild-condition-oracle`, SDK 10.0.401,
-/// `tests/all/using_task_registration_diff.rs`). Any other name may not resolve,
+/// the core library; probed, `msbuild-condition-oracle`, SDK 10.0.401). Any
+/// other name may not resolve,
 /// or resolve to a type MSBuild refuses (`System.Object`), so it is a
 /// possible refusal.
 const PARAMETER_TYPES: &[&str] = &[

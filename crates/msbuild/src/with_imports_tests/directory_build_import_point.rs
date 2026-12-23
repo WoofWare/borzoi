@@ -854,10 +854,11 @@ fn nested_undecided_points_take_bounded_work() {
 
 /// A point's `Exists` guard says nothing of a path the walk cannot compute:
 /// here a function it does not model names a directory beside the project,
-/// which `Exists` is true of and MSBuild cannot import. The point is a
-/// possible rejection, named by its path.
+/// which `Exists` is true of and MSBuild cannot import. The point is content
+/// the walk does not see: it claims no rejection, and the whole evaluation is
+/// uncertain from there.
 #[test]
-fn an_uncomputed_path_under_its_exists_guard_may_reject() {
+fn an_uncomputed_path_under_its_exists_guard_hides_what_follows() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::create_dir(tmp.path().join("sub")).unwrap();
     let project = write_at(
@@ -868,22 +869,9 @@ fn an_uncomputed_path_under_its_exists_guard_may_reject() {
          </PropertyGroup>\n</Project>\n",
     );
     let parsed = parse_file_std(&project);
-    assert!(
-        matches!(
-            &parsed.rejection,
-            Some(crate::Rejection {
-                certainty: crate::RejectionCertainty::Possible,
-                cause: crate::RejectionCause::Import {
-                    project,
-                    why: crate::UnloadableImport::PathUndecided,
-                    ..
-                },
-                ..
-            }) if project == "$(DirectoryBuildTargetsPath)"
-        ),
-        "{:#?}",
-        parsed.rejection
-    );
+    assert_eq!(parsed.rejection, None, "{:#?}", parsed.diagnostics);
+    assert!(parsed.hidden_content.is_some(), "{:#?}", parsed.diagnostics);
+    assert!(parsed.items_uncertain);
 }
 
 /// The environment names a point's path in two spellings that disagree:
@@ -891,9 +879,8 @@ fn an_uncomputed_path_under_its_exists_guard_may_reject() {
 /// values, and may import the file it names (`a.props` or `b.props`, as the
 /// spelling it picks). No such file is on disk, but the point is one some
 /// write touched: what the file may write is doubted, a property written
-/// before the point included, and so is the Compile list. Checked with the
-/// rejection judgement switched off, which is the walk that will ship, for
-/// the props and the targets point.
+/// before the point included, and so is the Compile list, for the props and
+/// the targets point.
 #[test]
 fn a_path_the_environment_spells_two_ways_is_touched() {
     for (path_name, props_holds) in [
@@ -923,9 +910,7 @@ fn a_path_the_environment_spells_two_ways_is_touched() {
         ]
         .into_iter()
         .collect();
-        let parsed = crate::test_support::without_judged_rejections(|| {
-            parse_file_with_sdk_env(&project, &resolver, HashMap::new(), environment)
-        });
+        let parsed = parse_file_with_sdk_env(&project, &resolver, HashMap::new(), environment);
         assert!(
             parsed.rejection.is_none(),
             "{path_name}: {:?}",

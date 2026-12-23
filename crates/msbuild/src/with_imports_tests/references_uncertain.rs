@@ -243,9 +243,8 @@ fn decided_sdk_imports_keep_references_certain() {
 
 /// A reference in an arm of a `<Choose>` the walk could not decide, which
 /// MSBuild takes, reads a name the walk refused: MSBuild's list holds
-/// `B.fsproj`, which the walk cannot show. The list is uncertain with the
-/// rejection judgement and without it, as the reference check that finds it
-/// is a walk of the untaken arms of its own.
+/// `B.fsproj`, which the walk cannot show. The list is uncertain, found by a
+/// walk of the untaken arms of its own.
 ///
 /// The same holds in a `<Choose>` nested in the arm, whose `<When>` reads a
 /// name the arm writes before it: false on the state before the outer
@@ -288,11 +287,5 @@ fn a_reference_in_an_undecided_arm_makes_references_uncertain(arm: &str) {
         "{body}\n{:?}",
         paths_of(&judged.project_references)
     );
-    let unjudged = crate::test_support::without_judged_rejections(|| parse(&path, &body));
-    assert!(unjudged.rejection.is_none(), "{:?}", unjudged.rejection);
-    assert!(
-        unjudged.project_references_uncertain,
-        "{body}\n{:?}",
-        paths_of(&unjudged.project_references)
-    );
+    assert!(judged.rejection.is_none(), "{:?}", judged.rejection);
 }

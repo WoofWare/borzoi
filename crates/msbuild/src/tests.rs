@@ -414,7 +414,7 @@ fn judging_a_long_condition_chain_is_linear() {
     )
     .expect("well-formed XML parses");
     let elapsed = start.elapsed();
-    assert!(p.rejection.is_some());
+    assert!(p.is_partial);
     assert!(
         elapsed < std::time::Duration::from_secs(20),
         "a chain of {N} operands took {elapsed:?}"
@@ -443,7 +443,7 @@ fn judging_an_operand_of_many_references_is_linear() {
     )
     .expect("well-formed XML parses");
     let elapsed = start.elapsed();
-    assert!(p.rejection.is_some());
+    assert!(p.is_partial);
     assert!(
         elapsed < std::time::Duration::from_secs(20),
         "an operand of {N} references took {elapsed:?}"
@@ -931,30 +931,19 @@ fn unresolved_compile_order_metadata_marks_items_uncertain_and_skips_item() {
     assert_eq!(file_names(&p.items), ["B.fs"]);
     assert_eq!(
         diag_kinds(&p.diagnostics),
-        [
-            &DiagnosticKind::MayBeRejected {
-                cause: crate::RejectionCause::UnjudgedMetadata {
-                    text: "$(RoslynTargetsPath)".to_string()
-                }
-            },
-            &DiagnosticKind::UndefinedProperty {
-                name: "RoslynTargetsPath".to_string()
-            }
-        ]
+        [&DiagnosticKind::UndefinedProperty {
+            name: "RoslynTargetsPath".to_string()
+        }]
     );
     assert!(p.is_partial);
     assert!(p.items_uncertain);
-    // The unresolvable value, and the possible rejection.
+    // The unresolvable value.
     assert_eq!(
         p.compile_item_uncertainties.len(),
-        2,
+        1,
         "{:?}",
         p.compile_item_uncertainties
     );
-    assert!(p.compile_item_uncertainties.iter().any(|u| matches!(
-        &u.kind,
-        crate::CompileItemUncertaintyCauseKind::Diagnostic(DiagnosticKind::MayBeRejected { .. })
-    )));
 }
 
 #[test]
@@ -3035,20 +3024,13 @@ fn metadata_with_inexact_property_declines_but_keeps_the_item() {
         p.project_references[0].exclude_assets,
         ItemMetadataValue::Unknown
     );
-    // A metadatum reading a property the walk does not hold is outside the
-    // grammar of metadata that cannot throw: the project may be rejected.
+    // A metadatum reading a property the walk does not hold is that
+    // metadatum's doubt alone.
     assert_eq!(
         diag_kinds(&p.diagnostics),
-        [
-            &DiagnosticKind::MayBeRejected {
-                cause: crate::RejectionCause::UnjudgedMetadata {
-                    text: "$(RoslynTargetsPath)".to_string()
-                }
-            },
-            &DiagnosticKind::UndefinedProperty {
-                name: "RoslynTargetsPath".to_string()
-            }
-        ]
+        [&DiagnosticKind::UndefinedProperty {
+            name: "RoslynTargetsPath".to_string()
+        }]
     );
 }
 
@@ -11805,7 +11787,7 @@ fn an_exists_guard_written_with_a_backslash_is_its_imports_own() {
 /// same text: the walk's judge of a guarded import reads the guard's path as
 /// one file, which a list, written or expanded, is not. With `a.props`
 /// malformed and both present, MSBuild's guard holds where `'É' == 'é'`
-/// does, and the import rejects the project.
+/// does, and the import rejects the project: the walk hides what follows it.
 #[test]
 #[cfg(not(windows))]
 fn an_exists_guard_spelled_apart_from_its_import_list_does_not_discharge_it() {
@@ -11832,7 +11814,8 @@ fn an_exists_guard_spelled_apart_from_its_import_list_does_not_discharge_it() {
             None,
         )
         .unwrap();
-        assert!(p.rejection.is_some(), "{guard}: {:#?}", p.diagnostics);
+        assert_eq!(p.rejection, None, "{guard}: {:#?}", p.diagnostics);
+        assert!(p.hidden_content.is_some(), "{guard}: {:#?}", p.diagnostics);
     }
 }
 
@@ -11840,7 +11823,7 @@ fn an_exists_guard_spelled_apart_from_its_import_list_does_not_discharge_it() {
 /// where the expansion names one: respelled, `S.Split('\')` splits `x/a`, and
 /// the import's list names `a.props` and `b.props`. With both present and
 /// `a.props` malformed, MSBuild's guard holds where `'É' == 'é'` does, and
-/// the import rejects the project.
+/// the import rejects the project: the walk hides what follows it.
 #[test]
 #[cfg(not(windows))]
 fn an_exists_guard_over_an_expanded_list_does_not_discharge_its_import() {
@@ -11864,15 +11847,16 @@ fn an_exists_guard_over_an_expanded_list_does_not_discharge_its_import() {
         None,
     )
     .unwrap();
-    assert!(p.rejection.is_some(), "{:#?}", p.property("After"));
+    assert_eq!(p.rejection, None, "{:#?}", p.diagnostics);
+    assert!(p.hidden_content.is_some(), "{:#?}", p.diagnostics);
 }
 
 /// `Exists` of an import's list asks about each entry. With an entry
 /// missing (a file spelled with a trailing slash among them) it is false, and MSBuild skips the import wherever the rest of
 /// the gate holds; with every entry present (`sub` a directory) it is true,
 /// and MSBuild then fails to import `sub` where the rest of the gate holds.
-/// Under a gate the walk cannot decide, the first is no rejection and the
-/// second a possible one.
+/// Under a gate the walk cannot decide, the second is an import the walk
+/// did not see.
 #[test]
 #[cfg(not(windows))]
 fn an_exists_guard_over_an_import_list_asks_about_each_entry() {
@@ -11900,6 +11884,47 @@ fn an_exists_guard_over_an_import_list_asks_about_each_entry() {
             None,
         )
         .unwrap();
-        assert_eq!(p.rejection.is_some(), rejects, "{list}: {:#?}", p.rejection);
+        assert_eq!(p.rejection, None, "{list}");
+        // Where MSBuild may fail, the walk hides what follows. Where it skips
+        // the import, the walk does not decide the gate either, and hides it
+        // all the same (an over-decline, S13 of #1779).
+        assert!(
+            !rejects || p.hidden_content.is_some(),
+            "{list}: {:#?}",
+            p.diagnostics
+        );
+    }
+}
+
+/// A `<Link>` reading item metadata, which MSBuild evaluates (`Link` is
+/// `docs\notes.txt`, #1779), is no rejection: the walk answers as it does
+/// without it, through both walkers. A metadatum the item tables cannot
+/// expand is marked on its own row; no published facet reads it.
+#[test]
+fn a_metadatum_the_walk_does_not_expand_withdraws_nothing() {
+    let with_link = r#"<Project><PropertyGroup><P>p</P></PropertyGroup><ItemGroup><Compile Include="A.fs" /><ProjectReference Include="B.fsproj" /><None Include="notes.txt"><Link>docs\%(Filename)%(Extension)</Link></None></ItemGroup></Project>"#;
+    let without = r#"<Project><PropertyGroup><P>p</P></PropertyGroup><ItemGroup><Compile Include="A.fs" /><ProjectReference Include="B.fsproj" /><None Include="notes.txt" /></ItemGroup></Project>"#;
+    let tmp = tempfile::TempDir::new().expect("a temporary directory");
+    let dir = crate::observed::host_fs::canonicalize(tmp.path()).expect("canonical");
+    let project = dir.join("Demo.fsproj");
+    let walks = |source: &str| {
+        let file = crate::ProjectFile::buffer(&project, source).expect("a full path");
+        [
+            parse_fsproj(&file, &HashMap::new(), &HashMap::new()).expect("well-formed"),
+            crate::parse_fsproj_with_imports(&file, &HashMap::new(), &HashMap::new(), None, None)
+                .expect("well-formed"),
+        ]
+    };
+    for (linked, plain) in walks(with_link).into_iter().zip(walks(without)) {
+        assert_eq!(linked.rejection, None, "{:#?}", linked.diagnostics);
+        assert!(!linked.items_uncertain, "{:#?}", linked.diagnostics);
+        assert_eq!(linked.items, plain.items);
+        assert_eq!(linked.project_references, plain.project_references);
+        assert_eq!(
+            linked.project_references_uncertain,
+            plain.project_references_uncertain
+        );
+        assert_eq!(linked.property("P"), plain.property("P"));
+        assert_eq!(linked.property("P"), crate::PropertyRead::Value("p".into()));
     }
 }

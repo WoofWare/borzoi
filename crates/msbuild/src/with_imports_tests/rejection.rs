@@ -7,45 +7,13 @@
 //! nothing, the import is content the walk did not see, and its own marks
 //! withdraw what it could change ([`ParsedProject::rejection`], #1779). Each
 //! MSBuild verdict below was read off the import-graph and property-table
-//! differentials' oracle, which grade the same shapes. The tests run the walk
-//! with judged rejections switched off, which is the walk that ships.
+//! differentials' oracle, which grade the same shapes.
 
 use super::*;
 use tempfile::TempDir;
 
 /// A condition conjunct MSBuild finds true and the walk cannot evaluate.
 const UNDECIDED_TRUE: &str = "'É' == 'é'";
-
-/// The walk with judged rejections switched off, which is the walk that
-/// ships: [`super::parse_file`].
-fn parse_file(project_path: &Path) -> ParsedProject {
-    crate::test_support::without_judged_rejections(|| super::parse_file(project_path))
-}
-
-/// [`super::parse_file_with_sdk`], judged rejections switched off.
-fn parse_file_with_sdk<F>(project_path: &Path, resolver: F) -> ParsedProject
-where
-    F: Fn(&str) -> Result<SdkPaths, SdkResolveError>,
-{
-    crate::test_support::without_judged_rejections(|| {
-        super::parse_file_with_sdk(project_path, resolver)
-    })
-}
-
-/// [`super::parse_file_with_sdk_env`], judged rejections switched off.
-fn parse_file_with_sdk_env<F>(
-    project_path: &Path,
-    resolver: F,
-    extras: HashMap<String, String>,
-    environment: HashMap<String, String>,
-) -> ParsedProject
-where
-    F: Fn(&str) -> Result<SdkResolution, SdkResolveError>,
-{
-    crate::test_support::without_judged_rejections(|| {
-        super::parse_file_with_sdk_env(project_path, resolver, extras, environment)
-    })
-}
 
 /// Whether the walk published nothing as the build's, by its own marks, and
 /// claimed no rejection: an import MSBuild may make that the walk did not
@@ -1205,8 +1173,7 @@ fn a_task_body_under_xml_space_is_no_certain_rejection() {
 /// So nothing in the file is served, no rejection is claimed, and the hidden
 /// content names the file: for the entry project and for an imported file,
 /// through both walkers (the pure walker cannot look for a configuration, so
-/// for it one may apply anyway). Checked with the rejection judgement
-/// switched off, the walk that will ship.
+/// for it one may apply anyway).
 #[test]
 fn a_file_the_port_is_unsure_of_is_not_entered() {
     let files = [
@@ -1247,22 +1214,20 @@ fn a_file_the_port_is_unsure_of_is_not_entered() {
         write_at(tmp.path(), "proj/Directory.Parse.config", "<ParseConfig />");
         let project_path = write_at(tmp.path(), "proj/p.fsproj", text);
         let project_path = canon(&project_path);
-        let parsed = crate::test_support::without_judged_rejections(|| parse_file(&project_path));
+        let parsed = parse_file(&project_path);
         not_entered(
             &parsed,
             &project_path,
             &["P", "After"],
             &format!("entry, imports: {text}"),
         );
-        let pure = crate::test_support::without_judged_rejections(|| {
-            parse_fsproj(
-                &crate::ProjectFile::buffer(&project_path, text)
-                    .expect("a project path spelt as its full path"),
-                &HashMap::new(),
-                &HashMap::new(),
-            )
-            .unwrap()
-        });
+        let pure = parse_fsproj(
+            &crate::ProjectFile::buffer(&project_path, text)
+                .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap();
         not_entered(
             &pure,
             &project_path,
@@ -1275,12 +1240,41 @@ fn a_file_the_port_is_unsure_of_is_not_entered() {
         write_at(tmp.path(), "proj/Directory.Parse.config", "<ParseConfig />");
         let imported = write_at(tmp.path(), "proj/unsure.props", text);
         let project_path = project(&tmp, "  <Import Project=\"unsure.props\" />", &[]);
-        let parsed = crate::test_support::without_judged_rejections(|| parse_file(&project_path));
+        let parsed = parse_file(&project_path);
         not_entered(&parsed, &imported, &["P"], &format!("imported: {text}"));
         assert_eq!(
             parsed.property("After"),
             PropertyRead::Value("1".to_owned()),
             "imported: {text}"
         );
+    }
+}
+
+/// A `<UsingTask>` child the loader does not take, beside a
+/// `Directory.Parse.config` a newer MSBuild may read and skip it by: an
+/// unknown element, or a `<Task>` or the `<UsingTask>` itself under a prefix,
+/// which the loader reads by its name as written. SDK 10 reads no such file
+/// and refuses the project (MSB4067); one that reads it skips the child. The
+/// loader port is not sure which, so the walk does not enter the file.
+#[test]
+fn a_using_task_child_a_parse_configuration_may_skip_is_not_entered() {
+    const INLINE: &str = "TaskName=\"X\" TaskFactory=\"RoslynCodeTaskFactory\" \
+                          AssemblyFile=\"$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll\"";
+    for using_task in [
+        "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\"><Extension /></UsingTask>".to_owned(),
+        format!(
+            "<UsingTask {INLINE}><ext:Task xmlns:ext=\"urn:x\" Evaluate=\"off\">x</ext:Task>\
+             </UsingTask>"
+        ),
+        "<ext:UsingTask xmlns:ext=\"urn:x\" TaskName=\"$(Missing)\" AssemblyFile=\"y.dll\" />"
+            .to_owned(),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let project_path = project(
+            &tmp,
+            &format!("  {using_task}"),
+            &[("proj/Directory.Parse.config", "<Configuration />")],
+        );
+        assert_not_entered(&parse_file(&project_path), &["Before", "After"]);
     }
 }
