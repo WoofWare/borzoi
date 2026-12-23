@@ -61,8 +61,10 @@ impl LanguageVersion {
     /// Any two versions bracket every version-gated decision the parser makes
     /// between them. Each such gate is a *monotone threshold* — a feature
     /// becomes available at some version and stays available — so a producer
-    /// that agrees at two versions agrees at every version between them. That
-    /// is what lets
+    /// of trees or errors that agrees at two versions agrees at every version
+    /// between them. (Warnings are not bracketed: the `#nowarn` / `#warnon`
+    /// scopes that hide them combine two thresholds acting in opposite
+    /// directions.) That is what lets
     /// [`diagnostics_are_invariant_over`](crate::parser::diagnostics_are_invariant_over)
     /// decide a range by evaluating its two ends.
     pub const MAX: LanguageVersion = LanguageVersion::Preview;

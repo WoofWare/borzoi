@@ -10,17 +10,45 @@ use logos::Lexer;
 use super::{InterpKind, LexError, Token};
 
 pub(super) fn lex_block_comment<'a>(lex: &mut Lexer<'a, Token<'a>>) -> Result<(), LexError> {
-    // `(*` is already consumed. F# block comments nest, but the `comment` rule
-    // in `lex.fsl` also recognises embedded char and string literals so that
-    // characters inside them don't get mistaken for comment delimiters. We
-    // mirror those special cases (`(*)`, `'…'`, `"…"`, `"""…"""`, `@"…"`).
-    let remainder = lex.remainder();
-    let bytes = remainder.as_bytes();
+    // `(*` is already consumed.
+    let scan = scan_block_comment(lex.remainder().as_bytes());
+    match scan.end {
+        Some(end) => {
+            lex.bump(end);
+            Ok(())
+        }
+        None => {
+            lex.bump(lex.remainder().len());
+            Err(LexError::UnterminatedComment)
+        }
+    }
+}
+
+/// What [`scan_block_comment`] read of a block comment's body.
+pub(super) struct BlockCommentScan {
+    /// The offset just past the closing `*)`, or `None` if the comment is
+    /// unterminated.
+    pub(super) end: Option<usize>,
+    /// Whether FCS's `comment` rule matches `(*)` in the body. It is the one
+    /// place inside a comment where FCS adds an XML doc grab point at once
+    /// (`XmlDocStore.AddGrabPoint`), detaching every `///` line before it.
+    pub(super) holds_star_operator: bool,
+}
+
+/// Scan a block comment's body, the bytes after its opening `(*`.
+///
+/// F# block comments nest, but the `comment` rule in `lex.fsl` also
+/// recognises embedded char and string literals so that characters inside
+/// them don't get mistaken for comment delimiters. We mirror those special
+/// cases (`(*)`, `'…'`, `"…"`, `"""…"""`, `@"…"`).
+pub(super) fn scan_block_comment(bytes: &[u8]) -> BlockCommentScan {
     let mut depth: usize = 1;
+    let mut holds_star_operator = false;
     let mut i = 0;
     while i < bytes.len() {
         // `(*)` is the parenthesised-star operator, not a nested-comment opener.
         if matches_at(bytes, i, b"(*)") {
+            holds_star_operator = true;
             i += 3;
             continue;
         }
@@ -33,8 +61,10 @@ pub(super) fn lex_block_comment<'a>(lex: &mut Lexer<'a, Token<'a>>) -> Result<()
             depth -= 1;
             i += 2;
             if depth == 0 {
-                lex.bump(i);
-                return Ok(());
+                return BlockCommentScan {
+                    end: Some(i),
+                    holds_star_operator,
+                };
             }
             continue;
         }
@@ -65,8 +95,10 @@ pub(super) fn lex_block_comment<'a>(lex: &mut Lexer<'a, Token<'a>>) -> Result<()
         }
         i += 1;
     }
-    lex.bump(bytes.len());
-    Err(LexError::UnterminatedComment)
+    BlockCommentScan {
+        end: None,
+        holds_star_operator,
+    }
 }
 
 #[inline]
