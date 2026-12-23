@@ -264,11 +264,6 @@ const WRAPPER: &[Wrapper] = &[
 /// issue)`, and every cell it names must still diverge, so an entry cannot
 /// outlive its defect.
 const KNOWN: &[(&str, &str, i32, u32)] = &[
-    ("let a = (f (@) (", "let body", 1, 951),
-    ("let @ = ", "let body", 1, 951),
-    ("let a = @, ", "let body", -1, 951),
-    ("let a = @, ", "let body", 0, 951),
-    ("let a = @, ", "let body", 1, 951),
     ("module @ = ", "let/let", -1, 558),
     ("module @ = ", "type/type", -1, 558),
 ];

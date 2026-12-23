@@ -65,11 +65,8 @@
 //!   and where both reject. It counts the grid's cells (`(grid)`), so the
 //!   cells the two agree on are the rest. (Where both reject, the recovered
 //!   trees are the recovery sweeps' to compare, not this grid's.)
-//! * **The two differ by one defect and nowhere else**
-//!   ([`assert_we_differ_on_a_let_body_only`]): #951, the body of a `let` on
-//!   a line right of the `let` ([`Cell::is_a_let_body_right_of_its_let`]),
-//!   which FCS rejects (FS0010 and FS3118) and we accept, with FCS's tree.
-//!   On every other cell we agree with FCS, or both reject.
+//! * **The two do not differ** ([`assert_no_cell_differs`]): on every cell
+//!   we agree with FCS, or both reject.
 //! * **The grid holds the text #1590's generated file shrinks to**
 //!   ([`the_grid_holds_the_generated_file`]).
 
@@ -136,25 +133,10 @@ struct Frame {
     /// The text: `{I}` is the block's indent from the statement that holds
     /// it, `{L}` the line's, and `{LEAD}` the sign and its operand.
     template: &'static str,
-    /// Whether the statement that holds the block is a `let`, whose body a
-    /// line that ends the block is.
-    holder_is_let: bool,
 }
 
 const fn frame(name: &'static str, template: &'static str) -> Frame {
-    Frame {
-        name,
-        template,
-        holder_is_let: false,
-    }
-}
-
-const fn let_frame(name: &'static str, template: &'static str) -> Frame {
-    Frame {
-        name,
-        template,
-        holder_is_let: true,
-    }
+    Frame { name, template }
 }
 
 const FRAMES: &[Frame] = &[
@@ -171,9 +153,9 @@ const FRAMES: &[Frame] = &[
         "match",
         "let x () =\n  match c with\n  | _ ->\n  {I}f\n  {L}{LEAD}\n",
     ),
-    let_frame("let", "let x () =\n  let y =\n  {I}f\n  {L}{LEAD}\n"),
+    frame("let", "let x () =\n  let y =\n  {I}f\n  {L}{LEAD}\n"),
     frame("while", "let x () =\n  while c do\n  {I}f\n  {L}{LEAD}\n"),
-    let_frame(
+    frame(
         "lambda",
         "let x () =\n  let g = fun () ->\n  {I}f\n  {L}{LEAD}\n",
     ),
@@ -226,11 +208,6 @@ impl Cell {
         !FORMS[self.form].glued && is_infix(self.op())
     }
 
-    /// How far left of the block the line is.
-    fn undent(&self) -> usize {
-        self.indent - self.column
-    }
-
     /// How far left of a block FCS lets the line be and continue it: its
     /// `infixTokenLength` and one where its offside rules see the lead as
     /// infix, and nothing otherwise.
@@ -240,12 +217,6 @@ impl Cell {
         } else {
             0
         }
-    }
-
-    /// #951: FCS ends the block of a `let` at the line, so that the line is
-    /// the `let`'s body, and the line is right of the `let`.
-    fn is_a_let_body_right_of_its_let(&self) -> bool {
-        FRAMES[self.frame].holder_is_let && self.column > 0 && self.undent() > self.fcs_grace()
     }
 
     fn source(&self) -> String {
@@ -501,27 +472,18 @@ fn assert_fcs_grants_the_grace_to_infix_only(cells: &[Cell], graded: &[Graded]) 
     );
 }
 
-/// Where our parser differs from FCS: on a cell
-/// [`Cell::is_a_let_body_right_of_its_let`] (#951), which FCS rejects with
-/// FS0010 and FS3118 and we accept with FCS's tree, and nowhere else.
-fn assert_we_differ_on_a_let_body_only(cells: &[Cell], graded: &[Graded]) {
+/// Our parser does not differ from FCS on any cell: where one rejects, so
+/// does the other, and where both accept, the trees are equal.
+fn assert_no_cell_differs(cells: &[Cell], graded: &[Graded]) {
     let failures: Vec<String> = cells
         .iter()
         .zip(graded)
-        .filter(|(cell, graded)| {
-            let verdict = graded.verdict();
-            let as_expected = if cell.is_a_let_body_right_of_its_let() {
-                verdict == Verdict::FcsRejectsWeAcceptItsTree && graded.fcs_errors == [10, 3118]
-            } else {
-                !verdict.differs()
-            };
-            !as_expected
-        })
+        .filter(|(_, graded)| graded.verdict().differs())
         .map(|(cell, graded)| format!("{}\t{}", cell.key(), graded.pin()))
         .collect();
     assert!(
         failures.is_empty(),
-        "{} cells are not as the one defect says:\n{}",
+        "{} cells differ from FCS:\n{}",
         failures.len(),
         failures.join("\n"),
     );
@@ -607,7 +569,7 @@ fn diff_leading_sign_grid() {
     );
     assert_fcs_grants_the_grace_to_infix_only(&cells, &graded);
 
-    assert_we_differ_on_a_let_body_only(&cells, &graded);
+    assert_no_cell_differs(&cells, &graded);
 
     // The cells the two agree on are the grid's less the listed ones, so the
     // manifest counts the grid and not the verdicts.

@@ -84,6 +84,7 @@ crates/cst/tests/all/parser_diff_decl_sequence_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_dot_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_index_spacing.rs	pending	3
 crates/cst/tests/all/parser_diff_leading_sign_grid.rs	not-applicable	a closed table of the signs FCS's lex-filter rewrites, the forms a sign is written in before its operand, the columns of a block and of the line after it, and the constructs that open the block, each cell held to FCS at every language version; the token sequences and columns are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
+crates/cst/tests/all/parser_diff_let_bindings.rs	not-applicable	a closed table of the places an expression `let` with no `in` may stand, times the columns its body may start at, each cell held to FCS; the columns are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_module_recover_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_offside_utf16_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_operandless_yield_grid.rs	not-applicable	a closed table of the positions, expression contexts and file frames around a `yield` or `return` with no operand, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
