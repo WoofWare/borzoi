@@ -217,3 +217,55 @@ fn diff_filtered_mid_line_warn_directive_is_skipped() {
         assert_filtered_streams_match(src);
     }
 }
+
+/// A `type` or `module` inside an open bracket closes the brackets, sequence
+/// blocks and vanilla contexts above the nearest module or namespace body,
+/// emitting the block ends FCS's `insertComingSoonTokens` emits
+/// (LexFilter.fs:1581), before the keyword starts its declaration.
+#[test]
+fn diff_filtered_type_or_module_closes_the_expression_it_interrupts() {
+    for src in [
+        "let x = (\ntype T = int\n",
+        "let x = (\nmodule N = begin end\n",
+        "let x = [ 1;\ntype T = int\n",
+        "let x = { a = (\ntype T = int\n",
+        "module M =\n    let x = (f\n    type T = int\n",
+        "let x = (fun () ->\n    (\ntype T = int\n",
+        "let x = begin (\ntype T = int\n",
+    ] {
+        assert_filtered_streams_match(src);
+    }
+}
+
+/// The openers of the bracket-leftovers grid
+/// (`parser_diff_recovery::recover_bracket_leftovers_grid_loses_no_declaration`),
+/// each left open in a block `let`'s right-hand side and then interrupted by
+/// a `module` or a `type` on the body's column: each has FCS's stream.
+#[test]
+fn diff_filtered_every_open_bracket_before_type_or_module() {
+    const OPENERS: &[&str] = &[
+        "(",
+        "[",
+        "[|",
+        "{",
+        "{|",
+        "<@",
+        "<@@",
+        "begin",
+        "sig",
+        "class",
+        "struct",
+        "interface",
+    ];
+    const FOLLOWERS: &[&str] = &[
+        "\n    module B =\n        let x = 1\n",
+        "\n    type T = int\n",
+    ];
+    for opener in OPENERS {
+        for follower in FOLLOWERS {
+            assert_filtered_streams_match(&format!(
+                "module M\nmodule A =\n    let a = {opener} 0 else 1{follower}let z = 3\n"
+            ));
+        }
+    }
+}

@@ -261,15 +261,9 @@ impl<'a> Filter<'a> {
         // invisible in our oracle stream and not emitted here: the
         // token is recorded in `FilterRun::swallowed` instead.
         //
-        // The expression-context unwind FCS performs inside
-        // `insertComingSoonTokens` (LexFilter.fs:1582-1626) — popping
-        // open parens / SeqBlocks / Vanillas down to the next
-        // namespace-or-module boundary — is a no-op for the cases the
-        // corpus actually contains (top-level MODULE arrives with
-        // `[CtxtSeqBlock]` or `[CtxtSeqBlock, CtxtModuleBody, ...]` at
-        // the head, and the loop guard exits immediately). A
-        // pathological MODULE inside an open paren expression isn't
-        // supported yet; add the unwind when the corpus needs it.
+        // Before the push, `insertComingSoonTokens`'s unwind closes the
+        // expression the keyword interrupts
+        // ([`Filter::close_expression_before_coming_soon`]).
         //
         // `isNested` is computed at push time from the stack shape
         // and stored on the head for `end_token_for_a_ctxt` (a forced
@@ -277,6 +271,7 @@ impl<'a> Filter<'a> {
         // LexFilter.fs:1542-1543; a top-of-file head closes silently).
         if stacked && let TokenContent::Real(TokenKind::Module) = &tt.token {
             self.check_invalid_decl_in_type_defn(NestedDeclKeyword::Module, &tt);
+            let ends = self.close_expression_before_coming_soon(&tt, false);
             let nested = !matches!(self.offside_stack.as_slice(), [Context::SeqBlock { .. }]);
             self.push_ctxt(
                 tt.span,
@@ -287,7 +282,7 @@ impl<'a> Filter<'a> {
                     nested,
                 },
             );
-            self.swallow(SwallowedKind::Module, &tt);
+            self.swallow(SwallowedKind::Module, &tt, ends);
             return Step::Restart;
         }
 
@@ -296,18 +291,15 @@ impl<'a> Filter<'a> {
         // 6× TYPE_COMING_SOON + TYPE_IS_HERE faux tokens that map to
         // `FSharpTokenKind.None` and are filtered by the FCS public-
         // API tokenizer (same pattern as MODULE), and recorded in
-        // `FilterRun::swallowed`. The expression-
-        // context unwind inside `insertComingSoonTokens`
-        // (LexFilter.fs:1582-1626) is not modelled — the corpus
-        // shapes that exercise TYPE all arrive with a SeqBlock /
-        // ModuleBody / TypeDefns head, and the unwind exits
-        // immediately for those.
+        // `FilterRun::swallowed`. Before the push, the same unwind as
+        // MODULE's closes the expression the keyword interrupts.
         //
         // `equals_end: None` marks the pre-EQUALS state; the
         // EQUALS+CtxtTypeDefns arm above replaces it with
         // `Some(equalsEnd)` when `=` is reached.
         if let TokenContent::Real(TokenKind::Type) = &tt.token {
             self.check_invalid_decl_in_type_defn(NestedDeclKeyword::Type, &tt);
+            let ends = self.close_expression_before_coming_soon(&tt, true);
             self.push_ctxt(
                 tt.span,
                 Context::TypeDefns {
@@ -315,7 +307,7 @@ impl<'a> Filter<'a> {
                     equals_end: None,
                 },
             );
-            self.swallow(SwallowedKind::Type, &tt);
+            self.swallow(SwallowedKind::Type, &tt, ends);
             return Step::Restart;
         }
         Step::Pass(tt)

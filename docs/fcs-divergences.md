@@ -71,7 +71,17 @@ exists.
   (`LexFilter.fs:644`). Also, the `COMING_SOON`/`IS_HERE` synthetic tokens
   (`LexFilter.fs:1577-1636`) are not modelled — they map to
   `FSharpTokenKind.None` and are filtered from the diffed stream anyway.
-  (`7282b20`, `de65b90`)
+  (`7282b20`, `de65b90`) The filter records each `)`, `}`, `type` and
+  `module` it drops in `FilterRun::swallowed`, with the place FCS's parser
+  reads their copies.
+- **`type` inside inline IL keeps its expression open.** A `type` or `module`
+  keyword closes the brackets, sequence blocks and vanilla contexts it
+  interrupts, as FCS's `insertComingSoonTokens` does (`LexFilter.fs:1581`).
+  FCS skips that unwind when compiling FSharp.Core, which writes `type` inside
+  inline IL (`(# "sizeof !0" type ('T) : nativeint #)`); we cannot tell
+  FSharp.Core apart, so we skip it for a `type` whose innermost open bracket
+  is a `(` directly followed by `#`. Outside FSharp.Core, FCS unwinds there
+  and we do not.
 
 ## Parser
 

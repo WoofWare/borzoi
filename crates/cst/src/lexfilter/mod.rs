@@ -568,6 +568,26 @@ pub enum Opener {
 }
 
 impl Opener {
+    /// Whether FCS's `TokenLExprParen` matches the opener (LexFilter.fs:186):
+    /// `begin`, `(`, `{`, `{|`, `[`, `[|`, a quotation's `<@`/`<@@`, and a
+    /// type application's `<`.
+    fn is_lexpr_paren(self) -> bool {
+        matches!(
+            self,
+            Opener::Begin
+                | Opener::Paren
+                | Opener::Brace
+                | Opener::BraceBar
+                | Opener::Brack
+                | Opener::BrackBar
+                | Opener::Quote
+                | Opener::QuoteRaw
+                | Opener::TyparAngle
+        )
+    }
+}
+
+impl Opener {
     /// FCS's `TokenLExprParen` active pattern (LexFilter.fs:186-190):
     /// BEGIN, LPAREN, LBRACE, LBRACE_BAR, LBRACK, LBRACK_BAR, LQUOTE, LESS
     /// true. Used by `undentationLimit` arms L844-845 / L849-850 to make the
@@ -1022,6 +1042,30 @@ pub struct OffsideDiagnostic {
     pub severity: OffsideSeverity,
 }
 
+/// FCS's `nextOuterMostInterestingContextIsNamespaceOrModule`
+/// (LexFilter.fs:1588), over a stack whose head is its last element: the
+/// context under the head is a namespace or module body, or the head is the
+/// file's only context. A `begin` or `struct` bracket over a sequence block
+/// is a module scope too, so the walk looks past it.
+fn next_outer_context_is_namespace_or_module(stack: &[Context]) -> bool {
+    let mut n = stack.len();
+    loop {
+        match n {
+            0 => return false,
+            1 => return true,
+            _ => {}
+        }
+        match &stack[n - 2] {
+            Context::NamespaceBody { .. } | Context::ModuleBody { .. } => return true,
+            Context::Paren {
+                opener: Opener::Begin | Opener::Struct,
+                ..
+            } if n >= 3 && matches!(stack[n - 3], Context::SeqBlock { .. }) => n -= 2,
+            _ => return false,
+        }
+    }
+}
+
 struct Filter<'a> {
     /// The full-trivia token table the filter reads.
     raw: &'a RawTokens<'a>,
@@ -1402,10 +1446,77 @@ impl<'a> Filter<'a> {
     }
 
     /// Drop `tt`, a `)`, `}`, `type` or `module`, from the stream, recording
-    /// it in [`Self::swallowed`].
-    fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup) {
-        self.swallowed.push((kind, tt.span, self.emitted));
+    /// it in [`Self::swallowed`]. `ahead` is how many tokens the filter has
+    /// just queued to come out before FCS's parser reads `tt`'s copies.
+    fn swallow(&mut self, kind: SwallowedKind, tt: &TokenTup, ahead: usize) {
+        self.swallowed.push((kind, tt.span, self.emitted + ahead));
         self.last_real_end = tt.span.end;
+    }
+
+    /// The unwind of FCS's `insertComingSoonTokens` (LexFilter.fs:1581),
+    /// run when a `type` or `module` keyword arrives: it closes the open
+    /// brackets (`CtxtParen` of a `TokenLExprParen`), sequence blocks and
+    /// vanilla contexts at the head of the stack, down to the context just
+    /// above the nearest module or namespace body (or the file's own
+    /// context), as though the brackets had been closed in the source. Each
+    /// popped `SeqBlock` that adds a block end queues its `OBLOCKEND` (or
+    /// `ORIGHT_BLOCK_END`) at the keyword, unprocessed; FCS's LIFO delay
+    /// stack hands the outermost one out first, ahead of the keyword's
+    /// copies. Returns how many it queued.
+    ///
+    /// FCS skips the unwind when compiling FSharp.Core, whose inline IL
+    /// writes `type` inside an expression (`(# "sizeof !0" type ('T) … #)`).
+    /// We cannot tell FSharp.Core apart, so a `type` whose innermost open
+    /// bracket is a `(` directly followed by `#` keeps every context: it
+    /// is inline IL on FSharp.Core's terms, and FCS's stream for it outside
+    /// FSharp.Core is a divergence we accept (`docs/fcs-divergences.md`).
+    fn close_expression_before_coming_soon(&mut self, tt: &TokenTup, is_type: bool) -> usize {
+        if is_type && self.innermost_bracket_is_inline_il() {
+            return 0;
+        }
+        let mut ends = Vec::new();
+        while !next_outer_context_is_namespace_or_module(&self.offside_stack) {
+            match self.head() {
+                Some(Context::Paren { opener, .. }) if opener.is_lexpr_paren() => {
+                    self.pop_ctxt();
+                    self.paren_depth = self.paren_depth.saturating_sub(1);
+                }
+                Some(Context::SeqBlock { add_block_end, .. }) => {
+                    let end = match add_block_end {
+                        AddBlockEnd::Yes => Some(Virtual::BlockEnd),
+                        AddBlockEnd::OneSided => Some(Virtual::RightBlockEnd),
+                        AddBlockEnd::No => None,
+                    };
+                    self.pop_ctxt();
+                    ends.extend(end);
+                }
+                Some(Context::Vanilla { .. }) => {
+                    self.pop_ctxt();
+                }
+                _ => break,
+            }
+        }
+        for &end in &ends {
+            self.delay_token_no_processing(TokenTup {
+                token: TokenContent::Virtual(end),
+                ..*tt
+            });
+        }
+        ends.len()
+    }
+
+    /// Whether the innermost open bracket on the stack is a `(` directly
+    /// followed by `#`: the opener of inline IL.
+    fn innermost_bracket_is_inline_il(&self) -> bool {
+        let Some(Context::Paren { pos, opener }) = self
+            .offside_stack
+            .iter()
+            .rev()
+            .find(|c| matches!(c, Context::Paren { .. }))
+        else {
+            return false;
+        };
+        *opener == Opener::Paren && self.source.as_bytes().get(self.byte_offset(*pos) + 1) == Some(&b'#')
     }
 
     fn delay_token(&mut self, tt: TokenTup) {

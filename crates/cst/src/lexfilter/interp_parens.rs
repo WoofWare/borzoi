@@ -227,7 +227,7 @@ impl<'a> Filter<'a> {
                 } else {
                     SwallowedKind::RBrace
                 };
-                self.swallow(kind, &tt);
+                self.swallow(kind, &tt, 0);
                 return Step::Restart;
             } else {
                 return Step::Emit(tt);
