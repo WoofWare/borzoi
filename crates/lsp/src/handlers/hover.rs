@@ -56,7 +56,8 @@ use lsp_types::{Hover, HoverContents, HoverParams, MarkupContent, MarkupKind};
 use crate::goto_source::DefinitionDocument;
 use crate::handlers::definition::{entity_definition_document, member_definition_document};
 use crate::handlers::definition_availability::{
-    Analysis, classify, classify_repeated_implementation, classify_signature, explanation_range,
+    Analysis, DefinitionUnavailable, classify, classify_repeated_implementation,
+    classify_signature, explanation_range,
 };
 use crate::handlers::{
     innermost_inferred_type_with_range, range_to_lsp, served_resolution_with_range,
@@ -299,6 +300,19 @@ fn single_file_unavailable(
     byte: usize,
     analysis: Analysis,
 ) -> Option<Hover> {
+    let (unavailable, range) = single_file_unavailable_reason(state, uri, text, byte, analysis)?;
+    Some(make_hover(unavailable.explain(), text, range))
+}
+
+/// What [`single_file_unavailable`] explains, and the range it anchors the
+/// explanation on.
+pub(crate) fn single_file_unavailable_reason(
+    state: &mut State,
+    uri: &lsp_types::Uri,
+    text: &Arc<str>,
+    byte: usize,
+    analysis: Analysis,
+) -> Option<(DefinitionUnavailable, TextRange)> {
     // A parse the defines verdict does not decide declines (#1246).
     let source = state.parse_buffer(uri, text, FileKind::Impl)?;
     let recovery = SyntaxRecovery::without_inference();
@@ -310,11 +324,15 @@ fn single_file_unavailable(
         &recovery,
     );
     // No project, so no assembly env worth inferring against: the member
-    // side-table would be empty anyway.
-    // Resolved against an empty env, which is short of nothing.
-    let hover = unavailable_hover(&resolved, None, file.syntax(), text, byte, analysis, None);
-    if hover.is_some() || !is_signature_buffer(uri) {
-        return hover;
+    // side-table would be empty anyway. Resolved against an empty env, which
+    // is short of nothing.
+    if let Some(unavailable) = classify(&resolved, None, file.syntax(), byte, analysis)
+        && let Some(range) = explanation_range(&resolved, None, file.syntax(), byte)
+    {
+        return Some((unavailable, range));
+    }
+    if !is_signature_buffer(uri) {
+        return None;
     }
     // A signature buffer is resolved through the implementation grammar, as
     // go-to-definition resolves it, so a name both grammars read alike (a type
@@ -322,8 +340,7 @@ fn single_file_unavailable(
     // loses the name (`val f : …`, whose `val` it reads as a stray token), the
     // signature grammar still finds the identifier; nothing resolved it.
     let source = state.parse_buffer(uri, text, FileKind::Sig)?;
-    let (unavailable, range) = classify_signature(&source.parse()?.root, byte, analysis)?;
-    Some(make_hover(unavailable.explain(), text, range))
+    classify_signature(&source.parse()?.root, byte, analysis)
 }
 
 /// Whether `uri` names a signature file (`.fsi`), which is read under the
