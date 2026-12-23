@@ -43,14 +43,12 @@ fn is_expected_failure(path: &Path) -> bool {
     EXPECTED_FAILURE_SUBSTRINGS.iter().any(|s| p.contains(s))
 }
 
-// Ignored by default: the FCS side (`fcs-dump tokens-lexfilter-internal-batch`) takes
-// ~1.65 s per file on average — multiple hours over the full F# corpus.
-// The Rust filter itself runs in ~1.4 ms per file (debug), so this is
-// purely the cost of dotnet/FCS, not our code. The test is a diagnostic that
-// bucketises divergences to point at the next FCS arm worth porting; it is
-// not an assertion (see the module docstring). Run with:
+// Ignored by default: it is a diagnostic that bucketises divergences to point
+// at the next FCS arm worth porting, not an assertion (see the module
+// docstring), over the whole corpus. The FCS side
+// (`fcs-dump tokens-lexfilter-internal-batch`) takes ~20 ms of CPU per file. Run with:
 //   cargo test --test all lexfilter_corpus:: -- --ignored --nocapture
-#[ignore = "FCS-bound diagnostic, hours on the full corpus"]
+#[ignore = "a corpus-wide diagnostic, not an assertion"]
 #[test]
 fn diff_filtered_corpus() {
     let root = corpus_root();
