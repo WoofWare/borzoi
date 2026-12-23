@@ -34,10 +34,11 @@
 //! byte inside a multi-byte character, which no `Position` names, serves no
 //! request.
 //!
-//! A byte the project serves nothing at is not graded: there every handler
-//! falls back to the cursor's file resolved alone, which this claim does not
-//! cover. The served answer graded against is the precedence over the whole
-//! fold find-references reads. Hover and go-to-definition read it over the
+//! A byte the project serves nothing at is not graded;
+//! `handlers_references::a_served_implementation_file_declines_where_its_folds_serve_nothing`
+//! pins such a cursor, where find-references answers no locations. The served
+//! answer graded against is the precedence over the whole fold
+//! find-references reads. Hover and go-to-definition read it over the
 //! prefix fold up to the cursor's item, which serves the same there by the
 //! fold's own independence of later items, which `borzoi-sema` holds itself
 //! to (its `infer_suffix_irrelevance`, `resolve_incremental_diff` and

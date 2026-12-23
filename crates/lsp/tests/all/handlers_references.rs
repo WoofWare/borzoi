@@ -792,3 +792,37 @@ fn an_orphans_own_name_declared_after_the_open_has_its_references() {
     let (mut state, uri) = orphan_state(src);
     assert_eq!(run(&mut state, &uri, 2, 12, true).len(), 2);
 }
+
+/// A project's implementation file is answered from its folds alone (#1601).
+/// `Body.PInvoke` in `B.fs`, where `A.fs` declares a non-generic `Body` and
+/// `B.fs` a generic one, both with a case `PInvoke`: in an expression FCS
+/// tries same-named types fewest type parameters first, so it may bind
+/// `A.fs`'s case, and the folds decline there and serve nothing at the
+/// case (`qualifier_arity_namesake`). The single-file analysis, which reads
+/// no earlier file, would answer with `B.fs`'s own case.
+#[test]
+fn a_served_implementation_file_declines_where_its_folds_serve_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("P.fsproj");
+    let a = tmp.path().join("A.fs");
+    let b = tmp.path().join("B.fs");
+    write(
+        &proj,
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="A.fs" />
+            <Compile Include="B.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let a_src = "namespace N\ntype Body =\n    | PInvoke\n    | Other\n";
+    let b_src = "namespace N\ntype Body<'a> =\n    | PInvoke\n    | Il of 'a\nmodule Use =\n    let g () = Body.PInvoke\n";
+    write(&a, a_src);
+    write(&b, b_src);
+    let b_uri = Uri::from_file_path(&b).unwrap();
+    let mut state = crate::common::state();
+    state.docs.insert(b_uri.clone(), b_src.to_string());
+
+    let locs = run(&mut state, &b_uri, 5, 21, true);
+    assert_eq!(locs, Vec::new());
+}

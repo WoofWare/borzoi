@@ -1,9 +1,10 @@
-//! What hover and go-to-definition answer in a file a project's analysis
-//! serves, held to that analysis:
+//! What hover, go-to-definition and find-references answer in a file a
+//! project's analysis serves, held to that analysis:
 //!
 //! > At every cursor of an implementation file its project's folds resolve
 //! > and infer, hover and go-to-definition answer what those folds serve at
-//! > that cursor, and nothing where they serve no answer.
+//! > that cursor, and nothing where they serve no answer; and
+//! > find-references gives no location those folds do not serve.
 //!
 //! The inference fold skips an implementation that repeats an earlier one's
 //! identity, which FCS rejects whole (FS0239): hover describes nothing in
@@ -15,7 +16,11 @@
 //! go-to-definition ([`definition_stray`]): a project binder's declaration,
 //! exactly; for a referenced-assembly symbol, nothing or a place outside the
 //! project's sources (which place is its PDB's to say, and the whole-project
-//! differential's to grade); and nothing anywhere else.
+//! differential's to grade); and nothing anywhere else. For
+//! find-references ([`references_strays`]): nothing where the folds serve
+//! no commitment; for a project binder, only its declaration and uses the
+//! folds resolve to it; and never a place outside the project's sources.
+//! An empty answer always passes.
 //!
 //! The folds resolve the file with the files before it and against the
 //! project's assembly env, and decline a name either could rebind. The
@@ -27,7 +32,7 @@
 //! with what a later `open` brings in, read in two workspaces
 //! ([`Reference`]): one with a complete env, where the folds answer, and one
 //! whose project reference cannot be read, where they decline every name an
-//! unread assembly could rebind. [`handler_answers`] asks both handlers at
+//! unread assembly could rebind. [`handler_answers`] asks the handlers at
 //! every byte of the source, and [`verdicts`] holds each answer to the folds.
 //!
 //! Requires the .NET SDK on `PATH`: run under `nix develop`.
@@ -38,7 +43,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi::handlers::definition::{self, DefinitionOutcome};
-use borzoi::handlers::{hover, range_to_lsp, served_resolution_with_range};
+use borzoi::handlers::{hover, range_to_lsp, references, served_resolution_with_range};
 use borzoi::position::position_to_offset;
 use borzoi::server::State;
 use borzoi::uri::UriExt as _;
@@ -46,8 +51,8 @@ use borzoi_sema::Resolution;
 use borzoi_spawn::BoundedCommand;
 use lsp_types::{
     GotoDefinitionParams, GotoDefinitionResponse, HoverContents, HoverParams, Location,
-    PartialResultParams, Range, TextDocumentIdentifier, TextDocumentPositionParams, Uri,
-    WorkDoneProgressParams,
+    PartialResultParams, Range, ReferenceContext, ReferenceParams, TextDocumentIdentifier,
+    TextDocumentPositionParams, Uri, WorkDoneProgressParams,
 };
 
 use crate::hover_served_exhaustive::{Case, EXPLANATION, FileFolds, judge};
@@ -168,15 +173,17 @@ pub(crate) enum DefinitionAnswer {
     Fetch(String),
 }
 
-/// What the two handlers answer at one cursor.
+/// What the three handlers answer at one cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HandlerAnswer {
     pub(crate) hover: HoverAnswer,
     pub(crate) definition: DefinitionAnswer,
+    /// Find-references, its declaration included.
+    pub(crate) references: Vec<Location>,
 }
 
-/// What hover and go-to-definition answer at every byte of `text`, the open
-/// buffer under `uri`, and at its end.
+/// What hover, go-to-definition and find-references answer at every byte
+/// of `text`, the open buffer under `uri`, and at its end.
 pub(crate) fn handler_answers(state: &mut State, uri: &Uri, text: &str) -> Vec<HandlerAnswer> {
     assert!(text.is_ascii(), "every byte is a cursor");
     state.docs.insert(uri.clone(), text.to_string());
@@ -207,6 +214,18 @@ pub(crate) fn handler_answers(state: &mut State, uri: &Uri, text: &str) -> Vec<H
                     }
                 }
             };
+            let references = references::handle(
+                state,
+                ReferenceParams {
+                    text_document_position: at.clone(),
+                    work_done_progress_params: WorkDoneProgressParams::default(),
+                    partial_result_params: PartialResultParams::default(),
+                    context: ReferenceContext {
+                        include_declaration: true,
+                    },
+                },
+            )
+            .expect("an open buffer is answered");
             let definition = definition::handle(
                 state,
                 GotoDefinitionParams {
@@ -225,7 +244,11 @@ pub(crate) fn handler_answers(state: &mut State, uri: &Uri, text: &str) -> Vec<H
                 }
                 DefinitionOutcome::Deferred(fetch) => DefinitionAnswer::Fetch(format!("{fetch:?}")),
             };
-            HandlerAnswer { hover, definition }
+            HandlerAnswer {
+                hover,
+                definition,
+                references,
+            }
         })
         .collect()
 }
@@ -392,8 +415,89 @@ pub(crate) fn verdicts(
         verdicts
             .strays
             .extend(stray.map(|stray| format!("byte {byte}: {stray}")));
+        verdicts.strays.extend(
+            references_strays(
+                &folds,
+                parses.paths(),
+                parses.texts(),
+                served,
+                &answer.references,
+            )
+            .into_iter()
+            .map(|stray| format!("byte {byte}: {stray}")),
+        );
     }
     verdicts
+}
+
+/// How `locations`, find-references' answer at a cursor of item
+/// `folds.file`, falls short of `served`, the folds' served record there:
+/// where they serve no commitment, any location; where they serve a binder
+/// of the project, a location that is neither its declaration nor a use the
+/// folds resolve to it; and anywhere, a location outside the project's
+/// sources. `paths` and `texts` are the project's sources in Compile order.
+fn references_strays(
+    folds: &FileFolds<'_>,
+    paths: &[PathBuf],
+    texts: &[std::sync::Arc<str>],
+    served: Option<Resolution>,
+    locations: &[Location],
+) -> Vec<String> {
+    let committed =
+        served.filter(|r| !matches!(r, Resolution::Deferred(_) | Resolution::Unresolved));
+    let Some(target) = committed else {
+        return locations
+            .iter()
+            .map(|l| format!("find-references gives {l:?} where the folds serve {served:?}"))
+            .collect();
+    };
+    let declaration = match target {
+        Resolution::Local(id) => Some((folds.file, folds.resolved.file(folds.file).def(id).range)),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => folds
+            .resolved
+            .item_def(target)
+            .map(|(file, def)| (file, def.range)),
+        _ => None,
+    };
+    let binder = matches!(
+        target,
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }
+    );
+    locations
+        .iter()
+        .filter_map(|location| {
+            let Some(file) = location
+                .uri
+                .to_file_path()
+                .ok()
+                .and_then(|path| paths.iter().position(|p| *p == path))
+            else {
+                return Some(format!(
+                    "find-references gives {location:?}, outside the project's sources"
+                ));
+            };
+            if !binder {
+                return None;
+            }
+            let text = &texts[file];
+            let range = borzoi_cst::syntax::TextRange::new(
+                u32::try_from(position_to_offset(text, location.range.start))
+                    .expect("a short file")
+                    .into(),
+                u32::try_from(position_to_offset(text, location.range.end))
+                    .expect("a short file")
+                    .into(),
+            );
+            let declared = declaration == Some((file, range));
+            let resolved = folds.resolved.file(file).resolution_at(range) == Some(target);
+            (!declared && !resolved).then(|| {
+                format!(
+                    "find-references gives {location:?}, which the folds do not resolve to \
+                     {target:?}"
+                )
+            })
+        })
+        .collect()
 }
 
 /// The handlers' answers over the consumer in a workspace with `reference`,
