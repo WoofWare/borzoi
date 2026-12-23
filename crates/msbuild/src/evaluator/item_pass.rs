@@ -108,7 +108,7 @@ fn fragment_identity(fragment: &str) -> String {
     escaping::unescape(fragment)
 }
 
-/// A scalar value (item metadata, a `CompileOrder`) at its point of use, as the
+/// A metadatum the dependency capture reads trimmed, at its point of use, as the
 /// pair every such leaf needs: the trimmed **escaped** text to scan and to echo
 /// in diagnostics, and the unescaped value to record.
 ///
@@ -1935,7 +1935,10 @@ fn read_compile_order_metadata_write(
         if expansion.had_issue() {
             return None;
         }
-        let (escaped, value) = scalar_use(expansion.value.ignoring_trust());
+        // Taken whole: MSBuild keeps a metadatum's padding, and the target
+        // compares the bucket's name with it, so a padded name is no bucket's.
+        let escaped = expansion.value.ignoring_trust().as_escaped();
+        let value = escaping::unescape(escaped);
         if contains_item_reference(escaped) {
             state.push(
                 DiagnosticKind::UnresolvedItemReference {

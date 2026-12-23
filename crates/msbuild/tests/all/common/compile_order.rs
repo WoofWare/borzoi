@@ -26,9 +26,10 @@ pub const FILES: [&str; 7] = ["A.fs", "B.fs", "C.fs", "D.fs", "E.fs", "S p.fs", 
 pub const PROP_NAMES: [&str; 3] = ["Src", "Pair", "Order"];
 
 /// `CompileOrder` values: the five buckets, two in another case
-/// (`WithMetadataValue` compares ignoring case), and one naming no bucket,
-/// which the target drops from the compile list altogether.
-pub const ORDERS: [&str; 8] = [
+/// (`WithMetadataValue` compares ignoring case), and five naming no bucket,
+/// which the target drops from the compile list altogether: another word, and
+/// a bucket's name or nothing with padding, which MSBuild keeps.
+pub const ORDERS: [&str; 12] = [
     "CompileFirst",
     "CompileBefore",
     "",
@@ -37,6 +38,10 @@ pub const ORDERS: [&str; 8] = [
     "compilelast",
     "COMPILEBEFORE",
     "Middle",
+    " CompileFirst",
+    "CompileLast ",
+    "%20CompileAfter",
+    " ",
 ];
 
 /// A property value.
