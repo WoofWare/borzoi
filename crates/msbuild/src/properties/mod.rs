@@ -746,17 +746,21 @@ pub(crate) enum Relative {
     /// chooses. A seed's backslash is not project text, and declines.
     MissForProjectText,
     /// Every relative probe declines: a target's expansion
-    /// ([`substitute_in_target`]).
-    #[cfg(any(test, feature = "test-support"))]
+    /// (`substitute_in_target`), and an argument of a function that resolves
+    /// paths ([`eval_resolved_path_arg`]).
     Undecided,
 }
 
 /// How [`substitute_impl`] meets MSBuild's Unix path adjustment.
 #[derive(Clone, Copy)]
 enum Adjust<'a> {
-    /// Not at all: a path function's argument, whose function converts every
-    /// live separator itself (see [`eval_exact_path_arg`]).
+    /// Not at all: an argument whose reader converts every live separator
+    /// itself ([`eval_exact_path_arg`]), or adjusts it ([`eval_resolved_path_arg`]).
     Off,
+    /// Each piece and not the whole, as `ExpandPropertiesLeaveEscaped` does a
+    /// function's argument ([`eval_resolved_path_arg`]); a probe relative to
+    /// the working directory declines.
+    Argument { observer: Option<&'a Observer> },
     /// Each piece, then the whole value, as `ExpandIntoStringLeaveEscaped`
     /// does, asking the file system through `observer` where a probe names an
     /// absolute path.
@@ -788,9 +792,13 @@ impl<'a> Concatenation<'a> {
     /// Append one piece, `origin` saying whether its text was stored without
     /// expansion ([`Origin::Seed`]) or is project text.
     fn push(&mut self, piece: &Escaped, origin: Origin, issues: &mut Vec<Issue>) {
-        let Adjust::Pieces { observer, relative } = self.adjust else {
-            self.out.push(piece);
-            return;
+        let (observer, relative) = match self.adjust {
+            Adjust::Off => {
+                self.out.push(piece);
+                return;
+            }
+            Adjust::Argument { observer } => (observer, Relative::Undecided),
+            Adjust::Pieces { observer, relative } => (observer, relative),
         };
         let seeded = origin == Origin::Seed;
         let adjusted = Self::adjusted(piece.as_escaped(), seeded, observer, relative, issues);
@@ -1069,6 +1077,68 @@ fn eval_exact_path_args(
         .collect()
 }
 
+/// An argument of a function that resolves it ([`eval_resolved_path_arg`]).
+struct ResolvedPathArg {
+    text: String,
+    /// Whether MSBuild may have read some `\` of `text` as a separator before
+    /// the function ran, which turns on something the evaluation does not know.
+    undecided: bool,
+}
+
+impl ResolvedPathArg {
+    /// The text the function receives, where that is certain.
+    fn decided(self) -> Option<String> {
+        (!self.undecided).then_some(self.text)
+    }
+}
+
+/// Evaluate one argument of a function that resolves it with .NET's
+/// `Path.GetFullPath` (`NormalizePath`, `NormalizeDirectory`, the file-above
+/// searches), to which a `\` is a character of a name on Unix. MSBuild expands
+/// an argument holding a reference piece by piece, each meeting its path
+/// adjustment ([`path_fixup`]), so there a `\` may be a separator before the
+/// function runs; one holding none reaches the function as written. `None` as
+/// [`eval_exact_path_arg`]'s.
+fn eval_resolved_path_arg(
+    arg: &str,
+    props: &Reads<'_>,
+    observer: Option<&Observer>,
+) -> Option<ResolvedPathArg> {
+    let as_written = eval_exact_path_arg(arg, props, false)?;
+    let text = string_literal_arg(arg).unwrap_or_else(|| arg.trim());
+    if cfg!(windows) || !text.contains("$(") {
+        return Some(ResolvedPathArg {
+            text: as_written,
+            undecided: false,
+        });
+    }
+    // `as_written` had no issue, so any here is the adjustment's, which leaves
+    // its piece as it was.
+    let (value, issues) = substitute_impl(text, props, None, Adjust::Argument { observer });
+    Some(ResolvedPathArg {
+        text: value.unescape(),
+        undecided: !issues.is_empty(),
+    })
+}
+
+/// `$([MSBuild]::NormalizePath(args…))` ([`normalize_path`]). Where it is not
+/// known which `\` MSBuild read as a separator before the function ran, the
+/// answer is certain only if it is the same whichever it did: where, every one
+/// read so, there is no `.`, `..` or empty name to resolve.
+fn normalize_resolved_path(args: Vec<ResolvedPathArg>) -> Option<String> {
+    let undecided = args.iter().any(|arg| arg.undecided);
+    let parts: Vec<String> = args.into_iter().map(|arg| arg.text).collect();
+    if undecided {
+        let combined = combine_unix_path(&parts)?.replace('\\', "/");
+        let names = combined.strip_prefix('/')?;
+        let names = names.strip_suffix('/').unwrap_or(names);
+        if names.split('/').any(|name| matches!(name, "" | "." | "..")) {
+            return None;
+        }
+    }
+    normalize_path(&parts)
+}
+
 /// `$([MSBuild]::GetDirectoryNameOfFileAbove(start, file))`: walk up from
 /// `start` (inclusive) looking for `file`; return the directory containing
 /// it, or `""` when the search exhausts the tree (MSBuild returns empty,
@@ -1090,9 +1160,17 @@ fn get_directory_name_of_file_above(
     // MSBuild never visits. Oracle-pinned 2026-08-04: with the marker present
     // only in `a/b` and the start `a/b/..`, MSBuild returns empty.
     //
-    // `normalize_path` is that `GetFullPath`, and it subsumes the separator
-    // rewrite, the Windows-drive rejection and the rootedness requirement.
-    let start = normalize_path(std::slice::from_ref(&start.to_string()))?;
+    // On Unix a `\` is a character of a name to every step of the walk, so
+    // `/r/a\b` is searched, then `/r`, and never `/r/a`.
+    let start = if cfg!(windows) {
+        normalize_path(std::slice::from_ref(&start.to_string()))?
+    } else {
+        full_unix_path(std::slice::from_ref(&start.to_string()))?
+    };
+    // MSBuild asks for a name holding the `\`.
+    if !cfg!(windows) && file.contains('\\') {
+        return None;
+    }
     let file = file.replace('\\', "/");
     if rejects_windows_drive_path(&file) {
         return None;
@@ -1116,7 +1194,10 @@ fn get_directory_name_of_file_above(
         // `fileSystem.FileExists`: .NET's `File.Exists`, so a dangling
         // symlink stops the walk and a directory of the name does not.
         if dotnet_io::file_exists(observer, &dir.join(file_path)) {
-            return Some(dir.to_string_lossy().into_owned());
+            let found = dir.to_string_lossy().into_owned();
+            // A directory really named with a `\`, whose spelling here has no
+            // grading.
+            return (cfg!(windows) || !found.contains('\\')).then_some(found);
         }
         if !dir.pop() {
             return Some(String::new());
@@ -1179,27 +1260,10 @@ fn get_path_of_file_above(observer: &Observer, file: &str, start: &str) -> Optio
 /// relative (GetFullPath would resolve it against the MSBuild process
 /// working directory) or names a Windows drive on a unix host.
 fn normalize_path(parts: &[String]) -> Option<String> {
-    // Nor does a backslash root a part on Unix (`\a` joins what comes before
-    // it, a separator between them), where [`combine_path`] reads it as one.
-    if !cfg!(windows) && parts.iter().any(|part| part.starts_with('\\')) {
-        return None;
+    if !cfg!(windows) {
+        return normalize_unix_path(parts);
     }
     let combined = combine_path(parts)?;
-    // A backslash is a name character to `Path.GetFullPath` on Unix, which
-    // resolves `.` and `..` and collapses separators with `a\b` still one
-    // component, and only then turns it into a separator (`a%5cb/..` is
-    // nothing, not `a`). Reading it as a separator first agrees only where
-    // nothing is resolved or collapsed.
-    if !cfg!(windows) && parts.iter().any(|part| part.contains('\\')) {
-        let body = combined.trim_start_matches('/');
-        let segments: Vec<&str> = body.split('/').collect();
-        let last = segments.len().saturating_sub(1);
-        if segments.iter().enumerate().any(|(at, segment)| {
-            matches!(*segment, "." | "..") || (segment.is_empty() && at != last)
-        }) {
-            return None;
-        }
-    }
     if !is_rooted(&combined) {
         return None;
     }
@@ -1249,6 +1313,53 @@ fn normalize_path(parts: &[String]) -> Option<String> {
         out.push('/');
     }
     Some(out)
+}
+
+/// [`normalize_path`] on a Unix host: only the path [`full_unix_path`] leaves
+/// has each `\` read as `/` (`FileUtilities.FixFilePath`).
+fn normalize_unix_path(parts: &[String]) -> Option<String> {
+    Some(full_unix_path(parts)?.replace('\\', "/"))
+}
+
+/// .NET's `Path.Combine(parts)` on Unix, where a `\` is a character of a name
+/// like any other, and roots nothing.
+fn combine_unix_path(parts: &[String]) -> Option<String> {
+    let mut combined = String::new();
+    for part in parts {
+        if rejects_windows_drive_path(part) {
+            return None;
+        }
+        if part.starts_with('/') {
+            combined.clear();
+        } else if !part.is_empty() && !combined.is_empty() && !combined.ends_with('/') {
+            combined.push('/');
+        }
+        combined.push_str(part);
+    }
+    Some(combined)
+}
+
+/// .NET's `Path.GetFullPath(Path.Combine(parts))` on Unix, to which a `\`
+/// separates nothing and stands in the way of a `..`. `None` where the path is
+/// relative, and would be resolved against the working directory.
+fn full_unix_path(parts: &[String]) -> Option<String> {
+    let combined = combine_unix_path(parts)?;
+    let below_root = combined.strip_prefix('/')?;
+    let mut resolved: Vec<&str> = Vec::new();
+    for segment in below_root.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                resolved.pop();
+            }
+            name => resolved.push(name),
+        }
+    }
+    let mut path = format!("/{}", resolved.join("/"));
+    if combined.ends_with('/') && !resolved.is_empty() {
+        path.push('/');
+    }
+    Some(path)
 }
 
 /// `$([System.IO.Path]::Combine(parts…))`: .NET `Path.Combine` — join with
@@ -1339,20 +1450,21 @@ fn parse_target_framework_version_part_count(arg: &str) -> Option<usize> {
 
 /// The framework part of a TFM — everything before the platform's `-` —
 /// lowercased, or `None` where the platform part is outside the shape whose
-/// framework-function answers are oracle-pinned (`tfm_intrinsic_sweep`): an
-/// ASCII letter then ASCII alphanumerics and dots (`windows`,
-/// `windows10.0.19041.0`). NuGet gives up on the whole TFM for some other
-/// spellings — an empty platform (`net10.0-`) is `Unsupported`, version `0.0`
-/// — so stripping the suffix unexamined would commit the wrong framework.
+/// framework-function answers are oracle-pinned
+/// (`framework_functions_over_every_short_platform_are_msbuilds`): ASCII letters,
+/// then nothing or a version (`windows`, `windows10.0.19041.0`). NuGet gives up
+/// on the whole TFM for other spellings (`net10.0-`, `net8.0-win10x64`), as
+/// `Unsupported`, version `0.0`, so stripping the suffix unexamined would commit
+/// the wrong framework.
 fn tfm_framework_part(tfm: &str) -> Option<String> {
     let (framework, platform) = match tfm.split_once('-') {
         Some((framework, platform)) => (framework, Some(platform)),
         None => (tfm, None),
     };
     if let Some(platform) = platform {
-        let mut bytes = platform.bytes();
-        let starts_with_letter = bytes.next().is_some_and(|b| b.is_ascii_alphabetic());
-        if !starts_with_letter || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'.') {
+        let version = platform.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        let named = version.len() < platform.len();
+        if !named || !(version.is_empty() || parse_dotted_version(version).is_some()) {
             return None;
         }
     }
