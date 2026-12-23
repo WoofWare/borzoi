@@ -26,10 +26,11 @@ pub const FILES: [&str; 7] = ["A.fs", "B.fs", "C.fs", "D.fs", "E.fs", "S p.fs", 
 pub const PROP_NAMES: [&str; 3] = ["Src", "Pair", "Order"];
 
 /// `CompileOrder` values: the five buckets, two in another case
-/// (`WithMetadataValue` compares ignoring case), and five naming no bucket,
-/// which the target drops from the compile list altogether: another word, and
-/// a bucket's name or nothing with padding, which MSBuild keeps.
-pub const ORDERS: [&str; 12] = [
+/// (`WithMetadataValue` compares ignoring case), and six naming no bucket,
+/// which the target drops from the compile list altogether: another word, a
+/// bucket's name or nothing with padding, which MSBuild keeps, and one spelt
+/// with an escape, which the target compares as written.
+pub const ORDERS: [&str; 13] = [
     "CompileFirst",
     "CompileBefore",
     "",
@@ -41,6 +42,7 @@ pub const ORDERS: [&str; 12] = [
     " CompileFirst",
     "CompileLast ",
     "%20CompileAfter",
+    "%43ompileFirst",
     " ",
 ];
 
