@@ -285,7 +285,8 @@ fn child_environment(layout: &Layout) -> HashMap<String, String> {
     env
 }
 
-/// MSBuild's `Seen`, or its output when the evaluation fails.
+/// MSBuild's `Seen`, or its output when it rejects the project. Any other
+/// failure is no answer, and panics.
 fn msbuild_seen(proj: &Path, env: &HashMap<String, String>) -> Result<String, String> {
     msbuild_seen_from(proj, env, proj.parent().unwrap())
 }
@@ -310,7 +311,19 @@ fn msbuild_seen_from(
     if out.status.success() {
         Ok(stdout.trim().to_string())
     } else {
-        Err(format!("{stdout}{}", String::from_utf8_lossy(&out.stderr)))
+        let output = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        // An evaluation error's code is of the 4000s; MSB4166 and MSB4017 are
+        // a node's and a logger's failures.
+        let rejects = output.split("error MSB").skip(1).any(|after| {
+            after.starts_with('4') && !after.starts_with("4166") && !after.starts_with("4017")
+        });
+        assert!(
+            out.status.code() == Some(1) && rejects,
+            "dotnet msbuild for {} failed ({}) without rejecting the project:\n{output}",
+            proj.display(),
+            out.status
+        );
+        Err(output)
     }
 }
 
