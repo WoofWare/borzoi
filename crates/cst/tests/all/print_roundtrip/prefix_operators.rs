@@ -64,7 +64,7 @@ use super::check_level::{Check, SourceKind, check, compare};
 use super::lower::{Decline, PREFIX_OPERATOR, lower_file_strict};
 use super::{one_list, round_trips_at};
 use crate::common::normalised_ast::{
-    NormalisedDecl, NormalisedExpr, NormalisedRoot, normalise_fcs_dump, normalise_parse,
+    NormalisedDecl, NormalisedExpr, NormalisedRoot, Segment, normalise_fcs_dump, normalise_parse,
 };
 use crate::common::{fcs_ast_batch_at, fcs_parse_had_errors, par_map};
 
@@ -237,7 +237,7 @@ fn reading(root: &NormalisedRoot) -> Reading {
             ..
         } if *peel(arg) == p => match peel(func) {
             N::LongIdent(path) => match path.as_slice() {
-                [op] => Reading::FunctionValue(op.clone()),
+                [Segment::Notation(op)] => Reading::FunctionValue(op.clone()),
                 _ => refuse(),
             },
             _ => refuse(),

@@ -1290,26 +1290,25 @@ fn measure_power_head_rejects_spaced_type_args() {
 // FCS admits the `global` keyword as the root of a qualified type path
 // (`global.System.Int32`, `global.string`), spelling the head segment as the
 // single-backtick-quoted identifier `` `global` `` (the keyword reused as an
-// identifier) exactly as in expression position. The whole path is a
-// `SynType.LongIdent(["global"; …])`. The normaliser strips a single
-// surrounding backtick pair per segment, so both sides line up on `global`.
+// identifier) with `OriginalNotation "global"` trivia, exactly as in
+// expression position. Both sides normalise the head to `Notation("global")`.
 
 /// A `global`-rooted qualified type `global.System.Int32` →
-/// `LongIdent(["global"; "System"; "Int32"])`.
+/// `LongIdent([Notation("global"); "System"; "Int32"])`.
 #[test]
 fn diff_global_qualified_type() {
     assert_asts_match("let i : global.System.Int32 = 0\n");
 }
 
 /// A short `global`-rooted type `global.string` in a parameter annotation →
-/// `LongIdent(["global"; "string"])`.
+/// `LongIdent([Notation("global"); "string"])`.
 #[test]
 fn diff_global_type_short_path() {
     assert_asts_match("let f (x : global.string) = ()\n");
 }
 
 /// A single-qualification `global`-rooted type `global.Foo` →
-/// `LongIdent(["global"; "Foo"])`.
+/// `LongIdent([Notation("global"); "Foo"])`.
 #[test]
 fn diff_global_type_single_qualification() {
     assert_asts_match("let x : global.Foo = y\n");

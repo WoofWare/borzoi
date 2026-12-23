@@ -41,7 +41,7 @@ use crate::common::normalised_ast::{
     NormalisedMatchClause, NormalisedModule, NormalisedModuleKind, NormalisedOpenTarget,
     NormalisedPat, NormalisedRecordDeclItem, NormalisedRecordItem, NormalisedRoot,
     NormalisedTupleSegment, NormalisedTypar, NormalisedType, NormalisedTypeDefn,
-    NormalisedTypeRepr, NormalisedUnionCase, NormalisedUnionCaseKind, fun_body_scaffold,
+    NormalisedTypeRepr, NormalisedUnionCase, NormalisedUnionCaseKind, Segment, fun_body_scaffold,
 };
 
 /// Why something has no tree: the construct the tree does not model.
@@ -346,7 +346,7 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
             long_id,
         } => Ok(ModuleDecl::ModuleAbbrev {
             name: ident(name)?,
-            target: long_ident(long_id)?,
+            target: name_path(long_id)?,
         }),
         NormalisedDecl::Types(defns) => Ok(ModuleDecl::Types(vec1(defns, type_defn)?)),
         NormalisedDecl::Exception(exn) => {
@@ -518,7 +518,7 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
             let [name] = head.as_slice() else {
                 return decline("dotted binding name");
             };
-            let name = value_name(name)?;
+            let name = segment_value_name(name)?;
             match Vec1::from_vec(args.iter().map(param).collect::<L<Vec<_>>>()?) {
                 None => BindingHead::Name {
                     is_mutable: b.is_mutable,
@@ -598,7 +598,7 @@ fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attrib
                 return decline("attribute target");
             }
             Ok(Attribute {
-                name: long_ident(&a.type_name)?,
+                name: name_path(&a.type_name)?,
                 args: match argument_list(&a.arg) {
                     Some(elements) => AttributeArgs::List(args(elements)?),
                     None => AttributeArgs::Value(expr(&a.arg)?),
@@ -639,7 +639,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         N::Null => Expr::Null,
         N::Ident(name) => Expr::Name(LongIdent::single(ident(name)?)),
         N::LongIdent(path) => match path.as_slice() {
-            [single] if Ident::new(single).is_err() => {
+            [Segment::Notation(single)] => {
                 Expr::OpValue(Operator::new(single).map_err(|_| Decline("operator name"))?)
             }
             _ => Expr::Name(long_ident(path)?),
@@ -667,6 +667,9 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
                 };
                 let [op] = op.as_slice() else {
                     return decline("qualified infix operator");
+                };
+                let Segment::Notation(op) = op else {
+                    return decline("infix application of a name");
                 };
                 let op = Operator::new(op)
                     .ok()
@@ -706,13 +709,15 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
                     is_struct: false,
                     elements,
                 },
-            ) if op.as_slice() == ["::"] => match elements.as_slice() {
-                [head, tail] => Expr::Cons {
-                    head: b(head)?,
-                    tail: b(tail)?,
-                },
-                _ => return decline("cons arity"),
-            },
+            ) if matches!(op.as_slice(), [Segment::Notation(cons)] if cons == "::") => {
+                match elements.as_slice() {
+                    [head, tail] => Expr::Cons {
+                        head: b(head)?,
+                        tail: b(tail)?,
+                    },
+                    _ => return decline("cons arity"),
+                }
+            }
             _ => return decline("partial infix application"),
         },
         N::DotGet {
@@ -723,7 +728,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             for field in long_dot_id {
                 acc = Expr::FieldGet {
                     expr: Box::new(acc),
-                    field: ident(field)?,
+                    field: segment_ident(field)?,
                 };
             }
             acc
@@ -990,7 +995,9 @@ fn named_argument(e: &NormalisedExpr) -> Option<(&str, &NormalisedExpr)> {
         return None;
     };
     match (&**op, &**lhs) {
-        (N::LongIdent(op), N::Ident(name)) if op.as_slice() == ["="] => Some((name, value)),
+        (N::LongIdent(op), N::Ident(name)) if matches!(op.as_slice(), [Segment::Notation(eq)] if eq == "=") => {
+            Some((name, value))
+        }
         _ => None,
     }
 }
@@ -1123,7 +1130,7 @@ fn use_name<G: Gate>(b: &NormalisedBinding) -> L<UseName<G>> {
             typars,
             args: NormalisedArgPats::Pats(args),
         } if typars.is_empty() && args.is_empty() => match head.as_slice() {
-            [name] => UseName::Named(value_name(name)?),
+            [name] => UseName::Named(segment_value_name(name)?),
             _ => return decline("comp: use binding of a dotted name"),
         },
         _ => return decline("comp: use binding of a pattern"),
@@ -1338,7 +1345,7 @@ fn binds_into(e: &NormalisedExpr) -> bool {
     };
     match &**arg {
         N::Ident(name) => name == "into",
-        N::LongIdent(path) => matches!(path.as_slice(), [name] if name == "into"),
+        N::LongIdent(path) => matches!(path.as_slice(), [Segment::Name(name)] if name == "into"),
         _ => false,
     }
 }
@@ -1732,11 +1739,41 @@ fn entity_path(path: &[String]) -> L<EntityPath> {
         .ok_or(Decline("name: empty path"))
 }
 
-fn long_ident(path: &[String]) -> L<LongIdent> {
+fn long_ident(path: &[Segment]) -> L<LongIdent> {
+    let idents = path.iter().map(segment_ident).collect::<L<Vec<_>>>()?;
+    Vec1::from_vec(idents)
+        .map(LongIdent)
+        .ok_or(Decline("name: empty path"))
+}
+
+/// A module's or attribute's path, which the normalised tree holds as text.
+/// An attribute's name is a `SynLongIdent` in FCS's tree, but as text it does
+/// not tell `global` from the same name in double backticks, so both lower
+/// as the name.
+fn name_path(path: &[String]) -> L<LongIdent> {
     let idents = path.iter().map(|s| ident(s)).collect::<L<Vec<_>>>()?;
     Vec1::from_vec(idents)
         .map(LongIdent)
         .ok_or(Decline("name: empty path"))
+}
+
+/// A path segment that is a name. The tree's identifier holds no operator,
+/// active pattern name or `global` keyword.
+fn segment_ident(segment: &Segment) -> L<Ident> {
+    match segment {
+        Segment::Name(name) => ident(name),
+        Segment::Notation(_) => decline("name: an operator, active pattern or `global` in a path"),
+    }
+}
+
+/// A one-segment binding head: a name, or an operator in parentheses.
+fn segment_value_name(segment: &Segment) -> L<ValueName> {
+    match segment {
+        Segment::Name(name) => ident(name).map(ValueName::Ident),
+        Segment::Notation(op) => Operator::new(op)
+            .map(ValueName::Operator)
+            .map_err(|_| Decline("name: not an operator")),
+    }
 }
 
 fn value_name(s: &str) -> L<ValueName> {

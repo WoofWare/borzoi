@@ -627,7 +627,7 @@ pub enum NormalisedMember {
     /// which FCS folds onto every present accessor. Attributes, member flags and
     /// trivia are elided.
     GetSetMember {
-        name: Vec<String>,
+        name: Vec<Segment>,
         /// `static member P with get …` — FCS's `SynMemberFlags.IsInstance =
         /// false` on the accessor bindings.
         is_static: bool,
@@ -797,7 +797,7 @@ pub enum NormalisedRecordDeclItem {
 /// own `SynLongIdent` dot/comma ranges) are elided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NormalisedOpenTarget {
-    ModuleOrNamespace(Vec<String>),
+    ModuleOrNamespace(Vec<Segment>),
     Type(NormalisedType),
 }
 
@@ -1043,7 +1043,7 @@ pub enum NormalisedPat {
     /// curried `Pats` list or the named-field `NamePatPairs` group (see
     /// [`NormalisedArgPats`]).
     LongIdent {
-        head: Vec<String>,
+        head: Vec<Segment>,
         typars: Vec<NormalisedTypar>,
         args: NormalisedArgPats,
     },
@@ -1108,7 +1108,7 @@ pub enum NormalisedPat {
     /// are kept in source order; the `=`/`;` ranges and `NamePatPairField`'s
     /// own trivia/range slots are elided.
     Record {
-        fields: Vec<(Vec<String>, NormalisedPat)>,
+        fields: Vec<(Vec<Segment>, NormalisedPat)>,
     },
     /// `SynPat.IsInst(pat: SynType, range)` — the dynamic type-test pattern
     /// `:? T`. FCS reaches this via `constrPattern: COLON_QMARK
@@ -1187,9 +1187,9 @@ pub enum NormalisedExpr {
     /// (FCS's `QUOTE ident` production hard-codes it) and the range is elided,
     /// so only the name is carried.
     Typar(String),
-    /// `SynExpr.LongIdent` — a dotted-path expression. Each `String` is
-    /// the `Ident.idText` for a segment (backticks stripped). The diff
-    /// harness ignores `dotRanges` and `IdentTrivia` (range-elision and
+    /// `SynExpr.LongIdent` — a dotted-path expression, one [`Segment`] for
+    /// each segment. The diff harness ignores `dotRanges` and the rest of
+    /// the `IdentTrivia` (range-elision and
     /// trivia-elision live in this projector by design). Source-written
     /// expressions only reach this representation with two-or-more
     /// segments (FCS uses [`Ident`] for one), but the `fun`-parameter
@@ -1198,7 +1198,7 @@ pub enum NormalisedExpr {
     /// `match X with X -> …`), so a one-element `Vec` is valid here.
     ///
     /// [`Ident`]: NormalisedExpr::Ident
-    LongIdent(Vec<String>),
+    LongIdent(Vec<Segment>),
     /// `SynExpr.Paren` — a parenthesised expression `( e )`. The boxed
     /// inner expression is the wrapped value; FCS's `leftParenRange`,
     /// `rightParenRange`, and the outer `range` are elided by the
@@ -1279,14 +1279,14 @@ pub enum NormalisedExpr {
     /// `SynExpr.DotGet` — postfix member access `expr.Member` (phase
     /// 10.16a). Mirrors FCS's `DotGet of expr * rangeOfDot * longDotId:
     /// SynLongIdent * range`. `expr` is the boxed LHS; `long_dot_id` is the
-    /// member path's segment texts (backticks stripped), matching how
+    /// member path's segments, matching how
     /// [`NormalisedExpr::LongIdent`] projects a `SynLongIdent`. Only produced
     /// for a non-ident LHS — an identifier chain `a.b.c` is
     /// [`NormalisedExpr::LongIdent`]. Both ranges and the trivia list are
     /// elided.
     DotGet {
         expr: Box<NormalisedExpr>,
-        long_dot_id: Vec<String>,
+        long_dot_id: Vec<Segment>,
     },
     /// `SynExpr.Dynamic(funcExpr, qmarkRange, argExpr, range)` — the dynamic
     /// lookup `a?b`. `lhs` is the boxed `funcExpr`; `arg` is the boxed `argExpr`
@@ -1705,11 +1705,11 @@ pub enum NormalisedExpr {
     /// `SynExpr.LongIdentSet of longDotId: SynLongIdent * expr: SynExpr *
     /// range` (`SyntaxTree.fsi:819`) — `x <- e` / `a.b.c <- e`, the
     /// `LongOrSingleIdent` arm of `mkSynAssign` (`SyntaxTreeOps.fs:523`).
-    /// `long_dot_id` is the target path's `Ident.idText` segments (backticks
-    /// stripped, like [`NormalisedExpr::LongIdent`]); `value` is the RHS. The
+    /// `long_dot_id` is the target path's segments, read as
+    /// [`NormalisedExpr::LongIdent`]'s are; `value` is the RHS. The
     /// `SynLongIdent` dot-ranges/trivia and the outer range are elided.
     LongIdentSet {
-        long_dot_id: Vec<String>,
+        long_dot_id: Vec<Segment>,
         value: Box<NormalisedExpr>,
     },
     /// `SynExpr.Set of targetExpr: SynExpr * rhsExpr: SynExpr * range`
@@ -1730,7 +1730,7 @@ pub enum NormalisedExpr {
     /// `LongIdent`, and so produces [`NormalisedExpr::Set`] instead. The range
     /// is elided.
     NamedIndexedPropertySet {
-        long_dot_id: Vec<String>,
+        long_dot_id: Vec<Segment>,
         expr1: Box<NormalisedExpr>,
         expr2: Box<NormalisedExpr>,
     },
@@ -1755,7 +1755,7 @@ pub enum NormalisedExpr {
     /// `value` the RHS. The range is elided.
     DotSet {
         expr: Box<NormalisedExpr>,
-        long_dot_id: Vec<String>,
+        long_dot_id: Vec<Segment>,
         value: Box<NormalisedExpr>,
     },
     /// `SynExpr.DotNamedIndexedPropertySet of targetExpr: SynExpr *
@@ -1769,7 +1769,7 @@ pub enum NormalisedExpr {
     /// segments, `expr1` the index argument, `expr2` the assigned value.
     DotNamedIndexedPropertySet {
         target: Box<NormalisedExpr>,
-        long_dot_id: Vec<String>,
+        long_dot_id: Vec<Segment>,
         expr1: Box<NormalisedExpr>,
         expr2: Box<NormalisedExpr>,
     },
@@ -1905,7 +1905,7 @@ pub struct NormalisedMatchClause {
 /// are elided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalisedRecordField {
-    pub name: Vec<String>,
+    pub name: Vec<Segment>,
     pub value: Option<Box<NormalisedExpr>>,
 }
 
@@ -1958,10 +1958,9 @@ pub enum NormalisedType {
     /// [`from_cst`](super::from_cst) projects that absence here at the slots
     /// where FCS's grammar fills the hole with `FromParseError`.
     FromParseError,
-    /// `SynType.LongIdent(SynLongIdent)` — `int`, `A.B.C`. The
-    /// `Vec<String>` is the path segments (backticks stripped), mirroring
-    /// the LongIdent projection used for `SynExpr.LongIdent`.
-    LongIdent(Vec<String>),
+    /// `SynType.LongIdent(SynLongIdent)` — `int`, `A.B.C`: the path's
+    /// segments, as [`NormalisedExpr::LongIdent`] holds them.
+    LongIdent(Vec<Segment>),
     /// `SynType.Anon(range)` — the wildcard type `_`. The range is
     /// elided, leaving a payload-less variant.
     Anon,
@@ -2046,7 +2045,7 @@ pub enum NormalisedType {
     /// whose root is itself a non-`path` atomic type
     /// (`pars.fsy:6600-6605`, `atomType DOT path
     /// [typeArgsNoHpaDeprecated]`). `root` is the LHS atomic type,
-    /// `path` is the post-dot ident sequence (backticks stripped), and
+    /// `path` is the post-dot segments, and
     /// `type_args` is the optional `<…>` block in source order (empty
     /// for the bare `root.path` shape). Ranges, the less / greater
     /// ranges, and the comma list are elided. Left-associative on the
@@ -2055,7 +2054,7 @@ pub enum NormalisedType {
     /// [Foo], type_args: [string] }, path: [Bar], type_args: [] }`.
     LongIdentApp {
         root: Box<NormalisedType>,
-        path: Vec<String>,
+        path: Vec<Segment>,
         type_args: Vec<NormalisedType>,
     },
     /// `SynType.WithNull(innerType, ambivalent, range, trivia)` — a
@@ -2307,4 +2306,53 @@ pub enum SynStringKind {
 pub enum SynByteStringKind {
     Regular,
     Verbatim,
+}
+
+/// One segment of a `SynLongIdent`: a name, or a spelling FCS's grammar wrote
+/// an identifier of its own for and kept in the segment's `IdentTrivia`.
+///
+/// FCS's tree tells the two apart, so this does too: `M.(+)` is
+/// `[M; op_Addition]` with `OriginalNotationWithParen "+"`, while
+/// ``` M.``+`` ``` is `[M; +]` with no trivia, a member named `+`; and
+/// `global.p` is ``[`global`; p]`` with `OriginalNotation "global"`, while
+/// ``` ``global``.p ``` is `[global; p]`, a value named `global`. A plain name
+/// and the same name in double backticks are one [`Segment::Name`], because
+/// FCS's tree holds the same `Ident` for both.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Segment {
+    /// A name, plain or in double backticks: the `Ident.idText`.
+    Name(String),
+    /// A segment FCS's grammar gave trivia: an operator in parentheses
+    /// (`(+)`, `OriginalNotationWithParen`) or bare (`OriginalNotation`, an
+    /// operator applied infix or prefix, and the `*`, `&`, `void` and `void*`
+    /// of the type grammar), an active pattern's name in parentheses
+    /// (`(|A|_|)`, `HasParenthesis`), or the `global` keyword
+    /// (`OriginalNotation "global"`). The text is the source spelling, inside
+    /// any parentheses.
+    Notation(String),
+}
+
+impl Segment {
+    /// A [`Segment::Name`].
+    pub fn name(text: impl Into<String>) -> Self {
+        Segment::Name(text.into())
+    }
+
+    /// The segment's text, whichever kind it is.
+    pub fn text(&self) -> &str {
+        match self {
+            Segment::Name(text) | Segment::Notation(text) => text,
+        }
+    }
+}
+
+/// A name prints as its bare text, which keeps a manifest that pins a path of
+/// names short; only a [`Segment::Notation`] is marked.
+impl std::fmt::Debug for Segment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Segment::Name(text) => text.fmt(f),
+            Segment::Notation(text) => f.debug_tuple("Notation").field(text).finish(),
+        }
+    }
 }
