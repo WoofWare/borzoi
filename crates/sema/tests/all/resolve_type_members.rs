@@ -962,3 +962,68 @@ fn a_same_file_private_types_member_is_inaccessible_from_a_sibling() {
     let rf = resolve(src);
     assert_defers_at(&rf, src, nth(src, "A.Foo.Red", 0));
 }
+
+#[test]
+fn an_earlier_files_namespace_holding_the_residual_takes_the_head_from_the_type() {
+    // Issue 1415 (FCS-probed there): in an expression, FCS asks every module
+    // or namespace named `Proj` for `Leaf` before any type named `Proj`. The
+    // earlier file's `namespace Proj` holds the type `Leaf`, so `Proj.Leaf ()`
+    // is that type's constructor, never the same-file type's static member.
+    // Sema has no target for a project constructor reached this way, so the
+    // use declines.
+    let src0 = "namespace Proj\ntype Leaf () = class end\n";
+    let src1 = "module M\ntype Proj =\n    static member Leaf (x : 'a) = 0\nlet v = Proj.Leaf ()\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert_defers_at(proj.file(1), src1, nth(src1, "Proj.Leaf", 0));
+}
+
+#[test]
+fn an_opened_namespace_holding_the_residual_takes_the_head_from_the_enum_case() {
+    // The same rule through an explicit `open`, and for a same-file enum's
+    // case: `open A` brings the earlier file's `namespace A.Proj`, which holds
+    // the type `Leaf`, so FCS reads `Proj.Leaf` there before the type `Proj`.
+    let src0 = "namespace A.Proj\ntype Leaf () = class end\n";
+    let src1 =
+        "module M\nopen A\ntype Proj =\n    | Leaf = 0\n    | Other = 1\nlet v = Proj.Leaf\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert_defers_at(proj.file(1), src1, nth(src1, "Proj.Leaf", 0));
+}
+
+#[test]
+fn an_earlier_files_namespace_holding_the_residual_takes_the_head_from_a_union_case_or_an_evicting_type()
+ {
+    // FCS-probed: a same-file union's case, and a static member of a type
+    // that evicted the value `Proj` from the unqualified slot, each lose
+    // `Proj.Leaf` to the earlier file's `namespace Proj`.
+    let src0 = "namespace Proj\ntype Leaf () = class end\n";
+    let src1 = "module M\ntype Proj =\n    | Leaf\n    | Other\nlet v = Proj.Leaf\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert_defers_at(proj.file(1), src1, nth(src1, "Proj.Leaf", 0));
+    let src1 = "module M\nlet Proj = 0\ntype Proj () =\n    static member Leaf (x : 'a) = 0\nlet v = Proj.Leaf ()\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert_defers_at(proj.file(1), src1, nth(src1, "Proj.Leaf", 0));
+}
+
+#[test]
+fn a_namespace_lacking_or_out_of_reach_of_the_residual_leaves_the_qualifier_to_the_type() {
+    // The control: the earlier file's `namespace Proj` holds a type of
+    // another name, so it lacks `Leaf` and the same-file member commits.
+    let src0 = "namespace Proj\ntype Other () = class end\n";
+    let src1 = "module M\ntype Proj =\n    static member Leaf (x : 'a) = 0\nlet v = Proj.Leaf ()\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let rf = proj.file(1);
+    assert_def_at(rf, src1, nth(src1, "Proj.Leaf", 0), nth(src1, "Leaf", 0));
+    // And a namespace holding `Leaf` that the head cannot reach (not opened)
+    // does not contest either.
+    let src0 = "namespace A.Proj\ntype Leaf () = class end\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let rf = proj.file(1);
+    assert_def_at(rf, src1, nth(src1, "Proj.Leaf", 0), nth(src1, "Leaf", 0));
+    // Nor does one under an ancestor of the enclosing namespace, whose
+    // contents FCS does not bring into scope (`namespace A.B` does not open
+    // `A`).
+    let src1 = "namespace A.B\ntype Proj =\n    static member Leaf (x : 'a) = 0\nmodule U =\n    let v = Proj.Leaf ()\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let rf = proj.file(1);
+    assert_def_at(rf, src1, nth(src1, "Proj.Leaf", 0), nth(src1, "Leaf", 0));
+}

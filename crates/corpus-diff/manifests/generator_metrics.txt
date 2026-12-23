@@ -32,6 +32,7 @@ decline_census.assembly.by_cause.earlier_type_opened_over
 decline_census.assembly.by_cause.earlier_type_outside_namespace
 decline_census.assembly.by_cause.entity_attributed
 decline_census.assembly.by_cause.global_marker_head
+decline_census.assembly.by_cause.head_container_holds_residual
 decline_census.assembly.by_cause.head_slot_unordered
 decline_census.assembly.by_cause.implicit_surface_unfolded
 decline_census.assembly.by_cause.in_file_arity_mismatch
@@ -243,6 +244,12 @@ decline_census.assembly.by_pair.global_marker_head.implicit_open
 decline_census.assembly.by_pair.global_marker_head.pre_walk
 decline_census.assembly.by_pair.global_marker_head.root
 decline_census.assembly.by_pair.global_marker_head.whole_walk
+decline_census.assembly.by_pair.head_container_holds_residual.enclosing_namespace
+decline_census.assembly.by_pair.head_container_holds_residual.explicit_open
+decline_census.assembly.by_pair.head_container_holds_residual.implicit_open
+decline_census.assembly.by_pair.head_container_holds_residual.pre_walk
+decline_census.assembly.by_pair.head_container_holds_residual.root
+decline_census.assembly.by_pair.head_container_holds_residual.whole_walk
 decline_census.assembly.by_pair.head_slot_unordered.enclosing_namespace
 decline_census.assembly.by_pair.head_slot_unordered.explicit_open
 decline_census.assembly.by_pair.head_slot_unordered.implicit_open
@@ -519,6 +526,7 @@ decline_census.project.by_cause.earlier_type_opened_over
 decline_census.project.by_cause.earlier_type_outside_namespace
 decline_census.project.by_cause.entity_attributed
 decline_census.project.by_cause.global_marker_head
+decline_census.project.by_cause.head_container_holds_residual
 decline_census.project.by_cause.head_slot_unordered
 decline_census.project.by_cause.implicit_surface_unfolded
 decline_census.project.by_cause.in_file_arity_mismatch
@@ -730,6 +738,12 @@ decline_census.project.by_pair.global_marker_head.implicit_open
 decline_census.project.by_pair.global_marker_head.pre_walk
 decline_census.project.by_pair.global_marker_head.root
 decline_census.project.by_pair.global_marker_head.whole_walk
+decline_census.project.by_pair.head_container_holds_residual.enclosing_namespace
+decline_census.project.by_pair.head_container_holds_residual.explicit_open
+decline_census.project.by_pair.head_container_holds_residual.implicit_open
+decline_census.project.by_pair.head_container_holds_residual.pre_walk
+decline_census.project.by_pair.head_container_holds_residual.root
+decline_census.project.by_pair.head_container_holds_residual.whole_walk
 decline_census.project.by_pair.head_slot_unordered.enclosing_namespace
 decline_census.project.by_pair.head_slot_unordered.explicit_open
 decline_census.project.by_pair.head_slot_unordered.implicit_open

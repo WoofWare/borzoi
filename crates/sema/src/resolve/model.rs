@@ -3444,6 +3444,13 @@ pub enum DeclineCause {
     /// scope: FCS tries same-named types fewest-generic-parameters first, so
     /// the latest declaration of the name need not be the one it binds (#323).
     QualifierArityNamesake,
+    /// A same-file type qualifying a member or case in an expression
+    /// (`T.M`, `T.Case`) where an earlier file's namespace or module named
+    /// `T`, at a completion the head reaches, exports a type named `M`: FCS
+    /// asks every module or namespace of the head's name for the rest of the
+    /// path before any type, so `T.M` names that type (its constructor), for
+    /// which sema has no target (#1415).
+    HeadContainerHoldsResidual,
     /// A type-qualified case (`U.Case`) whose union type may carry an
     /// error-level attribute (`CaseAttributes::on_type`): FCS checks each
     /// type on a qualified path while resolving it, and such an attribute
@@ -3625,6 +3632,7 @@ impl DeclineCause {
         DeclineCause::HeadSlotUnordered,
         DeclineCause::EarlierBlockRootType,
         DeclineCause::QualifierArityNamesake,
+        DeclineCause::HeadContainerHoldsResidual,
         DeclineCause::CaseTypeAttributed,
         DeclineCause::EntityAttributed,
         DeclineCause::CaseQualifierHead,
@@ -3697,6 +3705,7 @@ impl DeclineCause {
             DeclineCause::HeadSlotUnordered => "head_slot_unordered",
             DeclineCause::EarlierBlockRootType => "earlier_block_root_type",
             DeclineCause::QualifierArityNamesake => "qualifier_arity_namesake",
+            DeclineCause::HeadContainerHoldsResidual => "head_container_holds_residual",
             DeclineCause::CaseTypeAttributed => "case_type_attributed",
             DeclineCause::EntityAttributed => "entity_attributed",
             DeclineCause::CaseQualifierHead => "case_qualifier_head",
