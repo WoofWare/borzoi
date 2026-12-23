@@ -494,8 +494,17 @@ impl Serialize for HoverTypeCensus {
 
 /// The paragraph `handlers/hover.rs` writes in place of a referenced-assembly
 /// member's types, and why it withholds them.
+///
+/// The hover writes that paragraph directly after the context line, so it is
+/// the third paragraph (head, context, withheld) and is read from there
+/// alone: the later ones (provenance, an Obsolete or Experimental banner)
+/// carry free text from metadata, which can hold the marker or a reason's
+/// words.
 pub fn assembly_withheld(body: &str) -> Option<Withheld> {
-    let (_, why) = body.split_once("Types not shown: ")?;
+    let why = body
+        .split("\n\n")
+        .nth(2)?
+        .strip_prefix("Types not shown: ")?;
     Some(if why.contains("drops units of measure") {
         Withheld::Measures
     } else if why.contains("group into curried arguments") {
@@ -918,10 +927,8 @@ mod tests {
             assembly_withheld(&format!("{before}Types not shown: for a new reason.")),
             Some(Withheld::AssemblyOther)
         );
-        // The reason is read from the first marker on: a later paragraph
-        // that repeats the marker does not move where reading starts. Where
-        // it ends is not checked here: the reading runs to the end of the
-        // body (#1644).
+        // A later paragraph that repeats the marker does not move where
+        // reading starts.
         let (measures, _) = WITHHELD_PARAGRAPHS[0];
         assert_eq!(
             assembly_withheld(&format!(
@@ -930,6 +937,39 @@ mod tests {
             Some(Withheld::Measures)
         );
         assert_eq!(assembly_withheld("`member D: int`\n\nin `M`"), None);
+    }
+
+    /// The reason is read from the withheld paragraph alone: a later
+    /// paragraph's words neither change it nor make a shown signature count
+    /// as withheld.
+    #[test]
+    fn a_later_paragraph_does_not_change_the_reason() {
+        let before = "`member D`\n\nin `M`\n\n";
+        let (groups, _) = WITHHELD_PARAGRAPHS[1];
+        assert_eq!(
+            assembly_withheld(&format!(
+                "{before}{groups}\n\nfrom M v1.0.0.0\n\n\
+                 ⚠ Obsolete: Types not shown: drops units of measure"
+            )),
+            Some(Withheld::ArgGroups)
+        );
+        assert_eq!(
+            assembly_withheld(
+                "`member D: int`\n\nin `M`\n\nfrom M v1.0.0.0\n\n\
+                 ⚠ Obsolete: Types not shown: see the guide"
+            ),
+            None
+        );
+        // An Obsolete message is free text whose blank lines are kept, so it
+        // can begin a paragraph with the marker itself.
+        assert_eq!(
+            assembly_withheld(
+                "`member D: int`\n\nin `M`\n\nfrom M v1.0.0.0\n\n\
+                 ⚠ Obsolete: see\n\nTypes not shown: they are read from the compiled \
+                 signature, which drops units of measure"
+            ),
+            None
+        );
     }
 
     /// A type as data, so the test knows its structure apart from what the
