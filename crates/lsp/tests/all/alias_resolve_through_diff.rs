@@ -863,6 +863,7 @@ pub(crate) fn agrees(
         full_name: u.full_name.clone().unwrap_or_default(),
         leaf: u.leaf.clone(),
         kind: u.kind.clone(),
+        value_kind: u.value_kind,
         is_constructor: u.is_constructor,
         structural: u.structural.clone(),
     };
