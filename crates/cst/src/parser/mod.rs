@@ -1167,7 +1167,8 @@ pub struct LexicalDiagnostics {
 
 /// The lexer-level diagnostics a parse reports beside its tree, scanned off
 /// the raw table: the FS1161 tab errors (`tab_diagnostics`), the FS1141
-/// suffixed-identifier errors (`ident_suffix_diagnostics`), the
+/// suffixed-identifier errors (`ident_suffix_diagnostics`), the errors over
+/// FCS's offside-token words (`offside_keyword_diagnostics`), the
 /// operator-character errors (`operator_char_diagnostics`), the FS3909
 /// misplaced-`#:` errors (`colon_directive_diagnostics`) and the FS1156
 /// malformed numeric literals (`malformed_numeric_diagnostics`), and the FS0046
@@ -1176,6 +1177,7 @@ pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> LexicalD
     let errors = [
         tab_diagnostics(source, raw_tokens),
         ident_suffix_diagnostics(raw_tokens),
+        offside_keyword_diagnostics(raw_tokens),
         operator_char_diagnostics(raw_tokens),
         colon_directive_diagnostics(source, raw_tokens),
         malformed_numeric_diagnostics(raw_tokens),
@@ -1379,6 +1381,23 @@ fn ident_suffix_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
         }
     }
     out
+}
+
+/// An error over each of FCS's `__token_*` words ([`Token::OffsideKeyword`]),
+/// which FCS lexes as the offside or grammar token it names. No source can use
+/// one where the grammar takes that token in a way we model, so each is
+/// reported here, whatever the productions recover to.
+fn offside_keyword_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
+    (0..raw_tokens.len())
+        .filter(|&i| raw_tokens.kind(i) == RawKind::Lexed(TokenKind::OffsideKeyword))
+        .map(|i| ParseError {
+            message: format!(
+                "'{}' is the compiler's own offside token and cannot be used in source",
+                raw_tokens.text(i)
+            ),
+            span: raw_tokens.span(i),
+        })
+        .collect()
 }
 
 /// FCS's `checkExprOp` (`lex.fsl:110`): an operator lexeme containing `:` or

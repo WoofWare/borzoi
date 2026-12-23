@@ -192,6 +192,9 @@ fn classify(token: &Token<'_>) -> Option<Hl> {
         // and fall to the no-lexical-highlight arm below, matching FCS, which
         // hands the parser an `IDENT` for them; see `crate::lexer::RESERVED_IDENTS`.)
         KeywordString(_) => Hl::Keyword,
+        // FCS's `__token_*` words, which it lexes as the offside token each
+        // names.
+        OffsideKeyword(_) => Hl::Keyword,
 
         LineComment | BlockComment => Hl::Comment,
 
@@ -550,6 +553,13 @@ mod tests {
             out.push((line, start, t.length, t.token_type));
         }
         out
+    }
+
+    /// FCS's `__token_*` words are keywords, as its lexer reads them.
+    #[test]
+    fn classifies_an_offside_keyword_as_a_keyword() {
+        let toks = decode(&semantic_tokens("__token_ODO\n"));
+        assert_eq!(toks, vec![(0, 0, 11, Hl::Keyword.index())]);
     }
 
     #[test]

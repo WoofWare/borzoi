@@ -221,3 +221,31 @@ fn a_glued_suffix_is_part_of_the_identifier_and_reports_fs1141() {
         vec![]
     );
 }
+
+/// FCS's `__token_*` words are its offside tokens, which no source can use:
+/// every use is a parse error over the word, which the lexical scan reports
+/// whatever the productions recover to.
+#[test]
+fn an_offside_keyword_is_an_error_over_the_word() {
+    let lexical = |source: &str| -> Vec<std::ops::Range<usize>> {
+        parse(source)
+            .errors
+            .into_iter()
+            .filter(|e| e.message.starts_with("'__token_"))
+            .map(|e| e.span)
+            .collect()
+    };
+    assert_eq!(lexical("let __token_ODO = 1\n"), vec![4..15]);
+    assert_eq!(lexical("let x = __token_OEND\n"), vec![8..20]);
+    assert_eq!(lexical("let x = f __token_constraint 1\n"), vec![10..28]);
+    // No token in a comment, in dead code, or in a condition, where FCS
+    // reports nothing either.
+    for source in [
+        "let x = 1 // __token_ODO\n",
+        "#if FOO\nlet __token_ODO = 1\n#endif\n",
+        "#if __token_ODO\nlet x = 1\n#endif\n",
+        "let ``__token_ODO`` = 1\n",
+    ] {
+        assert_eq!(parse(source).errors, vec![], "{source:?}");
+    }
+}
