@@ -109,8 +109,9 @@ again), so a value whose worlds agree is *committed determinate*, not degraded.
   The walk commits exactly then: `unix_adjustment_rewrites` asks
   `path_fixup::unix_path_probe` (`.`/`..` hit; an absolute segment is probed
   through `observed`), and declines the import otherwise. The pieces'
-  decisions are not modelled; `sdk_import_project_path_diff` runs MSBuild from
-  three working directories and holds every commit to all of them.
+  decisions are not modelled; `sdk_import_project_path_diff` holds the served
+  walk to MSBuild started in the project's folder, and the walk given each of
+  three starts to MSBuild started there.
 - **Expansions** (#987) — `properties::substitute` adjusts each piece (a
   literal run, a reference's value) and then the whole value, as MSBuild's
   `SpanBasedConcatenator` and `ExpandIntoStringLeaveEscaped` do
