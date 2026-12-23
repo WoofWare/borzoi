@@ -4039,8 +4039,8 @@ impl<'a> Resolver<'a> {
             // resolved (relative to the enclosing namespace / opens, following
             // module abbreviations) and look the value up under it — same-file or an
             // earlier Compile-order file. FCS reports the value use spanning the
-            // whole dotted path; the module qualifier segments are left `Deferred`
-            // (no module-as-def model).
+            // whole dotted path; a module qualifier segment names this file's
+            // module where it declares one, and is left `Deferred` otherwise.
             //
             // Both guards apply. `!opaque_value_open`: an opaque open could shadow
             // the head with a value, making `head.rest` member access, not a module

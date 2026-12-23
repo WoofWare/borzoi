@@ -1856,6 +1856,24 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Intern the named module at `path` whose header's last identifier is
+    /// `name` ([`DefKind::Module`]), the definition its header names and a
+    /// same-file path's segments resolve to. Interned with the module's own
+    /// attributes in scope ([`OpenScope::attributed_module`]), so the def is
+    /// filed under it; a path whose item sits behind such a module names no
+    /// segment ([`Resolver::same_file_modules_named`](super::state::Resolver)).
+    pub(super) fn define_module(&mut self, name: &SyntaxToken, path: PathId) {
+        let def = Def::from_token(self.assemblies.names(), name, DefKind::Module);
+        let range = def.range;
+        let id = self.intern(def);
+        self.record(range, Resolution::Local(id));
+        self.index
+            .module_defs
+            .entry(path)
+            .and_modify(|d| *d = None)
+            .or_insert(Some(id));
+    }
+
     /// Resolve a nested `module M = …` (parser phase 8.4) by descending into its
     /// body with its own lexical scope. Its top-level bindings become exports
     /// qualified by the full path (`["Demo", "Calc", "x"]`), so a cross-file
@@ -1872,23 +1890,6 @@ impl<'a> Resolver<'a> {
     /// member — the `assembly_path_records` soundness tripwire. An exported
     /// value resolves first (via `lookup_qualified_path`) before that check runs,
     /// so the shadow never suppresses a resolution it should make.
-    /// Intern the named module at `path` whose header's last identifier is
-    /// `name` ([`DefKind::Module`]), the definition its header names and a
-    /// same-file path's segments resolve to. Called with the module's own
-    /// attributes in scope ([`OpenScope::attributed_module`]), so a use
-    /// outside a module that may carry an error-level attribute declines it.
-    pub(super) fn define_module(&mut self, name: &SyntaxToken, path: PathId) {
-        let def = Def::from_token(self.assemblies.names(), name, DefKind::Module);
-        let range = def.range;
-        let id = self.intern(def);
-        self.record(range, Resolution::Local(id));
-        self.index
-            .module_defs
-            .entry(path)
-            .and_modify(|d| *d = None)
-            .or_insert(Some(id));
-    }
-
     pub(super) fn nested_module(&mut self, nm: &NestedModuleDecl) {
         let Some(li) = nm.long_id() else {
             return;

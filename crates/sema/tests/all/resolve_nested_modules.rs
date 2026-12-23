@@ -241,11 +241,13 @@ fn a_nested_modules_segment_resolves_to_its_header() {
     assert_eq!(top.kind, borzoi_sema::DefKind::Module);
 }
 
-/// A namespace segment declines: only a module is a definition.
+/// A namespace segment declines: only a module is a definition. A second
+/// namespace of the file reaches the first's module through the namespace;
+/// the module segment names the module (the control), the namespace's none.
 #[test]
 fn a_namespace_segment_declines() {
-    let src =
-        "namespace Acme\nmodule Inner =\n    let v = 1\nmodule Use =\n    let q = Acme.Inner.v\n";
+    let src = "namespace Acme\nmodule Inner =\n    let v = 1\nnamespace Other\nmodule Use =\n    let q = Acme.Inner.v\n";
+    assert_use(src, "Inner", 1, 0);
     let rf = resolve(src);
     let at = rf.resolution_at(nth(src, "Acme", 1));
     assert!(
