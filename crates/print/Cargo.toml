@@ -9,3 +9,7 @@ borzoi-cst.workspace = true
 
 [dev-dependencies]
 borzoi-oracle-harness.workspace = true
+# Parses `src/tree.rs` for the functions that can refuse
+# (`tests/all/refusals.rs`).
+quote.workspace = true
+syn.workspace = true

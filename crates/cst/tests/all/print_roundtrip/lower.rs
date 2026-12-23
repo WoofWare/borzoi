@@ -1506,7 +1506,7 @@ fn as_alias<V: Version>(p: &NormalisedPat) -> L<AsAlias<V>> {
         return decline("pat: a pattern after `as` before F# 6");
     };
     // `AliasPat::new` refuses only what `VarName::new` took above.
-    let alias = AliasPat::new(gate, p).map_err(|_| Decline("pat: an alias the tree refuses"))?;
+    let alias = AliasPat::new(gate, p).expect("an alias `VarName::new` did not take");
     Ok(AsAlias::Pat(alias))
 }
 

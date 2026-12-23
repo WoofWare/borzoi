@@ -879,8 +879,8 @@ fn pat_raw<V: Version>(
             .boxed(),
     ));
     // Both sides of `|` bind the same names at the same types, in shapes and
-    // orders of their own ([`reshaped`]); the tree refuses one of them bound
-    // beside the or-pattern too.
+    // orders of their own ([`reshaped`]); the generator's rules keep out one
+    // of them bound beside the or-pattern too, which F# refuses (FS0038).
     if binds {
         let (t, s) = (ty.clone(), sc.clone());
         alts.push((
@@ -3050,7 +3050,7 @@ pub fn bindings<V: Version>(
 ) -> BoxedStrategy<(LetBindings<V>, Vec<Var>)> {
     let s = sc.clone();
     // Two bindings of a recursive group may share a name, and one pattern may
-    // bind a name twice, which the tree refuses.
+    // bind a name twice, which F# refuses and the generator's rules keep out.
     let one = move || binding::<V>(&s, d, module_level);
     let outer = sc.clone();
     prop_oneof![

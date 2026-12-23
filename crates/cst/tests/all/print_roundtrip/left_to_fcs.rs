@@ -1,10 +1,13 @@
-//! What F# says of each program the tree refuses, beside what the tree says.
+//! What F# says of each program a refusal could concern, beside what the
+//! tree says.
 //!
-//! The tree's constructors refuse some trees because F#'s checker would
-//! refuse the program they print, and some because the printing would read
-//! back as another tree or as another program. This table pins, for a closed
-//! list of F# texts ([`rows`]), one row per cause of a refusal and per
-//! witness of an issue about one, these facts at every language version:
+//! The tree refuses only where a printing would read back as another tree
+//! or as another program, or (a statement alone) where F# accepts a program
+//! in a form the printer cannot write (`crates/print/AGENTS.md`, "What the
+//! tree refuses"); what F#'s checker refuses, the tree holds and the checker
+//! reports. This table pins, for a closed list of F# texts ([`rows`]), one
+//! row per cause F#'s checker or the tree refuses and per witness of an
+//! issue about one, these facts at every language version:
 //!
 //! - `text`: whether FCS parses the text, and if so the codes of the errors
 //!   its checker reports in it, or `accepted`;
@@ -22,13 +25,12 @@
 //! class or an active pattern: those are its `prelude`, which FCS checks
 //! before the text and the printing alike, and which is not lowered.
 //!
-//! The `ours` column is the lowering's, and the lowering checks some causes
-//! itself before the tree's constructor sees them: it sets a namespace's
-//! values aside, drops a recursive group's misplaced `open` and its mutable or
-//! pattern `let`, and a parenthesised `_` in one, reads a list of plain
+//! The `ours` column is the lowering's, and the lowering reads two causes
+//! before the tree's constructor sees them: it reads a list of plain
 //! elements as [`borzoi_print::tree::ListBody::Elements`] and an alias of one
-//! name as a variable. Those rows pin what FCS says of the cause, and move
-//! when the lowering's check goes, not when the constructor's does alone.
+//! name as a variable, as the printing of the tree reads back. Those rows pin
+//! what FCS says of the cause, and move when the lowering's reading goes, not
+//! when the constructor's refusal does alone.
 //!
 //! [`ours_match_the_manifest`] computes the `ours` column alone, without FCS,
 //! so a change to the tree can be iterated on against the pinned column;
@@ -182,11 +184,11 @@ const STATEMENT_FORMS: &[(&str, &str, &str, &str, &str)] = &[
     ("( * )", "( * )", "( * )", "(int -> int -> int)", "( * )"),
 ];
 
-/// The table: one row for each cause of a refusal in the tree, and each
-/// witness of the issues about them.
+/// The table: one row for each cause F#'s checker or the tree refuses, and
+/// each witness of the issues about them.
 fn rows() -> Vec<Row> {
     let mut rows = vec![
-        // DeclRefusal, each variant (`decl_refusal_row` names its row).
+        // What F#'s checker refuses of a declaration list, a row each.
         row("DuplicateTypar", "type T<'a, 'a> = | A of 'a\n"),
         row("UnusedTypar", "type T<'a> = int\n"),
         row(
