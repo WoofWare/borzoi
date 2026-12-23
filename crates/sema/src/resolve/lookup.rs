@@ -3843,7 +3843,10 @@ impl<'a> Resolver<'a> {
         // binds `module Color / let Red = 99` from an earlier file over the
         // same-file type (probes M13/M14 of `docs/project-type-member-plan.md`,
         // the r13 module-namespace rule cross-file), so a contested head stands
-        // down and the qualified-value path below resolves it.
+        // down and the qualified-value path below resolves it. Nor an earlier
+        // file's namespace or module of the head's name that holds a type named
+        // `Red`: FCS asks it before any type, so the path names that type and
+        // the use declines ([`Self::head_container_holds_earlier_type`]).
         // (`type_case_path` already declines when a nested module shadows the head,
         // or for a multi-segment / non-enum path.)
         // Skipped while an opaque/unmodelled open is in scope: a plain `open
@@ -3894,6 +3897,14 @@ impl<'a> Resolver<'a> {
                 _ => head_is_value,
             };
             if !value_takes_qualifier {
+                if self.head_container_holds_earlier_type(first, case_seg) {
+                    self.defer_with_cause(
+                        first.fcs_range(),
+                        segments,
+                        DeclineSite::pre_walk(DeclineCause::HeadContainerHoldsResidual),
+                    );
+                    return;
+                }
                 let type_pos = Self::reached_type_slot_pos(
                     reach,
                     u32::from(self.out.defs[type_id].range.start()),
@@ -3980,6 +3991,9 @@ impl<'a> Resolver<'a> {
                 takes.and_then(
                     |()| match self.reached_type_contested(head, reach, type_pos) {
                         Some(cause) => Err(cause),
+                        None if self.head_container_holds_earlier_type(first, member_seg) => {
+                            Err(DeclineCause::HeadContainerHoldsResidual)
+                        }
                         None if self.lower_arity_namesake_possible(head, type_id, None) => {
                             Err(DeclineCause::QualifierArityNamesake)
                         }
@@ -7528,9 +7542,13 @@ impl<'a> Resolver<'a> {
         // deliberately absent, because standing down is not a defer here
         // (the fall-through can EMIT through the cross-file machinery), so
         // over-inclusion produces wrong targets or lost resolutions:
-        // - NAMESPACES cannot own a 2-segment *expression* residual at all
-        //   (values never live directly under one) — FCS backtracks to the
-        //   lexical type (probe M18, codex round 4).
+        // - NAMESPACES do not contest: one holds no value for a 2-segment
+        //   *expression* residual (values never live directly under one), and
+        //   FCS backtracks past it to the lexical type (probe M18, codex
+        //   round 4). One that holds a *type* of the residual's name does
+        //   take the path, and the emits decline for it instead
+        //   ([`Self::head_container_holds_earlier_type`]), since standing
+        //   down here could commit an earlier file's case.
         // - The conflated name-shadow set holds cross-file TYPES (via
         //   `namespace global` even at root completions) — a cross-file
         //   type never outranks the lexical type (the CF12/CF13 principle;
@@ -7604,6 +7622,54 @@ impl<'a> Resolver<'a> {
         #[cfg(test)]
         self.check_head_contested(head, residual, contested);
         contested
+    }
+
+    /// Whether an earlier file exports a **type** named `residual` directly
+    /// under a namespace or module named `head` at a completion the bare head
+    /// reaches: the root, an enclosing container whose contents are in scope
+    /// ([`Self::container_prefix_in_scope`]), or an explicit `open`. In an
+    /// expression FCS asks every module or namespace of the head's name for
+    /// the rest of the path before any type of that name, so such a type
+    /// takes `head.residual` from a same-file type's member or case (#1415).
+    /// The ids are read through the name table, so the check allocates
+    /// nothing however deep the containers nest.
+    ///
+    /// A type FCS cannot see from here (a `private` one, or one a signature
+    /// hides) is not told apart, so the use declines where FCS reads on to
+    /// the same-file type. Only earlier files' types are asked: a referenced assembly's
+    /// namespace, this file's own namespace blocks and an earlier file's
+    /// exception or value at the path are not.
+    fn head_container_holds_earlier_type(
+        &self,
+        head: &SyntaxToken,
+        residual: &SyntaxToken,
+    ) -> bool {
+        let names = self.assemblies.names();
+        let (Some(head), Some(residual)) = (
+            names.lookup(&id_text(head)),
+            names.lookup(&id_text(residual)),
+        ) else {
+            return false;
+        };
+        let holds = |prefix: PathId| {
+            names
+                .child(prefix, head)
+                .and_then(|container| names.child(container, residual))
+                .is_some_and(|path| {
+                    self.preceding
+                        .exported_type_by_id(names, Some(path))
+                        .is_some()
+                })
+        };
+        let path = &self.lexical.container_path;
+        (0..=path.len())
+            .filter(|&k| self.container_prefix_in_scope(k))
+            .any(|k| holds(path.prefix_id(k)))
+            || self
+                .scope
+                .explicit_open_prefixes
+                .iter()
+                .any(|open| holds(open.id))
     }
 
     /// The emit target for member `name` of the type `ty` declared in
