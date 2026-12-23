@@ -1061,8 +1061,8 @@ fn respelled_value_is_invariant(
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         (a, b) => a == b,
     };
-    let theirs = oracle.expand(&format!("|{value}|"), props);
-    let theirs_respelt = oracle.expand(&format!("|{respelt}|"), &respelt_props);
+    let theirs = oracle.expand_held(&format!("|{value}|"), props);
+    let theirs_respelt = oracle.expand_held(&format!("|{respelt}|"), &respelt_props);
     assert!(
         same_modulo_case(&theirs, &theirs_respelt),
         "the respeller changed MSBuild's answer, so it flipped a letter MSBuild reads \
@@ -1233,7 +1233,7 @@ fn tfm_intrinsic_sweep() {
                             continue;
                         };
                         exact += 1;
-                        let theirs = oracle.expand(&format!("|{value}|"), &props);
+                        let theirs = oracle.expand_held(&format!("|{value}|"), &props);
                         let theirs = theirs.as_deref().map(|t| {
                             t.strip_prefix('|')
                                 .and_then(|t| t.strip_suffix('|'))
@@ -1313,7 +1313,7 @@ fn get_file_name_without_extension_sweep() {
                 continue;
             };
             exact += 1;
-            let theirs = oracle.expand(&format!("|{value}|"), &props);
+            let theirs = oracle.expand_held(&format!("|{value}|"), &props);
             let theirs = theirs.as_deref().map(|t| {
                 t.strip_prefix('|')
                     .and_then(|t| t.strip_suffix('|'))
@@ -1412,4 +1412,52 @@ fn whitespace_variant_sweep_soak() {
     let mut rng = SplitMix64(seed);
     let census = whitespace_variant_sweep(&mut oracle, &mut rng, cases);
     eprintln!("property-body whitespace-variant soak: {census:?}");
+}
+
+/// The sweeps' oracle method hands MSBuild a property as the value a
+/// [`PropertyMap`] holds: a `$(…)` in it is text, as `substitute` treats it,
+/// where [`Oracle::expand`] writes it as a document would and MSBuild expands
+/// it.
+#[test]
+fn a_held_value_reaches_msbuild_as_text() {
+    let props = vec![("V".to_owned(), "a$(NoSuch)b".to_owned())];
+    let expression = "|$(V)|";
+    let ours = ours(expression, &props);
+    assert_eq!(ours.as_deref(), Some("|a$(NoSuch)b|"));
+    let mut oracle = Oracle::spawn();
+    assert_eq!(
+        oracle.expand_held(expression, &props).as_deref(),
+        ours.as_deref()
+    );
+    assert_eq!(
+        oracle.expand(expression, &props).as_deref(),
+        Some("|ab|"),
+        "a property written as a document writes it is evaluated"
+    );
+}
+
+/// A held value made only of whitespace reaches MSBuild as the value MSBuild
+/// holds when it computed that whitespace itself, not as a body it collapses
+/// to `""`: every read of it agrees with a read of the computed one.
+#[test]
+fn a_held_whitespace_value_reaches_msbuild_as_itself() {
+    let mut oracle = Oracle::spawn();
+    let reads = [
+        "|$(W)|",
+        "|$(W.Length)|",
+        "|$(W.Trim().Length)|",
+        "|$(W.Replace(' ', 'x'))|",
+        "|$([System.IO.Path]::GetFileNameWithoutExtension($(W)))|",
+        "|$([MSBuild]::ValueOrDefault($(W), 'd'))|",
+    ];
+    for held in [" ", "  ", "\t", " \n ", "\r\n"] {
+        let computed = format!("$([System.String]::Concat('{held}', ''))");
+        for read in reads {
+            let theirs_held = oracle.expand_held(read, &[("W".to_owned(), held.to_owned())]);
+            let theirs_computed = oracle.expand(read, &[("W".to_owned(), computed.clone())]);
+            assert_eq!(theirs_held, theirs_computed, "{read} with W = {held:?}");
+        }
+        let plain = oracle.expand_held("|$(W)|", &[("W".to_owned(), held.to_owned())]);
+        assert_eq!(plain, Some(format!("|{held}|")), "W = {held:?}");
+    }
 }

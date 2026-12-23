@@ -22,28 +22,12 @@ use borzoi_msbuild::test_support::{Issue, PropertyMap, substitute};
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 use common::{Oracle, SplitMix64};
 
-/// The hostile values [`version_to_string_sweep`] does not draw. The oracle's
-/// `expand` op writes each property as a property body, which MSBuild
-/// evaluates, so a value holding a `$(…)` reaches MSBuild expanded and the
-/// walk's property table as text: the two sides would grade different inputs
-/// (#1227).
-const EXCLUDED: &[(Dimension, &str)] = &[
-    (
-        Dimension::OverwrittenLater,
-        "the sweep expands one expression against a property table, where no later write puts \
+/// The hostile values [`version_to_string_sweep`] does not draw.
+const EXCLUDED: &[(Dimension, &str)] = &[(
+    Dimension::OverwrittenLater,
+    "the sweep expands one expression against a property table, where no later write puts \
          a value back",
-    ),
-    (
-        Dimension::SelfSetProperty,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-    (
-        Dimension::ReadsTheBuild,
-        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
-         property table holds as text, so the two sides would grade different inputs (#1227)",
-    ),
-];
+)];
 
 /// The plain version the hostile values are rendered around: the SDK's own
 /// shape.
@@ -301,7 +285,7 @@ fn version_to_string_sweep() {
                     }
                 };
                 exact += 1;
-                let theirs = oracle.expand(&format!("|{value}|"), &props);
+                let theirs = oracle.expand_held(&format!("|{value}|"), &props);
                 let theirs = theirs.as_deref().map(|t| {
                     t.strip_prefix('|')
                         .and_then(|t| t.strip_suffix('|'))
