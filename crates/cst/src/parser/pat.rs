@@ -1753,7 +1753,7 @@ impl<'src> Parser<'src> {
                 star_end.and_then(|end| self.next_non_trivia_raw_after(end)),
             )
         } else {
-            // The operator's last token: the range-step's name is two.
+            // The operator's last token: a two-token name's is its second.
             let op_last = self.filtered.pos()
                 + self
                     .paren_op_value_len_at(self.filtered.pos(), true)

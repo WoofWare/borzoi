@@ -4449,8 +4449,8 @@ impl<'src> Parser<'src> {
 
     /// How many filtered tokens spell the operator of the `( op )` at
     /// `lparen_pos` (see [`Self::paren_op_value_at`]), or `None` when there
-    /// is none there. One for every operator name but the range-step's
-    /// ([`Self::range_step_op_at`]), which is two.
+    /// is none there. One for every operator name but the two-token ones
+    /// ([`Self::two_token_op_name_at`]), which are two.
     pub(super) fn paren_op_value_len_at(
         &self,
         lparen_pos: usize,
@@ -4461,7 +4461,7 @@ impl<'src> Parser<'src> {
         {
             return None;
         }
-        let (op_len, op_end) = if let Some(end) = self.range_step_op_at(lparen_pos + 1) {
+        let (op_len, op_end) = if let Some(end) = self.two_token_op_name_at(lparen_pos + 1) {
             (2, end)
         } else {
             let Some((Ok(FilteredToken::Raw(op)), op_span)) =
@@ -4485,26 +4485,38 @@ impl<'src> Parser<'src> {
         matches!(self.next_non_trivia_raw_after(op_end), Some(Token::RParen)).then_some(op_len)
     }
 
-    /// The end byte of the range-step operator's name at filtered index `idx`:
-    /// two `..` tokens with only spaces between them (FCS's `operatorName:
-    /// DOT_DOT DOT_DOT { ".. .." }`, `op_RangeStep`), or `None` when `idx`
-    /// starts no such pair.
+    /// The end byte of the two-token operator name at filtered index `idx`,
+    /// or `None` when `idx` starts none. FCS's `operatorName` has three:
+    /// the range-step's `DOT_DOT DOT_DOT` (`.. ..`, `op_RangeStep`) and the
+    /// quotation pairs `LQUOTE RQUOTE` (`<@ @>`, `op_Quotation`, and
+    /// `<@@ @@>`, `op_QuotationUntyped`), each spelt by FCS with one space
+    /// whatever separates the two tokens.
     ///
-    /// FCS takes any trivia between the two (a comment, too); a line break
-    /// inside the parentheses it rejects. Only spaces are taken here, so a
-    /// comment between the two `..`s is a parse error, recorded in
-    /// `docs/fcs-divergences.md`: the name is one token spanning both `..`s
+    /// Only a gap of one or more spaces is taken. FCS takes any trivia
+    /// between the two tokens (a comment, too), and for the quotation pair
+    /// a mismatched `<@ @@>` with an error; a line break inside the
+    /// parentheses it rejects. A comment between them, or a mismatched
+    /// quotation pair, is therefore a parse error here, recorded in
+    /// `docs/fcs-divergences.md`: the name is one token spanning both
     /// ([`Self::consume_paren_op_value`]), whose spelling `op_name` reads as
-    /// `op_RangeStep` only when what separates them is spaces.
-    fn range_step_op_at(&self, idx: usize) -> Option<usize> {
+    /// the operator only when what separates them is spaces.
+    fn two_token_op_name_at(&self, idx: usize) -> Option<usize> {
         let tokens = self.filtered.tokens();
         let (
-            Some((Ok(FilteredToken::Raw(Token::DotDot)), first)),
-            Some((Ok(FilteredToken::Raw(Token::DotDot)), second)),
+            Some((Ok(FilteredToken::Raw(left)), first)),
+            Some((Ok(FilteredToken::Raw(right)), second)),
         ) = (tokens.get(idx), tokens.get(idx + 1))
         else {
             return None;
         };
+        if !matches!(
+            (left, right),
+            (Token::DotDot, Token::DotDot)
+                | (Token::LQuote, Token::RQuote)
+                | (Token::LQuoteRaw, Token::RQuoteRaw)
+        ) {
+            return None;
+        }
         let gap = self.source.get(first.end..second.start)?;
         (!gap.is_empty() && gap.bytes().all(|b| b == b' ')).then_some(second.end)
     }
@@ -4579,18 +4591,19 @@ impl<'src> Parser<'src> {
     /// an `IDENT_TOK`, the same encoding the infix/prefix paths use
     /// ([`Parser::emit_infix_op_as_long_ident`]).
     ///
-    /// The range-step operator's two `..` tokens ([`Self::range_step_op_at`])
-    /// are one `IDENT_TOK` spanning both and the spaces between them, so the
-    /// path has one segment, spelt `.. ..` (with as many spaces as the source
-    /// has), and its range is FCS's ident range for it, which spans both `..`s.
+    /// A two-token operator name ([`Self::two_token_op_name_at`]: `.. ..`,
+    /// `<@ @>`, `<@@ @@>`) is one `IDENT_TOK` spanning both tokens and the
+    /// spaces between them, so the path has one segment, spelt with as many
+    /// spaces as the source has, and its range is FCS's ident range for it,
+    /// which spans both tokens.
     pub(super) fn consume_paren_op_value(&mut self) {
         self.bump_into(SyntaxKind::LPAREN_TOK);
-        if let Some(end) = self.range_step_op_at(self.filtered.pos()) {
+        if let Some(end) = self.two_token_op_name_at(self.filtered.pos()) {
             let (_, first) = self
                 .filtered
                 .tokens()
                 .get(self.filtered.pos())
-                .expect("range_step_op_at found a token here");
+                .expect("two_token_op_name_at found a token here");
             self.drain_raw_up_to(first.start);
             self.emit_text(SyntaxKind::IDENT_TOK, first.start..end);
             self.filtered.advance();

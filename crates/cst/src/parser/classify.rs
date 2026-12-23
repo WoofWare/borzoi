@@ -697,6 +697,9 @@ pub(super) fn raw_after_lparen_starts_expr(tok: &Token<'_>) -> bool {
 ///   start at the `&`'s end: `(&)` and `( &)` name it, `( & )` does not.
 /// * **`DotDot` (`..`) is included** — `(..)` is `op_Range`, but the
 ///   immediate-`)` check keeps `(..3)` an open-ended `IndexRange`.
+/// * The two-token names `.. ..`, `<@ @>` and `<@@ @@>` are not single
+///   tokens, so they are not here: [`super::Parser::paren_op_value_len_at`]
+///   recognises them as a pair.
 /// * `DotDotHat` (`..^`), single `Bar` (`|`), `QMarkQMark` (`??`) and
 ///   `ColonColon` (`::`) are **excluded** — FCS rejects `(..^)`, `(|)`, `(??)`
 ///   as operator-values, and `(::)` is the special cons form handled elsewhere.
