@@ -9220,9 +9220,39 @@ let private subExpressions (e: FSharpExpr) : FSharpExpr list =
     | TryWith(_, _, filter, _, _, _, _) -> filter :: e.ImmediateSubExpressions
     | _ -> e.ImmediateSubExpressions
 
+/// The type of a node of a typed tree, as an `Exprs` record holds it: as
+/// `renderTypeCanonical` renders it, but for a type FCS gives none of the
+/// shapes that renderer reads (no type definition, and no tuple, function,
+/// type parameter, abbreviation, anonymous record or measure). Such a type
+/// is one of two kinds. It is a union case's (FCS's `TType_ucase`), the type
+/// of a value proven to be of one case: a union's pattern match with fields
+/// makes one, and so do the members the compiler makes for a union, whose
+/// `this`, `obj` and `objTemp` read as values of it. Or it is the `forall`
+/// type (FCS's `TType_forall`) of a local generic function, which its
+/// definition's `TypeLambda` node and each `Value` node that uses it have.
+/// The renderer's fallback for these is FCS's display format, which writes a
+/// generic type as its declaration does (`'a node` for `type 'a node`,
+/// `node<'a>` for `type node<'a>`), so such a type is formatted here with its
+/// name first and its arguments in angle brackets, whatever the declaration's
+/// style, or `?` where FCS cannot format it. The format leaves out a union
+/// case's case, as the fallback did.
+let private exprCurrencyType (t: FSharpType) : string =
+    let shaped =
+        t.HasTypeDefinition
+        || t.IsTupleType
+        || t.IsFunctionType
+        || t.IsGenericParameter
+        || t.IsAbbreviation
+        || t.IsAnonRecordType
+        || t.IsMeasureType
+    if shaped then
+        renderTypeCanonical t
+    else
+        try t.Format(FSharpDisplayContext.Empty.WithPrefixGenericParameters()) with _ -> "?"
+
 /// Add the node `e` and every node under it to `into`.
 let rec private addExprCurrencies (into: TreeCurrencies) (e: FSharpExpr) : unit =
-    into.Exprs.Add(box {| Kind = classifyExpr e; Type = renderTypeCanonical e.Type |})
+    into.Exprs.Add(box {| Kind = classifyExpr e; Type = exprCurrencyType e.Type |})
     match e with
     | Call(_, m, _, _, arguments) -> into.Calls.Add(currencyCall e m arguments.Length)
     | NewObject(m, _, arguments) -> into.Calls.Add(currencyCall e m arguments.Length)
@@ -9398,6 +9428,9 @@ let rec private membersStaticStatedInstance (d: FSharpImplementationFileDeclarat
 ///     statically resolved one, an anonymous record's). So no record says
 ///     which of a declaration's type parameters a type holds: a generic
 ///     record whose two fields exchange their types answers as it did.
+///     An `Exprs` record's type that FCS gives no shape that renderer reads
+///     is formatted with its name before its arguments
+///     (`exprCurrencyType`), and its parameters keep FCS's names.
 ///   * A binder's constraints are the set `typarConstraints` gives:
 ///     `equality`, `comparison`, or `other` for every other kind, over all
 ///     the parameters of the binder's type, one parameter read for each

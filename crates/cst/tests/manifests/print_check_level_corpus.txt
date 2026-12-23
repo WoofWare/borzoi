@@ -697,7 +697,7 @@ tests/fsharp/core/samename/folder2/a.fs	same
 tests/fsharp/core/samename/folder2/b.fs	same
 tests/fsharp/core/signedtests/test.fs	same
 tests/fsharp/core/span/common-pre.fsx	same
-tests/fsharp/core/tlr/test.fsx	differ uses exprs
+tests/fsharp/core/tlr/test.fsx	differ uses
 tests/fsharp/core/topinit/flag_deterministic_init1.fs	same
 tests/fsharp/core/topinit/flag_deterministic_init10.fs	same
 tests/fsharp/core/topinit/flag_deterministic_init11.fs	same
