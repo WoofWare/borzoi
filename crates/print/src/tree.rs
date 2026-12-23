@@ -1279,9 +1279,10 @@ pub enum UseName<G: Gate> {
     Discard(G),
 }
 
-/// `let! p = e`, and any `and! q = f`. Their patterns share one set of
-/// names, so F#'s checker refuses one name bound twice among them (FS0038),
-/// and an or-pattern among them whose sides bind different names (FS0018).
+/// `let! p = e`, and any `and! q = f`, with any patterns. Their patterns
+/// share one set of names: a name bound twice among them (FS0038), or an
+/// or-pattern whose sides bind different names (FS0018), is the compiler's
+/// to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetBang<V: Version, K: Context> {
     gate: K::Bang,
@@ -1291,26 +1292,13 @@ pub struct LetBang<V: Version, K: Context> {
 }
 
 impl<V: Version, K: Context> LetBang<V, K> {
-    /// `let! pat = value` and `ands`, or why not and them back if F#'s
-    /// checker refuses their patterns.
-    #[allow(clippy::type_complexity)]
-    pub fn new(
-        gate: K::Bang,
-        pat: Pat<V>,
-        value: Expr<V>,
-        ands: Vec<AndBang<V>>,
-    ) -> Result<Self, (PatRefusal, Box<(Pat<V>, Expr<V>, Vec<AndBang<V>>)>)> {
-        match Bound::refusal(bound_apart(
-            std::iter::once(&pat).chain(ands.iter().map(|a| &a.pat)),
-            Counted::Bound,
-        )) {
-            Ok(()) => Ok(LetBang {
-                gate,
-                pat,
-                value,
-                ands,
-            }),
-            Err(why) => Err((why, Box::new((pat, value, ands)))),
+    /// `let! pat = value` and `ands`.
+    pub fn new(gate: K::Bang, pat: Pat<V>, value: Expr<V>, ands: Vec<AndBang<V>>) -> Self {
+        LetBang {
+            gate,
+            pat,
+            value,
+            ands,
         }
     }
 
@@ -1596,13 +1584,13 @@ pub enum Pat<V: Version> {
 }
 
 impl<V: Version> Pat<V> {
-    /// Adds every single name in `self` to `out`: each binds a variable unless
-    /// it resolves to a union case, an active pattern or a literal, which
+    /// Adds every single name in `self` to `out`, an active pattern's
+    /// expressions' included: each binds a variable unless it resolves to a
+    /// union case, an active pattern or a literal, or is an expression, which
     /// only name resolution can tell.
     ///
-    /// The walk keeps its own stack of what is left to read, as
-    /// [`bound_apart`] does, so the stack it needs does not grow with the
-    /// pattern's depth.
+    /// The walk keeps its own stack of what is left to read, so the stack it
+    /// needs does not grow with the pattern's depth (`tests/all/stack_bound.rs`).
     fn names(&self, out: &mut Vec<Ident>) {
         /// What is left to read, the next on top.
         enum Left<'a, V: Version> {
@@ -1766,235 +1754,17 @@ impl<V: Version> AliasPat<V> {
     }
 }
 
-/// Why the tree refuses the patterns of a site, which F#'s checker refuses.
-/// A site that has both is refused as [`PatRefusal::BoundTwice`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PatRefusal {
-    /// A name bound twice (FS0038).
-    BoundTwice,
-    /// An or-pattern whose two sides bind different names (FS0018).
-    SidesBindDifferently,
-}
-
-/// The names a pattern binds, and whether an or-pattern in it has sides
-/// binding different names ([`bound`]).
-struct Bound {
-    names: HashSet<Ident>,
-    sides_differ: bool,
-}
-
-impl Bound {
-    fn of(names: HashSet<Ident>) -> Self {
-        Bound {
-            names,
-            sides_differ: false,
-        }
-    }
-
-    /// The site's refusal for the names its patterns bind, if any.
-    fn refusal(bound: Result<Bound, Ident>) -> Result<(), PatRefusal> {
-        match bound {
-            Err(_) => Err(PatRefusal::BoundTwice),
-            Ok(b) if b.sides_differ => Err(PatRefusal::SidesBindDifferently),
-            Ok(_) => Ok(()),
-        }
-    }
-}
-
-/// Which single names of a pattern [`bound`] counts. A single name binds a
-/// variable unless name resolution finds a union case, an exception, an
-/// active pattern's case or a literal of that name, and FCS's parser asks
-/// name resolution only of a name starting with an upper-case letter.
-#[derive(Clone, Copy)]
-enum Counted {
-    /// The names that bind whatever is in scope: those not starting with a
-    /// capital every Unicode version agrees on
-    /// ([`crate::names::leads_stably_uppercase`]). Whether an upper-case one
-    /// binds is name resolution's business, as whether a name is bound at
-    /// all is.
-    Bound,
-}
-
-/// The names `pat` binds as `counted` reads them, or the first it binds
-/// twice, and whether an or-pattern in it has sides binding different names.
-/// Of the names that bind whatever is in scope ([`Counted::Bound`]), F#'s
-/// checker refuses one bound twice (FS0038) and two sides binding different
-/// ones (FS0018). Of a constructor's arguments only the last may bind: before
-/// it are an active pattern's arguments, expressions.
-///
-/// FCS keeps one set of names for a whole pattern, and an or-pattern's two
-/// sides each start from the set before it. So the parts of a pattern bind
-/// disjoint sets ([`bound_apart`]), and an or-pattern binds the union of its
-/// sides' sets, each side's checked against the parts around the or-pattern
-/// as the union is. FCS reports FS0018 when the two sides leave different
-/// sets (`TcPatOr`); where no name is bound twice, neither side binds a name
-/// the set before held, so that is when the sides' own sets differ.
-///
-/// Counting [`Counted::Bound`]'s names for FS0018 refuses what F# refuses
-/// whatever is in scope: a side's counted name binds in every scope, so sides
-/// counting different names differ in every scope (`(x | X)` binds `x` on the
-/// left and, on the right, `X` or nothing). Sides counting the same names
-/// leave the rest to name resolution: `(X | _)` differs only if nothing
-/// resolves `X`.
-/// A name with an uncertain or caseless initial is counted, which refuses
-/// `(Ā | _)` though `Ā` may be a literal F# reads as upper-case (#1457), and
-/// an active pattern's last argument is read as a pattern, which refuses
-/// `(Ap x | _)` though `Ap` may take `x` as an expression (#1449).
-fn bound<V: Version>(pat: &Pat<V>, counted: Counted) -> Result<Bound, Ident> {
-    bound_apart([pat], counted)
-}
-
-/// A step of [`bound_apart`]'s walk.
-enum BoundStep<'a, V: Version> {
-    /// Push what this pattern binds.
-    Bound(&'a Pat<V>),
-    /// Replace the two sets on top with their union, which must be disjoint.
-    Apart,
-    /// Replace the two sets on top with their union, noting whether they
-    /// differ: an or-pattern's sides, the left beneath the right.
-    Either,
-}
-
-/// Queues, to run in order, each of `pats` and its set's joining the one
-/// beneath it.
-fn queue_apart<'a, V: Version + 'a>(
-    steps: &mut Vec<BoundStep<'a, V>>,
-    pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
-) {
-    for pat in pats.into_iter().rev() {
-        steps.extend([BoundStep::Apart, BoundStep::Bound(pat)]);
-    }
-}
-
-/// The names `pats` bind as `counted` reads them, sharing one set, or the
-/// first any binds twice.
-///
-/// The walk keeps its own stack of steps and of the sets they have made, so
-/// the stack it needs does not grow with a pattern's depth: a holder that
-/// runs it takes a pattern too deep for the printer's recursion, in a debug
-/// build and an optimised one (`tests/all/stack_bound.rs`).
-fn bound_apart<'a, V: Version + 'a>(
-    pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
-    counted: Counted,
-) -> Result<Bound, Ident> {
-    let none = || Bound::of(HashSet::new());
-    let mut sets = vec![none()];
-    let mut steps = Vec::new();
-    queue_apart(&mut steps, pats);
-    while let Some(step) = steps.pop() {
-        let pat = match step {
-            BoundStep::Bound(pat) => pat,
-            BoundStep::Apart | BoundStep::Either => {
-                let (Some(b), Some(a)) = (sets.pop(), sets.pop()) else {
-                    unreachable!("a joining step follows the two sets it joins")
-                };
-                sets.push(if matches!(step, BoundStep::Apart) {
-                    disjoint_union(a, b)?
-                } else {
-                    let sides_differ = a.sides_differ || b.sides_differ || a.names != b.names;
-                    let (mut big, small) = if a.names.len() >= b.names.len() {
-                        (a.names, b.names)
-                    } else {
-                        (b.names, a.names)
-                    };
-                    big.extend(small);
-                    Bound {
-                        names: big,
-                        sides_differ,
-                    }
-                });
-                continue;
-            }
-        };
-        // Each arm leaves one more set on `sets` once the steps it queues
-        // have run.
-        match pat {
-            Pat::Name(path) => sets.push(Bound::of(match path.segments() {
-                [only] => match counted {
-                    Counted::Bound if crate::names::leads_stably_uppercase(only.as_str()) => {
-                        HashSet::new()
-                    }
-                    Counted::Bound => HashSet::from([only.clone()]),
-                },
-                _ => HashSet::new(),
-            })),
-            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => sets.push(none()),
-            // A union case or an exception takes one argument, and an active
-            // pattern's arguments before its last are expressions, which bind
-            // nothing.
-            Pat::Ctor { last, .. } => steps.push(BoundStep::Bound(last)),
-            Pat::Typed { pat, .. } => steps.push(BoundStep::Bound(pat)),
-            Pat::Tuple(ps) | Pat::Ands(ps) => {
-                sets.push(none());
-                queue_apart(&mut steps, ps.as_slice());
-            }
-            Pat::List(ps) | Pat::Array(ps) => {
-                sets.push(none());
-                queue_apart(&mut steps, ps);
-            }
-            Pat::Cons { head, tail } => {
-                sets.push(none());
-                queue_apart(&mut steps, [&**head, &**tail]);
-            }
-            Pat::Record(fields) => {
-                sets.push(none());
-                queue_apart(&mut steps, fields.as_slice().iter().map(|(_, p)| p));
-            }
-            Pat::As { pat, alias } => {
-                steps.push(BoundStep::Apart);
-                steps.push(BoundStep::Bound(pat));
-                match alias {
-                    AsAlias::Var(v) => sets.push(Bound::of(HashSet::from([v.ident().clone()]))),
-                    AsAlias::Pat(a) => steps.push(BoundStep::Bound(a.pat())),
-                }
-            }
-            Pat::Or(l, r) => {
-                steps.extend([BoundStep::Either, BoundStep::Bound(r), BoundStep::Bound(l)]);
-            }
-        }
-    }
-    let [bound] = <[_; 1]>::try_from(sets)
-        .unwrap_or_else(|sets| unreachable!("{} sets are left of the walk", sets.len()));
-    Ok(bound)
-}
-
-/// `a` and `b` together, or a name both hold. The smaller goes into the
-/// larger, so a name moves into a larger set each time it moves, and a
-/// pattern of `n` names is checked in `O(n log n)`.
-fn disjoint_union(a: Bound, b: Bound) -> Result<Bound, Ident> {
-    let sides_differ = a.sides_differ || b.sides_differ;
-    let (mut big, small) = if a.names.len() >= b.names.len() {
-        (a.names, b.names)
-    } else {
-        (b.names, a.names)
-    };
-    for name in small {
-        if big.contains(&name) {
-            return Err(name);
-        }
-        big.insert(name);
-    }
-    Ok(Bound {
-        names: big,
-        sides_differ,
-    })
-}
-
-/// A pattern that binds no name twice (FS0038) and holds no or-pattern whose
-/// sides bind different names (FS0018), both of which F#'s checker refuses:
-/// a clause's, a `for`'s or a pattern `let`'s. Only a name F# reads as a
-/// variable whatever is in scope counts: one that does not start with a
-/// capital ([`crate::names::leads_stably_uppercase`]; `Counted` says why).
+/// The pattern of a site of one pattern: a clause's, a `for`'s or a pattern
+/// `let`'s. It holds any pattern: a name bound twice (FS0038), or an
+/// or-pattern whose sides bind different names (FS0018), is the compiler's
+/// to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearPat<V: Version>(Pat<V>);
 
 impl<V: Version> LinearPat<V> {
-    /// `pat`, or why not and `pat` back if F#'s checker refuses it.
-    pub fn new(pat: Pat<V>) -> Result<Self, (PatRefusal, Box<Pat<V>>)> {
-        match Bound::refusal(bound(&pat, Counted::Bound)) {
-            Ok(()) => Ok(LinearPat(pat)),
-            Err(why) => Err((why, Box::new(pat))),
-        }
+    /// `pat` as a site's pattern.
+    pub fn new(pat: Pat<V>) -> Self {
+        LinearPat(pat)
     }
 
     pub fn pat(&self) -> &Pat<V> {
@@ -2006,81 +1776,67 @@ impl<V: Version> LinearPat<V> {
     }
 }
 
-/// Why FCS's checker may refuse a function's or a lambda's parameters `pats`,
-/// if it may: a name bound twice among them (FS0038), or an or-pattern whose
-/// sides bind different names (FS0018). FCS's `TcSimplePats` binds the
-/// parameters' names into one set, as [`bound`] counts them, and reserves
-/// two more kinds of name:
-///
-/// - after the first parameter, every name its pattern spells where a
-///   variable could be (`collectBoundIdTextsFromPat`), so that a later
-///   parameter cannot bind one. The tree reserves every single name the first
-///   parameter spells ([`Pat::names`]), which holds every name it binds and is
-///   more than FCS reserves: FCS reserves none beneath a type annotation, and
-///   none that leads with a capital, which FCS's parser reads as a
-///   constructor's, but [`Counted::Bound`] counts no such name, so reserving
-///   it refuses nothing.
-/// - a name of its own making for a parameter that is not a variable, `_arg`
-///   and a number, and `unitVar` and a number for `()`. Which number cannot
-///   be read off the parameters alone, so the tree refuses a parameter
-///   spelling either anywhere.
-///
-/// FCS also checks a parameter, or a tuple parameter's element, that is not a
-/// variable later, in a match with a set of names of its own, so it accepts
-/// `fun x (Some x) -> e` and `fun ((x | x), x) -> e`, which the tree refuses
-/// (#1445). Every or-pattern in a parameter is in such a match, where FCS
-/// reports FS0018 as [`bound`] says; so where the tree finds no name bound
-/// twice, it refuses as FCS does.
-fn params_refusal<V: Version>(pats: &[Pat<V>]) -> Result<(), PatRefusal> {
-    let mut spelled = Vec::new();
-    for p in pats {
-        p.names(&mut spelled);
-    }
-    if spelled.iter().any(|n| is_generated_param_name(n.as_str())) {
-        return Err(PatRefusal::BoundTwice);
-    }
-    let Some((first, rest)) = pats.split_first() else {
-        return Ok(());
-    };
-    let first = bound(first, Counted::Bound).map_err(|_| PatRefusal::BoundTwice)?;
-    let mut spelled = Vec::new();
-    pats[0].names(&mut spelled);
-    let reserved = Bound {
-        names: spelled.into_iter().collect(),
-        sides_differ: first.sides_differ,
-    };
-    Bound::refusal(rest.iter().try_fold(reserved, |names, p| {
-        disjoint_union(names, bound(p, Counted::Bound)?)
-    }))
-}
-
-/// Whether `name` is spelled as one FCS gives a parameter it names itself:
-/// `_arg` or `unitVar` and a number.
+/// Whether `name` is spelled as FCS spells a name it gives a parameter it
+/// makes: `_arg` and a number from 1, `unitVar` and a number, neither with
+/// a leading zero (`SynArgNameGenerator`'s counter from 1, and
+/// `TcSimplePats`' count of the names taken so far from 0), and `unitVar`
+/// alone, the parameter of the lambda F# passes a builder's `Delay`
+/// (`mkSynDelay`).
 fn is_generated_param_name(name: &str) -> bool {
-    ["_arg", "unitVar"].iter().any(|prefix| {
-        name.strip_prefix(prefix)
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    })
+    let number = |n: &str, from_one: bool| {
+        !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && (n == "0" && !from_one || !n.starts_with('0'))
+    };
+    name == "unitVar"
+        || name.strip_prefix("_arg").is_some_and(|n| number(n, true))
+        || name
+            .strip_prefix("unitVar")
+            .is_some_and(|n| number(n, false))
 }
 
-/// A function's or a lambda's parameters, which share one set of names, so
-/// that F#'s checker refuses one name bound twice among them (FS0038); it
-/// refuses an or-pattern among them whose sides bind different names too
-/// (FS0018).
+/// A function's or a lambda's parameters. A name bound twice among them
+/// (FS0038), or an or-pattern whose sides bind different names (FS0018), is
+/// the compiler's to report, where FCS checks them in one set of names; it
+/// checks a parameter, or a tuple parameter's element, that is not a
+/// variable in a match of its own, and accepts a name bound twice across
+/// them (#1445).
 ///
-/// The tree's verdict is sound, not exact: it refuses whatever FCS refuses,
-/// and refuses some parameters FCS accepts (`params_refusal` says which;
-/// #1445).
+/// [`Params::new`] refuses one thing: a parameter that spells, anywhere, a
+/// name FCS gives a parameter it makes itself (`is_generated_param_name`),
+/// as F# can then read the program's own use of the name as its own
+/// parameter's, without an error. `_argN` can capture between the
+/// parameters of one list: `let g a (Some (_arg1 : int option)) (Some (y :
+/// string)) = y` is FS0001, and accepted with another name in `_arg1`'s
+/// place. `unitVarN` can capture in a `fun () -> …` inside the body:
+/// `let f (unitVar0 : int) = (fun () -> (unitVar0 : int))` is FS0001, and
+/// accepted with another name; and `unitVar` in a builder's body, which F#
+/// wraps in `fun unitVar -> …` (`print_roundtrip::left_to_fcs` pins each
+/// pair). Which number F# draws depends on what the declaration around the
+/// parameters drew before, which the tree cannot see, so it refuses every
+/// number F# can draw.
+///
+/// That is all it keeps out. F# reads a use of such a name as its own
+/// generated value wherever one is in scope, whatever binds the name (a
+/// module's or a local `let`, a clause, a `for`) and where nothing does,
+/// none of which the tree refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params<V: Version>(Vec1<Pat<V>>);
 
 impl<V: Version> Params<V> {
-    /// `pats`, or why not and `pats` back if FCS might refuse them
-    /// (`params_refusal`).
-    pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, (PatRefusal, Vec1<Pat<V>>)> {
-        match params_refusal(pats.as_slice()) {
-            Ok(()) => Ok(Params(pats)),
-            Err(why) => Err((why, pats)),
+    /// `pats`, or the first name they spell that F# may generate and `pats`
+    /// back.
+    pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, (Ident, Vec1<Pat<V>>)> {
+        let mut spelled = Vec::new();
+        for p in pats.as_slice() {
+            p.names(&mut spelled);
+        }
+        match spelled
+            .into_iter()
+            .find(|n| is_generated_param_name(n.as_str()))
+        {
+            Some(name) => Err((name, pats)),
+            None => Ok(Params(pats)),
         }
     }
 
@@ -2090,6 +1846,23 @@ impl<V: Version> Params<V> {
 
     pub fn into_pats(self) -> Vec1<Pat<V>> {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod params_tests {
+    use super::is_generated_param_name;
+
+    /// The spellings F# generates are refused, and only they: `_arg` from 1
+    /// and `unitVar` from 0, with no leading zero, and `unitVar` alone.
+    #[test]
+    fn params_refuse_only_the_spellings_f_sharp_generates() {
+        for refused in ["_arg1", "_arg10", "unitVar0", "unitVar10", "unitVar"] {
+            assert!(is_generated_param_name(refused), "{refused}");
+        }
+        for taken in ["_arg", "_arg0", "_arg01", "unitVar00", "unitVar01", "x"] {
+            assert!(!is_generated_param_name(taken), "{taken}");
+        }
     }
 }
 

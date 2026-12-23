@@ -64,15 +64,7 @@ builder's braces or a list's brackets, `tree::Context`), as a tree takes its
 version, because the checker reads the two differently. The trees come from a generator over the
 whole tree at every version, from exhaustive tables of keywords, short
 operator spellings, computation-expression statements nested in each
-other, patterns that
-bind one name
-twice or hold an or-pattern whose sides bind different names
-(`print_roundtrip::binds_once`, which holds the tree's refusals to a
-transcription of FCS's rules on every pattern up to a size, and the
-transcription to the checker's FS0038 and FS0018 at every site of one
-pattern and a `let!`'s, on a domain of patterns whose names it reads as FCS
-does, at every version; and likewise, soundly, a function's or a lambda's
-parameters), and
+other, and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
@@ -112,9 +104,10 @@ operand, an argument, nested in itself), at every version.
 What F# says of each program the tree refuses is pinned beside what the
 tree says (`print_roundtrip::left_to_fcs`, manifest
 `print_left_to_fcs.txt`): a closed table of F# texts, one per cause of a
-refusal in `tree` (each `DeclRefusal` variant, each `PatRefusal` at each
-site, each arm of a `let` group's and a recursive group's rules, each form
-of `needs_parentheses`, each pattern F# does not read as an expression, each
+refusal in `tree` (each `DeclRefusal` variant, a name bound twice and an
+or-pattern's sides at each site, each arm of a `let` group's and a
+recursive group's rules, each form of `needs_parentheses`, each pattern F#
+does not read as an expression, each
 reason `AliasPat::new`, `ArrayRank::new` and `ListComp::new` refuse) and per
 witness of an issue about one, each at every version: whether FCS parses it
 and what its checker reports, whether the lowering builds it or why it
@@ -143,14 +136,23 @@ FS0755 to a recent compiler's checker (the oracle of F# 8.0 and later), and
 an older one accepts it and fails writing the assembly when two of the
 values have one type (FS2014, #1554).
 
+A site's patterns (`LinearPat`, `LetBang`) hold any patterns: a name bound
+twice (FS0038) or an or-pattern whose sides bind different names (FS0018)
+is the compiler's to report. A function's or a lambda's parameters
+(`Params`) refuse one thing: a name F# gives a parameter it makes, `_arg`
+and a number from 1 or `unitVar` and a number, neither with a leading zero,
+or `unitVar` alone (a builder's `Delay`), through which F# can read the
+program's own use as its parameter's (`print_roundtrip::left_to_fcs` pins a
+pair of each). F# reads a use the same way whatever binds the name, and
+where nothing does, which the tree does not refuse.
+
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
-the binding check to the printer's stack: each holder that checks what a
-pattern binds (`LinearPat`, `Params`, `LetBang`, and `ModuleDecls`, which
-reads them for one starting `op_`) must take, on one stack, every position of
-a pattern nested in itself one level deeper than the printer survives there.
-A holder that refuses hands its parts back, so that a deep pattern is dropped
-where its caller chooses. The check, and the reading of a parameter's names
-beside it, keep their own stacks of what is left to do, so the stack a holder
+each holder that reads a pattern's names to the printer's stack (`Params`,
+for a generated name, and `ModuleDecls`, for one starting `op_`): each must
+take, on one stack, every position of a pattern nested in itself one level
+deeper than the printer survives there. A holder that refuses hands its
+parts back, so that a deep pattern is dropped where its caller chooses. The
+reading keeps its own stack of what is left to do, so the stack a holder
 needs does not grow with the pattern's depth. A walk's frames and the
 printer's shrink differently under optimisation, so after a change to a walk
 over a pattern run the group in both builds:

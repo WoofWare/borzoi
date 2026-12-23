@@ -339,12 +339,9 @@ fn expr_arg<V: Version>() -> BoxedStrategy<ExprArg<V>> {
     .boxed()
 }
 
-/// A pattern the tree admits at a site of one pattern: one binding no name
-/// twice, whose or-patterns' sides bind the same names.
+/// A pattern at a site of one pattern.
 fn linear_pat<V: Version>() -> BoxedStrategy<LinearPat<V>> {
-    pat()
-        .prop_filter_map("a pattern the tree refuses", |p| LinearPat::new(p).ok())
-        .boxed()
+    pat().prop_map(LinearPat::new).boxed()
 }
 
 /// One to `max` parameters the tree admits together.
@@ -387,8 +384,8 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
             (b.clone(), ty()).prop_map(|(pat, ty)| Pat::Typed { pat, ty }),
             (b.clone(), as_alias(inner.clone())).prop_map(|(pat, alias)| Pat::As { pat, alias }),
             (b.clone(), b.clone()).prop_map(|(l, r)| Pat::Or(l, r)),
-            // Two sides drawn apart rarely bind the same names, which the
-            // tree refuses (FS0018); one drawn twice does.
+            // Two sides drawn apart rarely bind the same names, which F#
+            // refuses (FS0018); one drawn twice does.
             b.prop_map(|p| Pat::Or(p.clone(), p)),
             prop::collection::vec(inner.clone(), 2..=3)
                 .prop_map(|ps| Pat::Ands(Vec2::from_vec(ps).expect("two"))),
@@ -730,14 +727,9 @@ fn comp<V: Version, K: Context>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<C
                     1,
                     bang.map(|gate| {
                         (pat(), e.clone(), ands)
-                            .prop_filter_map(
-                                "a let! the tree refuses",
-                                move |(pat, value, ands)| {
-                                    LetBang::new(gate, pat, value, ands)
-                                        .ok()
-                                        .map(CompItem::LetBang)
-                                },
-                            )
+                            .prop_map(move |(pat, value, ands)| {
+                                CompItem::LetBang(LetBang::new(gate, pat, value, ands))
+                            })
                             .boxed()
                     }),
                 ),
