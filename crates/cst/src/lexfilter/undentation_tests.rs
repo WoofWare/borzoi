@@ -245,3 +245,69 @@ fn deep_run_preserves_new_ctxt_arm() {
     };
     assert_cache_matches(false, &new_ctxt, &stack);
 }
+
+/// The filtered stream and the offside diagnostics of `source`, with every
+/// span equal to `keyword` (the loop keyword's own) narrowed to `while`'s five
+/// bytes, so a `while!` source and its `while ` twin compare equal exactly
+/// when the filter treats the two keywords alike.
+fn while_stream(source: &str, keyword: Span) -> (Vec<(String, Span)>, Vec<OffsideDiagnostic>) {
+    let narrow = |span: Span| {
+        if span == keyword {
+            span.start..span.start + "while".len()
+        } else {
+            span
+        }
+    };
+    let raw = RawTokens::from_active(source, crate::lexer::lex(source));
+    let run = filter_collect(&raw, LanguageVersion::DEFAULT);
+    let diagnostics = run
+        .diagnostics
+        .into_iter()
+        .map(|d| OffsideDiagnostic {
+            span: narrow(d.span),
+            ..d
+        })
+        .collect();
+    let tokens = run
+        .tokens
+        .into_items()
+        .map(|(tok, span)| {
+            let kind = match tok {
+                Ok(FilteredToken::Raw(t))
+                    if matches!(t.kind(), TokenKind::While | TokenKind::WhileBang) =>
+                {
+                    "loop keyword".to_string()
+                }
+                other => format!("{other:?}"),
+            };
+            (kind, narrow(span))
+        })
+        .collect();
+    (tokens, diagnostics)
+}
+
+/// `while!` pushes the same `CtxtWhile` as `while` (LexFilter.fs:2534), so
+/// over a grid of body columns and `done` placements inside a computation
+/// expression, replacing `while!` by `while ` (the same width, so every other
+/// column is equal) leaves the filtered stream and the FS0058s unchanged.
+#[test]
+fn while_bang_filters_as_while() {
+    let mut cases = vec!["let f () = async {\n    while! c do\n  ()\n    return 1 }\n".to_string()];
+    for body_col in 0..=8 {
+        for done in ["", "\n    done", "\n  done", " done"] {
+            cases.push(format!(
+                "let f () = async {{\n    while! c do\n{}()\n{done}\n    return 1 }}\n",
+                " ".repeat(body_col),
+            ));
+        }
+    }
+    for bang in cases {
+        let at = bang.find("while!").expect("keyword");
+        let plain = bang.replacen("while!", "while ", 1);
+        assert_eq!(
+            while_stream(&bang, at..at + "while!".len()),
+            while_stream(&plain, at..at + "while".len()),
+            "{bang:?}",
+        );
+    }
+}
