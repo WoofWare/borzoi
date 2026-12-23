@@ -108,7 +108,7 @@ fn fragment_identity(fragment: &str) -> String {
     escaping::unescape(fragment)
 }
 
-/// A scalar value (item metadata, a `CompileOrder`) at its point of use, as the
+/// A metadatum the dependency capture reads trimmed, at its point of use, as the
 /// pair every such leaf needs: the trimmed **escaped** text to scan and to echo
 /// in diagnostics, and the unescaped value to record.
 ///
@@ -1935,7 +1935,10 @@ fn read_compile_order_metadata_write(
         if expansion.had_issue() {
             return None;
         }
-        let (escaped, value) = scalar_use(expansion.value.ignoring_trust());
+        // Taken whole and escaped, as the target compares it with a bucket's
+        // name (`WithMetadataValue`): neither a padded name nor one spelt with
+        // an escape (`%43ompileFirst`) is a bucket's.
+        let escaped = expansion.value.ignoring_trust().as_escaped();
         if contains_item_reference(escaped) {
             state.push(
                 DiagnosticKind::UnresolvedItemReference {
@@ -1964,7 +1967,7 @@ fn read_compile_order_metadata_write(
             );
             return None;
         }
-        Some(value)
+        Some(escaped.to_owned())
     }
 
     let mut chosen = match node
@@ -5003,10 +5006,6 @@ fn resolve_string_metadata(
             resolved = ItemMetadataValue::Unknown;
             continue;
         };
-        if raw.trim().is_empty() {
-            resolved = ItemMetadataValue::Known(None);
-            continue;
-        }
         let expansion = expand_metadata(state, &raw, child.range());
         if expansion.had_issue()
             || expansion.unpinned_root.is_some()

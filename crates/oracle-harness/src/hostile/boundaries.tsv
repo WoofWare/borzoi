@@ -239,6 +239,7 @@ crates/msbuild/tests/all/all_projects_property_diff.rs	not-applicable	a table of
 crates/msbuild/tests/all/common/case_axis.rs	pending	2
 crates/msbuild/tests/all/common/mod.rs	pending	2
 crates/msbuild/tests/all/common/path_spelling.rs	pending	2
+crates/msbuild/tests/all/computed_metadata_diff.rs	draws	computed_metadata=value
 crates/msbuild/tests/all/condition_diff.rs	pending	2
 crates/msbuild/tests/all/condition_properties.rs	pending	2
 crates/msbuild/tests/all/deep_nesting.rs	pending	2

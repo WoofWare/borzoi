@@ -782,6 +782,41 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
 /// seen rather than skipped. The project directory is `case<n>/proj`, and the
 /// body follows [`Group::Flip`]'s property group.
 const CORNERS: &[(&str, Commits)] = &[
+    // MSBuild keeps a metadatum's padding, and a padded bucket name is none, so
+    // the item leaves the list: written as an attribute, an element, an
+    // escape, and through a property.
+    (
+        r#"    <Compile Include="A.fs" />
+    <Compile Include="B.fs" CompileOrder=" CompileFirst " />"#,
+        Commits::EVERY_SDK,
+    ),
+    (
+        r#"    <Compile Include="A.fs" />
+    <Compile Include="B.fs"><CompileOrder> CompileFirst </CompileOrder></Compile>"#,
+        Commits::EVERY_SDK,
+    ),
+    (
+        r#"    <Compile Include="A.fs" />
+    <Compile Include="B.fs" CompileOrder="%20CompileFirst" />"#,
+        Commits::EVERY_SDK,
+    ),
+    // A name spelt with an escape is none either: the target compares it escaped.
+    (
+        r#"    <Compile Include="A.fs" />
+    <Compile Include="B.fs" CompileOrder="%43ompileFirst" />"#,
+        Commits::EVERY_SDK,
+    ),
+    // Whitespace alone: MSBuild keeps an attribute's and empties an element's.
+    (
+        r#"    <Compile Include="A.fs" />
+    <Compile Include="B.fs" CompileOrder=" " />"#,
+        Commits::EVERY_SDK,
+    ),
+    (
+        r#"    <Compile Include="A.fs" />
+    <Compile Include="B.fs"><CompileOrder> </CompileOrder></Compile>"#,
+        Commits::EVERY_SDK,
+    ),
     // Every case variant of the folded name moves.
     (
         r#"    <Compile Include="a.fs" />
