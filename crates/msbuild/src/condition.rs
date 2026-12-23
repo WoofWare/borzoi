@@ -113,7 +113,11 @@ pub(crate) struct Probes<'a> {
 /// even where one side's emptiness decides it
 /// (`MultipleComparisonExpressionNode.UpdateConditionedProperties`;
 /// `Evaluator`'s `EvaluateConditionCollectingConditionedProperties`); a
-/// condition of the item pass records none.
+/// condition of the item pass records none. A build's evaluation records
+/// none either, so it gives the boolean emptiness decides at every site, and
+/// the walk, graded against the build, takes that boolean everywhere: where
+/// design-time evaluation throws expanding the other side, it alone rejects
+/// the project.
 ///
 /// A condition of the item pass (an item, a metadatum, an item group, a
 /// `<UsingTask>`) expands an item list or metadatum its properties' values
@@ -2192,10 +2196,9 @@ fn eval_bool(
             // Equality asks each side, left then right, whether it is empty
             // first, expanding only a side that is one reference whole
             // (`MultipleComparisonExpressionNode`, `EvaluatesToEmpty`); where
-            // one is, emptiness decides it and nothing more is expanded,
-            // unless the condition is the property pass's, whose design-time
-            // evaluation then expands both sides in full all the same for its
-            // table of conditioned properties ([`Site`]). An item's condition
+            // one is, emptiness decides it, as a build decides it at every
+            // site ([`Site`]: design-time evaluation alone expands both sides
+            // of a property-pass condition in full). An item's condition
             // whose side's emptiness is unknown may be one where that side is
             // empty, and a throw expanding the other one MSBuild never reaches.
             let (lhs_probe, rhs_probe, emptiness_unknown) = if relational {
@@ -2210,28 +2213,10 @@ fn eval_bool(
                 let rhs_probe = probe_emptiness(rhs_scalar, props, fs, undefined);
                 let mut emptiness_unknown = false;
                 match (lhs_probe.emptiness(), rhs_probe.emptiness()) {
+                    // MSBuild gives that boolean or rejects the project,
+                    // whatever expanding the other side in full would do.
                     (Ok(lhs_empty), Ok(rhs_empty)) if lhs_empty || rhs_empty => {
-                        let decided = matches!(op, CompareOp::Eq) == (lhs_empty == rhs_empty);
-                        if fs.site != Site::PropertyPass {
-                            return Ok(decided);
-                        }
-                        // Right, then left, as `UpdateConditionedProperties`
-                        // expands them; each side expanded once.
-                        let worst = [(rhs_scalar, &rhs_probe), (lhs_scalar, &lhs_probe)]
-                            .into_iter()
-                            .filter_map(|(scalar, probe)| match probe {
-                                Probed::Expanded(result) => result.as_ref().err().copied(),
-                                Probed::NotExpanded => {
-                                    expand_scalar_for_condition(scalar, props, fs, undefined).err()
-                                }
-                            })
-                            .max();
-                        return match worst {
-                            Some(
-                                reject @ (Reject::Throws | Reject::Illegal | Reject::Unmodelled),
-                            ) => Err(reject),
-                            _ => Ok(decided),
-                        };
+                        return Ok(matches!(op, CompareOp::Eq) == (lhs_empty == rhs_empty));
                     }
                     (Ok(true), Err(reject)) | (Err(reject), Ok(true)) => return Err(reject),
                     (_, Err(reject @ (Reject::Throws | Reject::Illegal))) => return Err(reject),
@@ -4108,6 +4093,24 @@ mod tests {
         let at = |site| super::evaluate_at("'$(Sources)' == ''", &p, None, site).outcome;
         assert_eq!(at(super::Site::ItemPass), Outcome::Unsupported);
         assert_eq!(at(super::Site::PropertyPass), Outcome::False);
+    }
+
+    /// An equality one side's emptiness decides has its boolean whatever
+    /// expanding the other side in full would do: MSBuild gives that boolean
+    /// or rejects the project (`MultipleComparisonExpressionNode`,
+    /// `EvaluatesToEmpty`), at the property pass as at the item pass.
+    #[test]
+    fn an_equality_emptiness_decides_is_decided_at_every_site() {
+        let p = props(&[("B", "x")]);
+        for site in [
+            super::Site::PropertyPass,
+            super::Site::ItemDefinition,
+            super::Site::ItemPass,
+        ] {
+            let at = |condition| super::evaluate_at(condition, &p, None, site).outcome;
+            assert_eq!(at("'a$(B.Normalize())' == ''"), Outcome::False, "{site:?}");
+            assert_eq!(at("'' != 'a$(B.Normalize())'"), Outcome::True, "{site:?}");
+        }
     }
 
     #[test]
