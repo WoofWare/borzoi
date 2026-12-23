@@ -202,14 +202,16 @@ enum CsEdit {
 
 /// Each edit, whether a watch event announces it, and whether, asked in
 /// the next generation, the consumer's env is the one a fresh server builds
-/// over the same disk. The rows an event does not announce are stale but
-/// for the control, whose file the server reads.
+/// over the same disk. An edit to a file the sidecar reports compiling is
+/// seen with no event, and so is the control, whose file the server reads.
+/// What the sidecar reads that it does not report (a new file its glob
+/// finds, an import beside the project) is seen only through an event.
 const CS_EDITS: &[(CsEdit, bool, bool)] = &[
-    (CsEdit::LibSource, false, false),
+    (CsEdit::LibSource, false, true),
     (CsEdit::LibSource, true, true),
-    (CsEdit::LibProject, false, false),
+    (CsEdit::LibProject, false, true),
     (CsEdit::LibProject, true, true),
-    (CsEdit::ReferencedLibSource, false, false),
+    (CsEdit::ReferencedLibSource, false, true),
     (CsEdit::ReferencedLibSource, true, true),
     (CsEdit::NewSource, false, false),
     (CsEdit::NewSource, true, true),
@@ -327,6 +329,10 @@ fn csharp_edits_a_consumer_sees() {
         );
         let mut long_lived = csharp_state();
         let first = env_in_generation(&mut long_lived, &fsproj);
+        assert!(
+            long_lived.semantic.csharp_asks() > 0,
+            "the sidecar's asks are counted"
+        );
         let before = first.has_namespace(&marker);
         assert_eq!(
             before,
@@ -346,9 +352,17 @@ fn csharp_edits_a_consumer_sees() {
         let second = env_in_generation(&mut long_lived, &fsproj);
         assert_eq!(second.has_namespace(&marker), before);
         outwait();
+        // Nor is the sidecar asked: what it reported compiling is confirmed
+        // by the env's read set, generated files under `obj` among it.
+        let asks = long_lived.semantic.csharp_asks();
         assert!(
             Arc::ptr_eq(&second, &env_in_generation(&mut long_lived, &fsproj)),
             "{edit:?}: with nothing changed, the env is served again"
+        );
+        assert_eq!(
+            long_lived.semantic.csharp_asks(),
+            asks,
+            "{edit:?}: with nothing changed, the sidecar is asked nothing"
         );
         let written = make_edit(edit, &fsproj, &csharp_dir);
         if event {
@@ -382,6 +396,62 @@ fn csharp_edits_a_consumer_sees() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Two F# consumers of one C# library, asked in turn with nothing changed
+/// once their envs have settled, ask the sidecar nothing: each load of the
+/// library for one consumer leaves what the other's env read of it as it
+/// was.
+#[test]
+fn two_consumers_of_one_csharp_library_ask_nothing_in_turn() {
+    let dotnet = find_dotnet();
+    let (app, csharp_dir) = make_fixture();
+    let root = csharp_dir.parent().unwrap();
+    let app2 = root.join("fsharp2/App2.fsproj");
+    std::fs::create_dir_all(app2.parent().unwrap()).expect("mkdir fsharp2");
+    std::fs::write(
+        &app2,
+        crate::common::host_fs::read_to_string(&app)
+            .expect("read App.fsproj")
+            .replace("BundledE2E.App", "BundledE2E.App2"),
+    )
+    .expect("write App2.fsproj");
+    std::fs::write(
+        app2.with_file_name("App.fs"),
+        "module BundledE2E.App2\n\nlet main () = ()\n",
+    )
+    .expect("write App2's App.fs");
+    for project in [&app, &app2] {
+        let mut cmd = Command::new(&dotnet);
+        cmd.arg("restore").arg(project);
+        BoundedCommand::new(cmd)
+            .timeout(Duration::from_secs(1800))
+            .run_ok(format_args!("`dotnet restore` of {}", project.display()));
+    }
+    let outwait = || {
+        std::thread::sleep(borzoi_msbuild::observed::STAMP_RACY_WINDOW + Duration::from_millis(200))
+    };
+    outwait();
+    let mut state = csharp_state();
+    // Settle: each env is built, and confirmed once its reads are past the
+    // racy window.
+    for _ in 0..2 {
+        for project in [&app, &app2] {
+            assert!(env_holds(&mut state, project, &["BundledE2E".to_string()]));
+        }
+        outwait();
+    }
+    let asks = state.semantic.csharp_asks();
+    for _ in 0..3 {
+        for project in [&app, &app2] {
+            env_in_generation(&mut state, project);
+        }
+    }
+    assert_eq!(
+        state.semantic.csharp_asks(),
+        asks,
+        "with nothing changed, two consumers asked in turn ask the sidecar nothing"
+    );
 }
 
 /// [`make_fixture`], with `Lib.cs` declaring `BundledE2E.Edited` under
