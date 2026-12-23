@@ -191,6 +191,7 @@ crates/lsp/tests/all/sdk_host_verified.rs	not-applicable	generates changes to SD
 crates/lsp/tests/all/sdk_resolution_exactness_diff.rs	pending	3
 crates/lsp/tests/all/served_precedence_abutting_grid.rs	not-applicable	crosses a closed table of member uses with a closed table of what can be glued to either side of them, every snippet a well-formed F# file FCS checks, holding at every cursor byte where inference stands in for the resolver, or a deferral is served in its place, the serving precedence to FCS's own record there; the tables are the dimension, and hostile source text and positions are the handler differential's perturbed run (crates/corpus-diff/src/handler_diff.rs)
 crates/lsp/tests/all/served_reference_grid.rs	not-applicable	crosses each reference diagnostic with every state of the closed reference-verdict enum, one witness project per state whose verdict is asserted first; the enum is the dimension, and the routes by which MSBuild input reaches each state are the msbuild reference differentials'
+crates/lsp/tests/all/stale_reference_sessions.rs	not-applicable	generated scripts of buffer edits, writes, deletions and rebuilds of one fixed library source and its debug file, held to a fresh server and to a model of the out-of-date rule; the source's name, path and text are the fixture's own, the rule's reading of hostile names is built_from.rs's census
 crates/lsp/tests/all/syntactic_diagnostics_diff.rs	pending	3
 crates/lsp/tests/all/walk_stack_bound.rs	pending	3
 crates/lsp/tests/all/workspace_diagnostic_sweep.rs	pending	3
