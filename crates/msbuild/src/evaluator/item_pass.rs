@@ -843,6 +843,20 @@ pub(super) fn defer_untaken_arm_references(
     untaken: &[Node<'_, '_>],
     state: &mut State<'_>,
 ) {
+    // Inside a doubted `Directory.Build.*` walk, an untaken arm MSBuild may
+    // take that holds any `<ProjectReference>` operation (an `Update` or a
+    // `Remove` too) may change the list the walk captured: the walk's
+    // withdrawal names it ([`directory_build`]'s `doubted_references`).
+    if state.directory_build.fallback.is_some()
+        && untaken.iter().any(|arm| {
+            arm.descendants().any(|node| {
+                node.is_element()
+                    && modelled_item_kind_for_element(node) == Some(ItemKind::ProjectReference)
+            })
+        })
+    {
+        state.directory_build.doubted_references = true;
+    }
     let untaken = |arm: Node<'_, '_>| untaken.iter().any(|candidate| candidate.id() == arm.id());
     defer_arm_references(choose, &untaken, &HashSet::new(), state);
 }

@@ -100,7 +100,6 @@ pub(crate) mod property_reads;
 pub(crate) mod reads;
 pub(crate) mod rejection;
 #[cfg(any(test, feature = "test-support"))]
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use element_contents::element_inner_contents;
 use item_pass::{
     CapturedPackageReference, CurrentFile, DeferredGroupKind, DeferredItemGroup,
@@ -6493,8 +6492,7 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
 /// Whether an SDK import's expanded `Project` (`escaped`, and `unescaped`
 /// decoded) is spelt from the alphabet the walk joins under an SDK root: ASCII
 /// alphanumerics, `.`, `_`, `-`, `+`, the separators, and no escape but `%2e`
-/// (`follow_import_after_gate` says why). Shared with the rejection judgement
-/// ([`rejection`]), which must name the file the walk would.
+/// (`follow_import_after_gate` says why).
 fn sdk_project_in_alphabet(escaped: &str, unescaped: &str) -> bool {
     let escapes_only_dots = escaped.match_indices('%').all(|(at, _)| {
         escaped
