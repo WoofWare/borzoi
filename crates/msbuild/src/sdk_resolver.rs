@@ -200,15 +200,17 @@ impl std::error::Error for SdkResolveError {}
 ///   `sdk/` holds an SDK directory whose name is outside the version
 ///   spellings modelled (`host_sdk_versions`), or the selected host SDK's
 ///   build reads another directory's files or does not start, an entry
-///   assembly (`dotnet.dll`, `MSBuild.dll`) being no regular file of its own
-///   (`runs_its_own_files`), or runs on
-///   another root's runtime, `{dotnet_root}/sdk` leading out of
-///   `dotnet_root` (`runs_on_its_own_root`).
+///   assembly (`dotnet.dll`, `MSBuild.dll`) being no regular file of its own,
+///   or that SDK really lies under another name or outside any `sdk` directory
+///   (`runs_its_own_files`), or its build runs on another root's runtime,
+///   `{dotnet_root}/sdk` leading out of `dotnet_root`
+///   (`runs_on_its_own_root`).
 ///
-/// The function does not canonicalise the returned paths; they are
-/// `dotnet_root.join("sdk").join(...)` or
-/// `nuget_packages_dir.join(lowercased_name)...` literally, so the
-/// caller can tell which root won by inspecting the path components.
+/// The running SDK's copy is returned under the SDK directory's real path,
+/// which is how a build spells it ([`running_sdk_dir`]): the caller tells it
+/// from NuGet's, returned as `nuget_packages_dir.join(lowercased_name)...`
+/// literally, by its shape, `…/sdk/{version}/Sdks/{name}/Sdk`, and not by
+/// `dotnet_root`, which it need not lie in.
 ///
 /// ```no_run
 /// use std::path::PathBuf;
@@ -844,10 +846,9 @@ pub mod global_json;
 pub mod workloads;
 
 /// Locator-aware resolution entry point: the workload locator names
-/// route to [`workloads::resolve_workload_locator`] against the host
-/// SDK version directory the spec selects; every other name is
-/// [`locate_dotnet_sdk`] as before, wrapped as a single-root
-/// [`SdkResolution`].
+/// route to [`workloads::resolve_workload_locator`] against the SDK the
+/// spec selects ([`running_sdk_dir`]); every other name is
+/// [`locate_dotnet_sdk`]'s, wrapped as a single-root [`SdkResolution`].
 pub fn resolve_sdk(
     dotnet_root: &Path,
     nuget_packages_dir: Option<&Path>,
@@ -858,58 +859,14 @@ pub fn resolve_sdk(
     observer: &Observer,
 ) -> Result<SdkResolution, SdkResolveError> {
     if workloads::is_workload_locator(sdk_name) {
-        let version_dir = running_sdk_dir(dotnet_root, spec, observer)?;
-        return resolve_sdk_in(
-            dotnet_root,
-            &version_dir,
-            nuget_packages_dir,
-            sdk_name,
-            msbuild_sdks,
-            workload_env,
-            observer,
-        );
+        let running = running_sdk_dir(dotnet_root, spec, observer)?;
+        return workloads::resolve_workload_locator(sdk_name, &running, workload_env, observer);
     }
     locate_dotnet_sdk(
         dotnet_root,
         nuget_packages_dir,
         sdk_name,
         spec,
-        msbuild_sdks,
-        observer,
-    )
-    .map(SdkResolution::from)
-}
-
-/// [`resolve_sdk`] once the SDK the host runs from `dotnet_root` is known to
-/// be the directory `running`, which this neither selects nor checks: a
-/// workload locator name through [`workloads::resolve_workload_locator`]
-/// against it, every other name as [`locate_dotnet_sdk`] serves one once it
-/// has selected the running SDK (its `Sdks/{name}/Sdk`, else NuGet's package
-/// at the version the reference names).
-pub fn resolve_sdk_in(
-    dotnet_root: &Path,
-    running: &Path,
-    nuget_packages_dir: Option<&Path>,
-    sdk_name: &str,
-    msbuild_sdks: Option<&std::collections::BTreeMap<String, SdkVersion>>,
-    workload_env: &workloads::WorkloadEnvironment<'_>,
-    observer: &Observer,
-) -> Result<SdkResolution, SdkResolveError> {
-    if workloads::is_workload_locator(sdk_name) {
-        return workloads::resolve_workload_locator(
-            sdk_name,
-            dotnet_root,
-            running,
-            workload_env,
-            observer,
-        );
-    }
-    let (name, per_import_version) = sdk_reference(sdk_name)?;
-    serve(
-        Some(running),
-        nuget_packages_dir,
-        name,
-        per_import_version,
         msbuild_sdks,
         observer,
     )
@@ -939,12 +896,18 @@ pub fn nuget_package_version(
     }
 }
 
-/// The `{dotnet_root}/sdk/{version}` directory of the SDK hostfxr runs from
-/// `dotnet_root` under `spec` (the highest installed version when
-/// unconstrained): `host_sdk_versions`, selected by version alone, as
-/// [`locate_dotnet_sdk`] selects it. It is the SDK whose
-/// `KnownWorkloadManifests.txt` drives workload locator resolution, and,
-/// across a `global.json`'s `sdk.paths`, hostfxr runs from the first root
+/// The directory of the SDK a build started from `dotnet_root` under `spec`
+/// runs, by its real path. hostfxr selects the entry `{dotnet_root}/sdk/{version}`
+/// (the highest installed version when unconstrained): `host_sdk_versions`,
+/// selected by version alone, as [`locate_dotnet_sdk`] selects it. The build
+/// then goes by where that entry really lies: MSBuild spells each of the SDK's
+/// files by it, and the workload resolver takes from it the install whose
+/// workloads it reads. The two paths differ where a link is on the way, as in
+/// Nix's combined .NET, whose every `sdk/{version}` links to an install of its
+/// own. The directory is always an `sdk/{version}` too, under the name hostfxr
+/// selected it by, or this declines (`runs_its_own_files`).
+///
+/// Across a `global.json`'s `sdk.paths`, hostfxr runs from the first root
 /// where this is `Ok` (`sdk_paths_root_choice_diff`). No installed version
 /// at all is `NotFound`; installed versions all rejected by the spec is
 /// `VersionNotSatisfied` with the sorted available list, matching ordinary
@@ -986,8 +949,8 @@ pub fn running_sdk_dir(
 /// reads), it starts `MSBuild.dll` in a process of its own (#1654).
 const ENTRY_ASSEMBLIES: [&str; 2] = ["dotnet.dll", "MSBuild.dll"];
 
-/// `version_dir`, the `{dotnet_root}/sdk/{version}` entry hostfxr selected,
-/// where a build starts from it and reads that entry's files;
+/// The real path of `version_dir`, the `{dotnet_root}/sdk/{version}` entry
+/// hostfxr selected, where a build starts from it and reads that entry's files;
 /// `UnsupportedLayout` otherwise.
 ///
 /// A build starts from one of exactly two entry assemblies
@@ -1001,9 +964,10 @@ const ENTRY_ASSEMBLIES: [&str; 2] = ["dotnet.dll", "MSBuild.dll"];
 /// directory runs no build out of process (the runtime looks for the app's
 /// files under the target's name). A link anywhere above the file (the
 /// dotnet root, or the entry itself, as Nix's wrapped .NET links each entry)
-/// moves both sides alike. Both assemblies are held to this whichever mode
-/// the build runs in, so the verdict does not depend on which runs. Where a
-/// host setting redirects the app, nothing is claimed: the environment is
+/// moves both sides alike, and the build knows the SDK by where it leads
+/// (`lies_as_an_sdk_of_its_name`). Both assemblies are held to this whichever
+/// mode the build runs in, so the verdict does not depend on which runs. Where
+/// a host setting redirects the app, nothing is claimed: the environment is
 /// trusted as the `dotnet` the user runs (#1304, #1436). A build environment
 /// that names another `MSBuild.dll` (`MSBUILD_EXE_PATH`) is the caller's to
 /// decline before it asks: this function answers for the selected entry's
@@ -1073,7 +1037,39 @@ fn runs_its_own_files(version_dir: &Path, observer: &Observer) -> Result<PathBuf
         };
         return Err(SdkResolveError::UnsupportedLayout { reason });
     }
-    Ok(version_dir.to_path_buf())
+    let own_dir = own_dir.expect("each entry assembly was found in it");
+    lies_as_an_sdk_of_its_name(version_dir, &own_dir)?;
+    Ok(own_dir)
+}
+
+/// `Ok` where `real`, the real path of the entry `version_dir`, is an
+/// `sdk/{version}` directory of the entry's own name; `UnsupportedLayout`
+/// otherwise.
+///
+/// A build takes two things from that path besides the files under it. The
+/// workload resolver reads its last component as the SDK's version, and the
+/// directory two levels up as the .NET install, whose workloads it looks for by
+/// that version. And what an SDK's directory holds is known here from the name
+/// it was selected by (the install-content axiom), which every reader of an SDK
+/// file's path takes from the path. So where the entry links to a directory of
+/// another name, the build has two versions for the SDK (#1296), and where it
+/// links to one in no `sdk` directory, the walk would not know the files under
+/// it for an SDK's (`evaluator::dotnet_sdk_version_dir`). Both decline.
+fn lies_as_an_sdk_of_its_name(version_dir: &Path, real: &Path) -> Result<(), SdkResolveError> {
+    let why = if real.file_name() != version_dir.file_name() {
+        "under another name, which a build takes for the SDK's version"
+    } else if real.parent().and_then(Path::file_name) != Some(std::ffi::OsStr::new("sdk")) {
+        "outside any `sdk` directory, and a build looks for its .NET install around it"
+    } else {
+        return Ok(());
+    };
+    Err(SdkResolveError::UnsupportedLayout {
+        reason: format!(
+            "the SDK {} really lies at {}, {why}",
+            version_dir.display(),
+            real.display()
+        ),
+    })
 }
 
 /// `Ok` where the dotnet root the .NET host runs a selected SDK's build on is

@@ -9178,12 +9178,20 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
-/// A field of a record, a union case or a class, in a `Definitions` record.
-/// A field the compiler adds to a class is named for a line (`init@4`),
-/// which is removed.
+/// A field of a record, a union case or a class, in a `Definitions` record,
+/// with the type of each attribute F# puts on the field, and of each it puts
+/// on the property made for it, in FCS's order. What an attribute is given is
+/// not held, as no constant's value is (#1609): two fields that exchange
+/// their attributes' arguments answer alike. An attribute's type is by its
+/// full name, which does not say its assembly. A field the compiler adds to a
+/// class is named for a line (`init@4`), which is removed.
 let private currencyField (f: FSharpField) =
+    let types (attributes: seq<FSharpAttribute>) =
+        attributes |> Seq.map (fun a -> a.AttributeType.FullName) |> Seq.toArray
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
-       Type = renderTypeCanonical f.FieldType |}
+       Type = renderTypeCanonical f.FieldType
+       FieldAttributes = types f.FieldAttributes
+       PropertyAttributes = types f.PropertyAttributes |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
@@ -9335,9 +9343,11 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// checks agree in the records below and that is all that is said: a
 /// currency is the records listed for it, each with the fields listed, and
 /// nothing else of the check. The fields were picked by hand, and the check
-/// holds much that none of them does (#1609): a constant's value, which
-/// field a node reads, whether a field is mutable, whether a use implements
-/// a dispatch slot. Two texts that differ only in such a thing answer alike.
+/// holds much that none of them does (#1609): a constant's value, what an
+/// attribute is given and, but for a field's, what it is on, which field a
+/// node reads, whether a field is mutable, whether a use implements a dispatch
+/// slot, which assembly a type is from. Two texts that differ only in such a
+/// thing answer alike.
 ///
 /// The diagnostics are the check's, as `check-diagnostics` reports them.
 ///
@@ -9359,7 +9369,8 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///   * `Definitions`: each declaration of the implementation file. A type or
 ///     module with its kind, documentation signature, type-parameter count,
 ///     abbreviated type, and its fields and its union cases' fields, each by
-///     name and type; a value, function or member with its documentation
+///     name, type and the types of its attributes (`currencyField`); a value,
+///     function or member with its documentation
 ///     signature (which holds the compiled parameter list), its type, and
 ///     its curried parameter groups by name and type.
 ///   * `Binders`: each value the typed tree binds, by name and type, the

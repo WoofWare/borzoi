@@ -629,15 +629,16 @@ impl<D: Disk> Vfs<D> {
             ParseCounts::default(),
             EnvCounts::default(),
             0,
+            crate::observed::HostfxrCounts::default(),
         )
     }
 
     /// End the current generation, in which reading project evaluations
     /// cost `evaluations`, finding the projects that own files cost
     /// `ownership`, the parse memo did `parses`, reading assembly envs
-    /// cost `envs` and `folds` Compile-order folds were computed: send it to
-    /// the log, if one is attached, emit its counts as [`GENERATION_EVENT`],
-    /// and return it.
+    /// cost `envs`, `folds` Compile-order folds were computed and hostfxr
+    /// was asked `hostfxr`: send it to the log, if one is attached, emit its
+    /// counts as [`GENERATION_EVENT`], and return it.
     pub fn end_generation_with(
         &mut self,
         evaluations: EvaluationCounts,
@@ -645,6 +646,7 @@ impl<D: Disk> Vfs<D> {
         parses: ParseCounts,
         envs: EnvCounts,
         folds: u64,
+        hostfxr: crate::observed::HostfxrCounts,
     ) -> Generation {
         let (number, counts) = self.disk.end_generation();
         let generation = Generation {
@@ -655,6 +657,7 @@ impl<D: Disk> Vfs<D> {
             parses,
             envs,
             folds,
+            hostfxr,
         };
         if let Some(log) = &self.log
             && log.send(generation).is_err()
@@ -683,6 +686,8 @@ impl<D: Disk> Vfs<D> {
             av_listings = envs.validation.listings,
             av_canonicalizations = envs.validation.canonicalizations,
             folded = folds,
+            hostfxr_asks = hostfxr.asks,
+            hostfxr_in_server = hostfxr.answered_in_server,
         );
         generation
     }

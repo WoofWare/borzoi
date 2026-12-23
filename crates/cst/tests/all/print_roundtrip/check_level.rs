@@ -23,7 +23,7 @@
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape. Seven pairs are
+//! would pin `same` for every file that holds the shape. Eight pairs are
 //! ones the comparison is known not to tell apart, pinned `same` beside the
 //! issue that owns them.
 
@@ -815,6 +815,48 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
+    // A field's record holds the types of its attributes, and so which field
+    // each is on.
+    Pair {
+        name: "an attribute moved from a record's field to the next",
+        original: "type R = { [<System.Obsolete>] F: int; G: int }\n",
+        printing: Printing::Text("type R = { F: int; [<System.Obsolete>] G: int }\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an attribute moved from a class's field to the next",
+        original: "\
+type C() =
+    [<DefaultValue; System.Obsolete>]
+    val mutable F: int
+    [<DefaultValue>]
+    val mutable G: int
+",
+        printing: Printing::Text(
+            "\
+type C() =
+    [<DefaultValue>]
+    val mutable F: int
+    [<DefaultValue; System.Obsolete>]
+    val mutable G: int
+",
+        ),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an attribute moved from a field to its property",
+        original: "type R = { [<field: System.Obsolete>] F: int }\n",
+        printing: Printing::Text("type R = { [<property: System.Obsolete>] F: int }\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a record field's attributes in one list and in two",
+        original: "type R = { [<System.Obsolete \"a\"; System.CLSCompliant false>] mutable F: int }\n",
+        printing: Printing::Text(
+            "type R = { [<System.Obsolete(\"a\")>] [<System.CLSCompliant(false)>] mutable F: int }\n",
+        ),
+        verdict: "same",
+    },
     // A list of type parameters that declares none is not the absence of one.
     Pair {
         name: "a function's empty list of type parameters removed",
@@ -828,11 +870,20 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let inline z = 1\n"),
         verdict: "printing-errors FS0832",
     },
-    // FCS's checker tells the two texts of each of the seven that follow
+    // FCS's checker tells the two texts of each of the eight that follow
     // apart, and no currency does: each is pinned `same`, so a currency that
-    // comes to hold what it shows moves it. The first two differ in what no
-    // record's fields hold (#1609): a field's mutability, and which of
-    // two members an object expression overrides and which a `nameof` reads.
+    // comes to hold what it shows moves it. The first three differ in what no
+    // record's fields hold (#1609): what an attribute is given, a field's
+    // mutability, and which of two members an object expression overrides and
+    // which a `nameof` reads.
+    Pair {
+        name: "the arguments of two fields' attributes exchanged",
+        original: "type R = { [<System.Obsolete \"a\">] F: int; [<System.Obsolete \"b\">] G: int }\n",
+        printing: Printing::Text(
+            "type R = { [<System.Obsolete \"b\">] F: int; [<System.Obsolete \"a\">] G: int }\n",
+        ),
+        verdict: "same",
+    },
     Pair {
         name: "a record field's mutable removed",
         original: "type R = { mutable F: int; G: int }\n",

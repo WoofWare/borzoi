@@ -126,8 +126,7 @@ impl StockRoot {
             process_architecture: ProcessArchitecture::from_name(process_architecture()),
         };
         let sdk_dir = self.dotnet_root.join("sdk").join(host);
-        match resolve_workload_locator(locator, &self.dotnet_root, &sdk_dir, &env, &Observer::new())
-        {
+        match resolve_workload_locator(locator, &sdk_dir, &env, &Observer::new()) {
             Ok(SdkResolution::Roots(roots)) => Some(
                 roots
                     .iter()

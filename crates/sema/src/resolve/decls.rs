@@ -74,6 +74,36 @@ pub(super) fn header_is_private(node: &borzoi_cst::syntax::SyntaxNode) -> bool {
     false
 }
 
+/// Whether the name at `range`, which a pattern under `binding` binds, has a
+/// `private` before it. A modifier is part of one name's pattern (FCS's `access
+/// pathOp`), wherever in the binding's pattern the name stands: `let a, private
+/// b = …` makes `b` private and says nothing of `a`.
+pub(super) fn bound_name_is_private(
+    binding: &borzoi_cst::syntax::SyntaxNode,
+    range: borzoi_cst::syntax::TextRange,
+) -> bool {
+    use borzoi_cst::syntax::{NodeOrToken, SyntaxKind};
+    let element = binding.covering_element(range);
+    let Some(pat) = element
+        .ancestors()
+        .find(|n| matches!(n.kind(), SyntaxKind::NAMED_PAT | SyntaxKind::LONG_IDENT_PAT))
+    else {
+        return false;
+    };
+    // The modifier is a sibling token before the pattern's node.
+    let mut before = pat.prev_sibling_or_token();
+    while let Some(b) = &before
+        && b.kind().is_trivia()
+    {
+        before = b.prev_sibling_or_token();
+    }
+    matches!(
+        before,
+        Some(NodeOrToken::Token(t))
+            if t.kind() == SyntaxKind::ACCESS_TOK && t.text() == "private"
+    )
+}
+
 /// Whether `defn` is a union whose **representation** is `private` (`type U =
 /// private X | Y`, [`UnionRepr::access`](borzoi_cst::syntax::UnionRepr::access)):
 /// the type stays as accessible as its header says, and its cases are usable

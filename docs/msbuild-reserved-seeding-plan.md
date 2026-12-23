@@ -219,22 +219,23 @@ the rest, and say which is which*.
 
 ## Caveat, recorded because it cost time: the oracle is not an oracle for this
 
-The in-process `msbuild-condition-oracle` (`project` op, MSBuildLocator) reports
-**its own** load location for `MSBuildToolsPath`, `MSBuildBinPath`,
-`MSBuildSDKsPath`, `MSBuildExtensionsPath` and `MSBuildExtensionsPath32`. Under
-the nix devshell that is the wrapper path
-(`…-dotnet-wrapped-combined/…`), while our walker canonicalises through the
-symlink to `…-dotnet-sdk-10.0.301/…`. Diffing against the oracle therefore shows
-five *committed* values disagreeing with "MSBuild", which reads exactly like a
-certain-implies-exact violation on a real SDK project.
+The in-process `msbuild-condition-oracle` (`project` op) reports **its own** load
+location and environment for `MSBuildToolsPath`, `MSBuildBinPath`,
+`MSBuildSDKsPath`, `MSBuildExtensionsPath` and `MSBuildExtensionsPath32`. It loads
+the SDK's MSBuild by the SDK's real path, as a build does, so under the nix
+devshell, whose SDKs are all reached through links, four of the five are the
+build's. `MSBuildExtensionsPath` is not: a build's comes from the CLI, with a
+trailing separator on every SDK before 11.0.100-rc.1, and the oracle's has none.
+Diffing against the oracle therefore shows a *committed* value disagreeing with
+"MSBuild", which reads exactly like a certain-implies-exact violation on a real
+SDK project.
 
 It is not. `dotnet msbuild -getProperty:` — the real CLI — returns our value for
-all five, trailing slash on `MSBuildExtensionsPath` included. The oracle's
-answer is a fact about the oracle's host.
+all five. The oracle's answer is a fact about the oracle's host.
 
 **So: toolset-location properties must be ground-truthed against the CLI, never
-against the `project` op.** Any future differential that sweeps property names
-broadly will hit this, and will read it as five wrong commits.
+against the `project` op.** `sdk_directory_probe_diff` holds these five to the
+CLI, on every SDK of the devshell.
 
 ## What this changes elsewhere
 

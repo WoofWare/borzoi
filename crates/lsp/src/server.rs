@@ -267,7 +267,7 @@ impl State {
 
     /// End the generation, logging what its source reads, its project
     /// evaluations, its ownership walks, its parses, its assembly envs and
-    /// its folds cost.
+    /// its folds cost, and its hostfxr asks.
     pub fn end_generation(&mut self) -> crate::observed::Generation {
         let counts = self.workspace.end_generation();
         let semantic = self.semantic.end_generation();
@@ -282,6 +282,7 @@ impl State {
                 validation: counts.envs,
             },
             semantic.folds,
+            counts.hostfxr,
         )
     }
 
@@ -741,8 +742,9 @@ pub fn run_with_fetcher(
 /// `ContentModified`, neither of them run, and identical requests answered
 /// from one run. The [`Dispatcher`] executes the
 /// plan one step at a time, reading the inbox again before each. A request
-/// that is running stops at its next checkpoint once a notification arrives,
-/// and is planned again with it ([`crate::inbox`]).
+/// that is running stops at its next checkpoint once a notification that
+/// stops a run, or a cancellation of a request it answers, arrives, and is
+/// planned again with it ([`crate::inbox`]).
 ///
 /// `state` is owned for the lifetime of the loop. `main.rs` constructs it
 /// (and stamps it with the client's capabilities) before calling in; tests
@@ -824,7 +826,7 @@ pub enum Progress {
     /// It handled one message.
     Handled,
     /// It ran a request that stopped at a checkpoint, because a notification
-    /// arrived while it ran ([`crate::inbox`]): the request is unhandled
+    /// that stops its run arrived ([`crate::inbox`]): the request is unhandled
     /// again, and the next step plans it with what arrived.
     Stopped,
     /// It had nothing left to handle.
@@ -844,7 +846,7 @@ pub enum Progress {
 /// it runs.
 pub struct Dispatcher {
     state: State,
-    /// Where messages arrive, with the count of notifications handed over
+    /// Where messages arrive, with what the input thread publishes of them
     /// that a running request watches.
     inbox: Inbox,
     /// Dropped with the dispatcher, which closes its queue and joins its
@@ -991,9 +993,10 @@ impl Dispatcher {
     /// message of the plan, or end the epoch when every message of it is
     /// handled.
     ///
-    /// The count of notifications is read before the waiting messages
+    /// What the input thread published is read before the waiting messages
     /// ([`Inbox::begin_step`]), and a request this step runs watches it: a
-    /// notification that arrives later stops the run at its next checkpoint
+    /// notification that arrives later and stops a run, or cancels a request
+    /// the run answers, stops it at its next checkpoint
     /// ([`Progress::Stopped`]).
     pub fn step(
         &mut self,
@@ -1154,14 +1157,25 @@ impl Dispatcher {
                                 _ => None,
                             })
                             .collect();
+                        // The run stops for a cancellation of any request
+                        // it answers.
+                        let watch = &watch.for_requests(std::iter::once(request.id.clone()).chain(
+                            members.iter().map(|&member| match &self.epoch[member] {
+                                Some(Incoming::Request { request, .. }) => request.id.clone(),
+                                other => unreachable!(
+                                    "a share names a request not yet handled: {other:?}"
+                                ),
+                            }),
+                        ));
                         // Kept for a run that stops: the request is then
                         // unhandled again, and runs or is refused later.
                         let again = request.clone();
                         // The last checkpoint follows the handler, so an
-                        // answer is sent only if no notification arrived
-                        // before it was decided. A sweep's start answers
-                        // nothing: the sweep answers when it completes, and
-                        // has its own rule for what arrives meanwhile.
+                        // answer is sent only if no notification that stops
+                        // the run arrived before it was decided. A sweep's
+                        // start answers nothing: the sweep answers when it
+                        // completes, and has its own rule for what arrives
+                        // meanwhile.
                         let dispatch =
                             handle_request(state, request, watch).and_then(
                                 |dispatch| match dispatch {
@@ -1179,9 +1193,11 @@ impl Dispatcher {
                             // for it: what it owes the client (a moved
                             // evaluation's response, the deferral report,
                             // the refreshes) is derived from the state, and
-                            // the step that applies the notification it
-                            // stopped for does it, so the notification
-                            // waits for nothing more. Its members are
+                            // the next step that ends a generation does it
+                            // (the one that applies the notification it
+                            // stopped for, or, for a notification the loop
+                            // applies as nothing, the run that follows), so
+                            // the notification waits for nothing more. Its members are
                             // untouched: none is answered, and each is
                             // planned again with it.
                             Err(Superseded) => {
@@ -1677,8 +1693,9 @@ pub enum Dispatch {
 /// sweep (unbounded work the loop must not block on); every other request
 /// replies synchronously.
 ///
-/// `watch` stops the run at a checkpoint once a notification has arrived
-/// since it began ([`Superseded`]); a sweep's start is not stopped, since the
+/// `watch` stops the run at a checkpoint once a notification that stops a run,
+/// or a cancellation of a request the run answers, has arrived since it began
+/// ([`Superseded`]); a sweep's start is not stopped, since the
 /// sweep has its own answer to what arrives while it is in flight.
 ///
 /// Every run opens the `lsp.request` span, whoever calls it: a request
