@@ -5,8 +5,10 @@
 //! in the project and in `Directory.Build.targets`, so on each side of the
 //! SDK's own writes. Each value is made of pieces: the list itself, symbols,
 //! separators and near-separators (`;`, `,`, a space, an escaped `,`),
-//! functions of the list, and a copy of it through another property; and may
-//! be gated.
+//! functions of the list, a copy of it through another property, and the
+//! configuration's symbol spelled as the SDK spells it; it may be gated, and
+//! may come with a write of `DisableImplicitConfigurationDefines`, the switch
+//! the SDK's own `DEBUG` is under.
 //!
 //! The evaluation does not model the symbols the SDK adds, so what it commits
 //! to is held to MSBuild's list without them ([`SDK_SYMBOLS`]): as sets, equal.
@@ -34,7 +36,7 @@ use crate::common::{self, Oracle, SplitMix64, soak_parameters};
 
 /// The symbols the SDK's evaluation adds to a debug build's list, which ours
 /// does not hold (`docs/sdk-implicit-defines-plan.md`).
-const SDK_SYMBOLS: [&str; 2] = ["TRACE", "DEBUG"];
+const SDK_SYMBOLS: [&str; 1] = ["TRACE"];
 
 /// Evaluations side by side, each with an oracle of its own.
 const WORKERS: usize = 4;
@@ -55,6 +57,8 @@ struct Write {
     gate: &'static str,
     /// Whether `Copied` is written just before, as the list then stands.
     copied: bool,
+    /// A write of the SDK's switch for its configuration symbol, just before.
+    switch: &'static str,
     value: String,
 }
 
@@ -101,6 +105,10 @@ fn spliced_value(rng: &mut SplitMix64) -> String {
         "$(DefineConstants.TrimStart(';'))",
         "$(DefineConstants.Split(';')[0])",
         "$(DefineConstants.Contains('TRACE'))",
+        "$(DefineConstants.Replace('TRACE', 'A'))",
+        "$(DefineConstants.Replace(';', ','))",
+        "$(DefineConstants.ToUpperInvariant())",
+        "$(Configuration.ToUpperInvariant())",
         "$([MSBuild]::ValueOrDefault('$(DefineConstants)', 'F'))",
     ];
     (0..=rng.below(4)).map(|_| *rng.pick(PIECES)).collect()
@@ -117,12 +125,24 @@ impl Case {
             " Condition=\"'$(DefineConstants)' == ''\"",
             " Condition=\"$(DefineConstants.Contains('A'))\"",
         ];
+        const SWITCHES: &[&str] = &[
+            "",
+            "",
+            "",
+            "",
+            "<DisableImplicitConfigurationDefines>true</DisableImplicitConfigurationDefines>",
+            "<DisableImplicitConfigurationDefines Condition=\"$(DefineConstants.Contains('TRACE'))\">\
+             true</DisableImplicitConfigurationDefines>",
+            "<DisableImplicitConfigurationDefines Condition=\"'$(DefineConstants)' == ''\">\
+             true</DisableImplicitConfigurationDefines>",
+        ];
         let must_commit = rng.below(2) == 0;
         let mut writes: Vec<Write> = (0..=rng.below(3))
             .map(|_| Write {
                 place: *rng.pick(PLACES),
                 gate: if must_commit { "" } else { rng.pick(GATES) },
                 copied: !must_commit && rng.below(3) == 0,
+                switch: if must_commit { "" } else { rng.pick(SWITCHES) },
                 value: if must_commit {
                     joined_value(rng)
                 } else {
@@ -149,8 +169,8 @@ impl Case {
                     ""
                 };
                 format!(
-                    "<PropertyGroup>{copy}<DefineConstants{}>{}</DefineConstants></PropertyGroup>",
-                    write.gate, write.value
+                    "<PropertyGroup>{}{copy}<DefineConstants{}>{}</DefineConstants></PropertyGroup>",
+                    write.switch, write.gate, write.value
                 )
             })
             .collect()

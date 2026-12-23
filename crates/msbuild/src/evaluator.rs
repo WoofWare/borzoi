@@ -1275,14 +1275,15 @@ struct State<'r> {
     /// Accumulates into [`ParsedProject::package_reference_uncertainties`].
     package_reference_uncertainties: Vec<PackageReferenceUncertaintyCause>,
     /// The preprocessor-symbol analogue of [`Self::compile_context`]: `true`
-    /// while resolving a user-authored `<DefineConstants>` write or the
-    /// `<PropertyGroup>` condition gating one. A diagnostic [`Self::push`]ed
-    /// here means the evaluated `$(DefineConstants)` may diverge from MSBuild,
-    /// so files would parse under the wrong `#if` branches. SDK-internal define
-    /// manipulation the walk entered is tolerated (gated `!in_sdk_subtree` at
-    /// the set sites, like `compile_context`) — we already don't model the
-    /// framework defines the SDK adds in targets. Content it did not enter is
-    /// not: [`Self::latch_walk_opaque`] withdraws the set for it.
+    /// while resolving a `<DefineConstants>` write or the `<PropertyGroup>`
+    /// condition gating one, in the project's files and the SDK's, or a
+    /// `<When>` of the project's that decides one. A diagnostic
+    /// [`Self::push`]ed here means the evaluated `$(DefineConstants)` may
+    /// diverge from MSBuild, so files would parse under the wrong `#if`
+    /// branches. The one write tolerated is the SDK's of `TRACE`, in a
+    /// `<Choose>` the walk leaves undecided ([`handle_choose`]). Content the
+    /// walk did not enter is not: [`Self::latch_walk_opaque`] withdraws the set
+    /// for it.
     define_context: bool,
     /// `true` only while expanding a `<DefineConstants>` *value* (not its
     /// condition) that reads the list only as whole fragments
@@ -4171,12 +4172,12 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // A group that writes `<DefineConstants>` makes its own condition
             // *preprocessor-affecting*: an undefined/unmodeled condition here
             // (e.g. `'$(TargetFramework)' == 'net6.0'` in a multi-targeted
-            // project) decides whether those defines apply. Mirror the
-            // `compile_context` discipline (entry/user files only). Children
-            // each manage their own context in `walk_property_child`.
+            // project) decides whether those defines apply. In the SDK's files
+            // as in the project's: the SDK writes its configuration symbol
+            // under a switch the project may set. Children each manage their
+            // own context in `walk_property_child`.
             let prev = state.define_context;
-            state.define_context =
-                prev || (!state.in_sdk_subtree && property_group_writes_define_constants(node));
+            state.define_context = prev || property_group_writes_define_constants(node);
             // The same discipline for a group writing a CPM flag: its condition
             // decides whether Central Package Management turns on, or whether
             // the central versions import marker can be trusted. Setting
@@ -4544,6 +4545,10 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
             choice_stale = attribute(*when, "Condition")
                 .and_then(|condition| state.trust_for_raw(&condition).stale().cloned());
         }
+        // The SDK adds `TRACE` in a `<Choose>` on whether the list is empty,
+        // which the walk leaves undecided in every project: the list it
+        // publishes is without that symbol, not in doubt for it
+        // ([`crate::ParsedProject::define_constants_uncertain`]).
         state.define_context =
             prev_define || (!state.in_sdk_subtree && defines_still_possible[index]);
         state.package_context = prev_package || cpm_still_possible[index];
@@ -4896,12 +4901,12 @@ fn walk_property_child(
     }
     // A `<DefineConstants>` write feeds the `#if` symbol set, via both its
     // condition (which branch applies) and its value. Scope `define_context` to
-    // the whole element (entry/user files only); `push` then flags any
+    // the whole element, in the SDK's files too; `push` then flags any
     // uncertainty here — an unresolvable condition, an unsupported/item/metadata
     // value reference — except the `$(DefineConstants)` self-append, which
     // matches MSBuild (see `is_define_self_reference`). Single restore.
     let prev_define = state.define_context;
-    state.define_context = prev_define || (lower == "defineconstants" && !state.in_sdk_subtree);
+    state.define_context = prev_define || lower == "defineconstants";
     // A CPM flag's own Condition and value are package-affecting for the same
     // reason as its containing group's Condition: if either is only evaluated by
     // treating unknown input as empty, the later inline CPM pass must retain a

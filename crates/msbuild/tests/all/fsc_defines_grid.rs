@@ -291,6 +291,17 @@ fn write_cases() -> Vec<Case> {
              <DefineConstants>$(DefineConstants.TrimStart('T'))</DefineConstants></PropertyGroup>",
         ),
         ten(
+            "write: a symbol of the list replaced",
+            property!(
+                "DefineConstants",
+                "$(DefineConstants.Replace('TRACE', 'MINE'))"
+            ),
+        ),
+        ten(
+            "write: the list upper-cased",
+            property!("DefineConstants", "$(DefineConstants.ToUpperInvariant())"),
+        ),
+        ten(
             "write: escaped spaces around a symbol",
             property!("DefineConstants", "$(DefineConstants);%20MINE%20"),
         ),
@@ -345,6 +356,12 @@ fn switch_cases() -> Vec<Case> {
         ten(
             "switch: DisableImplicitConfigurationDefines",
             property!("DisableImplicitConfigurationDefines", "True"),
+        ),
+        ten(
+            "switch: DisableImplicitConfigurationDefines, set where the list holds TRACE",
+            "<PropertyGroup><DisableImplicitConfigurationDefines \
+             Condition=\"$(DefineConstants.Contains('TRACE'))\">true\
+             </DisableImplicitConfigurationDefines></PropertyGroup>",
         ),
         ten(
             "switch: DisableDiagnosticTracing",
