@@ -379,7 +379,7 @@ fn rows() -> Vec<Row> {
             "rec_group_admits: a mutable in a nested module",
             "module rec M =\n    module N =\n        let mutable x = 1\n",
         ),
-        // reads_as_expression, each form it refuses, before the last.
+        // Each form F# does not read as an expression, before the last.
         row_after(
             "reads_as_expression: _",
             PATTERNS,

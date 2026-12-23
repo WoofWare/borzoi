@@ -59,11 +59,6 @@ pub const BOUND_TWICE: Decline = Decline("a pattern binding a name twice");
 pub const SIDES_BIND_DIFFERENTLY: Decline =
     Decline("an or-pattern whose sides bind different names");
 
-/// What the tree refuses of a constructor pattern with an argument before
-/// its last that F# does not read as an expression (FS0723).
-pub const NOT_AN_EXPRESSION: Decline =
-    Decline("pat: an argument before the last that is no expression");
-
 /// What the lowering refuses of a prefix operator's application whose
 /// operator is no [`PrefixOperator`]: `?+p`, as the tree's operator names
 /// hold no `?` (#1562), and an operator F# refuses before an operand (`~-p`,
@@ -1518,10 +1513,7 @@ fn pat<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
                 None => Pat::Name(name),
                 Some(last) => Pat::Ctor {
                     name,
-                    exprs: args
-                        .into_iter()
-                        .map(|e| ExprArg::new(e).map_err(|_| NOT_AN_EXPRESSION))
-                        .collect::<L<_>>()?,
+                    exprs: args.into_iter().map(ExprArg::new).collect(),
                     last: Box::new(last),
                 },
             }

@@ -72,12 +72,7 @@ transcription of FCS's rules on every pattern up to a size, and the
 transcription to the checker's FS0038 and FS0018 at every site of one
 pattern and a `let!`'s, on a domain of patterns whose names it reads as FCS
 does, at every version; and likewise, soundly, a function's or a lambda's
-parameters), constructor patterns with an argument before the last that F#
-does not read as an expression (`print_roundtrip::expr_args`, which holds
-the tree's refusals to a transcription of FCS's conversion of a pattern to
-an expression on every shape up to a size, and the transcription to the
-checker's FS0723 on a domain of well-typed arguments of an active pattern,
-at every version), and
+parameters), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
@@ -119,7 +114,7 @@ tree says (`print_roundtrip::left_to_fcs`, manifest
 `print_left_to_fcs.txt`): a closed table of F# texts, one per cause of a
 refusal in `tree` (each `DeclRefusal` variant, each `PatRefusal` at each
 site, each arm of a `let` group's and a recursive group's rules, each form
-of `needs_parentheses`, each pattern `reads_as_expression` refuses, each
+of `needs_parentheses`, each pattern F# does not read as an expression, each
 reason `AliasPat::new`, `ArrayRank::new` and `ListComp::new` refuse) and per
 witness of an issue about one, each at every version: whether FCS parses it
 and what its checker reports, whether the lowering builds it or why it
@@ -138,7 +133,11 @@ each pinned there: a module and an exception of one name in a recursive
 module; `type XException` before `exception X`; `module XModule` beside a
 `ModuleSuffix` `module X`; and, below F# 8.0, two modules of one name. The
 compiler's assembly writer may refuse some of them later (a duplicate type,
-FS2014); no test here writes an assembly. A binding (`Binding`) takes any
+FS2014); no test here writes an assembly. A constructor pattern
+(`Pat::Ctor`) takes any pattern as any argument: whether F# reads one as a
+pattern or as an expression is name resolution's business, and an argument
+with no reading as an expression is FCS's to refuse (FS0723 for an active
+pattern). A binding (`Binding`) takes any
 attributes on any head: `CompiledName` on a pattern of several values is
 FS0755 to a recent compiler's checker (the oracle of F# 8.0 and later), and
 an older one accepts it and fails writing the assembly when two of the

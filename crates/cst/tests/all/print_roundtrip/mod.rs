@@ -34,7 +34,6 @@ mod check;
 mod check_level;
 mod check_refusal;
 mod corpus;
-mod expr_args;
 mod fantomas;
 mod gates;
 mod generate;

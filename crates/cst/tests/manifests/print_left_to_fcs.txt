@@ -2101,76 +2101,76 @@ needs_parentheses: while first in a list @ 7.0	text=accepted; ours=built; printi
 needs_parentheses: while first in a list @ 8.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while first in a list @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 needs_parentheses: while first in a list @ preview	text=accepted; ours=built; printing=accepted, reads back
-reads_as_expression: & @ 10.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 11.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 4.6	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 4.7	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 5.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 6.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 7.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 8.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ 9.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: & @ preview	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 10.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 11.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 4.6	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 4.7	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 5.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 6.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 7.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 8.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ 9.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :: @ preview	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 10.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 11.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 4.6	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 4.7	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 5.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 6.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 7.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 8.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ 9.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: :? @ preview	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 10.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 11.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 4.6	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 4.7	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 5.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 6.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 7.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 8.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ 9.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: _ @ preview	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 10.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 11.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 4.6	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 4.7	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 5.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 6.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 7.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 8.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ 9.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: a record @ preview	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 10.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 11.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 4.6	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 4.7	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 5.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 6.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 7.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 8.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ 9.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: as @ preview	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 10.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 11.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 4.6	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 4.7	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 5.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 6.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 7.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 8.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ 9.0	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
-reads_as_expression: | @ preview	text=FS0039 FS0723; ours=declined(pat: an argument before the last that is no expression)
+reads_as_expression: & @ 10.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 11.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 4.6	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 4.7	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 5.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 6.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: & @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 10.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 11.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 4.6	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 4.7	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 5.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 6.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :: @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 10.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 11.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 4.6	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 4.7	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 5.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 6.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: :? @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 10.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 11.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 4.6	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 4.7	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 5.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 6.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: _ @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 10.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 11.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 4.6	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 4.7	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 5.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 6.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: a record @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 10.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 11.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 4.6	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 4.7	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 5.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 6.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: as @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 10.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 11.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 4.6	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 4.7	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 5.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 6.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 7.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 8.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ 9.0	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
+reads_as_expression: | @ preview	text=FS0039 FS0723; ours=built; printing=FS0039 FS0723, reads back
 rec_group_admits: a mutable @ 10.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
 rec_group_admits: a mutable @ 11.0	text=FS0874; ours=declined(module rec: a mutable or pattern let)
 rec_group_admits: a mutable @ 4.6	text=FS0874; ours=declined(module rec: a mutable or pattern let)

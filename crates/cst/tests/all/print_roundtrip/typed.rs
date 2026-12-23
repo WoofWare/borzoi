@@ -528,7 +528,7 @@ fn vars(bound: &Bound) -> Vec<Var> {
 /// `e`, a pattern [`arg`] drew, as an argument before a constructor
 /// pattern's last.
 fn expr_arg<V: Version>(e: Pat<V>) -> ExprArg<V> {
-    ExprArg::new(e).expect("a pattern F# reads as an expression")
+    ExprArg::new(e)
 }
 
 /// How deep an active pattern's argument is drawn.
