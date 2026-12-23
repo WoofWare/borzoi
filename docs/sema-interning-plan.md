@@ -1410,8 +1410,8 @@ member, as the owned key of `entry`. That cost comes from the key's type, a
 **Oracle and planted bugs.** Every gate is unchanged, `walk_stack_bound` and
 its ignored cases included, and the `interning-reference` lockstep stays. The
 whole-corpus dump of Stage 7 is byte-identical before and after. Two planted
-bugs are the compiler's to catch, and twelve were run against the whole sema
-suite:
+bugs are the compiler's to catch, eleven were run against the whole sema
+suite, and one (`barriers_before` as 0) against `resolve_module_opens` only:
 
 - the walk writing a prescan fact: E0596, since the walk holds the prescan
   by shared reference;
@@ -1431,7 +1431,8 @@ suite:
   own sources do), is a barrier with no name marks, so only the barrier
   stales the `open H` before `open N`; without it the use commits to `H.x`;
 - the replayed entries written at the barriers' near side (`barriers_before`
-  as 0): `a_self_open_replays_entries_past_the_barriers_recorded_before_them`,
+  as 0), run against `resolve_module_opens` only:
+  `a_self_open_replays_entries_past_the_barriers_recorded_before_them`,
   where an entry recorded past a fragment's `extern` barrier would be stale
   and decline;
 - an unlisted contribution that stales nothing: `assembly_union_case_table`
