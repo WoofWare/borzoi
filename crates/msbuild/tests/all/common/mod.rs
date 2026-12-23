@@ -408,6 +408,20 @@ pub struct Oracle {
     start_in_project_folder: bool,
 }
 
+/// The property body MSBuild evaluates to `text` as a [`PropertyMap`] holds
+/// it ([`Oracle::expand_held`]).
+fn held_body(text: &str) -> String {
+    let all_whitespace =
+        !text.is_empty() && text.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+    if all_whitespace {
+        text.chars()
+            .map(|c| format!("%{:02X}", u32::from(c)))
+            .collect()
+    } else {
+        text.replace('$', "%24")
+    }
+}
+
 impl Oracle {
     pub fn spawn() -> Oracle {
         Oracle::spawn_with(Vec::new())
@@ -649,6 +663,11 @@ impl Oracle {
     /// (`Some("")` when it reduces to empty); `None` means MSBuild threw
     /// evaluating it (a property function that fails — an unparseable version,
     /// an out-of-range indexer, an unknown member).
+    ///
+    /// Each of `props` is written as a document writes it: a property body,
+    /// which MSBuild evaluates before `value` reads it, so a `$(…)` in one is
+    /// expanded. To hand MSBuild the value a [`PropertyMap`] holds, use
+    /// [`Self::expand_held`].
     pub fn expand(&mut self, value: &str, props: &[(String, String)]) -> Option<String> {
         let properties: serde_json::Map<String, serde_json::Value> = props
             .iter()
@@ -669,6 +688,25 @@ impl Oracle {
         } else {
             None
         }
+    }
+
+    /// [`Self::expand`], with each of `props` handed to MSBuild as an
+    /// already-evaluated value in the escaped domain, which is what a
+    /// [`PropertyMap`] holds: a `$` in one reaches `value` as text, never as an
+    /// expression.
+    ///
+    /// Each `$` is respelt `%24`, which MSBuild stores escaped and decodes at
+    /// the leaf or call, as it does a `$` in an evaluated value. A value made
+    /// only of XML whitespace would be a body MSBuild collapses to `""`, so its
+    /// characters are respelt (`%20`, `%09`, `%0A`, `%0D`) too. Nothing else is
+    /// respelt: a `%XX` already in a value is escaped-domain text, as the table
+    /// holds it. `value` itself is still a property body.
+    pub fn expand_held(&mut self, value: &str, props: &[(String, String)]) -> Option<String> {
+        let held: Vec<(String, String)> = props
+            .iter()
+            .map(|(name, text)| (name.clone(), held_body(text)))
+            .collect();
+        self.expand(value, &held)
     }
 
     /// Evaluate a *whole project document* — `xml` verbatim, the same bytes our
@@ -1429,7 +1467,7 @@ pub fn check_expand_certain_implies_exact(
         .any(|issue| matches!(issue, Issue::Throws { reads, .. } if on_props(reads)))
     {
         assert!(
-            oracle.expand(&format!("|{value}|"), props).is_none(),
+            oracle.expand_held(&format!("|{value}|"), props).is_none(),
             "expand certain-implies-exact violated: we classify {value:?} with props \
              {props:?} as one MSBuild throws on ({issues:?}), and MSBuild expands it"
         );
@@ -1438,7 +1476,7 @@ pub fn check_expand_certain_implies_exact(
     if !issues.is_empty() {
         return ExpandVerdict::Partial;
     }
-    match oracle.expand(&format!("|{value}|"), props) {
+    match oracle.expand_held(&format!("|{value}|"), props) {
         Some(theirs) => {
             let theirs = theirs
                 .strip_prefix('|')
