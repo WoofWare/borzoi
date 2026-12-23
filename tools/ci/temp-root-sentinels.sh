@@ -17,15 +17,26 @@ sentinel=temp_root_holds_no_searched_file
 
 metadata="$(nix develop --command cargo metadata --no-deps --format-version 1)"
 # A dependency's `name` is the package's own, whatever the manifest renames it to.
-packages="$(jq -r --arg harness "$harness" '
-  .packages[]
-  | select(.name == $harness or any(.dependencies[]; .name == $harness))
-  | .name' <<<"$metadata")"
+users="$(jq --arg harness "$harness" '
+  [.packages[]
+   | select(.name == $harness or any(.dependencies[]; .name == $harness))]' <<<"$metadata")"
+packages="$(jq -r '.[].name' <<<"$users")"
 
 # The harness always lists itself, so more than one line means that the
 # dependents were read.
 if [[ "$(wc -l <<<"$packages")" -lt 2 ]]; then
   echo "temp-root-sentinels.sh: found no package that depends on $harness" >&2
+  exit 1
+fi
+
+# `--lib` below runs a library's tests even under `[lib] test = false`, which
+# leaves them out of an unfiltered `cargo test -p`, so the flag is read here.
+untested="$(jq -r '
+  .[]
+  | select(any(.targets[]; .test and any(.kind[]; test("lib$|^proc-macro$"))) | not)
+  | .name' <<<"$users")"
+if [[ -n "$untested" ]]; then
+  echo "temp-root-sentinels.sh: cargo test runs no library unit tests in:" "$untested" >&2
   exit 1
 fi
 
