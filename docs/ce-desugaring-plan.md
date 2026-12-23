@@ -45,9 +45,8 @@ parser and name resolution are done:
   comprehension arrow (`for p in e -> b` lowering the arrow to an implicit
   yield, as FCS's parser does). Custom operations (`select`, `where`) are plain
   `APP_EXPR`s on both sides — FCS has no custom-op syntax node either. Known
-  parser gaps, tracked elsewhere and **not** blocking this plan: non-block bang
-  binders reject cleanly (`docs/fcs-divergences.md`), object-expression
-  `with`-localBindings in braces defer.
+  parser gap, tracked elsewhere and **not** blocking this plan:
+  object-expression `with`-localBindings in braces defer.
 - **Name resolution: complete and FCS-diffed.** `let!`/`use!`/`and!` binders
   push real scope frames with deconstruction-pattern semantics
   ([`resolve/exprs.rs`](../crates/sema/src/resolve/exprs.rs), the
@@ -401,8 +400,8 @@ and assert we defer silently.
   yield** — defer on presence (CE-D2); revisit on corpus evidence.
 - **Overloaded builder methods** — the `HasMember` wake already routes method
   groups through the OV engine; whatever it defers, the CE defers.
-- **Non-block bang binders, object-expression braces** — parser gaps, tracked
-  in `docs/parser-plan.md` / `docs/fcs-divergences.md`, unchanged here.
+- **Object-expression braces** — a parser gap, tracked in
+  `docs/parser-plan.md` / `docs/fcs-divergences.md`, unchanged here.
 
 ## 6. Stages
 

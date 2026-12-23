@@ -588,31 +588,69 @@ fn let_bang_rejects_modifier() {
     }
 }
 
-/// Phase 10.4b — the *non-block* / parenthesised binder forms are not yet
-/// parsed: a `let!`/`use!` whose `CtxtLetDecl` is not block-let surfaces as a
-/// raw `Token::LetBang` (not `Virtual::Binder`), so the offside CE-body
-/// production doesn't fire. FCS accepts these (a raw `BINDER … IN …`
-/// production); we don't yet. The contract for now is **clean rejection, never
-/// a panic** — recovery-grade parsing of these forms is a follow-up slice (it
-/// needs the raw-binder production). This guards that invariant.
+/// A `let!`/`use!` with an explicit `in` outside a block: parenthesised
+/// (LexFilter opens a block after `(`, so the binder is `Virtual::Binder`), an
+/// infix operator's right operand and a `when` guard (a raw `Token::LetBang`
+/// on the operator's line, FCS's `BINDER … IN …`, `pars.fsy:4607`; on the
+/// next line LexFilter opens a block and it is `Virtual::Binder`), with raw
+/// `and! … in` followers (`pars.fsy:4209`). Each is one `LET_OR_USE_EXPR`
+/// headed by a `BINDER_TOK` (issue 6). A raw binder without its `in` stays
+/// rejected, as does a line break after a raw `and! … in` (`AND_BANG … IN
+/// moreBinders` has no separator) and a binder after a prefix operator, where
+/// FCS's `minusExpr` operand takes no `declExpr`.
 #[test]
-fn non_block_bang_binders_reject_without_panicking() {
+fn non_block_bang_binders_parse_with_in() {
     for source in [
-        // parenthesised explicit-`in` binder (CE body and bare let-RHS)
         "async { (let! x = m in return x) }\n",
         "let r = (let! y = m in y)\n",
-        // binder in a non-SeqBlock context (match guard, infix RHS)
+        "let r = f (use! y = m in y)\n",
         "match m with\n| _ when let! x = m in x -> 1\n",
         "let r = m + let! y = m in y\n",
+        "let r = m + use! y = m in y\n",
+        "let r = m + let! x = a in and! y = b in x\n",
+        // The raw head's `in` may be followed by a line break (`IN
+        // opt_OBLOCKSEP`, `pars.fsy:4607`).
+        "let r =\n    a + let! x = m in\n    x\n",
+        // An operand on the line after its operator is `Virtual::Binder`.
+        "let r =\n    a +\n    let! x = m in x\n",
     ] {
-        let parse = parse(source);
-        // We don't parse these yet, so an error is expected — but the parser
-        // must recover, not panic, and the tree stays lossless.
-        assert!(
-            !parse.errors.is_empty(),
-            "non-block binder form is expected to error (not yet parsed): {source:?}",
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{source:?}: {:?}", parsed.errors);
+        assert_lossless(source, &parsed);
+        let binders: Vec<_> = parsed
+            .root
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::LET_OR_USE_EXPR)
+            .collect();
+        assert_eq!(
+            binders.len(),
+            1,
+            "{source:?}:\n{}",
+            debug_tree(&parsed.root)
         );
-        assert_lossless(source, &parse);
+        let head = binders[0]
+            .children_with_tokens()
+            .find(|e| !e.kind().is_trivia())
+            .expect("a head token");
+        assert_eq!(head.kind(), SyntaxKind::BINDER_TOK, "{source:?}");
+    }
+    for source in [
+        "let r = m + let! x = a\n          x\n",
+        "let r = m + let! x = a in and! y = b\n          x\n",
+        "let r = - let! x = a in x\n",
+        "let r = - use! x = a in x\n",
+        // A raw `and!`'s `in` takes no line break after it (`AND_BANG … IN
+        // moreBinders`, `pars.fsy:4209`).
+        "let r =\n    a + let! x = m in and! y = n in\n    x\n",
+        "async {\n    foo (); let! x = a in and! y = b in\n    return x\n}\n",
+    ] {
+        let parsed = parse(source);
+        assert!(
+            !parsed.errors.is_empty(),
+            "{source:?} must be rejected:\n{}",
+            debug_tree(&parsed.root)
+        );
+        assert_lossless(source, &parsed);
     }
 }
 

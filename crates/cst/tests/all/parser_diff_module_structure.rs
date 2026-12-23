@@ -3938,6 +3938,18 @@ fn diff_ast_module_after_kw_attr_raw_if() {
     }
 }
 
+/// `let!`/`use!` with an explicit `in`, raw (no `OBINDER`): FCS's `BINDER …
+/// IN …` (`pars.fsy:4607`), as in an infix operand (issue 6). The non-block
+/// `use … in` stays rejected here as everywhere (issue 1395).
+#[test]
+fn diff_ast_module_after_kw_attr_raw_bang_binders() {
+    for attrs in ["[<A(let! x = 1 in x)>]", "[<A(use! x = 1 in x)>]"] {
+        for src in after_kw_attr_forms(attrs) {
+            assert_asts_match(&src);
+        }
+    }
+}
+
 /// `if … then …` without an `else` (`ifExprElifs: EMPTY`).
 #[test]
 fn diff_ast_module_after_kw_attr_raw_if_no_else() {

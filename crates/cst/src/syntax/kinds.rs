@@ -726,7 +726,8 @@ pub enum SyntaxKind {
     /// LexFilter rewrites the raw `Token::LetBang`/`Token::UseBang` to
     /// [`crate::lexfilter::Virtual::Binder`] (the raw still sits at `raw_pos`
     /// with the same span), so the parser emits this directly from the virtual,
-    /// like [`SyntaxKind::DO_BANG_TOK`]/[`SyntaxKind::LET_TOK`]. The `let!`-vs-
+    /// like [`SyntaxKind::DO_BANG_TOK`]/[`SyntaxKind::LET_TOK`]; where LexFilter
+    /// leaves the keyword raw (no block), the parser bumps the raw token. The `let!`-vs-
     /// `use!` distinction is recovered from this token's text.
     BINDER_TOK,
 
