@@ -99,7 +99,7 @@ fn typars(names: &[&str]) -> Vec<TyparName> {
         .collect()
 }
 
-pub(super) fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
+pub(super) fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr<V>)>) -> ModuleDecl<V> {
     let defs = defs
         .into_iter()
         .map(|(name, vars, repr)| {
@@ -110,7 +110,7 @@ pub(super) fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> Modul
     ModuleDecl::Types(Vec1::from_vec(defs).expect("a definition"))
 }
 
-pub(super) fn union(cases: &[&str]) -> TypeRepr {
+pub(super) fn union<V: Version>(cases: &[&str]) -> TypeRepr<V> {
     let cases = cases
         .iter()
         .map(|c| {
@@ -118,14 +118,17 @@ pub(super) fn union(cases: &[&str]) -> TypeRepr {
             UnionCase::new(name, Vec::new()).expect("a case")
         })
         .collect();
-    TypeRepr::Union(Vec1::from_vec(cases).expect("a case"))
+    TypeRepr::Union {
+        cases: Vec1::from_vec(cases).expect("a case"),
+        members: Vec::new(),
+    }
 }
 
 pub(super) fn int() -> Type {
     Type::Name(LongIdent::single(ident("int")))
 }
 
-pub(super) fn list_of_a() -> TypeRepr {
+pub(super) fn list_of_a<V: Version>() -> TypeRepr<V> {
     TypeRepr::Abbrev(Type::App {
         head: LongIdent::single(ident("list")),
         args: Vec1::new(

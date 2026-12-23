@@ -1,7 +1,8 @@
 //! The binding check needs no more stack than printing the pattern it
 //! checks.
 //!
-//! A pattern's holder ([`LinearPat`], [`Params`], [`LetBang`]) checks, as it
+//! A pattern's holder ([`LinearPat`], [`Params`], [`MemberParams`],
+//! [`LetBang`]) checks, as it
 //! is built, what the pattern binds: no name twice, and the same names on an
 //! or-pattern's two sides. A [`Binding`] of a pattern counts the names that
 //! may bind, to refuse a `CompiledName` on several values. A program that
@@ -37,7 +38,7 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Const, DeclRefusal,
     Expr, ExprArg, ImplFile, InBuilder, LetBindings, ModuleBindings, ModuleDecl, ModuleDecls,
-    PatRefusal, Type,
+    ParamGroup, PatRefusal, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Available, DefaultVersion};
@@ -45,6 +46,7 @@ use borzoi_print::version::{Available, DefaultVersion};
 type Pat = borzoi_print::tree::Pat<DefaultVersion>;
 type LinearPat = borzoi_print::tree::LinearPat<DefaultVersion>;
 type Params = borzoi_print::tree::Params<DefaultVersion>;
+type MemberParams = borzoi_print::tree::MemberParams<DefaultVersion>;
 type LetBang = borzoi_print::tree::LetBang<DefaultVersion, InBuilder>;
 
 /// The stack each measured walk runs on.
@@ -308,6 +310,10 @@ enum Site {
     Linear,
     FirstParam,
     LaterParam,
+    /// An argument of a member's first group.
+    MemberArg,
+    /// An argument of a member's later group.
+    LaterMemberArg,
     LetBang,
     AndBang,
     /// A module's `let` of the pattern, marked `CompiledName`.
@@ -318,6 +324,8 @@ const SITES: &[Site] = &[
     Site::Linear,
     Site::FirstParam,
     Site::LaterParam,
+    Site::MemberArg,
+    Site::LaterMemberArg,
     Site::LetBang,
     Site::AndBang,
     Site::Binding,
@@ -327,9 +335,13 @@ impl Site {
     /// What this site's nest holds beside the pattern it nests.
     fn beside(self) -> Beside {
         match self {
-            Site::Linear | Site::FirstParam | Site::LaterParam | Site::LetBang | Site::AndBang => {
-                Beside::Named
-            }
+            Site::Linear
+            | Site::FirstParam
+            | Site::LaterParam
+            | Site::MemberArg
+            | Site::LaterMemberArg
+            | Site::LetBang
+            | Site::AndBang => Beside::Named,
             Site::Binding => Beside::Bare,
         }
     }
@@ -384,6 +396,11 @@ fn held<T: Send + 'static, E: Send + 'static>(
 
 fn y() -> Expr<DefaultVersion> {
     Expr::Name(LongIdent::single(id("y")))
+}
+
+/// `(_, pat)`, a group of a member's parameters.
+fn two_args(pat: Pat) -> ParamGroup<DefaultVersion> {
+    ParamGroup::Args(Vec1::new(Pat::Wildcard, vec![pat]))
 }
 
 /// `[<CompiledName("f")>]`.
@@ -450,6 +467,10 @@ fn probe_child() {
                 Site::Linear => held(LinearPat::new(pat)),
                 Site::FirstParam => held(Params::new(Vec1::new(pat, Vec::new()))),
                 Site::LaterParam => held(Params::new(Vec1::new(Pat::Wildcard, vec![pat]))),
+                Site::MemberArg => held(MemberParams::new(vec![two_args(pat)])),
+                Site::LaterMemberArg => {
+                    held(MemberParams::new(vec![ParamGroup::Unit, two_args(pat)]))
+                }
                 Site::LetBang => held(LetBang::new(Available, pat, y(), Vec::new())),
                 Site::AndBang => {
                     let and = AndBang {
