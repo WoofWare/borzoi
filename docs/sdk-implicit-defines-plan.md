@@ -113,14 +113,27 @@ review found another way it differed from a real one.
 
 1. **The grid.** `fsc_defines_grid` lands with today's answers pinned. Tests
    only.
-2. **`ToUpperInvariant` and `Replace`.** The evaluator implements the two
-   methods, held to MSBuild by `property_expr_diff`. This is the first stage
-   after which `#if DEBUG` is read correctly in an ordinary project.
+2. **`DEBUG`**, in two parts, as an independent design review of a first
+   attempt advised (2026-12-23). What the walk holds until stage 3 is MSBuild's
+   list without the SDK's symbols, and only joining whole `;`-separated
+   fragments keeps it so.
+   - **2a. A list that reads itself.** It is certain only where each read of
+     `$(DefineConstants)` is a whole fragment of the new list. Text beside the
+     reference, and a function of the list, decline.
+     `define_list_generative_diff` holds generated writes on each side of the
+     SDK's own to MSBuild.
+   - **2b. `ToUpperInvariant` and `Replace`.** The evaluator implements the two
+     methods, held to MSBuild by `property_expr_diff`. A `<PropertyGroup>`
+     write of the list in the SDK's files whose gate or value is doubted makes
+     the list uncertain; before it lands, ordinary projects on SDK 8 and SDK 10
+     are shown to reach those writes undoubted. This is the first change after
+     which `#if DEBUG` is read correctly in an ordinary project.
 3. **The evaluated list is MSBuild's.** An absent `$(DefineConstants)` is a
-   fact where any other name's absence is, and an SDK write the evaluator
-   refuses makes the list uncertain. `DisableDiagnosticTracing` declines.
-   A symbol's escaped whitespace is kept as fsc is handed it, or declines.
-   `sdk_injected_define_constants_extra` stops accepting `DEBUG` and `TRACE`.
+   fact where any other name's absence is, so 2a's rule goes, functions of the
+   list are exact, and the generated sweep asserts equality.
+   `DisableDiagnosticTracing` declines. A symbol's escaped whitespace is kept
+   as fsc is handed it, or declines. `sdk_injected_define_constants_extra`
+   stops accepting `DEBUG` and `TRACE`.
 4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
    could define a symbol declines.
 5. **What the targets add.** The model above. No line of the grid is `wrong`
