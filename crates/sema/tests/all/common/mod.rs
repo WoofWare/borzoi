@@ -1383,6 +1383,7 @@ impl CensusUse {
             assembly: assembly.clone(),
             full_name: logical_full_name(full_name, &self.symbol_name, id.logical_name.as_deref()),
             kind: id.symbol_kind.clone(),
+            is_constructor: id.is_constructor,
             structural: id
                 .declaring_path
                 .as_ref()

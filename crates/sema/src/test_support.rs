@@ -352,10 +352,17 @@ pub struct AssemblyDecl {
     pub full_name: String,
     /// The oracle's `SymbolKind` for the use (`unioncase`, `member`, …), or
     /// `None` on our own side and wherever the oracle reported none. It is what
-    /// tells a union case from a same-named member or type — a full name alone
-    /// cannot, since FCS renders a case under its union exactly as it renders a
-    /// member under its type.
+    /// tells a union case from a same-named member or type, and a type from its
+    /// companion module — a full name alone cannot, since FCS renders a case
+    /// under its union exactly as it renders a member under its type, and a
+    /// type and its module alike. See [`kind_admits`].
     pub kind: Option<String>,
+    /// Whether the record is a **constructor**'s. FCS reports one with kind
+    /// `member` and its type's full name, so it is the one `member` record an
+    /// entity answer can agree with. Carried apart from
+    /// [`DeclaringEntity::is_constructor`], which exists only for a record that
+    /// also carries a declaring path. `false` on our own side.
+    pub is_constructor: bool,
     /// The same declaration named from the oracle's *structural* facts rather
     /// than its rendering — `None` on our own side, and for an oracle use with
     /// no declaring entity. See [`DeclaringEntity`].
@@ -376,7 +383,7 @@ pub fn assembly_answer_agrees(env: &AssemblyEnv, res: Resolution, expected: &Ass
     match res {
         Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. } => {
             let actual = assembly_resolution_decl(env, res);
-            kind_admits(res, expected)
+            kind_admits(env, res, expected)
                 && assembly_names_agree(env, res, &actual, expected)
                 && assembly_full_name_agrees_for(env, res, &actual.full_name, expected)
         }
@@ -388,23 +395,45 @@ pub fn assembly_answer_agrees(env: &AssemblyEnv, res: Resolution, expected: &Ass
     }
 }
 
-/// Whether the oracle's symbol kind admits `res` at all, before any name is
-/// compared. A [`Resolution::UnionCase`] names a case and nothing else, so it
-/// agrees only with a record FCS reports as a union case: its full name is
-/// rendered under its union exactly as a member's is under its type, and a
-/// name match alone would score a case committed where FCS bound a same-named
-/// static as agreement. The other assembly variants keep the name comparison
-/// they always had.
-pub fn kind_admits(res: Resolution, expected: &AssemblyDecl) -> bool {
+/// Whether the oracle's record is of the sort `res` is, before any name is
+/// compared. Full names cannot tell sorts apart: FCS renders a case under its
+/// union exactly as a member under its type, a type and its companion module
+/// alike, and a module value and a nested module of the same name alike. So:
+///
+/// - a module needs kind `module`, and only a module whose F# kind is
+///   authoritative ([`AssemblyEnv::is_authoritative_module`]) is one; a
+///   `Module` the projection could only guess at agrees with no record;
+/// - any other entity needs kind `type`, or a constructor's record (kind
+///   `member`, which FCS names by the constructed type);
+/// - a member needs kind `member` or `field`, and not a constructor's record;
+/// - a union case needs kind `unioncase`.
+///
+/// Any other kind, or none, is refused, as is every resolution that is not
+/// into an assembly.
+pub fn kind_admits(env: &AssemblyEnv, res: Resolution, expected: &AssemblyDecl) -> bool {
+    let kind = expected.kind.as_deref();
     match res {
-        Resolution::UnionCase { .. } => expected.kind.as_deref() == Some("unioncase"),
-        Resolution::Entity(_)
-        | Resolution::Member { .. }
-        | Resolution::Local(_)
+        Resolution::Entity(handle) if env.is_module(handle) => {
+            env.is_authoritative_module(handle)
+                && !expected.is_constructor
+                && kind == Some("module")
+        }
+        Resolution::Entity(_) => {
+            if expected.is_constructor {
+                kind == Some("member")
+            } else {
+                kind == Some("type")
+            }
+        }
+        Resolution::Member { .. } => {
+            !expected.is_constructor && matches!(kind, Some("member" | "field"))
+        }
+        Resolution::UnionCase { .. } => !expected.is_constructor && kind == Some("unioncase"),
+        Resolution::Local(_)
         | Resolution::Item(_)
         | Resolution::EarlierFileType { .. }
         | Resolution::Deferred(_)
-        | Resolution::Unresolved => true,
+        | Resolution::Unresolved => false,
     }
 }
 
@@ -417,6 +446,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
             AssemblyDecl {
                 assembly: entity.assembly.name.clone(),
                 kind: None,
+                is_constructor: false,
                 full_name: env.entity_full_name(handle),
                 structural: None,
             }
@@ -424,6 +454,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
         Resolution::UnionCase { union, case } => AssemblyDecl {
             assembly: env.entity(union).assembly.name.clone(),
             kind: None,
+            is_constructor: false,
             full_name: format!(
                 "{}.{}",
                 env.entity_full_name(union),
@@ -436,6 +467,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
             AssemblyDecl {
                 assembly: entity.assembly.name.clone(),
                 kind: None,
+                is_constructor: false,
                 full_name: format!(
                     "{}.{}",
                     env.entity_full_name(parent),

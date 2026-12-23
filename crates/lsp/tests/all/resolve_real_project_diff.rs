@@ -101,7 +101,9 @@ use crate::common::{
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
 use borzoi_cst::syntax::TextRange;
-use borzoi_sema::test_support::{assembly_full_name_agrees, certified_expected};
+use borzoi_sema::test_support::{
+    AssemblyDecl, assembly_full_name_agrees, certified_expected, kind_admits,
+};
 use borzoi_sema::{AssemblyEnv, Resolution, resolve_project_files};
 
 /// How many sites of each kind to print for triage. A run on a large project
@@ -552,7 +554,26 @@ fn project_resolution_matches_fcs() {
                                 })
                                 .as_deref()
                         };
-                        if &ours.assembly == asm
+                        // A full name cannot tell a type from its companion
+                        // module, nor a module value from a same-named nested
+                        // module: the record must be of our answer's sort.
+                        let sort = kind_admits(
+                            &env,
+                            r,
+                            &AssemblyDecl {
+                                assembly: asm.clone(),
+                                full_name: full.clone(),
+                                kind: u.kind.clone(),
+                                is_constructor: u.is_constructor,
+                                structural: u.structural.clone(),
+                            },
+                        );
+                        if !sort {
+                            tally.divergences.push(site(
+                                format!("{asm}!{full} ({:?})", u.kind),
+                                format!("{}!{}", ours.assembly, ours.qualified),
+                            ));
+                        } else if &ours.assembly == asm
                             && (full_matches(&ours, full)
                                 || certified().is_some_and(|c| full_matches(&ours, c)))
                         {
