@@ -938,7 +938,12 @@ fn e2e_parse_fsproj_with_imports_via_discovery() {
     // The fsproj has exactly one Compile item and no SDK-resolution
     // diagnostics; if the resolver had failed, we'd see an
     // SdkNotFound / SdkVersionNotSatisfied entry here.
-    assert_eq!(parsed.items.len(), 1);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the walk's own Compile list: one item, whatever its verdict"
+    )]
+    let walked = parsed.best_guess().compile_items;
+    assert_eq!(walked.len(), 1);
     let sdk_diags: Vec<_> = parsed
         .diagnostics
         .iter()

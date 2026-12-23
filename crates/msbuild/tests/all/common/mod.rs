@@ -1063,6 +1063,19 @@ pub enum ReferenceClaim {
     Nothing,
 }
 
+/// The Compile items the walk holds, whether or not it commits to them, for
+/// a test that checks the walk's own list rather than grading a commit (a
+/// commit is graded on [`ParsedProject::compile_items`]). The one place the
+/// integration tests read them so.
+pub fn walked_compile_items(parsed: &ParsedProject) -> &[ResolvedItem] {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the walk's own Compile list, for tests that check it whatever the verdict"
+    )]
+    let guess = parsed.best_guess();
+    guess.compile_items
+}
+
 /// The claim `parsed`'s reference list makes, read from its verdict
 /// ([`ParsedProject::project_references`]), and the items it makes it of:
 /// `Certain`'s list for [`ReferenceClaim::Exact`], `Incomplete`'s retained

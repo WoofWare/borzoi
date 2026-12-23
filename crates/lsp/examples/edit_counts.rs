@@ -211,12 +211,14 @@ use std::time::Duration;
 use borzoi::inbox::InboxSender;
 use borzoi::inbox::STOPPED_EVENT;
 use borzoi::observed::{ENV_RESOLUTION_EVENT, EVALUATION_EVENT, GENERATION_EVENT};
+use borzoi::project_deferral::ProjectEvaluation;
 use borzoi::semantic::{ENV_RESOLVED_AGAIN_SPAN, ProjectId};
 use borzoi::server::{INPUT_BUFFER, SERVER_STACK_BYTES, State, run_inbox};
 use borzoi::uri::UriExt as _;
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::ItemKind;
 use borzoi_sema::fold_counts::{FILE_SPAN, PHASE_SPANS};
+use borzoi_verdict::Verdict;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::{ClientCapabilities, Uri};
 use serde_json::{Value, json};
@@ -2066,10 +2068,15 @@ fn main() {
 
     // The Compile order, read by an evaluator of the client's own (the
     // server's is not shared, and evaluating here costs the server nothing).
-    let compile: Vec<PathBuf> = checked_workspace()
-        .project(&project)
-        .expect("the project evaluates")
-        .items
+    let mut workspace = checked_workspace();
+    let ProjectEvaluation::Evaluated {
+        compile: Verdict::Certain(compile_items),
+        ..
+    } = workspace.project_evaluation(&project)
+    else {
+        panic!("the project evaluates, and its Compile list is the served build's")
+    };
+    let compile: Vec<PathBuf> = compile_items
         .iter()
         .filter(|item| {
             matches!(

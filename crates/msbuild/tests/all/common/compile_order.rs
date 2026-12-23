@@ -786,10 +786,10 @@ pub fn grade(fixture: &Fixture) -> Graded {
         .collect();
     let mut graded = Vec::new();
     for (sdk, laid, parsed) in &evaluated {
-        if parsed.items_uncertain {
+        let borzoi_verdict::Verdict::Certain(items) = parsed.compile_items() else {
             graded.push((sdk.version.clone(), sdk.major, Verdict::Declined));
             continue;
-        }
+        };
         // A project MSBuild rejects has no compile order, so a certain one
         // is wrong.
         let Some(theirs) =
@@ -803,11 +803,7 @@ pub fn grade(fixture: &Fixture) -> Graded {
             graded.push((sdk.version.clone(), sdk.major, Verdict::Wrong(how)));
             continue;
         };
-        let ours: Vec<String> = parsed
-            .items
-            .iter()
-            .map(|item| full_path(&item.include))
-            .collect();
+        let ours: Vec<String> = items.iter().map(|item| full_path(&item.include)).collect();
         let verdict = if ours == theirs {
             Verdict::Exact
         } else {

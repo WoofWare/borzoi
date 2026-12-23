@@ -452,7 +452,7 @@ pub struct ParsedProject {
     /// effective category, document order is preserved. `ProjectReference`
     /// items are *not* in this list — they live on
     /// [`Self::project_references`].
-    pub items: Vec<ResolvedItem>,
+    pub(crate) items: Vec<ResolvedItem>,
     /// `<ProjectReference Include="...">` items in document order.
     /// Each `include` is the path to a referenced project file (csproj,
     /// fsproj, etc.), resolved against the entry project's directory
@@ -699,9 +699,8 @@ pub struct ParsedProject {
     /// not follow, or one whose gate it could not decide), or `None` when it
     /// entered everything the build imports. Content it did not see may define
     /// anything, so [`Self::foreign_definitions`] is complete only when this is
-    /// `None`: [`Self::items_uncertain`] is `true` whenever it is `Some`, and
-    /// [`Self::project_references()`] and [`Self::define_constants()`] are
-    /// unknown.
+    /// `None`: [`Self::compile_items()`], [`Self::project_references()`] and
+    /// [`Self::define_constants()`] are unknown whenever it is `Some`.
     pub hidden_content: Option<UntrustedCause>,
     /// Why MSBuild rejects the whole project, or may, or `None` when nothing
     /// the walk passed could make it: the first construct the walk claims
@@ -715,7 +714,7 @@ pub struct ParsedProject {
     /// as the build's once this is `Some`, whatever it bound before or after
     /// the construct: every [`Self::property`] read is inexact
     /// ([`UntrustedCause::Rejected`], [`InexactUnset::Rejected`]),
-    /// [`Self::items_uncertain`] and
+    /// `items_uncertain` and
     /// [`Self::package_references_uncertain`] are set,
     /// [`Self::define_constants()`] and [`Self::project_references()`] are
     /// unknown (each axis naming a
@@ -776,8 +775,8 @@ pub struct ParsedProject {
     /// affect the Compile item set (a skipped `<Target>`, an undefined
     /// property in an imported SDK target, a property function we don't model).
     /// For "can I trust the *Compile order*?" — the question a consumer folding
-    /// over `items` for name resolution actually asks — use the narrower
-    /// [`Self::items_uncertain`].
+    /// over the Compile items for name resolution actually asks — use the
+    /// narrower [`Self::compile_items()`] verdict.
     pub is_partial: bool,
     /// `true` if the resolved [`Self::items`] set may diverge from MSBuild *in
     /// which source files it contains* — the correctness-relevant subset of
@@ -829,18 +828,18 @@ pub struct ParsedProject {
     ///   GitVersioning's `ThisAssembly`, source generators). Flagging would
     ///   disable resolution for every such project; instead we under-resolve
     ///   the generated file and keep the hand-written ones working.
-    pub items_uncertain: bool,
+    pub(crate) items_uncertain: bool,
     /// The specific Compile items/groups whose inclusion couldn't be
     /// determined from their `Condition` — the explainable subset of why
     /// [`Self::items_uncertain`] is set. Empty unless a Compile-gating
     /// condition was undefined-property-laden or unmodeled. See
     /// [`CompileConditionUncertainty`].
-    pub compile_condition_uncertainties: Vec<CompileConditionUncertainty>,
+    pub(crate) compile_condition_uncertainties: Vec<CompileConditionUncertainty>,
     /// Concrete events that made [`Self::items_uncertain`] true. This is the
     /// diagnostic/debug channel for corpus runners and LSP fallbacks: unlike the
     /// broad [`Self::diagnostics`] list, every entry here is causally tied to
     /// Compile item uncertainty.
-    pub compile_item_uncertainties: Vec<CompileItemUncertaintyCause>,
+    pub(crate) compile_item_uncertainties: Vec<CompileItemUncertaintyCause>,
     /// `true` if the resolved package/framework dependency inputs
     /// ([`Self::package_references`], [`Self::package_versions`],
     /// [`Self::global_package_references`], [`Self::framework_references`])
@@ -858,7 +857,8 @@ pub struct ParsedProject {
     /// dropped structural container (`<Import>`/SDK/`<Choose>`) that could carry
     /// references.
     ///
-    /// Unlike [`Self::items_uncertain`], SDK-tree dependency risks are **not**
+    /// Unlike the Compile verdict ([`Self::compile_items()`]), SDK-tree
+    /// dependency risks are **not**
     /// tolerated: the SDK is exactly where implicit dependency references live
     /// (`Microsoft.NETCore.App`, implicit `FSharp.Core`). Followed SDK files
     /// are evaluated through the same package-reference machinery as user
@@ -1477,10 +1477,10 @@ pub enum ProjectReferencesUnknown<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CompileItemsUnknown<'a> {
     /// The Compile items or groups whose `Condition` the walk could not
-    /// decide ([`ParsedProject::compile_condition_uncertainties`]).
+    /// decide (`compile_condition_uncertainties`).
     pub conditions: &'a [CompileConditionUncertainty],
     /// Every other recorded event that doubted the list
-    /// ([`ParsedProject::compile_item_uncertainties`]).
+    /// (`compile_item_uncertainties`).
     pub items: &'a [CompileItemUncertaintyCause],
 }
 
@@ -1502,14 +1502,21 @@ pub struct BestGuess<'a> {
 }
 
 impl ParsedProject {
-    /// The Compile items in compile order ([`Self::items`]), when the walk
-    /// commits to them; otherwise every cause it recorded for not doing so
+    /// The Compile items in compile order, when the walk commits to them;
+    /// otherwise every cause it recorded for not doing so
     /// ([`CompileItemsUnknown`]).
     ///
     /// `Certain` is the evaluated Compile list of the project's documents,
-    /// in the order the F# targets hand it to the compiler. A `<Target>` that
-    /// adds sources at build time (the SDK's `AssemblyInfo`, generators) is
-    /// out of contract, as [`Self::items_uncertain`] documents.
+    /// in the order the F# targets hand it to the compiler:
+    /// `[Compile CompileOrder=CompileFirst…, CompileBefore…, Compile
+    /// CompileOrder=CompileBefore…, Compile…, Compile CompileOrder=CompileAfter…,
+    /// CompileAfter…, Compile CompileOrder=CompileLast…]`, each category in
+    /// document order. `Unknown` covers a Compile item or group whose
+    /// condition or include the walk cannot decide, content it did not enter,
+    /// and a project MSBuild may reject. A `<Target>` that adds sources at
+    /// build time (the SDK's `AssemblyInfo`, Nerdbank's `ThisAssembly`, source
+    /// generators) is out of contract: the walk runs no target, and doubting
+    /// the list for it would decline every such project.
     pub fn compile_items(&self) -> Verdict<&[ResolvedItem], CompileItemsUnknown<'_>> {
         if self.items_uncertain {
             Verdict::Unknown(CompileItemsUnknown {

@@ -168,8 +168,9 @@ fn run_snapshot(rel_fsproj: &str, extras: &[(&str, &str)], snap_name: &str) {
     )
     .unwrap_or_else(|e| panic!("parse {}: {e}", fsproj_path.display()));
 
-    assert_compile_items_only(&project.items, rel_fsproj);
-    assert_no_duplicate_includes(&project.items, &project_dir, rel_fsproj);
+    let compile = crate::common::walked_compile_items(&project);
+    assert_compile_items_only(compile, rel_fsproj);
+    assert_no_duplicate_includes(compile, &project_dir, rel_fsproj);
     #[expect(
         clippy::disallowed_methods,
         reason = "no list the walk holds repeats an item, whatever its verdict"
@@ -221,8 +222,9 @@ fn render_snapshot(project: &ParsedProject, project_dir: &Path) -> String {
         writeln!(out, "  {name}").unwrap();
     }
 
-    writeln!(out, "items ({}):", project.items.len()).unwrap();
-    for item in &project.items {
+    let compile = crate::common::walked_compile_items(project);
+    writeln!(out, "items ({}):", compile.len()).unwrap();
+    for item in compile {
         let rel = relative_to(&item.include, project_dir);
         let kind = match item.kind {
             ItemKind::CompileBefore => "CompileBefore",

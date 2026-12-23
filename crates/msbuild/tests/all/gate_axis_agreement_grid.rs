@@ -160,7 +160,10 @@ fn ours(
     let (claim, held) = common::reference_claim(&parsed);
     let held = names(held);
     let committed = match axis {
-        Axis::Compile => (!parsed.items_uncertain).then(|| names(&parsed.items)),
+        Axis::Compile => match parsed.compile_items() {
+            borzoi_verdict::Verdict::Certain(items) => Some(names(items)),
+            borzoi_verdict::Verdict::Unknown(_) => None,
+        },
         Axis::References => (claim == common::ReferenceClaim::Exact).then(|| held.clone()),
         Axis::Defines => match parsed.define_constants() {
             borzoi_verdict::Verdict::Certain(defines) => Some(defines.to_vec()),

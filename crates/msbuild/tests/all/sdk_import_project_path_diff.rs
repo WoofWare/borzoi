@@ -1297,7 +1297,11 @@ fn a_rooted_backslash_under_no_sdk_root_imports_nothing() {
         );
         // An undecided gate leaves the items uncertain on its own.
         if gate.is_empty() {
-            assert!(!parsed.items_uncertain, "{:#?}", parsed.diagnostics);
+            assert!(
+                matches!(parsed.compile_items(), borzoi_verdict::Verdict::Certain(_)),
+                "{:#?}",
+                parsed.diagnostics
+            );
         }
         assert_eq!(
             parsed.properties.get("Seen").map(String::as_str),

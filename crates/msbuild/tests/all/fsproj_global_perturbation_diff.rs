@@ -1220,8 +1220,12 @@ fn compile_items_are_exact_or_declined_under_every_global_set() {
     };
     // `None` when a diagnostic or an uncertain item set withdraws the claim.
     let ours = |parsed: &ParsedProject| -> Option<Vec<String>> {
-        (parsed.diagnostics.is_empty() && !parsed.items_uncertain)
-            .then(|| file_names(&mut parsed.items.iter().map(|i| i.include.as_path())))
+        match parsed.compile_items() {
+            borzoi_verdict::Verdict::Certain(items) if parsed.diagnostics.is_empty() => {
+                Some(file_names(&mut items.iter().map(|i| i.include.as_path())))
+            }
+            _ => None,
+        }
     };
 
     let sets = global_sets(&root);

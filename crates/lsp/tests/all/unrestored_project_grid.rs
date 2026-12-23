@@ -529,13 +529,20 @@ fn published(fsproj: &Path, root: &Path) -> Published {
     let parsed = workspace
         .project(fsproj)
         .unwrap_or_else(|| panic!("{}: the project must evaluate", fsproj.display()));
-    let compile = parsed
-        .items
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the grid pins the evaluator's own Compile list and its certainty, \
+                  whatever build the LSP serves"
+    )]
+    let (walked, compile_certain) = (
+        parsed.best_guess().compile_items,
+        matches!(parsed.compile_items(), borzoi_verdict::Verdict::Certain(_)),
+    );
+    let compile = walked
         .iter()
         .filter(|item| item.kind == ItemKind::Compile)
         .map(|item| relative(&item.include, root))
         .collect();
-    let compile_certain = !parsed.items_uncertain;
     let lang_version = parsed.lang_version.clone();
     let lang_doubt = LangVersionDoubt::of(parsed, &selection).map(|doubt| match doubt {
         LangVersionDoubt::Provenance(cause) => format!("provenance:{}", variant(&cause)),

@@ -346,7 +346,10 @@ fn facts(project: &ParsedProject, names: &[&'static str]) -> Facts {
     };
     out.insert(
         Fact::CompileItems,
-        (!project.items_uncertain).then(|| paths(&project.items)),
+        match project.compile_items() {
+            borzoi_verdict::Verdict::Certain(items) => Some(paths(items)),
+            borzoi_verdict::Verdict::Unknown(_) => None,
+        },
     );
     let (claim, held) = common::reference_claim(project);
     let references = || -> Vec<String> {
@@ -1364,7 +1367,7 @@ fn a_file_imported_under_an_undecided_gate_publishes_no_trusted_value() {
 </Project>"#
     ));
     assert!(
-        project.items_uncertain,
+        matches!(project.compile_items(), borzoi_verdict::Verdict::Unknown(_)),
         "P2″ already withdraws the item facets"
     );
     assert!(
@@ -1387,9 +1390,9 @@ fn an_unbound_import_input_hidden_content_defined_declines() {
         format!("<Project Sdk=\"{OPACITY_SDK}\" />"),
     ));
     assert!(
-        project.items_uncertain,
+        matches!(project.compile_items(), borzoi_verdict::Verdict::Unknown(_)),
         "MSBuild imports `Hidden.props`, whose gate keeps `{DIR_BUILD_ITEM}` out; we published {:?}",
-        project.items
+        project.compile_items()
     );
 }
 
@@ -1415,9 +1418,9 @@ fn a_compile_item_reading_a_stale_value_declines() {
         );
         let project = fixture.evaluate(&(sdk_props.clone(), hidden.clone(), body));
         assert!(
-            project.items_uncertain,
+            matches!(project.compile_items(), borzoi_verdict::Verdict::Unknown(_)),
             "`{item}` reads `Name`, which the hidden file may set to `After`; we published {:?}",
-            project.items
+            project.compile_items()
         );
     }
 }

@@ -409,8 +409,8 @@ impl DiagnosticKind {
     ///
     /// This is the class, not a judgement about any one axis. Several
     /// consequences hang off it and must agree on membership: the evaluator
-    /// goes opaque for later undefined-property reads, raises
-    /// [`crate::ParsedProject::items_uncertain`] and withholds
+    /// goes opaque for later undefined-property reads, withholds
+    /// [`crate::ParsedProject::compile_items()`] and
     /// [`crate::ParsedProject::project_references()`] wherever the
     /// file was named, and the LSP borrows exactly these causes to explain a dropped
     /// `<ProjectReference>` edge set (whose own axis records none). Hence one

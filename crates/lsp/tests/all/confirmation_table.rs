@@ -824,14 +824,11 @@ fn open_app(session: &mut Session, world: &World) {
 fn evaluation(state: &mut State, world: &World) -> String {
     match state.workspace.project_evaluation(&world.app) {
         borzoi::project_deferral::ProjectEvaluation::Evaluated {
-            parsed,
+            compile,
             defines,
             references,
             ..
-        } => format!(
-            "defines {defines:?}; references {references:?}; items {:?}",
-            parsed.items
-        ),
+        } => format!("defines {defines:?}; references {references:?}; items {compile:?}"),
         borzoi::project_deferral::ProjectEvaluation::Failed => "failed".to_string(),
     }
 }
