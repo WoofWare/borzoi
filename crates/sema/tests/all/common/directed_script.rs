@@ -5,9 +5,11 @@
 //!
 //! A script is data: each snapshot of the project, written out as F# source,
 //! one text per Compile item. It is for a [`FoldField`] whose kill would
-//! otherwise rest on a seed's chance alignment of several productions, and the
-//! census holds it to that field: it must kill the field, under one property
-//! or both, and no other field.
+//! otherwise rest on a seed's chance alignment of several productions, or on
+//! a shape the generator cannot produce (a signature that disagrees with its
+//! implementation: the generator renders each signature from its
+//! implementation), and the census holds it to that field: it must kill the
+//! field, under one property or both, and no other field.
 
 use std::path::PathBuf;
 
@@ -110,6 +112,86 @@ pub const DIRECTED: &[DirectedScript] = &[
             &[
                 "module M0\ntype T0 = Microsoft.FSharp.Core.StructAttribute\n",
                 "module M1\n[<CLIMutable>]\ntype R2 = { F2 : int }\n",
+            ],
+        ],
+    },
+    // A signature edited while its implementation stays put, an ordinary
+    // mid-edit state, is the only way these three fields move alone: the
+    // generator renders every signature from its implementation. Each edit
+    // swaps text already in the signature, so its tokens, and with them the
+    // screen, the exports and the contributions, stay equal.
+    //
+    // Swapping the two type lines across the signature's namespaces moves
+    // only its `UnplacedTypePlaces`. Before, the signature places a type `T`
+    // at `N` beside the earlier file's union, so the reader's `N.T.X` names
+    // one of two types and a cold fold declines it; after, the signature's
+    // `T` is at `Q`, and a cold fold commits to the case.
+    DirectedScript {
+        name: "signature_moves_a_type_out_of_the_readers_namespace",
+        field: FoldField::UnplacedTypePlaces,
+        paths: &["/p/M0.fs", "/p/M1.fsi", "/p/M1.fs", "/p/M2.fs"],
+        snapshots: &[
+            &[
+                "namespace N\ntype T = X | Y\n",
+                "namespace N\ntype T = { F : int }\nnamespace Q\ntype S = { G : int }\n",
+                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T = { F : int }\n",
+                "module M2\nlet v = N.T.X\n",
+            ],
+            &[
+                "namespace N\ntype T = X | Y\n",
+                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T = { F : int }\n",
+                "namespace N\ntype S = { G : int }\nnamespace Q\ntype T = { F : int }\n",
+                "module M2\nlet v = N.T.X\n",
+            ],
+        ],
+    },
+    // Renaming a headerless signature's record to its own field's name, and
+    // the field to the record's, moves only its `UnplacedTypes`: a headerless
+    // signature places none of its types, and the token set is unchanged.
+    // After the edit an earlier file's `T` has a namesake whose place the
+    // fold does not record (a headerless signature's types are at `M1`, but
+    // the fold keeps no place for them), so a cold fold declines the
+    // reader's qualified case `N.T.X`.
+    DirectedScript {
+        name: "headerless_signature_renames_a_type_to_a_namesake",
+        field: FoldField::UnplacedTypes,
+        paths: &["/p/M0.fs", "/p/M1.fsi", "/p/M1.fs", "/p/M2.fs"],
+        snapshots: &[
+            &[
+                "namespace N\ntype T = X | Y\n",
+                "type S = { T : int }\n",
+                "type S = { T : int }\n",
+                "module M2\nlet v = N.T.X\n",
+            ],
+            &[
+                "namespace N\ntype T = X | Y\n",
+                "type T = { S : int }\n",
+                "type S = { T : int }\n",
+                "module M2\nlet v = N.T.X\n",
+            ],
+        ],
+    },
+    // Swapping a record label with the name of a `System.String` extension
+    // that only the signature declares (a `.fsi` written ahead of its
+    // implementation) moves only its `ExtensionNames`. The names a later file
+    // receives ignore scope, so after the edit `ToUpper` is one, though the
+    // reader never opens `M1`: a cold fold stamps the reader with the new
+    // names and its inference declines `"s".ToUpper()`, while a fold that
+    // reused the reader keeps the stale names.
+    DirectedScript {
+        name: "signature_only_extension_swapped_with_a_label",
+        field: FoldField::ExtensionNames,
+        paths: &["/p/M1.fsi", "/p/M1.fs", "/p/M2.fs"],
+        snapshots: &[
+            &[
+                "module M1\ntype R = { ToUpper : int }\ntype System.String with\n    member Trim : unit -> string\n",
+                "module M1\ntype R = { ToUpper : int }\n",
+                "module M2\nlet v = \"s\".ToUpper()\n",
+            ],
+            &[
+                "module M1\ntype R = { Trim : int }\ntype System.String with\n    member ToUpper : unit -> string\n",
+                "module M1\ntype R = { ToUpper : int }\n",
+                "module M2\nlet v = \"s\".ToUpper()\n",
             ],
         ],
     },
