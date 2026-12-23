@@ -8,8 +8,10 @@
 //! `CachingWorkloadResolver.Resolve` (the call MSBuild makes) on generated
 //! dotnet layouts. It grades every SDK of the devshell's corpus root
 //! (`BORZOI_DOTNET_ROOT_SDK11`), so a prerelease SDK's resolver is graded as
-//! well as the release ones, and SDK 8 (`BORZOI_DOTNET_ROOT_SDK8`), whose
-//! installation is the one that carries a workload set.
+//! well as the release ones, and SDK 8 twice: 8.0.4xx
+//! (`BORZOI_DOTNET_ROOT_SDK8`), whose installation is the one that carries a
+//! workload set, and 8.0.1xx (`BORZOI_DOTNET_ROOT_SDK8_1XX`), the oldest whose
+//! rules we answer by.
 //!
 //! Seven sweeps, each *certain-implies-exact* (an answer we commit must be the
 //! resolver's) with a positive domain where we must commit:
@@ -63,6 +65,8 @@ use borzoi_msbuild::{SdkResolution, test_support};
 use borzoi_oracle_harness::hostile::value::Write;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, name, value};
 #[cfg(unix)]
+use borzoi_oracle_harness::hostile::{fs::HostileFs, spelling};
+#[cfg(unix)]
 use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::workload_oracle::Oracle;
 use common::SplitMix64;
@@ -76,9 +80,12 @@ const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
 /// release SDKs the corpus root holds too.
 pub(crate) const SDK8_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8";
 
+/// The devshell's SDK 8.0.1xx root (flake.nix, `dotnet-sdk-sdk8-1xx`), which
+/// holds that SDK alone.
+pub(crate) const SDK8_1XX_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8_1XX";
+
 /// More SDK directories to grade, separated as `PATH` is: how one the devshell
-/// does not install (8.0.400 or later, as an older host declines) is graded by
-/// hand.
+/// does not install (of a band whose hosts we answer) is graded by hand.
 const MORE_SDKS_VAR: &str = "BORZOI_WORKLOAD_SDKS";
 
 /// The SDK directories of the dotnet root `var` names that hold a workload
@@ -97,7 +104,7 @@ fn sdks_of(var: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Every SDK directory of the corpus root, and SDK 8, so every installed
+/// Every SDK directory of the corpus root, and both SDKs 8, so every installed
 /// resolver is graded; and those [`MORE_SDKS_VAR`] names.
 fn graded_sdks() -> Vec<PathBuf> {
     let mut sdks = sdks_of(SDK11_ROOT_VAR);
@@ -107,6 +114,12 @@ fn graded_sdks() -> Vec<PathBuf> {
         .collect();
     assert!(!sdk8.is_empty(), "{SDK8_ROOT_VAR} must hold an SDK 8");
     sdks.extend(sdk8);
+    let oldest = sdks_of(SDK8_1XX_ROOT_VAR);
+    assert!(
+        !oldest.is_empty() && oldest.iter().all(|sdk| Era::of(sdk).is_sdk_8_0_1xx()),
+        "{SDK8_1XX_ROOT_VAR} must hold SDK 8.0.1xx: {oldest:?}"
+    );
+    sdks.extend(oldest);
     if let Some(more) = std::env::var_os(MORE_SDKS_VAR) {
         sdks.extend(std::env::split_paths(&more).filter(|sdk| !sdk.as_os_str().is_empty()));
     }
@@ -138,6 +151,8 @@ enum Era {
     /// An SDK older than 10.0.100, on hosts of its own band
     /// (`{major}.0.{hundreds}00`). Its provider selects a workload set, and
     /// orders some prerelease manifest versions, otherwise than later ones do.
+    /// SDK 8.0.1xx's resolver parts from them in more
+    /// ([`Self::is_sdk_8_0_1xx`]).
     Older { major: u64, hundreds: u64 },
     /// SDK 10.0.100 and later.
     Sdk10,
@@ -161,6 +176,17 @@ impl Era {
 
     fn is_older(self) -> bool {
         self != Era::Sdk10
+    }
+
+    /// SDK 8.0.1xx, whose resolver loads every manifest whichever locator asks,
+    /// passes over a version directory whose name is no `ReleaseVersion`, keeps
+    /// a band's prerelease that holds `rtm`, and selects a set from the 8.0.100
+    /// band, where another SDK's baseline set lies.
+    fn is_sdk_8_0_1xx(self) -> bool {
+        self == Era::Older {
+            major: 8,
+            hundreds: 1,
+        }
     }
 
     /// The major version, and the band in it, of the host a sweep that fixes
@@ -351,10 +377,11 @@ fn the_muxer_s_header_names_its_process_architecture() {
 fn a_host_feature_band_is_the_resolver_s() {
     let versions = version_grid();
     for sdk in graded_sdks() {
+        let host = Era::of(&sdk).host();
         let mut oracle = Oracle::spawn_on(&sdk);
         let mut committed = 0;
         for version in &versions {
-            let ours = test_support::workload_feature_band(version);
+            let ours = test_support::workload_feature_band(version, &host);
             let theirs = oracle.request(&json!({"op": "band", "version": version}));
             let their_band = theirs["ok"]
                 .as_bool()
@@ -386,11 +413,12 @@ fn a_host_feature_band_is_the_resolver_s() {
 
 #[test]
 fn feature_bands_order_as_the_resolver_orders_them() {
-    let bands: Vec<String> = version_grid()
-        .into_iter()
-        .filter(|v| test_support::workload_feature_band(v).is_some())
-        .collect();
     for sdk in graded_sdks() {
+        let host = Era::of(&sdk).host();
+        let bands: Vec<String> = version_grid()
+            .into_iter()
+            .filter(|v| test_support::workload_feature_band(v, &host).is_some())
+            .collect();
         let mut oracle = Oracle::spawn_on(&sdk);
         let mut compared = 0;
         let mut rng = SplitMix64(0xba4d_0bde);
@@ -431,7 +459,8 @@ const UNLISTED_ID: &str = "contoso.unlisted";
 
 /// A manifest version directory name, and whether it is in the domain we must
 /// resolve beside any other of these: a name `VersionCompare` certainly
-/// compares, which none of the others ties with.
+/// compares, which none of the others ties with. On SDK 8.0.1xx the domain is
+/// [`PLAIN_MANIFEST_VERSIONS`], since the rest may be no `ReleaseVersion`.
 const MANIFEST_VERSIONS: &[(&str, bool)] = &[
     ("1.0.0", true),
     ("1.0.2", true),
@@ -504,8 +533,10 @@ fn gen_host(rng: &mut SplitMix64, era: Era) -> Host {
 }
 
 /// Band directory names around the host's, with whether each is a spelling
-/// the resolver parses (the rest make its fallback enumeration throw).
-fn band_candidates(host: &Host) -> Vec<(String, bool)> {
+/// whose band we certify: the resolver throws on `not-a-band` in its fallback
+/// enumeration, and SDK 8.0.1xx's takes one holding `rtm` for a band of its
+/// own, where a later one takes it for the release band.
+fn band_candidates(host: &Host, era: Era) -> Vec<(String, bool)> {
     let (ma, mi, h) = (host.major, host.minor, host.hundreds);
     let release = |ma: u64, h: u64| format!("{ma}.{mi}.{}", h * 100);
     let mut out = vec![
@@ -520,6 +551,10 @@ fn band_candidates(host: &Host) -> Vec<(String, bool)> {
         (format!("{ma}.{mi}.{}-rc.1", (h + 1) * 100), true),
         (format!("{}.{mi}.{}-rc.1", ma - 1, h * 100), true),
         (format!("{ma}.{mi}.{}-dev", h * 100), true),
+        (
+            format!("{ma}.{mi}.{}-rtm.2", h * 100),
+            !era.is_sdk_8_0_1xx(),
+        ),
     ];
     if let Some((label, n)) = host.pre {
         out.push((format!("{ma}.{mi}.{}-{label}.{n}", h * 100), true));
@@ -569,12 +604,13 @@ impl Host {
 
 /// Fill `band_dir` with a random subset of the manifest ids, each flat,
 /// versioned or unresolvable, with or without `WorkloadManifest.targets`;
-/// clears `in_domain` for a manifest version outside the plain spellings,
-/// which a `plain` band never holds.
+/// clears `in_domain` for a manifest version outside the spellings we certify
+/// in `era`, which a `plain` band never holds.
 fn populate_band(
     rng: &mut SplitMix64,
     band_dir: &Path,
     in_domain: &mut bool,
+    era: Era,
     plain: bool,
 ) -> Vec<String> {
     std::fs::create_dir_all(band_dir).unwrap();
@@ -605,7 +641,8 @@ fn populate_band(
                     } else {
                         *rng.pick(MANIFEST_VERSIONS)
                     };
-                    if !in_spelling {
+                    let is_plain = || PLAIN_MANIFEST_VERSIONS.iter().any(|(v, _)| *v == version);
+                    if !in_spelling || (era.is_sdk_8_0_1xx() && !is_plain()) {
                         *in_domain = false;
                     }
                     let version_dir = id_dir.join(version);
@@ -674,18 +711,18 @@ fn gen_layout(rng: &mut SplitMix64, era: Era, plain: bool) -> Layout {
         description.push_str(&format!("known {known:?}\n"));
     }
 
-    for (band, parses) in band_candidates(&host) {
+    for (band, certified) in band_candidates(&host, era) {
         if rng.below(2) == 0 {
             continue;
         }
-        if !parses {
+        if !certified {
             if plain {
                 continue;
             }
             in_domain = false;
         }
         let band_dir = dotnet_root.join("sdk-manifests").join(&band);
-        let contents = populate_band(rng, &band_dir, &mut in_domain, plain);
+        let contents = populate_band(rng, &band_dir, &mut in_domain, era, plain);
         description.push_str(&format!("band {band}: {contents:?}\n"));
     }
 
@@ -701,6 +738,7 @@ fn gen_layout(rng: &mut SplitMix64, era: Era, plain: bool) -> Layout {
                 rng,
                 &user_root.join("sdk-manifests").join(&band),
                 &mut in_domain,
+                era,
                 plain,
             );
             description.push_str(&format!("user band {band}: {contents:?}\n"));
@@ -904,8 +942,8 @@ enum Probe {
     /// `metadata/workloads/{release band}/installertype/msi`: an MSI install,
     /// whose install state lives outside the layout.
     Msi,
-    /// `metadata/workloads/{arch}/{band}/InstallState/default.json`: read
-    /// where it exists.
+    /// `metadata/workloads/{arch}/{band}/InstallState/default.json` (without
+    /// the `{arch}` on SDK 8.0.1xx): read where it exists.
     InstallState,
     /// `KnownWorkloadManifests.txt` in the host SDK directory: read with
     /// `File.ReadAllLines` where it exists.
@@ -1059,7 +1097,10 @@ fn perturb(rng: &mut SplitMix64, layout: &mut Layout, probe: Probe, odd: Odd) ->
         ),
         Probe::InstallState => (
             workloads
-                .join(process_architecture())
+                .join(match (layout.host.major, layout.host.hundreds) {
+                    (8, 1) => "",
+                    _ => process_architecture(),
+                })
                 .join(&band)
                 .join("InstallState")
                 .join("default.json"),
@@ -1572,6 +1613,46 @@ impl Planted {
     }
 }
 
+/// A known id found only in a band directory whose prerelease holds `rtm`. To SDK
+/// 8.0.1xx that is a band of its own, below the host's, so it takes the manifest
+/// there; to a later SDK it is the release band, whose own directory holds none.
+/// We answer as the later one does, and decline on the other.
+#[test]
+fn a_band_directory_holding_rtm_is_read_as_each_resolver_reads_it() {
+    for sdk in graded_sdks() {
+        let era = Era::of(&sdk);
+        let planted = Planted::bare(era);
+        let root = &planted.dotnet_root;
+        let band = root.join("sdk-manifests").join(&planted.host);
+        let elsewhere = root
+            .join("sdk-manifests")
+            .join(format!("{}-rtm.2", planted.host))
+            .join("contoso.rtm");
+        write(
+            &elsewhere.join("WorkloadManifest.json"),
+            r#"{"version": "1.0.0"}"#,
+        );
+        write(&elsewhere.join("WorkloadManifest.targets"), "<Project />");
+        write(
+            &root
+                .join("sdk")
+                .join(&planted.host)
+                .join("KnownWorkloadManifests.txt"),
+            "contoso.rtm",
+        );
+        let own = band.join("contoso.zero").to_string_lossy().into_owned();
+        let elsewhere = elsewhere.to_string_lossy().into_owned();
+        let (theirs, ours) = if era.is_sdk_8_0_1xx() {
+            (vec![elsewhere, own], None)
+        } else {
+            (vec![own.clone()], Some(vec![own]))
+        };
+        let mut oracle = Oracle::spawn_on(&sdk);
+        assert_eq!(planted.theirs(&mut oracle), Ok(theirs), "{}", sdk.display());
+        assert_eq!(planted.ours(), ours, "{}", sdk.display());
+    }
+}
+
 /// The ways a comment can be spelt, and what only looks like one.
 const COMMENTS: &[&str] = &[
     "// c\n",
@@ -1820,7 +1901,8 @@ const OPENINGS: &[(Document, &str, &str)] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Document {
     /// A set of the 8.0.100 baseline band, which the resolver loads and here
-    /// never selects.
+    /// never selects. It is not planted on SDK 8.0.1xx, whose own band that is:
+    /// it would select the set, and we decline any it could.
     Set,
     Manifest,
     GlobalJson,
@@ -1851,6 +1933,9 @@ fn a_document_s_strings_are_read_as_the_resolver_reads_them() {
         let mut oracle = Oracle::spawn_on(&sdk);
         let (mut asked, mut read, mut threw) = (0, 0, 0);
         for (document, text, plain) in OPENINGS {
+            if *document == Document::Set && Era::of(&sdk).is_sdk_8_0_1xx() {
+                continue;
+            }
             let (stem, extension) = plain.split_at(plain.len() / 2);
             let names = name::as_text(stem, extension)
                 .into_iter()
@@ -2197,9 +2282,10 @@ const VERSION_DIRECTORY_NAMES: &[&str] = &[
 /// Every name alone, every pair and a fixed sample of triples of
 /// [`VERSION_DIRECTORY_NAMES`] as the version directories of one manifest,
 /// each with its targets: the targets locator's answer, ours against the
-/// resolver's, certain-implies-exact. We must commit for a lone name (the
-/// resolver compares nothing), and for names [`test_support`] certifies of
-/// which no two tie at the top.
+/// resolver's, certain-implies-exact. We must commit for names [`test_support`]
+/// certifies of which no two tie at the top, and for a lone name, which the
+/// resolver compares with nothing. (SDK 8.0.1xx's passes over a lone name that
+/// is no `ReleaseVersion`, so there we must commit only for one we certify.)
 #[test]
 fn the_highest_manifest_version_directory_is_the_resolver_s() {
     let mut sets: Vec<Vec<&str>> = VERSION_DIRECTORY_NAMES.iter().map(|n| vec![*n]).collect();
@@ -2220,7 +2306,8 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
         let mut oracle = Oracle::spawn_on(&sdk);
         let tmp = tempfile::TempDir::new().unwrap();
         let root = host_fs::canonicalize(tmp.path()).unwrap();
-        let host = Era::of(&sdk).host();
+        let era = Era::of(&sdk);
+        let host = era.host();
         let mut committed = 0;
         for (case, set) in sets.iter().enumerate() {
             let dotnet = root.join(format!("c{case}"));
@@ -2274,7 +2361,7 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
                     .map(|p| p.as_str().unwrap().to_owned())
                     .collect::<Vec<_>>()
             });
-            let must = set.len() == 1
+            let must = (set.len() == 1 && !era.is_sdk_8_0_1xx())
                 || test_support::workload_manifest_versions_are_told_apart(set, &host);
             match (&ours, &theirs) {
                 (Some(ours), Some(theirs)) if ours == theirs => committed += 1,
@@ -2290,8 +2377,11 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
             }
         }
         println!("{}: committed {committed} of {}", sdk.display(), sets.len());
+        // Half of the names are no plain release version, which SDK 8.0.1xx's
+        // resolver may pass over.
+        let floor = if era.is_sdk_8_0_1xx() { 10 } else { 3 };
         assert!(
-            committed >= sets.len() / 3,
+            committed >= sets.len() / floor,
             "{}: {committed}",
             sdk.display()
         );
@@ -2314,10 +2404,11 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
 /// with `useWorkloadSets`, a `workloadVersion` and `manifests`; and a
 /// `global.json` with `workloadVersion` and `workloads-update-mode` in
 /// either casing. A set may end in a trailing comma, as the one an SDK 8
-/// installer drops does. `in_domain` is false where something was generated
-/// that we do not certify (a malformed file, a non-object `sdk`), and, on a
-/// host older than SDK 10.0.100, where a set, an install state or a pin could
-/// select anything.
+/// installer drops does, and an install state may lie where SDK 8.0.1xx looks
+/// for it, under no architecture. `in_domain` is false where something was
+/// generated that we do not certify (a malformed file, a non-object `sdk`), and,
+/// on a host older than SDK 10.0.100, where a set, an install state or a pin
+/// could select anything.
 struct SetLayout {
     _dir: tempfile::TempDir,
     dotnet_root: PathBuf,
@@ -2446,6 +2537,8 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
         set_versions.push(version.as_str());
     }
     if rng.below(3) == 0 {
+        // SDK 8.0.1xx's own band.
+        selecting |= era.is_sdk_8_0_1xx();
         let body = set_body(rng, &mut in_domain);
         write(
             &dotnet_root.join("sdk-manifests/8.0.100/workloadsets/8.0.100/x.workloadset.json"),
@@ -2464,10 +2557,10 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
 
     if rng.below(2) == 0 {
         selecting = true;
-        let arch = if rng.below(5) == 0 {
-            "Arm64"
-        } else {
-            architecture
+        let arch = match rng.below(5) {
+            0 => "Arm64",
+            1 => "",
+            _ => architecture,
         };
         let mut members = Vec::new();
         if rng.below(2) == 0 {
@@ -2655,8 +2748,10 @@ fn sweep_sets(seed: u64, cases: usize) {
             sdk.display(),
             cases * 2
         );
-        // Most layouts select something, which declines on an older host.
+        // Most layouts select something, which declines on an older host. More
+        // do on SDK 8.0.1xx, whose own band the baseline set lies in.
         let floor = match era {
+            _ if era.is_sdk_8_0_1xx() => cases / 20,
             Era::Older { .. } => cases / 10,
             Era::Sdk10 => cases / 2,
         };
@@ -3372,6 +3467,105 @@ const PACK_PLANTS: &[PackPlant] = &[
         ],
     },
 ];
+
+/// Every hostile spelling (`hostile::spelling`) of the user's root, on an install
+/// marked user-local. .NET opens a path as `Path.GetFullPath` makes it, where the
+/// file system reads it as it stands, so a spelling with something to collapse may
+/// name one directory to the one and another to the other. What we answer must be
+/// what each resolver answers, and we must answer a rooted spelling with nothing
+/// to collapse, where a root that is not there is no root.
+///
+/// MSBuild then decodes the path it imports, and collapses that, which the
+/// resolver cannot show: `sdk_directory_probe_diff` asks a real build.
+#[cfg(unix)]
+#[test]
+fn a_user_root_is_read_as_the_resolver_reads_it_however_it_is_spelt() {
+    let census = coverage::open(
+        "crates/msbuild/tests/all/workload_locator_diff.rs",
+        "workload_user_root",
+        &[],
+    );
+    let must_answer = |spelt: &str| {
+        spelt == "/"
+            || spelt
+                .strip_prefix('/')
+                .is_some_and(|rest| rest.split('/').all(|c| !matches!(c, "" | "." | "..")))
+    };
+    let mut failures = Vec::new();
+    for sdk in graded_sdks() {
+        let host = Era::of(&sdk).host();
+        let mut oracle = Oracle::spawn_on(&sdk);
+        let fs = HostileFs::new();
+        let dotnet_root = fs.tree().join("dotnet");
+        write(
+            &dotnet_root.join(format!("sdk/{host}/KnownWorkloadManifests.txt")),
+            "",
+        );
+        write(
+            &dotnet_root.join(format!("metadata/workloads/{host}/userlocal")),
+            "",
+        );
+        let user_root = fs.tree().join("home/.dotnet");
+        for (root, id) in [
+            (&dotnet_root, "contoso.install"),
+            (&user_root, "contoso.user"),
+        ] {
+            let manifest = root.join(format!("sdk-manifests/{host}/{id}/1.0.0"));
+            write(&manifest.join("WorkloadManifest.json"), MANIFEST_JSON);
+            write(&manifest.join("WorkloadManifest.targets"), "<Project />");
+        }
+        spelling::prepare(&fs, "home");
+        let plain = (BTreeSet::new(), user_root.into_os_string());
+        let spellings = spelling::alphabet().entries().iter().map(|entry| {
+            let spelt = match entry.dimension {
+                Dimension::Relative => entry.value.relative("home", ".dotnet"),
+                _ => entry.value.absolute(fs.tree(), "home", ".dotnet"),
+            };
+            (BTreeSet::from([entry.dimension]), spelt)
+        });
+        for (hostile, spelt) in std::iter::once(plain).chain(spellings) {
+            let env = WorkloadEnvironment {
+                user_dotnet_root: Some(Path::new(&spelt)),
+                overrides_present: false,
+                global_json: Default::default(),
+                process_architecture: None,
+            };
+            let ours = committed(WORKLOAD_MANIFEST_TARGETS_LOCATOR, &dotnet_root, &host, &env);
+            let spelt = spelt
+                .to_str()
+                .expect("the spellings of a text path are text");
+            let theirs = resolved(&oracle.request(&json!({
+                "op": "resolve",
+                "sdk": WORKLOAD_MANIFEST_TARGETS_LOCATOR,
+                "dotnetRoot": dotnet_root.to_string_lossy(),
+                "sdkVersion": host,
+                "userProfileDir": spelt,
+            })));
+            census.reached(&hostile, if ours.is_some() { "commit" } else { "decline" });
+            let shown = &spelt[..spelt.len().min(120)];
+            match (&ours, &theirs) {
+                (Some(ours), Ok(theirs)) if ours == theirs => {}
+                (Some(ours), Ok(theirs)) => failures.push(format!(
+                    "{}: {shown}: we answer {ours:?}, the resolver {theirs:?}",
+                    sdk.display()
+                )),
+                (Some(ours), Err(thrown)) => failures.push(format!(
+                    "{}: {shown}: we answer {ours:?}, the resolver throws {thrown}",
+                    sdk.display()
+                )),
+                (None, _) if must_answer(spelt) => {
+                    failures.push(format!("{}: {shown}: we decline", sdk.display()));
+                }
+                (None, _) => {}
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+         workload_locator_diff::a_user_root_is_read_as_the_resolver_reads_it_however_it_is_spelt",
+    );
+}
 
 /// Each [`PackPlant`] on each installed resolver: the resolver gives the
 /// planted answer, and we commit it.

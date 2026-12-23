@@ -278,11 +278,12 @@ pub fn toolset_assembly_version(version_dir: &std::path::Path) -> Option<&'stati
     crate::evaluator::toolset_assembly_version(version_dir)
 }
 
-/// The feature band the workload locators take the host SDK `version` to be
-/// in (`SdkFeatureBand`), or `None` where they decline. Exposed so
-/// `tests/all/workload_locator_diff.rs` can hold it to the resolver's.
-pub fn workload_feature_band(version: &str) -> Option<String> {
-    crate::sdk_resolver::workloads::feature_band_of(version)
+/// The feature band the workload locators take `version` to be in
+/// (`SdkFeatureBand`) on a host SDK of version `host`, or `None` where they
+/// decline. Exposed so `tests/all/workload_locator_diff.rs` can hold it to the
+/// resolver's.
+pub fn workload_feature_band(version: &str, host: &str) -> Option<String> {
+    crate::sdk_resolver::workloads::feature_band_of(version, host)
 }
 
 /// Whether the workload locators take `version` as a host SDK version, or

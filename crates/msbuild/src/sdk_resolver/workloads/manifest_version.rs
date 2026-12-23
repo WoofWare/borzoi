@@ -76,10 +76,11 @@ impl<'a> ManifestVersion<'a> {
     }
 
     /// Whether every provider orders this version among others as
-    /// [`Self::compare`] does, those older than SDK 10.0.100 included. SDK 8's
-    /// parses `1.1.1` and the rest of the name as one version, so the first
-    /// identifier loses its `-`: an all-digit one compares as a number
-    /// (`1.0.0-10` above `1.0.0-9`), and an empty one throws.
+    /// [`Self::compare`] does, those older than SDK 10.0.100 included. SDK
+    /// 8.0.4xx's parses `1.1.1` and the rest of the name as one version, and SDK
+    /// 8.0.1xx's the name itself, so the first identifier loses its `-`: an
+    /// all-digit one compares as a number (`1.0.0-10` above `1.0.0-9`), and an
+    /// empty one is refused.
     pub(super) fn orders_alike_before_sdk_10(&self) -> bool {
         self.prerelease.is_none_or(|prerelease| {
             let first = prerelease[1..].split('.').next().unwrap_or_default();
