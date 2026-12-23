@@ -371,7 +371,11 @@ fn check(oracles: &mut [Oracle; 2], fixture: &Fixture) -> Outcome {
         Some(resolver),
     )
     .expect("well-formed XML parses");
-    if !parsed.diagnostics.is_empty() || parsed.items_uncertain {
+    let committed = match parsed.compile_items() {
+        borzoi_verdict::Verdict::Certain(items) if parsed.diagnostics.is_empty() => Some(items),
+        _ => None,
+    };
+    let Some(items) = committed else {
         let reasons: Vec<String> = parsed
             .diagnostics
             .iter()
@@ -393,10 +397,9 @@ fn check(oracles: &mut [Oracle; 2], fixture: &Fixture) -> Outcome {
             }
             _ => Outcome::Declined,
         };
-    }
+    };
 
-    let ours: Vec<String> = parsed
-        .items
+    let ours: Vec<String> = items
         .iter()
         .map(|i| norm(&i.include.to_string_lossy()))
         .collect();

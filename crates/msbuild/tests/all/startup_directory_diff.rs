@@ -262,10 +262,9 @@ fn ours(project: &Path, startup_directory: Option<&Path>) -> Ours {
     let mut items = BTreeMap::new();
     // `Compile` lives in its own bucket, joined onto the project's directory,
     // and is committed unless the walk marks it uncertain.
-    if !parsed.items_uncertain {
+    if let borzoi_verdict::Verdict::Certain(compile_items) = parsed.compile_items() {
         let project_dir = project.parent().unwrap();
-        let compile = parsed
-            .items
+        let compile = compile_items
             .iter()
             .filter(|item| item.kind == ItemKind::Compile)
             .map(|item| {

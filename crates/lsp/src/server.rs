@@ -4289,6 +4289,17 @@ mod tests {
         assert_eq!(republish, vec![open], "source create is structural");
     }
 
+    /// The served build's Compile includes for `proj`, which must be certain.
+    fn compile_includes(state: &mut State, proj: &Path) -> Vec<PathBuf> {
+        match state.workspace.project_evaluation(proj) {
+            crate::project_deferral::ProjectEvaluation::Evaluated {
+                compile: borzoi_verdict::Verdict::Certain(items),
+                ..
+            } => items.iter().map(|i| i.include.clone()).collect(),
+            other => panic!("a certain Compile list: {other:?}"),
+        }
+    }
+
     /// End-to-end: a `*.fs` Compile glob picks up a newly created source file
     /// after its watched `Created` event: the evaluation's listing of the
     /// directory is confirmed in the next generation, and the event names a
@@ -4307,14 +4318,7 @@ mod tests {
         let mut state = State::default();
         // Prime: only Lib.fs matches the glob.
         state.begin_generation();
-        let primed: Vec<PathBuf> = state
-            .workspace
-            .project(&proj)
-            .unwrap()
-            .items
-            .iter()
-            .map(|i| i.include.clone())
-            .collect();
+        let primed: Vec<PathBuf> = compile_includes(&mut state, &proj);
         assert!(primed.iter().any(|p| p.ends_with("Lib.fs")), "{primed:?}");
         assert!(!primed.iter().any(|p| p.ends_with("New.fs")), "{primed:?}");
         state.end_generation();
@@ -4331,14 +4335,7 @@ mod tests {
             )],
         );
 
-        let after: Vec<PathBuf> = state
-            .workspace
-            .project(&proj)
-            .unwrap()
-            .items
-            .iter()
-            .map(|i| i.include.clone())
-            .collect();
+        let after: Vec<PathBuf> = compile_includes(&mut state, &proj);
         state.end_generation();
         assert!(
             after.iter().any(|p| p.ends_with("New.fs")),

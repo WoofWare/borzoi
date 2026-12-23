@@ -174,7 +174,7 @@ fn compile_order_metadata_matches_fsharp_source_code_compile_order() {
         None,
     )
     .unwrap_or_else(|e| panic!("parse {}: {e}", fsproj.display()));
-    let ours = item_file_names(project.items.iter());
+    let ours = item_file_names(common::walked_compile_items(&project).iter());
     let theirs = run_msbuild_fsharp_compile_order(&fsproj);
     let expected = vec![
         "First.fs",
@@ -243,8 +243,7 @@ fn a_reserved_character_in_the_project_directory_does_not_split_items() {
         None,
     )
     .unwrap_or_else(|e| panic!("parse {}: {e}", fsproj.display()));
-    let ours: Vec<String> = project
-        .items
+    let ours: Vec<String> = common::walked_compile_items(&project)
         .iter()
         .map(|item| item.include.to_string_lossy().into_owned())
         .collect();
@@ -297,7 +296,7 @@ fn compile_update_compile_order_matches_fsharp_source_code_compile_order() {
         None,
     )
     .unwrap_or_else(|e| panic!("parse {}: {e}", fsproj.display()));
-    let ours = item_file_names(project.items.iter());
+    let ours = item_file_names(common::walked_compile_items(&project).iter());
     let theirs = run_msbuild_fsharp_compile_order(&fsproj);
     let expected = vec!["B.fs", "A.fs"];
     assert_eq!(theirs, expected, "MSBuild oracle changed");
@@ -382,8 +381,7 @@ fn many_deferred_groups_across_alternating_imports_replay_in_order() {
         None,
     )
     .unwrap_or_else(|e| panic!("parse {}: {e}", fsproj.display()));
-    let ours: Vec<String> = project
-        .items
+    let ours: Vec<String> = common::walked_compile_items(&project)
         .iter()
         .filter(|item| item.kind == ItemKind::Compile)
         .map(|item| relative(&item.include))
@@ -452,7 +450,10 @@ fn multi_tfm_seeded_target_framework_matches_msbuild() {
         ItemKind::Compile,
         ItemKind::CompileAfter,
     ] {
-        let ours: Vec<&ResolvedItem> = project.items.iter().filter(|i| i.kind == kind).collect();
+        let ours: Vec<&ResolvedItem> = common::walked_compile_items(&project)
+            .iter()
+            .filter(|i| i.kind == kind)
+            .collect();
         compare_kind(
             "Multi.fsproj (TargetFramework=net8.0)",
             kind,
@@ -480,7 +481,7 @@ fn multi_tfm_seeded_target_framework_matches_msbuild() {
     // comparisons above would also pass if both sides dropped it).
     assert_eq!(defines, vec!["EIGHT".to_string()]);
     assert_eq!(
-        item_file_names(project.items.iter()),
+        item_file_names(common::walked_compile_items(&project).iter()),
         vec!["Shared.fs".to_string(), "Eight.fs".to_string()]
     );
 }
@@ -539,7 +540,10 @@ fn run_diff(rel_fsproj: &str, extras: &[(&str, &str)]) {
         ItemKind::Compile,
         ItemKind::CompileAfter,
     ] {
-        let ours: Vec<&ResolvedItem> = project.items.iter().filter(|i| i.kind == kind).collect();
+        let ours: Vec<&ResolvedItem> = common::walked_compile_items(&project)
+            .iter()
+            .filter(|i| i.kind == kind)
+            .collect();
         let theirs = msbuild.items_for(kind);
         compare_kind(rel_fsproj, kind, &ours, theirs, &project.diagnostics);
     }

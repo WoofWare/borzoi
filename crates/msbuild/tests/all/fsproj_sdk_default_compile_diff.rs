@@ -233,11 +233,11 @@ fn ours(project: &Path, xml: &str, seam: Seam) -> Result<Vec<PathBuf>, String> {
         (seam == Seam::ShippedResolver).then_some(glob),
     )
     .expect("well-formed XML parses");
-    if parsed.items_uncertain {
-        return Err(decline_reason(&parsed));
-    }
-    Ok(parsed
-        .items
+    let items = match parsed.compile_items() {
+        borzoi_verdict::Verdict::Certain(items) => items,
+        borzoi_verdict::Verdict::Unknown(causes) => return Err(decline_reason(causes)),
+    };
+    Ok(items
         .iter()
         .filter(|item| item.kind == ItemKind::Compile)
         .map(|item| item.include.clone())
@@ -246,11 +246,11 @@ fn ours(project: &Path, xml: &str, seam: Seam) -> Result<Vec<PathBuf>, String> {
 
 /// The first recorded cause of a decline, for the census: a reason-less decline
 /// is indistinguishable from a regression that declines everything.
-fn decline_reason(parsed: &borzoi_msbuild::ParsedProject) -> String {
-    if let Some(cause) = parsed.compile_condition_uncertainties.first() {
+fn decline_reason(causes: borzoi_msbuild::CompileItemsUnknown<'_>) -> String {
+    if let Some(cause) = causes.conditions.first() {
         return format!("condition {:?}: {:?}", cause.condition, cause.reason);
     }
-    if let Some(cause) = parsed.compile_item_uncertainties.first() {
+    if let Some(cause) = causes.items.first() {
         return format!("{:?}", cause.kind);
     }
     "items_uncertain with no recorded cause".to_string()

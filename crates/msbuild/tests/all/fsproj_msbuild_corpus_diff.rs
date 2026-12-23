@@ -78,9 +78,9 @@ use crate::common;
 
 use crate::common::parse_fsproj_with_imports_costed;
 use borzoi_msbuild::{
-    Diagnostic, GlobResolver, GlobalJson, ItemKind, PackageRefOp, PackageReference,
-    PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind, ParsedProject,
-    SdkPathEntry, SdkResolution, SdkResolveError, SdkVersion,
+    CompileItemsUnknown, Diagnostic, GlobResolver, GlobalJson, ItemKind, PackageRefOp,
+    PackageReference, PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind,
+    ParsedProject, SdkPathEntry, SdkResolution, SdkResolveError, SdkVersion,
     StructuralPackageReferenceUncertainty, VersionSpec, find_global_json, glob_resolver,
     nuget_package_version, parse_fsproj, parse_global_json, resolve_sdk, target_frameworks,
     workloads,
@@ -669,18 +669,23 @@ fn run_msbuild(fsproj: &Path, host: &DotnetHost) -> Result<MsbuildOutput, String
 }
 
 fn compare_compile(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    if parsed.items_uncertain {
-        return FacetReport::skipped(
-            "compile",
-            format!("items_uncertain=true; {}", uncertainty_summary(parsed)),
-        )
-        .classed(format!(
-            "decline(items_uncertain: {})",
-            compile_decline_class(parsed)
-        ));
-    }
-    let ours: Vec<CompileView> = parsed
-        .items
+    let items = match parsed.compile_items() {
+        borzoi_verdict::Verdict::Certain(items) => items,
+        borzoi_verdict::Verdict::Unknown(causes) => {
+            return FacetReport::skipped(
+                "compile",
+                format!(
+                    "items_uncertain=true; {}",
+                    uncertainty_summary(parsed, causes)
+                ),
+            )
+            .classed(format!(
+                "decline(items_uncertain: {})",
+                compile_decline_class(causes)
+            ));
+        }
+    };
+    let ours: Vec<CompileView> = items
         .iter()
         .filter(|item| is_compile_kind(item.kind))
         .map(|item| CompileView {
@@ -1253,8 +1258,8 @@ fn to_forward_slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn uncertainty_summary(parsed: &ParsedProject) -> String {
-    if let Some(first) = parsed.compile_condition_uncertainties.first() {
+fn uncertainty_summary(parsed: &ParsedProject, causes: CompileItemsUnknown<'_>) -> String {
+    if let Some(first) = causes.conditions.first() {
         return format!(
             "first compile condition uncertainty: condition={:?}, reason={:?}",
             first.condition, first.reason
@@ -1278,11 +1283,11 @@ fn variant_path(debug: &str) -> String {
 }
 
 /// The manifest class of a Compile decline: its first recorded cause.
-fn compile_decline_class(parsed: &ParsedProject) -> String {
-    if let Some(first) = parsed.compile_condition_uncertainties.first() {
+fn compile_decline_class(causes: CompileItemsUnknown<'_>) -> String {
+    if let Some(first) = causes.conditions.first() {
         return format!("condition {:?}", first.reason);
     }
-    match parsed.compile_item_uncertainties.first() {
+    match causes.items.first() {
         Some(cause) => variant_path(&format!("{:?}", cause.kind)),
         None => "no recorded cause".to_string(),
     }

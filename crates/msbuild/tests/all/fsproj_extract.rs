@@ -83,12 +83,9 @@ fn fcs_dump_fsproj_extracts_single_program_fs() {
 
         // Spelt exactly: `Path` equality reads `Program.fs/` as `Program.fs`.
         let expected = repo_root().join("tools/fcs-dump/Program.fs");
-        let actual: Vec<&OsStr> = project
-            .items
-            .iter()
-            .map(|i| i.include.as_os_str())
-            .collect();
+        let compile = crate::common::walked_compile_items(&project);
+        let actual: Vec<&OsStr> = compile.iter().map(|i| i.include.as_os_str()).collect();
         assert_eq!(actual, [expected.as_os_str()]);
-        assert_eq!(project.items[0].kind, ItemKind::Compile);
+        assert_eq!(compile[0].kind, ItemKind::Compile);
     }
 }

@@ -1820,7 +1820,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
         // build holds.
         outcome.rejected = true;
         outcome.claimed_rejection = claims_rejection;
-        if !parsed.items_uncertain {
+        if matches!(parsed.compile_items(), borzoi_verdict::Verdict::Certain(_)) {
             outcome.findings.push(Finding {
                 what: "Compile".to_owned(),
                 ours: "a certain item set".to_owned(),
@@ -1921,11 +1921,10 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
     // and in order: that is what the LSP folds. MSBuild's identity is the
     // `Include` as written, relative to the project's directory wherever the
     // item was declared.
-    if !parsed.items_uncertain {
+    if let borzoi_verdict::Verdict::Certain(items) = parsed.compile_items() {
         outcome.certain_compile = true;
         let project_dir = project_path.parent().expect("a project has a directory");
-        let ours: Vec<PathBuf> = parsed
-            .items
+        let ours: Vec<PathBuf> = items
             .iter()
             .filter(|item| item.kind == borzoi_msbuild::ItemKind::Compile)
             .map(|item| item.include.clone())

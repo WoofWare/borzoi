@@ -377,7 +377,11 @@ fn check_with(oracle: &mut Oracle, fixture: &Fixture, with_resolver: bool) -> Ou
 
     // A diagnostic withdraws the claim — the fail-safe channel. No claim, no
     // check.
-    if !parsed.diagnostics.is_empty() || parsed.items_uncertain {
+    let committed = match parsed.compile_items() {
+        borzoi_verdict::Verdict::Certain(items) if parsed.diagnostics.is_empty() => Some(items),
+        _ => None,
+    };
+    let Some(items) = committed else {
         let refused_pattern = !parsed.diagnostics.is_empty()
             && parsed
                 .diagnostics
@@ -388,14 +392,13 @@ fn check_with(oracle: &mut Oracle, fixture: &Fixture, with_resolver: bool) -> Ou
         } else {
             Outcome::Declined
         };
-    }
+    };
 
     // MSBuild's `FullPath` is the item's lexical full path (`sub/../ab.fs` is
     // `ab.fs`, `sub//c.fs` is `sub/c.fs`), and so is the include we commit.
     // On a Windows host, whose `GetFullPath` the crate does not model, the
     // include is the joined path, so both sides are compared collapsed there.
-    let ours: Vec<String> = parsed
-        .items
+    let ours: Vec<String> = items
         .iter()
         .map(|i| comparable(&i.include.to_string_lossy()))
         .collect();
@@ -453,7 +456,10 @@ fn a_nul_bearing_item_path_names_no_real_file() {
         )]
         let references = parsed.best_guess().project_references;
         let items: Vec<&borzoi_msbuild::ResolvedItem> =
-            parsed.items.iter().chain(references).collect();
+            crate::common::walked_compile_items(&parsed)
+                .iter()
+                .chain(references)
+                .collect();
         // Without a resolver the globs decline, and nothing names a real
         // file; with one, each glob's own match does, once.
         let want = usize::from(glob.is_some());
