@@ -7,6 +7,7 @@ use borzoi_cst::syntax::{
     TupleSegment, TyparDecls, Type, TypeDefn, TypeDefnRepr, ValSig, VarType,
 };
 
+use super::extension_names::{MemberHeadRead, read_member_head};
 use super::state::Frame;
 
 use borzoi_cst::syntax::TextRange;
@@ -1514,19 +1515,17 @@ impl<'a> Resolver<'a> {
             // invalid active-pattern-named form (`member x.(|Hit|)`), the only
             // ident, the name being a sibling `ActivePatName`. Static members /
             // constructors have none.
-            if let Receiver::Instance { has_base } = receiver
-                && let Some(head) = l.head()
-            {
-                let idents: Vec<SyntaxToken> = head.idents().collect();
-                let name_is_active_pattern = l
-                    .syntax()
-                    .children()
-                    .any(|c| ActivePatName::can_cast(c.kind()));
-                let self_len = if name_is_active_pattern { 1 } else { 2 };
-                let self_tok = (idents.len() >= self_len)
-                    .then(|| idents.first().cloned())
-                    .flatten();
-                entries.extend(self.instance_receiver_entries(self_tok.as_ref(), has_base));
+            if let Receiver::Instance { has_base } = receiver {
+                match read_member_head(&l) {
+                    MemberHeadRead::Viewed(parts) if parts.identifier => {
+                        entries.extend(self.instance_receiver_entries(parts.receiver(), has_base));
+                    }
+                    MemberHeadRead::Viewed(_) => {}
+                    MemberHeadRead::Unviewed => {
+                        self.hide_bindings_from_unviewed_receiver();
+                        entries.extend(self.instance_receiver_entries(None, has_base));
+                    }
+                }
             }
             entries.extend(self.pattern_locals(l.args(), BinderRole::Param));
             // A secondary constructor's `new (…) as self = …` binds its own
@@ -1566,19 +1565,33 @@ impl<'a> Resolver<'a> {
         self.leave_typars(pushed_typars);
     }
 
+    /// A member head the views refuse names no receiver this walk can bind:
+    /// every name bound before it is hidden, as behind an `open` the walk
+    /// cannot list, so that a use of the receiver in the body declines rather
+    /// than reaching an outer binding of its name. The opacity is the
+    /// enclosing scope's, so it holds for the rest of that scope, not the
+    /// member alone: an over-decline, in a file the parser recovered from.
+    fn hide_bindings_from_unviewed_receiver(&mut self) {
+        self.scope.opacity.raise_value();
+        self.scope.open_generation += 1;
+    }
+
     /// Resolve a get/set property against whatever scope the caller has open
     /// (see [`Self::resolve_member_binding`]). Both accessors share one
     /// self-identifier; each has its own parameter list and body.
     fn resolve_get_set_member(&mut self, g: &GetSetMember, receiver: Receiver) {
         let receiver = match receiver {
             Receiver::Static => Vec::new(),
-            Receiver::Instance { has_base } => {
-                let self_tok = g.head_pat().and_then(|p| p.head()).and_then(|h| {
-                    let idents: Vec<SyntaxToken> = h.idents().collect();
-                    (idents.len() >= 2).then(|| idents[0].clone())
-                });
-                self.instance_receiver_entries(self_tok.as_ref(), has_base)
-            }
+            Receiver::Instance { has_base } => match g.head_pat().as_ref().map(read_member_head) {
+                Some(MemberHeadRead::Viewed(parts)) => {
+                    self.instance_receiver_entries(parts.receiver(), has_base)
+                }
+                None => self.instance_receiver_entries(None, has_base),
+                Some(MemberHeadRead::Unviewed) => {
+                    self.hide_bindings_from_unviewed_receiver();
+                    self.instance_receiver_entries(None, has_base)
+                }
+            },
         };
         for acc in [g.getter(), g.setter()].into_iter().flatten() {
             let mut entries = receiver.clone();
@@ -4623,40 +4636,18 @@ impl<'a> Resolver<'a> {
                             .binding()
                             .is_some_and(|b| node_has_access_modifier(Some(b.syntax())))
                         || node_has_access_modifier(Some(head.syntax()));
-                    let idents: Vec<SyntaxToken> = match head.head() {
-                        Some(h) => h.idents().collect(),
-                        None => Vec::new(),
-                    };
-                    if head
-                        .syntax()
-                        .children()
-                        .any(|c| ActivePatName::can_cast(c.kind()))
-                        || idents.is_empty()
-                        || idents.len() > 2
-                    {
+                    let Some(name_tok) = emitted_member_name(&head) else {
                         self.suppress_member_emit(type_key);
                         continue;
-                    }
-                    let name_tok = idents.last().expect("non-empty");
+                    };
                     let emit_eligible = leading == MemberLeading::StaticMember && !restricted;
-                    self.insert_member(type_key, name_tok, emit_eligible, visible_from);
+                    self.insert_member(type_key, &name_tok, emit_eligible, visible_from);
                 }
                 MemberDefn::GetSetMember(g) => {
-                    let idents: Vec<SyntaxToken> = match g.name() {
-                        Some(n) => n.idents().collect(),
-                        None => Vec::new(),
-                    };
-                    if g.head_pat().is_some_and(|p| {
-                        p.syntax()
-                            .children()
-                            .any(|c| ActivePatName::can_cast(c.kind()))
-                    }) || idents.is_empty()
-                        || idents.len() > 2
-                    {
+                    let Some(name_tok) = g.head_pat().as_ref().and_then(emitted_member_name) else {
                         self.suppress_member_emit(type_key);
                         continue;
-                    }
-                    let name_tok = idents.last().expect("non-empty");
+                    };
                     // Accessor-level modifiers (`with private get () = …`) live
                     // inside the GET/SET accessor node, not the member node
                     // (codex round 2; `dotnet fsi` pins FS0491 on an outside
@@ -4667,7 +4658,7 @@ impl<'a> Resolver<'a> {
                         || g.setter()
                             .is_some_and(|a| node_has_access_modifier(Some(a.syntax())));
                     let emit_eligible = g.is_static() && !restricted;
-                    self.insert_member(type_key, name_tok, emit_eligible, visible_from);
+                    self.insert_member(type_key, &name_tok, emit_eligible, visible_from);
                 }
                 MemberDefn::AutoProperty(a) => {
                     let Some(name_tok) = a.ident() else {
@@ -4790,4 +4781,17 @@ enum ApArgs {
     /// Which arguments are parameters is unknown (a partial recognizer with no
     /// visible parameter count): the caller declines every name under them.
     Unknown,
+}
+
+/// The token naming a member in its type's emit set: the last of the one or
+/// two segments of its head (`Name`, `this.Name`), when no active pattern
+/// names it and the views read the head whole. `None` suppresses the type's
+/// emit set.
+fn emitted_member_name(l: &LongIdentPat) -> Option<SyntaxToken> {
+    match read_member_head(l) {
+        MemberHeadRead::Viewed(parts) if (1..=2).contains(&parts.segments.len()) => {
+            parts.name().cloned()
+        }
+        MemberHeadRead::Viewed(_) | MemberHeadRead::Unviewed => None,
+    }
 }

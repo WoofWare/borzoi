@@ -17,7 +17,8 @@ use borzoi_cst::syntax::{
     AstNode, LongIdentChild, LongIdentPat, LongIdentPatChild, SyntaxKind, SyntaxNode,
 };
 use borzoi_sema::test_support::{
-    HeadView, MemberHeadName, member_head_name, record_arms, recording_arms,
+    HeadView, MemberHeadName, MemberHeadParts, member_head_name, member_head_parts, record_arms,
+    recording_arms,
 };
 
 /// What a view did during the audited call.
@@ -155,6 +156,80 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
             );
         }
     }
+}
+
+/// The member head of the one member `src` declares: the long-identifier
+/// pattern of its binding, or of its get/set head.
+fn member_head_of(src: &str, root: &SyntaxNode) -> LongIdentPat {
+    root.descendants_of::<LongIdentPat>()
+        .find(|l| {
+            let parent = l.syntax().parent();
+            parent
+                .as_ref()
+                .is_some_and(|p| p.kind() == SyntaxKind::GET_SET_MEMBER)
+                || parent
+                    .and_then(|b| b.parent())
+                    .is_some_and(|m| m.kind() == SyntaxKind::MEMBER_DEFN)
+        })
+        .unwrap_or_else(|| panic!("{src:?} has a member head"))
+}
+
+/// The head reader the member walks share (#1206) reads no node it did not
+/// view, over member heads of every shape the walks meet, recovered ones
+/// included, each pinned to what it reads: the head identifier's segments
+/// and whether an active pattern's name sits beside the identifier or in it,
+/// or that a view refused a child.
+#[test]
+fn the_shared_member_head_reader_reads_no_node_it_did_not_view() {
+    let viewed = |segments: &[&str], active_pattern: bool| MemberHeadParts::Viewed {
+        segments: segments.iter().map(|s| (*s).to_owned()).collect(),
+        active_pattern,
+    };
+    let heads = [
+        ("member s.A = 1", viewed(&["s", "A"], false)),
+        ("member s.G<'a> (x: 'a) = 1", viewed(&["s", "G"], false)),
+        ("member this.N(x) = x", viewed(&["this", "N"], false)),
+        ("member s.``Q R`` = 1", viewed(&["s", "``Q R``"], false)),
+        (
+            "static member (+) (a: string, b: int) = 0",
+            viewed(&["+"], false),
+        ),
+        ("static member B () = 2", viewed(&["B"], false)),
+        ("member x.A.B.C y = 0", viewed(&["x", "A", "B", "C"], false)),
+        ("member x.F (a = 1) = 1", viewed(&["x", "F"], false)),
+        // Recovery leaves `new` the head identifier's only segment.
+        ("member x.new = 1", viewed(&["new"], false)),
+        ("member _.(|Big|_|) x = None", viewed(&["_"], true)),
+        (
+            "member x.(|Big|_|) with get () = None",
+            viewed(&["x"], true),
+        ),
+        ("member x.P with get () = 1", viewed(&["x", "P"], false)),
+        ("member s.( |Big|_| ) (x: int) = None", viewed(&["s"], true)),
+        ("member x.A.(|B|_|) y = None", viewed(&["x", "A"], true)),
+        ("static member (+) (a = b) = 0", viewed(&["+"], false)),
+        ("static member (|Big|_|) x = None", viewed(&[], true)),
+        ("member = 0", viewed(&[], false)),
+        ("member )A = 0", viewed(&["A"], false)),
+        ("member x.A.global = 0", MemberHeadParts::Unviewed),
+        ("member x.A.)(+) y = 0", MemberHeadParts::Unviewed),
+    ];
+    let mut wrong = Vec::new();
+    for (head, expected) in heads {
+        let src = format!("module M\ntype System.String with\n    {head}\n");
+        let parsed = parse(&src);
+        let member_head = member_head_of(&src, &parsed.root);
+        let (parts, seen) = audit(|| member_head_parts(&member_head));
+        assert!(
+            seen.unaccounted().is_empty(),
+            "{head:?}: the reader read {:?} without viewing it",
+            seen.unaccounted()
+        );
+        if parts != expected {
+            wrong.push(format!("{head:?}: {parts:?}, not {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Where a fragment goes in a generated member head.
