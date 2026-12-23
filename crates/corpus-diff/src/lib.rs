@@ -6462,7 +6462,8 @@ mod tests {
     #[test]
     fn a_union_case_agrees_only_with_a_union_case_record() {
         let mut union = fixture_entity("Holder", EntityKind::Union, 1, &[]);
-        union.union_cases = UnionCases::Known(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
+        union.union_cases =
+            UnionCases::accessible(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
         let env = AssemblyEnv::from_entities(vec![union]);
         let holder = fixture_handle(&env, "Holder", 1, false);
         let res = Resolution::UnionCase {
@@ -6675,7 +6676,10 @@ mod tests {
     #[test]
     fn a_union_case_agrees_only_with_its_own_sort() {
         let mut union = fixture_entity("Choice", EntityKind::Union, 1, &[]);
-        union.union_cases = UnionCases::Known(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
+        union.union_cases = UnionCases::Known {
+            cases: vec![borzoi_assembly::UnionCase::unread("Case", 0)],
+            hidden: vec![],
+        };
         let env = AssemblyEnv::from_entities(vec![union]);
         let choice = fixture_handle(&env, "Choice", 1, false);
         let case = Resolution::UnionCase {
@@ -7170,8 +7174,10 @@ mod tests {
         };
         let union = |name: &str, case: &str| {
             let mut union = fixture_entity(name, EntityKind::Union, 0, &[]);
-            union.union_cases =
-                UnionCases::Known(vec![borzoi_assembly::UnionCase::unread(case, 0)]);
+            union.union_cases = UnionCases::Known {
+                cases: vec![borzoi_assembly::UnionCase::unread(case, 0)],
+                hidden: vec![],
+            };
             union
         };
         let dup = suffixed(

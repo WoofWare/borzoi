@@ -4013,6 +4013,12 @@ impl<'a> Resolver<'a> {
                             }
                         }
                         undecided |= split_unknown;
+                        // A referenced case a private representation hides: FCS
+                        // resolves the head to it and reports the access
+                        // error, and what it then makes of the arguments is
+                        // not measured, so they are undecided.
+                        undecided |= self.bare_case_decline(&id_text(single), false)
+                            == Some(DeclineCause::CaseRepresentationInaccessible);
                     }
                     // An applied single-segment head that committed nothing:
                     // name the guard that declined it, if one did.

@@ -1082,9 +1082,10 @@ impl<'a> Resolver<'a> {
     fn type_may_hold_case(&self, ty: EntityHandle, name: &str) -> bool {
         let e = self.assemblies.entity(ty);
         e.kind == EntityKind::Union
-            && !matches!(&e.union_cases, UnionCases::Known(cases)
+            && !matches!(&e.union_cases, UnionCases::Known { cases, hidden }
                 if !self.assemblies.fsharp_signature_unreliable(ty)
-                    && cases.iter().all(|c| c.name != name))
+                    && cases.iter().all(|c| c.name != name)
+                    && hidden.iter().all(|h| h != name))
     }
 
     /// [`Self::companion_pair_reading`] for a type path: the segment
