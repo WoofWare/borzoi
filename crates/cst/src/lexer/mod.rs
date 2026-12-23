@@ -398,6 +398,26 @@ pub enum Token<'a> {
     #[token("__LINE__")]
     KeywordString(&'a str),
 
+    /// FCS's nine `__token_*` words, the last rows of its keyword table
+    /// (`LexHelpers.fs`, "for prototyping and explaining offside rule"): each
+    /// lexes as the offside or grammar token it names (`__token_ODO` as
+    /// `ODO`, `__token_constraint` as `CONSTRAINT`), never as an identifier.
+    /// We model no grammar for them, so every use is a parse error over the
+    /// word (the parser's `offside_keyword_diagnostics`). Like
+    /// [`Token::KeywordString`], the literals beat the identifier regex on
+    /// length; with a glued `!` or `#` the identifier is longer and wins, as
+    /// in FCS.
+    #[token("__token_OBLOCKSEP")]
+    #[token("__token_OWITH")]
+    #[token("__token_ODECLEND")]
+    #[token("__token_OTHEN")]
+    #[token("__token_OELSE")]
+    #[token("__token_OEND")]
+    #[token("__token_ODO")]
+    #[token("__token_OLET")]
+    #[token("__token_constraint")]
+    OffsideKeyword(&'a str),
+
     // ---- identifiers --------------------------------------------------------
     /// Unicode-aware identifier matching `ident_start_char ident_char*` from
     /// `lex.fsl`: a start of `letter | '_'`, then any of `letter`, `digit`,

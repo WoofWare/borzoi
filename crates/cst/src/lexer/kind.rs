@@ -173,7 +173,7 @@ token_kinds! {
         QMarkQMark, QMark, Hash, Dollar, Tilde, Quote,
     ],
     text: [
-        KeywordString, Ident, QuotedIdent, XInt, XIntSuffixed, XIEEE32, XIEEE64, IntSuffixed,
+        KeywordString, OffsideKeyword, Ident, QuotedIdent, XInt, XIntSuffixed, XIEEE32, XIEEE64, IntSuffixed,
         BigNum, Decimal, Float32, Float64, IntDotDot, Int, MalformedNumeric, Char, FunkyOpName, Op,
     ],
 }

@@ -61,6 +61,11 @@ exists.
 - **Trailing-separator numerals accepted** — `1_`, `0xFF_`, `1e_` lex as one
   numeric token; FCS's strict `digit ((digit|sep)* digit)?` shape rejects them.
   (`4c10d1d`)
+- **Every `__token_*` word is an error** — FCS lexes each of its nine
+  `__token_*` words as the token it names, and its grammar accepts a few uses
+  (`() __token_OBLOCKSEP 1` is `(); 1`, by `seps: OBLOCKSEP`; read from
+  `pars.fsy`, not run). We report an error over every use, on purpose: no real
+  source writes one. (#1412)
 
 ## Lex-filter (offside)
 
