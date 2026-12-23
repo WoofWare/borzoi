@@ -637,23 +637,27 @@ fn attributed_bang_binder_rejects_without_panicking() {
     }
 }
 
-/// `do e` as a bare *infix operand* (`1 + do f`, `id <| do f`) — FCS accepts
-/// these (a `declExpr` RHS at `%prec expr_let`), but since `do` always has unit
-/// type they are never meaningful code, and the infix-RHS lookahead
-/// (`is_expr_start_at`) deliberately does not admit `Virtual::Do`. The contract
-/// is **clean rejection, never a panic**, with the tree lossless — the same
-/// documented limitation as the non-block bang binders above. (The realistic
-/// forms — `(do f)`, `f (do g)`, a sequence/tuple body — all parse; only a bare
-/// `do` operand directly under an infix operator declines.)
+/// `do e` and `do! e` as an infix operator's right operand, and `do! e` in
+/// parentheses, alone or as an argument: FCS's `declExpr` takes `ODO` and
+/// `ODO_BANG` (`pars.fsy:4694`) wherever its right operand is a `declExpr`,
+/// so these parse to `Do`/`DoBang` under the application (issue 1394).
 #[test]
-fn do_as_infix_operand_rejects_without_panicking() {
-    for source in ["let x = 1 + do f\n", "let x = id <| do f\n"] {
-        let parse = parse(source);
+fn do_and_do_bang_parse_as_operands() {
+    for (source, kind) in [
+        ("let x = 1 + do f\n", SyntaxKind::DO_EXPR),
+        ("let x = id <| do f\n", SyntaxKind::DO_EXPR),
+        ("let x = a + do! f\n", SyntaxKind::DO_BANG_EXPR),
+        ("let v = f (do! x)\n", SyntaxKind::DO_BANG_EXPR),
+        ("let v = (do! x)\n", SyntaxKind::DO_BANG_EXPR),
+    ] {
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{source:?}: {:?}", parsed.errors);
+        assert_lossless(source, &parsed);
         assert!(
-            !parse.errors.is_empty(),
-            "bare `do` infix operand is expected to error (lenient deferral): {source:?}",
+            tree_contains_kind(&parsed.root, kind),
+            "{source:?} has no {kind:?}:\n{}",
+            debug_tree(&parsed.root)
         );
-        assert_lossless(source, &parse);
     }
 }
 
@@ -3573,6 +3577,54 @@ fn assert_before_spaced_infix_operator_is_bare() {
             assert_expr.text().to_string(),
             format!("assert {op}"),
             "{source:?}"
+        );
+    }
+}
+
+/// A loop whose condition ends in an infix operator: the operator takes the
+/// loop's own `do` as its operand (`declExpr` takes `ODO`, `pars.fsy:4694`), so
+/// the `DO_EXPR` sits under the infix application inside the loop's condition,
+/// and the loop then has no `do` of its own. FCS rejects every form here
+/// (`diff_loop_condition_ending_in_operator_before_do`), and so do we, keeping
+/// the declaration after the loop.
+#[test]
+fn loop_condition_ending_in_operator_takes_the_do_as_operand() {
+    for source in [
+        "while a + do () do ()\nlet after = 2\n",
+        "while a + do ()\nlet after = 2\n",
+        "for x in a + do () do ()\nlet after = 2\n",
+        "for x in a + do ()\nlet after = 2\n",
+        "let f () =\n    while a + do ()\n    1\nlet after = 2\n",
+    ] {
+        let parsed = parse(source);
+        assert!(!parsed.errors.is_empty(), "{source:?} must be rejected");
+        assert_lossless(source, &parsed);
+        let tree = debug_tree(&parsed.root);
+        let operand = parsed
+            .root
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::DO_EXPR)
+            .unwrap_or_else(|| panic!("{source:?} has no DO_EXPR:\n{tree}"));
+        let app = operand.parent().expect("a parent");
+        assert_eq!(app.kind(), SyntaxKind::APP_EXPR, "{source:?}:\n{tree}");
+        assert_eq!(
+            app.first_child().map(|n| n.kind()),
+            Some(SyntaxKind::INFIX_APP_EXPR),
+            "{source:?}:\n{tree}"
+        );
+        assert!(
+            matches!(
+                app.parent().map(|n| n.kind()),
+                Some(SyntaxKind::WHILE_EXPR | SyntaxKind::FOR_EACH_EXPR)
+            ),
+            "{source:?}: the operand is not in the loop's condition:\n{tree}"
+        );
+        let module = parsed.root.first_child().expect("a module");
+        assert!(
+            module
+                .children()
+                .any(|d| d.kind() == SyntaxKind::LET_DECL && d.text().to_string().contains("after")),
+            "{source:?} lost `let after`:\n{tree}"
         );
     }
 }

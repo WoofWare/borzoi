@@ -139,9 +139,11 @@ impl<'src> Parser<'src> {
         // here (a virtual at expression-start position), not via the raw-token
         // match below. At module level this is reached through `parse_module_decl`
         // → `parse_expr` (the `EXPR_DECL` path); in a sequence body it is one
-        // `Sequential` element. (The `do` of a `while`/`for` loop never reaches
-        // this dispatch — `parse_do_block_body` claims that `Virtual::Do`
-        // directly, after the condition's `parse_expr` has already stopped.)
+        // `Sequential` element. (The `do` of a `while`/`for` loop reaches this
+        // dispatch only when the condition ends in an infix operator, whose
+        // operand it then is, as in FCS; otherwise `parse_do_block_body` claims
+        // that `Virtual::Do` directly, after the condition's `parse_expr` has
+        // already stopped.)
         // FCS rejects `- do …` / `& do …` at the grammar level (a `declExpr`,
         // not a `minusExpr` operand); like `do!` above, the prefix-operand path
         // accepts it leniently (an error-recovery tree, no panic), since `do` is
@@ -1553,6 +1555,11 @@ impl<'src> Parser<'src> {
             // with `peek_is_expr_start`'s arm; `parse_minus_expr` dispatches it to
             // `parse_lazy_or_assert`.
             Some((Ok(FilteredToken::Virtual(Virtual::Lazy | Virtual::Assert)), _)) => true,
+            // `ODO`/`ODO_BANG` (`Virtual::Do`/`Virtual::DoBang`) — `do e` / `do!
+            // e` as the infix RHS (`a + do f`, FCS's `declExpr` operand,
+            // `pars.fsy:4694`). Kept symmetric with `peek_is_expr_start`'s
+            // arm; `parse_minus_expr` dispatches both.
+            Some((Ok(FilteredToken::Virtual(Virtual::Do | Virtual::DoBang)), _)) => true,
             _ => false,
         }
     }

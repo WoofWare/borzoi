@@ -1091,3 +1091,42 @@ fn diff_ast_ce_ident_body_left_of_equality() {
     assert_asts_match("let x = f (builder { a }) = b\n");
     assert_asts_match("let x = builder { a } = b\n");
 }
+
+/// `do e` and `do! e` as an infix operator's right operand, and `do! e` in
+/// parentheses (issue 1394): FCS's `declExpr` takes `ODO`/`ODO_BANG`
+/// (`pars.fsy:4694`) there, building `Do`/`DoBang`.
+#[test]
+fn diff_ast_do_and_do_bang_operands() {
+    for source in [
+        "let v = a + do x\n",
+        "let v = a + do! x\n",
+        "let v = f (do! x)\n",
+        "let v = (do! x)\n",
+        "let v = a + do x\nlet after = 2\n",
+        "let v = a + do! x\nlet after = 2\n",
+    ] {
+        crate::common::assert_asts_match(source);
+    }
+}
+
+/// A loop whose condition ends in an operator: the infix gate takes the loop's
+/// own `do` as the operand, so the loop has no `do` (or, with a second `do` on
+/// the same line, that `do` lands inside the first one's block). FCS rejects
+/// every form, and so must we. Where the `do` lands, and that `let after`
+/// survives, is pinned by the unit test
+/// `loop_condition_ending_in_operator_takes_the_do_as_operand`.
+#[test]
+fn diff_loop_condition_ending_in_operator_before_do() {
+    for source in [
+        "while a + do () do ()\nlet after = 2\n",
+        "while a + do ()\nlet after = 2\n",
+        "for x in a + do () do ()\nlet after = 2\n",
+        "for x in a + do ()\nlet after = 2\n",
+        "let f () =\n    while a + do ()\n    1\nlet after = 2\n",
+    ] {
+        assert!(
+            !crate::common::assert_parse_verdicts_match(source),
+            "FCS accepts {source:?}"
+        );
+    }
+}
