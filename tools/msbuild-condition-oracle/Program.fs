@@ -46,7 +46,7 @@
 ///     contents (`ProjectPropertyElement.Value`, `ProjectMetadataElement.Value`,
 ///     `ProjectUsingTaskBodyElement.TaskBody`: an element's inner text or
 ///     inner XML, `Utilities.GetXmlNodeInnerContents`), in document order,
-///     for the rejection judgement's reading of them to be held to.
+///     for the walk's reading of them to be held to.
 ///
 ///   {"op":"definitions","xml":s,"path":s}
 ///     -> {"ok":true,"constructs":[s, ..],"properties":[s, ..],
@@ -137,17 +137,6 @@
 ///     every `itemType` item the build leaves, in order: what a target makes of
 ///     the evaluated items (F#'s `FSharpSourceCodeCompileOrder` reorders the
 ///     Compile list) without a `dotnet msbuild` per case.
-///
-///   {"op":"rejectionCode","xml":s,"path":s}
-///     -> {"ok":true}                     // MSBuild evaluated the project
-///      | {"ok":false,"code":s,"message":s,"line":n,"column":n}
-///                                        // MSBuild rejects it, so, there
-///     The design-time evaluation of the document as the file at `path`, as
-///     `project` with `"designTime":true` evaluates it, reporting the
-///     `InvalidProjectFileException`'s error code (`MSB4184`, …; `null` for
-///     an XML error, whose message stands for it) and where in the file it
-///     points, for a differential that grades which refusal rejected the
-///     project (`respondRejectionCode`).
 ///
 ///   {"op":"globalName","name":s}
 ///     -> {"accepted":true}
@@ -816,26 +805,6 @@ let private respondProject (root: JsonElement) : string =
             {| ok = true
                values = values |> Map.toSeq |> dict |}
     | None -> JsonSerializer.Serialize {| ok = false |}
-
-/// The `rejectionCode` op: the design-time evaluation of `xml` as the file at
-/// `path`, and the error code of the `InvalidProjectFileException` that
-/// rejects it, if one does.
-let private respondRejectionCode (root: JsonElement) : string =
-    let xml = root.GetProperty("xml").GetString()
-    let path = root.GetProperty("path").GetString()
-    use collection = new ProjectCollection()
-    writeProject path xml
-
-    try
-        Project(path, globalTable null, null, collection) |> ignore
-        JsonSerializer.Serialize {| ok = true |}
-    with :? InvalidProjectFileException as e ->
-        JsonSerializer.Serialize
-            {| ok = false
-               code = e.ErrorCode
-               message = e.BaseMessage
-               line = e.LineNumber
-               column = e.ColumnNumber |}
 
 /// The `globalName` op: whether MSBuild takes `name` as a global property name,
 /// or the exception it refuses it with. MSBuild refuses a reserved name
@@ -1965,7 +1934,6 @@ let main argv =
                     | "evaluated" -> respondEvaluated root
                     | "targetItems" -> respondTargetItems root
                     | "runTargets" -> respondRunTargets root
-                    | "rejectionCode" -> respondRejectionCode root
                     | "globalName" -> respondGlobalName root
                     | "reservedNames" -> respondReservedNames ()
                     | "bench" -> respondBench root

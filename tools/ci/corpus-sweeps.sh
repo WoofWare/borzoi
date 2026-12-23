@@ -47,7 +47,7 @@ steps=(
   "cst ident-class"                  # ~2 min
   "msbuild msbuild-corpus"           # ~2.5 min
   "msbuild sdk-chain-attribution"    # ~1 s
-  "msbuild rejection-soak"           # ~1.5 min
+  "msbuild hostile-text-soak"        # ~1 min
   "msbuild element-contents-soak"    # ~10 s
   "msbuild definitions-soak"         # ~30 s
   "nuget nuget-soak"                 # ~15 s
@@ -119,7 +119,7 @@ run_step() { # name
         sdk_directory_probe_diff::
       ;;
     sdk-chain-attribution) ignored --test all sdk_chain_decline_attribution:: ;;
-    rejection-soak) ignored --test all rejection_generative_diff:: ;;
+    hostile-text-soak) ignored --test all fsproj_hostile_text_generative_diff:: ;;
     element-contents-soak) ignored --test all element_contents_diff:: ;;
     definitions-soak) ignored --test all definitions_diff:: ;;
     nuget-soak) ignored --test all soak:: ;;

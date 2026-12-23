@@ -44,6 +44,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use borzoi::project_deferral::{deferral_message, deferrals};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{ProjectId, SemanticState};
+use borzoi::uri::UriExt as _;
+use lsp_types::{
+    HoverContents, HoverParams, Position, TextDocumentIdentifier, TextDocumentPositionParams, Uri,
+    WorkDoneProgressParams,
+};
 
 /// A unique fixture dir per run, in the system temp so `nix develop` sandboxes
 /// and CI caches treat it as scratch.
@@ -183,6 +188,66 @@ fn plain_project_folds_on(root_variable: &str, band: &str) {
     assert_eq!(declined, None, "SDK {sdk}");
 
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// Hover's text at `needle` in `file` of the project in `root`, asked of a
+/// server that has the file open.
+fn hover_at(root: &std::path::Path, file: &str, needle: &str) -> String {
+    let path = root.join(file);
+    let text = crate::common::host_fs::read_to_string(&path).unwrap();
+    let uri = Uri::from_file_path(&path).unwrap();
+    let mut state = crate::common::state();
+    state.docs.insert(uri.clone(), text.clone());
+    let at = text.find(needle).expect("the needle is in the file");
+    let line = text[..at].matches('\n').count();
+    let column = at - text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let hover = borzoi::handlers::hover::handle(
+        &mut state,
+        HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri },
+                position: Position::new(line as u32, column as u32),
+            },
+            work_done_progress_params: WorkDoneProgressParams::default(),
+        },
+    )
+    .expect("a hover");
+    match hover.contents {
+        HoverContents::Markup(markup) => markup.value,
+        other => panic!("markup, not {other:?}"),
+    }
+}
+
+/// #1779: item metadata MSBuild might throw on, and does not, changes no
+/// answer. A `Link` made of the item's own name is a common idiom.
+#[test]
+fn a_link_made_of_the_items_own_name_changes_no_answer() {
+    let answers = ["", "<None Include=\"notes.txt\"><Link>docs\\%(Filename)%(Extension)</Link></None>"].map(|item| {
+        let root = scratch_dir("link-idiom");
+        let fsproj = root.join("App.fsproj");
+        std::fs::write(
+            &fsproj,
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    \
+                 <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    \
+                 <Compile Include=\"A.fs\" />\n    <Compile Include=\"B.fs\" />\n    {item}\n  \
+                 </ItemGroup>\n</Project>\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.join("notes.txt"), "").unwrap();
+        std::fs::write(root.join("A.fs"), "module A\n\nlet shared = 1\n").unwrap();
+        std::fs::write(root.join("B.fs"), "module B\n\nlet y = A.shared\n").unwrap();
+        let hover = hover_at(&root, "B.fs", "shared");
+        let folds = folds(&fsproj);
+        std::fs::remove_dir_all(&root).ok();
+        (folds, hover)
+    });
+    assert!(
+        answers[0].0 && answers[0].1.contains("shared : int"),
+        "{answers:?}"
+    );
+    assert_eq!(answers[1], answers[0]);
 }
 
 /// A shape-dependent file (`match x with` — the F# 8 strict-indentation

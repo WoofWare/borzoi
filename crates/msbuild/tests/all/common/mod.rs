@@ -36,7 +36,9 @@ use std::sync::OnceLock;
 use borzoi_oracle_harness::msbuild_oracle;
 use borzoi_oracle_harness::{BatchChild, BoundedCommand, default_timeout};
 
-use borzoi_msbuild::test_support::{Issue, Outcome, PropertyMap, evaluate, substitute};
+use borzoi_msbuild::test_support::{
+    Issue, Outcome, PropertyMap, evaluate, property_references, substitute,
+};
 use borzoi_msbuild::{
     GlobResolver, ParseError, ParsedProject, ProjectReferencesUnknown, ResolvedItem, SdkResolver,
 };
@@ -64,54 +66,24 @@ pub fn parse_fsproj_with_imports(
     sdk_resolver: Option<&SdkResolver<'_>>,
     glob_resolver: Option<&GlobResolver<'_>>,
 ) -> Result<ParsedProject, ParseError> {
-    parse_fsproj_with_imports_costed(
+    let reference = borzoi_msbuild::parse_fsproj_with_imports_asking_every_time(
         project,
         extra_properties,
         environment,
         sdk_resolver,
         glob_resolver,
-    )
-    .0
-}
-
-/// [`parse_fsproj_with_imports`], and the work of the one evaluation it
-/// publishes, the reused one ([`borzoi_msbuild::test_support::WalkCosts`]):
-/// the reference evaluation's is not counted.
-#[allow(dead_code)]
-pub fn parse_fsproj_with_imports_costed(
-    project: &borzoi_msbuild::ProjectFile,
-    extra_properties: &HashMap<String, String>,
-    environment: &HashMap<String, String>,
-    sdk_resolver: Option<&SdkResolver<'_>>,
-    glob_resolver: Option<&GlobResolver<'_>>,
-) -> (
-    Result<ParsedProject, ParseError>,
-    borzoi_msbuild::test_support::WalkCosts,
-) {
-    // The reference evaluation checks the reused one; only the reused one's
-    // sites and costs are the evaluation's.
-    let reference = borzoi_msbuild::test_support::outside_second_walk_sites(|| {
-        borzoi_msbuild::parse_fsproj_with_imports_asking_every_time(
+    );
+    let reused = DOCUMENTS.with(|documents| {
+        borzoi_msbuild::parse_fsproj_with_imports_reusing(
             project,
             extra_properties,
             environment,
             sdk_resolver,
             glob_resolver,
+            &mut documents.borrow_mut(),
         )
     });
-    let (reused, costs) = borzoi_msbuild::test_support::count_walk_costs(|| {
-        DOCUMENTS.with(|documents| {
-            borzoi_msbuild::parse_fsproj_with_imports_reusing(
-                project,
-                extra_properties,
-                environment,
-                sdk_resolver,
-                glob_resolver,
-                &mut documents.borrow_mut(),
-            )
-        })
-    });
-    let parsed = match (reference, reused) {
+    match (reference, reused) {
         (Ok(reference), Ok(reused)) => Ok(borzoi_msbuild::observed::reuse::same_as_reference(
             reference, reused,
         )),
@@ -122,8 +94,7 @@ pub fn parse_fsproj_with_imports_costed(
         (reference, reused) => panic!(
             "reuse changed whether the evaluation fails:\nreference: {reference:?}\nreused: {reused:?}"
         ),
-    };
-    (parsed, costs)
+    }
 }
 
 /// Root of the F# corpus the differential tests walk, taken from the
@@ -166,6 +137,17 @@ fn ensure_oracle_built() -> &'static Path {
 /// `dotnet msbuild -logger:` can load.
 pub fn oracle_assembly() -> PathBuf {
     ensure_oracle_built().with_extension("dll")
+}
+
+/// Whether a `dotnet msbuild` that ended with `status` and printed `output` (its
+/// two streams) rejected the project: it exited with 1, printing an evaluation
+/// error. Those are of the 4000s, but for MSB4017 (a logger's failure) and
+/// MSB4166 (a node's). Any other failure is the harness's, and no answer.
+pub fn cli_rejects_the_project(status: std::process::ExitStatus, output: &str) -> bool {
+    status.code() == Some(1)
+        && output.split("error MSB").skip(1).any(|after| {
+            after.starts_with('4') && !after.starts_with("4017") && !after.starts_with("4166")
+        })
 }
 
 /// Strip the oracle child's environment down to what the dotnet host needs,
@@ -911,75 +893,6 @@ impl Oracle {
         BothEvaluations { build, design_time }
     }
 
-    /// [`Self::project_design_time`]'s verdict alone, where MSBuild's
-    /// evaluation may also fail by an exception other than an invalid
-    /// project's (an internal error, MSB1025, which fails a build alike):
-    /// `Err` with the oracle's report of it, rather than a panic.
-    pub fn design_time_verdict(&mut self, xml: &str, path: &Path) -> Result<bool, String> {
-        let line = serde_json::to_string(&serde_json::json!({
-            "op": "project",
-            "xml": xml,
-            "names": Vec::<String>::new(),
-            "path": path.to_string_lossy().into_owned(),
-            "globals": serde_json::Value::Null,
-            "designTime": true,
-        }))
-        .expect("serialise request");
-        let response: serde_json::Value =
-            serde_json::from_str(&self.child.request(&line)).expect("oracle response is JSON");
-        match response.get("error") {
-            Some(error) => Err(error.to_string()),
-            None => Ok(response["ok"].as_bool() == Some(true)),
-        }
-    }
-
-    /// The error code (`MSB4184`, …) MSBuild's design-time evaluation rejects
-    /// `xml`, as the file at `path`, with: `Ok(None)` where it evaluates, and
-    /// `Err` (as [`Self::design_time_verdict`]) where another exception fails
-    /// it.
-    pub fn design_time_rejection_code(
-        &mut self,
-        xml: &str,
-        path: &Path,
-    ) -> Result<Option<String>, String> {
-        Ok(self
-            .design_time_rejection(xml, path)?
-            .map(|rejection| rejection.code))
-    }
-
-    /// [`Self::design_time_rejection_code`], with where in `xml` MSBuild's
-    /// exception points.
-    pub fn design_time_rejection(
-        &mut self,
-        xml: &str,
-        path: &Path,
-    ) -> Result<Option<DesignTimeRejection>, String> {
-        let line = serde_json::to_string(&serde_json::json!({
-            "op": "rejectionCode",
-            "xml": xml,
-            "path": path.to_string_lossy().into_owned(),
-        }))
-        .expect("serialise request");
-        let response: serde_json::Value =
-            serde_json::from_str(&self.child.request(&line)).expect("oracle response is JSON");
-        if let Some(error) = response.get("error") {
-            return Err(error.to_string());
-        }
-        Ok(match response["ok"].as_bool() {
-            Some(true) => None,
-            // MSBuild's own XML errors carry no code: the message stands for
-            // it.
-            _ => Some(DesignTimeRejection {
-                code: match response["code"].as_str() {
-                    Some(code) => code.to_owned(),
-                    None => format!("no code: {}", response["message"]),
-                },
-                line: response["line"].as_u64().unwrap_or(0) as usize,
-                column: response["column"].as_u64().unwrap_or(0) as usize,
-            }),
-        })
-    }
-
     fn project_as(
         &mut self,
         xml: &str,
@@ -1271,27 +1184,31 @@ pub fn check_expand_certain_implies_exact(
         map.insert(k.clone(), v.clone());
     }
     let (ours, issues) = substitute(value, &map);
-    // A throw we claim is a claim: the walk withdraws the whole project on
-    // it, so MSBuild must error expanding the value. On the names it read
-    // from `props`: one MSBuild defines itself (`MSBuildVersion`) it holds,
-    // where `props` leaves it undefined, as the walk holds no value of one it
-    // does not seed.
-    let on_props = |reads: &[String]| {
-        reads.iter().all(|read| {
+    // A throw we claim is a claim: MSBuild must error expanding the expression
+    // alone, whatever else the value holds. Unless it reads a name that `props`
+    // leaves undefined and MSBuild holds a value of (`MSBuildVersion`).
+    let mut throws = false;
+    for issue in &issues {
+        let Issue::Throws { expression } = issue else {
+            continue;
+        };
+        let on_props = property_references(expression).iter().all(|read| {
             props
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case(read))
-        })
-    };
-    if issues
-        .iter()
-        .any(|issue| matches!(issue, Issue::Throws { reads, .. } if on_props(reads)))
-    {
+                || oracle.expand(&format!("|$({read})|"), props).as_deref() == Some("||")
+        });
+        if !on_props {
+            continue;
+        }
         assert!(
-            oracle.expand(&format!("|{value}|"), props).is_none(),
-            "expand certain-implies-exact violated: we classify {value:?} with props \
+            oracle.expand(&format!("|{expression}|"), props).is_none(),
+            "expand certain-implies-exact violated: we classify {expression:?} with props \
              {props:?} as one MSBuild throws on ({issues:?}), and MSBuild expands it"
         );
+        throws = true;
+    }
+    if throws {
         return ExpandVerdict::Throws;
     }
     if !issues.is_empty() {
@@ -1407,19 +1324,6 @@ pub struct OracleItem {
 /// Fixed seeds keep every differential run identical, so a failure reproduces
 /// exactly; the *random* exploration lives in the proptest file.
 pub struct SplitMix64(pub u64);
-
-/// How MSBuild's design-time evaluation rejected a project
-/// ([`Oracle::design_time_rejection`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DesignTimeRejection {
-    /// The exception's error code (`MSB4184`, …), or `no code: ` and its
-    /// message where it has none.
-    pub code: String,
-    /// The 1-based line it points at, 0 for none.
-    pub line: usize,
-    /// The 1-based column it points at, 0 for none.
-    pub column: usize,
-}
 
 impl SplitMix64 {
     pub fn next(&mut self) -> u64 {

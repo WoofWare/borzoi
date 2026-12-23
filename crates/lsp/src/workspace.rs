@@ -6379,7 +6379,7 @@ mod tests {
     }
 
     #[test]
-    fn a_project_msbuild_may_reject_serves_nothing_as_the_builds() {
+    fn a_project_msbuild_rejects_serves_nothing_as_the_builds() {
         // The import of a missing file fails MSBuild's evaluation (MSB4019,
         // #845), so the body's `TargetFramework`, written before it, is no
         // more the build's than anything else: no TFM is served, the fold is

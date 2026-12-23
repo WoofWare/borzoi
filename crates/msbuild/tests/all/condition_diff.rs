@@ -22,7 +22,7 @@
 
 use crate::common;
 
-use borzoi_msbuild::test_support::{PropertyMap, Throws, judge};
+use borzoi_msbuild::test_support::{Decision, PropertyMap, decide_without};
 use common::case_axis::{CaseContext, gen_case_comparison, respell_case, respell_keys};
 use common::{
     Oracle, SplitMix64, Verdict, breaks_inside_quote, check_certain_implies_exact, gen_bool_expr,
@@ -50,7 +50,7 @@ fn illegal_corners() -> Vec<Case> {
         // An item list its properties' values form is expanded by this
         // evaluation, as by the item pass (to nothing here: false), which we do
         // not model; the property pass reads it as text
-        // (`an_item_list_formed_in_a_property_condition_is_text`).
+        // (`each_construct_reads_its_condition_as_msbuild_does`).
         (
             "'$(A)$(B)' != ''",
             props(&[("A", "@"), ("B", "(I)")]),
@@ -83,9 +83,7 @@ fn illegal_corners() -> Vec<Case> {
         // evaluation (a build's, an item's condition) does not expand the
         // other, so its throw is not reached. Design-time evaluation of a
         // property's condition expands it all the same, for its table of
-        // conditioned properties, and throws; `evaluator/rejection.rs` judges
-        // by the site (`an_empty_side_does_not_spare_the_other_from_design_
-        // time_expansion`).
+        // conditioned properties, and throws, which `Site` tells apart.
         ("'a$(P[9])' == ''", props(&[("P", "abc")]), Verdict::False),
         ("'' != 'a$(P[9])'", props(&[("P", "abc")]), Verdict::True),
         (
@@ -919,6 +917,227 @@ fn whitespace_variant_sweep_fixed_seed() {
     );
 }
 
+/// A property MSBuild evaluates to the host's value returns wherever it is read,
+/// in any case of its type's and its own name: what `expr`'s
+/// `NON_THROWING_PROPERTIES` says of it.
+#[test]
+fn host_properties_are_values_msbuild_does_not_throw_on() {
+    let mut oracle = Oracle::spawn();
+    for member in [
+        "ProcessArchitecture",
+        "OSArchitecture",
+        "OSDescription",
+        "FrameworkDescription",
+        "RuntimeIdentifier",
+        "processarchitecture",
+    ] {
+        for ty in [
+            "System.Runtime.InteropServices.RuntimeInformation",
+            "system.runtime.interopservices.runtimeinformation",
+        ] {
+            let call = format!("$([{ty}]::{member})");
+            let value = oracle.expand(&call, &[]);
+            assert!(value.is_some_and(|value| !value.is_empty()), "{call}");
+        }
+    }
+}
+
+/// What MSBuild makes of the constructs of a project graded by
+/// [`each_construct_reads_its_condition_as_msbuild_does`].
+#[derive(Debug, PartialEq)]
+struct Constructs {
+    r: String,
+    compile: Vec<String>,
+    /// Each reference's name, and its `ReferenceOutputAssembly`.
+    references: Vec<(String, String)>,
+}
+
+/// Each construct whose condition decides something a project publishes, under a
+/// condition that reads an item list its properties' values form: `$(A)$(B)` is
+/// `@(None)`, of a type with no item. The property pass and an item definition
+/// read it as that text, and the item pass expands it, to nothing. So which
+/// operand the condition holds it to tells the two apart. What the walk claims
+/// is MSBuild's, for the construct and for the ones beside it.
+#[test]
+fn each_construct_reads_its_condition_as_msbuild_does() {
+    const REFERENCE: &str = "<ProjectReference Include=\"p.fsproj\" />";
+    // Each construct, its condition `{c}`, and whether it expands the list.
+    let constructs: &[(String, bool)] = &[
+        (
+            "<PropertyGroup Condition=\"{c}\"><R>x</R></PropertyGroup>".to_owned(),
+            false,
+        ),
+        (
+            "<PropertyGroup><R Condition=\"{c}\">x</R></PropertyGroup>".to_owned(),
+            false,
+        ),
+        (
+            "<Choose><When Condition=\"{c}\"><PropertyGroup><R>x</R></PropertyGroup></When></Choose>"
+                .to_owned(),
+            false,
+        ),
+        (
+            "<Import Project=\"r.props\" Condition=\"{c}\" />".to_owned(),
+            false,
+        ),
+        (
+            "<ImportGroup Condition=\"{c}\"><Import Project=\"r.props\" /></ImportGroup>".to_owned(),
+            false,
+        ),
+        (
+            "<ItemGroup Condition=\"{c}\"><Compile Include=\"b.fs\" /></ItemGroup>".to_owned(),
+            true,
+        ),
+        (
+            "<ItemGroup><Compile Include=\"b.fs\" Condition=\"{c}\" /></ItemGroup>".to_owned(),
+            true,
+        ),
+        (
+            "<ItemGroup><Compile Remove=\"a.fs\" Condition=\"{c}\" /></ItemGroup>".to_owned(),
+            true,
+        ),
+        (
+            format!("<ItemGroup Condition=\"{{c}}\">{REFERENCE}</ItemGroup>"),
+            true,
+        ),
+        (
+            "<ItemGroup><ProjectReference Include=\"p.fsproj\" Condition=\"{c}\" /></ItemGroup>"
+                .to_owned(),
+            true,
+        ),
+        (
+            "<ItemGroup><ProjectReference Include=\"p.fsproj\"><ReferenceOutputAssembly \
+             Condition=\"{c}\">false</ReferenceOutputAssembly></ProjectReference></ItemGroup>"
+                .to_owned(),
+            true,
+        ),
+        (
+            format!(
+                "<ItemDefinitionGroup Condition=\"{{c}}\"><ProjectReference>\
+                 <ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference>\
+                 </ItemDefinitionGroup><ItemGroup>{REFERENCE}</ItemGroup>"
+            ),
+            false,
+        ),
+        (
+            format!(
+                "<ItemDefinitionGroup><ProjectReference Condition=\"{{c}}\">\
+                 <ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference>\
+                 </ItemDefinitionGroup><ItemGroup>{REFERENCE}</ItemGroup>"
+            ),
+            false,
+        ),
+        (
+            format!(
+                "<ItemDefinitionGroup><ProjectReference><ReferenceOutputAssembly \
+                 Condition=\"{{c}}\">false</ReferenceOutputAssembly></ProjectReference>\
+                 </ItemDefinitionGroup><ItemGroup>{REFERENCE}</ItemGroup>"
+            ),
+            false,
+        ),
+    ];
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    std::fs::write(
+        dir.join("r.props"),
+        "<Project><PropertyGroup><R>x</R></PropertyGroup></Project>",
+    )
+    .unwrap();
+    let path = dir.join("Demo.fsproj");
+    let mut oracle = Oracle::spawn();
+    let mut msbuild = |xml: &str| -> Constructs {
+        std::fs::write(&path, xml).unwrap();
+        let evaluates = "MSBuild evaluates the project";
+        let r = oracle
+            .project(xml, &["R".to_owned()], Some(&path), &[])
+            .expect(evaluates);
+        let compile = oracle
+            .items_meta(xml, &path, "Compile", &[])
+            .expect(evaluates);
+        const META: &str = "ReferenceOutputAssembly";
+        let references = oracle
+            .items_meta(xml, &path, "ProjectReference", &[META])
+            .expect(evaluates);
+        Constructs {
+            r: r["R"].clone(),
+            compile: compile.into_iter().map(|(name, _)| name).collect(),
+            references: references
+                .into_iter()
+                .map(|(name, meta)| (name, meta.get(META).cloned().unwrap_or_default()))
+                .collect(),
+        }
+    };
+    let name = |path: &std::path::Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+    // Hold each thing the walk claims of `xml` to MSBuild's, and return how many
+    // it claims.
+    let grade = |xml: &str, theirs: &Constructs| -> usize {
+        std::fs::write(&path, xml).unwrap();
+        let parsed = common::parse_fsproj_with_imports(
+            &borzoi_msbuild::ProjectFile::buffer(&path, xml).expect("a full path"),
+            &std::collections::HashMap::new(),
+            &common::oracle_environment(),
+            None,
+            None,
+        )
+        .expect("well-formed");
+        assert_eq!(parsed.rejection, None, "{xml}");
+        let mut claimed = 0;
+        let r = match parsed.property("R") {
+            borzoi_msbuild::PropertyRead::Unset => Some(String::new()),
+            read => read.value().map(str::to_owned),
+        };
+        if let Some(r) = r {
+            assert_eq!(r, theirs.r, "{xml}");
+            claimed += 1;
+        }
+        if !parsed.items_uncertain {
+            let compile: Vec<String> = parsed.items.iter().map(|i| name(&i.include)).collect();
+            assert_eq!(compile, theirs.compile, "{xml}");
+            claimed += 1;
+        }
+        // The references' names, and then each metadatum the walk knows: one it
+        // does not know says nothing of the name.
+        let (claim, held) = common::reference_claim(&parsed);
+        let names: Vec<String> = held.iter().map(|item| name(&item.include)).collect();
+        let their_names: Vec<String> = theirs.references.iter().map(|r| r.0.clone()).collect();
+        common::check_reference_claim(claim, &names, &their_names)
+            .unwrap_or_else(|failure| panic!("{failure}: {xml}"));
+        claimed += usize::from(claim != common::ReferenceClaim::Nothing);
+        for (item, name) in held.iter().zip(&names) {
+            let borzoi_msbuild::ItemMetadataValue::Known(value) = &item.reference_output_assembly
+            else {
+                continue;
+            };
+            let ours = (name.clone(), value.clone().unwrap_or_default());
+            assert!(theirs.references.contains(&ours), "{ours:?}: {xml}");
+            claimed += 1;
+        }
+        claimed
+    };
+    let mut claimed = 0usize;
+    for (construct, expands) in constructs {
+        let project = |condition: &str| {
+            format!(
+                "<Project><PropertyGroup><A>@</A><B>(None)</B></PropertyGroup>\
+                 <ItemGroup><Compile Include=\"a.fs\" /></ItemGroup>{}</Project>",
+                construct.replace("{c}", condition)
+            )
+        };
+        let (taken, skipped) = (msbuild(&project("true")), msbuild(&project("false")));
+        assert_ne!(taken, skipped, "{construct} decides nothing");
+        for (condition, holds) in [
+            ("'$(A)$(B)' == ''", *expands),
+            ("'$(A)$(B)' != ''", !*expands),
+        ] {
+            let xml = project(condition);
+            let theirs = msbuild(&xml);
+            assert_eq!(&theirs, if holds { &taken } else { &skipped }, "{xml}");
+            claimed += grade(&xml, &theirs);
+        }
+    }
+    assert!(claimed >= 60, "{claimed} claims graded");
+}
+
 /// Which of a document's conditions MSBuild evaluates, so an illegal one
 /// rejects the project: the facts a consumer of `Outcome::Illegal` stands on,
 /// pinned through the `project` op. A condition behind a false
@@ -929,9 +1148,7 @@ fn whitespace_variant_sweep_fixed_seed() {
 /// `<ItemGroup>`, and an `Include` item's metadata's under a false item or
 /// group, type errors included; a build (`ProjectInstance`) evaluates neither,
 /// so it accepts every such project. An `Update` item's metadata's condition is
-/// evaluated only where the update applies. `evaluator/rejection.rs` judges
-/// conditions by design-time evaluation's facts, which reject every project a
-/// build rejects.
+/// evaluated only where the update applies.
 #[test]
 fn where_msbuild_evaluates_a_condition() {
     /// Whether MSBuild rejects a document, in each of its two evaluations.
@@ -1154,842 +1371,6 @@ fn where_msbuild_evaluates_a_condition() {
     }
 }
 
-/// The host's runtime properties, which real projects compare
-/// (`'$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)'
-/// == 'Ppc64le'` in dotnet/fsharp's `Directory.Build.props`): MSBuild
-/// evaluates each to a value the walk does not compute and never throws on
-/// it, in any case of the type's and the member's names; a step after one may
-/// throw, and the same name called as a method does. Each held to
-/// design-time evaluation, certain-implies-exact, and the walk withdraws
-/// nothing where MSBuild throws on none.
-#[test]
-fn host_properties_are_values_msbuild_does_not_throw_on() {
-    const T: &str = "System.Runtime.InteropServices.RuntimeInformation";
-    let mut rows: Vec<(String, RowVerdict)> = Vec::new();
-    for member in [
-        "ProcessArchitecture",
-        "OSArchitecture",
-        "OSDescription",
-        "FrameworkDescription",
-        "RuntimeIdentifier",
-        "processarchitecture",
-    ] {
-        for ty in [T.to_owned(), T.to_ascii_lowercase()] {
-            let call = format!("$([{ty}]::{member})");
-            rows.push((
-                format!(
-                    "<PropertyGroup><R Condition=\"'{call}' == 'Ppc64le'\">x</R><V>{call}</V></PropertyGroup>"
-                ),
-                RowVerdict::Commits,
-            ));
-        }
-    }
-    rows.push((
-        format!(
-            "<ItemGroup><I Include=\"x\" Condition=\"'$([{T}]::OSArchitecture)' != ''\" /></ItemGroup>"
-        ),
-        RowVerdict::Commits,
-    ));
-    // A bare `null` is a null argument, which a path function throws on; a
-    // quoted one names a directory. (The arguments are quoted with backticks:
-    // a `'` would end the condition's own quoted operand.)
-    rows.push((
-        "<PropertyGroup><R Condition=\"'$([MSBuild]::NormalizeDirectory(`/tmp`, null))' == ''\">x</R></PropertyGroup>"
-            .to_owned(),
-        RowVerdict::Rejects,
-    ));
-    rows.push((
-        "<PropertyGroup><R Condition=\"'$([MSBuild]::NormalizeDirectory(`/tmp`, `null`))' == '/tmp/null/'\">x</R></PropertyGroup>"
-            .to_owned(),
-        RowVerdict::Commits,
-    ));
-    // The SDK's comparison of the publish directory, normalised, with its
-    // project directory, in each shape it meets: MSBuild throws only on a
-    // NUL its arguments decode to.
-    for (publish_dir, verdict) in [
-        ("bin/publish/", RowVerdict::Commits),
-        ("bin\\x\\", RowVerdict::Commits),
-        ("", RowVerdict::Commits),
-        ("a%00b", RowVerdict::Rejects),
-    ] {
-        rows.push((
-            format!(
-                "<PropertyGroup><PublishDir>{publish_dir}</PublishDir></PropertyGroup>\
-                 <PropertyGroup Condition=\"'$(PublishDir)' != '' And '$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(PublishDir)))' != '$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory)))'\"><X>1</X></PropertyGroup>"
-            ),
-            verdict,
-        ));
-    }
-    // A step after the value may throw on it, and a call is no property: in
-    // a condition, where the walk judges what it does not model as a possible
-    // throw (a walked body's is #1094).
-    rows.push((
-        format!(
-            "<PropertyGroup><R Condition=\"'$([{T}]::OSDescription.Substring(9999))' == ''\">x</R></PropertyGroup>"
-        ),
-        RowVerdict::Rejects,
-    ));
-    rows.push((
-        format!(
-            "<PropertyGroup><R Condition=\"'$([{T}]::ProcessArchitecture())' == ''\">x</R></PropertyGroup>"
-        ),
-        RowVerdict::Rejects,
-    ));
-    grade_rows_against_design_time(rows);
-}
-
-/// What a row of [`grade_rows_against_design_time`] pins.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum RowVerdict {
-    /// MSBuild rejects the project, and the walk claims it may.
-    Rejects,
-    /// MSBuild evaluates it, and the walk claims no rejection and commits a
-    /// value written after the row.
-    Commits,
-    /// MSBuild evaluates it, and the walk, not reading the row as MSBuild
-    /// does, claims it may reject: a decline, which makes no claim, pinned so
-    /// that its closing shows.
-    Withdraws,
-}
-
-/// Each row (a project's content, and what MSBuild and the walk make of it,
-/// pinned) held to design-time evaluation, and the walk to it,
-/// certain-implies-exact ([`RowVerdict`]).
-fn grade_rows_against_design_time(rows: Vec<(String, RowVerdict)>) {
-    let mut oracle = Oracle::spawn();
-    let tmp = tempfile::TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let project_path = dir.join("Demo.fsproj");
-    for (row, verdict) in rows {
-        let rejects = verdict == RowVerdict::Rejects;
-        // A row that opens the project itself, for its attributes.
-        let open = if row.starts_with("<Project") {
-            ""
-        } else {
-            "<Project>"
-        };
-        let xml = format!(
-            "{open}{}<PropertyGroup><After>ok</After></PropertyGroup></Project>",
-            row.replace('\'', "&apos;")
-        );
-        std::fs::write(&project_path, &xml).unwrap();
-        let msbuild_rejects = oracle
-            .project_design_time(&xml, &["After".to_string()], Some(&project_path), &[])
-            .is_none();
-        assert_eq!(msbuild_rejects, rejects, "MSBuild's verdict moved: {xml}");
-        let parsed = common::parse_fsproj_with_imports(
-            &borzoi_msbuild::ProjectFile::buffer(&project_path, &xml)
-                .expect("a project path spelt as its full path"),
-            &std::collections::HashMap::new(),
-            &common::oracle_environment(),
-            None,
-            None,
-        )
-        .expect("well-formed");
-        match verdict {
-            RowVerdict::Rejects => assert!(
-                parsed.rejection.is_some(),
-                "MSBuild rejects, and the walk claims nothing: {xml}"
-            ),
-            RowVerdict::Commits => {
-                assert_eq!(
-                    parsed.rejection, None,
-                    "MSBuild evaluates, and the walk withdrew: {xml}"
-                );
-                assert_eq!(parsed.property("After").value(), Some("ok"), "{xml}");
-            }
-            RowVerdict::Withdraws => assert_eq!(
-                parsed.rejection.as_ref().map(|r| r.certainty),
-                Some(borzoi_msbuild::RejectionCertainty::Possible),
-                "MSBuild evaluates, and the walk's decline moved: {xml}"
-            ),
-        }
-    }
-}
-
-/// An equality one side's emptiness decides, where that side's value is not
-/// certain: MSBuild may expand the other side, and throw on it. `U` is
-/// written under a gate the walk cannot decide (`'É' == 'é'`, true to
-/// MSBuild), so MSBuild compares `changed` and expands `a$(P[9])`. The same
-/// with the other side in range evaluates.
-#[test]
-fn an_uncertain_emptiness_reaches_the_other_side() {
-    let row = |index: usize| {
-        format!(
-            "<PropertyGroup><P>x</P></PropertyGroup>\
-             <PropertyGroup Condition=\"'É' == 'é'\"><U>changed</U></PropertyGroup>\
-             <ItemGroup><I Include=\"y\" Condition=\"'$(U)' == 'a$(P[{index}])'\" /></ItemGroup>"
-        )
-    };
-    grade_rows_against_design_time(vec![
-        (row(9), RowVerdict::Rejects),
-        (row(0), RowVerdict::Commits),
-    ]);
-}
-
-/// An item's condition in a `<Choose>` arm the walk could not decide is
-/// MSBuild's item pass's: judged against the final property table, so a write
-/// after the `<Choose>` is the value it reads (#1092). `'É' == 'é'` is true to
-/// MSBuild and undecided to the walk.
-#[test]
-fn undecided_choose_arm_items_are_judged_against_the_final_table() {
-    let arm = |before: &str, inner: &str, later: &str| {
-        format!(
-            "<PropertyGroup>{before}</PropertyGroup>\
-             <Choose><When Condition=\"'É' == 'é'\">{inner}</When></Choose>\
-             <PropertyGroup><Later>{later}</Later></PropertyGroup>"
-        )
-    };
-    let item = "<ItemGroup><Compile Include=\"a.fs\" Condition=\"'$(Later)' != '' And $(Later)\" /></ItemGroup>";
-    let nested = format!("<Choose><When Condition=\"'Ä' == 'ä'\">{item}</When></Choose>");
-    let otherwise = format!(
-        "<Choose><When Condition=\"'Ä' == 'ë'\"><PropertyGroup><X>y</X></PropertyGroup></When><Otherwise>{item}</Otherwise></Choose>"
-    );
-    grade_rows_against_design_time(vec![
-        (arm("", item, "bad"), RowVerdict::Rejects),
-        (arm("<Later>true</Later>", item, "bad"), RowVerdict::Rejects),
-        (arm("", item, "true"), RowVerdict::Commits),
-        (arm("<Later>bad</Later>", item, "true"), RowVerdict::Commits),
-        (arm("", &nested, "bad"), RowVerdict::Rejects),
-        (arm("", &otherwise, "bad"), RowVerdict::Rejects),
-    ]);
-}
-
-/// Texts MSBuild reads from markup the walk does not read exactly, each
-/// pinned against design-time evaluation and held to it, certain-implies-
-/// exact: an attribute's metadata holding XML, an inner text whose markup
-/// and the whitespace nodes MSBuild drops part an expression, and a body
-/// the walk declines whose own tag holds an expression MSBuild does not read
-/// as its text.
-#[test]
-fn unread_texts_are_judged_as_msbuild_reads_them() {
-    let rows = vec![
-        (
-            "<PropertyGroup><P>x</P></PropertyGroup>\
-             <ItemGroup><I Include=\"x\" M=\"&lt;b&gt;$(P[9])&lt;/b&gt;\" /></ItemGroup>"
-                .to_owned(),
-            RowVerdict::Rejects,
-        ),
-        (
-            "<PropertyGroup><P>x</P></PropertyGroup>\
-             <ItemGroup><I Include=\"x\" M=\"&lt;b&gt;$(P[0])&lt;/b&gt;\" /></ItemGroup>"
-                .to_owned(),
-            RowVerdict::Withdraws,
-        ),
-        (
-            "<PropertyGroup><P>abc</P>\
-             <R><![CDATA[$]]><a xml:space=\"default\"> </a>(P[9])</R></PropertyGroup>"
-                .to_owned(),
-            RowVerdict::Rejects,
-        ),
-        (
-            "<PropertyGroup><P>x</P>\
-             <R Condition=\"'$(P)' == 'x'\"><a xmlns=\"urn:test\"/></R></PropertyGroup>"
-                .to_owned(),
-            RowVerdict::Commits,
-        ),
-        // A `>` inside an attribute's quotes ends no tag: here the inner
-        // text is `$(P[9])`, the whitespace node dropped.
-        (
-            "<PropertyGroup><P>abc</P>\
-             <R><![CDATA[$]]><a v=\">\" xml:space=\"default\"/>(P[9])</R></PropertyGroup>"
-                .to_owned(),
-            RowVerdict::Rejects,
-        ),
-        // Nor before an `xml:space` scope, under which MSBuild keeps the
-        // space, so that `$ (…)` calls nothing.
-        (
-            "<Project InitialTargets=\"a>b\" xml:space=\"preserve\"><PropertyGroup>\
-             <R><![CDATA[$]]><a> </a>([MSBuild]::VersionEquals('bad','1'))</R></PropertyGroup>"
-                .to_owned(),
-            RowVerdict::Withdraws,
-        ),
-    ];
-    grade_rows_against_design_time(rows);
-}
-
-/// Each construct whose condition MSBuild evaluates, under two probes that
-/// tell its expansion options apart, pinned against design-time evaluation
-/// and the walk's rejection judgement held to it, certain-implies-exact:
-///
-/// - `'' == 'a$(P[9])'` throws only where design-time evaluation records the
-///   conditioned properties, which expands both sides of an equality even
-///   where the empty one decides it: the property pass's conditions, and no
-///   item definition's;
-/// - `'$(A)$(B)' != ''`, `A` and `B` forming `@(J->Nope())` over an item type
-///   with items, throws only where the condition expands an item list its
-///   properties form: an item's, an item group's and its metadata's, a
-///   `<UsingTask>`'s, and no item definition's (probed,
-///   `msbuild-condition-oracle`, SDK 10.0.401).
-#[test]
-fn condition_sites_expand_as_msbuild_does() {
-    const COLLECTS: &str = "'' == 'a$(P[9])'";
-    const FORMS_ITEMS: &str = "'$(A)$(B)' != ''";
-    // Each site, and whether MSBuild rejects under each probe: collecting,
-    // forming items.
-    let sites: &[(&str, bool, bool)] = &[
-        (
-            "<PropertyGroup Condition=\"{c}\"><R>x</R></PropertyGroup>",
-            true,
-            false,
-        ),
-        (
-            "<PropertyGroup><R Condition=\"{c}\">x</R></PropertyGroup>",
-            true,
-            false,
-        ),
-        (
-            "<Choose><When Condition=\"{c}\"><PropertyGroup><R>x</R></PropertyGroup></When></Choose>",
-            true,
-            false,
-        ),
-        (
-            "<ItemGroup Condition=\"{c}\"><I Include=\"x\" /></ItemGroup>",
-            false,
-            true,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"{c}\" /></ItemGroup>",
-            false,
-            true,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\"><M Condition=\"{c}\">m</M></I></ItemGroup>",
-            false,
-            true,
-        ),
-        (
-            "<ItemDefinitionGroup Condition=\"{c}\"><I><M>m</M></I></ItemDefinitionGroup>",
-            false,
-            false,
-        ),
-        (
-            "<ItemDefinitionGroup><I Condition=\"{c}\"><M>m</M></I></ItemDefinitionGroup>",
-            false,
-            false,
-        ),
-        (
-            "<ItemDefinitionGroup><I><M Condition=\"{c}\">m</M></I></ItemDefinitionGroup>",
-            false,
-            false,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Condition=\"{c}\" />",
-            false,
-            true,
-        ),
-        ("<ImportGroup Condition=\"{c}\" />", true, false),
-    ];
-    let mut oracle = Oracle::spawn();
-    let tmp = tempfile::TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let project_path = dir.join("Demo.fsproj");
-    for (site, collects, forms_items) in sites {
-        for (probe, expected) in [(COLLECTS, *collects), (FORMS_ITEMS, *forms_items)] {
-            let xml = format!(
-                "<Project><PropertyGroup><P>x</P><A>@</A><B>(J->Nope())</B></PropertyGroup><ItemGroup><J Include=\"j\" /></ItemGroup>{}\
-                 <PropertyGroup><After>ok</After></PropertyGroup></Project>",
-                site.replace("{c}", &probe.replace('\'', "&apos;"))
-            );
-            std::fs::write(&project_path, &xml).unwrap();
-            let msbuild_rejects = oracle
-                .project_design_time(&xml, &["After".to_string()], Some(&project_path), &[])
-                .is_none();
-            assert_eq!(msbuild_rejects, expected, "MSBuild's verdict moved: {xml}");
-            let parsed = common::parse_fsproj_with_imports(
-                &borzoi_msbuild::ProjectFile::buffer(&project_path, &xml)
-                    .expect("a project path spelt as its full path"),
-                &std::collections::HashMap::new(),
-                &common::oracle_environment(),
-                None,
-                None,
-            )
-            .expect("well-formed");
-            let certainty = parsed.rejection.as_ref().map(|r| r.certainty);
-            if msbuild_rejects {
-                assert!(
-                    certainty.is_some(),
-                    "MSBuild rejects, and the walk claims nothing: {xml}"
-                );
-            } else {
-                assert_ne!(
-                    certainty,
-                    Some(borzoi_msbuild::RejectionCertainty::Certain),
-                    "MSBuild evaluates, and the walk claims it rejects: {xml}"
-                );
-                assert_eq!(
-                    parsed.property("After").value(),
-                    Some("ok"),
-                    "MSBuild evaluates, and the walk withdrew: {xml}\n{:#?}",
-                    parsed.rejection
-                );
-            }
-        }
-    }
-}
-
-/// Where MSBuild expands a text holding a property function it throws on
-/// (`$(P.Split(';')[3])` with `P` holding `a;b`: MSB4184), each row pinned
-/// against both evaluations (#1009). A property's body is expanded only under
-/// true gates, in a build and design-time evaluation alike. In design-time
-/// evaluation, an item's `Include`, `Exclude`, `Remove` and metadata (child or
-/// attribute) are expanded whatever its group's or its own condition holds,
-/// and a build expands none of them under a false gate; a metadatum under a
-/// false condition of its own, and an `Update` that applies to nothing, are
-/// expanded by neither. A `<UsingTask>`'s attributes are all expanded, and an
-/// item definition's metadata under true gates. `evaluator/rejection.rs`
-/// judges these texts by design-time evaluation's facts, as it does
-/// conditions.
-#[test]
-fn where_msbuild_evaluates_a_text() {
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Rejects {
-        Neither,
-        Both,
-        DesignTimeOnly,
-    }
-    let mut oracle = Oracle::spawn();
-    const T: &str = "$(P.Split(';')[3])";
-    for (body, rejected) in [
-        ("<PropertyGroup><R>{t}</R></PropertyGroup>", Rejects::Both),
-        (
-            "<PropertyGroup><R Condition=\"false\">{t}</R></PropertyGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<PropertyGroup Condition=\"false\"><R>{t}</R></PropertyGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<Target Name=\"T\"><PropertyGroup><R>{t}</R></PropertyGroup></Target>",
-            Rejects::Neither,
-        ),
-        (
-            "<ItemGroup><I Include=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"{t}\" Condition=\"false\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup Condition=\"false\"><I Include=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Exclude=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"false\" Exclude=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup Condition=\"false\"><I Include=\"x\" Exclude=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\"><M>{t}</M></I></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"false\"><M>{t}</M></I></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup Condition=\"false\"><I Include=\"x\"><M>{t}</M></I></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\"><M Condition=\"false\">{t}</M></I></ItemGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<ItemGroup><I Include=\"$(Missing)\"><M>{t}</M></I></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" M=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"false\" M=\"{t}\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" /><I Update=\"x\" M=\"{t}\" /></ItemGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemGroup><I Update=\"nothere\" M=\"{t}\" /></ItemGroup>",
-            Rejects::Neither,
-        ),
-        ("<ItemGroup><I Remove=\"{t}\" /></ItemGroup>", Rejects::Both),
-        (
-            "<ItemGroup><I Include=\"x\" /><I Remove=\"{t}\" Condition=\"false\" /></ItemGroup>",
-            Rejects::DesignTimeOnly,
-        ),
-        (
-            "<ItemDefinitionGroup><I><M>{t}</M></I></ItemDefinitionGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemDefinitionGroup><I M=\"{t}\" /></ItemDefinitionGroup>",
-            Rejects::Both,
-        ),
-        (
-            "<ItemDefinitionGroup Condition=\"false\"><I><M>{t}</M></I></ItemDefinitionGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<ItemDefinitionGroup><I><M Condition=\"false\">{t}</M></I></ItemDefinitionGroup>",
-            Rejects::Neither,
-        ),
-        (
-            "<UsingTask TaskName=\"{t}\" AssemblyFile=\"y.dll\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyName=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" TaskFactory=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Runtime=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Architecture=\"{t}\" />",
-            Rejects::Both,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Condition=\"false\" Runtime=\"{t}\" />",
-            Rejects::Neither,
-        ),
-    ] {
-        let xml = format!(
-            "<Project><PropertyGroup><P>a;b</P></PropertyGroup>{}</Project>",
-            body.replace("{t}", T)
-        );
-        let both = oracle.project_both(&xml, &["P".to_string()], None, &[]);
-        let got = match (both.design_time.is_none(), both.build.is_none()) {
-            (false, _) => Rejects::Neither,
-            (true, true) => Rejects::Both,
-            (true, false) => Rejects::DesignTimeOnly,
-        };
-        assert_eq!(got, rejected, "{xml}");
-    }
-}
-
-/// Every reserved attribute and a metadatum, on every item operation, holding
-/// a property function MSBuild throws on: whether design-time evaluation
-/// expands it is MSBuild's to say, and the walk's rejection judgement
-/// (`evaluator/rejection.rs`) is held to it, certain-implies-exact. MSBuild
-/// builds an `Include` (with its `Exclude` and metadata), else a `Remove`
-/// (with its `MatchOnMetadata`), else an `Update` (with its metadata), each
-/// expanding only its own attributes; the `MatchOnMetadata` options are
-/// parsed as written. An attribute an item takes nowhere is the loader's.
-#[test]
-fn item_attributes_are_judged_by_their_operation() {
-    const T: &str = "$(P.Split(';')[3])";
-    const OPERATIONS: &[&str] = &[
-        "Include=\"x\"",
-        "Remove=\"@(J)\"",
-        "Remove=\"@(J)\" MatchOnMetadata=\"M\"",
-        "Update=\"x\"",
-    ];
-    const ATTRIBUTES: &[&str] = &[
-        "Include",
-        "Exclude",
-        "Remove",
-        "Update",
-        "MatchOnMetadata",
-        "MatchOnMetadataOptions",
-        "Label",
-        "KeepMetadata",
-        "RemoveMetadata",
-        "KeepDuplicates",
-        "M",
-    ];
-    let mut oracle = Oracle::spawn();
-    let tmp = tempfile::TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let project_path = dir.join("Demo.fsproj");
-    let (mut rejects, mut evaluates) = (0, 0);
-    for operation in OPERATIONS {
-        for attribute in ATTRIBUTES {
-            if operation.contains(&format!("{attribute}=")) {
-                continue;
-            }
-            let xml = format!(
-                "<Project><PropertyGroup><P>a;b</P></PropertyGroup><ItemGroup><J Include=\"x\" \
-                 /><I Include=\"x\" /><I {operation} {attribute}=\"{T}\" /></ItemGroup>\
-                 <PropertyGroup><After>ok</After></PropertyGroup></Project>"
-            );
-            std::fs::write(&project_path, &xml).unwrap();
-            let parsed = common::parse_fsproj_with_imports(
-                &borzoi_msbuild::ProjectFile::buffer(&project_path, &xml)
-                    .expect("a project path spelt as its full path"),
-                &std::collections::HashMap::new(),
-                &common::oracle_environment(),
-                None,
-                None,
-            )
-            .expect("well-formed");
-            let msbuild_rejects = oracle
-                .project_design_time(&xml, &["After".to_string()], Some(&project_path), &[])
-                .is_none();
-            let certainty = parsed.rejection.as_ref().map(|r| r.certainty);
-            if msbuild_rejects {
-                rejects += 1;
-                assert!(
-                    certainty.is_some(),
-                    "MSBuild rejects, and the walk claims nothing: {xml}"
-                );
-            } else {
-                evaluates += 1;
-                assert_ne!(
-                    certainty,
-                    Some(borzoi_msbuild::RejectionCertainty::Certain),
-                    "MSBuild evaluates, and the walk claims it rejects: {xml}"
-                );
-                assert_eq!(
-                    parsed.property("After").value(),
-                    Some("ok"),
-                    "MSBuild evaluates, and the walk withdrew: {xml}\n{:#?}",
-                    parsed.rejection
-                );
-            }
-        }
-    }
-    assert!(rejects >= 10 && evaluates >= 10, "{rejects} {evaluates}");
-}
-
-/// What MSBuild expands of a `<UsingTask>` as it registers the task, each
-/// text holding a property function it throws on, and the walk's rejection
-/// judgement held to it, certain-implies-exact: every attribute it takes,
-/// an inline task's parameters and body, the body's `Evaluate` in each
-/// spelling, and the body's comments, CDATA and elements.
-#[test]
-fn using_task_texts_are_judged_where_msbuild_expands_them() {
-    const T: &str = "$(P[9])";
-    const BASE: &str = "TaskName=\"X\" AssemblyFile=\"y.dll\"";
-    const INLINE: &str = "TaskName=\"X\" TaskFactory=\"RoslynCodeTaskFactory\" \
-                          AssemblyFile=\"$(MSBuildToolsPath)\\Microsoft.Build.Tasks.Core.dll\"";
-    let mut rows: Vec<String> = Vec::new();
-    rows.push(format!(
-        "<UsingTask TaskName=\"{T}\" AssemblyFile=\"y.dll\" />"
-    ));
-    rows.push(format!("<UsingTask TaskName=\"X\" AssemblyFile=\"{T}\" />"));
-    rows.push(format!("<UsingTask TaskName=\"X\" AssemblyName=\"{T}\" />"));
-    for attribute in [
-        "TaskFactory",
-        "Architecture",
-        "Runtime",
-        "RequiredPlatform",
-        "RequiredRuntime",
-        "Override",
-        "Label",
-    ] {
-        rows.push(format!("<UsingTask {BASE} {attribute}=\"{T}\" />"));
-    }
-    for evaluate in [
-        None,
-        Some("false"),
-        Some("FALSE"),
-        Some(" false "),
-        Some("$(Fa)"),
-        Some("true"),
-        Some("off"),
-        Some("$(Missing)"),
-        Some(T),
-    ] {
-        let attribute = evaluate.map_or(String::new(), |e| format!(" Evaluate=\"{e}\""));
-        rows.push(format!(
-            "<UsingTask {INLINE}><Task{attribute}>{T}</Task></UsingTask>"
-        ));
-        // An `Evaluate` other than `true` or `false` MSBuild refuses as it
-        // registers the task whatever the body holds (#1099,
-        // `tests/all/using_task_registration_diff.rs`).
-        rows.push(format!(
-            "<UsingTask {INLINE}><Task{attribute}>x</Task></UsingTask>"
-        ));
-    }
-    for parameter in ["ParameterType", "Required", "Output"] {
-        rows.push(format!(
-            "<UsingTask {INLINE}><ParameterGroup><A {parameter}=\"{T}\" /></ParameterGroup><Task>x</Task></UsingTask>"
-        ));
-        rows.push(format!(
-            "<UsingTask {INLINE} Condition=\"false\"><ParameterGroup><A {parameter}=\"{T}\" /></ParameterGroup><Task>x</Task></UsingTask>"
-        ));
-    }
-    rows.push(format!(
-        "<UsingTask {INLINE}><ParameterGroup><A ParameterType=\"System.String\" Required=\"true\" Output=\"false\" /></ParameterGroup><Task>x</Task></UsingTask>"
-    ));
-    rows.push(format!(
-        "<UsingTask {INLINE} Condition=\"false\"><Task>{T}</Task></UsingTask>"
-    ));
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><!-- {T} --></Task></UsingTask>"
-    ));
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><![CDATA[{T}]]></Task></UsingTask>"
-    ));
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code Type=\"{T}\">x</Code></Task></UsingTask>"
-    ));
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code>{T}</Code></Task></UsingTask>"
-    ));
-    // A body holding an element MSBuild expands as serialized XML: an entity
-    // kept escaped, a comment included.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code>$(P.Split('&amp;')[1])</Code></Task></UsingTask>"
-    ));
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code>x</Code><!-- {T} --></Task></UsingTask>"
-    ));
-    // Serializing spells a quote in text as itself: split on `;` alone,
-    // `quiet` has no second element.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code>$(Q.Split(&quot;;&quot;)[1])</Code></Task></UsingTask>"
-    ));
-    // Serializing spells a `>` in text as `&gt;`: `x>y` split on its
-    // characters has no second element.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code>$(G.Split('>')[1])</Code></Task></UsingTask>"
-    ));
-    // An expression spelt with a reference, in an element and alone.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code>&#36;(P[9])</Code></Task></UsingTask>"
-    ));
-    // A text body read as its text and sections joined; a processing
-    // instruction read as serialized XML.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><![CDATA[$]]>(P[9])</Task></UsingTask>"
-    ));
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><?note {T}?></Task></UsingTask>"
-    ));
-    // Text before a CDATA section makes the body inner XML, where `$` and
-    // `(` are apart.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task>$<![CDATA[(P[9])]]></Task></UsingTask>"
-    ));
-    // An expression spelt with a reference in an attribute of the body.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code Type=\"&#36;(P[9])\" /></Task></UsingTask>"
-    ));
-    // A body leading with a CDATA section is its inner text, an element's
-    // included.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><![CDATA[$]]><Code>(P[9])</Code></Task></UsingTask>"
-    ));
-    // Serializing spells an empty element `<a />`.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code>$([MSBuild]::EnsureTrailingSlash('<a/>')[5])</Code></Task></UsingTask>"
-    ));
-    // A plain reference in an attribute of the body.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Reference Include=\"$(Q)\" /><Code>x</Code></Task></UsingTask>"
-    ));
-    // A CDATA section in an element of the body is kept as one: C#'s `$"…"`
-    // is no expression.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code><![CDATA[Log.LogMessage($\"Built {{name}}\");]]></Code></Task></UsingTask>"
-    ));
-    // A body's inner text drops a whitespace node between its sections.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><![CDATA[$([MSBuild]::VersionEquals('1]]><Code> </Code><![CDATA[.2','1.2'))]]></Task></UsingTask>"
-    ));
-    // The whitespace node dropped from that inner text is no separator:
-    // `a b` split on `;` alone has no second element.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><![CDATA[$(S.Split(']]><Code> </Code><![CDATA[;')[1])]]></Task></UsingTask>"
-    ));
-    // An expression in a CDATA section of an element of the body.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code><![CDATA[{T}]]></Code></Task></UsingTask>"
-    ));
-    // A namespace declaration serializing writes back.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task><Code xmlns:u=\"urn:{T}\" /></Task></UsingTask>"
-    ));
-    // The flag compared as expanded, escapes and all.
-    rows.push(format!(
-        "<UsingTask {INLINE}><Task Evaluate=\"%66alse\">{T}</Task></UsingTask>"
-    ));
-    // The flag parsed as `Boolean.TryParse` parses it, padded with
-    // whitespace (Unicode's included) or with a NUL, which `$(Nul[0])`
-    // supplies as itself.
-    for evaluate in [
-        "false$(Nul[0])",
-        "$(Nul[0])false",
-        "true$(Nul[0])",
-        "&#xA0;false",
-        "&#x2003;false&#x85;",
-        "&#x200B;false",
-    ] {
-        rows.push(format!(
-            "<UsingTask {INLINE}><Task Evaluate=\"{evaluate}\">{T}</Task></UsingTask>"
-        ));
-    }
-    let mut oracle = Oracle::spawn();
-    let tmp = tempfile::TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let project_path = dir.join("Demo.fsproj");
-    let (mut rejects, mut evaluates) = (0, 0);
-    for row in rows {
-        let xml = format!(
-            "<Project><PropertyGroup><P>abc</P><Q>quiet</Q><G>x&gt;y</G><S>a b</S><Fa>false</Fa><Nul>%00</Nul></PropertyGroup>{}\
-             <PropertyGroup><After>ok</After></PropertyGroup></Project>",
-            row.replace('\'', "&apos;")
-        );
-        std::fs::write(&project_path, &xml).unwrap();
-        let parsed = common::parse_fsproj_with_imports(
-            &borzoi_msbuild::ProjectFile::buffer(&project_path, &xml)
-                .expect("a project path spelt as its full path"),
-            &std::collections::HashMap::new(),
-            &common::oracle_environment(),
-            None,
-            None,
-        )
-        .expect("well-formed");
-        let msbuild_rejects = oracle
-            .project_design_time(&xml, &["After".to_string()], Some(&project_path), &[])
-            .is_none();
-        let certainty = parsed.rejection.as_ref().map(|r| r.certainty);
-        if msbuild_rejects {
-            rejects += 1;
-            assert!(
-                certainty.is_some(),
-                "MSBuild rejects, and the walk claims nothing: {xml}"
-            );
-        } else {
-            evaluates += 1;
-            assert_ne!(
-                certainty,
-                Some(borzoi_msbuild::RejectionCertainty::Certain),
-                "MSBuild evaluates, and the walk claims it rejects: {xml}"
-            );
-            assert_eq!(
-                parsed.property("After").value(),
-                Some("ok"),
-                "MSBuild evaluates, and the walk withdrew: {xml}\n{:#?}",
-                parsed.rejection
-            );
-        }
-    }
-    assert!(rejects >= 10 && evaluates >= 10, "{rejects} {evaluates}");
-}
-
 /// Fresh-seed twin of [`whitespace_variant_sweep_fixed_seed`].
 #[test]
 #[ignore = "fresh-seed soak; run it when touching condition.rs"]
@@ -2002,20 +1383,20 @@ fn whitespace_variant_sweep_soak() {
 }
 
 // ---------------------------------------------------------------------------
-// `judge`: a condition MSBuild evaluates with some values unknown.
+// `decide_without`: a condition MSBuild evaluates with some values unknown.
 // ---------------------------------------------------------------------------
 
 /// The values an uncertain property is graded under: undefined, empty, a
 /// number, a word, and a boolean, which between them take every branch of
 /// MSBuild's comparison dispatch and boolean coercion.
-const JUDGE_VALUES: &[Option<&str>] = &[None, Some(""), Some("1"), Some("abc"), Some("true")];
-const JUDGE_CERTAIN: &[&str] = &["A", "B"];
-const JUDGE_UNCERTAIN: &[&str] = &["U", "V"];
+const UNKNOWN_VALUES: &[Option<&str>] = &[None, Some(""), Some("1"), Some("abc"), Some("true")];
+const UNKNOWN_CERTAIN: &[&str] = &["A", "B"];
+const UNKNOWN_UNCERTAIN: &[&str] = &["U", "V"];
 
-fn judge_operand(rng: &mut SplitMix64) -> String {
-    let names: Vec<&str> = JUDGE_CERTAIN
+fn unknown_operand(rng: &mut SplitMix64) -> String {
+    let names: Vec<&str> = UNKNOWN_CERTAIN
         .iter()
-        .chain(JUDGE_UNCERTAIN)
+        .chain(UNKNOWN_UNCERTAIN)
         .copied()
         .collect();
     let name = *rng.pick(&names);
@@ -2031,25 +1412,25 @@ fn judge_operand(rng: &mut SplitMix64) -> String {
     }
 }
 
-fn judge_condition(rng: &mut SplitMix64, depth: u32) -> String {
+fn unknown_condition(rng: &mut SplitMix64, depth: u32) -> String {
     if depth == 0 || rng.below(3) == 0 {
         return match rng.below(6) {
             0 => rng.pick(&["true", "false"]).to_string(),
-            1 => judge_operand(rng),
+            1 => unknown_operand(rng),
             _ => format!(
                 "{} {} {}",
-                judge_operand(rng),
+                unknown_operand(rng),
                 rng.pick(&["==", "!=", "<", ">=", ">"]),
-                judge_operand(rng)
+                unknown_operand(rng)
             ),
         };
     }
     match rng.below(3) {
-        0 => format!("!({})", judge_condition(rng, depth - 1)),
+        0 => format!("!({})", unknown_condition(rng, depth - 1)),
         n => {
             let connective = if n == 1 { " And " } else { " Or " };
             let operands: Vec<String> = (0..2 + rng.below(2))
-                .map(|_| judge_condition(rng, depth - 1))
+                .map(|_| unknown_condition(rng, depth - 1))
                 .collect();
             format!("({})", operands.join(connective))
         }
@@ -2065,137 +1446,111 @@ fn property_map<'a>(pairs: impl IntoIterator<Item = &'a (String, String)>) -> Pr
 }
 
 #[derive(Debug, Default)]
-struct JudgeCensus {
+struct DecideCensus {
     cases: usize,
-    /// Conditions judged to have one value though they read an uncertain
-    /// property, and MSBuild gave it somewhere.
-    committed_despite_uncertain: usize,
-    /// Conditions judged to throw on some values, where MSBuild threw on
-    /// some and not others.
-    maybe_both_ways: usize,
-    /// Conditions that read an uncertain property and were judged unable to
-    /// throw.
-    never_despite_uncertain: usize,
-    /// Conditions judged to throw whatever the uncertain values.
-    certainly: usize,
+    /// Conditions decided though they read an uncertain property, where
+    /// MSBuild gave the value somewhere.
+    decided_despite_uncertain: usize,
+    /// Conditions said to depend on the uncertain values, where MSBuild gave
+    /// both booleans.
+    depends_both_ways: usize,
 }
 
-/// [`judge`] graded against MSBuild under every assignment of the uncertain
-/// pair from [`JUDGE_VALUES`]: its value is MSBuild's wherever MSBuild gives
-/// one (certain-implies-exact); it never claims MSBuild cannot throw where an
-/// assignment makes it throw, outside a part we do not model (which claims
-/// nothing); and it claims MSBuild throws for certain only where every
-/// assignment does.
-fn judge_sweep(oracle: &mut Oracle, rng: &mut SplitMix64, cases: usize) -> JudgeCensus {
-    let mut census = JudgeCensus::default();
-    let uncertain = |name: &str| JUDGE_UNCERTAIN.iter().any(|u| u.eq_ignore_ascii_case(name));
+/// [`decide_without`] graded against MSBuild under every assignment of the
+/// uncertain pair from [`UNKNOWN_VALUES`]: a value it decides is MSBuild's
+/// wherever MSBuild gives one (certain-implies-exact).
+fn decide_sweep(oracle: &mut Oracle, rng: &mut SplitMix64, cases: usize) -> DecideCensus {
+    let mut census = DecideCensus::default();
+    let uncertain = |name: &str| {
+        UNKNOWN_UNCERTAIN
+            .iter()
+            .any(|u| u.eq_ignore_ascii_case(name))
+    };
     for _ in 0..cases {
-        let condition = judge_condition(rng, 3);
-        let certain: Vec<(String, String)> = JUDGE_CERTAIN
+        let condition = unknown_condition(rng, 3);
+        let certain: Vec<(String, String)> = UNKNOWN_CERTAIN
             .iter()
             .filter_map(|name| {
-                rng.pick(JUDGE_VALUES)
+                rng.pick(UNKNOWN_VALUES)
                     .map(|v| (name.to_string(), v.to_string()))
             })
             .collect();
         // The values the walk holds for the uncertain names, which a sound
-        // judgement never reads.
-        let held: Vec<(String, String)> = JUDGE_UNCERTAIN
+        // decision never reads.
+        let held: Vec<(String, String)> = UNKNOWN_UNCERTAIN
             .iter()
             .filter_map(|name| {
-                rng.pick(JUDGE_VALUES)
+                rng.pick(UNKNOWN_VALUES)
                     .map(|v| (name.to_string(), v.to_string()))
             })
             .collect();
         let held_map = property_map(certain.iter().chain(&held));
-        // Whether the judgement asked about an uncertain name it reached: an
-        // operand it never reached does not count.
+        // Whether an uncertain name was asked about: one in an operand never
+        // reached does not count.
         let reached_uncertain = std::cell::Cell::new(false);
-        let judged = judge(&condition, &held_map, &|name: &str| {
+        let decision = decide_without(&condition, &held_map, &|name: &str| {
             let is = uncertain(name);
             reached_uncertain.set(reached_uncertain.get() || is);
             is
         });
         census.cases += 1;
-        let reads_uncertain = reached_uncertain.get();
-        let (mut threw, mut held_value) = (false, false);
-        for u in JUDGE_VALUES {
-            for v in JUDGE_VALUES {
+        let mut seen = [false; 2];
+        for u in UNKNOWN_VALUES {
+            for v in UNKNOWN_VALUES {
                 let mut props = certain.clone();
                 props.extend(u.map(|u| ("U".to_string(), u.to_string())));
                 props.extend(v.map(|v| ("V".to_string(), v.to_string())));
-                match oracle.eval(&condition, &props) {
-                    Some(value) => {
-                        held_value = true;
-                        assert!(
-                            judged.value.is_none_or(|judged| judged == value),
-                            "{condition}: judged {judged:?}, MSBuild gives {value} under {props:?}"
-                        );
-                        assert_ne!(
-                            judged.throws,
-                            Throws::Certainly,
-                            "{condition}: MSBuild gives {value} under {props:?}"
-                        );
-                    }
-                    None => {
-                        threw = true;
-                        // A part we cannot evaluate on certain values claims
-                        // nothing; every other verdict is a claim.
-                        if !judged.unevaluated {
-                            assert_ne!(
-                                judged.throws,
-                                Throws::Never,
-                                "{condition}: MSBuild throws under {props:?}"
-                            );
-                        }
-                    }
+                // A condition MSBuild throws on has no value to disagree with.
+                let Some(value) = oracle.eval(&condition, &props) else {
+                    continue;
+                };
+                seen[usize::from(value)] = true;
+                if let Decision::Decided(decided) = decision {
+                    assert_eq!(
+                        decided, value,
+                        "{condition}: decided {decided}, MSBuild gives {value} under {props:?}"
+                    );
                 }
             }
         }
-        census.committed_despite_uncertain +=
-            usize::from(reads_uncertain && judged.value.is_some() && held_value);
-        census.maybe_both_ways +=
-            usize::from(judged.throws == Throws::Maybe && threw && held_value);
-        census.never_despite_uncertain += usize::from(
-            reads_uncertain && judged.throws == Throws::Never && !judged.unevaluated && held_value,
+        census.decided_despite_uncertain += usize::from(
+            reached_uncertain.get()
+                && matches!(decision, Decision::Decided(_))
+                && seen != [false; 2],
         );
-        census.certainly += usize::from(judged.throws == Throws::Certainly);
+        census.depends_both_ways += usize::from(decision == Decision::Depends && seen == [true; 2]);
     }
     census
 }
 
-/// [`judge_sweep`] at a fixed seed.
+/// [`decide_sweep`] at a fixed seed.
 #[test]
-fn judge_sweep_fixed_seed() {
+fn decide_sweep_fixed_seed() {
     let mut oracle = Oracle::spawn();
     let mut rng = SplitMix64(0x0009_0d0e_5eed);
-    let census = judge_sweep(&mut oracle, &mut rng, 400);
-    eprintln!("judge sweep: {census:?}");
-    // Anti-vacuity: each verdict meets conditions that read an uncertain
-    // property, MSBuild both throwing and not.
-    assert!(census.committed_despite_uncertain >= 10, "{census:?}");
-    assert!(census.maybe_both_ways >= 20, "{census:?}");
-    assert!(census.never_despite_uncertain >= 10, "{census:?}");
-    assert!(census.certainly >= 5, "{census:?}");
+    let census = decide_sweep(&mut oracle, &mut rng, 1_200);
+    eprintln!("decide sweep: {census:?}");
+    // Anti-vacuity: decisions made beside an uncertain property, and
+    // conditions the uncertain values really do decide.
+    assert!(census.decided_despite_uncertain >= 10, "{census:?}");
+    assert!(census.depends_both_ways >= 10, "{census:?}");
 }
 
-/// Fresh-seed twin of [`judge_sweep_fixed_seed`].
+/// Fresh-seed twin of [`decide_sweep_fixed_seed`].
 #[test]
 #[ignore = "fresh-seed soak; run it when touching condition.rs"]
-fn judge_sweep_soak() {
-    let (seed, cases) = soak_parameters("condition judge", 5_000);
+fn decide_sweep_soak() {
+    let (seed, cases) = soak_parameters("condition decide", 5_000);
     let mut oracle = Oracle::spawn();
     let mut rng = SplitMix64(seed);
-    let census = judge_sweep(&mut oracle, &mut rng, cases);
-    eprintln!("judge soak: {census:?}");
+    let census = decide_sweep(&mut oracle, &mut rng, cases);
+    eprintln!("decide soak: {census:?}");
 }
 
 /// Equality and order over every pair of an alphabet of spellings at the edge
 /// of what .NET's number, version and boolean parsing accept (NaN, infinity,
 /// signs, padding, a trailing NUL, exponents, hex, fullwidth digits, versions,
-/// booleans, the empty string), held to certain-implies-exact. The rejection
-/// judgement certifies reach through such comparisons, so a committed boolean
-/// here must be MSBuild's.
+/// booleans, the empty string), held to certain-implies-exact.
 #[test]
 fn comparisons_of_edge_spellings_are_certain_implies_exact() {
     const SPELLINGS: &[&str] = &[
@@ -2298,15 +1653,6 @@ fn nan_operands_are_never_committed_wrongly() {
             }
         }
     }
-    // A throw past a NaN comparison is reached only if that comparison is
-    // true, which MSBuild never makes it.
-    let uncertain = |name: &str| name == "U";
-    let judged = judge(
-        "'NaN' == 'NaN' And 1 < abc And '$(U)' == ''",
-        &PropertyMap::new(),
-        &uncertain,
-    );
-    assert_ne!(judged.throws, Throws::Certainly, "{judged:?}");
 }
 
 // ---------------------------------------------------------------------------

@@ -39,7 +39,7 @@ use borzoi_msbuild::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, ImplicitImportKind,
-    ImportFailReason, ParsedProject, RejectionCause, RejectionCertainty, ResolvedItem,
+    ImportFailReason, ParsedProject, RejectionCause, ResolvedItem,
     StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
 };
 use borzoi_verdict::Verdict;
@@ -578,10 +578,7 @@ pub(crate) fn untrusted_cause_phrase(cause: &UntrustedCause) -> String {
         UntrustedCause::Refused { name } => {
             format!("`$({name})`, which the project sets to a value I can't compute")
         }
-        UntrustedCause::Rejected(rejection) => render_rejection_cause(
-            &rejection.cause,
-            rejection.certainty == RejectionCertainty::Certain,
-        ),
+        UntrustedCause::Rejected(rejection) => render_rejection_cause(&rejection.cause),
     }
 }
 
@@ -1230,93 +1227,27 @@ fn render_diagnostic_kind(kind: &DiagnosticKind) -> String {
             },
             path.display()
         ),
-        DiagnosticKind::MayBeRejected { cause } => render_rejection_cause(cause, false),
-        DiagnosticKind::Rejected { cause } => render_rejection_cause(cause, true),
+        DiagnosticKind::Rejected { cause } => render_rejection_cause(cause),
     }
 }
 
-/// Wildcard-free for the same reason as [`render_diagnostic_kind`]. `certain`:
-/// the walk claims MSBuild rejects the project, rather than that it may.
-fn render_rejection_cause(cause: &RejectionCause, certain: bool) -> String {
-    let rejects = if certain { "rejects" } else { "may reject" };
+/// Wildcard-free for the same reason as [`render_diagnostic_kind`].
+fn render_rejection_cause(cause: &RejectionCause) -> String {
     match cause {
-        RejectionCause::Import {
-            project,
-            gate_undecided,
-            why,
-        } => {
-            let gate = if *gate_undecided {
-                " under a condition I can't evaluate"
-            } else {
-                ""
-            };
+        RejectionCause::Import { project, why } => {
             let why = match why {
-                UnloadableImport::PathUndecided => "a path I can't compute".to_string(),
                 UnloadableImport::NoPath => "no path".to_string(),
                 UnloadableImport::Failed(reason) => render_import_fail(reason),
             };
-            let loads = if certain { "loads" } else { "may load" };
             format!(
-                "an `<Import>` of `{project}`{gate} that {loads} nothing ({why}), so MSBuild \
-                 {rejects} the whole project"
+                "an `<Import>` of `{project}` that loads nothing ({why}), so MSBuild rejects \
+                 the whole project"
             )
         }
-        RejectionCause::IllegalCondition { condition } if certain => format!(
-            "the condition `{condition}`, which MSBuild cannot evaluate, so MSBuild {rejects} \
-             the whole project"
-        ),
-        RejectionCause::IllegalCondition { condition } => format!(
-            "the condition `{condition}`, which MSBuild may be unable to evaluate, so MSBuild \
-             {rejects} the whole project"
-        ),
         RejectionCause::LoadTime(error) => format!(
-            "{}, which MSBuild refuses when it loads the file, so MSBuild {rejects} the whole \
+            "{}, which MSBuild refuses when it loads the file, so MSBuild rejects the whole \
              project",
             crate::fsproj_diagnostics::load_time_error_text(error)
-        ),
-        RejectionCause::IllegalItemOperation { item } => format!(
-            "a `<{item}>` item removing with `MatchOnMetadata` by more than item types, so \
-             MSBuild {rejects} the whole project"
-        ),
-        RejectionCause::ThrowingExpression { expression } if certain => format!(
-            "the property function `{expression}`, which MSBuild cannot evaluate, so MSBuild \
-             {rejects} the whole project"
-        ),
-        RejectionCause::ThrowingExpression { expression } => format!(
-            "the property function `{expression}`, which MSBuild may be unable to evaluate, \
-             so MSBuild {rejects} the whole project"
-        ),
-        RejectionCause::UnjudgedMetadata { text } => format!(
-            "the item metadatum `{text}`, which MSBuild may be unable to evaluate, so MSBuild \
-             {rejects} the whole project"
-        ),
-        RejectionCause::UsingTaskRegistration {
-            task,
-            attribute,
-            value,
-        } => {
-            // A possible refusal is one Borzoi cannot rule out: on a value
-            // MSBuild may not read, or by a rule it does not know.
-            if certain {
-                format!(
-                    "a `<UsingTask>` of `{task}` whose `{attribute}` reads `{value}`, which \
-                     MSBuild refuses to register, so MSBuild {rejects} the whole project"
-                )
-            } else {
-                format!(
-                    "a `<UsingTask>` of `{task}` whose `{attribute}` (`{value}`, as Borzoi reads \
-                     it) Borzoi cannot confirm MSBuild registers, so MSBuild {rejects} the whole \
-                     project"
-                )
-            }
-        }
-        RejectionCause::UsingTaskParameterCollision {
-            task,
-            first,
-            second,
-        } => format!(
-            "a `<UsingTask>` of `{task}` declaring parameters `{first}` and `{second}`, one name \
-             to MSBuild, which ignores case, so MSBuild {rejects} the whole project"
         ),
     }
 }

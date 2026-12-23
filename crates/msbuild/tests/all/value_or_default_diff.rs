@@ -11,15 +11,15 @@
 //! ([`CALLS`]), and it must be what the rule gives, computed here.
 //!
 //! SDK 8's `NuGet.targets` calls it in a condition that every project
-//! evaluates ([`AUDIT_MODE`]), so a decline would leave each of them one
-//! MSBuild may reject.
+//! evaluates ([`AUDIT_MODE`]), so a decline would leave each of them
+//! without an answer.
 
 use crate::common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use borzoi_msbuild::{ParsedProject, ProjectFile, PropertyRead, RejectionCertainty};
+use borzoi_msbuild::{ParsedProject, ProjectFile, PropertyRead, Rejection};
 use borzoi_oracle_harness::hostile::value::{self, Write};
 use borzoi_oracle_harness::hostile::{Dimension, coverage};
 use common::Oracle;
@@ -126,7 +126,7 @@ const PLAIN: &[(Option<&str>, &str)] = &[
 /// property writes.
 struct Graded {
     ours: PropertyRead,
-    rejection: Option<RejectionCertainty>,
+    rejection: Option<Rejection>,
     /// `None` where MSBuild rejects the project.
     theirs: Option<String>,
 }
@@ -144,7 +144,7 @@ fn grade(oracle: &mut Oracle, writes: &str, name: &str) -> Graded {
     .unwrap();
     Graded {
         ours: parsed.property(name),
-        rejection: parsed.rejection.as_ref().map(|r| r.certainty),
+        rejection: parsed.rejection.clone(),
         theirs: oracle
             .project(&xml, &[name.to_owned()], None, &[])
             .map(|values| values[name].clone()),
@@ -167,7 +167,7 @@ impl Graded {
             PropertyRead::Unset => true,
             PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => false,
         };
-        let rejected = self.rejection == Some(RejectionCertainty::Certain) && self.theirs.is_some();
+        let rejected = self.rejection.is_some() && self.theirs.is_some();
         (wrong || rejected).then(|| {
             format!(
                 "we hold {:?} and claim the rejection {:?}, MSBuild gives {:?}",
@@ -301,8 +301,8 @@ const AUDIT_MODE: &str = "\
 
 /// [`AUDIT_MODE`] under every analysis level of a table, with the mode and the
 /// opt-out set and not: the walk holds MSBuild's value wherever MSBuild
-/// evaluates the project, and says MSBuild may reject the project where it
-/// does (a level that is no version, where the condition reaches it).
+/// evaluates the project. It rejects one whose level is no version, where the
+/// condition reaches it.
 #[test]
 fn nuget_audit_mode_is_msbuilds() {
     const LEVELS: &[Option<&str>] = &[
@@ -333,7 +333,8 @@ fn nuget_audit_mode_is_msbuilds() {
                     Some(theirs) => {
                         graded.committed() == Some(theirs) && graded.rejection.is_none()
                     }
-                    None => graded.committed().is_none() && graded.rejection.is_some(),
+                    // Out of domain: MSBuild has no value for anything.
+                    None => true,
                 };
                 if !exact {
                     failures.push(format!(
