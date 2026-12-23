@@ -395,17 +395,32 @@ fn a_workload_set_with_a_trailing_comma_loads() {
     );
 }
 
-/// SDK 8.0.4xx's is the oldest resolver `workload_locator_diff` grades, so on
-/// an older host both locators decline, whatever the layout holds.
+/// Both locators answer on a host whose resolver's rules we model, and decline on
+/// any other, whatever the layout holds: of the releases, those of 8.0.1xx and
+/// every one from 8.0.400 on; of the prereleases, those from .NET 10's on (.NET
+/// 9's first six previews still follow older rules).
 #[test]
-fn a_host_older_than_sdk_8_0_400_declines() {
+fn a_host_whose_rules_we_do_not_model_declines() {
     for (host, band, answered) in [
         ("6.0.428", "6.0.400", false),
         ("7.0.410", "7.0.400", false),
-        ("8.0.131", "8.0.100", false),
+        ("8.0.100-rc.2.23502.2", "8.0.100-rc.2", false),
+        ("8.0.100-rtm.23506.1", "8.0.100-rtm.23506", false),
+        ("8.0.100-rtm.23506.1", "8.0.100", false),
+        ("8.0.134-dev", "8.0.100", false),
+        ("8.0.100", "8.0.100", true),
+        ("8.0.134", "8.0.100", true),
+        ("8.0.206", "8.0.200", false),
         ("8.0.319", "8.0.300", false),
         ("8.0.400", "8.0.400", true),
+        ("8.0.428-dev", "8.0.400", false),
+        ("9.0.100-preview.1.24101.1", "9.0.100-preview.1", false),
+        ("9.0.100-preview.6.24328.19", "9.0.100-preview.6", false),
+        ("9.0.100-rc.2.24474.11", "9.0.100-rc.2", false),
         ("9.0.121", "9.0.100", true),
+        ("10.0.100-preview.1.25120.13", "10.0.100-preview.1", true),
+        ("10.0.100", "10.0.100", true),
+        ("10.0.400-dev", "10.0.400", true),
     ] {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
@@ -487,17 +502,23 @@ fn a_host_older_than_sdk_10_declines_where_a_set_could_be_selected() {
             other => panic!("{what}: {other:?}"),
         }
     }
-    // An install state, wherever some older SDK looks for one.
-    for place in ["X64/8.0.400", "Arm64/8.0.400", "8.0.400"] {
+    // An install state, wherever some older SDK looks for one. SDK 8.0.1xx
+    // looks under no architecture.
+    for (version, place) in [
+        ("8.0.428", "X64/8.0.400"),
+        ("8.0.428", "Arm64/8.0.400"),
+        ("8.0.428", "8.0.400"),
+        ("8.0.134", "8.0.100"),
+    ] {
         let tmp = TempDir::new().unwrap();
-        let (version_dir, _) = host(tmp.path());
+        let version_dir = host_sdk(tmp.path(), version, &["w.workload"]);
         let metadata = tmp.path().join("metadata/workloads");
         write(&metadata.join(place).join(state), "{}");
         let err = resolve_targets(tmp.path(), &version_dir, &env(GlobalJsonWorkloads::Silent))
             .unwrap_err();
         assert!(
             matches!(err, SdkResolveError::UnsupportedLayout { .. }),
-            "{place}: {err:?}"
+            "{version}, {place}: {err:?}"
         );
     }
 }
@@ -535,6 +556,136 @@ fn a_host_older_than_sdk_10_declines_versions_it_may_order_otherwise() {
             "{host}: {versions:?}"
         );
     }
+}
+
+/// SDK 8.0.1xx's resolver loads every manifest as it is created, whichever
+/// locator asks, so one that does not load fails the targets locator there.
+#[test]
+fn sdk_8_0_1xx_answers_neither_locator_over_a_manifest_that_does_not_load() {
+    let auto_import = |root: &Path, version_dir: &Path| {
+        resolve_workload_locator(AUTO, root, version_dir, &no_user_env(), &Observer::new())
+    };
+    for (host, band, targets_answered) in
+        [("8.0.134", "8.0.100", false), ("8.0.428", "8.0.400", true)]
+    {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload", "x.workload"]);
+        let w = manifest(root, band, "w.workload", "1.0.0");
+        let x = manifest(root, band, "x.workload", "1.0.0");
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).unwrap(),
+            SdkResolution::Roots(vec![w.clone(), x.clone()]),
+            "{host}"
+        );
+        assert!(auto_import(root, &version_dir).is_ok(), "{host}");
+
+        write(&x.join("WorkloadManifest.json"), r#"{"other": 1}"#);
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            targets_answered.then(|| SdkResolution::Roots(vec![w, x])),
+            "{host}"
+        );
+        assert!(auto_import(root, &version_dir).is_err(), "{host}");
+    }
+}
+
+/// SDK 8.0.1xx passes over a manifest version directory whose name is no
+/// `ReleaseVersion`, even the only one, where a later SDK takes the only one
+/// whatever its name. So there a name that may not be one declines, alone or
+/// beside others.
+#[test]
+fn sdk_8_0_1xx_declines_a_version_directory_it_may_pass_over() {
+    for (host, band, versions, picked) in [
+        ("8.0.134", "8.0.100", &["1.0"][..], None),
+        ("8.0.428", "8.0.400", &["1.0"], Some("1.0")),
+        ("8.0.134", "8.0.100", &["1.0.0.1", "1.0.0"], None),
+        ("8.0.428", "8.0.400", &["1.0.0.1", "1.0.0"], Some("1.0.0.1")),
+        ("8.0.134", "8.0.100", &["1.0.0-9"], Some("1.0.0-9")),
+        ("8.0.134", "8.0.100", &["1.0.0-9", "1.0.0-10"], None),
+        (
+            "8.0.134",
+            "8.0.100",
+            &["17.0.8478", "16.4.8968-net8-rc2", "17.0.8478-net8-rc10"],
+            Some("17.0.8478"),
+        ),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload"]);
+        for version in versions {
+            manifest(root, band, "w.workload", version);
+        }
+        let expected = picked.map(|version| {
+            let dir = root.join("sdk-manifests").join(band).join("w.workload");
+            SdkResolution::Roots(vec![dir.join(version)])
+        });
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            expected,
+            "{host}: {versions:?}"
+        );
+    }
+}
+
+/// A band directory's prerelease holding `rtm` is a band of its own to SDK
+/// 8.0.1xx, and the release band to a later SDK. So there it declines, wherever
+/// a known id sends the resolver to read the band directories' names.
+#[test]
+fn sdk_8_0_1xx_declines_a_band_directory_it_may_read_otherwise() {
+    let odd_band = "8.0.100-rtm.23506.1";
+    for (host, band, answered) in [("8.0.134", "8.0.100", false), ("8.0.428", "8.0.400", true)] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload", "missing.workload"]);
+        let w = manifest(root, band, "w.workload", "1.0.0");
+        std::fs::create_dir_all(root.join("sdk-manifests").join(odd_band)).unwrap();
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            answered.then(|| SdkResolution::Roots(vec![w.clone()])),
+            "{host}"
+        );
+        // With every known id found, no name is read.
+        write(
+            &version_dir.join("KnownWorkloadManifests.txt"),
+            "w.workload",
+        );
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).unwrap(),
+            SdkResolution::Roots(vec![w]),
+            "{host}"
+        );
+    }
+}
+
+/// SDK 8.0.4xx puts its baseline set in the 8.0.100 band, which is SDK
+/// 8.0.1xx's own, and SDK 8.0.1xx applies the highest set there. So beside such
+/// an SDK it declines, where SDK 8.0.4xx answers.
+#[test]
+fn sdk_8_0_1xx_declines_beside_a_baseline_set() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let older = host_sdk(root, "8.0.134", &["w.workload"]);
+    let newer = host_sdk(root, "8.0.428", &["w.workload"]);
+    let w = manifest(root, "8.0.100", "w.workload", "1.0.0");
+    let answer = SdkResolution::Roots(vec![w]);
+    for host in [&older, &newer] {
+        assert_eq!(resolve_targets(root, host, &no_user_env()).unwrap(), answer);
+    }
+    write_set(
+        root,
+        "8.0.100",
+        "8.0.428-baseline.26528.2",
+        &[(
+            "baseline.workloadset.json",
+            r#"{"w.workload": "1.0.0/8.0.100",}"#,
+        )],
+    );
+    assert!(resolve_targets(root, &older, &no_user_env()).is_err());
+    assert_eq!(
+        resolve_targets(root, &newer, &no_user_env()).unwrap(),
+        answer
+    );
 }
 
 /// Sets in a band that is neither the host's nor the baseline's are never
