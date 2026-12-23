@@ -947,7 +947,9 @@ fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
 /// spelt through the real path of its root's `sdk`, as the devshell's
 /// hostfxr (10 or later) spells it; and it is the directory
 /// the install's launcher resolves when run there
-/// ([`the_launcher_resolves`]). Every [`must_commit`] layout commits and
+/// ([`the_launcher_resolves`]). Where it commits to no SDK (`NotFound` or
+/// `VersionNotSatisfied`), hostfxr resolves none and the launcher runs none.
+/// Every [`must_commit`] layout commits and
 /// every [`must_decline`] one declines with its pinned verdict, so the
 /// property is held neither vacuously by declines nor by commits alone; the
 /// drawn layouts' verdicts are printed. Where a declined layout's launcher
@@ -1030,8 +1032,28 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
         if index < must.len() {
             assert!(resolved.is_ok(), "{layout:?} must commit: {resolved:?}");
         }
-        let Ok(committed) = resolved else { continue };
         let working = host_fs::canonicalize(tree.project_dir()).unwrap();
+        if matches!(
+            resolved,
+            Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. })
+        ) {
+            // No SDK, committed: hostfxr resolves none, and the install's
+            // launcher runs none.
+            let answer = fresh_answer(&tree.root(), &working).unwrap();
+            assert_eq!(
+                resolved_dirs(&answer),
+                Vec::<&[u8]>::new(),
+                "{layout:?}: discovery found no SDK: {resolved:?}"
+            );
+            assert_eq!(
+                the_launcher_resolves(&tree),
+                Ok(None),
+                "{layout:?}: discovery found no SDK, and the install's launcher runs one: \
+                 {resolved:?}"
+            );
+            continue;
+        }
+        let Ok(committed) = resolved else { continue };
         let answer = fresh_answer(&tree.root(), &working).unwrap();
         // The committed directory, spelt as hostfxr spells a pick: through
         // the real path of the `sdk` directory of whichever root it lies in.

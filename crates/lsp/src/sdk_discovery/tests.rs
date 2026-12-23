@@ -1458,7 +1458,11 @@ fn version_not_satisfied_unions_available_across_roots() {
     )
     .unwrap();
 
-    let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("empty-host")));
+    // The host holds no SDK; its hostfxr confirms that none is compatible.
+    let host = tmp.path().join("empty-host");
+    fs::create_dir_all(host.join("sdk")).unwrap();
+    crate::sdk_host::hosted::host(&host);
+    let env = env_with(|e| e.dotnet_root = Some(host));
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
     let err = disc
@@ -1474,6 +1478,135 @@ fn version_not_satisfied_unions_available_across_roots() {
             SdkVersion::parse("9.0.100").unwrap(),
         ],
         "available list must be the union across consulted roots"
+    );
+}
+
+/// An install that holds no SDK, as discovery's model finds it, whose host
+/// cannot confirm that: `Microsoft.NET.Sdk` declines, naming what is
+/// missing, where it would otherwise be `NotFound`.
+#[test]
+fn an_absence_the_host_cannot_confirm_declines_naming_why() {
+    let declines =
+        |prepare: &dyn Fn(&Path), env: &dyn Fn(PathBuf) -> SdkDiscoveryEnv, why: &str| {
+            let tmp = TempDir::new().unwrap();
+            let host = tmp.path().join("dotnet");
+            fs::create_dir_all(host.join("sdk")).unwrap();
+            prepare(&host);
+            let project = tmp.path().join("proj").join("App.fsproj");
+            fs::create_dir_all(project.parent().unwrap()).unwrap();
+            let disc = SdkDiscovery::for_project(&project, &env(host), &Observer::new())
+                .expect("discovery");
+            assert_eq!(
+                disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new()),
+                Err(SdkResolveError::NotFound),
+                "the model finds no SDK"
+            );
+            let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+            assert!(
+                matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+                if reason.contains("no root holding an SDK") && reason.contains(why)),
+                "{why}: {resolved:?}"
+            );
+        };
+    let checked = |host: PathBuf| env_with(|e| e.dotnet_root = Some(host));
+    // No launcher: the host's own `dotnet` is not there to run.
+    declines(
+        &|host| {
+            crate::sdk_host::hosted::host(host);
+            fs::remove_file(host.join("dotnet")).unwrap();
+        },
+        &checked,
+        "does not run from it",
+    );
+    // A launcher, and no `host/fxr`.
+    declines(
+        &|host| {
+            crate::sdk_host::hosted::host(host);
+            fs::remove_dir_all(host.join("host")).unwrap();
+        },
+        &checked,
+        "cannot be listed",
+    );
+    // The highest `host/fxr` version holds no library.
+    declines(
+        &|host| {
+            crate::sdk_host::hosted::host(host);
+            fs::create_dir_all(host.join("host/fxr/99.0.0")).unwrap();
+        },
+        &checked,
+        "99.0.0",
+    );
+    // With no helper named, an install with neither declines rather than
+    // panics: the helper is needed only once there is a question to ask.
+    declines(
+        &|_| {},
+        &|host| SdkDiscoveryEnv {
+            dotnet_root: Some(host),
+            ..SdkDiscoveryEnv::default()
+        },
+        "does not run from it",
+    );
+}
+
+/// Under `sdk.paths`, an absence is confirmed only by a release hostfxr of
+/// 10 or later: the devshell's library, chosen under a prerelease name of
+/// 10, declines the `NotFound` it confirms under its own.
+#[test]
+fn an_absence_under_sdk_paths_needs_a_release_hostfxr() {
+    let resolve = |fxr_version: Option<&str>| {
+        let tmp = TempDir::new().unwrap();
+        let host = tmp.path().join("dotnet");
+        fs::create_dir_all(host.join("sdk")).unwrap();
+        crate::sdk_host::hosted::host(&host);
+        if let Some(version) = fxr_version {
+            let fxr = host.join("host/fxr");
+            let own = fxr.join(
+                crate::sdk_host::hosted::real_hostfxr()
+                    .parent()
+                    .and_then(Path::file_name)
+                    .unwrap(),
+            );
+            fs::rename(own, fxr.join(version)).unwrap();
+        }
+        let project = tmp.path().join("proj").join("App.fsproj");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        fs::create_dir_all(tmp.path().join("alt")).unwrap();
+        fs::write(
+            tmp.path().join("global.json"),
+            r#"{ "sdk": { "paths": ["./alt"] } }"#,
+        )
+        .unwrap();
+        let env = env_with(|e| e.dotnet_root = Some(host));
+        SdkDiscovery::for_project(&project, &env, &Observer::new())
+            .expect("discovery")
+            .resolve("Microsoft.NET.Sdk", &Observer::new())
+    };
+    assert_eq!(resolve(None), Err(SdkResolveError::NotFound));
+    let resolved = resolve(Some("10.0.0-preview.1"));
+    assert!(
+        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("is not known to read")),
+        "{resolved:?}"
+    );
+}
+
+/// Where the host's hostfxr resolves no SDK either, the model's `NotFound`
+/// is committed. Where it resolves one the model does not find, it declines:
+/// the version grid (`tests/all/sdk_host_versions.rs`) holds that under
+/// hostfxr 8 and 9, which ignore `sdk.paths`.
+#[test]
+fn an_absence_the_host_confirms_is_not_found() {
+    let tmp = TempDir::new().unwrap();
+    let host = tmp.path().join("dotnet");
+    fs::create_dir_all(host.join("sdk")).unwrap();
+    crate::sdk_host::hosted::host(&host);
+    let project = tmp.path().join("proj").join("App.fsproj");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    let env = env_with(|e| e.dotnet_root = Some(host));
+    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    assert_eq!(
+        disc.resolve("Microsoft.NET.Sdk", &Observer::new()),
+        Err(SdkResolveError::NotFound)
     );
 }
 
@@ -1555,10 +1688,7 @@ fn located(l: &Located, spec: &VersionSpec) -> Result<SdkResolution, SdkResolveE
 
 /// `resolve_across_roots` over `outcomes`, one root each, with the number of
 /// roots asked for their pick and the number located.
-fn fold(
-    outcomes: &[RootOutcome],
-    spec: &VersionSpec,
-) -> (Result<SdkResolution, SdkResolveError>, usize, usize) {
+fn fold(outcomes: &[RootOutcome], spec: &VersionSpec) -> (Across, usize, usize) {
     let roots: Vec<PathBuf> = (0..outcomes.len())
         .map(|i| PathBuf::from(format!("/r{i}")))
         .collect();
@@ -1592,35 +1722,32 @@ fn fold(
 }
 
 /// The fold `resolve_across_roots` must compute, with the calls it makes.
-fn reference_fold(
-    outcomes: &[RootOutcome],
-    spec: &VersionSpec,
-) -> (Result<SdkResolution, SdkResolveError>, usize, usize) {
+fn reference_fold(outcomes: &[RootOutcome], spec: &VersionSpec) -> (Across, usize, usize) {
     let mut union: Vec<SdkVersion> = Vec::new();
     for (i, o) in outcomes.iter().enumerate() {
         match o {
             RootOutcome::NoSdk => {}
             RootOutcome::NoneAdmitted(strs) => union.extend(versions(strs)),
-            RootOutcome::Runs(l) => return (located(l, spec), i + 1, 1),
+            RootOutcome::Runs(l) => return (Across::Ran(located(l, spec)), i + 1, 1),
         }
     }
     union.sort();
     union.dedup();
     let result = if union.is_empty() {
-        Err(SdkResolveError::NotFound)
+        SdkResolveError::NotFound
     } else {
-        Err(SdkResolveError::VersionNotSatisfied {
+        SdkResolveError::VersionNotSatisfied {
             spec: spec.clone(),
             available: union,
-        })
+        }
     };
-    (result, outcomes.len(), 0)
+    (Across::NoneRuns(result), outcomes.len(), 0)
 }
 
 #[test]
 fn resolve_across_roots_empty_yields_not_found_without_asking() {
     let (result, picks, locates) = fold(&[], &unpinned_spec());
-    assert_eq!(result, Err(SdkResolveError::NotFound));
+    assert_eq!(result, Across::NoneRuns(SdkResolveError::NotFound));
     assert_eq!((picks, locates), (0, 0));
 }
 
@@ -1635,7 +1762,7 @@ fn resolve_across_roots_stops_where_the_running_sdk_lacks_the_name() {
         ],
         &unpinned_spec(),
     );
-    assert_eq!(result, Err(SdkResolveError::NotFound));
+    assert_eq!(result, Across::Ran(Err(SdkResolveError::NotFound)));
     assert_eq!((picks, locates), (1, 1));
 }
 
@@ -1649,7 +1776,10 @@ fn resolve_across_roots_stops_where_nuget_lacks_the_pinned_version() {
         &unpinned_spec(),
     );
     assert!(
-        matches!(result, Err(SdkResolveError::VersionNotSatisfied { .. })),
+        matches!(
+            result,
+            Across::Ran(Err(SdkResolveError::VersionNotSatisfied { .. }))
+        ),
         "{result:?}"
     );
     assert_eq!(locates, 1);
@@ -1666,7 +1796,10 @@ fn resolve_across_roots_passes_over_roots_hostfxr_does() {
         ],
         &unpinned_spec(),
     );
-    assert_eq!(result, Ok(SdkResolution::Single(sdk_paths_stub("ok-7"))));
+    assert_eq!(
+        result,
+        Across::Ran(Ok(SdkResolution::Single(sdk_paths_stub("ok-7"))))
+    );
     assert_eq!((picks, locates), (3, 1));
 }
 
@@ -1680,7 +1813,7 @@ fn resolve_across_roots_unions_the_versions_no_root_admits() {
         ],
         &unpinned_spec(),
     );
-    let Err(SdkResolveError::VersionNotSatisfied { available, .. }) = result else {
+    let Across::NoneRuns(SdkResolveError::VersionNotSatisfied { available, .. }) = result else {
         panic!("expected VersionNotSatisfied, got {result:?}");
     };
     assert_eq!(
