@@ -202,14 +202,16 @@ enum CsEdit {
 
 /// Each edit, whether a watch event announces it, and whether, asked in
 /// the next generation, the consumer's env is the one a fresh server builds
-/// over the same disk. The rows an event does not announce are stale but
-/// for the control, whose file the server reads.
+/// over the same disk. An edit to a file the sidecar reports compiling is
+/// seen with no event, and so is the control, whose file the server reads.
+/// What the sidecar reads that it does not report (a new file its glob
+/// finds, an import beside the project) is seen only through an event.
 const CS_EDITS: &[(CsEdit, bool, bool)] = &[
-    (CsEdit::LibSource, false, false),
+    (CsEdit::LibSource, false, true),
     (CsEdit::LibSource, true, true),
-    (CsEdit::LibProject, false, false),
+    (CsEdit::LibProject, false, true),
     (CsEdit::LibProject, true, true),
-    (CsEdit::ReferencedLibSource, false, false),
+    (CsEdit::ReferencedLibSource, false, true),
     (CsEdit::ReferencedLibSource, true, true),
     (CsEdit::NewSource, false, false),
     (CsEdit::NewSource, true, true),
@@ -327,6 +329,10 @@ fn csharp_edits_a_consumer_sees() {
         );
         let mut long_lived = csharp_state();
         let first = env_in_generation(&mut long_lived, &fsproj);
+        assert!(
+            long_lived.semantic.csharp_asks() > 0,
+            "the sidecar's asks are counted"
+        );
         let before = first.has_namespace(&marker);
         assert_eq!(
             before,
@@ -346,9 +352,17 @@ fn csharp_edits_a_consumer_sees() {
         let second = env_in_generation(&mut long_lived, &fsproj);
         assert_eq!(second.has_namespace(&marker), before);
         outwait();
+        // Nor is the sidecar asked: what it reported compiling is confirmed
+        // by the env's read set, generated files under `obj` among it.
+        let asks = long_lived.semantic.csharp_asks();
         assert!(
             Arc::ptr_eq(&second, &env_in_generation(&mut long_lived, &fsproj)),
             "{edit:?}: with nothing changed, the env is served again"
+        );
+        assert_eq!(
+            long_lived.semantic.csharp_asks(),
+            asks,
+            "{edit:?}: with nothing changed, the sidecar is asked nothing"
         );
         let written = make_edit(edit, &fsproj, &csharp_dir);
         if event {

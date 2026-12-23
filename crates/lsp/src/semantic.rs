@@ -498,8 +498,10 @@ pub struct SemanticState {
     /// in-place rewrite inside an installed version and a file system whose
     /// stamps do not move.
     ///
-    /// An entry whose resolution consulted a reader that records nothing (an
-    /// on-demand restore, the C# sidecar: [`EnvReads::unrecorded`]) is never
+    /// An entry whose resolution consulted a reader that records less than it
+    /// reads (an on-demand restore; the C# sidecar, of whose reads the files
+    /// it reports compiling are recorded and the rest are not:
+    /// [`EnvReads::unrecorded`]) is never
     /// trusted on its recorded reads alone. It is confirmed as any other is,
     /// and dropped besides by everything that dropped every env before reads
     /// were recorded ([`Self::invalidate_assembly_state`]): a structural or
@@ -805,6 +807,12 @@ impl SemanticState {
             env_resolutions: std::mem::take(&mut self.env_resolutions),
             folds: std::mem::take(&mut self.folds),
         }
+    }
+
+    /// How many `buildMetadata` requests this state's C# sidecar has been
+    /// sent.
+    pub fn csharp_asks(&self) -> u64 {
+        self.sidecar.asks()
     }
 
     /// Opt into reading C# `<ProjectReference>`s through the C# sidecar (the
@@ -3532,9 +3540,15 @@ pub struct EnvReads {
 pub const UNRECORDED_RESTORE: &str = "an on-demand restore's scratch output";
 
 /// The C# sidecar was asked for a C# reference, and read the C# sources
-/// itself (the `CSharpSources` input class, unwitnessed by design), whether
-/// it delivered metadata or not.
-pub const UNRECORDED_CSHARP: &str = "the C# sources the sidecar compiled";
+/// itself (the `CSharpSources` input class), whether it delivered metadata or
+/// not. The files it reports compiling are read again into the env's read
+/// set once it answers (`record_compiled_files`); what stays
+/// unrecorded is the rest of what it read: a new `.cs` file a glob would
+/// match, a changed import such as `Directory.Build.props`, the disk where a
+/// C# buffer is unsaved, everything behind a failed compile (which reports
+/// nothing), and what its `dotnet restore` child reads.
+pub const UNRECORDED_CSHARP: &str =
+    "what the C# sidecar read beyond the files it reported compiling";
 
 /// Everything an assembly env is built from besides the bytes of the DLLs
 /// it reads: the outputs of its reference resolution that
@@ -4518,6 +4532,8 @@ fn csharp_project_ref_edges(
 
     let mut edges: Vec<ReferenceEdge> = Vec::with_capacity(csproj_refs.len());
     let mut retryable = false;
+    // Each served edge's index, and the files its last answer reports.
+    let mut reported: Vec<(usize, Vec<crate::csharp_sidecar::CompiledFile>)> = Vec::new();
     for (csproj, build) in &plan.references {
         let build = match build {
             Ok(build) => build,
@@ -4537,34 +4553,146 @@ fn csharp_project_ref_edges(
                 continue;
             }
         };
-        let meta = sidecar.metadata_dlls_for_csproj(
-            plan.launcher.path(),
-            dotnet_root,
-            &plan.workspace_root,
-            csproj,
-            crate::BUILD_CONFIGURATION,
-            &build.tfm,
-            &build.project_tfms,
-        );
-        retryable |= meta.retryable;
-        // `CsharpMetadata::dlls` is empty on *any* failure and a successful
-        // build always emits at least the entry's own metadata DLL, so an empty
-        // list is the sidecar reporting that it could not deliver this
-        // reference — a transport failure, a build error, or an unavailable
-        // sidecar.
+        let (outcome, meta_retryable, files) = ask_until_compiled_as_on_disk(|| {
+            sidecar.metadata_dlls_for_csproj(
+                plan.launcher.path(),
+                dotnet_root,
+                &plan.workspace_root,
+                csproj,
+                crate::BUILD_CONFIGURATION,
+                &build.tfm,
+                &build.project_tfms,
+            )
+        });
+        retryable |= meta_retryable;
+        if !files.is_empty() {
+            reported.push((edges.len(), files));
+        }
         edges.push(ReferenceEdge {
             project: csproj.clone(),
-            outcome: if meta.dlls.is_empty() {
-                ReferenceOutcome::Unread {
-                    why: "the sidecar produced no metadata assembly",
-                    transient: false,
-                }
-            } else {
-                ReferenceOutcome::Resolved(meta.dlls)
-            },
+            outcome,
         });
     }
+    record_compiled_files(&mut edges, &reported, observer);
     (edges, retryable)
+}
+
+/// Whether `read`, a whole-file read of a file the sidecar reports
+/// compiling with `checksum`, shows the file as the sidecar compiled it. A
+/// file that is not there holds where the report is of no bytes (or of a
+/// byte-order mark alone): the text Roslyn compiles for a file it cannot
+/// load.
+fn compiled_as_read(
+    checksum: &borzoi_assembly::pdb::SourceChecksum,
+    read: &Result<Vec<u8>, msbuild_observed::Failure>,
+) -> bool {
+    match read {
+        Ok(bytes) => checksum.is_checksum_of(bytes),
+        Err(failure) if failure.is_absent() => {
+            checksum.is_checksum_of(b"") || checksum.is_checksum_of(b"\xEF\xBB\xBF")
+        }
+        Err(_) => false,
+    }
+}
+
+/// Record, through `observer`, one whole-file read of each file the
+/// sidecar's last answers for the served `edges` report (`reported`: each
+/// edge's index and files), once every answer has arrived: a later change
+/// to one resolves the references again. A sidecar load can rewrite a
+/// file another load of the same project wrote (a generated source), so
+/// each path is read once, after the last load, and so recorded with one
+/// answer. An edge with a file that no longer holds what its answer reports
+/// (it changed after that answer) is unread; its reads are recorded all the
+/// same, so the next change asks again.
+fn record_compiled_files(
+    edges: &mut [ReferenceEdge],
+    reported: &[(usize, Vec<crate::csharp_sidecar::CompiledFile>)],
+    observer: &Observer,
+) {
+    let mut reads: BTreeMap<&Path, Result<Vec<u8>, msbuild_observed::Failure>> = BTreeMap::new();
+    for (_, files) in reported {
+        for file in files {
+            reads
+                .entry(file.path.as_path())
+                .or_insert_with(|| msbuild_observed::read_stamped(observer, &file.path));
+        }
+    }
+    for (index, files) in reported {
+        let holds = files
+            .iter()
+            .all(|file| compiled_as_read(&file.checksum, &reads[file.path.as_path()]));
+        if !holds {
+            edges[*index].outcome = ReferenceOutcome::Unread {
+                why: "a file the sidecar compiled changed after it answered",
+                transient: false,
+            };
+        }
+    }
+}
+
+/// A C# reference's outcome from the sidecar's answers (`ask`), whether a
+/// transport failure makes it retryable, and the files the last answer
+/// reports compiling, which [`record_compiled_files`] records once every
+/// answer has arrived. Each answer's files are checked as they lie on disk
+/// once it arrives (by reads of a scratch observer, which nothing confirms):
+/// where one does not hold the bytes the sidecar reports compiling, it
+/// changed during the compile, and the sidecar is asked once more; if one
+/// still differs, the reference is unread.
+fn ask_until_compiled_as_on_disk(
+    mut ask: impl FnMut() -> crate::sidecar_manager::CsharpMetadata,
+) -> (
+    ReferenceOutcome,
+    bool,
+    Vec<crate::csharp_sidecar::CompiledFile>,
+) {
+    let compiled_as_on_disk = |meta: &crate::sidecar_manager::CsharpMetadata| {
+        let scratch = Observer::new();
+        meta.compiled_files.iter().all(|file| {
+            compiled_as_read(
+                &file.checksum,
+                &msbuild_observed::read_stamped(&scratch, &file.path),
+            )
+        })
+    };
+    // `CsharpMetadata::dlls` is empty on *any* failure and a successful build
+    // always emits at least the entry's own metadata DLL, so an empty list is
+    // the sidecar reporting that it could not deliver this reference — a
+    // transport failure, a build error, or an unavailable sidecar.
+    let no_metadata = |retryable| {
+        (
+            ReferenceOutcome::Unread {
+                why: "the sidecar produced no metadata assembly",
+                transient: false,
+            },
+            retryable,
+            Vec::new(),
+        )
+    };
+    let mut meta = ask();
+    if meta.dlls.is_empty() {
+        return no_metadata(meta.retryable);
+    }
+    if !compiled_as_on_disk(&meta) {
+        meta = ask();
+        if meta.dlls.is_empty() {
+            return no_metadata(meta.retryable);
+        }
+        if !compiled_as_on_disk(&meta) {
+            return (
+                ReferenceOutcome::Unread {
+                    why: "a file the sidecar compiled changed while it compiled, twice",
+                    transient: false,
+                },
+                meta.retryable,
+                meta.compiled_files,
+            );
+        }
+    }
+    (
+        ReferenceOutcome::Resolved(meta.dlls),
+        meta.retryable,
+        meta.compiled_files,
+    )
 }
 
 /// Phase 2b rooted at the **entry** project (fsproj 3.3c, plan E3): the
@@ -4658,11 +4786,12 @@ struct CsharpBuild {
 /// `recovered`, else from `base_tfms`. Every file-system query deciding it
 /// is asked through `observer`, so an env built from it confirms the
 /// decision; what the sidecar reads once asked is not (the `CSharpSources`
-/// input class, unwitnessed by design). The sidecar is started with `env`'s
-/// [`HostLauncher`], and only where `dotnet_root`, the install root of the
-/// entry's pick, is that launcher's host root. `Err` when no reference can be
-/// asked for at all: no launcher, a pick outside the host root, or nowhere
-/// to publish.
+/// input class), but for the files it reports compiling, which
+/// [`record_compiled_files`] reads once it answers. The sidecar is started
+/// with `env`'s [`HostLauncher`], and only where `dotnet_root`, the install
+/// root of the entry's pick, is that launcher's host root. `Err` when no
+/// reference can be asked for at all: no launcher, a pick outside the host
+/// root, or nowhere to publish.
 fn plan_csharp_builds(
     project: &Path,
     env: &SdkDiscoveryEnv,
@@ -9234,6 +9363,115 @@ mod tests {
             "expected the referenced project's `MiniLibFs` namespace in the env; \
              env len = {}",
             env.len()
+        );
+    }
+
+    /// The sidecar is asked once where every file it reports compiling holds
+    /// the bytes it reports; twice where one did not the first time; and a
+    /// reference whose files differ both times is unread after exactly two
+    /// asks. A failed answer is asked once, and a failed second answer is
+    /// unread. A file that is not there holds only where its report is of
+    /// no bytes, the text Roslyn compiles for a file it cannot load.
+    #[test]
+    fn a_csharp_reference_is_asked_again_once_where_a_compiled_file_moved() {
+        use crate::csharp_sidecar::CompiledFile;
+        use crate::sidecar_manager::CsharpMetadata;
+        use borzoi_assembly::test_support::debug_file::sha256_of;
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("Lib.cs");
+        write(&source, "class Lib {}\n");
+        let answer = |path: &Path, bytes: Option<&[u8]>| match bytes {
+            None => CsharpMetadata::default(),
+            Some(bytes) => CsharpMetadata {
+                dlls: vec![tmp.path().join("Lib.dll")],
+                retryable: false,
+                compiled_files: vec![CompiledFile {
+                    project_path: tmp.path().join("Lib.csproj"),
+                    path: path.to_path_buf(),
+                    checksum: sha256_of(bytes),
+                }],
+            },
+        };
+        let missing = tmp.path().join("Missing.cs");
+        // (the file reported, each answer's bytes, asks, resolved)
+        type Answers<'a> = &'a [Option<&'a [u8]>];
+        let cases: [(&Path, Answers, usize, bool); 7] = [
+            (&source, &[Some(b"class Lib {}\n")], 1, true),
+            (
+                &source,
+                &[Some(b"class Old {}\n"), Some(b"class Lib {}\n")],
+                2,
+                true,
+            ),
+            (
+                &source,
+                &[Some(b"class Old {}\n"), Some(b"class Older {}\n")],
+                2,
+                false,
+            ),
+            (&source, &[None], 1, false),
+            (&source, &[Some(b"class Old {}\n"), None], 2, false),
+            (&missing, &[Some(b"")], 1, true),
+            (&missing, &[Some(b"class Gone {}\n")], 2, false),
+        ];
+        for (path, answers, asks_wanted, resolved) in cases {
+            let asks = std::cell::Cell::new(0);
+            let (outcome, retryable, files) = ask_until_compiled_as_on_disk(|| {
+                let n = asks.get();
+                asks.set(n + 1);
+                answer(path, answers[n.min(answers.len() - 1)])
+            });
+            assert!(!retryable);
+            assert_eq!(asks.get(), asks_wanted, "{path:?} {answers:?}");
+            assert_eq!(
+                matches!(outcome, ReferenceOutcome::Resolved(_)),
+                resolved,
+                "{path:?} {answers:?}: {outcome:?}"
+            );
+            assert_eq!(files.is_empty(), answers.last() == Some(&None));
+        }
+    }
+
+    /// Each reported path is read once through the observer, however many
+    /// answers report it; an answer one of whose files no longer holds what
+    /// it reports is unread, and its reads are recorded all the same.
+    #[test]
+    fn the_files_a_csharp_answer_reports_are_read_once_each() {
+        use crate::csharp_sidecar::CompiledFile;
+        use borzoi_assembly::test_support::debug_file::sha256_of;
+        let tmp = TempDir::new().unwrap();
+        let shared = tmp.path().join("Shared.cs");
+        write(&shared, "now\n");
+        let file = |bytes: &[u8]| CompiledFile {
+            project_path: tmp.path().join("Shared.csproj"),
+            path: shared.clone(),
+            checksum: sha256_of(bytes),
+        };
+        let mut edges: Vec<ReferenceEdge> = ["A", "B"]
+            .iter()
+            .map(|name| ReferenceEdge {
+                project: tmp.path().join(format!("{name}.csproj")),
+                outcome: ReferenceOutcome::Resolved(vec![tmp.path().join(format!("{name}.dll"))]),
+            })
+            .collect();
+        let observer = Observer::new();
+        record_compiled_files(
+            &mut edges,
+            &[(0, vec![file(b"before\n")]), (1, vec![file(b"now\n")])],
+            &observer,
+        );
+        assert!(matches!(edges[0].outcome, ReferenceOutcome::Unread { .. }));
+        assert!(matches!(edges[1].outcome, ReferenceOutcome::Resolved(_)));
+        let (reads, _) = observer.finish();
+        assert_eq!(
+            reads
+                .reads()
+                .iter()
+                .filter(|read| read.path == shared)
+                .count(),
+            1,
+            "{:?}",
+            reads.reads()
         );
     }
 

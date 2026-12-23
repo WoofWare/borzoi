@@ -46,6 +46,8 @@ pub struct SidecarManager {
     /// even the current project's env uncached. The fast-path latch stays
     /// reserved for the genuinely-nothing-to-run case.
     unavailable: bool,
+    /// How many `buildMetadata` requests this manager has sent.
+    asks: u64,
 }
 
 /// The outcome of resolving one C# reference's metadata.
@@ -59,6 +61,10 @@ pub struct CsharpMetadata {
     /// succeed. The caller should therefore avoid caching an env built from it
     /// (a logical build error, by contrast, is stable and leaves this `false`).
     pub retryable: bool,
+    /// The files the sidecar built the closure from, each with the checksum
+    /// of the bytes it used ([`crate::csharp_sidecar::CompiledFile`]). Empty
+    /// on any failure.
+    pub compiled_files: Vec<crate::csharp_sidecar::CompiledFile>,
 }
 
 /// Whether [`SidecarManager::ensure_handle`] left a usable process, or which
@@ -81,6 +87,11 @@ impl std::fmt::Debug for SidecarManager {
 }
 
 impl SidecarManager {
+    /// How many `buildMetadata` requests this manager has sent.
+    pub fn asks(&self) -> u64 {
+        self.asks
+    }
+
     /// The metadata DLLs backing a C# `.csproj` reference: the referenced
     /// project's own Roslyn-emitted metadata DLL, plus one per project in its
     /// transitive C# `<ProjectReference>` closure (the sidecar expands that
@@ -117,6 +128,7 @@ impl SidecarManager {
                 return CsharpMetadata {
                     dlls: Vec::new(),
                     retryable: false,
+                    compiled_files: Vec::new(),
                 };
             }
             HandleAvailability::TransientFailure => {
@@ -126,6 +138,7 @@ impl SidecarManager {
                 return CsharpMetadata {
                     dlls: Vec::new(),
                     retryable: true,
+                    compiled_files: Vec::new(),
                 };
             }
         }
@@ -133,6 +146,7 @@ impl SidecarManager {
             .handle
             .as_mut()
             .expect("HandleAvailability::Ready means a handle exists");
+        self.asks += 1;
         match handle.build_metadata(csproj, configuration, target_framework, project_tfms) {
             Ok(result) => {
                 let mut dlls = Vec::with_capacity(1 + result.transitive_project_refs.len());
@@ -146,6 +160,7 @@ impl SidecarManager {
                 CsharpMetadata {
                     dlls,
                     retryable: false,
+                    compiled_files: result.compiled_files,
                 }
             }
             Err(err) if is_transport_error(&err) => {
@@ -164,6 +179,7 @@ impl SidecarManager {
                 CsharpMetadata {
                     dlls: Vec::new(),
                     retryable: true,
+                    compiled_files: Vec::new(),
                 }
             }
             Err(err) => {
@@ -180,6 +196,7 @@ impl SidecarManager {
                 CsharpMetadata {
                     dlls: Vec::new(),
                     retryable: false,
+                    compiled_files: Vec::new(),
                 }
             }
         }
@@ -355,6 +372,7 @@ sleep 1
             handle: Some(handle),
             spawned_with: Some((PathBuf::from("sh"), tmp.path().to_path_buf())),
             unavailable: false,
+            asks: 0,
         };
 
         let meta = mgr.metadata_dlls_for_csproj(
@@ -416,6 +434,7 @@ sleep 1
             handle: Some(handle),
             spawned_with: Some((PathBuf::from("sh"), tmp.path().to_path_buf())),
             unavailable: false,
+            asks: 0,
         };
 
         let meta = mgr.metadata_dlls_for_csproj(
