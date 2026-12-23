@@ -222,11 +222,11 @@ use tree_builder::TreeBuilder;
 /// parse at that version like any other diagnostic, and
 /// [`Parse::recovery_errors`] reads them alone.
 ///
-/// Not yet honoured: `#nowarn` / `#warnon` suppression. FCS drops a warning
-/// whose number is disabled at its position; `warnings` here are unfiltered, so
-/// a consumer would surface a warning the user silenced. The directive layer
-/// already parses these directives (`directives`' `Directive::NoWarn` /
-/// `WarnOn`); wiring scoped suppression through to `warnings` is a follow-up.
+/// `warnings` holds the warnings FCS shows for the file alone: a warning
+/// whose number the file's own `#nowarn` / `#warnon` scopes turn off on its
+/// start line is left out, as FCS's `AdjustSeverity` hides it. What a project
+/// or the compiler's flags turn off (`NoWarn`, `--nowarn`), and the rule below
+/// 10.0 that a script's `#nowarn` covers the whole script, are not applied.
 #[derive(Debug, Clone)]
 pub struct Parse {
     pub root: SyntaxNode,
@@ -350,6 +350,47 @@ impl ParseError {
             gate: None,
         }
     }
+}
+
+/// The FCS number of each warning a parse reports, which a file's `#nowarn`
+/// can turn off. The set is closed: every warning the parser, its lexical
+/// scans, the lex-filter and the warn directives report is one of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FcsWarning {
+    /// FS0046, a reserved identifier (`lexhlpIdentifierReserved`).
+    ReservedIdentifier,
+    /// FS0058, an offside token below the strict indentation of 8.0.
+    Offside,
+    /// FS0203, a warn directive's argument that names no warning.
+    InvalidWarningNumber,
+    /// FS0236, a warn directive inside a nested module, below 10.0.
+    DirectiveInModule,
+    /// FS1157, a byte character above `'\127'B` written as a trigraph.
+    ByteCharTrigraph,
+    /// FS3876, a `#warnon` of a warning already on.
+    RepeatedWarnon,
+}
+
+impl FcsWarning {
+    /// The number FCS gives the warning, as a warn directive names it.
+    fn fcs_number(self) -> i32 {
+        match self {
+            FcsWarning::ReservedIdentifier => 46,
+            FcsWarning::Offside => 58,
+            FcsWarning::InvalidWarningNumber => 203,
+            FcsWarning::DirectiveInModule => 236,
+            FcsWarning::ByteCharTrigraph => 1157,
+            FcsWarning::RepeatedWarnon => 3876,
+        }
+    }
+}
+
+/// A warning a parse found, with the number the file's warn scopes read it
+/// by. It reaches [`Parse::warnings`] only if they do not hide it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParseWarning {
+    pub(crate) number: FcsWarning,
+    pub(crate) error: ParseError,
 }
 
 /// A diagnostic a parse reports: an entry of [`Parse::errors`] or
@@ -583,10 +624,7 @@ fn readings_of(source: &str, lang: LanguageVersion) -> Readings {
     let recovering = assemble(source, lang, found, recovering);
     let (found, accepting) = read(Reading::Accepting);
     let clean = found.directive_errors.is_empty()
-        && found.tab_errors.is_empty()
-        && found.operator_char_errors.is_empty()
-        && found.colon_directive_errors.is_empty()
-        && found.malformed_numeric_errors.is_empty()
+        && found.lexical.errors.is_empty()
         && accepting.parser.errors.is_empty()
         && !accepting.parser.depth_limit_hit
         && !accepting.invalid_decl_in_type_defn
@@ -616,7 +654,7 @@ enum Reading {
     Accepting,
 }
 
-/// Whether `source`'s tree and its [`DiagnosticClass::Recovery`] diagnostics
+/// Whether `source`'s tree and its [`DiagnosticClass::Recovery`] errors
 /// are the same at every [`LanguageVersion`], [`LanguageVersion::MIN`] to
 /// [`LanguageVersion::MAX`]: [`diagnostics_are_invariant_over`] the whole
 /// ladder.
@@ -633,7 +671,7 @@ pub fn diagnostics_are_version_invariant(
     )
 }
 
-/// Whether `source`'s tree and its [`DiagnosticClass::Recovery`] diagnostics
+/// Whether `source`'s tree and its [`DiagnosticClass::Recovery`] errors
 /// are the same at every [`LanguageVersion`] in `versions`: whether a parse at
 /// a guessed version in the range reads, legality gates aside, as a parse at
 /// the real one would, wherever in the range the real one lies. A caller asks
@@ -650,6 +688,13 @@ pub fn diagnostics_are_version_invariant(
 /// wrong side of a legality gate changes nothing it reads, and a file using a
 /// newer construct faithfully gated at an older version stays invariant.
 ///
+/// Warnings are left out too, and that consumer does not read them. Which
+/// warnings a parse reports depends on the file's `#nowarn` / `#warnon`
+/// scopes, which turn on two thresholds acting in opposite directions (9.0
+/// reads an `FS`-prefixed number, so a scope can open; 10.0 honours a
+/// `#warnon` in a nested module, so it can close), so a warning can be shown
+/// at both ends of a range and hidden between them. No scope hides an error.
+///
 /// Deliberately a *function of the source* rather than a field on [`Parse`]:
 /// answering it costs extra parses, and a field would charge every parse in
 /// the workspace for a verdict almost none of them read.
@@ -664,7 +709,7 @@ pub fn diagnostics_are_version_invariant(
 /// claim consumers read as proof. Comparing outputs cannot miss a producer,
 /// because it never names one.
 ///
-/// Two points suffice for the diagnostics because every version gate is a
+/// Two points suffice for the errors because every version gate is a
 /// monotone threshold: a feature becomes available at some version and stays
 /// available. That is an argument rather than a mechanism, so it is checked by
 /// a property over every version of every range from a numbered version up to
@@ -709,7 +754,7 @@ pub fn diagnostics_are_invariant_over(
     let (Some(lo), Some(hi)) = (at(*versions.start()), at(*versions.end())) else {
         return false;
     };
-    if !same_recovery_diagnostics(&lo, &hi) {
+    if !same_recovery_errors(&lo, &hi) {
         return false;
     }
     if !lo.shape_depends_on_language_version && !hi.shape_depends_on_language_version {
@@ -725,15 +770,14 @@ pub fn diagnostics_are_invariant_over(
             .filter(|&band| lo_band < band && band < hi_band)
             .all(|lang| {
                 at(lang).is_some_and(|mid| {
-                    same_recovery_diagnostics(&mid, &hi) && mid.root.structurally_eq(&hi.root)
+                    same_recovery_errors(&mid, &hi) && mid.root.structurally_eq(&hi.root)
                 })
             })
 }
 
-/// Whether two parses report the same [`DiagnosticClass::Recovery`] errors and
-/// warnings.
-fn same_recovery_diagnostics(a: &Parse, b: &Parse) -> bool {
-    a.recovery_errors().eq(b.recovery_errors()) && a.recovery_warnings().eq(b.recovery_warnings())
+/// Whether two parses report the same [`DiagnosticClass::Recovery`] errors.
+fn same_recovery_errors(a: &Parse, b: &Parse) -> bool {
+    a.recovery_errors().eq(b.recovery_errors())
 }
 
 /// Every context the lex filter pushes over the token stream a parse of
@@ -821,12 +865,8 @@ struct LexFindings {
     /// The `#elif` directives FCS feature-checks.
     elif_directives: Vec<Range<usize>>,
     preprocessor: Preprocessed,
-    // [`lexical_diagnostics`]' five lists.
-    tab_errors: Vec<ParseDiagnostic>,
-    reserved_warnings: Vec<ParseDiagnostic>,
-    operator_char_errors: Vec<ParseDiagnostic>,
-    colon_directive_errors: Vec<ParseDiagnostic>,
-    malformed_numeric_errors: Vec<ParseDiagnostic>,
+    /// [`lexical_diagnostics`]' errors and warnings.
+    lexical: LexicalDiagnostics,
     /// Whether an extended interpolated string's opener (`$$"""`) makes the
     /// table depend on the language version.
     extended_openers_present: bool,
@@ -877,20 +917,12 @@ fn lex_source<'src>(
     let extended_openers = extended_interpolation_openers(source, &raw_tokens);
     let extended_interpolation_errors = extended_interpolation_diagnostics(&extended_openers, lang);
 
-    // FS1161 tabs, FS0046 reserved-identifier warnings, `:`/`$` inside an
-    // operator lexeme and FS1156 malformed numeric literals: lexer-level
-    // diagnostics, scanned off the raw table before the parser consumes it.
-    // [`assemble`] merges the errors into the parse's (and sorts them into source order
-    // alongside the directive and production errors); the reserved-identifier warnings
-    // leave `ParseHadErrors` false, so they never affect the parse-error
-    // parity the differential harness checks.
-    let [
-        tab_errors,
-        reserved_warnings,
-        operator_char_errors,
-        colon_directive_errors,
-        malformed_numeric_errors,
-    ] = lexical_diagnostics(source, &raw_tokens);
+    // Lexer-level diagnostics, scanned off the raw table before the parser
+    // consumes it. [`assemble`] merges the errors into the parse's (and sorts
+    // them into source order alongside the directive and production errors);
+    // the reserved-identifier warnings leave `ParseHadErrors` false, so they
+    // never affect the parse-error parity the differential harness checks.
+    let lexical = lexical_diagnostics(source, &raw_tokens);
 
     // The `#nowarn` / `#warnon` directives, read off the raw table's kind
     // column: the tree emits each raw entry as one token, so these are the
@@ -915,11 +947,7 @@ fn lex_source<'src>(
             directive_errors,
             elif_directives,
             preprocessor,
-            tab_errors,
-            reserved_warnings,
-            operator_char_errors,
-            colon_directive_errors,
-            malformed_numeric_errors,
+            lexical,
             extended_openers_present: !extended_openers.is_empty(),
             extended_interpolation_errors,
             warn_directive_spans,
@@ -1044,11 +1072,7 @@ fn assemble(
         directive_errors,
         elif_directives,
         preprocessor,
-        tab_errors,
-        reserved_warnings,
-        operator_char_errors,
-        colon_directive_errors,
-        malformed_numeric_errors,
+        lexical,
         extended_openers_present,
         extended_interpolation_errors,
         warn_directive_spans,
@@ -1119,25 +1143,18 @@ fn assemble(
         .chain(directive_errors)
         .map(ParseError::recovery)
         .collect();
-    errors.extend(tab_errors);
-    errors.extend(operator_char_errors);
-    errors.extend(colon_directive_errors);
-    errors.extend(malformed_numeric_errors);
+    errors.extend(lexical.errors);
     errors.extend(langversion_errors);
     errors.extend(gates);
     errors.extend(filter_gates);
     errors.extend(extended_interpolation_errors);
-    let (warn_errors, warn_warnings) =
+    let (warn_errors, warn_warnings, warn_scopes) =
         warn_directives::warn_directive_diagnostics(&root, source, &warn_directive_spans, lang);
     errors.extend(warn_errors);
-    // Warnings come from the productions and the lex-filter's offside
-    // diagnostics; directive/tab/langversion problems are all errors.
-    let mut warnings: Vec<ParseDiagnostic> = parser
-        .warnings
-        .into_iter()
-        .map(ParseError::recovery)
-        .collect();
-    warnings.extend(reserved_warnings);
+    // Warnings come from the productions, the lexical scans, the warn
+    // directives and the lex-filter's offside diagnostics.
+    let mut warnings: Vec<ParseWarning> = parser.warnings;
+    warnings.extend(lexical.warnings);
     warnings.extend(warn_warnings);
     // The lex-filter's offside / indentation diagnostics (FS0058), split by the
     // severity it resolved from `lang`.
@@ -1145,13 +1162,16 @@ fn assemble(
         let err = ParseError {
             message: diag.message,
             span: diag.span,
-        }
-        .recovery();
+        };
         match diag.severity {
-            OffsideSeverity::Error => errors.push(err),
-            OffsideSeverity::Warning => warnings.push(err),
+            OffsideSeverity::Error => errors.push(err.recovery()),
+            OffsideSeverity::Warning => warnings.push(ParseWarning {
+                number: FcsWarning::Offside,
+                error: err,
+            }),
         }
     }
+    let mut warnings = warn_scopes.shown(warnings);
     let span_order = |a: &ParseDiagnostic, b: &ParseDiagnostic| {
         a.span
             .start
@@ -1388,22 +1408,41 @@ fn extended_interpolation_diagnostics(
         .collect()
 }
 
+/// The lexer-level diagnostics a parse reports beside its tree: see
+/// [`lexical_diagnostics`].
+#[derive(Debug)]
+pub struct LexicalDiagnostics {
+    /// The errors, each a [`DiagnosticClass::Recovery`] diagnostic.
+    pub(crate) errors: Vec<ParseDiagnostic>,
+    /// The warnings, before the file's warn scopes hide any.
+    pub(crate) warnings: Vec<ParseWarning>,
+}
+
 /// The lexer-level diagnostics a parse reports beside its tree, scanned off
-/// the raw table: the FS1161 tab errors (`tab_diagnostics`), the FS0046
-/// reserved-identifier warnings (`reserved_ident_diagnostics`), the
-/// operator-character errors (`operator_char_diagnostics`) and the FS3909
+/// the raw table: the FS1161 tab errors (`tab_diagnostics`), the
+/// operator-character errors (`operator_char_diagnostics`), the FS3909
 /// misplaced-`#:` errors (`colon_directive_diagnostics`) and the FS1156
-/// malformed numeric literals (`malformed_numeric_diagnostics`), in that
-/// order. All are [`DiagnosticClass::Recovery`] diagnostics.
-pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> [Vec<ParseDiagnostic>; 5] {
-    [
+/// malformed numeric literals (`malformed_numeric_diagnostics`), and the FS0046
+/// reserved-identifier warnings (`reserved_ident_diagnostics`).
+pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> LexicalDiagnostics {
+    let errors = [
         tab_diagnostics(source, raw_tokens),
-        reserved_ident_diagnostics(raw_tokens),
         operator_char_diagnostics(raw_tokens),
         colon_directive_diagnostics(source, raw_tokens),
         malformed_numeric_diagnostics(raw_tokens),
     ]
-    .map(|found| found.into_iter().map(ParseError::recovery).collect())
+    .into_iter()
+    .flatten()
+    .map(ParseError::recovery)
+    .collect();
+    let warnings = reserved_ident_diagnostics(raw_tokens)
+        .into_iter()
+        .map(|error| ParseWarning {
+            number: FcsWarning::ReservedIdentifier,
+            error,
+        })
+        .collect();
+    LexicalDiagnostics { errors, warnings }
 }
 
 /// FS1156 over each [`Token::MalformedNumeric`]: FCS's lexer reports it for
@@ -1721,7 +1760,7 @@ struct Parser<'src> {
     in_place_recoveries: usize,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
-    warnings: Vec<ParseError>,
+    warnings: Vec<ParseWarning>,
     /// Stack of enclosing interpolated-string styles, one entry per fill we
     /// are currently parsing inside. Empty at top level. Read by
     /// [`Self::check_interp_nesting`] to emit FS3373/FS3374 when an interp

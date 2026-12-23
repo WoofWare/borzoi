@@ -2,11 +2,11 @@
 
 > **Status: implemented.** Stages 1–8 and the Stage 8b sub-stream
 > (8b.1 / 8b.2a / 8b.2b) all landed, along with the three "Deferred
-> follow-ups" below. Two threads remain outstanding: the structured-payload
-> *consumer* half for `#nowarn`/`#warnon` (their warning-number lists are
-> still unread), and the inverse (virtual → generated) `#line` map for request
-> handlers. Everything below the "Landed stages" list has detail *only* on
-> what remains.
+> follow-ups" below. One thread remains outstanding: the inverse (virtual →
+> generated) `#line` map for request handlers. The `#nowarn` / `#warnon`
+> scopes hide the parser's own warnings
+> (`crates/cst/src/parser/warn_directives.rs`). Everything below the "Landed
+> stages" list has detail *only* on what remains.
 
 ## Goal (reference)
 
@@ -65,17 +65,6 @@ outstanding work is under "Still outstanding".
 - **`#line` effects on diagnostic spans (`LineDirectiveStore`)** (stages 1–4, PRs #211/#213/#219/#229/#233, `docs/completed/line-directive-remap-plan.md`): the driver captures active-branch `#line` directives into a `LineDirectiveStore` and the LSP remaps diagnostic spans same-file and cross-file (publish-by-URI). The emitted trivia tokens remain payload-free (matching FCS, which keeps the line number on the lexbuf).
 
 ## Still outstanding
-
-### `#nowarn` / `#warnon` consumer half
-
-The parse layer is in place (PR #157 above), but the driver still classifies
-all three single-line directives as trivia (`Directive::is_trivia`,
-`crates/cst/src/directives/driver.rs`) and nothing reads the `NoWarn` / `WarnOn`
-`.numbers` lists. **Trigger to revisit**: when the LSP starts surfacing per-line
-warning suppression to the client (a "disabled warnings on this range"
-feature). The remaining work is wiring the driver to retain the warning-number
-payloads (rather than discarding them as trivia) and threading them to the
-relevant request handler.
 
 ### Inverse (virtual → generated) `#line` map
 

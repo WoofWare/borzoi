@@ -470,7 +470,7 @@ reports a `Legality` diagnostic naming its feature.
 `SyntaxRecovery::of_guessed_version` (sema) holds a reading taken at a guessed
 version to every version the build may check the file at, and `SyntaxRecovery`
 reads only `Recovery` errors. `diagnostics_are_invariant_over(range)` compares
-`Recovery` diagnostics at the two ends of the range and the tree: an unflagged
+`Recovery` errors at the two ends of the range and the tree: an unflagged
 `shape_depends_on_language_version` proves the tree the same everywhere, and a
 flagged one is compared at both ends and at every shape band between them. So a
 faithful legality gate (`#elif`, `_.M`, interpolated strings, `>|}`) does not

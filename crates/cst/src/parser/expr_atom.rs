@@ -3418,13 +3418,16 @@ impl<'src> Parser<'src> {
                                 .to_string(),
                             span: span.clone(),
                         }),
-                        ByteCharVerdict::Warning => self.warnings.push(ParseError {
-                            message: "This is not a valid byte character literal. \
-                                      The value must be less than or equal to '\\127'B.\n\
-                                      Note: In a future F# version this warning will be \
-                                      promoted to an error."
-                                .to_string(),
-                            span: span.clone(),
+                        ByteCharVerdict::Warning => self.warnings.push(ParseWarning {
+                            number: FcsWarning::ByteCharTrigraph,
+                            error: ParseError {
+                                message: "This is not a valid byte character literal. \
+                                          The value must be less than or equal to '\\127'B.\n\
+                                          Note: In a future F# version this warning will be \
+                                          promoted to an error."
+                                    .to_string(),
+                                span: span.clone(),
+                            },
                         }),
                         ByteCharVerdict::Ok => {}
                     }

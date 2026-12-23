@@ -8,8 +8,10 @@
 //!
 //! * `S` — the tree differs;
 //! * `R` — the tree is the same, but a [`DiagnosticClass::Recovery`]
-//!   diagnostic differs;
-//! * `L` — only [`DiagnosticClass::Legality`] diagnostics differ;
+//!   error differs;
+//! * `L` — only [`DiagnosticClass::Legality`] diagnostics or warnings
+//!   differ (a warning's `#nowarn` scope can hide it at some versions only,
+//!   which no consumer of a guessed reading reads);
 //! * `.` — the parse is the same.
 //!
 //! A file's verdict is one letter per numbered version, oldest first (the
@@ -91,8 +93,8 @@ fn band(lang: LanguageVersion, recovery_features: &[LanguageFeature]) -> Vec<boo
         .collect()
 }
 
-fn same_recovery(a: &Parse, b: &Parse) -> bool {
-    a.recovery_errors().eq(b.recovery_errors()) && a.recovery_warnings().eq(b.recovery_warnings())
+fn same_recovery_errors(a: &Parse, b: &Parse) -> bool {
+    a.recovery_errors().eq(b.recovery_errors())
 }
 
 /// A parse's recovery errors and warnings, with the parse's own version
@@ -115,7 +117,7 @@ fn recovery_up_to_version(p: &Parse) -> [Vec<(Range<usize>, String)>; 2] {
 fn grade(p: &Parse, preview: &Parse) -> char {
     if !p.root.structurally_eq(&preview.root) {
         'S'
-    } else if !same_recovery(p, preview) {
+    } else if !same_recovery_errors(p, preview) {
         'R'
     } else if p.errors != preview.errors || p.warnings != preview.warnings {
         'L'
@@ -190,7 +192,7 @@ fn census_file(path: &Path, src: &str, recovery_features: &[LanguageFeature]) ->
     Outcome::Graded { verdict, breaches }
 }
 
-/// Whether a verdict moves the tree or a `Recovery` diagnostic at `from` or any
+/// Whether a verdict moves the tree or a `Recovery` error at `from` or any
 /// later version. Preview, the baseline, is one, so a move at any graded
 /// version before it is a difference within the range.
 fn dependent_from(verdict: &str, from: LanguageVersion) -> bool {
