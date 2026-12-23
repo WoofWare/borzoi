@@ -32,10 +32,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use borzoi_cst::syntax::{AstNode, ImplFile};
 use lsp_types::{SymbolInformation, Uri, WorkspaceSymbolParams, WorkspaceSymbolResponse};
 
-use crate::handlers::{file_export_symbols, symbol_information};
+use crate::handlers::{OutlineEntry, symbol_information};
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::server::{State, path_extension};
@@ -150,19 +149,11 @@ pub fn handle_watched(
             // A `.fsi` Compile slot has no implementation tree to outline
             // (Stage 1 keeps signature slots inert). Leave it *uncovered* so
             // the single-file fallback below serves an open `.fsi` buffer.
-            let Some(impl_file) = parses.files()[i].file.as_impl() else {
+            let Some(outline) = parses.sources()[i].outline(&parses.files()[i].recovery) else {
                 continue;
             };
             if let Some(uri) = crate::handlers::preferred_uri(&path, &state.docs) {
-                collect_matching(
-                    &mut out,
-                    &mut seen,
-                    &query,
-                    parses.texts()[i].as_ref(),
-                    impl_file,
-                    &parses.files()[i].recovery,
-                    &uri,
-                );
+                collect_matching(&mut out, &mut seen, &query, &outline, &uri);
             }
             covered.push(path);
         }
@@ -183,16 +174,10 @@ pub fn handle_watched(
         let Some(source) = state.parse_buffer(&src.uri, &src.text, FileKind::Impl) else {
             continue;
         };
-        let Some(parse) = source.parse() else {
+        let Some(outline) = source.outline(&SyntaxRecovery::without_inference()) else {
             continue;
         };
-        let recovery = SyntaxRecovery::without_inference();
-        let Some(file) = ImplFile::cast(parse.root.clone()) else {
-            continue;
-        };
-        collect_matching(
-            &mut out, &mut seen, &query, &src.text, &file, &recovery, &src.uri,
-        );
+        collect_matching(&mut out, &mut seen, &query, &outline, &src.uri);
     }
 
     Ok(Some(WorkspaceSymbolResponse::Flat(out)))
@@ -204,23 +189,25 @@ pub fn handle_watched(
 /// symbols (including different `#if` branches at different offsets) differ.
 type SymbolKey = (String, String, u32, u32, u32, u32);
 
-/// Append every export of `file` whose name matches `lower_query` (a
-/// case-insensitive substring; empty matches all) and that `seen` hasn't
-/// already recorded, anchored in `uri`. Matching folds Unicode case so
-/// non-ASCII identifiers compare case-insensitively.
+/// Append every entry of a file's `outline` whose name matches `lower_query`
+/// (a case-insensitive substring; empty matches all) and that `seen` hasn't
+/// already recorded, anchored in `uri`. Matching folds Unicode case
+/// ([`OutlineEntry::search_key`]) so non-ASCII identifiers compare
+/// case-insensitively.
 fn collect_matching(
     out: &mut Vec<SymbolInformation>,
     seen: &mut HashSet<SymbolKey>,
     lower_query: &str,
-    text: &str,
-    file: &ImplFile,
-    recovery: &SyntaxRecovery,
+    outline: &[OutlineEntry],
     uri: &Uri,
 ) {
-    for (name, kind, range) in file_export_symbols(text, file, recovery) {
-        if !lower_query.is_empty() && !name.to_lowercase().contains(lower_query) {
+    for entry in outline {
+        if !lower_query.is_empty() && !entry.search_key.contains(lower_query) {
             continue;
         }
+        let OutlineEntry {
+            name, kind, range, ..
+        } = entry.clone();
         let key = (
             name.clone(),
             uri.as_str().to_string(),
