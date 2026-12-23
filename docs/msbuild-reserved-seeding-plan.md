@@ -234,8 +234,8 @@ It is not. `dotnet msbuild -getProperty:` — the real CLI — returns our value
 all five. The oracle's answer is a fact about the oracle's host.
 
 **So: toolset-location properties must be ground-truthed against the CLI, never
-against the `project` op.** `sdk_directory_probe_diff` holds every property the
-walk commits over a plain project, these among them, to the CLI.
+against the `project` op.** `sdk_directory_probe_diff` holds these five to the
+CLI, on every SDK of the devshell.
 
 ## What this changes elsewhere
 

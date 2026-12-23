@@ -27,9 +27,9 @@
 //!
 //! The last three sections vary the links on the way to the selected SDK
 //! instead. One asks the real build for the toolset properties that say which
-//! directory it runs from, one for every property the walk commits over a plain
-//! project and for what that project compiles, and one which workload manifests
-//! it imports, and by which paths.
+//! directory it runs from, one how a plain project's properties read and what
+//! it compiles, and one which workload manifests it imports, and by which
+//! paths.
 //!
 //! Unix only: the shapes are links and special files.
 #![cfg(unix)]
@@ -1919,23 +1919,25 @@ fn names_written_under(dir: &Path) -> BTreeSet<String> {
 
 /// A build runs from the real path of its SDK's directory, and spells each of
 /// the SDK's files by it, whichever root it was started from. So over a plain
-/// project, on every SDK of the devshell and by each way of [`SERVED`], every
-/// property the walk commits, a value or an exact absence, is the build's; the
-/// walk commits the compile list, and it is the build's; and every property it
-/// commits in place it commits through a link too.
+/// project, on every SDK of the devshell and by each way of [`SERVED`], a
+/// property the walk commits to reads as it does in the build; the walk commits
+/// the compile list, and it is the build's; and what it commits to in place it
+/// commits to through a link too.
 ///
 /// The properties are those the walk holds a read of, and those any file of the
 /// SDK or of its install's workloads writes, for the walk calls one undefined
-/// where it misses the write. (`MSBuildThisFile` and its kin are left out:
-/// MSBuild defines them while it reads a file, by that file, and `-getProperty`
-/// asks after.)
+/// where it misses the write. Undefined is held only to what it reads as, empty
+/// text: `-getProperty` prints an undefined property and an empty one alike. No
+/// other name is asked about, such as those the build's own process sets
+/// (#1060), nor are `MSBuildThisFile` and its kin: MSBuild defines them while it
+/// reads a file, by that file, and `-getProperty` asks after.
 ///
 /// The project compiles one file where `$(NetCoreRoot)`, the directory two
 /// levels above the SDK's files, starts with the root the build is started
 /// from, and one where it starts with the install the SDK really lies in. So a
 /// wrong spelling is a wrong compile list (#1895).
 #[test]
-fn every_property_committed_is_the_build_s_however_its_sdk_is_reached() {
+fn a_property_reads_as_the_build_s_however_its_sdk_is_reached() {
     use std::os::unix::fs::symlink;
     let failures = grade_every_sdk(|version, install, dir| {
         let mut failures = Vec::new();

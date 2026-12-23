@@ -199,8 +199,9 @@ its name. Nix's combined .NET links every `sdk/{version}` to an install of its
 own, so that path is often not under the root a build is started from. The
 resolver answers by it (`running_sdk_dir`), and declines where it is no
 `sdk/{version}` of the name the SDK was selected by. `sdk_directory_probe_diff`
-holds every property we commit over a plain project to a build of each SDK, in
-place and through links.
+holds a plain project to a build of each SDK, in place and through links: what it
+compiles, and how the properties read that the walk or one of the SDK's files
+names.
 
 ## What is out of domain
 
