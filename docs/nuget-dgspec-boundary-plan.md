@@ -1484,9 +1484,6 @@ NuGet's identity. It shares B₁'s verified list, which
 oracle's NuGet, the one both differentials grade.
 
 What it does not cover:
-- **Multi-version downloads.** The writer joins two exact versions of one
-  download with `;`, and `parse_dgspec` declines that spelling, so such lists
-  decline.
 - **Synthetic entries.** Everything graded here was generated. Real entry
   lists arrive at A₁.2.
 

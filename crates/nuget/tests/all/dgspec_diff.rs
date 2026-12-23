@@ -714,6 +714,7 @@ fn replacement(rng: &mut SplitMix64, key: &str, parent: &str) -> Value {
         "privateAssets" => pick(rng, FLAG_SPELLINGS),
         "target" => pick(rng, TARGET_SPELLINGS),
         "warnAsError" | "noWarn" | "warnNotAsError" => pick(rng, CODE_SPELLINGS),
+        "version" if parent == "downloadDependencies" => json!(gen_download_versions(rng)),
         "version" | "versionOverride" => match rng.below(3) {
             0 => json!(gen_version_string(rng)),
             _ => json!(gen_range_string(rng)),
@@ -749,6 +750,22 @@ fn replacement(rng: &mut SplitMix64, key: &str, parent: &str) -> Value {
             ])),
         },
     }
+}
+
+/// A download's `version`: NuGet splits it on `;` and reads each non-empty
+/// piece as a range, so a list of one to three pieces, each a range, a
+/// version, nothing or whitespace.
+fn gen_download_versions(rng: &mut SplitMix64) -> String {
+    let pieces = 1 + rng.below(3);
+    (0..pieces)
+        .map(|_| match rng.below(6) {
+            0 => String::new(),
+            1 => rng.pick(&[" ", "\t"]).to_string(),
+            2 => gen_version_string(rng),
+            _ => gen_range_string(rng),
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// A respelling of a name-keyed member's key: a package id, a framework alias,
@@ -1080,6 +1097,25 @@ fn hand_cases() {
             }),
         ),
         (
+            "a download of two versions is two downloads",
+            with(&m, |d| {
+                fw(d)["downloadDependencies"] =
+                    json!([{"name": "X", "version": "[8.0.31, 8.0.31];[9.0.0, 9.0.0]"}]);
+            }),
+        ),
+        (
+            "empty pieces of a download's versions are skipped",
+            with(&m, |d| {
+                fw(d)["downloadDependencies"] = json!([{"name": "X", "version": ";[1.0.0];"}]);
+            }),
+        ),
+        (
+            "a download of no versions is no download",
+            with(&m, |d| {
+                fw(d)["downloadDependencies"] = json!([{"name": "X", "version": ";"}]);
+            }),
+        ),
+        (
             "no restore metadata frameworks",
             with(&m, |d| {
                 meta(d).as_object_mut().unwrap().remove("outputPath");
@@ -1228,6 +1264,18 @@ fn hand_cases() {
             "runtimes",
             with(&m, |d| {
                 d["projects"]["/r/P.fsproj"]["runtimes"] = json!({"linux-x64": {"#import": []}});
+            }),
+        ),
+        (
+            "a download with an empty version",
+            with(&m, |d| {
+                fw(d)["downloadDependencies"] = json!([{"name": "X", "version": ""}]);
+            }),
+        ),
+        (
+            "a download version piece of whitespace",
+            with(&m, |d| {
+                fw(d)["downloadDependencies"] = json!([{"name": "X", "version": "[1.0.0]; "}]);
             }),
         ),
         (
