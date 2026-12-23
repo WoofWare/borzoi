@@ -396,8 +396,9 @@ fn evaluate_both_after(
     (xml, parsed, theirs)
 }
 
-/// Where we commit, MSBuild evaluates and agrees; where MSBuild fails, we
-/// decline. With `must_commit` (an input inside the modelled domain), we must
+/// Where MSBuild evaluates and we commit, we agree; where its answer moves with
+/// its working directory ([`MOVES`]), we decline; where it fails, it rejects the
+/// project, which grades nothing. With `must_commit` (an input inside the modelled domain), we must
 /// also commit wherever MSBuild evaluates. Returns whether MSBuild evaluated.
 fn assert_certain_implies_exact(
     label: &str,
@@ -420,8 +421,8 @@ fn assert_certain_implies_exact(
         }
         Err(output) => {
             assert!(
-                !parsed.diagnostics.is_empty(),
-                "{label}: MSBuild fails but we committed {:?}:\n{xml}\n{output}",
+                !output.starts_with(MOVES) || !parsed.diagnostics.is_empty(),
+                "{label}: MSBuild's answer moves but we committed {:?}:\n{xml}\n{output}",
                 parsed.properties.get("Seen")
             );
             false
