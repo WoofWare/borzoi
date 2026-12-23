@@ -2932,9 +2932,8 @@ impl Workspace {
     /// keeps only its TFM-invariant edges
     /// (`GraphWalkPurpose::CompileClosure`). The env fold — whose
     /// reference set is pinned against MSBuild's — is the consumer; the
-    /// `.fsproj` cycle diagnostics keep [`Workspace::project_graph`]'s
-    /// first-declared walk (they predate any restore and report on declared
-    /// structure).
+    /// `.fsproj` cycle diagnostics walk [`Workspace::project_graph`], unseeded
+    /// (they predate any restore), which keeps the same TFM-invariant edges.
     ///
     /// Every query the walk makes is recorded in `observer`: its own probes,
     /// the read set of each node it evaluates, and, for the entry when this
@@ -3031,7 +3030,10 @@ enum GraphWalkPurpose {
     /// still build cycles), and none it does not: a node whose list the
     /// verdict withholds has no edges, so no cycle closes through a reference
     /// the build may lack (#1176). A multi-targeted node with no pinned TFM
-    /// keeps its historical first-declared evaluation.
+    /// keeps only the edges present under **every** declared TFM, as the
+    /// compile closure does: the build reaching it may select any of them, so
+    /// a cycle through an edge only some take is one no build may take
+    /// (#1234).
     DeclaredStructure,
     /// The assembly-env fold's walk: reconstruct the **compile-reference
     /// closure**, where fabricating an edge folds DLLs the compiler never
@@ -3178,8 +3180,10 @@ fn evaluated_output_name(path: &Path, evaluated: &EvaluatedProject) -> Option<St
 ///    stale seed (the producer retargeted since the consumer's last restore)
 ///    would evaluate `$(TargetFramework)`-gated edges under a TFM the real
 ///    build can no longer select;
-/// 4. else the TFM is genuinely unknown for a multi-targeted node, and
-///    `purpose` decides (see [`GraphWalkPurpose`]). The declared list is
+/// 4. else the TFM is genuinely unknown for a multi-targeted node (or for a
+///    one-entry plural whose evaluation in hand is the dispatch pass), so only
+///    the edges present under every declared TFM are kept, in either walk
+///    (see [`GraphWalkPurpose`]). The declared list is
 ///    read from the evaluation's **first pass**
 ///    ([`EvaluatedProject::declared_tfms`]) — an outer-gated plural is
 ///    invisible after the internal first-declared re-evaluation.
@@ -3220,7 +3224,8 @@ fn resolve_node_uncached(
     };
     // Outer (seedless) evaluation first: its first-pass view is the source of
     // truth for what the project currently declares, and its edges are the
-    // first-declared inner build's (via `select_target_framework`). `cached`
+    // first-declared inner build's (via `select_target_framework`), or the
+    // outer dispatch pass's under an empty caller `TargetFramework` global. `cached`
     // is that evaluation when the caller already holds it confirmed.
     let fresh;
     let outer = match cached {
@@ -3321,27 +3326,25 @@ fn resolve_node_uncached(
         // The label therefore comes from `chosen_tfm`, which describes what the
         // evaluation ran under, and never from the declaration alone. The two
         // agree except when the caller pinned an explicitly **empty**
-        // `TargetFramework` global: that is the outer dispatch build, so a
-        // `Known(sole)` label would pair the inner build's identity with the
-        // outer build's `output_name` and reference list, both of which may be
-        // TFM-gated. A declared-but-not-evaluated TFM is `Unresolved` — we
-        // cannot say — rather than `NoneDeclared`, which would tell the env the
-        // project's sole restored output is the one to fold.
+        // `TargetFramework` global: that is the outer dispatch build, whose
+        // reference list and `output_name` may be TFM-gated, and a one-entry
+        // plural still dispatches to its inner build. That case falls through
+        // to the seed and the intersection below, which evaluate the one
+        // declared TFM.
         let tfm = match (&outer.chosen_tfm, declared.first()) {
-            (Some(chosen), _) => NodeTfm::Known(chosen.clone()),
-            (None, Some(_)) => NodeTfm::Unresolved,
-            (None, None) => NodeTfm::NoneDeclared,
+            (Some(chosen), _) => Some(NodeTfm::Known(chosen.clone())),
+            (None, Some(_)) => None,
+            (None, None) => Some(NodeTfm::NoneDeclared),
         };
-        let names_the_build = matches!(tfm, NodeTfm::Known(_) | NodeTfm::NoneDeclared);
-        return NodeResult::Resolved {
-            edges: outer_edges,
-            output_name: names_the_build
-                .then(|| evaluated_output_name(path, outer))
-                .flatten(),
-            tfm,
-            references_uncertain: outer_suppressed,
-            references_incomplete: outer_incomplete,
-        };
+        if let Some(tfm) = tfm {
+            return NodeResult::Resolved {
+                edges: outer_edges,
+                output_name: evaluated_output_name(path, outer),
+                tfm,
+                references_uncertain: outer_suppressed,
+                references_incomplete: outer_incomplete,
+            };
+        }
     }
     if let Some(seed) = seed_tfm {
         if let Some(current) = declared.iter().find(|d| d.eq_ignore_ascii_case(seed)) {
@@ -3401,105 +3404,113 @@ fn resolve_node_uncached(
     // value is the one the real build would use. The env fold skips
     // TFM-unresolved nodes anyway; a `None` name keeps the two verdicts
     // consistent.
-    match purpose {
-        GraphWalkPurpose::DeclaredStructure => NodeResult::Resolved {
-            edges: outer_edges,
-            tfm: NodeTfm::Unresolved,
-            output_name: None,
-            references_uncertain: outer_suppressed,
-            references_incomplete: outer_incomplete,
-        },
-        GraphWalkPurpose::CompileClosure => {
-            // `outer` is the first-declared inner pass; re-evaluate under
-            // each remaining declared TFM and keep only the edges (by target)
-            // present in all — those are taken by the real build no matter
-            // which TFM its consumer selected. A branch that fails to
-            // evaluate proves nothing, so nothing survives (E4: a node we
-            // can't see past; under-resolve). An edge's *kind* is intersected
-            // too: only a contribution present under every TFM is invariant,
-            // so a target that any branch demotes to OutputOnly (e.g. a
-            // TFM-conditioned `ExcludeAssets`) survives as OutputOnly.
-            // Each evaluation's list may be exact while the intersection is
-            // not the build's: a target some TFM takes that another does not,
-            // or takes only as OutputOnly, is missing from the env under the
-            // first (#1181). Targets are compared as the graph follows them,
-            // the transparent kind winning, so this holds exactly when some
-            // branch's map differs from the first branch's.
-            let by_target = |edges: &mut dyn Iterator<Item = (PathBuf, EdgeKind)>| {
-                let mut kinds: HashMap<PathBuf, EdgeKind> = HashMap::new();
-                for (target, kind) in edges {
-                    kinds
-                        .entry(target)
-                        .and_modify(|k| {
-                            // Two references to one target within a branch:
-                            // the transparent one wins (its flow happens
-                            // regardless of the other's exclusion).
-                            if kind == EdgeKind::Full {
-                                *k = EdgeKind::Full;
-                            }
-                        })
-                        .or_insert(kind);
-                }
-                kinds
-            };
-            let baseline = by_target(&mut outer_edges.iter().map(|e| (e.target.clone(), e.kind)));
-            let mut intersection_short = false;
-            let mut surviving = outer_edges;
-            // Any branch whose list was suppressed leaves the intersection
-            // short of edges the real build may take, whichever TFM it picks.
-            let mut any_suppressed = outer_suppressed;
-            // And any branch whose list may lack a reference, or whose edges
-            // may contribute less than the build references, leaves the
-            // intersection short of it too.
-            let mut any_incomplete = outer_incomplete;
-            for tfm in declared.iter().skip(1) {
-                let mut map = extra_build_properties.clone();
-                seed_target_framework_global(&mut map, tfm);
-                let Some(branch) = evaluate_recorded(&map) else {
-                    return NodeResult::Resolved {
-                        edges: Vec::new(),
-                        tfm: NodeTfm::Unresolved,
-                        output_name: None,
-                        // A branch we could not evaluate takes the whole
-                        // intersection with it, so the emptied list is a
-                        // suppression like any other — not a project that
-                        // references nothing.
-                        references_uncertain: true,
-                        references_incomplete: false,
-                    };
-                };
-                any_suppressed |= references_suppressed(&branch);
-                any_incomplete |= references_incomplete(&branch, purpose, is_entry);
-                let branch_kinds = by_target(
-                    &mut edges_of(&branch, purpose, is_entry)
-                        .into_iter()
-                        .map(|e| (e.target, e.kind)),
-                );
-                intersection_short |= branch_kinds != baseline;
-                surviving.retain_mut(|e| match branch_kinds.get(&e.target) {
-                    None => false,
-                    Some(EdgeKind::Full) => true,
-                    Some(EdgeKind::OutputOnly) => {
-                        e.kind = EdgeKind::OutputOnly;
-                        true
+    // Either walk: re-evaluate under each declared TFM `outer` was not
+    // evaluated under and keep only the edges (by target) present in all —
+    // those are taken by the real build no matter which TFM its consumer
+    // selected. `outer` is usually the first-declared inner pass; where its
+    // `chosen_tfm` is `None` (an empty caller `TargetFramework` global, or a
+    // first-declared pass that failed to evaluate) it is the outer dispatch
+    // pass, so every declared TFM is evaluated and the dispatch pass's edges
+    // are kept in the intersection too, which can only drop an edge. The declared-structure walk needs it as
+    // much as the compile closure: a cycle closed through an edge only some
+    // declared TFMs take may be one no build takes (#1234), the entry's own
+    // edges included, since a project reaching back to the entry may select
+    // a TFM of it that lacks the forward edge. The walk evaluates each node
+    // under the workspace's globals alone, so an edge whose metadata sets
+    // the target's globals (`SetTargetFramework`, `AdditionalProperties`)
+    // is not followed into the build it asks for. A branch that fails to
+    // evaluate proves nothing, so nothing survives (E4: a node we
+    // can't see past; under-resolve). An edge's *kind* is intersected
+    // too: only a contribution present under every TFM is invariant,
+    // so a target that any branch demotes to OutputOnly (e.g. a
+    // TFM-conditioned `ExcludeAssets`) survives as OutputOnly.
+    // Each evaluation's list may be exact while the intersection is
+    // not the build's: a target some TFM takes that another does not,
+    // or takes only as OutputOnly, is missing from the env under the
+    // first (#1181). Targets are compared as the graph follows them,
+    // the transparent kind winning, so this holds when some branch's map
+    // differs from `outer`'s (exactly when, but for `outer` being the
+    // dispatch pass, where it may over-report: a decline).
+    let by_target = |edges: &mut dyn Iterator<Item = (PathBuf, EdgeKind)>| {
+        let mut kinds: HashMap<PathBuf, EdgeKind> = HashMap::new();
+        for (target, kind) in edges {
+            kinds
+                .entry(target)
+                .and_modify(|k| {
+                    // Two references to one target within a branch:
+                    // the transparent one wins (its flow happens
+                    // regardless of the other's exclusion).
+                    if kind == EdgeKind::Full {
+                        *k = EdgeKind::Full;
                     }
-                });
-                // Deliberately no early exit once `surviving` empties. The
-                // loop is no longer collecting edges by then, but it is still
-                // collecting the *suppression* signal, and a later branch
-                // whose list the evaluator could not trust — or which fails to
-                // evaluate at all — is exactly what must not be missed. The
-                // retain below is a no-op on an empty vector, so the only cost
-                // is the remaining evaluations.
-            }
-            NodeResult::Resolved {
-                edges: surviving,
+                })
+                .or_insert(kind);
+        }
+        kinds
+    };
+    let baseline = by_target(&mut outer_edges.iter().map(|e| (e.target.clone(), e.kind)));
+    let mut intersection_short = false;
+    let mut surviving = outer_edges;
+    // Any branch whose list was suppressed leaves the intersection
+    // short of edges the real build may take, whichever TFM it picks.
+    let mut any_suppressed = outer_suppressed;
+    // And any branch whose list may lack a reference, or whose edges
+    // may contribute less than the build references, leaves the
+    // intersection short of it too.
+    let mut any_incomplete = outer_incomplete;
+    let outer_tfm = outer.chosen_tfm.as_deref();
+    for tfm in declared
+        .iter()
+        .filter(|tfm| outer_tfm != Some(tfm.as_str()))
+    {
+        let mut map = extra_build_properties.clone();
+        seed_target_framework_global(&mut map, tfm);
+        let Some(branch) = evaluate_recorded(&map) else {
+            return NodeResult::Resolved {
+                edges: Vec::new(),
                 tfm: NodeTfm::Unresolved,
                 output_name: None,
-                references_uncertain: any_suppressed,
-                references_incomplete: (any_incomplete || intersection_short) && !any_suppressed,
+                // A branch we could not evaluate takes the whole
+                // intersection with it, so the emptied list is a
+                // suppression like any other — not a project that
+                // references nothing.
+                references_uncertain: true,
+                references_incomplete: false,
+            };
+        };
+        any_suppressed |= references_suppressed(&branch);
+        any_incomplete |= references_incomplete(&branch, purpose, is_entry);
+        let branch_kinds = by_target(
+            &mut edges_of(&branch, purpose, is_entry)
+                .into_iter()
+                .map(|e| (e.target, e.kind)),
+        );
+        intersection_short |= branch_kinds != baseline;
+        surviving.retain_mut(|e| match branch_kinds.get(&e.target) {
+            None => false,
+            Some(EdgeKind::Full) => true,
+            Some(EdgeKind::OutputOnly) => {
+                e.kind = EdgeKind::OutputOnly;
+                true
             }
-        }
+        });
+        // Deliberately no early exit once `surviving` empties. The
+        // loop is no longer collecting edges by then, but it is still
+        // collecting the *suppression* signal, and a later branch
+        // whose list the evaluator could not trust — or which fails to
+        // evaluate at all — is exactly what must not be missed. The
+        // retain below is a no-op on an empty vector, so the only cost
+        // is the remaining evaluations.
+    }
+    NodeResult::Resolved {
+        edges: surviving,
+        tfm: NodeTfm::Unresolved,
+        output_name: None,
+        references_uncertain: any_suppressed,
+        // Only the compile closure reads completeness ([`references_incomplete`]).
+        references_incomplete: purpose == GraphWalkPurpose::CompileClosure
+            && (any_incomplete || intersection_short)
+            && !any_suppressed,
     }
 }
 
@@ -5158,7 +5169,9 @@ mod tests {
     /// `NoneDeclared` tells the env the project's lone restored output is the
     /// one to fold, and `Known(sole)` pairs the inner build's identity with an
     /// `output_name` and reference list computed under the *outer* build, both
-    /// of which may be TFM-gated.
+    /// of which may be TFM-gated. With no seed the walk evaluates the sole
+    /// TFM and intersects its edges with the dispatch pass's, and that
+    /// intersection names no single build.
     #[test]
     fn an_empty_tfm_global_leaves_the_sole_declaration_unresolved() {
         let tmp = TempDir::new().unwrap();
@@ -6696,9 +6709,9 @@ mod tests {
 
     /// Producer-TFM seeding (3.3d): a multi-targeted dependency gating its
     /// `<ProjectReference>`s on `$(TargetFramework)` contributes exactly the
-    /// edges of the TFM its consumer selected. Unseeded, `B` evaluates under
-    /// its first-declared TFM (net10.0) and the walk follows `D`, missing
-    /// `C`; seeded with the recovered producer TFM (net8.0), `C`
+    /// edges of the TFM its consumer selected. Unseeded, `B` keeps only the
+    /// edges every declared TFM takes, so the walk follows neither `C` nor
+    /// `D`; seeded with the recovered producer TFM (net8.0), `C`
     /// materialises and `D` — an edge the real build would not take — must
     /// not be walked (folding it would be fabrication, not degradation).
     #[test]
@@ -6728,11 +6741,7 @@ mod tests {
         let unseeded = ws.project_graph(&a, &Observer::new());
         assert_eq!(
             node_paths(&unseeded),
-            vec![
-                lexically_normalize(&a),
-                lexically_normalize(&b),
-                lexically_normalize(&d),
-            ],
+            vec![lexically_normalize(&a), lexically_normalize(&b)],
         );
 
         let tfms = BTreeMap::from([(
@@ -6764,8 +6773,8 @@ mod tests {
     /// DLLs (fabrication). Here B's edge to C is unconditional (kept) and its
     /// edge to D is gated on B's own first-declared TFM (dropped — even
     /// though the first-declared guess would have followed it). The
-    /// diagnostics walk ([`Workspace::project_graph`]) keeps the historical
-    /// first-declared behaviour and sees D.
+    /// diagnostics walk ([`Workspace::project_graph`]) keeps the same edges:
+    /// a cycle through D would be one no build need take (#1234).
     #[test]
     fn unseeded_multi_target_node_keeps_only_tfm_invariant_edges() {
         let tmp = TempDir::new().unwrap();
@@ -6811,7 +6820,6 @@ mod tests {
                 lexically_normalize(&a),
                 lexically_normalize(&b),
                 lexically_normalize(&c),
-                lexically_normalize(&d),
             ],
         );
     }
@@ -6880,6 +6888,15 @@ mod tests {
                 .unwrap_or_else(|| panic!("{label}: B is a node"));
             assert!(!node.references_uncertain, "{label}");
             assert_eq!(node.references_incomplete, incomplete, "{label}");
+            // The declared-structure walk keeps the same intersection, but
+            // only the compile closure reads completeness.
+            let declared = ws.project_graph(&a, &Observer::new());
+            let node = declared
+                .nodes
+                .iter()
+                .find(|n| n.path == lexically_normalize(&b))
+                .unwrap_or_else(|| panic!("{label}: B is a node of the declared walk"));
+            assert!(!node.references_incomplete, "{label}");
         }
     }
 
