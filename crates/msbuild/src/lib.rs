@@ -1314,7 +1314,29 @@ impl ForeignDefinitions {
         if conditioned {
             self.conditioned.insert(file.to_path_buf());
         }
-        let expanding = node.attributes().any(|a| expands(a.value()))
+        let in_group = |group: &str| {
+            node.parent_element()
+                .is_some_and(|p| p.tag_name().name().eq_ignore_ascii_case(group))
+        };
+        let in_property_group = in_group("PropertyGroup");
+        let in_definition_group = in_group("ItemDefinitionGroup");
+        let in_item_group = in_group("ItemGroup") || in_definition_group;
+        // An item element's children are its metadata, and so are its
+        // attributes beyond the item operations.
+        let is_metadata = node.parent_element().is_some_and(|item| {
+            item.parent_element().is_some_and(|group| {
+                let group = group.tag_name().name();
+                group.eq_ignore_ascii_case("ItemGroup")
+                    || group.eq_ignore_ascii_case("ItemDefinitionGroup")
+            })
+        });
+        // MSBuild parses a metadatum holding markup again, and may join an
+        // expansion out of what a comment in it parts, so its text is no
+        // literal.
+        let holds_markup = (in_item_group && node.attributes().any(|a| a.value().contains('<')))
+            || (is_metadata && node.children().any(|c| !c.is_text() && !c.is_comment()));
+        let expanding = holds_markup
+            || node.attributes().any(|a| expands(a.value()))
             || joined_text(node).is_none_or(|text| expands(&text));
         if expanding {
             self.expanding.insert(file.to_path_buf());
@@ -1339,22 +1361,6 @@ impl ForeignDefinitions {
             }
             return;
         }
-        let in_group = |group: &str| {
-            node.parent_element()
-                .is_some_and(|p| p.tag_name().name().eq_ignore_ascii_case(group))
-        };
-        let in_property_group = in_group("PropertyGroup");
-        let in_definition_group = in_group("ItemDefinitionGroup");
-        let in_item_group = in_group("ItemGroup") || in_definition_group;
-        // An item element's children are its metadata, and so are its
-        // attributes beyond the item operations.
-        let is_metadata = node.parent_element().is_some_and(|item| {
-            item.parent_element().is_some_and(|group| {
-                let group = group.tag_name().name();
-                group.eq_ignore_ascii_case("ItemGroup")
-                    || group.eq_ignore_ascii_case("ItemDefinitionGroup")
-            })
-        });
         if is_metadata {
             self.item_metadata
                 .entry(tag.to_ascii_lowercase())
@@ -1369,8 +1375,10 @@ impl ForeignDefinitions {
             {
                 self.globbing.insert(file.to_path_buf());
             }
-            for attribute in node.attributes() {
-                let name = attribute.name().to_ascii_lowercase();
+            // By the names MSBuild sees: a prefix is part of one, and a
+            // namespace declaration is an attribute like any other.
+            for name in evaluator::loader::attribute_names(node) {
+                let name = name.to_ascii_lowercase();
                 if !ITEM_ATTRIBUTES.contains(&name.as_str()) {
                     self.item_metadata
                         .entry(name)

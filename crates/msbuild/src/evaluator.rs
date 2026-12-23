@@ -92,7 +92,7 @@ pub(crate) mod executor;
 pub(crate) use directory_build::DirectoryBuildFile;
 mod item_pass;
 mod item_spec;
-mod loader;
+pub(crate) mod loader;
 pub(crate) use loader::is_valid_name;
 pub(crate) mod property_reads;
 #[cfg(any(test, feature = "test-support"))]
