@@ -35,6 +35,9 @@ pub mod workspace;
 pub mod xml_doc;
 
 #[cfg(test)]
+#[path = "../tests/all/common/subscriber.rs"]
+mod test_subscriber;
+#[cfg(test)]
 mod test_trace;
 
 /// The `$(Configuration)` the LSP serves everything under
