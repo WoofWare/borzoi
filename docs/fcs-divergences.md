@@ -836,8 +836,11 @@ Documented early, since closed — listed so readers don't chase ghosts.
   residual remains and is out of scope: when an in-module compiled-name collision
   is *also* an arity collision whose vals *disagree* (an instance extension and a
   non-extension `let` sharing both `[<CompiledName>]` and compiled arity), the
-  pass **under-sets** (declines to assert the bit) rather than over-flag; an
-  all-extension same-arity overload set keeps its unanimous flag. Closing it needs
+  pass **under-sets** the instance-extension bit (declines to assert it) rather
+  than over-flag, and marks each method the group claims
+  `Augmentation::Possible`, so name resolution declines on it rather than
+  committing to a module function FCS may hide (#1406); an all-extension
+  same-arity overload set keeps its unanimous flag. Closing it needs
   signature-level (not just arity) matching, the `PickledType → model` bridge the
   deferred merge work will build anyway. (`6215f4c`, arity-disambiguation slice)
 - **Assembly (`typeof<…>` attribute-argument decode):** the `u_expr` decoder

@@ -6691,7 +6691,8 @@ impl AssemblyEnv {
     ///   F# permits a `let M` beside an augmentation `M`, and FCS resolves `M` to the
     ///   `let`). `Certain` when the pickled val says so; `Possible` when only the IL
     ///   dot-name mangling does, on an image with no usable pickle — a dotted
-    ///   `[<CompiledName>]` on an ordinary `let` looks identical.
+    ///   `[<CompiledName>]` on an ordinary `let` looks identical — or when the
+    ///   pickled vals sharing the method's compiled name and arity disagree.
     /// - **C#-style extension** — FCS's `IsMethInfoPlainCSharpStyleExtensionMember`:
     ///   the enclosing type carries `[<Extension>]`
     ///   ([`Entity::is_extension_container`](borzoi_assembly::Entity::is_extension_container),
