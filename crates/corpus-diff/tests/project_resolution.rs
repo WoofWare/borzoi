@@ -36,6 +36,8 @@ use tempfile::TempDir;
 // targets of their own.
 #[path = "project_resolution/fcs_dump_boundary.rs"]
 mod fcs_dump_boundary;
+#[path = "project_resolution/served_compilation_diff.rs"]
+mod served_compilation_diff;
 #[path = "project_resolution/source_reference_gen.rs"]
 mod source_reference_gen;
 #[path = "project_resolution/source_references.rs"]

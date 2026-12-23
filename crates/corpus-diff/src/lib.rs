@@ -58,6 +58,7 @@ pub mod handler_diff;
 pub mod lsp_client;
 pub mod manifest;
 pub mod perturb;
+pub mod served_compilation;
 pub mod utf16;
 
 // The oracle's structural naming of a declaration is shared with the LSP
