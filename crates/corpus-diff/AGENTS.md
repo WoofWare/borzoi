@@ -48,6 +48,19 @@ each generated declaration was reached. `deep_` runs 200 cases
 (`BORZOI_SOURCE_REF_SEED`, `BORZOI_SOURCE_REF_CASES`), and the
 whole-project gate skips it.
 
+`served_compilation` compares the compilation the differential hands FCS
+(a `LoadedProject`'s ordered sources, defines, language version and
+references, the last as a set of manifest identities, so which file
+carries one is not seen) with the arguments a real
+build hands fsc (`msbuild_oracle::fsc_args`), as typed differences.
+`tests/project_resolution/served_compilation_diff.rs` builds a closed,
+hand-written table of fixture projects and pins each one's exact set of
+differences with its reason (today the SDK's build-time defines, #1250, and
+the sources the build generates under `obj/`), so any other difference
+fails, and so does a pinned one that stops occurring. It reports wrong
+inputs; it does not correct them. The corpus projects, and switches outside
+those four dimensions, are not compared.
+
 `tests/project_resolution/fcs_dump_boundary.rs` holds `fcs-dump`'s resident
 ops to the hostile-value library (`crates/oracle-harness/AGENTS.md`): every
 wire mutation of a good request to `file-batch`, `uses-project-batch`,
