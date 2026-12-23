@@ -34,7 +34,7 @@
 //! re-creates the inner lexer at each `#if`/`#else`/`#endif` boundary. A
 //! naive recreation would start a fresh [`InterpDriver`] with an empty
 //! frame stack, mis-tokenising the closing `}` of a fill straddling the
-//! directive as a plain `RBrace`. The crate-private `snapshot_frames` +
+//! directive as a plain `RBrace`. The crate-private `into_frames` +
 //! `new_with_frames` pair on [`InterpDriver`] hands the frame stack
 //! across the invalidation so directive lines inside a fill
 //! (`$"{\n#if FOO\n1\n#endif\n}"`) keep the fill alive.
@@ -84,8 +84,8 @@ pub(crate) enum InterpStyle {
 /// fill closes when a `}` arrives at depth 0. `style` chooses the
 /// byte-walker's escape rules and terminator.
 ///
-/// The directive driver snapshots and restores this state across lexer
-/// recreations via [`InterpDriver::snapshot_frames`] /
+/// The directive driver carries this state across lexer recreations via
+/// [`InterpDriver::into_frames`] /
 /// [`InterpDriver::new_with_frames`]; the type is `pub(crate)` so it can
 /// flow through that path but its contents stay opaque to callers.
 #[derive(Debug, Clone)]
@@ -133,8 +133,8 @@ impl<'a> InterpDriver<'a> {
 
     /// Construct an `InterpDriver` over `source` with a pre-populated frame
     /// stack. The directive driver uses this to thread an active fill
-    /// through a `#if`/`#endif` lexer recreation: snapshot the frames
-    /// before invalidation, hand them back here on the rebuild so the
+    /// through a `#if`/`#endif` lexer recreation: take the frames out of
+    /// the discarded lexer, hand them back here on the rebuild so the
     /// closing `}` of a straddling fill is still recognised as
     /// [`InterpKind::End`] rather than a stray `RBrace`.
     pub(crate) fn new_with_frames(
@@ -185,9 +185,11 @@ impl<'a> InterpDriver<'a> {
         (Err(LexError::UnterminatedString), bytes.len())
     }
 
-    /// Clone the current frame stack. See [`Self::new_with_frames`].
-    pub(crate) fn snapshot_frames(&self) -> Vec<Frame> {
-        self.frames.clone()
+    /// The frame stack, moved out: a source can hold as many directives as
+    /// open fills, so a copy at each would be quadratic. See
+    /// [`Self::new_with_frames`].
+    pub(crate) fn into_frames(self) -> Vec<Frame> {
+        self.frames
     }
 
     /// Restart the inner Logos lexer at `pos`. Used after the driver

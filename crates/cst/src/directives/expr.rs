@@ -136,7 +136,18 @@ pub enum ParseErrorKind {
     /// A `(* ... *)` block comment appeared inside the expression. Matches
     /// FCS's `pplexExpectedSingleLineComment` error.
     BlockCommentNotAllowed,
+    /// More than [`MAX_CONDITION_OPERATORS`] operators and opening
+    /// parentheses. `at` is the first past the bound.
+    TooManyOperators,
 }
+
+/// The most operators and opening parentheses one condition may hold.
+///
+/// Parsing, evaluating and dropping a condition each recurse once per level of
+/// its tree or its parentheses, so this bounds the stack each takes. Past it
+/// the condition is an error, where FCS, whose parser keeps its stack on the
+/// heap, takes it: overflowing would abort the process.
+pub const MAX_CONDITION_OPERATORS: usize = 512;
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -156,6 +167,13 @@ impl fmt::Display for ParseError {
                 write!(
                     f,
                     "`(* ... *)` block comment not allowed at byte {}",
+                    self.at
+                )
+            }
+            ParseErrorKind::TooManyOperators => {
+                write!(
+                    f,
+                    "more than {MAX_CONDITION_OPERATORS} operators at byte {}",
                     self.at
                 )
             }
@@ -307,6 +325,8 @@ impl<'a> Tokenizer<'a> {
 struct Parser<'a> {
     tok: Tokenizer<'a>,
     peeked: Option<(Tok<'a>, usize)>,
+    /// The operators and opening parentheses consumed so far.
+    operators: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -314,6 +334,7 @@ impl<'a> Parser<'a> {
         Self {
             tok: Tokenizer::new(input),
             peeked: None,
+            operators: 0,
         }
     }
 
@@ -325,10 +346,20 @@ impl<'a> Parser<'a> {
     }
 
     fn bump(&mut self) -> Result<(Tok<'a>, usize), ParseError> {
-        match self.peeked.take() {
-            Some(t) => Ok(t),
-            None => self.tok.next_token(),
+        let (tok, at) = match self.peeked.take() {
+            Some(t) => t,
+            None => self.tok.next_token()?,
+        };
+        if matches!(tok, Tok::Not | Tok::And | Tok::Or | Tok::LParen) {
+            self.operators += 1;
+            if self.operators > MAX_CONDITION_OPERATORS {
+                return Err(ParseError {
+                    at,
+                    kind: ParseErrorKind::TooManyOperators,
+                });
+            }
         }
+        Ok((tok, at))
     }
 
     fn parse_or(&mut self) -> Result<Expr, ParseError> {
@@ -415,6 +446,35 @@ mod tests {
 
     fn id(s: &str) -> Expr {
         Expr::ident(s)
+    }
+
+    /// Up to [`MAX_CONDITION_OPERATORS`] a condition of each shape is read,
+    /// evaluated and dropped, on this test's own 2 MiB thread; one operator
+    /// more is an error at that operator.
+    #[test]
+    fn the_operators_of_a_condition_are_bounded() {
+        let n = MAX_CONDITION_OPERATORS;
+        // What is repeated before and after a `U`, and where the operator past
+        // the bound is.
+        for (before, after, first_past) in [
+            ("!", "", n),
+            ("(", ")", n),
+            ("", " && U", 5 * n + 2),
+            ("", " || U", 5 * n + 2),
+        ] {
+            let condition = |n| format!("{}U{}", before.repeat(n), after.repeat(n));
+            let operator = format!("{before}U{after}");
+            let within = parse_if_expr(&condition(n)).expect(&operator);
+            assert!(within.eval(|_| true), "{operator}");
+            assert_eq!(
+                parse_if_expr(&condition(n + 1)),
+                Err(ParseError {
+                    at: first_past,
+                    kind: ParseErrorKind::TooManyOperators
+                }),
+                "{operator}"
+            );
+        }
     }
 
     /// Evaluate against a fixed symbol set. Convenience helper used by

@@ -2363,7 +2363,8 @@ fn join_in_open_range_rhs_recovers_without_panic() {
 /// `OBLOCKEND`, and the binding's close must not take the raw `in` as the
 /// `let … in` keyword: only an `in` the lex filter rewrote to the `let`'s
 /// `ODECLEND` is absent from the filtered stream. The second source reaches
-/// the same shape through a mid-line `#else`, which lexes as `#` and `else`.
+/// the same shape through `# else`, which is no directive: it lexes as `#` and
+/// `else`.
 /// In the third the `in` pops a `CtxtDo`, whose `ODECLEND` lands at the `in`'s
 /// span before the `JOIN_IN` (FCS's stream is the same), so an `ODECLEND`
 /// there does not mean the `in` was swallowed either.
@@ -2371,7 +2372,7 @@ fn join_in_open_range_rhs_recovers_without_panic() {
 fn join_in_after_a_let_rhs_is_the_joins_in() {
     for source in [
         "[|let x = seq { x else\nin ",
-        "[|let x = seq { #else\nin ",
+        "[|let x = seq { # else\nin ",
         "let! x = \n  query { | _ -> do | _ -> in \n",
     ] {
         let parse = parse(source);

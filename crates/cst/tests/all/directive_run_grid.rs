@@ -140,17 +140,19 @@ fn fault(error: &PreprocError) -> Fault {
         PreprocError::UnmatchedEndIf { .. } => Fault::OrphanEndif,
         PreprocError::DoubleElse { .. } => Fault::ElseAfterElse,
         PreprocError::ElifAfterElse { .. } => Fault::ElifAfterElse,
+        PreprocError::TextAfterDirective { .. } => Fault::TrailingText,
+        PreprocError::ConditionalNotFirst { keyword, .. } => Fault::Misplaced(*keyword),
         PreprocError::UnclosedIfAtEof { .. } => Fault::Unclosed,
         PreprocError::Lex(LexError::Unknown) => Fault::Character,
         PreprocError::Directive(DirectiveError { kind, .. }) => match kind {
-            DirectiveErrorKind::UnexpectedTokensAfterDirective => Fault::TrailingText,
             DirectiveErrorKind::ExpressionParse(e) => match e.kind {
                 ParseErrorKind::UnexpectedEof => Fault::ConditionIncomplete,
                 ParseErrorKind::UnclosedParen => Fault::ConditionUnclosedParen,
                 ParseErrorKind::UnexpectedToken
                 | ParseErrorKind::UnexpectedTrailingTokens
                 | ParseErrorKind::InvalidChar(_)
-                | ParseErrorKind::BlockCommentNotAllowed => panic!("no line has one: {error:?}"),
+                | ParseErrorKind::BlockCommentNotAllowed
+                | ParseErrorKind::TooManyOperators => panic!("no line has one: {error:?}"),
             },
             DirectiveErrorKind::MissingExpression | DirectiveErrorKind::MissingSeparator => {
                 panic!("no line has one: {error:?}")
