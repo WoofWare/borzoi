@@ -22,7 +22,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use borzoi_oracle_harness::{BatchChild, default_timeout};
-use borzoi_sema::test_support::{DeclaringEntity, StructuralName, logical_full_name, logical_leaf};
+use borzoi_sema::test_support::{
+    DeclaringEntity, StructuralName, ValueKind, logical_full_name, logical_leaf,
+};
 use borzoi_spawn::BoundedCommand;
 use host_fs::HostPath as _;
 use serde::Deserialize;
@@ -584,6 +586,16 @@ struct RawUse {
     // constructor" — both decline the structural composition.
     #[serde(rename = "IsConstructor", default)]
     is_constructor: Option<bool>,
+    #[serde(rename = "Value", default)]
+    value: Option<RawValue>,
+}
+
+/// What `fcs-dump` says about a used value or field beyond its identity.
+#[derive(Deserialize)]
+struct RawValue {
+    /// `local`, `module`, `member` or `field`; `None` where FCS could not say.
+    #[serde(rename = "Kind", default)]
+    kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -710,6 +722,10 @@ pub struct NormalisedProjectUse {
     /// Whether the use is a constructor call, which FCS names by the
     /// constructed type.
     pub is_constructor: bool,
+    /// FCS's value kind for a value or field, which tells a module's `let`
+    /// from an extension member beside it; `None` for anything else, or where
+    /// FCS could not say (or said something this reader does not know).
+    pub value_kind: Option<ValueKind>,
     /// An entity's generic arity, or `None` for anything else.
     pub generic_arity: Option<usize>,
 }
@@ -869,6 +885,13 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                         structural,
                         kind: u.symbol_kind,
                         is_constructor: u.is_constructor.unwrap_or(false),
+                        value_kind: u.value.and_then(|value| match value.kind.as_deref() {
+                            Some("local") => Some(ValueKind::Local),
+                            Some("module") => Some(ValueKind::Module),
+                            Some("member") => Some(ValueKind::Member),
+                            Some("field") => Some(ValueKind::Field),
+                            Some(_) | None => None,
+                        }),
                         generic_arity: u.generic_arity,
                     }
                 })

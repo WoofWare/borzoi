@@ -45,7 +45,7 @@ use borzoi_sema::test_support::binder_completeness::{
     OracleBinder, OracleBinderClass, OracleUse, is_unclassified_value, unmodelled_binders,
 };
 use borzoi_sema::test_support::{
-    AssemblyDecl, DeclaringEntity, StructuralName, logical_full_name, logical_leaf,
+    AssemblyDecl, DeclaringEntity, StructuralName, ValueKind, logical_full_name, logical_leaf,
 };
 use serde::Deserialize;
 
@@ -1371,6 +1371,19 @@ struct CensusDeclaringSegment {
 }
 
 impl CensusUse {
+    /// FCS's value kind for a value record (`fcs-dump`'s `Value.Kind` order:
+    /// a member, then a module value, then a local), or `None` for a record of
+    /// anything else, a field included.
+    fn record_value_kind(&self) -> Option<ValueKind> {
+        (self.class == "Mfv").then_some(if self.is_member {
+            ValueKind::Member
+        } else if self.is_module_value_or_member {
+            ValueKind::Module
+        } else {
+            ValueKind::Local
+        })
+    }
+
     /// The declaration FCS names for this use in the currency
     /// [`borzoi_sema::test_support::assembly_answer_agrees`] compares against,
     /// or `None` unless FCS reported both an assembly and a full name. The
@@ -1386,6 +1399,7 @@ impl CensusUse {
             full_name: logical_full_name(full_name, &self.symbol_name, id.logical_name.as_deref()),
             leaf: logical_leaf(full_name, &self.symbol_name, id.logical_name.as_deref()),
             kind: id.symbol_kind.clone(),
+            value_kind: self.record_value_kind(),
             is_constructor: id.is_constructor,
             structural: id
                 .declaring_path

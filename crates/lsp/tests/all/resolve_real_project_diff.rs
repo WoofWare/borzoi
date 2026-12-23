@@ -566,6 +566,7 @@ fn project_resolution_matches_fcs() {
                             full_name: full.clone(),
                             leaf: u.leaf.clone(),
                             kind: u.kind.clone(),
+                            value_kind: u.value_kind,
                             is_constructor: u.is_constructor,
                             structural: u.structural.clone(),
                         };
