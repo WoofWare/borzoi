@@ -131,7 +131,7 @@ fn buffer_diagnostics_observed(
         discovery.as_ref().ok(),
         observer,
     ) {
-        Ok((parsed, _build)) => {
+        Ok((parsed, build)) => {
             let lang_version_refusal =
                 lang_version_refusal_diagnostic(&parsed, &env.build_environment, build_properties);
             let mut diags: Vec<Diagnostic> = parsed
@@ -173,8 +173,9 @@ fn buffer_diagnostics_observed(
                 .map(|d| to_lsp_diagnostic(text, &d.kind, &d.span, discovery_failure))
                 .collect();
             // Only a reference the verdict holds as the build's: MSBuild warns
-            // for an item its build has (#1176).
-            let references = crate::workspace::buffer_evaluation(&parsed)
+            // for an item its build has (#1176), and pass 1 kept in place of an
+            // inner build holds none (#1233).
+            let references = crate::workspace::buffer_evaluation(&parsed, &build)
                 .kept_references()
                 .unwrap_or_default();
             diags.extend(reference_diagnostics(text, references, observer));
@@ -331,9 +332,13 @@ fn parse_buffer(
 /// `served_region_follows_the_served_tfm` in this module's tests pins both
 /// directions.
 ///
-/// A pass-2 parse failure degrades to pass 1: same text and resolver, so it
-/// should be unreachable, and reporting a parse error the user cannot see in
-/// their buffer would be worse than a stale-but-valid diagnostic set.
+/// Returns the evaluation served and which build it is served as, decided by
+/// [`served_build`], as the workspace decides it: pass 1 kept in place of an
+/// inner build is [`ServedBuild::Discarded`], whose reference list the
+/// buffer's diagnostics do not read as the build's. A pass-2 parse failure
+/// degrades to pass 1 so discarded: same text and resolver, so it should be
+/// unreachable, and reporting a parse error the user cannot see in their
+/// buffer would be worse than a stale-but-valid diagnostic set.
 ///
 /// Cost, measured release-profile on a real SDK-resolved two-TFM project: 7.5 ms
 /// one pass, 36.4 ms two. Nearly all of the difference is the *inner* build's
@@ -1568,16 +1573,12 @@ mod tests {
     /// The exact shape review flagged twice: a caller-supplied
     /// `TargetFramework` global *and* an opt-out we cannot read
     /// (`TreatAsLocalProperty="$(LocalNames)"`, which MSBuild expands and we do
-    /// not). The concern was that `tfm_choice` returns `CallerOwned` there, so
-    /// the buffer's early return never consults `reseed_outcome` while the
-    /// workspace does.
+    /// not).
     ///
-    /// Measured, the surfaces agree: both serve the outer pass, so they
-    /// diagnose the same document. What the workspace does additionally is
-    /// withhold *TFM-derived* outputs, which the buffer has none of. Pinned
-    /// deterministically because the coherence proptest reaches this
-    /// combination only by sampling — and it is the combination most argued
-    /// about.
+    /// Both surfaces serve pass 1 as discarded, so they describe one
+    /// evaluation. Pinned deterministically because the coherence proptest
+    /// reaches this combination only by sampling — and it is the combination
+    /// most argued about.
     #[test]
     fn a_caller_seeded_unreadable_opt_out_keeps_both_surfaces_together() {
         let (_tmp, project, env) = multi_tfm_scaffold();

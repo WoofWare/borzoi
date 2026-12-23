@@ -433,19 +433,15 @@ fn form_evaluation<'a>(
 }
 
 /// Everything the `.fsproj` buffer's diagnostics read of its evaluation,
-/// formed as [`served_evaluation`] forms a workspace project's. The buffer
-/// path picks its evaluation through its own TFM selection
-/// (`fsproj_diagnostics::serve_chosen_tfm`), which records no served-build
-/// fact, so it is served with none: pass 1 kept in place of an inner build is
-/// read as the evaluator's verdict on it (#1233).
-pub(crate) fn buffer_evaluation(parsed: &ParsedProject) -> ProjectEvaluation<'_> {
-    served_evaluation(
-        parsed,
-        ServedFacts {
-            not_an_inner_build: false,
-            inner_build_discarded: false,
-        },
-    )
+/// served as `build` ([`served_build`], which the buffer's TFM selection,
+/// `fsproj_diagnostics::serve_chosen_tfm`, shares with the workspace), formed
+/// as [`served_evaluation`] forms a workspace project's: pass 1 kept in place
+/// of an inner build serves its verdicts as the discarded build's.
+pub(crate) fn buffer_evaluation<'a>(
+    parsed: &'a ParsedProject,
+    build: &ServedBuild,
+) -> ProjectEvaluation<'a> {
+    served_evaluation(parsed, build.facts())
 }
 
 /// Everything the decline decisions read of `parsed`, served with these
