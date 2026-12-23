@@ -1279,5 +1279,5 @@ pub(super) fn is_named_arg(el: &Expr) -> bool {
     op_app.is_infix()
         && op_app
             .func()
-            .is_some_and(|op| op.syntax().text().to_string().trim() == "=")
+            .is_some_and(|op| crate::resolve::is_equals_operator(&op))
 }

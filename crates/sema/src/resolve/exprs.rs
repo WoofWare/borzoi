@@ -152,7 +152,9 @@ impl<'a> Resolver<'a> {
                 // must not be mis-resolved to a same-named local. The value
                 // sub-expressions in member *arguments* / *indices* (`arg` in
                 // `_.M(arg)`) do resolve, in the enclosing scope — the anonymous
-                // parameter is unreferenceable, so no scope frame is introduced.
+                // parameter is unreferenceable, so no scope frame is introduced
+                // — except a possible named argument's label (`x` in
+                // `_.M(x = e)`), which is left unresolved.
                 if let Some(body) = e.expr() {
                     self.resolve_dot_lambda_body(&body);
                 }
@@ -710,27 +712,31 @@ impl<'a> Resolver<'a> {
     /// implicit parameter. `_.M(arg)` desugars to `fun x -> x.M(arg)`: the spine
     /// (`M`, a trailing `.N`, a generic `<T>`) is member access against `x`'s
     /// type, so it resolves to no in-file value and must not capture a same-named
-    /// local; member *arguments* and *indices* are ordinary values resolved in
-    /// the enclosing scope (the anonymous `x` is unreferenceable, so they never
-    /// see it).
+    /// local; member *arguments* and *indices* are values resolved in the
+    /// enclosing scope (the anonymous `x` is unreferenceable, so they never see
+    /// it), arguments as a method's ([`Self::resolve_method_args`]), whose
+    /// named-argument labels are left unresolved.
     ///
     /// `resolve_expr` already skips member names on a [`Expr::DotGet`] LHS — the
     /// only position it would over-resolve is the *leftmost* spine head (a bare
     /// `Ident`/`LongIdent` that here names a member, not a value), so this walk
-    /// descends the spine and defers to `resolve_expr` for everything off it.
+    /// descends the spine and defers to `resolve_expr` for indices and to
+    /// `resolve_method_args` for arguments.
     pub(super) fn resolve_dot_lambda_body(&mut self, body: &Expr) {
         match body {
             // Spine root — the first member(s): `_.Foo` / `_.Foo.Bar`. These
             // name members off the implicit parameter, so resolve nothing.
             Expr::Ident(_) | Expr::LongIdent(_) => {}
-            // `_.M(arg)` / `_.M arg`: the function is further down the spine; the
-            // argument is an ordinary value.
+            // `_.M(arg)` / `_.M arg`: the function is further down the spine,
+            // a member of the implicit parameter (or, in `_.M(a)(b)`, what one
+            // returns), so `x = e` in the argument may be a named argument and
+            // its `x` is left unresolved: a decline where it is an equality.
             Expr::App(e) => {
                 if let Some(f) = e.func() {
                     self.resolve_dot_lambda_body(&f);
                 }
                 if let Some(a) = e.arg() {
-                    self.resolve_expr(&a);
+                    self.resolve_method_args(&a, Callee::MaybeNamed);
                 }
             }
             // `_.Foo(x).Bar`: the receiver is the spine; the `.Bar` members are
@@ -1360,13 +1366,14 @@ impl<'a> Resolver<'a> {
     ///   this way. A parenthesised or type-annotated head — `(T.S)`,
     ///   `(T : bool -> _)` — is a first-class function value, and so is every
     ///   head that is not a name at all (`(fun b -> b)`, `(if c then f else g)`);
-    /// * a union case reads `x = y` as a named field only when `x` *is* one of
-    ///   its fields — `Case(a = a)` over `Case of bool` is an equality;
+    /// * a union case reads `x = y` as a named field when `x` *is* one of its
+    ///   fields; otherwise as an equality only when the argument is a `bool` or
+    ///   a type variable, and as an error elsewhere. The field's type is not
+    ///   read here, so a case is [`Callee::MaybeNamed`];
     /// * a name needs its callee's identity: `not`, `printfn` and
     ///   `System.Math.Max` are all names, and only the last is a method. So a
     ///   name is a function only when it is proved to be — a value, function or
-    ///   local of this file or an earlier one, or a member of an F# module — and
-    ///   a case only when it is this file's.
+    ///   local of this file or an earlier one, or a member of an F# module.
     ///
     /// The syntax alone decides every case but a bare name
     /// ([`SpineHead::Name`]); [`Self::resolve_spine`] finds which as it
@@ -1396,7 +1403,6 @@ impl<'a> Resolver<'a> {
         };
         let of_def = |id: DefId| match self.out.defs[id].kind {
             DefKind::Value { .. } | DefKind::Parameter | DefKind::PatternLocal => Callee::Function,
-            DefKind::UnionCase => Callee::Case(id),
             _ => Callee::MaybeNamed,
         };
         match self.out.resolutions.get(&range) {
@@ -1471,18 +1477,12 @@ impl<'a> Resolver<'a> {
     /// Whether `lhs`, the left of an `lhs = e` argument to `callee`, is a
     /// named-argument label rather than an equality operand.
     fn is_named_arg(&self, lhs: &Expr, callee: Callee) -> bool {
-        let Some(name) = label_name(lhs) else {
+        if label_name(lhs).is_none() {
             return false;
-        };
+        }
         match callee {
             Callee::Function => false,
             Callee::MaybeNamed => true,
-            // An unread field list could hold the name, so only a case whose
-            // fields are known and lack it is an equality.
-            Callee::Case(id) => match self.index.case_field_names.get(&id) {
-                Some(Some(fields)) => fields.contains(&name),
-                _ => true,
-            },
         }
     }
 
@@ -1565,7 +1565,7 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
     if !op_app.is_infix()
         || !op_app
             .func()
-            .is_some_and(|op| op.syntax().text().to_string().trim() == "=")
+            .is_some_and(|op| crate::resolve::is_equals_operator(&op))
     {
         return None;
     }
@@ -1578,10 +1578,10 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
 pub(super) enum Callee {
     /// A function value: `x = y` is an equality.
     Function,
-    /// An in-file union case: `x = y` names a field exactly when `x` is one.
-    Case(DefId),
-    /// A method, constructor or case for all we know: `x = y` may name a
-    /// parameter, field or property.
+    /// A method, constructor or union case: `x = y` may name a parameter,
+    /// property or field. A case's `x = y` where `x` is no field is an
+    /// equality only when its type is `bool` or a type variable, and an
+    /// error otherwise, which this does not tell apart.
     MaybeNamed,
 }
 

@@ -63,6 +63,8 @@ const CALLS: &[&str] = &[
     "    (new T(«a» = ‹a›)).I(‹a›)\n",
     // Methods in referenced assemblies.
     "    let count = ‹a›\n    System.String('x', «count» = ‹count›).Length\n",
+    // A method of a dot-lambda's implicit parameter (F# 8's `_.M`).
+    "    [ T(‹a›) ] |> List.map _.I(«a» = ‹a›) |> ignore\n",
     // An equality under an operator is never an argument list's element.
     "    g (true && (‹a› = ‹a›))\n",
 ];
@@ -309,15 +311,17 @@ let run () =
 ";
 
 /// A union case's anonymous fields are labels too: `One(Item = e)` names the
-/// field F# generated, not a same-named value in scope, while a name that is
-/// not one of the case's fields (`One(Item1 = e)`) is still an equality.
+/// field F# generated, not a same-named value in scope. A name that is not one
+/// of the case's fields (`One(Item1 = e)`) is an equality to FCS only because
+/// the field is a `bool`, which the resolver does not read, so it declines
+/// that left side.
 #[test]
 fn implicit_union_field_names_are_labels() {
     let calls = [
         "    One(«Item» = ‹Item›) |> ignore\n",
         "    Two(«Item1» = ‹Item1›, «Item2» = ‹Item2›) |> ignore\n",
         "    Mixed(«Item1» = ‹Item1›, «b» = ‹Item2›) |> ignore\n",
-        "    One(‹Item1› = ‹Item1›) |> ignore\n",
+        "    One(Item1 = ‹Item1›) |> ignore\n",
     ];
     let programs: Vec<Program> = calls
         .iter()
@@ -355,6 +359,27 @@ fn implicit_union_field_names_are_labels() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// `Circle(radius = 2.0)` over `Circle of r: float`, with a module value
+/// `radius` in scope: `radius` is no field, and the argument is neither a
+/// `bool` nor a type variable, so FCS raises an error there and records no use
+/// of the value. FCS grades no program it rejects, so this asks the resolver
+/// alone: the left side is left unresolved, never committed to the value.
+#[test]
+fn a_case_label_that_is_no_field_is_not_committed() {
+    let program = render_after(
+        "module M\ntype Shape = Circle of r: float\nlet radius = 1.0\n",
+        "let c = Circle(«radius» = 2.0)\n",
+    );
+    let parsed = parse(&program.src);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let recovery = SyntaxRecovery::of(&parsed);
+    let impl_file = ImplFile::cast(parsed.root).expect("impl file");
+    for env in [&AssemblyEnv::default(), full_bcl_env()] {
+        let rf = resolve_file(&impl_file, &ProjectItems::default(), env, &recovery);
+        assert_eq!(rf.resolution_at(program.labels[0]), None);
+    }
 }
 
 /// A function from an **earlier file** in Compile order is a function head
@@ -448,7 +473,8 @@ let run (a: bool) (p: bool -> bool) =
     let t = T(true)
 ";
 
-/// Every callee head the matrix applies, crossed with every wrapper.
+/// Every callee head the matrix applies, crossed with every wrapper and with
+/// each spelling of the `=` between label and value.
 fn matrix_calls() -> Vec<String> {
     let names = [
         "g", "lf", "p", "T.S", "t.I", "T", "Case", "Named", "Some", "U.Case", "U.Named",
@@ -471,9 +497,16 @@ fn matrix_calls() -> Vec<String> {
         ]
         .map(str::to_string),
     );
+    // The `=` alone, and with a comment before it, which FCS reads as
+    // trivia: the shape is the same.
+    let equals = ["=", "(* c *) ="];
     heads
-        .into_iter()
-        .map(|head| format!("    {head} («a» = ‹a›) |> ignore\n"))
+        .iter()
+        .flat_map(|head| {
+            equals
+                .iter()
+                .map(move |eq| format!("    {head} («a» {eq} ‹a›) |> ignore\n"))
+        })
         .collect()
 }
 
@@ -485,6 +518,14 @@ const MAY_DECLINE: &[&str] = &[
     // of its fields; the assembly's field names are not consulted, so its
     // label is declined.
     "Some (a = a) |> ignore",
+    "Some (a (* c *) = a) |> ignore",
+    // So is an in-file case's: `a = a` where `a` is no field is an equality
+    // only when the field's type is `bool` or a type variable (FCS errors
+    // otherwise, recording no use), and the resolver does not read that type.
+    "Case (a = a) |> ignore",
+    "Case (a (* c *) = a) |> ignore",
+    "U.Case (a = a) |> ignore",
+    "U.Case (a (* c *) = a) |> ignore",
 ];
 
 /// How FCS read one matrix cell's `x = y`.
