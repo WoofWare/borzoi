@@ -854,10 +854,10 @@ fn nested_undecided_points_take_bounded_work() {
 
 /// A point's `Exists` guard says nothing of a path the walk cannot compute:
 /// here a function it does not model names a directory beside the project,
-/// which `Exists` is true of and MSBuild cannot import. The point is a
-/// possible rejection, named by its path.
+/// which `Exists` is true of. The file the path names, if it is one, is content
+/// the walk did not see.
 #[test]
-fn an_uncomputed_path_under_its_exists_guard_may_reject() {
+fn an_uncomputed_path_under_its_exists_guard_is_a_doubt() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::create_dir(tmp.path().join("sub")).unwrap();
     let project = write_at(
@@ -868,20 +868,7 @@ fn an_uncomputed_path_under_its_exists_guard_may_reject() {
          </PropertyGroup>\n</Project>\n",
     );
     let parsed = parse_file_std(&project);
-    assert!(
-        matches!(
-            &parsed.rejection,
-            Some(crate::Rejection {
-                certainty: crate::RejectionCertainty::Possible,
-                cause: crate::RejectionCause::Import {
-                    project,
-                    why: crate::UnloadableImport::PathUndecided,
-                    ..
-                },
-                ..
-            }) if project == "$(DirectoryBuildTargetsPath)"
-        ),
-        "{:#?}",
-        parsed.rejection
-    );
+    assert_eq!(parsed.rejection, None, "{:#?}", parsed.diagnostics);
+    assert!(parsed.hidden_content.is_some(), "{:#?}", parsed.diagnostics);
+    assert!(parsed.items_uncertain);
 }

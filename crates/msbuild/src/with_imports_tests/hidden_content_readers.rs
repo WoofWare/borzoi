@@ -14,8 +14,8 @@ fn hidden_import() -> String {
 }
 
 fn parse(dir: &Path, body: &str) -> ParsedProject {
-    // The hidden import names a file that exists: one that did not would be
-    // a possible rejection, which withdraws every value on its own account.
+    // The hidden import names a file that exists, so that its gate is all the
+    // walk cannot decide of it.
     write_at(dir, "Hidden.props", "<Project />\n");
     let project = write_at(dir, "p.fsproj", &format!("<Project>\n{body}</Project>\n"));
     parse_file_std(&project)

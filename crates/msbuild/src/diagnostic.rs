@@ -223,23 +223,17 @@ pub enum DiagnosticKind {
         path: PathBuf,
         kind: ImplicitImportKind,
     },
-    /// MSBuild may reject the whole project, for `cause`
-    /// ([`RejectionCertainty::Possible`]); see
-    /// [`crate::ParsedProject::rejection`], which holds the first certain one,
-    /// else the first. The diagnostic sits at the construct, and the item and
-    /// define axes name it as their cause.
-    MayBeRejected { cause: RejectionCause },
-    /// MSBuild rejects the whole project, for `cause`
-    /// ([`RejectionCertainty::Certain`]): as [`Self::MayBeRejected`], and a
-    /// claim the differentials grade.
+    /// MSBuild rejects the whole project, for `cause`: the diagnostic of
+    /// [`crate::ParsedProject::rejection`]. It sits at the construct, and the
+    /// item and define axes name it as their cause.
     Rejected { cause: RejectionCause },
 }
 
-/// Why MSBuild may reject the whole project, and how sure the walk is of it:
-/// [`crate::ParsedProject::rejection`].
+/// Why MSBuild rejects the whole project: [`crate::ParsedProject::rejection`].
+/// A claim: the property-table and import-graph differentials hold every one to
+/// MSBuild's rejection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejection {
-    pub certainty: RejectionCertainty,
     pub cause: RejectionCause,
     /// Byte span of the construct in the entry project's source, remapped to
     /// the `<Import>` site for imported files (as [`Diagnostic::span`]).
@@ -251,97 +245,26 @@ pub struct Rejection {
 impl Rejection {
     /// The diagnostic that names this rejection as an axis's cause.
     pub fn diagnostic_kind(&self) -> DiagnosticKind {
-        let cause = self.cause.clone();
-        match self.certainty {
-            RejectionCertainty::Possible => DiagnosticKind::MayBeRejected { cause },
-            RejectionCertainty::Certain => DiagnosticKind::Rejected { cause },
+        DiagnosticKind::Rejected {
+            cause: self.cause.clone(),
         }
     }
 }
 
-/// How sure the walk is that MSBuild rejects the project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RejectionCertainty {
-    /// MSBuild may reject it: the walk cannot rule the rejection out, and
-    /// claims nothing about it. What is graded is the withdrawal alone: no
-    /// value is published as the build's, whichever way MSBuild goes.
-    Possible,
-    /// MSBuild rejects it. A claim: the property-table and import-graph
-    /// differentials hold every such verdict to the oracle's rejection. It
-    /// needs the construct reached for certain (see
-    /// [`crate::ParsedProject::rejection`]); short of that, the same construct
-    /// is [`Self::Possible`].
-    Certain,
-}
-
-/// What may make MSBuild reject the project.
+/// What makes MSBuild reject the project.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RejectionCause {
-    /// An `<Import>` MSBuild may make names no file it can load, and MSBuild
-    /// fails the evaluation when it makes one (MSB4019 for a missing file,
-    /// MSB4025 for malformed XML, MSB4020/MSB4035 for an empty path).
+    /// An `<Import>` MSBuild makes names no file, which fails the evaluation
+    /// (MSB4019 for a missing file, MSB4020/MSB4035 for an empty path).
     /// `project` names the import: its `Project` text as written, or the path
-    /// of a file that failed to load. `gate_undecided`:
-    /// the walk could not decide the import's condition, which does not
-    /// require the file to exist (#820); otherwise the walk took the import
-    /// (#845).
+    /// of a file that failed to load.
     Import {
         project: String,
-        gate_undecided: bool,
         why: UnloadableImport,
     },
-    /// A `Condition` MSBuild evaluates and throws on: a syntax error, or an
-    /// ill-typed operand on the path it evaluates (MSB4086, MSB4092, MSB4113,
-    /// …). `condition` is the attribute's text.
-    IllegalCondition { condition: String },
     /// A construct MSBuild refuses when it loads the file holding it, before
     /// it evaluates any of it, whatever any condition in the file holds.
     LoadTime(LoadTimeError),
-    /// An item operation MSBuild refuses as it builds it, for an item of an
-    /// item group it evaluates whatever the group's or the item's condition
-    /// holds: a `Remove` with `MatchOnMetadata` that names more than item
-    /// types. `item` is the item's type.
-    IllegalItemOperation { item: String },
-    /// A property expression MSBuild evaluates and throws on (MSB4184): an
-    /// indexer out of range, a malformed `[MSBuild]::Version*` operand.
-    /// `expression` is the `$(…)` text.
-    ThrowingExpression { expression: String },
-    /// An item metadatum the project writes, outside the closed grammar of
-    /// metadata text whose evaluation cannot throw: literal text holding no
-    /// `@`, a `$(Name)` read of a property the walk is certain of whose value
-    /// holds no `@`, and, in an item's metadatum but not an item definition's,
-    /// a plain item list `@(Type)` or `@(Type, 'sep')`, concatenated. Outside
-    /// it are any metadata reference, a transform, an item or property
-    /// function, a read of a property the walk is not certain of, text the
-    /// walk does not read as MSBuild does, and text the grammar does not
-    /// parse, any of which MSBuild may throw evaluating (MSB4184). `text` is
-    /// the metadatum's text, a bounded preview. Always
-    /// [`RejectionCertainty::Possible`]. A metadatum the SDK writes is not
-    /// judged so: the SDK's own bodies call such functions on the values
-    /// they are given, which the walk takes not to throw (#1094).
-    UnjudgedMetadata { text: String },
-    /// A `<UsingTask>` MSBuild refuses as it registers the task, without an
-    /// expression throwing: `attribute` (`TaskName`, `TaskFactory`,
-    /// `AssemblyFile`, `AssemblyName`, a body's `Evaluate`, a parameter's
-    /// `ParameterType`, `Output` or `Required`) expanded to `value`, which
-    /// the registration does not take (an empty name, a flag that is no
-    /// boolean, a type it does not resolve, a body under no task factory).
-    /// `task` is the `TaskName` as written, shared by every refusal of the
-    /// task's parameters.
-    UsingTaskRegistration {
-        task: std::sync::Arc<str>,
-        attribute: String,
-        value: std::sync::Arc<str>,
-    },
-    /// Two parameters of a `<UsingTask>`'s `<ParameterGroup>` whose names
-    /// MSBuild's registry, keyed case-insensitively, takes for one: it fails
-    /// on the `second`, after the `first` (MSB1025). `task` is the
-    /// `TaskName` as written.
-    UsingTaskParameterCollision {
-        task: std::sync::Arc<str>,
-        first: std::sync::Arc<str>,
-        second: std::sync::Arc<str>,
-    },
 }
 
 /// A construct MSBuild's loader (`ProjectParser`) refuses when it loads a
@@ -390,11 +313,9 @@ pub enum LoadTimeError {
     WhitespaceKept,
 }
 
-/// Why an import may load no file.
+/// Why an import loads no file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum UnloadableImport {
-    /// The walk could not compute the path, so the build's may name no file.
-    PathUndecided,
     /// The path is empty, or the import has no `Project` at all.
     NoPath,
     /// The path names no file the walk could load.

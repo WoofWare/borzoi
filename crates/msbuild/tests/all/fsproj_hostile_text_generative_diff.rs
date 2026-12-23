@@ -19,7 +19,8 @@
 //! one answers alike. Many of them MSBuild rejects, which is out of domain
 //! (`crates/msbuild/AGENTS.md`): they are counted, and nothing the walk says of
 //! them is graded. What is claimed is that where MSBuild evaluates the project,
-//! each value the walk commits is MSBuild's.
+//! each value the walk commits is MSBuild's, and the walk does not claim MSBuild
+//! rejects it.
 //!
 //! Not claimed: how often the walk commits a value the generated piece decides
 //! (`gate_axis_agreement_grid` has what it must commit); how a certain define
@@ -32,6 +33,7 @@ use crate::common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use borzoi_msbuild::PropertyRead;
 use borzoi_oracle_harness::hostile::{self, Dimension, coverage, name, value};
@@ -124,11 +126,20 @@ fn alphabet(plain: &str, writes: Writes) -> Vec<hostile::Entry<String>> {
 /// values in (`mixes`), a hostile one of a property's last write, with the
 /// dimensions it carries.
 fn draw_value(rng: &mut SplitMix64, mixes: bool) -> hostile::Drawn<String> {
-    let plain = *rng.pick(PLAIN);
+    // The alphabet around each plain value, rendered once: some of its entries
+    // are long.
+    static ALPHABETS: LazyLock<Vec<Vec<hostile::Entry<String>>>> = LazyLock::new(|| {
+        PLAIN
+            .iter()
+            .map(|plain| alphabet(plain, Writes::Last))
+            .collect()
+    });
+    let index = rng.below(PLAIN.len());
+    let plain = PLAIN[index];
     if mixes && rng.below(2) == 0 {
         // A value a later write puts back is a witness's alone: only there is
         // it sure to be read before its reset.
-        hostile::Drawn::of(rng.pick(&alphabet(plain, Writes::Last)))
+        hostile::Drawn::of(rng.pick(&ALPHABETS[index]))
     } else {
         hostile::Drawn::plain(plain.to_owned())
     }
@@ -349,7 +360,7 @@ const SITES: &[&str] = &[
     "<Choose><When Condition=\"UNDECIDED_FALSE\" /><When Condition=\"{c}\" /></Choose>",
     // Content the walk does not take: a write then a read on one path, and a
     // write in one branch beside a read in its sibling, items and conditions
-    // alike (what the walk judges there it judges with those names unknown).
+    // alike.
     "<PropertyGroup Condition=\"UNDECIDED_TRUE\"><A>1</A><R>{t}</R></PropertyGroup>",
     "<Choose><When Condition=\"UNDECIDED_TRUE\"><Choose><When Condition=\"UNDECIDED_FALSE\"><PropertyGroup><A>abcdefghijklmnop</A></PropertyGroup></When><Otherwise><ItemGroup><{I} Include=\"{t}\" /></ItemGroup></Otherwise></Choose></When></Choose>",
     "<Choose><When Condition=\"UNDECIDED_TRUE\"><Choose><When Condition=\"UNDECIDED_FALSE\"><PropertyGroup><B>abcdefghijklmnop</B></PropertyGroup></When><Otherwise><ItemGroup Condition=\"{c}\"><{I} Include=\"x\" /></ItemGroup></Otherwise></Choose></When></Choose>",
@@ -642,6 +653,9 @@ fn sweep(seed: u64, cases: usize) -> Tally {
         )
         .expect("well-formed");
         let mut wrong = Vec::new();
+        if let Some(rejection) = &parsed.rejection {
+            wrong.push(format!("we claim MSBuild rejects it: {rejection:?}"));
+        }
         for name in GRADED {
             let ours = match parsed.property(name) {
                 PropertyRead::Value(value) => Some(value),

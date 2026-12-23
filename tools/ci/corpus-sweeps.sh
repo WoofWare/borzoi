@@ -46,7 +46,7 @@ steps=(
   "cst utf16-width"                  # ~10 s
   "msbuild msbuild-corpus"           # ~2.5 min
   "msbuild sdk-chain-attribution"    # ~1 s
-  "msbuild rejection-soak"           # ~1.5 min
+  "msbuild hostile-text-soak"        # ~1 min
   "msbuild element-contents-soak"    # ~10 s
   "nuget nuget-soak"                 # ~15 s
   "nuget resolver-soak"              # ~50 s
@@ -112,7 +112,7 @@ run_step() { # name
         sdk_directory_probe_diff::
       ;;
     sdk-chain-attribution) ignored --test all sdk_chain_decline_attribution:: ;;
-    rejection-soak) ignored --test all rejection_generative_diff:: ;;
+    hostile-text-soak) ignored --test all fsproj_hostile_text_generative_diff:: ;;
     element-contents-soak) ignored --test all element_contents_diff:: ;;
     nuget-soak) ignored --test all soak:: ;;
     resolver-soak) ignored --test all resolver_diff::randomised_soundness_soak ;;

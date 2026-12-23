@@ -124,7 +124,7 @@ impl State<'_> {
             .iter()
             .map(|name| (name.clone(), self.read_property(name)))
             .collect();
-        // MSBuild may reject the project, and then has no item, target or run
+        // MSBuild rejects the project, and then has no item, target or run
         // to compare with (`ParsedProject::rejection`).
         let rejected = self.rejection.is_some();
         let items = probe
@@ -143,9 +143,7 @@ impl State<'_> {
             .collect();
         let execution = probe.execute.as_ref().map(|execute| {
             if rejected {
-                super::executor::ExecutionRead::Declined(
-                    "MSBuild may reject the project".to_string(),
-                )
+                super::executor::ExecutionRead::Declined("MSBuild rejects the project".to_string())
             } else {
                 super::executor::execute(self, execute)
             }
