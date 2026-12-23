@@ -228,13 +228,29 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 }
 
 /// The record's own name in the domain [`logical_full_name`] puts its full
-/// name in: the logical name where that swapped it in, else the display name
-/// as FCS gave it, quotes and all ([`AssemblyDecl::leaf`]).
+/// name in ([`AssemblyDecl::leaf`]): the logical name where that swapped it
+/// in or the full name ends in it already, as a property's does
+/// (`Demo.C.op_Division`, displayed `(/)`), else the display name as FCS gave
+/// it, quotes and all. An operator-named union case has no logical name
+/// (`Demo.U.op_Nil`, displayed `([])`); its full name's last segment is its
+/// name, `op_` names holding no dot.
 pub fn logical_leaf(full_name: &str, display: &str, logical: Option<&str>) -> String {
-    match logical_head(full_name, display, logical) {
-        Some((_, logical)) => logical.to_string(),
-        None => display.to_string(),
+    if let Some((_, logical)) = logical_head(full_name, display, logical) {
+        return logical.to_string();
     }
+    let ends_in = |name: &str| {
+        full_name
+            .strip_suffix(name)
+            .is_some_and(|head| head.is_empty() || head.ends_with('.'))
+    };
+    if let Some(logical) = logical.filter(|logical| ends_in(logical)) {
+        return logical.to_string();
+    }
+    let last = full_name.rsplit('.').next().unwrap_or(full_name);
+    if display.starts_with('(') && !ends_in(display) && last.starts_with("op_") {
+        return last.to_string();
+    }
+    display.to_string()
 }
 
 /// The head of `full_name` before its display leaf, with the logical name to

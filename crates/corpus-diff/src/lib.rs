@@ -7034,6 +7034,60 @@ mod tests {
         }
     }
 
+    /// An operator FCS renders by its logical name already, though it displays
+    /// the symbol: a property, whose record has the logical name, and a union
+    /// case, whose record has none. Each agrees with its own record and not
+    /// with its neighbour's.
+    #[test]
+    fn an_operator_rendered_by_its_logical_name_agrees_with_its_own_record() {
+        let mut union = fixture_entity("U", EntityKind::Union, 0, &["op_Division", "op_Multiply"]);
+        union.union_cases = UnionCases::Known(vec![
+            borzoi_assembly::UnionCase::unread("op_Nil", 0),
+            borzoi_assembly::UnionCase::unread("op_ColonColon", 1),
+        ]);
+        let env = AssemblyEnv::from_entities(vec![union]);
+        let u = fixture_handle(&env, "U", 0, false);
+        let member = |name| Resolution::Member {
+            parent: u,
+            idx: env.member(u, name).expect("a member of U"),
+        };
+        let case = |name| Resolution::UnionCase {
+            union: u,
+            case: env.union_case_index(u, name).expect("a case of U"),
+        };
+        let record = |name: &str, display: &str, logical: Option<&str>, kind: &str| {
+            let rendered = format!("Demo.U.{name}");
+            let mut record = member_record("", &[("U", 0)], display);
+            record.kind = Some(kind.to_string());
+            record.full_name = logical_full_name(&rendered, display, logical);
+            record.leaf = logical_leaf(&rendered, display, logical);
+            record
+        };
+        let answers = [
+            (
+                member("op_Division"),
+                record("op_Division", "(/)", Some("op_Division"), "member"),
+            ),
+            (
+                member("op_Multiply"),
+                record("op_Multiply", "( * )", Some("op_Multiply"), "member"),
+            ),
+            (case("op_Nil"), record("op_Nil", "([])", None, "unioncase")),
+            (
+                case("op_ColonColon"),
+                record("op_ColonColon", "(::)", None, "unioncase"),
+            ),
+        ];
+        for (i, (res, _)) in answers.iter().enumerate() {
+            for (j, (_, record)) in answers.iter().enumerate() {
+                let agrees = assembly_answer_agrees(&env, *res, record);
+                assert_eq!(agrees, i == j, "{res:?} against {record:?}");
+                let confirms = assembly_resolution_confirms_decl(&env, *res, record);
+                assert_eq!(confirms, i == j, "{res:?} against {record:?}");
+            }
+        }
+    }
+
     /// A quoted field of a generic record agrees with its own record (#1407):
     /// the rendering, `Lib.R<_>.field name`, matches no name of ours, so the
     /// structural route alone accepts it, with the leaf's quotes removed.
