@@ -791,5 +791,9 @@ fn an_annotation_keeps_the_earlier_files_declaration_across_an_edit() {
         resolve_project_incremental_with_reuse(&prev_files, &prev, &new_files, &env);
     assert_eq!(reused, vec![false, true], "the later file is reused");
     assert_eq!(incr.file(1).resolution_at(range), expected);
-    assert_eq!(incr, resolve_project(&new_files, &env), "and equals a cold fold");
+    assert_eq!(
+        incr,
+        resolve_project(&new_files, &env),
+        "and equals a cold fold"
+    );
 }

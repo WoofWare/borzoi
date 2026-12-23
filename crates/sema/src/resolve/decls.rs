@@ -6,7 +6,8 @@ use borzoi_cst::syntax::{
     TypeAbbrev, TypeDefn, TypeDefnRepr,
 };
 
-use crate::def::{DefId, DefKind};
+use crate::def::{Def, DefId, DefKind};
+use crate::names::PathId;
 
 use super::contributors::{Contribution, RequireQualifiedAccess};
 use super::decl_path::{DeclPath, ExportName};
@@ -1855,6 +1856,24 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Intern the named module at `path` whose header's last identifier is
+    /// `name` ([`DefKind::Module`]), the definition its header names and a
+    /// same-file path's segments resolve to. Interned with the module's own
+    /// attributes in scope ([`OpenScope::attributed_module`](crate::resolve::open_scope::OpenScope::attributed_module)), so the def is
+    /// filed under it; a path whose item sits behind such a module names no
+    /// segment ([`Resolver::same_file_modules_named`](super::state::Resolver)).
+    pub(super) fn define_module(&mut self, name: &SyntaxToken, path: PathId) {
+        let def = Def::from_token(self.assemblies.names(), name, DefKind::Module);
+        let range = def.range;
+        let id = self.intern(def);
+        self.record(range, Resolution::Local(id));
+        self.index
+            .module_defs
+            .entry(path)
+            .and_modify(|d| *d = None)
+            .or_insert(Some(id));
+    }
+
     /// Resolve a nested `module M = …` (parser phase 8.4) by descending into its
     /// body with its own lexical scope. Its top-level bindings become exports
     /// qualified by the full path (`["Demo", "Calc", "x"]`), so a cross-file
@@ -1976,6 +1995,11 @@ impl<'a> Resolver<'a> {
         self.scope.in_exporting_module = !self.lexical.anonymous_root;
         if attributes_may_be_error_level(nm.attributes()) {
             self.scope.attributed_module = Some(inner_container);
+        }
+        // Interned once the module's own attributes are in scope, so a use
+        // outside an attributed module declines it.
+        if let Some(name) = li.idents().last() {
+            self.define_module(&name, inner_container);
         }
         // A `module private Sub` scopes its contents to its parent (this module's
         // container); stacked private modules take the deepest floor (see

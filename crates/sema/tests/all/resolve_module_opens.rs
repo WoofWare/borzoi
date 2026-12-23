@@ -129,10 +129,11 @@ fn later_local_shadows_earlier_open_module() {
 #[test]
 fn dotted_head_through_open_module_defers() {
     // `open Shared` brings `Shared`'s direct *values* into scope, but `Sub` is a
-    // *submodule* we do not model. A dotted head `Sub.bar` must stay conservative
+    // *submodule* we do not model. A dotted head `Sub.bar` (the use is
+    // occurrence 1; occurrence 0 is `Sub`'s definition) must stay conservative
     // — defer, never mis-resolve to an assembly/cross-file path.
     let src = "namespace Demo\nmodule Shared =\n    module Sub =\n        let bar = 7\nmodule N =\n    open Shared\n    let y = Sub.bar\n";
-    assert_deferred(src, "Sub", 0);
+    assert_deferred(src, "Sub", 1);
     assert_deferred(src, "bar", 1);
 }
 

@@ -13,7 +13,8 @@
 //! ordinary Boolean equality; the latter is unambiguously a label, but its
 //! parameter cannot be identified without the callee's type. For
 //! [`Resolution::Local`] only the cursor's file can contain references —
-//! locals are file-scoped by definition — so the iteration short-circuits.
+//! a local, and a module (`DefKind::Module`) as answered today, which a
+//! later file's path does not name — so the iteration short-circuits.
 //!
 //! `include_declaration` excludes the binder's own self-range when `false`,
 //! per LSP spec. The definition's range is `def.range` from
@@ -322,7 +323,8 @@ fn declaration_anchor(
 
 /// Walk every file in the project, collecting the ranges served as
 /// `target_res` ([`matching_in_file`]). For a [`Resolution::Local`] only the
-/// cursor's file can match (locals never escape their file), so the
+/// cursor's file can match (the resolver answers a local, and a module, only
+/// in its own file), so the
 /// iteration is bounded to one file in that case. Each file starts at a
 /// checkpoint of `watch`.
 fn collect_locations(
