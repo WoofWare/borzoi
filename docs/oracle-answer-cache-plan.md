@@ -71,11 +71,14 @@ Three things the prototype showed that the design must carry:
    sandboxed fcs-dump must refuse any answer whose script resolution failed,
    as it already refuses answers computed while `RegularFilesOnly` refused a
    read. The sandbox also allows `exec` of nothing else, so that is the only
-   child whose death can be absorbed. The refusal is the sandboxed child's
-   alone: there no `global.json` sits above a fixture, so every FS3384 is a
-   failure. Unsandboxed, the corpus checkout pins an SDK the toolchain lacks,
-   so `dotnet --version` fails there by design and every corpus answer is
-   FCS's fallback one (#1677).
+   child whose death can be absorbed. Outside the sandbox both oracles
+   already refuse an FS3384 unless `dotnet --version`, run again by the
+   oracle as FCS runs it, exits 155 with hostfxr's report that no installed
+   SDK satisfies the directory's `global.json` (#1677). The corpus checkout
+   pins an SDK the toolchain lacks, so `dotnet --version` fails there by
+   design and every corpus answer is FCS's fallback one, which that
+   exception keeps. In the sandbox no `global.json` sits above a fixture,
+   so every FS3384 is a failure.
 2. **The sandbox judges the path an access resolves to.** A symlink needs
    its node and its target granted (`/etc/localtime` reaches
    `/private/etc/localtime`, then `/private/var/db/timezone/…`), and a
