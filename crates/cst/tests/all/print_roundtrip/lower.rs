@@ -250,9 +250,7 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
                     .push(Namespace::new(name, module_body(m.is_rec, decls)?).map_err(refused)?);
             }
             let sections = Vec1::from_vec(namespaces).ok_or(Decline("file shape"))?;
-            Sections::new(sections)
-                .map(ImplFile::Namespaces)
-                .map_err(refused)
+            Ok(ImplFile::Namespaces(Sections::new(sections)))
         }
     }
 }
@@ -549,8 +547,6 @@ pub fn refused(r: DeclRefusal) -> Decline {
             "module: a type, exception or module that may claim another's name"
         }
         DeclRefusal::RenamesSeveralValues => RENAMES_SEVERAL_VALUES.0,
-        DeclRefusal::SectionsClash(_) => "namespace: sections that clash",
-        DeclRefusal::SectionsMayClash(_) => "namespace: sections that may clash",
     })
 }
 
