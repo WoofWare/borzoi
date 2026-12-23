@@ -67,9 +67,8 @@ pub(super) struct Prescan {
     /// Every nested project **module definition**'s simple name declared
     /// *anywhere in this file*, pre-scanned beside
     /// [`Self::own_type_simple_names`] and order-independent for the same
-    /// reason. The dotted half of the project `[<AutoOpen>]` shadow
-    /// (`Resolver::project_module_named`): what owns a *dotted* head is a
-    /// module, so that is the index the head is asked of.
+    /// reason. What owns a *dotted* head is a module, so this is the index a
+    /// head's name is asked of.
     ///
     /// `module X = A.B` **abbreviations** are excluded — they publish nothing
     /// past their own container, and inside it are modelled by
@@ -257,9 +256,8 @@ impl Prescan {
         p.custom_operations = file_custom_operations(file.syntax(), &|s| {
             may_be_custom_operation(s, alias_declared, assemblies)
         });
-        // Every *nested module definition*'s simple name in the file, for the
-        // dotted half of the project `[<AutoOpen>]` shadow
-        // (`Resolver::project_module_named`): what owns a dotted head is a module.
+        // Every *nested module definition*'s simple name in the file: what owns
+        // a dotted head is a module.
         //
         // Definitions only. A `module X = A.B` **abbreviation** binds a name inside
         // its own container and publishes it nowhere — fsc-verified, an abbreviation

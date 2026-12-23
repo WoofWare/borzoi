@@ -473,8 +473,8 @@ VCoMRo/contributor-first	fcs=Hidden@Root ours=deferred:manifest_surface_contest@
 VCoMRo/decoy-first	fcs=Contested ours=deferred:manifest_surface_contest@whole_walk
 VCoP/contributor-first	fcs=Contested ours=deferred:manifest_surface_contest@whole_walk
 VCoP/decoy-first	fcs=Contested ours=deferred:manifest_surface_contest@whole_walk
-VCoQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
-VCoQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
+VCoQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
+VCoQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
 VCoR/contributor-first	fcs=Contested ours=deferred:manifest_surface_contest@whole_walk
 VCoR/decoy-first	fcs=Contested ours=deferred:manifest_surface_contest@whole_walk
 VCoYEn/contributor-first	fcs=Contested ours=deferred:assembly_auto_open_shadow@enclosing_namespace
@@ -495,8 +495,8 @@ VEnMRo/contributor-first	fcs=Enclosing ours=Enclosing
 VEnMRo/decoy-first	fcs=Enclosing ours=Enclosing
 VEnP/contributor-first	fcs=Enclosing ours=Enclosing
 VEnP/decoy-first	fcs=Enclosing ours=Enclosing
-VEnQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
-VEnQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
+VEnQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
+VEnQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
 VEnR/contributor-first	fcs=Enclosing ours=Enclosing
 VEnR/decoy-first	fcs=Enclosing ours=Enclosing
 VEnYEn/contributor-first	fcs=Enclosing ours=deferred:assembly_auto_open_shadow@enclosing_namespace
@@ -517,8 +517,8 @@ VExMRo/contributor-first	fcs=Explicit ours=Explicit
 VExMRo/decoy-first	fcs=Explicit ours=Explicit
 VExP/contributor-first	fcs=Explicit ours=Explicit
 VExP/decoy-first	fcs=Explicit ours=Explicit
-VExQ/contributor-first	fcs=Hidden@Project ours=Explicit
-VExQ/decoy-first	fcs=Hidden@Project ours=Explicit
+VExQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
+VExQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
 VExR/contributor-first	fcs=Explicit ours=Explicit
 VExR/decoy-first	fcs=Explicit ours=Explicit
 VExYEn/contributor-first	fcs=Explicit ours=Explicit
@@ -539,8 +539,8 @@ VMoMRo/contributor-first	fcs=Hidden@Root ours=deferred:manifest_surface_contest@
 VMoMRo/decoy-first	fcs=ModAuto ours=deferred:manifest_surface_contest@whole_walk
 VMoP/contributor-first	fcs=ModAuto ours=deferred:manifest_surface_contest@whole_walk
 VMoP/decoy-first	fcs=ModAuto ours=deferred:manifest_surface_contest@whole_walk
-VMoQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
-VMoQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
+VMoQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
+VMoQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
 VMoR/contributor-first	fcs=ModAuto ours=deferred:manifest_surface_contest@whole_walk
 VMoR/decoy-first	fcs=ModAuto ours=deferred:manifest_surface_contest@whole_walk
 VMoYEn/contributor-first	fcs=ModAuto ours=deferred:assembly_auto_open_shadow@enclosing_namespace
@@ -561,8 +561,8 @@ VNsMRo/contributor-first	fcs=Hidden@Root ours=NsAuto
 VNsMRo/decoy-first	fcs=NsAuto ours=NsAuto
 VNsP/contributor-first	fcs=NsAuto ours=NsAuto
 VNsP/decoy-first	fcs=NsAuto ours=NsAuto
-VNsQ/contributor-first	fcs=Hidden@Project ours=NsAuto
-VNsQ/decoy-first	fcs=Hidden@Project ours=NsAuto
+VNsQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
+VNsQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
 VNsR/contributor-first	fcs=NsAuto ours=NsAuto
 VNsR/decoy-first	fcs=NsAuto ours=NsAuto
 VNsYEn/contributor-first	fcs=NsAuto ours=NsAuto
@@ -583,8 +583,8 @@ VRoMRo/contributor-first	fcs=Hidden@Root ours=deferred:assembly_auto_open_shadow
 VRoMRo/decoy-first	fcs=Hidden@Root ours=deferred:assembly_auto_open_shadow@root
 VRoP/contributor-first	fcs=Root ours=Root
 VRoP/decoy-first	fcs=Root ours=Root
-VRoQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
-VRoQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@enclosing_namespace
+VRoQ/contributor-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
+VRoQ/decoy-first	fcs=Hidden@Project ours=deferred:project_auto_open_shadow@pre_walk
 VRoR/contributor-first	fcs=Root ours=Root
 VRoR/decoy-first	fcs=Root ours=Root
 VRoYEn/contributor-first	fcs=Root ours=deferred:assembly_auto_open_shadow@enclosing_namespace

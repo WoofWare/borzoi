@@ -4336,10 +4336,16 @@ impl<'a> Resolver<'a> {
                 self.assemblies.names(),
                 segments.iter().map(|t| id_text(t).to_string()).collect(),
             );
+            let written: Vec<String> = segments.iter().map(|t| id_text(t).to_string()).collect();
             let resolved = if value_evicted {
                 // The assembly tiers are type-side too — the evicting type
                 // shadows them the same way (see the M20t/M20u note above).
                 declined_at = Some(DeclineSite::pre_walk(DeclineCause::ValueEvicted));
+                None
+            } else if !rooted && self.this_file_auto_open_module_may_supply(&written) {
+                // A module nested in a project `[<AutoOpen>]` module in scope
+                // may hold the path, and sema has no target in it.
+                declined_at = Some(DeclineSite::pre_walk(DeclineCause::ProjectAutoOpenShadow));
                 None
             } else if rooted {
                 // A rooted path's root reading names the right type, but not
@@ -4422,7 +4428,13 @@ impl<'a> Resolver<'a> {
                     self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
                     |prefix| self.assembly_path_records(prefix, segments, &source),
                     true,
-                    |_| ShadowVeto::None,
+                    |prefix| {
+                        if self.earlier_auto_open_shadow_at(prefix, &written) {
+                            ShadowVeto::Vetoed(DeclineCause::ProjectAutoOpenShadow)
+                        } else {
+                            ShadowVeto::None
+                        }
+                    },
                     |records| self.records_root_at_a_type(records, segments),
                 ) {
                     TieredResolution::Resolved { payload, .. } => Some(payload),
@@ -7232,7 +7244,7 @@ impl<'a> Resolver<'a> {
 
     /// [`Self::module_like_transparent_for`] for a `name` that is not the
     /// current container or one enclosing it, given what `prefix` declares.
-    fn module_like_transparent_beside(
+    pub(super) fn module_like_transparent_beside(
         &self,
         prefix: &[String],
         declared: Option<&crate::hash::HashMap<String, super::state::DeclKinds>>,

@@ -763,3 +763,76 @@ fn an_open_of_the_module_being_defined_beside_an_assembly_half_declines() {
         "got {got:?}"
     );
 }
+
+/// `Option.map` beside a module `Option` nested in a project
+/// `[<AutoOpen>]` module: FCS binds the project module's `map` when it
+/// declares one (we decline, having no target for it) and FSharp.Core's
+/// `Option.map` when it does not (which we commit). For this file's
+/// auto-open module, which enters after every contributor, and for an
+/// earlier file's in the enclosing namespace, which enters after the
+/// implicit opens.
+#[test]
+fn a_module_nested_in_a_project_auto_open_module_ranks_where_it_enters() {
+    const CORE: &[&str] = &["Microsoft", "FSharp", "Core"];
+    let env = fsharp_core_module_env(CORE, "Option", "map");
+    let holds = "        let map (x : int) = x\n";
+    let lacks = "        let other = 1\n";
+    let commits = |files: &[&str]| {
+        let parsed: Vec<_> = files.iter().map(|f| impl_file(f)).collect();
+        let proj = resolve_project(&parsed, &env);
+        let last = files.len() - 1;
+        let (s, len) = at(files[last], "Option.map");
+        is_the_module_value(&env, proj.file(last).resolution_at(span(s, len)))
+    };
+    let this_file = |body: &str| {
+        format!(
+            "module M\n[<AutoOpen>]\nmodule Auto =\n    module Option =\n{body}\nlet r = Option.map\n"
+        )
+    };
+    assert!(!commits(&[&this_file(holds)]));
+    assert!(commits(&[&this_file(lacks)]));
+    let earlier = |body: &str| {
+        format!("namespace N\n[<AutoOpen>]\nmodule Auto =\n    module Option =\n{body}")
+    };
+    let use_site = "namespace N\nmodule M =\n    let r = Option.map\n";
+    assert!(!commits(&[&earlier(holds), use_site]));
+    assert!(commits(&[&earlier(lacks), use_site]));
+    // An auto-open module nested in another: FCS opens them recursively.
+    let nested = |body: &str| {
+        format!(
+            "namespace N\n[<AutoOpen>]\nmodule A =\n    [<AutoOpen>]\n    module B =\n        module Option =\n    {body}"
+        )
+    };
+    assert!(!commits(&[&nested(holds), use_site]));
+    assert!(commits(&[&nested(lacks), use_site]));
+    // An earlier file's auto-open module at the root, whose contents FCS
+    // enters after the implicit opens.
+    let root = |body: &str| format!("[<AutoOpen>]\nmodule Helpers\nmodule Option =\n{body}");
+    assert!(!commits(&[&root(holds), use_site]));
+    assert!(commits(&[&root(lacks), use_site]));
+}
+
+/// The type-position twin: `System.String` beside a `module System` holding
+/// `type String`, nested in an auto-open module nested in this file's
+/// auto-open module, declines rather than commit the referenced
+/// `System.String`.
+#[test]
+fn a_nested_auto_open_module_stops_a_dotted_type_head() {
+    let mut string = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    string.namespace = vec!["System".to_string()];
+    string.name = "String".to_string();
+    string.members = vec![];
+    string.nested_types = vec![];
+    let env = AssemblyEnv::from_entities(vec![string]);
+    let src = "namespace N\n[<AutoOpen>]\nmodule A =\n    [<AutoOpen>]\n    module B =\n        module System =\n            type String = int\nmodule M =\n    let f (x : System.String) = x\n";
+    let proj = resolve_project(&[impl_file(src)], &env);
+    let (s, len) = at(src, "System.String) = x");
+    let got = proj.file(0).resolution_at(span(s + 7, len - 12));
+    assert!(
+        !matches!(got, Some(Resolution::Entity(_))),
+        "committed {got:?}"
+    );
+}

@@ -2523,7 +2523,7 @@ impl<'a> Resolver<'a> {
     /// pre-aggregated: sema does not model such a module's contents, so it may
     /// provide a name the tiered walk cannot reach at this reading. *Which*
     /// names those could be is bounded by the file-global pre-scans behind
-    /// [`Self::project_type_named`] and [`Self::project_module_named`], which is
+    /// [`Self::project_type_named`], which is
     /// how the shadow that rides on this predicate stays name-keyed.
     ///
     /// A same-file `module private` is filtered against the site exactly as
