@@ -43,7 +43,8 @@ fn canonical_sdk(
 /// hand the compiler each Compile item where the documents put it, one whose
 /// `CompileOrder` names no bucket too. A later SDK's sort by it, and leave that
 /// one out. The toolset decides, so a project that only imports an SDK's files is
-/// ordered as one that names it.
+/// ordered as one that names it. And an SDK directory that is a link is the SDK of
+/// the name it was selected by, whatever its real directory is called.
 #[test]
 fn the_toolset_decides_whether_compile_order_is_read() {
     let items = r#"<ItemGroup>
@@ -73,15 +74,29 @@ fn the_toolset_decides_whether_compile_order_is_read() {
         ("8.0.400", sorted),
         ("10.0.401", sorted),
     ] {
-        for project in [&named, &imported] {
+        // `1` is a version, and an older one; `current` is none.
+        for (project, linked_to) in [
+            (&named, None),
+            (&imported, None),
+            (&named, Some("1")),
+            (&named, Some("current")),
+        ] {
+            if linked_to.is_some() && !cfg!(unix) {
+                continue;
+            }
             let tmp = TempDir::new().unwrap();
             let project_path = write_at(tmp.path(), "Demo.fsproj", project);
-            let result = parse_file_with_sdk_env(
-                &project_path,
-                canonical_sdk(tmp.path(), version),
-                HashMap::new(),
-                HashMap::new(),
-            );
+            let resolver = canonical_sdk(tmp.path(), version);
+            #[cfg(unix)]
+            if let Some(real) = linked_to {
+                let selected = tmp.path().join("dotnet/sdk").join(version);
+                let real = tmp.path().join("dotnet").join(real);
+                std::fs::rename(&selected, &real).unwrap();
+                std::os::unix::fs::symlink(&real, &selected).unwrap();
+            }
+            let result =
+                parse_file_with_sdk_env(&project_path, resolver, HashMap::new(), HashMap::new());
+            let version = format!("{version}, linked to {linked_to:?}");
             assert!(
                 !result.items_uncertain,
                 "{version}: {:#?}",

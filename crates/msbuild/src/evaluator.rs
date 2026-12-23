@@ -1191,11 +1191,12 @@ struct State<'r> {
     /// when it resolved into the canonical .NET layout. A document outside it
     /// has its definitions recorded in [`Self::foreign_definitions`].
     entry_sdk_version_dir: Option<PathBuf>,
-    /// The canonical `…/sdk/<version>` directory of the SDK whose toolset
-    /// evaluates the project, the first canonical one to resolve
-    /// ([`Self::seed_toolset_properties`]). Its F# targets are the ones an SDK
-    /// project imports, through `$(MSBuildToolsPath)`.
-    toolset_version_dir: Option<PathBuf>,
+    /// Whether the compiler is handed the Compile items sorted by their
+    /// `CompileOrder` ([`toolset_sorts_compile_items`]). The F# targets an SDK
+    /// project imports are its toolset's, through `$(MSBuildToolsPath)`, so this
+    /// is the toolset's ([`Self::seed_toolset_properties`]); `true` where no
+    /// canonical SDK has resolved.
+    compile_items_are_sorted: bool,
     /// Surfaced on [`ParsedProject::foreign_definitions`].
     foreign_definitions: crate::ForeignDefinitions,
     /// Surfaced on [`ParsedProject::workload_definitions`].
@@ -1953,7 +1954,7 @@ impl<'r> State<'r> {
             enclosing_condition_stale: None,
             resolved_sdk_root: None,
             entry_sdk_version_dir: None,
-            toolset_version_dir: None,
+            compile_items_are_sorted: true,
             foreign_definitions: crate::ForeignDefinitions::default(),
             workload_definitions: crate::ForeignDefinitions::default(),
             sdk_files_imported_from_outside: BTreeSet::new(),
@@ -2190,18 +2191,20 @@ impl<'r> State<'r> {
     /// overridable group is insert-if-absent: caller globals and project
     /// writes legitimately win there. Either way the first canonical SDK
     /// resolution's seed wins over later ones.
-    fn seed_toolset_properties(&mut self, version_dir: &Path) {
+    fn seed_toolset_properties(&mut self, selected: &Path) {
         // Real `dotnet msbuild` reports its own fully-resolved location
         // (the process resolves symlinks to find itself), so canonicalise
         // for the same shape; the tolerance roots are canonical too.
-        let version_dir = observed::canonicalize(self.observer, version_dir)
-            .unwrap_or_else(|_| version_dir.to_path_buf());
+        let version_dir = observed::canonicalize(self.observer, selected)
+            .unwrap_or_else(|_| selected.to_path_buf());
         let dir = version_dir.to_string_lossy().replace('\\', "/");
         // The toolset is the first canonical SDK's, so a later resolution
         // seeds nothing the first one declined to.
         let first_toolset = !self.reserved.contains("msbuildtoolspath");
         if first_toolset {
-            self.toolset_version_dir = Some(version_dir.clone());
+            // An SDK directory holds what the SDK of the name it was selected by
+            // shipped. Where it is a link, its real path may have another.
+            self.compile_items_are_sorted = toolset_sorts_compile_items(selected);
         }
         let mut reserved = vec![
             ("MSBuildToolsPath", dir.clone()),
@@ -2454,7 +2457,7 @@ impl<'r> State<'r> {
             enclosing_condition_stale: _,
             resolved_sdk_root,
             entry_sdk_version_dir: _,
-            toolset_version_dir,
+            compile_items_are_sorted,
             foreign_definitions,
             workload_definitions,
             sdk_files_imported_from_outside,
@@ -2602,10 +2605,7 @@ impl<'r> State<'r> {
         }
         let is_partial = !diagnostics.is_empty();
         let mut items = Vec::new();
-        if toolset_version_dir
-            .as_deref()
-            .is_none_or(toolset_sorts_compile_items)
-        {
+        if compile_items_are_sorted {
             items.extend(into_resolved_items(compile_first));
             items.extend(into_resolved_items(explicit_compile_before));
             items.extend(into_resolved_items(compile_before));
@@ -5711,18 +5711,24 @@ fn toolset_product_version(version_dir: &Path) -> Option<&'static str> {
 
 /// Whether the F# targets of the .NET SDK in `version_dir` sort the Compile
 /// items by their `CompileOrder` before the compiler is handed them
-/// (`FSharpSourceCodeCompileOrder`), leaving out one that names no bucket. SDK
-/// 8.0.400's are the first that do (dotnet/fsharp's release/dev17.11). An older
-/// SDK's hand it `@(CompileBefore);@(Compile);@(CompileAfter)`, and nothing in
-/// them reads the metadatum. `fsproj_compile_order_generative_diff` holds each
-/// installed SDK's order to its own targets'.
+/// (`FSharpSourceCodeCompileOrder`), leaving out one that names no bucket. Those
+/// of every SDK from 8.0.400 on do, but for the first four previews of 9.0.100,
+/// which came before it. The others' hand the compiler
+/// `@(CompileBefore);@(Compile);@(CompileAfter)`, and nothing in them reads the
+/// metadatum. (Read in the F# commit that an SDK's tag in dotnet/sdk names, for
+/// every prerelease of 9.0.100 and releases of each band of 8.0;
+/// `fsproj_compile_order_generative_diff` holds each installed SDK's order to its
+/// own targets'.)
 ///
 /// A directory whose name is no version is taken for a later SDK's.
 fn toolset_sorts_compile_items(version_dir: &Path) -> bool {
-    version_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(crate::SdkVersion::parse)
+    let Some(name) = version_dir.file_name().and_then(|name| name.to_str()) else {
+        return true;
+    };
+    if let Some(preview) = name.strip_prefix("9.0.100-preview.") {
+        return !matches!(preview.split('.').next(), Some("1" | "2" | "3" | "4"));
+    }
+    crate::SdkVersion::parse(name)
         .is_none_or(|sdk| (sdk.major(), sdk.minor(), sdk.feature_band()) >= (8, 0, 4))
 }
 
@@ -7853,7 +7859,7 @@ mod toolset_tests {
     use std::path::Path;
 
     #[test]
-    fn the_f_sharp_targets_sort_from_sdk_8_0_400() {
+    fn the_f_sharp_targets_sort_compile_items_from_sdk_8_0_400() {
         for (dir, sorts) in [
             ("/dotnet/sdk/6.0.428", false),
             ("/dotnet/sdk/7.0.410", false),
@@ -7862,6 +7868,10 @@ mod toolset_tests {
             ("/dotnet/sdk/8.0.134", false),
             ("/dotnet/sdk/8.0.319", false),
             ("/dotnet/sdk/8.0.400", true),
+            ("/dotnet/sdk/9.0.100-preview.1.24101.1", false),
+            ("/dotnet/sdk/9.0.100-preview.4.24267.43", false),
+            ("/dotnet/sdk/9.0.100-preview.5.24307.3", true),
+            ("/dotnet/sdk/9.0.100-rc.1.24452.12", true),
             ("/dotnet/sdk/9.0.100", true),
             ("/dotnet/sdk/10.0.401", true),
             ("/dotnet/sdk/11.0.100-rc.1.26425.128", true),
