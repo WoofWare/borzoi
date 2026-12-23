@@ -44,6 +44,7 @@ steps=(
   "cst panic-fresh-seed"             # ~10 s
   "cst layout-perturbation"          # ~1.5 min
   "cst utf16-width"                  # ~10 s
+  "cst ident-class"                  # ~2 min
   "msbuild msbuild-corpus"           # ~2.5 min
   "msbuild sdk-chain-attribution"    # ~1 s
   "msbuild rejection-soak"           # ~1.5 min
@@ -59,6 +60,7 @@ steps=(
   "sema infer-incremental"           # ~9 min
   "sema infer-extension-damage"      # ~4 min
   "lsp lsp-parser-corpus"            # ~50 s
+  "lsp path-equal-buffers"           # ~1.5 min
   "lsp xml-doc-shipped"              # ~10 s
   "lsp xml-doc-source"               # ~20 s
   "lsp inheritdoc"                   # ~4 min
@@ -107,6 +109,10 @@ run_step() { # name
     panic-fresh-seed) ignored --profile gate --test all parser_panic_sweep::fresh_seed ;;
     layout-perturbation) ignored --profile gate --test all layout_perturbation_sweep:: ;;
     utf16-width) ignored --profile gate --test all utf16_width_invariance::corpus ;;
+    ident-class)
+      ignored --test all \
+        lexer_ident_class_grid::diff_identifier_class_every_bmp_character
+      ;;
     msbuild-corpus)
       ignored_filters fsproj_msbuild_corpus_diff:: global_json_host_field_diff:: \
         sdk_directory_probe_diff::
@@ -131,13 +137,8 @@ run_step() { # name
         fold_field_census::
       ;;
     infer-extension-damage) ignored --test all infer_extension_damage_sweep::full_sweep ;;
-    lsp-parser-corpus)
-      # Both keep the server alive whatever the user opens: the parser on
-      # real F#, and every document request on two path-equal buffers under
-      # every hostile source mutation (`path_equal_buffers`' `deep_` twin; the
-      # normal suite draws one mutation of each kind).
-      ignored_filters parser_corpus_sweep:: path_equal_buffers::deep_
-      ;;
+    lsp-parser-corpus) ignored --test all parser_corpus_sweep:: ;;
+    path-equal-buffers) ignored --test all path_equal_buffers::deep_ ;;
     xml-doc-shipped) ignored --test all xml_doc_shipped_sweep:: ;;
     xml-doc-source) ignored --test all xml_doc_source_diff::corpus:: ;;
     inheritdoc)

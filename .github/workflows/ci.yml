@@ -227,9 +227,15 @@ jobs:
       # applies (crates/oracle-harness/src/hostile/coverage.rs). The check
       # reads every crate's sources, so it belongs to no one crate's change
       # filter: a new generator in any crate can break it.
-      - name: Check every generator declares its hostile kinds
+      #
+      # The same goes for the manifests `.gitattributes` routes to the keyed
+      # merge driver, which live under each crate: a crate-only change can
+      # rename one out from under its route, or make one unkeyed
+      # (`every_*` in crates/oracle-harness/src/manifest.rs).
+      - name: Check every generator declares its hostile kinds, and the merge driver's manifests
         run: |
-          nix develop --command cargo test -p borzoi-oracle-harness --lib hostile::
+          nix develop --command cargo test -p borzoi-oracle-harness --lib -- \
+            hostile:: manifest::tests::every_
 
   fcs-dump:
     name: Build fcs-dump
@@ -536,6 +542,15 @@ jobs:
         # normal suite runs a sample; this runs every file at the oldest and
         # newest language versions.
         run: bash tools/ci/corpus-sweeps.sh utf16-width
+
+      - name: Hold the lexer's identifier classes to FCS over the whole BMP
+        if: steps.gate.outputs.run == 'true'
+        # Every non-ASCII BMP character, before and after an identifier's
+        # letter, through FCS's raw and parser-facing token streams. The normal
+        # suite grades a character of each general category.
+        env:
+          BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
+        run: bash tools/ci/corpus-sweeps.sh ident-class
 
       - name: Report the slowest tests
         if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
@@ -1080,7 +1095,9 @@ jobs:
         # every file of windows of the corpus's real Compile lists, and a
         # comment edit must leave every other file's inference reused. The
         # generated edit scripts run in the crate's ordinary suite; this is the
-        # same equation over real code.
+        # same equation over real code. The step also takes the census of which
+        # fields of the fold's reuse comparison those edit scripts can see,
+        # pinned in `crates/sema/tests/manifests/fold_field_census.txt`.
         env:
           BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
         run: bash tools/ci/corpus-sweeps.sh infer-incremental
@@ -1253,6 +1270,16 @@ jobs:
           BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
         run: bash tools/ci/corpus-sweeps.sh lsp-parser-corpus
 
+      - name: Gate on requests over path-equal buffers
+        if: steps.gate.outputs.run == 'true'
+        # Two open buffers whose URIs name one file: every document request on
+        # either declines, or answers as if that buffer were the only one,
+        # under every hostile source mutation. The normal suite draws one
+        # mutation of each kind.
+        env:
+          BORZOI_FCS_DUMP: ${{ runner.temp }}/fcs-dump-bundle/fcs-dump
+        run: bash tools/ci/corpus-sweeps.sh path-equal-buffers
+
       - name: Gate on the shipped XML-doc sweep
         if: steps.gate.outputs.run == 'true'
         # Hover's XML-doc reader and renderer over every doc file the SDK ships
@@ -1423,6 +1450,10 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: |
           nix develop --command cargo test -p borzoi-verdict --verbose
+          # By name, so that a manifest edit which stops Cargo discovering
+          # either target (`autotests = false`) is an error, not a pass. `pin`
+          # holds the crate's sources only while it runs.
+          nix develop --command cargo test -p borzoi-verdict --test pin --test laws --verbose
 
       - name: Report the slowest tests
         if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
@@ -1475,6 +1506,13 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: |
           nix develop --command cargo test -p borzoi-oracle-harness --verbose
+
+      # Here rather than ungated: a package that starts depending on the
+      # harness changes `Cargo.lock`, which is in the `workspace` filter, so
+      # that change runs this job.
+      - name: Check every package that uses the harness has its temp-root sentinel
+        if: steps.gate.outputs.run == 'true'
+        run: bash tools/ci/temp-root-sentinels.sh
 
       - name: Report the slowest tests
         if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}

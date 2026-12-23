@@ -14,9 +14,10 @@
 //!
 //! So the library unit tests of this crate and of each package that depends
 //! on it (`borzoi-cst`, `borzoi-sema`, `borzoi-assembly`,
-//! `borzoi-corpus-diff`, `borzoi-msbuild`, `borzoi-nuget` and `borzoi`) have a
-//! sentinel test, `temp_root_holds_no_searched_file`, calling
-//! [`assert_clean`]. An unfiltered `cargo test -p` of one of those eight
+//! `borzoi-corpus-diff`, `borzoi-msbuild`, `borzoi-nuget`, `borzoi-print` and
+//! `borzoi`) have a sentinel test, `temp_root_holds_no_searched_file`, calling
+//! [`assert_clean`]; `tools/ci/temp-root-sentinels.sh` fails in CI on a package
+//! that lacks one. An unfiltered `cargo test -p` of one of those nine
 //! packages runs its library's unit tests first, so a run whose temporary
 //! directory has a [`SEARCHED_NAMES`] entry in or above it fails the sentinel
 //! there, and the message names the file. The library's other tests may fail
@@ -43,10 +44,9 @@
 //! - A run that selects targets (`--test all`, `--bin`) or filters tests is
 //!   a filtered run, and may run no sentinel; likewise a run that leaves out
 //!   `tests/all` runs no check of `CARGO_TARGET_TMPDIR`.
-//! - A package that comes to depend on the harness has no sentinel until one
-//!   is added to its library (#1456).
-//! - Nothing guards a sentinel against being deleted or disabled; doing so
-//!   is deleting a test.
+//! - The check for a missing sentinel runs with this crate's CI job, so a
+//!   change under one other crate that deletes or disables its sentinel is
+//!   caught by the next run of that job, not by its own.
 //! - The check runs once, when the sentinel runs: a file that appears
 //!   partway through a run is not seen.
 //! - The names in [`SEARCHED_NAMES`], no more (#1441).

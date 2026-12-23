@@ -229,6 +229,7 @@ const MID_FILE_BOM: char = '\u{feff}';
 /// * [`MID_FILE_BOM`] before the letter: our tokens are FCS's, and we report
 ///   no lex error where FCS reports its unexpected character.
 #[test]
+#[ignore = "sweep: tools/ci/corpus-sweeps.sh ident-class"]
 fn diff_identifier_class_every_bmp_character() {
     // In sources of a bounded size, so no one oracle request nears its
     // deadline, and graded in parallel across the oracle pool.

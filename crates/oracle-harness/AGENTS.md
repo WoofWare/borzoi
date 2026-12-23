@@ -110,13 +110,13 @@ a test starts, which no bound in our code reaches: decoys in `TMPDIR` changed
 package that depends on it have a sentinel test,
 `temp_root_holds_no_searched_file`, and an unfiltered `cargo test -p` runs
 those first, so a run in such a directory fails the sentinel, naming the
-file. The `tests/all` binaries of `borzoi`, `borzoi-msbuild`,
+file. This crate's CI job runs `tools/ci/temp-root-sentinels.sh`, which fails on
+a package that lacks one. The `tests/all` binaries of `borzoi`, `borzoi-msbuild`,
 `borzoi-assembly` and `borzoi-sema`, which make trees under
 `CARGO_TARGET_TMPDIR`, check that directory the same way, in a test
 `target_tmpdir_holds_no_searched_file` whose failure names the file and
 `CARGO_TARGET_DIR`. `temp_root`'s module documentation lists what is not
-claimed: a run that selects targets or filters tests, a package that comes
-to depend on the harness and has no sentinel yet (#1456), names beyond the
+claimed: a run that selects targets or filters tests, names beyond the
 list (#1441), roots at a literal path or chosen by a selector variable, and
 `.git`, which the target directory always has above it.
 

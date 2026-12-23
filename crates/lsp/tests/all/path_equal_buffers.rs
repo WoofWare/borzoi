@@ -19,7 +19,7 @@
 //! (`hostile::source`, the `path_equal_buffers_source` census) applied to one
 //! of them, beside it and beside itself: one mutation of each kind in the
 //! normal suite, and every mutation in the `deep_` twin, which CI's
-//! `lsp-parser-corpus` sweep step runs.
+//! `path-equal-buffers` sweep step runs.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
