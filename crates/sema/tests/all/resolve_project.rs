@@ -820,3 +820,40 @@ fn a_type_reading_does_not_commit_past_a_project_module_read_past() {
         );
     }
 }
+
+/// `open Checked` inside `module Checked` leaves out the module being
+/// defined, which is not in scope by its own name in its body. A
+/// referenced assembly's module at the same path `N.Checked` is opened by
+/// FCS, so leaving the candidate out would lose it: the `open` declines
+/// instead, and `int` commits neither the module's own `int` nor anything
+/// else.
+#[test]
+fn an_open_of_the_module_being_defined_beside_an_assembly_half_declines() {
+    let env = fsharp_core_module_env(&["N"], "Checked", "int");
+    let src = "namespace N\nmodule Checked =\n    let int (x : float) = 42\n    open Checked\n    let v = int 3.0\n";
+    let proj = resolve_project(&[impl_file(src)], &env);
+    let (s, _) = at(src, "int 3.0");
+    let got = proj.file(0).resolution_at(span(s, 3));
+    assert!(
+        matches!(got, Some(Resolution::Deferred(_)) | None),
+        "got {got:?}"
+    );
+}
+
+/// `open Operators.Checked` inside `module Operators` does not read
+/// `N.Operators.Checked`: FCS looks the head `Operators` up, and the module
+/// being defined is not in scope by its name in its own body, so the `open`
+/// names FSharp.Core's `Operators.Checked` only. The project's `int` is not
+/// committed.
+#[test]
+fn an_open_through_the_module_being_defined_leaves_out_its_child() {
+    let env = AssemblyEnv::from_entities(vec![]);
+    let src = "namespace N\nmodule Operators =\n    module Checked =\n        let int (x : float) = 42\n    module Use =\n        open Operators.Checked\n        let v = int 3.0\n";
+    let proj = resolve_project(&[impl_file(src)], &env);
+    let (s, _) = at(src, "int 3.0");
+    let got = proj.file(0).resolution_at(span(s, 3));
+    assert!(
+        matches!(got, Some(Resolution::Deferred(_)) | None),
+        "got {got:?}"
+    );
+}

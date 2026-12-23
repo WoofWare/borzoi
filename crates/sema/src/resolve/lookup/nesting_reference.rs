@@ -85,6 +85,15 @@ impl Census {
 }
 
 impl Resolver<'_> {
+    /// Whether `path` names the module the walk is in, or a module enclosing
+    /// it, outside a `rec` block: such a module is not in scope by that name
+    /// inside its own body.
+    fn names_a_module_being_defined(&self, path: &[String]) -> bool {
+        !self.scope.recursive_module_active
+            && path.len() > self.lexical.namespace_depth
+            && self.lexical.container_path.starts_with(path)
+    }
+
     /// Whether `prefix + [head]` is a module that could contest a dotted head.
     fn reference_is_contesting_module(&self, path: &[String]) -> bool {
         self.index
@@ -214,21 +223,35 @@ impl Resolver<'_> {
                 full.extend_from_slice(rest);
                 out.push((full, false));
             }
-            for prefix in self.scope.open_shortening_prefixes.iter().rev() {
-                for auto in self.auto_open_shortening_prefixes(prefix) {
-                    let mut full = auto;
+            let shortening = |implicit: bool, out: &mut Vec<(Vec<String>, bool)>| {
+                for prefix in self.scope.open_shortening_prefixes.iter().rev() {
+                    if prefix.implicit != implicit {
+                        continue;
+                    }
+                    for auto in self.auto_open_shortening_prefixes(prefix) {
+                        let mut full = auto;
+                        full.extend_from_slice(written);
+                        out.push((full, false));
+                    }
+                    let mut full = prefix.path.clone();
                     full.extend_from_slice(written);
-                    out.push((full, false));
+                    out.push((full, true));
                 }
-                let mut full = prefix.path.clone();
-                full.extend_from_slice(written);
-                out.push((full, true));
-            }
+            };
+            shortening(false, &mut out);
             for k in self.implicitly_open_container_lens().rev() {
                 let mut full = self.lexical.container_path[..k].to_vec();
+                let head = full
+                    .iter()
+                    .chain(&written[..1])
+                    .cloned()
+                    .collect::<Vec<_>>();
                 full.extend_from_slice(written);
-                out.push((full, k == self.lexical.namespace_depth));
+                if !self.names_a_module_being_defined(&head) {
+                    out.push((full, k == self.lexical.namespace_depth));
+                }
             }
+            shortening(true, &mut out);
         }
         out.push((written.to_vec(), true));
         out

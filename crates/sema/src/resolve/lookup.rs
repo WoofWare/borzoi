@@ -974,9 +974,10 @@ impl<'a> Resolver<'a> {
     ///    in `module Outer.Client` → `Outer.Client.Inner` undefined; a relative
     ///    `open` reaches only the current namespace's immediate child, with an
     ///    FS0893 partial-path warning, and the root — never an ancestor, FS0039);
-    /// 3. the **root** path as written.
+    /// 3. the **implicit opens**, latest first;
+    /// 4. the **root** path as written.
     ///
-    /// `rooted` (a `global.`-qualified open) keeps only tier 3. Returning *all*
+    /// `rooted` (a `global.`-qualified open) keeps only the root. Returning *all*
     /// readings (not a single canonical one) matches FCS's name environment: a
     /// later chained open keeps the relative reading higher **and** still
     /// reaches a root-only namespace. A project reading resolves no assembly
@@ -1084,19 +1085,36 @@ impl<'a> Resolver<'a> {
             // Each opened container also lends the `[<AutoOpen>]` modules it
             // folds as prefixes, ahead of the container itself
             // ([`Self::auto_open_shortening_prefixes`]); a module cannot hold a
-            // namespace, so no namespace is reachable at one of those.
-            for prefix in self.scope.open_shortening_prefixes.iter().rev() {
-                for auto in self.auto_open_shortening_prefixes(prefix) {
-                    let mut full = auto;
+            // namespace, so no namespace is reachable at one of those. The
+            // implicit opens come after the enclosing containers (tier 3):
+            // FCS enters those after every imported assembly, so they are
+            // newer.
+            let shortening = |implicit: bool, paths: &mut Vec<(Vec<String>, bool)>| {
+                for prefix in self
+                    .scope
+                    .open_shortening_prefixes
+                    .iter()
+                    .rev()
+                    .filter(|p| p.implicit == implicit)
+                {
+                    for auto in self.auto_open_shortening_prefixes(prefix) {
+                        let mut full = auto;
+                        full.extend_from_slice(written);
+                        paths.push((full, false));
+                    }
+                    let mut full = prefix.path.clone();
                     full.extend_from_slice(written);
-                    paths.push((full, false));
+                    paths.push((full, true));
                 }
-                let mut full = prefix.path.clone();
-                full.extend_from_slice(written);
-                paths.push((full, true));
-            }
+            };
+            shortening(false, &mut paths);
             // Tier 2 — implicit relative resolution, innermost first; namespaces
-            // are reachable only at the enclosing-namespace base.
+            // are reachable only at the enclosing-namespace base. A candidate
+            // whose head names the module being defined, or one enclosing it,
+            // is not in scope by that name inside its own body outside a `rec`
+            // block (`open Checked` inside `module Checked`, and `open
+            // Operators.Checked` inside `module Operators`, open FSharp.Core's
+            // `Operators.Checked` only), so it is left out.
             let modules = self.project_module_completions(written);
             let reach = self.assembly_open_reach();
             for k in self.implicitly_open_container_lens().rev() {
@@ -1104,20 +1122,58 @@ impl<'a> Resolver<'a> {
                     || k == self.lexical.namespace_depth
                     || modules.binary_search(&k).is_ok()
                 {
-                    let mut full = self.lexical.container_path[..k].to_vec();
-                    full.extend_from_slice(written);
-                    paths.push((full, k == self.lexical.namespace_depth));
+                    if !self.reads_a_module_being_defined(k, written) {
+                        let mut full = self.lexical.container_path[..k].to_vec();
+                        full.extend_from_slice(written);
+                        paths.push((full, k == self.lexical.namespace_depth));
+                    }
                 } else {
                     unnamed_beyond = Some(reach);
                 }
             }
+            // Tier 3 — the implicit opens, latest first.
+            shortening(true, &mut paths);
         }
-        // Tier 3 — the as-written root, kept *in addition* to any relative match.
+        // Tier 4 — the as-written root, kept *in addition* to any relative match.
         paths.push((written.to_vec(), true));
         OpenTierCandidates {
             paths,
             unnamed_beyond,
         }
+    }
+
+    /// Whether `open <written>` would read, through an enclosing container, a
+    /// candidate whose head is the module being defined
+    /// ([`Self::reads_a_module_being_defined`]) at a path a referenced
+    /// assembly may also hold. The shortening walk leaves
+    /// that candidate out, and with it the assembly's half, which FCS does
+    /// open; so the `open` goes opaque instead of losing it.
+    pub(super) fn open_names_a_module_being_defined_beside_an_assembly_half(
+        &self,
+        written: &[String],
+        rooted: bool,
+    ) -> bool {
+        !rooted
+            && self.implicitly_open_container_lens().any(|k| {
+                self.reads_a_module_being_defined(k, written) && {
+                    let mut full = self.lexical.container_path[..k].to_vec();
+                    full.extend_from_slice(written);
+                    !self.assemblies_provably_lack_module_path(&full)
+                }
+            })
+    }
+
+    /// Whether `written` read under the enclosing container
+    /// `container_path[..k]` has as its head the module the walk is in, or a
+    /// module enclosing it, outside a `rec` block: FCS looks the head up
+    /// first, and such a module is not in scope by that name inside its own
+    /// body.
+    pub(super) fn reads_a_module_being_defined(&self, k: usize, written: &[String]) -> bool {
+        let path = &self.lexical.container_path;
+        !self.scope.recursive_module_active
+            && k >= self.lexical.namespace_depth
+            && k < path.len()
+            && written.first() == Some(&path[k])
     }
 
     /// Whether `open <written>`, whose interpretations are `interps`, names a

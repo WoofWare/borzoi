@@ -1212,7 +1212,7 @@ impl<'a> Resolver<'a> {
                     // lower-tier interpretations we *can* see must not be applied as
                     // definite targets: go opaque instead (defer, never a wrong target).
                     // A `global.`-rooted open cannot be shortened through *any* prefix
-                    // (tier 3 only), so an incomplete prefix cannot hide a higher-priority
+                    // (the root only), so an incomplete prefix cannot hide a higher-priority
                     // reading of it — the veto must not fire, or opening an incomplete
                     // module would make every later rooted open opaque (round 10).
                     //
@@ -1242,7 +1242,10 @@ impl<'a> Resolver<'a> {
                     // like the incomplete-prefix veto. Candidates that did
                     // yield an interpretation are handled per-group below.
                     let names_uncovered_dropped_path = !path.is_empty()
-                        && self.open_names_an_uncovered_dropped_path(&path, rooted, &interps);
+                        && (self.open_names_an_uncovered_dropped_path(&path, rooted, &interps)
+                            || self.open_names_a_module_being_defined_beside_an_assembly_half(
+                                &path, rooted,
+                            ));
                     if names_uncovered_dropped_path {
                         self.scope.opacity.raise_value();
                         self.scope.open_generation += 1;
