@@ -1541,7 +1541,7 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     } else {
                         None
                     };
-                    for (version, code, ours) in msbuild_rejects(&fixture) {
+                    for (version, code, ours, not_entered) in msbuild_rejects(&fixture) {
                         if code.as_deref() != predicted {
                             failures.push(format!(
                                 "{:?} in the {side}, on {item}: MSBuild {version} gives \
@@ -1559,9 +1559,11 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                             ));
                         }
                         // Outside the grammar the walk withdraws the
-                        // project, not the compile order alone: a pin of
-                        // what it answers today, whatever MSBuild does.
-                        if !in_sdk && !in_grammar && ours.is_none() {
+                        // project, or does not enter a file the loader port
+                        // is not sure MSBuild accepts, not the compile order
+                        // alone: a pin of what it answers today, whatever
+                        // MSBuild does.
+                        if !in_sdk && !in_grammar && ours.is_none() && !not_entered {
                             failures.push(format!(
                                 "{:?} in the project, on {item}: SDK {version}'s walk \
                                  declines the order and does not withdraw the \
@@ -1673,7 +1675,7 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
                                 );
                                 let fixture = project_fixture(&body);
                                 fixtures += 1;
-                                for (version, code, ours) in msbuild_rejects(&fixture) {
+                                for (version, code, ours, _) in msbuild_rejects(&fixture) {
                                     if code.is_none() && ours == Some(RejectionCertainty::Certain) {
                                         failures.push(format!(
                                             "MSBuild {version} evaluates it, and the walk claims \
@@ -1746,7 +1748,7 @@ fn a_metadata_read_may_complete_a_property_expression() {
     ));
     let failed = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
     assert!(failed.is_empty(), "{failed:?}");
-    for (version, code, _) in msbuild_rejects(&fixture) {
+    for (version, code, _, _) in msbuild_rejects(&fixture) {
         assert_eq!(
             code.as_deref(),
             Some(EVALUATION_ERROR),

@@ -1425,6 +1425,12 @@ fn structural_package_reference_uncertainty_message(
         StructuralPackageReferenceUncertainty::UnsupportedChoose => {
             "unsupported <Choose> may hide dependency items".to_string()
         }
+        StructuralPackageReferenceUncertainty::FileNotEntered { file } => {
+            format!(
+                "{} was not entered and may hide dependency items",
+                file.display()
+            )
+        }
     }
 }
 

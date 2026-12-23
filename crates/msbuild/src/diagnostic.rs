@@ -580,6 +580,11 @@ pub enum StructuralCompileItemUncertainty {
     /// `<ProjectReference>` mutations: always when the file's identity was in
     /// doubt, else only when the file the walk doubted declares some.
     DirectoryBuildImportUndecided { project: String, references: bool },
+    /// A file the walk did not enter, because the loader port is not sure
+    /// MSBuild accepts it: MSBuild may refuse it, or load it and skip what the
+    /// walk would read (an element under a namespace prefix, under a parse
+    /// configuration), or keep whitespace the walk does not model.
+    FileNotEntered { file: PathBuf },
 }
 
 impl StructuralCompileItemUncertainty {
@@ -740,6 +745,9 @@ pub enum StructuralPackageReferenceUncertainty {
     /// package-affecting item in a still-possible branch, or one MSBuild would
     /// refuse to load.
     UnsupportedChoose,
+    /// A file the walk did not enter, as
+    /// [`StructuralCompileItemUncertainty::FileNotEntered`] says.
+    FileNotEntered { file: PathBuf },
 }
 
 /// Which MSBuild-implicit file was discovered. The three are distinct

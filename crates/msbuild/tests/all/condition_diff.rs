@@ -1252,6 +1252,10 @@ enum RowVerdict {
     /// does, claims it may reject: a decline, which makes no claim, pinned so
     /// that its closing shows.
     Withdraws,
+    /// MSBuild evaluates it, and the walk does not enter the file, as the
+    /// loader port is not sure MSBuild accepts it (a root that keeps
+    /// whitespace): no rejection, no value, and the file is hidden content.
+    NotEntered,
 }
 
 /// Where the build evaluates `xml`, which design-time evaluation rejects, a
@@ -1325,6 +1329,14 @@ fn grade_rows_against_design_time(rows: Vec<(String, RowVerdict)>) {
                 Some(borzoi_msbuild::RejectionCertainty::Possible),
                 "MSBuild evaluates, and the walk's decline moved: {xml}"
             ),
+            RowVerdict::NotEntered => {
+                assert_eq!(parsed.rejection, None, "{xml}");
+                assert_eq!(parsed.property("After").value(), None, "{xml}");
+                assert!(
+                    format!("{:?}", parsed.hidden_content).contains("FileNotEntered"),
+                    "MSBuild evaluates, and the walk's decline moved: {xml}"
+                );
+            }
         }
     }
 }
@@ -1424,7 +1436,7 @@ fn unread_texts_are_judged_as_msbuild_reads_them() {
             "<Project InitialTargets=\"a>b\" xml:space=\"preserve\"><PropertyGroup>\
              <R><![CDATA[$]]><a> </a>([MSBuild]::VersionEquals('bad','1'))</R></PropertyGroup>"
                 .to_owned(),
-            RowVerdict::Withdraws,
+            RowVerdict::NotEntered,
         ),
     ];
     grade_rows_against_design_time(rows);

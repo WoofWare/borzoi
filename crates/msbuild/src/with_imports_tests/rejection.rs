@@ -1331,6 +1331,29 @@ fn a_file_msbuild_refuses_at_load_time_rejects_where_it_is_imported() {
     assert_withdrawn(&parse_file(&project_path), &["Before", "After"]);
 }
 
+/// Whether the walk did not enter the entry project, whose load the port is
+/// not sure of (`rejection::judge_load_time`): it claims no rejection, and
+/// serves none of `names` nor any facet.
+fn assert_not_entered(parsed: &ParsedProject, names: &[&str]) {
+    assert_eq!(parsed.rejection, None, "{:#?}", parsed.diagnostics);
+    for name in names {
+        let read = parsed.property(name);
+        assert!(!read.is_exact(), "{name} reads {read:?}");
+    }
+    assert!(parsed.items_uncertain);
+    assert!(parsed.define_constants_uncertain);
+    assert!(parsed.project_references_uncertain);
+    assert!(parsed.package_references_uncertain);
+    assert!(
+        matches!(
+            &parsed.hidden_content,
+            Some(crate::UntrustedCause::Unentered(what)) if what.contains("FileNotEntered")
+        ),
+        "{:?}",
+        parsed.hidden_content
+    );
+}
+
 #[test]
 fn a_rule_a_parse_configuration_may_relax_is_claimed_only_where_none_can_apply() {
     // MSB4066. A newer MSBuild skips the attribute when a parse configuration
@@ -1342,10 +1365,12 @@ fn a_rule_a_parse_configuration_may_relax_is_claimed_only_where_none_can_apply()
         &parse_file(&project(&tmp, relaxable, &[])),
         &["Before", "After"],
     );
+    // Where one may apply, the port is not sure MSBuild refuses the file, so
+    // the walk does not enter it ([`assert_not_entered`]).
     for config in ["proj/Directory.Parse.config", "Directory.Parse.config"] {
         let tmp = TempDir::new().unwrap();
         let project_path = project(&tmp, relaxable, &[(config, "<ParseConfig />")]);
-        assert_withdrawn(&parse_file(&project_path), &["Before", "After"]);
+        assert_not_entered(&parse_file(&project_path), &["Before", "After"]);
     }
     let tmp = TempDir::new().unwrap();
     let project_path = project(&tmp, relaxable, &[]);
@@ -1359,7 +1384,7 @@ fn a_rule_a_parse_configuration_may_relax_is_claimed_only_where_none_can_apply()
         HashMap::new(),
         environment,
     );
-    assert_withdrawn(&parsed, &["Before", "After"]);
+    assert_not_entered(&parsed, &["Before", "After"]);
     // A rule no configuration relaxes, beside it, is claimed anyway.
     let tmp = TempDir::new().unwrap();
     let project_path = project(
@@ -2991,6 +3016,94 @@ fn a_task_body_under_xml_space_is_no_certain_rejection() {
             Some(RejectionCertainty::Certain),
             "{body}: {:#?}",
             parsed.rejection
+        );
+    }
+}
+
+/// A file whose first violation the loader port is not sure of is content the
+/// walk does not enter (#1128). With a parse configuration beside the
+/// project, an MSBuild that ignores the configuration refuses each of these
+/// files (MSB4067 or MSB4068), and one that reads it skips the prefixed
+/// element, which the walk, reading elements by local name, would evaluate.
+/// So nothing in the file is served, no rejection is claimed, and the hidden
+/// content names the file: for the entry project and for an imported file,
+/// through both walkers (the pure walker cannot look for a configuration, so
+/// for it one may apply anyway). Checked with the rejection judgement
+/// switched off, the walk that will ship.
+#[test]
+fn a_file_the_port_is_unsure_of_is_not_entered() {
+    let files = [
+        "<Project xmlns:ext=\"urn:x\"><ext:PropertyGroup><P>wrong</P></ext:PropertyGroup>\
+         <PropertyGroup><After>1</After></PropertyGroup></Project>",
+        "<Project xmlns:ext=\"urn:x\" xml:space=\"preserve\"><ext:ItemGroup><Compile Include=\"wrong.fs\"/></ext:ItemGroup>\
+         <ItemGroup><Compile Include=\"a.fs\"/></ItemGroup></Project>",
+    ];
+    let not_entered = |parsed: &ParsedProject, file: &Path, names: &[&str], what: &str| {
+        assert_eq!(parsed.rejection, None, "{what}: {:#?}", parsed.diagnostics);
+        assert!(parsed.is_partial, "{what}");
+        for name in names {
+            let read = parsed.property(name);
+            assert!(!read.is_exact(), "{what}: {name} reads {read:?}");
+        }
+        assert!(parsed.items_uncertain, "{what}");
+        assert!(
+            parsed
+                .items
+                .iter()
+                .all(|item| !item.include.ends_with("wrong.fs")),
+            "{what}: {:?}",
+            paths_of(&parsed.items)
+        );
+        assert!(parsed.define_constants_uncertain, "{what}");
+        assert!(parsed.project_references_uncertain, "{what}");
+        assert!(parsed.package_references_uncertain, "{what}");
+        let hidden = format!("{:?}", parsed.hidden_content);
+        assert!(
+            hidden.contains("FileNotEntered")
+                && hidden.contains(file.file_name().unwrap().to_str().unwrap()),
+            "{what}: {hidden}"
+        );
+    };
+    for text in files {
+        // The entry project.
+        let tmp = TempDir::new().unwrap();
+        write_at(tmp.path(), "proj/Directory.Parse.config", "<ParseConfig />");
+        let project_path = write_at(tmp.path(), "proj/p.fsproj", text);
+        let project_path = canon(&project_path);
+        let parsed = crate::test_support::without_judged_rejections(|| parse_file(&project_path));
+        not_entered(
+            &parsed,
+            &project_path,
+            &["P", "After"],
+            &format!("entry, imports: {text}"),
+        );
+        let pure = crate::test_support::without_judged_rejections(|| {
+            parse_fsproj(
+                &crate::ProjectFile::buffer(&project_path, text)
+                    .expect("a project path spelt as its full path"),
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .unwrap()
+        });
+        not_entered(
+            &pure,
+            &project_path,
+            &["P", "After"],
+            &format!("entry, pure: {text}"),
+        );
+        // An imported file. The entry project's own `After`, written after
+        // the import, is served; its `Before` the file may rewrite.
+        let tmp = TempDir::new().unwrap();
+        write_at(tmp.path(), "proj/Directory.Parse.config", "<ParseConfig />");
+        let imported = write_at(tmp.path(), "proj/unsure.props", text);
+        let project_path = project(&tmp, "  <Import Project=\"unsure.props\" />", &[]);
+        let parsed = crate::test_support::without_judged_rejections(|| parse_file(&project_path));
+        not_entered(&parsed, &imported, &["P"], &format!("imported: {text}"));
+        assert_eq!(
+            parsed.property("After"),
+            PropertyRead::Value("1".to_owned()),
+            "imported: {text}"
         );
     }
 }

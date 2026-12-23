@@ -1361,7 +1361,8 @@ fn attributes_no_rule_judges_are_expanded_once() {
 /// loader reads by its name as written (`ext:Task` is no `Task`). Skipped,
 /// the task has no child, needs no task factory, and has no body whose
 /// `Evaluate` it reads, so the walk claims neither the loader's refusal nor
-/// the registration's for certain. SDK 10 reads no such file, and rejects.
+/// the registration's: the loader port is not sure MSBuild accepts the file,
+/// so the walk does not enter it. SDK 10 reads no such file, and rejects.
 #[test]
 fn a_child_a_parse_configuration_may_skip_needs_no_certain_factory() {
     let mut oracle = Oracle::spawn();
@@ -1395,12 +1396,13 @@ fn a_child_a_parse_configuration_may_skip_needs_no_certain_factory() {
             None,
         )
         .expect("well-formed");
-        let rejection = parsed.rejection.expect("the walk claims the rejection");
-        assert_eq!(
-            rejection.certainty,
-            RejectionCertainty::Possible,
-            "{xml}\n{rejection:#?}"
+        assert_eq!(parsed.rejection, None, "{xml}");
+        assert!(
+            format!("{:?}", parsed.hidden_content).contains("FileNotEntered"),
+            "{xml}\n{:?}",
+            parsed.hidden_content
         );
+        assert_eq!(parsed.property("After").value(), None, "{xml}");
     }
 }
 
