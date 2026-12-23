@@ -997,9 +997,13 @@ struct Pin {
 }
 
 /// The `global.json` each stray name is graded under: none that pins, an
-/// exact pin, two roll-forwards that span the stray bases, and an exact pin
-/// that only a case-insensitive match finds (which discovery declines).
-const PINS: [Pin; 5] = [
+/// exact pin, two roll-forwards that span the stray bases, an exact pin
+/// that only a case-insensitive match finds (which discovery declines), an
+/// exact lower-case prerelease pin, which an upper-case stray directory
+/// matches on a case-insensitive volume (so the directory side of the case
+/// rule is graded), and a prerelease pin whose numeric identifier the host
+/// wraps modulo 2³² (#1269; discovery declines it).
+const PINS: [Pin; 7] = [
     Pin {
         text: "{}",
         modelled: true,
@@ -1020,6 +1024,14 @@ const PINS: [Pin; 5] = [
     // directory, which a case-insensitive volume finds.
     Pin {
         text: r#"{"sdk":{"version":"11.0.100-RC.10","rollForward":"disable"}}"#,
+        modelled: false,
+    },
+    Pin {
+        text: r#"{"sdk":{"version":"11.0.100-rc.1","rollForward":"disable"}}"#,
+        modelled: true,
+    },
+    Pin {
+        text: r#"{"sdk":{"version":"11.0.100-rc.4294967297","rollForward":"latestPatch"}}"#,
         modelled: false,
     },
 ];
@@ -1095,15 +1107,17 @@ fn forging_names() -> Vec<String> {
 
 /// The SDK directory hostfxr runs is the one we select, over the small grid
 /// of [`grade_directory_names`]: the highest base's spellings, with a
-/// `dotnet.dll` and without, under no pin and under the pin a case variant
-/// alone matches. The whole grid is [`every_stray_sdk_directory_is_graded`].
+/// `dotnet.dll` and without, under no pin, under the pin a case variant
+/// alone matches, and under the lower-case prerelease pin an upper-case
+/// stray matches on a case-insensitive volume. The whole grid is
+/// [`every_stray_sdk_directory_is_graded`].
 #[test]
 fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
-    grade_directory_names(&["11.0.100"], &[PINS[0], PINS[4]]);
+    grade_directory_names(&["11.0.100"], &[PINS[0], PINS[4], PINS[5]]);
 }
 
 /// [`the_sdk_directory_hostfxr_runs_is_the_one_we_select`] over every base of
-/// [`STRAY_BASES`] and every pin of [`PINS`]: two thousand host launches, so
+/// [`STRAY_BASES`] and every pin of [`PINS`]: about four thousand host launches, so
 /// ignored by `cargo test` and run by the crate's CI sweep
 /// (`tools/ci/corpus-sweeps.sh msbuild-corpus`).
 #[test]
