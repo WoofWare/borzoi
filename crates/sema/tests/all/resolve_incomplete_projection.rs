@@ -47,7 +47,7 @@ use crate::common::full_bcl_env;
 /// Each is checked to produce an assembly reading under a complete projection
 /// before its incomplete half is believed, so a source that quietly stops
 /// resolving takes the sweep down with it rather than passing vacuously.
-const ASSEMBLY_READING_SOURCES: &[&str] = &[
+pub(crate) const ASSEMBLY_READING_SOURCES: &[&str] = &[
     // A type-position path, recorded per segment.
     "module M\nlet f (x : System.String) = x\n",
     // A nested namespace, so more than one qualifier segment is walked.
@@ -250,7 +250,7 @@ fn published(
 /// Sources whose types owe the referenced assemblies nothing — literals and the
 /// shapes built out of them. The seal must not cost these, so the sweep above
 /// carries them alongside the assembly-reaching ones.
-const ASSEMBLY_FREE_SOURCES: &[&str] = &[
+pub(crate) const ASSEMBLY_FREE_SOURCES: &[&str] = &[
     "module M\nlet n = 1\n",
     "module M\nlet s = \"hi\"\n",
     "module M\nlet p = (1, \"hi\")\n",
