@@ -7463,3 +7463,101 @@ fn a_qualified_pair_beside_a_second_type_of_the_name_names_neither() {
         rf.resolution_at(at(src, "Lib.H.C"))
     );
 }
+
+/// The modules a manifest `[<assembly: AutoOpen>]` names put their values in
+/// bare scope in every file. A name two such surfaces supply — two named
+/// modules, a named module and an `[<AutoOpen>]` module of an implicitly
+/// opened namespace, or a named module and a namespace's class — is applied
+/// in reference order, which sema does not model, so it declines; so does a
+/// name the module's own `[<AutoOpen>]` child redefines, which FCS folds
+/// after it. A name only one supplies commits.
+#[test]
+fn manifest_auto_open_module_values_commit_only_when_uncontested() {
+    let calc = fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == vec!["Demo".to_string()] && e.name == "Calc")
+        .expect("Demo.Calc in fixture");
+    let method_tpl = calc
+        .members
+        .iter()
+        .find_map(|m| match m {
+            Member::Method(mm) => Some(mm.clone()),
+            _ => None,
+        })
+        .expect("a method in Demo.Calc");
+    let value = |name: &str| {
+        let mut v = method_tpl.clone();
+        v.name = name.to_string();
+        v.source_name = Some(name.to_string());
+        v.module_value = Some(ModuleValue { is_mutable: false });
+        Member::Method(v)
+    };
+    let module = |namespace: &str, name: &str, values: &[&str], auto_open: bool| {
+        let mut m = calc.clone();
+        m.namespace = namespace.split('.').map(str::to_string).collect();
+        m.name = name.to_string();
+        m.kind = EntityKind::Module;
+        m.is_auto_open = auto_open;
+        m.members = values.iter().map(|v| value(v)).collect();
+        m.nested_types = vec![];
+        m
+    };
+    // `ModA` redefines `Dup` in an `[<AutoOpen>]` child, which FCS folds
+    // after the parent's values; `Opened` declares a class `Typed`.
+    let mut with_child = module("Ns", "ModA", &["Solo", "Shared", "AlsoInNs", "Dup"], false);
+    let mut child = module("Ns", "Child", &["Dup"], true);
+    child.namespace = Vec::new();
+    with_child.nested_types = vec![child];
+    let mut typed = calc.clone();
+    typed.namespace = vec!["Opened".to_string()];
+    typed.name = "Typed".to_string();
+    typed.kind = EntityKind::Class;
+    typed.nested_types = vec![];
+    let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
+        borzoi_sema::AssemblyProjectionInput {
+            existence: borzoi_sema::ExistenceInput::Synthetic,
+            path: std::path::PathBuf::from("Test.dll"),
+            roots: vec![
+                with_child,
+                module("Ns", "ModB", &["Shared", "Typed"], false),
+                module("Opened", "NsAuto", &["AlsoInNs"], true),
+                typed,
+            ],
+            abbreviation_visibility: AbbreviationVisibility::Modelled,
+            extension_index_unknowable: false,
+            signature_non_authoritative: false,
+            auto_opens: vec![
+                "Ns.ModA".to_string(),
+                "Ns.ModB".to_string(),
+                "Opened".to_string(),
+            ],
+            manifest_identity: None,
+            type_forwarders: Vec::new(),
+            doc_id_dialect: None,
+            has_assembly_references: None,
+            qualified_names: None,
+        },
+    ]);
+    let mod_a = env
+        .lookup_type(&["Ns".to_string()], "ModA", 0)
+        .expect("Ns.ModA");
+    let src =
+        "module P\nlet a = Solo\nlet b = Shared\nlet c = AlsoInNs\nlet d = Dup\nlet e = Typed\n";
+    let rf = resolve(src, &env);
+    assert_eq!(
+        rf.resolution_at(at(src, "Solo")),
+        Some(Resolution::Member {
+            parent: mod_a,
+            idx: env.member(mod_a, "Solo").expect("ModA.Solo"),
+        }),
+        "a value only one implicit surface supplies commits"
+    );
+    for name in ["Shared", "AlsoInNs", "Dup", "Typed"] {
+        let res = rf.resolution_at(at(src, name));
+        assert!(
+            !matches!(res, Some(Resolution::Member { .. })),
+            "`{name}`, which another surface or an auto-open child supplies, declines — \
+             got {res:?}"
+        );
+    }
+}

@@ -218,22 +218,10 @@ const OPS: &[Op] = &[
     op("<|", Sort::IntFn, Sort::Int, Sort::Int, Expect::Typed),
     op(">>", Sort::IntFn, Sort::IntFn, Sort::IntFn, Expect::Typed),
     op("<<", Sort::IntFn, Sort::IntFn, Sort::IntFn, Expect::Typed),
-    // `LanguagePrimitives.IntrinsicOperators`, an auto-open the resolver does
-    // not fold, so the token resolves to nothing.
-    op(
-        "&&",
-        Sort::Bool,
-        Sort::Bool,
-        Sort::Bool,
-        Expect::Declined(OperatorGap::Unresolved),
-    ),
-    op(
-        "||",
-        Sort::Bool,
-        Sort::Bool,
-        Sort::Bool,
-        Expect::Declined(OperatorGap::Unresolved),
-    ),
+    // `LanguagePrimitives.IntrinsicOperators`, a module FSharp.Core's
+    // manifest auto-opens, whose values the implicit seed puts in scope.
+    op("&&", Sort::Bool, Sort::Bool, Sort::Bool, Expect::Typed),
+    op("||", Sort::Bool, Sort::Bool, Sort::Bool, Expect::Typed),
     // In-file operators ([`HEADER`]): an application of their definition,
     // whose result their annotations fix.
     op("+.", Sort::Int, Sort::Int, Sort::Int, Expect::Typed),

@@ -641,6 +641,60 @@ pub struct OpenFoldName {
     pub from_type: Option<EntityHandle>,
 }
 
+/// The surfaces F# makes bare-visible with no source `open`
+/// ([`AssemblyEnv::implicit_surfaces`]), and whether any of them hides names.
+#[derive(Debug, Clone)]
+pub(crate) struct ImplicitSurfaces {
+    pub(crate) surfaces: Vec<ImplicitSurface>,
+    /// Whether some surface could hold a name it cannot list: name-unknown
+    /// residue, an uncertain namespace (a dropped type, an unknowable
+    /// abbreviation), or an auto-open list the env could not read.
+    hidden: bool,
+}
+
+/// One of [`ImplicitSurfaces`].
+#[derive(Debug, Clone)]
+pub(crate) struct ImplicitSurface {
+    pub(crate) surface: OpenFoldSurface,
+    pub(crate) origin: ImplicitOrigin,
+    /// Whether the surface's namespace is uncertain.
+    uncertain: bool,
+}
+
+/// Where an [`ImplicitSurface`] comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImplicitOrigin {
+    /// An implicitly opened namespace (`Microsoft.FSharp.Core`).
+    Namespace,
+    /// A contested auto-open, or the root namespace.
+    ContestedOrRoot,
+    /// An effectively public module a manifest `[<assembly: AutoOpen>]`
+    /// names (`LanguagePrimitives.IntrinsicOperators`).
+    ManifestModule(EntityHandle),
+}
+
+impl ImplicitSurfaces {
+    /// Why an entry `name` of surface `i` must decline rather than commit, if
+    /// it must: some surface hides names, one of which could be this one
+    /// ([`DeclineCause::OpenFoldResidue`]), or another surface lists the name
+    /// too, and which of the two FCS applies last is reference order
+    /// ([`DeclineCause::OpenFoldCollision`]). A same-named entry of the
+    /// entry's own surface is ordered by the fold itself. `with_types` counts
+    /// another surface's constructible type of the name
+    /// ([`OpenFoldSurface::contestant_names`]) as listing it.
+    pub(crate) fn decline(&self, i: usize, name: &str, with_types: bool) -> Option<DeclineCause> {
+        if self.hidden {
+            return Some(DeclineCause::OpenFoldResidue);
+        }
+        let collides = self.surfaces.iter().enumerate().any(|(j, other)| {
+            j != i
+                && (other.surface.entries.iter().any(|f| f.name == name)
+                    || with_types && other.surface.contestant_names.iter().any(|t| t == name))
+        });
+        collides.then_some(DeclineCause::OpenFoldCollision)
+    }
+}
+
 impl OpenFoldName {
     /// Whether this entry is a case of a union (and not an exception
     /// constructor or an active-pattern tag), whatever its target.
@@ -1098,9 +1152,11 @@ pub struct AssemblyEnv {
     /// resolved but never recorded: FCS opens its pickled module contents,
     /// which are empty, so the attribute imports nothing (a non-authoritative
     /// type-shaped target IS recorded — imported through IL, its module
-    /// contents are its nested types). Their **operators** are unmodelled and their
-    /// nested *values* are deliberately not made bare-resolvable, but FCS still
-    /// brings their **extension members** into method-call scope — so the OV-6
+    /// contents are its nested types). An effectively public authoritative
+    /// module's public, non-extension values enter bare scope with the
+    /// implicit seed, each declined where another implicit surface could be
+    /// ordered against it ([`Self::implicit_surfaces`]). FCS also brings
+    /// their **extension members** into method-call scope — so the OV-6
     /// extension-absence gate ([`Self::extension_named_in_scope`]) treats their
     /// presence as an extension surface and defers, lest it falsely prove an
     /// intrinsic overload's name absent.
@@ -2155,16 +2211,14 @@ impl AssemblyEnv {
     ///   (deferrals where FCS resolves, never a new wrong resolution).
     ///   Assembly-scoped namespace opens are the follow-up slice that lifts
     ///   this.
-    /// - **Module/type-shaped paths are dropped** (narrowing 2): FCS opens
-    ///   a module path like a module (that is how `IntrinsicOperators` /
-    ///   `TaskBuilderExtensions.*Priority` work), but those modules' surface
-    ///   is operators (not resolved until the A4/S4 demangle slice) and
-    ///   *extension members*, which F# never makes bare-resolvable — and the
-    ///   resolver's open-type machinery cannot yet tell an extension static
-    ///   from a plain one (a generic F#-native extension member carries no
-    ///   flag in the model). Opening them would make bare `Bind`/`Source`
-    ///   wrongly resolve (a D5 soundness violation); skipping them only costs
-    ///   deferrals. Revisit with A4/S4.
+    /// - **Module/type-shaped paths are not namespace opens**: FCS opens a
+    ///   module path like a module (that is how `IntrinsicOperators` /
+    ///   `TaskBuilderExtensions.*Priority` work). They are kept in
+    ///   [`Self::auto_open_module_handles`], from which the implicit seed
+    ///   puts an authoritative module's public values in bare scope. Its
+    ///   *extension members*, which F# never makes bare-resolvable (bare
+    ///   `Bind`), are not among them: [`Self::open_static_entries`] leaves
+    ///   them out.
     fn record_assembly_auto_opens(&mut self, per_assembly: Vec<(AssemblyId, String, Vec<String>)>) {
         for (contributor, identity_name, raw) in per_assembly {
             let fslib_prepend = if identity_name == "FSharp.Core" {
@@ -2195,9 +2249,9 @@ impl AssemblyEnv {
                     if !self.manifest_target_records_surface(handle) {
                         continue;
                     }
-                    // Module-shaped: dropped from the namespace opens (its
-                    // bare values are not made resolvable), but retained here so the
-                    // OV-6 extension-absence gate can fold its extension members.
+                    // Module-shaped: not a namespace open, but retained here
+                    // for the implicit seed's values and so the OV-6
+                    // extension-absence gate can fold its extension members.
                     self.auto_open_module_handles
                         .push((handle, effectively_public));
                     continue;
@@ -3703,11 +3757,16 @@ impl AssemblyEnv {
             .get_or_init(|| self.build_implicit_union_cases())
     }
 
-    /// Build [`Self::implicit_union_cases`].
-    fn build_implicit_union_cases(&self) -> Vec<OpenFoldName> {
-        // Every surface visible without an `open`, each with whether its own
-        // cases are among those returned, and its namespace's uncertainty.
-        let mut surfaces: Vec<(OpenFoldSurface, bool, bool)> = Vec::new();
+    /// Every surface F# makes bare-visible in every file with no source
+    /// `open`: the implicitly opened namespaces, the contested auto-opens FCS
+    /// still applies per contributor, the root namespace, and the effectively
+    /// public modules a manifest `[<assembly: AutoOpen>]` names. They are
+    /// applied at assembly import in **reference order**, which sema does not
+    /// model, so an entry of one is trusted only where
+    /// [`ImplicitSurfaces::decline`] finds no other that could be ordered
+    /// against it.
+    pub(crate) fn implicit_surfaces(&self) -> ImplicitSurfaces {
+        let mut surfaces = Vec::new();
         // An uncertain namespace hides names whether or not any of its types
         // survived to give it a surface.
         let mut uncertain_namespace = false;
@@ -3715,7 +3774,11 @@ impl AssemblyEnv {
             let uncertain = self.namespace_uncertain(&ns);
             uncertain_namespace |= uncertain;
             for s in self.open_namespace_fold_surfaces(&ns) {
-                surfaces.push((s.clone(), true, uncertain));
+                surfaces.push(ImplicitSurface {
+                    surface: s.clone(),
+                    origin: ImplicitOrigin::Namespace,
+                    uncertain,
+                });
             }
         }
         let others = self
@@ -3727,42 +3790,48 @@ impl AssemblyEnv {
             let uncertain = self.namespace_uncertain(&ns);
             uncertain_namespace |= uncertain;
             for s in self.open_namespace_fold_surfaces(&ns) {
-                surfaces.push((s.clone(), false, uncertain));
+                surfaces.push(ImplicitSurface {
+                    surface: s.clone(),
+                    origin: ImplicitOrigin::ContestedOrRoot,
+                    uncertain,
+                });
             }
         }
         for &(h, effectively_public) in &self.auto_open_module_handles {
             if effectively_public {
                 let uncertain = self.namespace_uncertain(&self.nodes[h.index()].owning_namespace);
-                surfaces.push((self.open_fold_surface(h), false, uncertain));
+                surfaces.push(ImplicitSurface {
+                    surface: self.open_fold_surface(h),
+                    origin: ImplicitOrigin::ManifestModule(h),
+                    uncertain,
+                });
             }
         }
-        let hides =
-            |s: &OpenFoldSurface, uncertain: bool| s.residue || s.residue_below_vals || uncertain;
+        let hidden = self.extension_surface_unknowable
+            || uncertain_namespace
+            || surfaces
+                .iter()
+                .any(|s| s.surface.residue || s.surface.residue_below_vals || s.uncertain);
+        ImplicitSurfaces { surfaces, hidden }
+    }
+
+    /// Build [`Self::implicit_union_cases`].
+    fn build_implicit_union_cases(&self) -> Vec<OpenFoldName> {
+        let implicit = self.implicit_surfaces();
         let mut out = Vec::new();
-        for (i, (surface, returned, uncertain)) in surfaces.iter().enumerate() {
-            if !returned {
+        for (i, s) in implicit.surfaces.iter().enumerate() {
+            if s.origin != ImplicitOrigin::Namespace {
                 continue;
             }
-            for e in surface.entries.iter().filter(|e| e.is_union_case(self)) {
-                let hidden = self.extension_surface_unknowable
-                    || uncertain_namespace
-                    || hides(surface, *uncertain)
-                    || surfaces
-                        .iter()
-                        .any(|(other, _, other_uncertain)| hides(other, *other_uncertain));
+            for e in s.surface.entries.iter().filter(|e| e.is_union_case(self)) {
                 // Another surface's constructible *type* of the name is not a
                 // collision here: it contests only expression position, where
                 // the use site asks the slot question itself
                 // (`Resolver::assembly_case_slot_contested`), and never the
                 // pattern namespace.
-                let collides = surfaces.iter().enumerate().any(|(j, (other, _, _))| {
-                    j != i && other.entries.iter().any(|f| f.name == e.name)
-                });
                 let mut case = e.clone();
-                if hidden {
-                    case.target = OpenFoldTarget::Opaque(DeclineCause::OpenFoldResidue);
-                } else if collides {
-                    case.target = OpenFoldTarget::Opaque(DeclineCause::OpenFoldCollision);
+                if let Some(cause) = implicit.decline(i, &e.name, false) {
+                    case.target = OpenFoldTarget::Opaque(cause);
                 }
                 out.push(case);
             }

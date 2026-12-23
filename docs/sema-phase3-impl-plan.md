@@ -332,11 +332,10 @@ ill-typed) × position (synth, under an annotation, as an argument, as a callee)
 agreements (all `&&` and `||` where the file opens `IntrinsicOperators`), 0
 divergences, 37.0 % → 38.2 % complete bindings.
 
-**`&&` and `||` resolve to nothing** unless `IntrinsicOperators` is opened
-explicitly: it is a module-shaped `[<AutoOpen>]` path, which the resolver does
-not fold (`AssemblyEnv::record_assembly_auto_opens`), so the token is
-`Deferred(UnboundName)` and the census records `Operator(Unresolved)`. Folding
-it is resolver work.
+**`&&` and `||` resolve with no `open`** (#50): `IntrinsicOperators` is a
+module-shaped manifest `[<AutoOpen>]` path, whose values the implicit seed puts
+in bare scope where no other surface F# opens without an `open` could be
+ordered against them (`AssemblyEnv::implicit_surfaces`).
 
 **Argument checks against a function type.** `|>`, `<|`, `>>` and `<<` fix
 their results only through an argument whose domain is a function type

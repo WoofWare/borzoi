@@ -290,9 +290,9 @@ module ManifestClosed =
 
 // A MODULE named directly by an assembly-level AutoOpen (FSharp.Core does
 // this for `LanguagePrimitives.IntrinsicOperators` and the
-// `TaskBuilderExtensions` priorities). Sema deliberately does NOT open these
-// yet: their real-world surface is operators (A4/S4) and extension members,
-// and extension-member statics must never become bare-resolvable.
+// `TaskBuilderExtensions` priorities). Sema puts its public values in bare
+// scope where no other implicit surface could be ordered against them; its
+// extension members must never become bare-resolvable.
 namespace SemaAutoOpen
 
 module DirectOps =
