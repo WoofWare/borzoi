@@ -64,7 +64,7 @@ use std::fmt;
 use std::io::{self, Read, Write};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -199,6 +199,15 @@ pub enum ChildFailure {
     /// asked — a truncated result the caller has no way to detect, so it is a
     /// failure rather than an `Output`.
     Stdin(io::Error),
+    /// The child wrote more than its output budget, in bytes, to this pipe.
+    /// It has been killed, with its process group on Unix, and reaped; none
+    /// of its output is returned.
+    TooMuchOutput {
+        /// The pipe it overfilled.
+        pipe: Pipe,
+        /// The budget it passed.
+        budget: u64,
+    },
     /// The child could not be waited for, so it may no longer be this
     /// process's: something else reaped it, and its id may be another
     /// process's. It has not been signalled.
@@ -219,6 +228,11 @@ impl fmt::Display for ChildFailure {
                 "the child stopped reading its input and exited successfully, so \
                  it only answered about part of the question: {e}"
             ),
+            ChildFailure::TooMuchOutput { pipe, budget } => write!(
+                f,
+                "the child wrote more than its budget of {budget} bytes to its {pipe}; \
+                 killed it"
+            ),
             ChildFailure::Lost(e) => write!(
                 f,
                 "the child could not be waited for, so it may no longer be ours; \
@@ -235,9 +249,35 @@ impl From<ChildFailure> for io::Error {
         match e {
             ChildFailure::Spawn(io) | ChildFailure::Stdin(io) | ChildFailure::Lost(io) => io,
             ChildFailure::Wedged { .. } => io::Error::new(io::ErrorKind::TimedOut, e.to_string()),
+            ChildFailure::TooMuchOutput { .. } => {
+                io::Error::new(io::ErrorKind::FileTooLarge, e.to_string())
+            }
         }
     }
 }
+
+/// A captured output pipe of a child.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pipe {
+    /// Its standard output.
+    Stdout,
+    /// Its standard error.
+    Stderr,
+}
+
+impl fmt::Display for Pipe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Pipe::Stdout => "standard output",
+            Pipe::Stderr => "standard error",
+        })
+    }
+}
+
+/// The output budget a [`BoundedCommand`] is given unless it sets its own:
+/// large, as a whole-project type-check's answer is, and finite, so that no
+/// child can fill this process's memory.
+pub const DEFAULT_OUTPUT_BUDGET: u64 = 1 << 30;
 
 /// Where a child's stderr goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -285,6 +325,9 @@ pub struct BoundedCommand {
     /// [`default_timeout`] when the command runs, so a command given its own
     /// bound never reads `BORZOI_CHILD_TIMEOUT_SECS`.
     timeout: Option<Duration>,
+    /// The most bytes kept of each captured pipe
+    /// ([`output_budget`](BoundedCommand::output_budget)).
+    output_budget: u64,
 }
 
 impl BoundedCommand {
@@ -295,6 +338,7 @@ impl BoundedCommand {
             stdin: Vec::new(),
             stderr: Stderr::Capture,
             timeout: None,
+            output_budget: DEFAULT_OUTPUT_BUDGET,
         }
     }
 
@@ -339,6 +383,15 @@ impl BoundedCommand {
         self
     }
 
+    /// Keep at most `bytes` of each captured pipe, in place of
+    /// [`DEFAULT_OUTPUT_BUDGET`]: a child that writes more to either is
+    /// killed and reported [`ChildFailure::TooMuchOutput`]. Exactly `bytes`
+    /// is still an answer.
+    pub fn output_budget(mut self, bytes: u64) -> Self {
+        self.output_budget = bytes;
+        self
+    }
+
     /// Run to completion, or kill the child and report [`ChildFailure::Wedged`].
     ///
     /// A non-zero exit is *success* here: the child answered, and what its answer
@@ -376,14 +429,28 @@ impl BoundedCommand {
             // child sees EOF.
             stdin.write_all(&bytes).err()
         });
-        let out_rx = in_thread_drain(child.stdout.take().expect("stdout piped"));
-        let err_rx = self
-            .stderr
-            .eq(&Stderr::Capture)
-            .then(|| in_thread_drain(child.stderr.take().expect("stderr piped")));
+        // Both drains report on one channel, so whichever wait is running
+        // (the exit poll, or either output's collection) sees a drain that
+        // gave up past the output budget: a child that ignores `SIGPIPE`
+        // would otherwise write on, unread, to the deadline.
+        let budget = self.output_budget;
+        let (drains, drained_rx) = mpsc::channel();
+        in_thread_drain(
+            child.stdout.take().expect("stdout piped"),
+            Pipe::Stdout,
+            budget,
+            drains.clone(),
+        );
+        if self.stderr == Stderr::Capture {
+            in_thread_drain(
+                child.stderr.take().expect("stderr piped"),
+                Pipe::Stderr,
+                budget,
+                drains,
+            );
+        }
 
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        let mut outputs = Outputs::default();
         let mut unwritten = None;
         let mut lost = None;
         let mut event = RunEvent::Started;
@@ -394,6 +461,9 @@ impl BoundedCommand {
                         thread::sleep(pause);
                     }
                     event = match group::exited(&mut child) {
+                        Ok(_) if let Some(pipe) = outputs.take_ready(&drained_rx) => {
+                            RunEvent::GaveUp(pipe)
+                        }
                         Ok(true) => RunEvent::Exited,
                         Ok(false) => RunEvent::Running,
                         Err(e) => {
@@ -406,13 +476,10 @@ impl BoundedCommand {
                 // a surviving descendant still holds them, so these collections
                 // stay on the clock.
                 RunStep::Collect(Collection::Stdout, wait) => {
-                    event = collected(out_rx.recv_timeout(wait).ok(), &mut stdout);
+                    event = outputs.collect(Pipe::Stdout, &drained_rx, wait);
                 }
                 RunStep::Collect(Collection::Stderr, wait) => {
-                    let rx = err_rx
-                        .as_ref()
-                        .expect("stderr is collected only when captured");
-                    event = collected(rx.recv_timeout(wait).ok(), &mut stderr);
+                    event = outputs.collect(Pipe::Stderr, &drained_rx, wait);
                 }
                 RunStep::Collect(Collection::Stdin, wait) => {
                     event = collected(writer.recv_timeout(wait).ok(), &mut unwritten);
@@ -425,6 +492,12 @@ impl BoundedCommand {
                     group::kill_group(&mut child);
                     let _ = child.wait();
                     return Err(ChildFailure::Wedged { after });
+                }
+                RunStep::TooMuchOutput(pipe) => {
+                    // As for a wedge: the group may still be writing.
+                    group::kill_group(&mut child);
+                    let _ = child.wait();
+                    return Err(ChildFailure::TooMuchOutput { pipe, budget });
                 }
                 RunStep::Lost => {
                     let e = lost.take().expect("a lost child follows a failed wait");
@@ -452,8 +525,8 @@ impl BoundedCommand {
 
         Ok(Output {
             status,
-            stdout,
-            stderr,
+            stdout: outputs.stdout.unwrap_or_default(),
+            stderr: outputs.stderr.unwrap_or_default(),
         })
     }
 
@@ -492,14 +565,114 @@ pub fn in_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R
     rx
 }
 
-/// Read a pipe to EOF on its own thread, so it can never fill and block the child.
-fn in_thread_drain<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
-    in_thread(move || {
+/// What a drain reports: its pipe's whole output, or that it gave up past
+/// the output budget.
+enum Drained {
+    /// Everything the child wrote to the pipe, within the budget.
+    Whole(Pipe, Vec<u8>),
+    /// The child wrote past the budget to the pipe.
+    GaveUp(Pipe),
+}
+
+/// Read a pipe to EOF on its own thread, so it can never fill and block the
+/// child, and send its output on `report`; or, past `budget` bytes, stop
+/// reading, close the pipe, and report that. At most `budget + 1` bytes are
+/// read, into a buffer that never grows past that.
+fn in_thread_drain<R: Read + Send + 'static>(
+    mut pipe: R,
+    which: Pipe,
+    budget: u64,
+    report: Sender<Drained>,
+) {
+    thread::spawn(move || {
+        let most = usize::try_from(budget.saturating_add(1)).unwrap_or(usize::MAX);
         let mut buf = Vec::new();
-        // An error mid-drain (the child was killed) still yields what we got.
-        let _ = pipe.read_to_end(&mut buf);
-        buf
-    })
+        let mut chunk = vec![0; 64 * 1024];
+        while buf.len() < most {
+            let room = chunk.len().min(most - buf.len());
+            match pipe.read(&mut chunk[..room]) {
+                Ok(0) => break,
+                Ok(read) => {
+                    // Grow by doubling, as `Vec` would, but never past `most`.
+                    let wanted = buf.len() + read;
+                    if wanted > buf.capacity() {
+                        let grown = wanted.max(buf.capacity().saturating_mul(2)).min(most);
+                        buf.reserve_exact(grown - buf.len());
+                    }
+                    buf.extend_from_slice(&chunk[..read]);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // An error mid-drain (the child was killed) still yields what
+                // was read.
+                Err(_) => break,
+            }
+        }
+        if u64::try_from(buf.len()).is_ok_and(|read| read <= budget) {
+            let _ = report.send(Drained::Whole(which, buf));
+        } else {
+            // Reported before the pipe is closed, so the report comes before
+            // anything the child writes elsewhere once it is told
+            // (`SIGPIPE`, or `EPIPE` if it ignores that): a shell's
+            // complaint about the closed pipe cannot overfill the other pipe
+            // first and be reported in this one's place.
+            let _ = report.send(Drained::GaveUp(which));
+            drop(pipe);
+        }
+    });
+}
+
+/// The output a run's drains have delivered so far.
+#[derive(Default)]
+struct Outputs {
+    stdout: Option<Vec<u8>>,
+    stderr: Option<Vec<u8>>,
+}
+
+impl Outputs {
+    /// Where `pipe`'s output goes.
+    fn slot(&mut self, pipe: Pipe) -> &mut Option<Vec<u8>> {
+        match pipe {
+            Pipe::Stdout => &mut self.stdout,
+            Pipe::Stderr => &mut self.stderr,
+        }
+    }
+
+    /// Keep a drain's output; or the pipe whose drain gave up.
+    fn keep(&mut self, drained: Drained) -> Option<Pipe> {
+        match drained {
+            Drained::Whole(pipe, output) => {
+                *self.slot(pipe) = Some(output);
+                None
+            }
+            Drained::GaveUp(pipe) => Some(pipe),
+        }
+    }
+
+    /// Keep every report already sent, without waiting; the pipe whose
+    /// drain gave up, if one did.
+    fn take_ready(&mut self, drained: &Receiver<Drained>) -> Option<Pipe> {
+        while let Ok(next) = drained.try_recv() {
+            if let Some(pipe) = self.keep(next) {
+                return Some(pipe);
+            }
+        }
+        None
+    }
+
+    /// Wait at most `wait` for `pipe`'s output, and say what came.
+    fn collect(&mut self, pipe: Pipe, drained: &Receiver<Drained>, wait: Duration) -> RunEvent {
+        if self.slot(pipe).is_some() {
+            return RunEvent::Collected;
+        }
+        match drained.recv_timeout(wait) {
+            Ok(next) => match self.keep(next) {
+                Some(gave_up) => RunEvent::GaveUp(gave_up),
+                None if self.slot(pipe).is_some() => RunEvent::Collected,
+                None => RunEvent::Other,
+            },
+            Err(_) => RunEvent::Missed,
+        }
+    }
 }
 
 /// Take a thread's result, or `None` if the deadline passes first.
