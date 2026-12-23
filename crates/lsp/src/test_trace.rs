@@ -146,8 +146,53 @@ impl Visit for FieldVisitor<'_> {
     }
 }
 
+/// What `f` traces on this thread. Captures run one at a time
+/// ([`with_subscriber`](crate::test_subscriber::with_subscriber)), so `f` must
+/// not capture.
 pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, CapturedTrace) {
     let subscriber = CaptureSubscriber::new();
-    let result = tracing::subscriber::with_default(subscriber.clone(), f);
+    let result = crate::test_subscriber::with_subscriber(subscriber.clone(), f);
     (result, subscriber.trace())
+}
+
+mod tests {
+    use super::*;
+
+    /// A callsite whose first hit is on a thread with no subscriber, while a
+    /// capture is live on another, is still captured where the capture is.
+    #[test]
+    fn a_callsite_first_hit_on_an_unsubscribed_thread_is_captured() {
+        // One callsite, hit nowhere else.
+        let hit = || drop(tracing::info_span!("test_trace_first_hit_elsewhere"));
+        let ((), trace) = capture(|| {
+            std::thread::scope(|scope| scope.spawn(hit).join().unwrap());
+            hit();
+        });
+        assert_eq!(
+            trace.spans_named("test_trace_first_hit_elsewhere").len(),
+            1,
+            "the capturing thread's hit, and not the other's"
+        );
+    }
+
+    /// No two captures are live at once: `tracing` recomputes every callsite's
+    /// interest as each subscriber comes and goes, and two of those racing can
+    /// leave a live one seeing nothing.
+    #[test]
+    fn captures_do_not_overlap() {
+        let live = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let (others, _) = capture(|| {
+                        let others = live.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        live.fetch_sub(1, Ordering::SeqCst);
+                        others
+                    });
+                    assert_eq!(others, 0, "another capture was live");
+                });
+            }
+        });
+    }
 }
