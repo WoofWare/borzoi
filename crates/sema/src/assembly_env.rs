@@ -4101,7 +4101,7 @@ impl AssemblyEnv {
     /// every build path (including [`Self::from_views`], which tags no
     /// [`AssemblyId`]), so a non-authoritative assembly's module classifications
     /// decline regardless of how the env was built.
-    fn fsharp_signature_unreliable(&self, handle: EntityHandle) -> bool {
+    pub(crate) fn fsharp_signature_unreliable(&self, handle: EntityHandle) -> bool {
         self.nodes[handle.index()].signature_non_authoritative
     }
 
@@ -5887,6 +5887,26 @@ impl AssemblyEnv {
                         && e.source_name.as_deref().is_some_and(|src| matches(e, src))
                 })
             })
+    }
+
+    /// Every public child of `handle` that F# source names `name`, at any
+    /// generic arity: types (by IL name, or source name for a renamed one)
+    /// and modules (by IL name, or source name for a suffixed companion).
+    /// The set a segment below a module names when no arity is written, in
+    /// [`Self::children`]' order.
+    pub(crate) fn public_nested_named(
+        &self,
+        handle: EntityHandle,
+        name: &str,
+    ) -> Vec<EntityHandle> {
+        self.children(handle)
+            .iter()
+            .copied()
+            .filter(|&c| {
+                let e = self.entity(c);
+                self.is_public(c) && e.source_name.as_deref().unwrap_or(&e.name) == name
+            })
+            .collect()
     }
 
     /// The handles of the top-level `[<AutoOpen>]` modules declared directly in
