@@ -8,7 +8,7 @@
 //! direct `resolve_file`. `resolve_project_diff.rs` separately checks these
 //! against FCS.
 
-use borzoi_assembly::EntityKind;
+use borzoi_assembly::{EntityKind, Member, ModuleValue};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -523,4 +523,212 @@ fn a_bare_type_reading_below_a_project_module_still_declines() {
         "decline site: {:?}",
         proj.file(1).decline_site(range),
     );
+}
+
+/// An env whose only entity is the module `<namespace>.<name>` holding one
+/// value `value`: the sema fixture's `Demo.Calc` retargeted, with one of its
+/// methods as the value. `namespace` is one FSharp.Core's implicit opens
+/// name, so every file reads the module bare.
+fn fsharp_core_module_env(namespace: &[&str], name: &str, value: &str) -> AssemblyEnv {
+    let calc = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    let mut val = calc
+        .members
+        .iter()
+        .find_map(|m| match m {
+            Member::Method(mm) => Some(mm.clone()),
+            _ => None,
+        })
+        .expect("a method in Demo.Calc");
+    val.name = value.to_string();
+    val.source_name = Some(value.to_string());
+    val.module_value = Some(ModuleValue { is_mutable: false });
+    let mut module = calc;
+    module.namespace = namespace.iter().map(|s| (*s).to_string()).collect();
+    module.name = name.to_string();
+    module.kind = EntityKind::Module;
+    module.members = vec![Member::Method(val)];
+    module.nested_types = vec![];
+    AssemblyEnv::from_entities(vec![module])
+}
+
+/// Whether `res` is the env's one module's value.
+fn is_the_module_value(env: &AssemblyEnv, res: Option<Resolution>) -> bool {
+    matches!(res, Some(Resolution::Member { parent, .. }) if env.entity(parent).kind == EntityKind::Module)
+}
+
+/// A project module that provably lacks the name does not stop an expression
+/// path: `open Demo` reads `Map.empty` as `Demo.Map.empty`, where the earlier
+/// file's `module Map` declares only `mine`, so the walk reads on and binds
+/// FSharp.Core's `Map.empty`, as FCS does (project_corpus.txt pins the shape
+/// at WoofWare.Incremental's Skeleton.fs:112).
+#[test]
+fn an_earlier_files_module_lacking_the_name_does_not_stop_an_expression_path() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_module_env(COLLECTIONS, "Map", "empty");
+    let src2 = "module Use\nopen Demo\nlet v = Map.empty\n";
+    let proj = resolve_project(
+        &[
+            impl_file("namespace Demo\nmodule internal Map =\n    let mine = 1\n"),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "Map.empty");
+    let range = span(s, len);
+    assert!(
+        is_the_module_value(&env, proj.file(1).resolution_at(range)),
+        "got {:?}, decline site {:?}",
+        proj.file(1).resolution_at(range),
+        proj.file(1).decline_site(range),
+    );
+}
+
+/// `Map.<value>` in `src2`, after an earlier file `earlier`, with an env
+/// whose `Microsoft.FSharp.Collections.Map` module holds `value`: whether it
+/// binds that assembly value.
+fn binds_the_assembly_value(earlier: &str, src2: &str, value: &str) -> bool {
+    let env = fsharp_core_module_env(&["Microsoft", "FSharp", "Collections"], "Map", value);
+    let proj = resolve_project(&[impl_file(earlier), impl_file(src2)], &env);
+    let path = format!("Map.{value}");
+    let (s, len) = at(src2, &path);
+    is_the_module_value(&env, proj.file(1).resolution_at(span(s, len)))
+}
+
+/// Each condition of the proof that an earlier file's module lacks the
+/// name, with a module that breaks it: the path keeps the module's shadow.
+#[test]
+fn an_earlier_files_module_that_may_hold_the_name_still_stops_an_expression_path() {
+    let use_it = |value: &str| format!("module Use\nopen Demo\nlet v = Map.{value}\n");
+    // A union case it declares, which the earlier files' value index does
+    // not list.
+    assert!(!binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    type T = | Empty\n",
+        &use_it("Empty"),
+        "Empty",
+    ));
+    // An `[<AutoOpen>]` module inside it.
+    assert!(!binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    [<AutoOpen>]\n    module Inner =\n        let empty = 1\n",
+        &use_it("empty"),
+        "empty",
+    ));
+    // An active pattern, which the value index does not list either.
+    assert!(!binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    let (|Empty|_|) (x : int) = None\n",
+        &use_it("Empty"),
+        "Empty",
+    ));
+    // An `extern`, which no index lists.
+    assert!(!binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    [<System.Runtime.InteropServices.DllImport(\"x\")>]\n    extern int empty()\n",
+        &use_it("empty"),
+        "empty",
+    ));
+    // A type of the name.
+    assert!(!binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    type empty () = class end\n",
+        &use_it("empty"),
+        "empty",
+    ));
+    // A value of the name.
+    assert!(!binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    let empty = 1\n",
+        &use_it("empty"),
+        "empty",
+    ));
+    // A `rec` block at the use.
+    assert!(!binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    let mine = 1\n",
+        "module rec Use\nopen Demo\nlet v = Map.empty\n",
+        "empty",
+    ));
+    // The control: the same module without any of these.
+    assert!(binds_the_assembly_value(
+        "namespace Demo\nmodule Map =\n    let mine = 1\n",
+        &use_it("empty"),
+        "empty",
+    ));
+}
+
+/// A module's own name, read through an `open` of its namespace inside it,
+/// is a self-qualifier: the reading goes on to the assembly half and the
+/// lower contributors, and binds FSharp.Core's `List.rev` (checked with
+/// `fcs-dump uses-project`).
+#[test]
+fn a_relative_self_qualifier_reads_on() {
+    const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
+    let env = fsharp_core_module_env(COLLECTIONS, "List", "rev");
+    let src = "module N.List\nopen N\nlet v = List.rev\n";
+    let proj = resolve_project(&[impl_file(DECLARES_N), impl_file(src)], &env);
+    let (s, len) = at(src, "List.rev");
+    let range = span(s, len);
+    assert!(
+        is_the_module_value(&env, proj.file(1).resolution_at(range)),
+        "got {:?}, decline site {:?}",
+        proj.file(1).resolution_at(range),
+        proj.file(1).decline_site(range),
+    );
+}
+
+/// The env of [`fsharp_core_module_env`] (FSharp.Core's `Map` module with
+/// `empty`) plus a class `Lib.Map` whose static `Zero` is renamed `empty`.
+fn map_module_and_lib_type_env() -> AssemblyEnv {
+    let calc = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    let zero = calc
+        .members
+        .iter()
+        .find_map(|m| match m {
+            Member::Method(mm) if mm.name == "Zero" => Some(mm.clone()),
+            _ => None,
+        })
+        .expect("Demo.Calc.Zero");
+    let mut empty = zero.clone();
+    empty.name = "empty".to_string();
+    empty.source_name = Some("empty".to_string());
+    let mut lib_map = calc.clone();
+    lib_map.namespace = vec!["Lib".to_string()];
+    lib_map.name = "Map".to_string();
+    lib_map.members = vec![Member::Method(empty.clone())];
+    lib_map.nested_types = vec![];
+    let mut val = zero;
+    val.name = "empty".to_string();
+    val.source_name = Some("empty".to_string());
+    val.module_value = Some(ModuleValue { is_mutable: false });
+    let mut module = calc;
+    module.namespace = ["Microsoft", "FSharp", "Collections"]
+        .map(str::to_string)
+        .to_vec();
+    module.name = "Map".to_string();
+    module.kind = EntityKind::Module;
+    module.members = vec![Member::Method(val)];
+    module.nested_types = vec![];
+    AssemblyEnv::from_entities(vec![module, lib_map])
+}
+
+/// Once the walk reads past a project module that lacks the name, a reading
+/// rooted at a *type* of the head's name does not commit: FCS reads every
+/// module named `Map` (FSharp.Core's has `empty`) before any type named
+/// `Map`, so `Lib.Map.empty` is not FCS's answer.
+#[test]
+fn a_type_reading_does_not_commit_past_a_project_module_read_past() {
+    let env = map_module_and_lib_type_env();
+    let cases = [(
+        "namespace Demo\nmodule Map =\n    let mine = 1\n",
+        "module Use\nopen Lib\nopen Demo\nlet v = Map.empty\n",
+    )];
+    for (earlier, use_site) in cases {
+        let proj = resolve_project(&[impl_file(earlier), impl_file(use_site)], &env);
+        let (s, len) = at(use_site, "Map.empty");
+        let got = proj.file(1).resolution_at(span(s, len));
+        assert!(
+            !matches!(got, Some(Resolution::Member { parent, .. }) if env.entity(parent).kind != EntityKind::Module),
+            "{use_site:?}: committed Lib.Map's member: {got:?}"
+        );
+    }
 }

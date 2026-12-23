@@ -4289,7 +4289,8 @@ impl<'a> Resolver<'a> {
                                     AssemblyPath::Occupied(_)
                                     | AssemblyPath::SelfModuleShadowed
                                     | AssemblyPath::AbbreviationOpaque
-                                    | AssemblyPath::ContestedRooting => true,
+                                    | AssemblyPath::ContestedRooting
+                                    | AssemblyPath::ReadPastProjectHead(_) => true,
                                     AssemblyPath::NoMatch => false,
                                 };
                                 differs.then_some(contributor.kind())
@@ -4315,7 +4316,8 @@ impl<'a> Resolver<'a> {
                     declining @ (AssemblyPath::Occupied(_)
                     | AssemblyPath::SelfModuleShadowed
                     | AssemblyPath::AbbreviationOpaque
-                    | AssemblyPath::ContestedRooting) => {
+                    | AssemblyPath::ContestedRooting
+                    | AssemblyPath::ReadPastProjectHead(_)) => {
                         declined_at = declining.decline_cause().map(|cause| DeclineSite {
                             cause,
                             tier: ContributorKind::Root,
@@ -4330,10 +4332,12 @@ impl<'a> Resolver<'a> {
                 // vetoes the opens tier too. Both defers (a project shadow, a
                 // clean no-match) fall through identically here — the tail of
                 // this function records the deferral.
-                match self.resolve_assembly_path_tiered(
+                match self.resolve_assembly_path_over_rooted(
+                    self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
                     |prefix| self.assembly_path_records(prefix, segments, &source),
                     true,
                     |_| ShadowVeto::None,
+                    |records| self.records_root_at_a_type(records, segments),
                 ) {
                     TieredResolution::Resolved { payload, .. } => Some(payload),
                     TieredResolution::ShadowDeferred(site) => {
