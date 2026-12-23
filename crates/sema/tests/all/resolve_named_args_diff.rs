@@ -448,7 +448,8 @@ let run (a: bool) (p: bool -> bool) =
     let t = T(true)
 ";
 
-/// Every callee head the matrix applies, crossed with every wrapper.
+/// Every callee head the matrix applies, crossed with every wrapper and with
+/// each spelling of the `=` between label and value.
 fn matrix_calls() -> Vec<String> {
     let names = [
         "g", "lf", "p", "T.S", "t.I", "T", "Case", "Named", "Some", "U.Case", "U.Named",
@@ -471,9 +472,16 @@ fn matrix_calls() -> Vec<String> {
         ]
         .map(str::to_string),
     );
+    // The `=` alone, and with a comment before it, which FCS reads as
+    // trivia: the shape is the same.
+    let equals = ["=", "(* c *) ="];
     heads
-        .into_iter()
-        .map(|head| format!("    {head} («a» = ‹a›) |> ignore\n"))
+        .iter()
+        .flat_map(|head| {
+            equals
+                .iter()
+                .map(move |eq| format!("    {head} («a» {eq} ‹a›) |> ignore\n"))
+        })
         .collect()
 }
 
@@ -485,6 +493,7 @@ const MAY_DECLINE: &[&str] = &[
     // of its fields; the assembly's field names are not consulted, so its
     // label is declined.
     "Some (a = a) |> ignore",
+    "Some (a (* c *) = a) |> ignore",
 ];
 
 /// How FCS read one matrix cell's `x = y`.

@@ -1565,7 +1565,7 @@ pub(crate) fn named_arg_shape(el: &Expr) -> Option<(Option<Expr>, Option<Expr>)>
     if !op_app.is_infix()
         || !op_app
             .func()
-            .is_some_and(|op| op.syntax().text().to_string().trim() == "=")
+            .is_some_and(|op| crate::resolve::is_equals_operator(&op))
     {
         return None;
     }
