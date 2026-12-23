@@ -354,17 +354,29 @@ struct CachedParse {
 /// is [`Arc::ptr_eq`] to [`Self::env`]. A rebuilt env — its inputs moved, an
 /// event dropped it, or a transient-sidecar recovery — is a fresh Arc, so the pointer check fails and the fold falls back to cold. This
 /// makes "same env" machine-checked rather than a reasoned invariant.
-/// One project's inference fold ([`SemanticState::inferred_prefix_for`]),
-/// with the env it was inferred against. It answers for a later request only
-/// while the env is the same allocation, and only for the leading files whose
-/// resolution is too ([`InferredProject::shared_prefix`]): a file's types
-/// depend on its resolution, the env, and what every earlier file published.
-/// Past those, the next fold reuses what the cutoff allows
+/// One project's inference folds ([`SemanticState::inferred_prefix_for`]),
+/// with the env they were inferred against. Either answers for a later
+/// request only while the env is the same allocation, and only for the
+/// leading files whose resolution is too ([`InferredProject::shared_prefix`]):
+/// a file's types depend on its resolution, the env, and what every earlier
+/// file published. Past those, the next fold reuses what the cutoff allows
 /// ([`borzoi_sema::infer_project_reusing`]).
+///
+/// A request infers no file past its own, so a fold can be shallower than
+/// one made before it. The deeper one is kept apart as the base the next
+/// deeper request reuses ([`Self::deepest`]), as the resolver keeps its
+/// deepest same-env fold, so that request does not infer the unchanged
+/// suffix again. The two are never spliced: [`InferredProject::shared_prefix`]
+/// compares resolved files by pointer only, so a suffix inferred before an
+/// edit that changed what an earlier file published would read as current.
 #[derive(Debug)]
 struct CachedInference {
     env: Arc<AssemblyEnv>,
-    inferred: Arc<InferredProject>,
+    /// The latest fold.
+    served: Arc<InferredProject>,
+    /// The deepest fold against `env` since it was cached, which may be
+    /// [`Self::served`]. Never shallower than it.
+    deepest: Arc<InferredProject>,
 }
 
 #[derive(Debug)]
@@ -508,8 +520,8 @@ pub struct SemanticState {
     /// stored with the parses it was folded over, so a reader of an item's
     /// resolution finds the item in those parses ([`ResolvedPrefix`]).
     resolved_projects: HashMap<ProjectId, ResolvedPrefix>,
-    /// Per-project inference fold over the deepest resolved prefix inferred so
-    /// far ([`Self::inferred_prefix_for`]). Never served stale — every hit
+    /// Per-project inference folds, the latest and the deepest
+    /// ([`Self::inferred_prefix_for`], [`CachedInference`]). Never served stale — every hit
     /// re-checks the resolved files and env by pointer — and kept across edits
     /// so the next fold reuses the unchanged leading files. Cleared with the
     /// resolved projects to bound memory.
@@ -2075,11 +2087,13 @@ impl SemanticState {
     /// **inferred** in Compile order ([`borzoi_sema::infer_project`]), with the
     /// env both ran against ([`Self::resolved_prefix_and_env_for`]). A file's
     /// inference reads what every earlier file published for its top-level
-    /// values, so a single-file request infers the whole prefix — once: the
+    /// values, so a single-file request infers the whole prefix up to its file,
+    /// and no file past it, however deep the resolved prefix runs — once: the
     /// fold is cached, and a later fold against the same env reuses each file
     /// whose resolved file is the very one it was inferred from and whose
     /// earlier files contributed what they did before
-    /// ([`borzoi_sema::infer_project_reusing`]).
+    /// ([`borzoi_sema::infer_project_reusing`]), from the deepest fold kept
+    /// where the latest stops short of the request.
     ///
     /// `None` when the project cannot be resolved. The inference covers at
     /// least the files up to `up_to_index` (clamped to the project), and is
@@ -2129,11 +2143,13 @@ impl SemanticState {
             .inferred_projects
             .get(&key)
             .filter(|cached| Arc::ptr_eq(&cached.env, env))
-            .map(|cached| Arc::clone(&cached.inferred));
-        if let Some(cached) = &cached
-            && cached.shared_prefix(resolved) >= want
+            .map(|cached| (Arc::clone(&cached.served), Arc::clone(&cached.deepest)));
+        if let Some((served, deepest)) = &cached
+            && let Some(hit) = [served, deepest]
+                .into_iter()
+                .find(|fold| fold.shared_prefix(resolved) >= want)
         {
-            let inferred = Arc::clone(cached);
+            let inferred = Arc::clone(hit);
             return Ok(Some(InferredPrefix::new(prefix, inferred)));
         }
         // The files the resolved prefix was folded over: inference reads
@@ -2144,33 +2160,42 @@ impl SemanticState {
         watch.check()?;
         let inferred = {
             let _span = tracing::info_span!("infer_project").entered();
-            let (inferred, reused) = match &cached {
-                // Folded against this very env, so each file whose inputs and
-                // preceding contributions are unchanged carries over.
-                Some(prev) => {
-                    borzoi_sema::infer_project_reusing_with_reuse(files, resolved, env, prev)
-                }
-                None => (borzoi_sema::infer_project(files, resolved, env), Vec::new()),
+            // Folded against this very env, so each file whose inputs and
+            // preceding contributions are unchanged carries over: from the
+            // latest fold first, which read the current files wherever it
+            // reaches, then from the deepest, which holds the suffix a
+            // shallower fold stopped short of.
+            let prevs: Vec<&InferredProject> = match &cached {
+                Some((served, deepest)) if Arc::ptr_eq(served, deepest) => vec![served],
+                Some((served, deepest)) => vec![served, deepest],
+                None => Vec::new(),
             };
+            let (inferred, reused) =
+                borzoi_sema::infer_project_reusing_with_reuse(files, resolved, want, env, &prevs);
             self.last_inference_reused_files = reused.iter().filter(|r| **r).count();
             Arc::new(inferred)
+        };
+        let deepest = match cached {
+            Some((_, deepest)) if deepest.len() > inferred.len() => deepest,
+            _ => Arc::clone(&inferred),
         };
         self.inferred_projects.insert(
             key.clone(),
             CachedInference {
                 env: Arc::clone(env),
-                inferred: Arc::clone(&inferred),
+                served: Arc::clone(&inferred),
+                deepest,
             },
         );
         // Inference publishes its types into the env's type table, which the
         // cap bounds with the name table.
         self.drop_env_past_name_cap(&key, env);
         let inferred = InferredPrefix::new(prefix, inferred);
-        // A fresh fold infers every item of the resolved prefix.
+        // A fresh fold infers every item up to the request's, and none past.
         assert_eq!(
             inferred.inference.covered(),
-            inferred.prefix.resolved.len(),
-            "a fresh inference of the resolved prefix"
+            want,
+            "a fresh inference of the requested prefix"
         );
         Ok(Some(inferred))
     }
@@ -2219,14 +2244,14 @@ impl SemanticState {
             .map(|prefix| prefix.resolved.len())
     }
 
-    /// The number of Compile-order files in the cached inference fold for
-    /// `project`, if one is cached: the inference counterpart of
+    /// The number of Compile-order files in the latest cached inference fold
+    /// for `project` (not the deepest kept beside it), if one is cached: the inference counterpart of
     /// [`Self::cached_resolved_len`], which lets a test pin whether, and how
     /// far, a handler inferred.
     pub fn cached_inferred_len(&self, project: &Path) -> Option<usize> {
         self.inferred_projects
             .get(&ProjectId::new(project))
-            .map(|cached| cached.inferred.len())
+            .map(|cached| cached.served.len())
     }
 
     /// The Compile-ordered parses for the project at `project`, preferring

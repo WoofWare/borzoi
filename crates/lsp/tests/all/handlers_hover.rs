@@ -17,14 +17,16 @@ use borzoi::handlers::hover;
 use borzoi::handlers::hover::{
     assembly_union_case_hover_label, entity_hover_label, member_hover_label,
 };
+use borzoi::handlers::references;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
 use borzoi::server::State;
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_sema::{AssemblyEnv, SemanticClass};
 use lsp_types::{
-    Hover, HoverContents, HoverParams, MarkupKind, Position, TextDocumentIdentifier,
-    TextDocumentPositionParams, Uri, WorkDoneProgressParams,
+    Hover, HoverContents, HoverParams, MarkupKind, PartialResultParams, Position, ReferenceContext,
+    ReferenceParams, TextDocumentIdentifier, TextDocumentPositionParams, Uri,
+    WorkDoneProgressParams,
 };
 use tempfile::TempDir;
 
@@ -512,6 +514,187 @@ fn project_hover_folds_only_the_prefix_up_to_the_cursor_file() {
         Some(2),
         "hover on file 1 folds the [0, 1] prefix, not file 2"
     );
+}
+
+/// A hover infers no file past its own, however deep the resolved prefix
+/// runs: after find-references on file 1 of a three-file project has resolved
+/// all three (and inferred none), a hover on file 1 infers the [0, 1] prefix
+/// only, and answers as before (#1476).
+#[test]
+fn project_hover_infers_only_the_prefix_up_to_the_cursor_file() {
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("P.fsproj");
+    let a = tmp.path().join("A.fs");
+    let b = tmp.path().join("B.fs");
+    let c = tmp.path().join("C.fs");
+    write(
+        &proj,
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="A.fs" />
+            <Compile Include="B.fs" />
+            <Compile Include="C.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    write(&a, "module Shared\nlet foo = 1\n");
+    let b_src = "module Other\nlet bar = Shared.foo\n";
+    write(&b, b_src);
+    write(&c, "module Third\nlet baz = Other.bar\n");
+
+    let b_uri = Uri::from_file_path(&b).unwrap();
+    let mut state = crate::common::state();
+    state.docs.insert(b_uri.clone(), b_src.to_string());
+
+    let bar_col = b_src.find("bar").unwrap() as u32;
+    references::handle(
+        &mut state,
+        ReferenceParams {
+            text_document_position: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: b_uri.clone() },
+                position: Position {
+                    line: 1,
+                    character: bar_col,
+                },
+            },
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+            context: ReferenceContext {
+                include_declaration: true,
+            },
+        },
+    )
+    .expect("find-references answers");
+    assert_eq!(state.semantic.cached_resolved_len(&proj), Some(3));
+    assert_eq!(state.semantic.cached_inferred_len(&proj), None);
+
+    let foo_col = b_src.find("foo").unwrap() as u32;
+    let hover = run(&mut state, &b_uri, 1, foo_col).expect("cross-file hover");
+    assert_eq!(body(&hover), "`foo : int` — value");
+    assert_eq!(state.semantic.cached_resolved_len(&proj), Some(3));
+    assert_eq!(
+        state.semantic.cached_inferred_len(&proj),
+        Some(2),
+        "hover on file 1 infers the [0, 1] prefix, not file 2"
+    );
+}
+
+/// A shallow inference after an edit does not cost the next deep request the
+/// unchanged suffix: the deepest fold stays the base that request reuses. In
+/// a four-file project inferred whole, an edit to file 0 that changes no
+/// type, then a hover on file 1 (which infers files 0 and 1), then one on
+/// file 3, which infers file 0 afresh and reuses the other three (#1476).
+#[test]
+fn a_shallow_inference_keeps_the_deeper_one_as_the_base() {
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("P.fsproj");
+    let paths = ["A.fs", "B.fs", "C.fs", "D.fs"].map(|name| tmp.path().join(name));
+    write(
+        &proj,
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="A.fs" />
+            <Compile Include="B.fs" />
+            <Compile Include="C.fs" />
+            <Compile Include="D.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let sources = [
+        "module Shared\nlet foo = 1\n",
+        "module Other\nlet bar = Shared.foo\n",
+        "module Third\nlet baz = Other.bar\n",
+        "module Fourth\nlet qux = Third.baz\n",
+    ];
+    let mut state = crate::common::state();
+    let uris = [0, 1, 2, 3].map(|i| {
+        write(&paths[i], sources[i]);
+        let uri = Uri::from_file_path(&paths[i]).unwrap();
+        state.docs.insert(uri.clone(), sources[i].to_string());
+        uri
+    });
+    let col = |i: usize, name: &str| sources[i].rfind(name).unwrap() as u32;
+
+    let hover = run(&mut state, &uris[3], 1, col(3, "baz")).expect("deep hover");
+    assert_eq!(body(&hover), "`baz : int` — value");
+    assert_eq!(state.semantic.cached_inferred_len(&proj), Some(4));
+
+    state
+        .docs
+        .insert(uris[0].clone(), "module Shared\nlet foo = 2\n".to_string());
+    let hover = run(&mut state, &uris[1], 1, col(1, "foo")).expect("shallow hover");
+    assert_eq!(body(&hover), "`foo : int` — value");
+    assert_eq!(state.semantic.cached_inferred_len(&proj), Some(2));
+    assert_eq!(state.semantic.last_inference_reused_files(), 1);
+
+    let hover = run(&mut state, &uris[3], 1, col(3, "baz")).expect("deep hover");
+    assert_eq!(body(&hover), "`baz : int` — value");
+    assert_eq!(state.semantic.cached_inferred_len(&proj), Some(4));
+    assert_eq!(
+        state.semantic.last_inference_reused_files(),
+        3,
+        "only the edited file is inferred again"
+    );
+}
+
+/// After an edit that changes what file 0 publishes, hovers on ever later
+/// files each infer the one file the last fold stopped short of, and file 0,
+/// which the resolver resolves afresh each time from its own deeper base,
+/// read before the edit; every file between is reused from the latest fold,
+/// though the deepest fold, read before the edit, cannot serve it (#1476).
+#[test]
+fn deeper_hovers_after_a_type_change_each_infer_one_more_file() {
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("P.fsproj");
+    let paths = ["A.fs", "B.fs", "C.fs", "D.fs"].map(|name| tmp.path().join(name));
+    write(
+        &proj,
+        r#"<Project>
+          <ItemGroup>
+            <Compile Include="A.fs" />
+            <Compile Include="B.fs" />
+            <Compile Include="C.fs" />
+            <Compile Include="D.fs" />
+          </ItemGroup>
+        </Project>"#,
+    );
+    let sources = [
+        "module Shared\nlet foo = 1\n",
+        "module Other\nlet bar = Shared.foo\n",
+        "module Third\nlet baz = Other.bar\n",
+        "module Fourth\nlet qux = Third.baz\n",
+    ];
+    let mut state = crate::common::state();
+    let uris = [0, 1, 2, 3].map(|i| {
+        write(&paths[i], sources[i]);
+        let uri = Uri::from_file_path(&paths[i]).unwrap();
+        state.docs.insert(uri.clone(), sources[i].to_string());
+        uri
+    });
+    let col = |i: usize, name: &str| sources[i].rfind(name).unwrap() as u32;
+    run(&mut state, &uris[3], 1, col(3, "baz")).expect("deep hover");
+    assert_eq!(state.semantic.cached_inferred_len(&proj), Some(4));
+
+    state.docs.insert(
+        uris[0].clone(),
+        "module Shared\nlet foo = \"one\"\n".to_string(),
+    );
+    // (cursor file, the name hovered, its type, files reused)
+    let steps = [
+        (1, "foo", "string", 0),
+        (2, "bar", "string", 1),
+        (3, "baz", "string", 2),
+    ];
+    for (file, name, ty, reused) in steps {
+        let hover = run(&mut state, &uris[file], 1, col(file, name)).expect("a hover");
+        assert_eq!(body(&hover), format!("`{name} : {ty}` — value"));
+        assert_eq!(state.semantic.cached_inferred_len(&proj), Some(file + 1));
+        assert_eq!(
+            state.semantic.last_inference_reused_files(),
+            reused,
+            "hover on file {file}"
+        );
+    }
 }
 
 #[test]
