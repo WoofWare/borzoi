@@ -86,8 +86,8 @@ fn pickle_ours(index: &ExistenceIndex) -> Result<Option<Vec<String>>, String> {
                 .filter(|r| r.kind != PickledEntityKind::Namespace)
                 .map(|r| {
                     format!(
-                        "{} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
-                        r.namespace.join("."),
+                        "{:?} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
+                        r.namespace,
                         r.enclosing.join("+"),
                         r.logical_name,
                         r.compiled_name,
@@ -109,7 +109,7 @@ fn pickle_theirs(entities: &AssemblyEntities) -> Vec<String> {
         .iter()
         .map(|e| {
             format!(
-                "{} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
+                "{:?} | {} | {} ({}) | {:?} | public={} auto_open={} extension={}",
                 e.namespace,
                 e.enclosing.join("+"),
                 e.logical_name,
@@ -167,16 +167,16 @@ pub(crate) fn pickle_extension_failures(
     members: &[crate::common::assembly_entities::FcsExtensionMember],
     every_row_read: bool,
 ) -> Vec<String> {
-    // A place is the dotted namespace (FCS spells it no other way) and the
-    // enclosing entities as segments, so a quoted `A+B` is not `A` then `B`.
-    let place = |ns: &str, enclosing: &[String]| (ns.to_owned(), enclosing.to_vec());
-    let mut ours: BTreeMap<(String, Vec<String>), Vec<RowNames<'_>>> = BTreeMap::new();
+    // A place is the namespace and the enclosing entities, each as segments,
+    // so a quoted ``a.b`` is not `a` then `b`, nor a quoted `A+B` `A` then `B`.
+    let place = |ns: &[String], enclosing: &[String]| (ns.to_vec(), enclosing.to_vec());
+    let mut ours: BTreeMap<(Vec<String>, Vec<String>), Vec<RowNames<'_>>> = BTreeMap::new();
     for row in index
         .extensions
         .iter()
         .filter(|r| r.layer == IndexLayer::Pickle)
     {
-        ours.entry(place(&row.namespace.join("."), &row.enclosing))
+        ours.entry(place(&row.namespace, &row.enclosing))
             .or_default()
             .push((&row.names, row.instance));
     }
@@ -197,7 +197,7 @@ pub(crate) fn pickle_extension_failures(
             ));
         }
     }
-    let mut theirs: BTreeMap<(String, Vec<String>), BTreeSet<&str>> = BTreeMap::new();
+    let mut theirs: BTreeMap<(Vec<String>, Vec<String>), BTreeSet<&str>> = BTreeMap::new();
     for m in members {
         let names = theirs.entry(place(&m.namespace, &m.enclosing)).or_default();
         names.insert(&m.logical_name);
@@ -494,5 +494,41 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
         "{} failures:\n{}",
         failures.len(),
         failures.join("\n")
+    );
+}
+
+/// An extension row in `N`, `a`, `b` is not at the place of FCS's member in
+/// `N`, ``` ``a.b`` ```, though both are `N.a.b` dotted; the same segments
+/// agree.
+#[test]
+fn an_extension_namespace_is_compared_segment_by_segment() {
+    let strings = |s: &[&str]| -> Vec<String> { s.iter().map(|s| (*s).to_owned()).collect() };
+    let index = |namespace: &[&str]| ExistenceIndex {
+        il: Vec::new(),
+        pickle: PickleLayer::Read(Vec::new()),
+        extensions: vec![borzoi_assembly::existence::ExtensionRow {
+            layer: IndexLayer::Pickle,
+            namespace: strings(namespace),
+            enclosing: strings(&["M"]),
+            names: strings(&["f"]),
+            instance: Some(false),
+        }],
+    };
+    let fcs = [crate::common::assembly_entities::FcsExtensionMember {
+        namespace: strings(&["N", "a.b"]),
+        enclosing: strings(&["M"]),
+        logical_name: "f".to_owned(),
+        compiled_name: "f".to_owned(),
+        is_instance: false,
+        style: ExtensionStyle::Fsharp,
+    }];
+    assert_eq!(
+        pickle_extension_failures(&index(&["N", "a", "b"]), &fcs, true).len(),
+        2,
+        "FCS's member has no row at its place, and the row no member at its own"
+    );
+    assert_eq!(
+        pickle_extension_failures(&index(&["N", "a.b"]), &fcs, true),
+        Vec::<String>::new()
     );
 }

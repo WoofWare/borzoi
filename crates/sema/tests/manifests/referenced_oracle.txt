@@ -36,6 +36,7 @@ namespace_dotted_and_fragments	found entities=7 extensions=0 auto-opens=[]; D1 h
 namespace_empty	found entities=2 extensions=0 auto-opens=[]; D1 held
 namespace_global	found entities=2 extensions=0 auto-opens=[]; D1 held
 namespace_quoted_segment_with_dot	found entities=3 extensions=0 auto-opens=[] [FCS: FS883]
+namespace_quoted_segment_with_dot_extension	found entities=3 extensions=1 auto-opens=[] [FCS: FS883]
 namespace_rec	found entities=3 extensions=0 auto-opens=[]; D1 held
 namespace_two_files	found entities=4 extensions=0 auto-opens=[]; D1 held
 rec_augmentation_alone	found entities=3 extensions=0 auto-opens=[]; D1 held

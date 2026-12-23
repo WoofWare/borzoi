@@ -77,6 +77,12 @@ fn cells() -> Vec<(&'static str, GraphCell)> {
             one("namespace N.``a.b``\ntype T = int\n"),
         ),
         (
+            "namespace_quoted_segment_with_dot_extension",
+            one(
+                "namespace N.``a.b``\nmodule M =\n    type System.String with\n        member _.X = 1\n",
+            ),
+        ),
+        (
             "namespace_two_files",
             GraphCell::library(
                 plain("Producer"),
