@@ -255,10 +255,10 @@ pub enum DgSpecResolveDecline {
         package: Box<PackageIdentity>,
         decline: Option<Box<AssetSelectionDecline>>,
     },
-    /// A framework's `downloadDependencies` entry that B₁ cannot show is in
-    /// the packages folder: its range is not one exact version, or that
-    /// version is not committed there. Restore fails on a missing download
-    /// (`NU1101`).
+    /// A framework's download (one range of a `downloadDependencies` entry)
+    /// that B₁ cannot show is in the packages folder: its range is not one
+    /// exact version, or that version is not committed there. Restore fails
+    /// on a missing download (`NU1101`).
     DownloadUnavailable {
         target_alias: String,
         id: PackageId,
@@ -733,8 +733,9 @@ fn framework_folder(file: &str) -> Option<&str> {
     }
 }
 
-/// Every `downloadDependencies` entry of `framework` names one exact version
-/// that is committed in the packages folder, with its nuspec.
+/// Every download of `framework` (one per range of a `downloadDependencies`
+/// entry) names one exact version that is committed in the packages folder,
+/// with its nuspec.
 ///
 /// Restore only checks that a download is present: it fails on a missing one
 /// (`NU1101`) and validates nothing else about it (not its package type, its
