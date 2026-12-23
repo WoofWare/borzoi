@@ -23,9 +23,7 @@
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape. Two pairs are
-//! ones the comparison is known not to tell apart, pinned `same` beside the
-//! issue that owns them.
+//! would pin `same` for every file that holds the shape.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -693,16 +691,14 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
-    // FCS's checker tells the two texts of each of the two that follow
-    // apart, and no currency does: each is pinned `same`, so a currency that
-    // comes to hold what it shows moves it. They differ in what no record's
-    // fields hold (#1609): a field's mutability, and which of two members an
-    // object expression overrides and which a `nameof` reads.
+    // The two that follow differ in a field's mutability, and in which of
+    // two members an object expression overrides (a use that implements a
+    // dispatch slot) and which a `nameof` reads (a plain use).
     Pair {
         name: "a record field's mutable removed",
         original: "type R = { mutable F: int; G: int }\n",
         printing: Printing::Text("type R = { F: int; G: int }\n"),
-        verdict: "same",
+        verdict: "differ definitions",
     },
     Pair {
         name: "an override and a name exchanged between two members",
@@ -726,7 +722,7 @@ let x = { new C() with member _.B() = 3 }
 let n = nameof x.A
 ",
         ),
-        verdict: "same",
+        verdict: "differ uses",
     },
     // The fourteen that follow exchange two type parameters where a
     // definition or a binder reads them, using each as often as before
