@@ -140,6 +140,7 @@ fn fault(error: &PreprocError) -> Fault {
         PreprocError::UnmatchedEndIf { .. } => Fault::OrphanEndif,
         PreprocError::DoubleElse { .. } => Fault::ElseAfterElse,
         PreprocError::ElifAfterElse { .. } => Fault::ElifAfterElse,
+        PreprocError::ConditionalNotFirst { keyword, .. } => Fault::Misplaced(*keyword),
         PreprocError::UnclosedIfAtEof { .. } => Fault::Unclosed,
         PreprocError::Lex(LexError::Unknown) => Fault::Character,
         PreprocError::Directive(DirectiveError { kind, .. }) => match kind {

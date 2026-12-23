@@ -44,7 +44,7 @@
 //!
 //! `#else` / `#endif` take no expression. They allow trailing horizontal
 //! whitespace and an optional `// ...` line comment; anything else after
-//! the keyword is `UnexpectedTokensAfterDirective`.
+//! the keyword is `UnexpectedTokensAfterDirective`, over that text.
 //!
 //! `#nowarn` / `#warnon` swallow the whole line regardless of body shape
 //! (FCS rule is `anywhite* ("#nowarn"|"#warnon") anystring`). There is *no*
@@ -62,6 +62,12 @@
 //!
 //! `#ifdef`, `#elseif`, `#load`, `#r`, `#light`, …: not handled — the
 //! recogniser returns `None`, and the caller continues normal lexing.
+//!
+//! `lex.fsl` reads the conditional directives by two rules, and there is a
+//! recogniser for each place it does: [`recognise_directive`] for live code
+//! at a line's start, [`recognise_conditional_mid_line`] for live code after
+//! other tokens (its `token` rule both), and [`recognise_dead_conditional`]
+//! for a line of dead code (its `ifdefSkip` rule).
 
 use super::expr::{ParseError as ExprParseError, parse_if_expr};
 use crate::directives::expr::Expr;
@@ -224,6 +230,8 @@ pub enum DirectiveErrorKind {
     /// The expression body parsed unsuccessfully.
     ExpressionParse(ExprParseError),
     /// `#else` / `#endif` had trailing tokens other than a `// ...` comment.
+    /// The error's range is that text, to the line's end; the directive's own
+    /// lexeme, with the white space after its keyword, ends where it starts.
     UnexpectedTokensAfterDirective,
 }
 
@@ -263,11 +271,7 @@ pub fn recognise_directive(
     // a CRLF pair we stop at the `\r`, which leaves the trailing whitespace
     // / body slice clean without a separate strip step. This matches the
     // Logos lexer's `\r\n | \n | \r` newline class.
-    let line_end = bytes[line_start..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map(|i| line_start + i)
-        .unwrap_or(source.len());
+    let line_end = line_end_from(source, line_start);
 
     let mut pos = line_start;
 
@@ -349,87 +353,10 @@ pub fn recognise_directive(
     let range = line_start..line_end;
 
     match keyword {
-        "if" | "elif" => {
-            let directive_kind = if keyword == "if" {
-                DirectiveKind::If
-            } else {
-                DirectiveKind::Elif
-            };
-
-            // FCS requires `anywhite+` separating the keyword from the body.
-            // `#if(FOO)` therefore does not match `#if anywhite+ anystring`
-            // and is treated as a missing-expression error.
-            let after_keyword = pos;
-            while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
-                pos += 1;
-            }
-            if pos == after_keyword {
-                // Range covers only the keyword (`#if` / `#elif`), not
-                // the rest of the line. The driver advances past the
-                // keyword and resumes ordinary lexing — so `#if(FOO)`
-                // still emits its tokens `(`, `Ident("FOO")`, `)`.
-                return Some(Err(DirectiveError {
-                    keyword: directive_kind,
-                    kind: DirectiveErrorKind::MissingSeparator,
-                    range: line_start..after_keyword,
-                }));
-            }
-
-            let body = &source[pos..line_end];
-            match parse_if_expr(body) {
-                Ok(expr) => Some(Ok(Recognised {
-                    directive: match directive_kind {
-                        DirectiveKind::If => Directive::If(expr),
-                        DirectiveKind::Elif => Directive::Elif(expr),
-                        // Unreachable: directive_kind is If/Elif in this arm.
-                        _ => unreachable!(),
-                    },
-                    range,
-                })),
-                Err(e) => {
-                    // Empty body (or just a `// ...` comment) is the FCS-style
-                    // "must have ident" case; everything else is a real parse
-                    // error in the body.
-                    let kind = if body.is_empty() || body.starts_with("//") {
-                        DirectiveErrorKind::MissingExpression
-                    } else {
-                        DirectiveErrorKind::ExpressionParse(e)
-                    };
-                    Some(Err(DirectiveError {
-                        keyword: directive_kind,
-                        kind,
-                        range,
-                    }))
-                }
-            }
-        }
-        "else" | "endif" => {
-            let directive_kind = if keyword == "else" {
-                DirectiveKind::Else
-            } else {
-                DirectiveKind::EndIf
-            };
-            while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
-                pos += 1;
-            }
-            let trailing = &source[pos..line_end];
-            if trailing.is_empty() || trailing.starts_with("//") {
-                Some(Ok(Recognised {
-                    directive: match directive_kind {
-                        DirectiveKind::Else => Directive::Else,
-                        DirectiveKind::EndIf => Directive::EndIf,
-                        _ => unreachable!(),
-                    },
-                    range,
-                }))
-            } else {
-                Some(Err(DirectiveError {
-                    keyword: directive_kind,
-                    kind: DirectiveErrorKind::UnexpectedTokensAfterDirective,
-                    range,
-                }))
-            }
-        }
+        "if" => Some(conditional(source, DirectiveKind::If, pos, range)),
+        "elif" => Some(conditional(source, DirectiveKind::Elif, pos, range)),
+        "else" => Some(conditional(source, DirectiveKind::Else, pos, range)),
+        "endif" => Some(conditional(source, DirectiveKind::EndIf, pos, range)),
         // `#nowarn` and `#warnon` are handled by the literal-prefix check
         // above (before the alphabetic-keyword loop), since FCS rule
         // `("#nowarn"|"#warnon") anystring` has no word-boundary requirement
@@ -468,6 +395,142 @@ pub fn recognise_directive(
         // falls through here), …
         _ => None,
     }
+}
+
+/// A conditional directive whose keyword ends at `after_keyword`, on `line`:
+/// from where the directive's text starts to the line's end.
+fn conditional(
+    source: &str,
+    kind: DirectiveKind,
+    after_keyword: usize,
+    line: Range<usize>,
+) -> Result<Recognised, DirectiveError> {
+    let rest = &source[after_keyword..line.end];
+    let body = rest.trim_start_matches([' ', '\t']);
+    let body_start = line.end - body.len();
+    let error = |kind_of_error, range| DirectiveError {
+        keyword: kind,
+        kind: kind_of_error,
+        range,
+    };
+    let condition = || {
+        // FCS requires `anywhite+` between the keyword and the condition.
+        if body.len() == rest.len() {
+            // The range covers only the keyword, and lexing goes on after it,
+            // so `#if(FOO)` still emits its tokens `(`, `Ident("FOO")`, `)`.
+            return Err(error(
+                DirectiveErrorKind::MissingSeparator,
+                line.start..after_keyword,
+            ));
+        }
+        parse_if_expr(body).map_err(|e| {
+            // Empty body (or just a `// ...` comment) is the FCS-style "must
+            // have ident" case; everything else is a real parse error in the
+            // body.
+            let kind = if body.is_empty() || body.starts_with("//") {
+                DirectiveErrorKind::MissingExpression
+            } else {
+                DirectiveErrorKind::ExpressionParse(e)
+            };
+            error(kind, line.clone())
+        })
+    };
+    let nothing_after = || {
+        if body.is_empty() || body.starts_with("//") {
+            Ok(())
+        } else {
+            Err(error(
+                DirectiveErrorKind::UnexpectedTokensAfterDirective,
+                body_start..line.end,
+            ))
+        }
+    };
+    let directive = match kind {
+        DirectiveKind::If => Directive::If(condition()?),
+        DirectiveKind::Elif => Directive::Elif(condition()?),
+        DirectiveKind::Else => nothing_after().map(|()| Directive::Else)?,
+        DirectiveKind::EndIf => nothing_after().map(|()| Directive::EndIf)?,
+    };
+    Ok(Recognised {
+        directive,
+        range: line,
+    })
+}
+
+/// The conditional directive whose `#` sits at `hash` after other tokens on
+/// its line, in live code. FCS's rules there are token rules, so they match
+/// wherever a token starts; it then reports the directive as misplaced
+/// (`shouldStartLine`), and the directive still acts. Ranges start at the `#`.
+pub fn recognise_conditional_mid_line(
+    source: &str,
+    hash: usize,
+) -> Option<Result<Recognised, DirectiveError>> {
+    let after = source.get(hash..)?.strip_prefix('#')?;
+    // The keyword is the whole word, as at a line's start. Read before the
+    // line's end is looked for, so only a directive, which then takes the
+    // line, pays for that scan.
+    let word = after
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '\'' || !c.is_ascii()))
+        .map_or(after, |end| &after[..end]);
+    let kind = conditional_keyword(word)?;
+    let line = hash..line_end_from(source, hash);
+    Some(conditional(source, kind, hash + 1 + word.len(), line))
+}
+
+/// The conditional directive on the line of dead code at `line_start`, which
+/// follows a line feed, or `None` for a line that is text.
+///
+/// By `lex.fsl`'s `ifdefSkip`. A directive there starts its line, white space
+/// aside, and competes with the rule `[^ ' ' '\n' '\r']+` that reads a word of
+/// dead text: the longest match wins, and a tie goes to the directive. So a
+/// glued `#endif!`, or `#endif<TAB>X`, is one word and so text, unless a space
+/// starts the line, which no word can. No rule reads a keyword glued to
+/// identifier characters as anything else, so indented by a space that keyword
+/// acts too. An `#if` or `#elif` with no white space after it is text.
+pub fn recognise_dead_conditional(
+    source: &str,
+    line_start: usize,
+) -> Option<Result<Recognised, DirectiveError>> {
+    let line = line_start..line_end_from(source, line_start);
+    let text = &source[line.clone()];
+    let after_hash = text.trim_start_matches([' ', '\t']).strip_prefix('#')?;
+    let (kind, rest) = [
+        ("if", DirectiveKind::If),
+        ("elif", DirectiveKind::Elif),
+        ("else", DirectiveKind::Else),
+        ("endif", DirectiveKind::EndIf),
+    ]
+    .into_iter()
+    .find_map(|(keyword, kind)| Some((kind, after_hash.strip_prefix(keyword)?)))?;
+    let line_end = line.end;
+    let result = conditional(source, kind, line_end - rest.len(), line);
+    let lexeme_end = match &result {
+        Err(e) if e.kind == DirectiveErrorKind::MissingSeparator => return None,
+        Err(e) if e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective => e.range.start,
+        _ => line_end,
+    };
+    let word = text.find(' ').unwrap_or(text.len());
+    (lexeme_end - line_start >= word).then_some(result)
+}
+
+/// The conditional directive this keyword (without its `#`) names.
+fn conditional_keyword(word: &str) -> Option<DirectiveKind> {
+    match word {
+        "if" => Some(DirectiveKind::If),
+        "elif" => Some(DirectiveKind::Elif),
+        "else" => Some(DirectiveKind::Else),
+        "endif" => Some(DirectiveKind::EndIf),
+        _ => None,
+    }
+}
+
+/// Where the line that holds `from` ends: its first `\n` or `\r` after it, or
+/// the end of the source.
+fn line_end_from(source: &str, from: usize) -> usize {
+    source.as_bytes()[from..]
+        .iter()
+        .position(|&b| b == b'\n' || b == b'\r')
+        .map_or(source.len(), |i| from + i)
 }
 
 /// Parse and validate the tail of a `#line N` / `# N` directive against FCS's
@@ -594,10 +657,7 @@ pub fn recognise_warn_directive_mid_line(source: &str, hash: usize) -> Option<Re
     {
         return None;
     }
-    let line_end = bytes[hash..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map_or(source.len(), |i| hash + i);
+    let line_end = line_end_from(source, hash);
     let directive = warn_directive_after_hash(source, hash + 1, line_end)?;
     Some(Recognised {
         directive,
@@ -878,6 +938,8 @@ mod tests {
         let err = recognise_directive("#else FOO", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::Else);
         assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
+        // The trailing text, FCS's FS1171 span.
+        assert_eq!(err.range, 6..9);
     }
 
     #[test]
@@ -885,6 +947,7 @@ mod tests {
         let err = recognise_directive("#endif x", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::EndIf);
         assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
+        assert_eq!(err.range, 7..8);
     }
 
     // ---- CRLF and BOM ----
@@ -1575,10 +1638,26 @@ mod tests {
         })
     }
 
+    /// An `#else` / `#endif` line with text after it that no identifier runs
+    /// on into, then arbitrary source.
+    fn arb_trailing_text_line() -> impl Strategy<Value = String> {
+        (
+            "[ \t]{0,2}(#else|#endif)([ \t]{1,2}X|[!(#])[a-z !]{0,4}(\n|\r|\r\n|)",
+            arb_source(),
+        )
+            .prop_map(|(line, rest)| line + &rest)
+    }
+
     proptest! {
-        /// Totality: the recogniser never panics on arbitrary input or offset.
+        /// Totality: the recognisers never panic on arbitrary input. The one
+        /// for dead code is given only line starts, the driver's use of it.
         #[test]
         fn recogniser_is_total(s in arb_source(), offset in 0usize..80) {
+            let line_starts = s.match_indices('\n').map(|(i, _)| i + 1);
+            for start in std::iter::once(0).chain(line_starts) {
+                let _ = recognise_dead_conditional(&s, start);
+            }
+            let _ = recognise_conditional_mid_line(&s, offset);
             let _ = recognise_directive(&s, offset);
         }
 
@@ -1586,16 +1665,34 @@ mod tests {
         /// within the source and does not cross a line terminator. This is
         /// the structural guarantee Stage 4's driver relies on: it can resume
         /// tokenisation at `range.end` without having stepped over a line
-        /// boundary, regardless of which line ending the source uses.
+        /// boundary, regardless of which line ending the source uses. It starts
+        /// where the line does, but for the text after an `#else` / `#endif`,
+        /// which runs from after the keyword to the line's end.
         #[test]
-        fn range_is_within_line(s in arb_source(), offset in 0usize..80) {
+        fn range_is_within_line(
+            (s, offset) in prop_oneof![
+                (arb_source(), 0usize..80),
+                (arb_trailing_text_line(), Just(0usize)),
+            ],
+        ) {
             if let Some(r) = recognise_directive(&s, offset) {
                 let range = match &r {
                     Ok(ok) => ok.range.clone(),
                     Err(err) => err.range.clone(),
                 };
-                prop_assert_eq!(range.start, offset);
                 prop_assert!(range.end <= s.len());
+                match &r {
+                    Err(e) if e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective => {
+                        let head = s[offset..range.start].trim_matches([' ', '\t']);
+                        prop_assert!(matches!(head, "#else" | "#endif"), "{:?}", head);
+                        prop_assert!(range.start < range.end);
+                        prop_assert!(matches!(
+                            s.as_bytes().get(range.end),
+                            None | Some(b'\n' | b'\r')
+                        ));
+                    }
+                    _ => prop_assert_eq!(range.start, offset),
+                }
                 prop_assert!(range.start <= range.end);
                 prop_assert!(!s[range.start..range.end].contains('\n'));
                 prop_assert!(!s[range.start..range.end].contains('\r'));

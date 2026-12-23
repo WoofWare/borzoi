@@ -173,6 +173,15 @@ exists.
   generated→virtual remapping is implemented through `LineDirectiveStore`, but
   request handlers do not yet map virtual positions back to generated source
   coordinates. (`3c84c65`, remap follow-up)
+- **An error in an `#if` / `#elif` condition spans the directive's line** — FCS
+  puts each at a place inside the condition, and may report several. When it
+  recovers a condition's value we take the condition as false. Both sides
+  report an error. (`tests/all/directive_run_grid.rs`, `condition-errors`)
+- **An unclosed `#if` is reported at the last directive that acted** — in dead
+  code FCS reports it at a later directive that acted on nothing, such as the
+  `#endif` of `x #endif`, if there is one. (`directive_run_grid`, `errors`)
+- **A lone carriage return in live code is a line break** — FCS rejects the
+  character. (`directive_run_grid`, `errors`, the `cr-after` cells)
 - **Directives are recognised in a dedicated layer**, not swallowed at the lexer
   under `Compiling | SkipTrivia` as FCS does (`#` lexes as `Hash`). (`4c10d1d`)
 
