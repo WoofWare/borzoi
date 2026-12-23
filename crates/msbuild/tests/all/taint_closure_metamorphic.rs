@@ -467,6 +467,18 @@ struct Census {
     violated: BTreeMap<&'static str, usize>,
     /// Certain facts some world declined while the rest agreed.
     world_declined: usize,
+    /// The opacity tier's cases, by how the undecided import names its file.
+    import_paths: BTreeMap<String, usize>,
+    /// The opacity tier's worlds that make the import and that the walk
+    /// certainly rejects, so that they are no world, by how the import names
+    /// its file.
+    rejected_worlds: BTreeMap<String, usize>,
+    /// Certain facts the undecided document published that a world committed
+    /// too, so that they were graded.
+    graded_claims: usize,
+    /// The environment tier's cases naming the point's path whose worlds
+    /// disagree about `Before`, which only the file a spelling names writes.
+    point_before_owed: usize,
 }
 
 impl Census {
@@ -564,6 +576,9 @@ fn check(
         });
         let nobody_commits =
             world_committed.is_empty() && !witnessed_by_retained && !fact.claim_is_vacuous(claim);
+        if !world_committed.is_empty() {
+            census.graded_claims += 1;
+        }
         if disagreeing.is_none() && !nobody_commits {
             if world_committed.len() < values.len() {
                 census.world_declined += 1;
@@ -881,17 +896,59 @@ fn render_writes(writes: &[Write]) -> String {
     out
 }
 
+/// How the undecided import of the opacity tier names its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImportPath {
+    /// A literal path the walk computes: the hidden file.
+    Computable,
+    /// The hidden file, through a function the walk does not compute.
+    Uncomputable,
+    /// A literal path naming no file: the world that makes the import is one
+    /// MSBuild rejects, so the only world is the one that does not.
+    Missing,
+}
+
+const IMPORT_PATHS: [ImportPath; 3] = [
+    ImportPath::Computable,
+    ImportPath::Uncomputable,
+    ImportPath::Missing,
+];
+
+impl ImportPath {
+    /// The `Project` of the undecided import.
+    fn undecided(self) -> &'static str {
+        match self {
+            ImportPath::Computable => "Hidden.props",
+            ImportPath::Uncomputable => "$([System.String]::Copy('Hidden.props'))",
+            ImportPath::Missing => "Missing.props",
+        }
+    }
+
+    /// The `Project` of the import in the world that makes it.
+    fn taken(self) -> &'static str {
+        match self {
+            ImportPath::Computable | ImportPath::Uncomputable => "Hidden.props",
+            ImportPath::Missing => "Missing.props",
+        }
+    }
+}
+
 /// The three files of one opacity case under `variant` (`Taken`, `Omitted`,
-/// or `Undecided`, whose wrap is ignored): `Sdk.props`, the hidden file, and
-/// the project body.
-fn render_opacity(doc: &OpacityDoc, variant: &Variant) -> (String, String, String) {
+/// or `Undecided`, whose wrap is ignored), the undecided import naming its
+/// file as `path` says: `Sdk.props`, the hidden file, and the project body.
+fn render_opacity(
+    doc: &OpacityDoc,
+    path: ImportPath,
+    variant: &Variant,
+) -> (String, String, String) {
     let import = match variant {
         Variant::Omitted => String::new(),
         Variant::Undecided(_) => format!(
-            "  <Import Project=\"Hidden.props\" Condition=\"{}\" />\n",
+            "  <Import Project=\"{}\" Condition=\"{}\" />\n",
+            xml_escape(path.undecided()),
             xml_escape(UNDECIDABLE)
         ),
-        _ => "  <Import Project=\"Hidden.props\" />\n".to_string(),
+        _ => format!("  <Import Project=\"{}\" />\n", path.taken()),
     };
     let (early, late) = doc
         .before
@@ -967,23 +1024,34 @@ impl OpacityFixture {
     }
 }
 
+/// The opacity tier over `cases` generated documents, the undecided import
+/// naming its file each way of [`IMPORT_PATHS`] in turn (drawn apart from the
+/// documents, so that they are the ones the seed drew without it). A world
+/// the walk certainly rejects is no world: MSBuild gives it no value.
 fn sweep_opacity(seed: u64, cases: usize, names: &[&'static str]) -> Census {
     let fixture = OpacityFixture::new();
     let mut rng = SplitMix64(seed);
     let mut census = Census::default();
-    for _ in 0..cases {
+    for case in 0..cases {
         let doc = gen_opacity_doc(&mut rng, names);
+        let path = IMPORT_PATHS[case % IMPORT_PATHS.len()];
         let world_facts: Vec<(String, Facts)> = [Variant::Taken, Variant::Omitted]
             .into_iter()
-            .map(|variant| {
-                let files = render_opacity(&doc, &variant);
-                (
-                    format!("{variant:?}"),
-                    facts(&fixture.evaluate(&files), names),
-                )
+            .filter_map(|variant| {
+                let files = render_opacity(&doc, path, &variant);
+                let project = fixture.evaluate(&files);
+                let rejected = certainly_rejected(&project);
+                if rejected && matches!(variant, Variant::Taken) {
+                    *census
+                        .rejected_worlds
+                        .entry(format!("{path:?}"))
+                        .or_default() += 1;
+                }
+                (!rejected).then(|| (format!("{variant:?}"), facts(&project, names)))
             })
             .collect();
-        let files = render_opacity(&doc, &Variant::Undecided(Wrap::ElementCondition));
+        *census.import_paths.entry(format!("{path:?}")).or_default() += 1;
+        let files = render_opacity(&doc, path, &Variant::Undecided(Wrap::ElementCondition));
         let project = fixture.evaluate(&files);
         let undecided = facts(&project, names);
         let text = format!(
@@ -996,10 +1064,228 @@ fn sweep_opacity(seed: u64, cases: usize, names: &[&'static str]) -> Census {
             &undecided,
             &world_facts,
             Undecided::Import,
-            "opacity",
+            &format!("opacity, {path:?} path"),
         );
     }
     census
+}
+
+/// The SDK the environment tier's documents name: its `Sdk.props` writes
+/// some properties and then imports `$(DirectoryBuildPropsPath)` where it
+/// exists, as `Microsoft.Common.props` does.
+const SPELLING_SDK: &str = "SpellingSdk";
+
+/// One case of the environment tier: a name the environment holds in two
+/// spellings whose values disagree, which MSBuild reads as one of the two
+/// (`State::new` drops such a name from the table). Its worlds are the
+/// environments holding each value alone.
+struct SpellingDoc {
+    /// The name, as the environment's first spelling writes it.
+    name: &'static str,
+    /// What each spelling holds: the first is the world `a`, the second `b`.
+    values: [String; 2],
+    /// Written in `Sdk.props` before the import point.
+    before: Vec<Write>,
+    body: Doc,
+}
+
+/// What `a.props` (beside the SDK) writes, and the Compile item it adds:
+/// what the world that imports it holds after the point. `b.props` writes
+/// nothing.
+const SPELLING_FILE_A: &str = "<Project>\n  <PropertyGroup>\n    <Before>a</Before>\n  </PropertyGroup>\n  <ItemGroup>\n    <Compile Include=\"FromA.fs\" />\n  </ItemGroup>\n</Project>\n";
+
+fn gen_spelling_doc(rng: &mut SplitMix64, names: &[&'static str], sdk: &Path) -> SpellingDoc {
+    const LITERALS: &[&str] = &["", "true", "false", "net8.0", "Debug", "1.2.3"];
+    let mut body = gen_doc(rng, names);
+    let before: Vec<Write> = std::iter::once(Write {
+        name: "Before",
+        group_condition: None,
+        condition: None,
+        body: "1".to_owned(),
+    })
+    .chain((0..rng.below(3)).map(|_| Write {
+        name: rng.pick(names),
+        group_condition: None,
+        condition: None,
+        body: (*rng.pick(LITERALS)).to_owned(),
+    }))
+    .collect();
+    // Mostly the point's own path; else a name the body reads, which the
+    // body must not write itself for the environment to decide it.
+    let (name, values) = if rng.below(2) == 0 {
+        let file = |name: &str| sdk.join(name).display().to_string();
+        let mut values = [file("a.props"), file("b.props")];
+        if rng.below(2) == 0 {
+            values.swap(0, 1);
+        }
+        ("DirectoryBuildPropsPath", values)
+    } else {
+        let name = *rng.pick(names);
+        body.writes.retain(|write| write.name != name);
+        let first = (*rng.pick(LITERALS)).to_owned();
+        let second = loop {
+            let second = *rng.pick(LITERALS);
+            if second != first {
+                break second.to_owned();
+            }
+        };
+        (name, [first, second])
+    };
+    SpellingDoc {
+        name,
+        values,
+        before,
+        body,
+    }
+}
+
+/// An SDK [`SPELLING_SDK`] under a directory of its own, whose `Sdk.props`
+/// each case writes, and the two files the point may import.
+struct SpellingFixture {
+    _dir: tempfile::TempDir,
+    project: PathBuf,
+    sdk: PathBuf,
+}
+
+impl SpellingFixture {
+    fn new() -> Self {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(dir.path()).unwrap();
+        let sdk = root.join("sdks").join(SPELLING_SDK);
+        std::fs::create_dir_all(&sdk).unwrap();
+        std::fs::write(sdk.join("Sdk.targets"), "<Project />").unwrap();
+        std::fs::write(sdk.join("a.props"), SPELLING_FILE_A).unwrap();
+        std::fs::write(sdk.join("b.props"), "<Project />").unwrap();
+        Self {
+            _dir: dir,
+            project: root.join("Demo.fsproj"),
+            sdk,
+        }
+    }
+
+    /// Evaluate `doc` under `environment`.
+    fn evaluate(&self, doc: &SpellingDoc, environment: &HashMap<String, String>) -> ParsedProject {
+        let sdk_props = format!(
+            "<Project>\n{}  <Import Project=\"$(DirectoryBuildPropsPath)\" \
+             Condition=\"exists('$(DirectoryBuildPropsPath)')\" />\n</Project>\n",
+            render_writes(&doc.before)
+        );
+        std::fs::write(self.sdk.join("Sdk.props"), sdk_props).unwrap();
+        let body = render(&doc.body, usize::MAX, &Variant::Taken).replacen(
+            "<Project>",
+            &format!("<Project Sdk=\"{SPELLING_SDK}\">"),
+            1,
+        );
+        let sdk = self.sdk.clone();
+        let resolver = move |name: &str, _: &borzoi_msbuild::observed::Observer| {
+            if name.eq_ignore_ascii_case(SPELLING_SDK) {
+                Ok(SdkResolution::Single(SdkPaths {
+                    root: sdk.clone(),
+                    props: sdk.join("Sdk.props"),
+                    targets: sdk.join("Sdk.targets"),
+                }))
+            } else {
+                Err(SdkResolveError::NotFound)
+            }
+        };
+        parse_fsproj_with_imports(
+            &borzoi_msbuild::ProjectFile::buffer(&self.project, &body)
+                .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            environment,
+            Some(&resolver),
+            None,
+        )
+        .expect("generated documents are well-formed")
+    }
+}
+
+/// The environment tier over `cases` generated documents.
+fn sweep_spellings(seed: u64, cases: usize, names: &[&'static str]) -> Census {
+    let fixture = SpellingFixture::new();
+    let names: Vec<&'static str> = names.iter().copied().chain(["Before"]).collect();
+    let mut rng = SplitMix64(seed);
+    let mut census = Census::default();
+    for _ in 0..cases {
+        let doc = gen_spelling_doc(&mut rng, &names, &fixture.sdk);
+        let world_facts: Vec<(String, Facts)> = doc
+            .values
+            .iter()
+            .filter_map(|value| {
+                let environment = HashMap::from([(doc.name.to_owned(), value.clone())]);
+                let project = fixture.evaluate(&doc, &environment);
+                (!certainly_rejected(&project))
+                    .then(|| (format!("{}={value}", doc.name), facts(&project, &names)))
+            })
+            .collect();
+        let before = Fact::Property("Before".to_owned());
+        if doc.name == "DirectoryBuildPropsPath"
+            && world_facts.len() == 2
+            && world_facts[0].1[&before] != world_facts[1].1[&before]
+        {
+            census.point_before_owed += 1;
+        }
+        let other_spelling = if doc.name == doc.name.to_ascii_uppercase() {
+            doc.name.to_ascii_lowercase()
+        } else {
+            doc.name.to_ascii_uppercase()
+        };
+        assert_ne!(other_spelling, doc.name, "a name with a letter");
+        let environment = HashMap::from([
+            (doc.name.to_owned(), doc.values[0].clone()),
+            (other_spelling, doc.values[1].clone()),
+        ]);
+        let project = fixture.evaluate(&doc, &environment);
+        let undecided = facts(&project, &names);
+        let text = format!(
+            "--- environment ---\n{environment:?}\n--- before ---\n{}--- body ---\n{}",
+            render_writes(&doc.before),
+            render(&doc.body, usize::MAX, &Variant::Taken)
+        );
+        check(
+            &mut census,
+            &text,
+            &undecided,
+            &world_facts,
+            Undecided::Write(doc.name),
+            "environment spellings",
+        );
+    }
+    census
+}
+
+/// Whether the walk claims MSBuild certainly rejects `project`: a world it
+/// does is no world, as MSBuild gives it no value.
+fn certainly_rejected(project: &ParsedProject) -> bool {
+    project
+        .rejection
+        .as_ref()
+        .is_some_and(|r| r.certainty == borzoi_msbuild::RejectionCertainty::Certain)
+}
+
+/// The opacity tier reached each way of naming the import's file, and the
+/// walk rejected the world making the import exactly where it names a missing
+/// file: a rejected world it computes or reaches through a function would be
+/// a world dropped that MSBuild evaluates.
+fn assert_import_paths_reached(census: &Census, cases: usize) {
+    for path in IMPORT_PATHS {
+        let key = format!("{path:?}");
+        let reached = census.import_paths.get(&key).copied().unwrap_or(0);
+        let rejected = census.rejected_worlds.get(&key).copied().unwrap_or(0);
+        assert!(
+            reached * 4 > cases,
+            "{key}: only {reached} of {cases} cases"
+        );
+        let expected = if path == ImportPath::Missing {
+            reached
+        } else {
+            0
+        };
+        assert_eq!(
+            rejected, expected,
+            "{key}: worlds making the import rejected"
+        );
+    }
 }
 
 fn assert_sound(census: &Census, floors: &[(&str, usize)]) {
@@ -1070,6 +1356,70 @@ fn a_value_written_before_hidden_content_claims_no_more_than_its_worlds_agree_on
     census.print("with an undecided SDK import");
     assert_sound(&census, &[("Compile items", 30)]);
 }
+
+/// The opacity tier with the rejection judgement switched off: the walk that
+/// answers once it goes (#1779).
+#[test]
+fn a_value_written_before_hidden_content_claims_no_more_without_judged_rejections() {
+    let census = borzoi_msbuild::test_support::without_judged_rejections(|| {
+        sweep_opacity(0x0bac_17e5, 800, &written_names(true))
+    });
+    census.print("with an undecided SDK import, without judged rejections");
+    println!(
+        "  import paths: {:?}, worlds rejected: {:?}",
+        census.import_paths, census.rejected_worlds
+    );
+    assert_sound(&census, &[("Compile items", 30)]);
+    // The hidden import withdraws what follows it, so the tier grades
+    // declines, not commits: its floor is on the declines owed.
+    assert_import_paths_reached(&census, 800);
+}
+
+/// A name the environment holds in two spellings whose values disagree:
+/// MSBuild holds one of them, and a document claims only what both worlds
+/// agree on, in production and with the rejection judgement switched off.
+#[test]
+fn a_name_the_environment_spells_two_ways_claims_no_more_than_its_worlds_agree_on() {
+    let names = written_names(false);
+    let census = sweep_spellings(0x5be1_1ed5, 300, &names);
+    census.print("environment spellings");
+    assert_sound(&census, &SPELLING_FLOORS);
+    let census = borzoi_msbuild::test_support::without_judged_rejections(|| {
+        sweep_spellings(0x5be1_1ed5, 300, &names)
+    });
+    census.print("environment spellings, without judged rejections");
+    println!(
+        "  graded claims: {}, point Before owed: {}",
+        census.graded_claims, census.point_before_owed
+    );
+    assert_sound(&census, &SPELLING_FLOORS);
+    // About a sixth of what the fixed seed gives (126): the point's half of
+    // the tier, apart from the other half's floors.
+    assert!(
+        census.point_before_owed >= 20,
+        "only {} cases of the point's path moved `Before`",
+        census.point_before_owed
+    );
+    assert!(
+        census.graded_claims >= GRADED_CLAIMS_WITHOUT_JUDGED_REJECTIONS,
+        "only {} certain facts graded",
+        census.graded_claims
+    );
+}
+
+/// A floor on the certain facts the environment tier grades with judged
+/// rejections switched off, about half what the fixed seed gives (2281): what
+/// it grades is what the switch exists to grade.
+const GRADED_CLAIMS_WITHOUT_JUDGED_REJECTIONS: usize = 1100;
+
+/// The environment tier's floors on the declines its worlds owe, about half
+/// what the fixed seed produces.
+const SPELLING_FLOORS: [(&str, usize); 4] = [
+    ("property", 60),
+    ("Compile items", 45),
+    ("target name", 10),
+    ("DefineConstants", 3),
+];
 
 /// The fresh-seed twin of the two sweeps above.
 #[test]
