@@ -23,9 +23,12 @@ unbound names, so it grades the trees written over `print_roundtrip::check`'s
 typed prelude: the gates, the exhaustive table of computation-expression
 statements nested in each other, and random trees drawn for a type out of
 the prelude's names (`print_roundtrip::typed`), at every version, where it
-must report no error. That generator keeps out only what the checker refuses
-for name resolution's or inference's reasons, so an error it finds is a hole
-in the types or a printer bug, and each draw is capped in filter
+must report no error. That generator keeps out what the checker refuses by
+rules of its own (`typed.rs`'s `declares_apart`, `binds_apart`,
+`group_admitted` and the like), and expects every constructor it calls to
+take what they admit, but `ListComp::new` and `AliasPat::new` on a single
+name, whose refusals it filters by, so an error it finds is a hole in those
+rules or a printer bug, and each draw is capped in filter
 rejections, so a filter that cannot pass fails naming itself rather than
 spinning. Seven of the spellings the printer writes bare are ones whose
 parentheses only the checker reads, so only that generator's files hold
@@ -67,8 +70,10 @@ operator spellings, computation-expression statements nested in each
 other, and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
-a value F# cannot express, the fix is to the tree's types, so that value
-cannot be built; CI runs the printer's tests under the `cst` change filter.
+a printing that does not read back as its tree, or that F# reads silently as
+another program, the fix is to the tree's types or the printer, so that
+value cannot be built or prints otherwise (see "What the tree refuses"); CI
+runs the printer's tests under the `cst` change filter.
 
 A printing that parses back to its tree can still mean something else (the
 lowering strips parentheses, and FCS's checker reads some of them), so the
@@ -101,77 +106,119 @@ checker against a file defining both of its names, and the printing to FCS's
 parse in each context that reads a prefix spelling otherwise (a literal
 operand, an argument, nested in itself), at every version.
 
-What F# says of each program the tree refuses is pinned beside what the
-tree says (`print_roundtrip::left_to_fcs`, manifest
-`print_left_to_fcs.txt`): a closed table of F# texts, one per cause of a
-refusal in `tree` (each `DeclRefusal` variant, a name bound twice and an
-or-pattern's sides at each site, each arm of a `let` group's and a
-recursive group's rules, each form of `needs_parentheses`, each pattern F#
-does not read as an expression, each
-reason `AliasPat::new`, `ArrayRank::new` and `ListComp::new` refuse) and per
-witness of an issue about one, each at every version: whether FCS parses it
-and what its checker reports, whether the lowering builds it or why it
-declines, and for a tree it builds what FCS's checker reports of the
-printing, whether that reads back, and at F# 11.0 the check-level
-comparison. A text and its printing must be both refused or both accepted.
-Its `ours_match_the_manifest` reads only the lowering's column, without FCS,
-for iterating on a constructor.
+## What the tree refuses
 
-A declaration list (`ModuleDecls`) takes any declarations but a value whose
-name starts `op_`, through which F# reads an operator, so that a program can
-mean another without an error (`print_roundtrip::left_to_fcs` pins the
-pair). Two declarations that claim one name are the compiler's to report
-(FS0037). Four shapes of a recursive group its checker accepts all the same,
-each pinned there: a module and an exception of one name in a recursive
-module; `type XException` before `exception X`; `module XModule` beside a
-`ModuleSuffix` `module X`; and, below F# 8.0, two modules of one name. The
-compiler's assembly writer may refuse some of them later (a duplicate type,
-FS2014); no test here writes an assembly. A type definition, a union case
-and an exception (`TypeDefn`, `UnionCase`, `ExceptionDefn`) hold any type
-parameters, fields, cases and types: FS0023, FS0035, FS0037, FS0039,
-FS0438, FS0715, FS1219 and FS3176 are the compiler's to report. A `let`
-group, a recursive group and a namespace section (`ModuleBindings`,
-`LocalBindings`, `RecDecls`, `Namespace`) hold any bindings or
-declarations: FS0037, FS0201, FS0646, FS0824, FS0829, FS0832, FS0873,
-FS0874, FS3200, FS3201 and FS3521 are the compiler's to report. A local
-group takes attributes too: a `let` with attributes inside an attribute's
-argument reads back at each place an attribute list prints, at every
-version (`print_roundtrip::statements`' attribute table), the printer
-writing a module's attributes on a line of their own, where FCS's offside
-rule misreads it after the `module` keyword. A
-statement
-(`StmtExpr`) takes any expression but two where the context refuses the
-parentheses the printer writes around them, `a = b` in a builder and
-`e : t`: F# takes both bare after a binding, and refuses them in
-parentheses (#1023), so a program F# accepts would have no spelling. Every
-other expression that needs parentheses as a statement is printed in them,
-and F# refuses them there (FS0792 in a builder, but from F# 5.0 between a
-`let!` and a last `return` of a builder with `BindReturn`; FS0793 in a list
-before F# 4.7), which is the compiler's to report; so is an `if` that yields nothing
-among a list's elements before F# 4.7 (FS0035): `ListComp` refuses only a
-body that would read back as a literal's elements. A pattern after `as` (`AliasPat`)
-takes any pattern but a single name a variable takes (`VarName::new`), which
-reads back as a variable (`AsAlias::Var`); it does not look inside a
-pattern, so an active pattern's spelling there is, from F# 8.0, FCS's to
-refuse (FS1209). A constructor pattern
-(`Pat::Ctor`) takes any pattern as any argument: whether F# reads one as a
-pattern or as an expression is name resolution's business, and an argument
-with no reading as an expression is FCS's to refuse (FS0723 for an active
-pattern). A binding (`Binding`) takes any
-attributes on any head: `CompiledName` on a pattern of several values is
-FS0755 to a recent compiler's checker (the oracle of F# 8.0 and later), and
-an older one accepts it and fails writing the assembly when two of the
-values have one type (FS2014, #1554).
+The printer must write correct code, which means that the printed program
+means what the tree means. What F#'s checker refuses with an error is the
+compiler's to report, loudly: a tree may hold a program F# refuses, and a
+file printed from it fails to compile with that error, as the text it was
+read from does. So a constructor in `tree` refuses a value only where,
+without the refusal, the tree could print
 
-A site's patterns (`LinearPat`, `LetBang`) hold any patterns: a name bound
-twice (FS0038) or an or-pattern whose sides bind different names (FS0018)
-is the compiler's to report. A function's or a lambda's parameters
-(`Params`) refuse one thing: a name F# gives a parameter it makes, `_arg`
-and a number from 1 or `unitVar` and a number, neither with a leading zero,
-or `unitVar` alone (a builder's `Delay`), through which F# can read the
-program's own use as its parameter's (`print_roundtrip::left_to_fcs` pins a
-pair of each). F# reads a use the same way whatever binds the name, and
-where nothing does, which the tree does not refuse.
+1. a text that does not read back as the tree,
+2. a program F# reads as another without an error, or
+3. for `StmtExpr` alone, a program F# accepts that the printer would write
+   in a form F# refuses.
+
+These are all, each with its reason in its documentation
+(`tests/all/refusals.rs` holds `tree.rs` to the list):
+
+- `ListComp::new`: a body of a literal's elements, which reads back as
+  `ListBody::Elements` (1).
+- `AliasPat::new`: a single name a variable takes (`VarName::new`), which
+  `p as (x)` reads back as `AsAlias::Var` (1). It does not look inside a
+  pattern; an active pattern's spelling there is, from F# 8.0, FCS's to
+  refuse (FS1209).
+- `ArrayRank::new`: a rank outside 1 to 32, which F#'s grammar has not (1).
+- `ModuleDecls::new` and `push`: a value of the list's own `let`s whose name
+  starts `op_`, through which F# reads an operator (2): after
+  `let op_Addition (a : int) (b : int) = "s"`, F# accepts
+  `let y : string = 1 + 2`. Nothing else: two declarations that claim one
+  name the list holds, and they are the compiler's to report (FS0037),
+  but for shapes its checker accepts, which the list holds as well, those
+  `print_left_to_fcs.txt` pins as accepted among them: a module and an
+  exception of one name in a recursive module; `type XException` before
+  `exception X`; `module XModule` beside a `ModuleSuffix` `module X`;
+  below F# 8.0, two modules of one name; and, in any list, a type whose
+  `CompiledName` is the name of an entity before it, or of a `ModuleSuffix`
+  module after it. The
+  compiler's assembly writer may refuse some of them later (a duplicate type,
+  FS2014); no test here writes an assembly.
+- `Params::new`: a single name F# gives a parameter it makes, `_arg` and a
+  number from 1, `unitVar` and a number, neither with a leading zero, or
+  `unitVar` alone (a builder's `Delay`), through which F# reads the
+  program's own use as its parameter's (2); and a parameter or a tuple
+  parameter's element `p as x` where the parameters spell `x` elsewhere,
+  as F# names that parameter `x` and matches `p` against whatever `x` is in
+  scope there, an earlier parameter's `x` included: `let g (Some x, (Some
+  y as x)) = y` never reads its second element (2).
+- `StmtExpr::new`: `a = b` in a builder and `e : t`, where the context
+  refuses parentheses (3). F# takes both bare after a binding, and refuses
+  them in the parentheses the printer writes (#1023). Between a `let!` and
+  a last `return` of a builder with `BindReturn`, F# takes the parentheses
+  from F# 5.0, so the refusal is wider than it need be there.
+
+Everything else F#'s checker refuses, `tree`'s constructors hold (the
+names in `names` still refuse some of it; see below). Issues #1550, #1551,
+#1646 and #1648 are examples, each with rows in `print_left_to_fcs.txt`
+that show the text and its printing refused alike: `Literal` on a pattern
+of several values (FS0267, FS0837); `ThreadStatic`, `VolatileField`,
+`DefaultValue` and `EntryPoint` on a module's `let` (FS0056, FS0823 and
+FS0879, FS0825, FS0001); a value named by `CompiledName` as F# names a
+recursive `_` binding (FS0037); one attribute twice (FS0429). Likewise a
+name bound twice (FS0038) or or-pattern sides binding different names
+(FS0018) at any site; a constructor pattern's argument with no reading as
+an expression (FS0723 for an active pattern), whether F# reads an argument
+as a pattern or as an expression being name resolution's business;
+`CompiledName` on a pattern of several values (FS0755 to a recent
+compiler's checker, the oracle of F# 8.0 and later; an older one accepts it
+and fails writing the assembly when two of the values have one type,
+FS2014, #1554); a type definition's, a union case's and an exception's
+type parameters, fields, cases and types (FS0023, FS0035, FS0037, FS0039,
+FS0438, FS0715, FS1219, FS3176); a `let` group's modifiers, a recursive
+group's order and a namespace's values (FS0037, FS0201, FS0646, FS0824,
+FS0829, FS0832, FS0873, FS0874, FS3200, FS3201, FS3521; an attribute F#
+drops, as one marked `Conditional` on an undefined symbol, it drops on a
+local `let` too); clashing namespace sections (FS0037, FS0247 to FS0250,
+FS3889); a statement in parentheses where the context refuses them
+(FS0792, FS0793), and an `if` that yields nothing among a list's elements
+before F# 4.7 (FS0035). A local group takes attributes too: a `let` with
+attributes inside an attribute's argument reads back at each place an
+attribute list prints, at every version (`print_roundtrip::statements`'
+attribute table), the printer writing a module's attributes on a line of
+their own, where FCS's offside rule misreads it after the `module` keyword.
+
+What the refusals leave out: F# reads a use of a name it generates for a
+parameter as its own value wherever one is in scope, whatever binds the
+name (a module's or a local `let`, a clause, a `for`) and where nothing
+does; and it reads an operator through an `op_` name a parameter, a local
+`let` or a clause binds, and a prefix one through a type abbreviation of
+that name. The tree refuses none of these. And the names in `names`
+refuse some programs F#'s checker alone refuses, which the contract above
+does not yet reach: an entity's name with a character FCS refuses there
+(`EntityName`, FS0883), and a union case's or an exception's name that does
+not start with an upper-case letter (`UnionCaseName`, `ExceptionName`,
+FS0053), so a tree cannot hold `type U = | a`. They also refuse some names
+F# accepts, a case with a caseless initial among them: a tree cannot hold
+`type T = 零 | 一`.
+
+A gate in the types is not a refusal: a construct a version lacks carries
+that version's uninhabited gate (`version`), which reads only the tree's own
+type, and a table holds each to FCS, including the gates only the checker
+enforces, as `return` in a list.
+
+What F# says of each program a refusal could concern is pinned beside what the lowering builds
+(`print_roundtrip::left_to_fcs`, manifest `print_left_to_fcs.txt`): a
+closed table of F# texts, one per cause and per witness of an issue about
+one, each at every version: whether FCS parses it and what its checker
+reports, whether the lowering builds it or why it declines, and for a tree
+it builds what FCS's checker reports of the printing, whether that reads
+back, and at F# 11.0 the check-level comparison. A text and its printing
+must be both refused or both accepted, but where the table lists why not.
+Its `ours_match_the_manifest` reads only the lowering's column, without
+FCS, for iterating on a constructor.
+
+## Tests
 
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 each holder that reads a pattern's names to the printer's stack (`Params`,
@@ -184,9 +231,9 @@ needs does not grow with the pattern's depth. A walk's frames and the
 printer's shrink differently under optimisation, so after a change to a walk
 over a pattern run the group in both builds:
 `nix develop -c cargo test -p borzoi-print --test all stack_bound::` and the
-same with `--release`. A file's namespace sections (`Sections::new`) are any
-list of them: whether two clash (FS0247 to FS0250, FS3889, FS0037) is the
-compiler's to report, and `print_roundtrip::left_to_fcs` pins that it does.
+same with `--release`. `refusals` parses `src/tree.rs` and holds the functions
+callable from outside it (public, a trait impl's, or a public trait's
+provided method) that can refuse to the list above.
 
 ## Working here
 

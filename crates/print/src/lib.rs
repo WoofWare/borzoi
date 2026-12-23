@@ -21,9 +21,14 @@
 //! gate's version, FCS must reject the construct the gate admits.
 //!
 //! What "parses back to that tree" covers is the parse, not type checking.
-//! Where F#'s checker reads syntax more finely than the parse tree records,
-//! the tree models the finer reading, and where the checker refuses what
-//! parses, the types refuse it too. A computation expression's body is one:
+//! A tree may hold a program F#'s checker refuses: that is the compiler's to
+//! report, and `tree`'s constructors refuse a value only where the printed text would
+//! read back as another tree, or as another program F# accepts without an
+//! error, or (a statement alone) where F# accepts a program in a form the
+//! printer cannot write (the crate's `AGENTS.md` lists each refusal, and the
+//! checker's refusals `names` still makes). Where F#'s checker
+//! reads syntax more finely than the parse tree records, the tree models the
+//! finer reading. A computation expression's body is one:
 //! a list's body is a sequence expression, with no `let!` or `return`, so a
 //! body's types take the context it sits in ([`tree::Context`]), and FCS's
 //! checker grades an exhaustive table of statements nested in each other at
