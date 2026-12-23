@@ -308,6 +308,14 @@ pub(crate) fn expressions_reading_metadata(raw: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The outermost `$(…)` expressions of `raw` that are not a plain `$(Name)`,
+/// in order.
+pub(crate) fn computing_expressions(raw: &str) -> Vec<&str> {
+    expression_texts(raw)
+        .filter(|expression| !is_referenceable_name(&expression[2..expression.len() - 1]))
+        .collect()
+}
+
 /// The property a `$(…)` interior reads as its receiver: the maximal run of
 /// name bytes at its start, or `None` when there is none (a static
 /// `[Type]::Member(…)` root, or text outside the grammar that starts with no

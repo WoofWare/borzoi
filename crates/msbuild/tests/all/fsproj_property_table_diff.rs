@@ -2898,9 +2898,7 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
         let Some(theirs) = both.build else {
             continue;
         };
-        if both.design_time.is_none() {
-            // The walk's rejections are design-time evaluation's.
-        } else if claimed {
+        if claimed {
             failures.push(format!("MSBuild evaluates, we claim {verdict}: {site}"));
         }
         for (name, value) in &ours {
