@@ -112,6 +112,19 @@ namespace Demo
         public int SpecialMethod() => 1;
     }
 
+    // The same members, inherited by a class and by an interface.
+    public class OddlyDerived : OddlyNamed { }
+
+    public interface IOddlyNamed
+    {
+        int @type { get; }
+        int @not { get; }
+        int Plain { get; }
+        int get_Accessor();
+    }
+
+    public interface IOddlyDerived : IOddlyNamed { }
+
     // Instance-*method* shapes for the Stage-3.3d method-call filter
     // (`AssemblyEnv::instance_method`, tests/all/assembly_env.rs). Each pins one arm of
     // "a *single non-overloaded, non-generic public instance method* resolves to
