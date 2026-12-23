@@ -899,3 +899,106 @@ fn the_sweep_keeps_permissions() {
     assert_eq!(mode(&read_only), 0o444);
     std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
+
+/// Every file name the evaluator probes in a directory above the tree of
+/// either of two fixture projects is one `borzoi_oracle_harness::temp_root`
+/// checks a test's temporary directory for (#1441): an entry of any other name
+/// there could change the answers of tests whose trees sit below it, and no
+/// sentinel would name it. A name that a project's own
+/// `GetDirectoryNameOfFileAbove` or `GetPathOfFileAbove` call supplies is not
+/// claimed, and neither project file holds one. The project is two directories into its tree, on an SDK holding the
+/// `Directory.Build.*` import blocks, and breaks a rule a parse configuration
+/// may relax (MSB4066), so the evaluator also looks for a
+/// `Directory.Parse.config` in every directory above it. The SDK is laid out
+/// twice: beside nothing, and in a dotnet root's `sdk/<version>/Sdks/` layout,
+/// whose version directory is the MSBuild that reads `Directory.Build.rsp`
+/// files above the project. A read whose parent is above the tree's root is a
+/// probe above the tree, unless the read is of one of the root's own
+/// ancestors (a listing or a stat of the directory itself), which names no
+/// file a tool searches for.
+#[test]
+fn every_name_probed_above_the_tree_is_a_searched_name() {
+    let searched: std::collections::BTreeSet<&str> =
+        borzoi_oracle_harness::temp_root::SEARCHED_NAMES
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+    for (layout, expected) in [
+        (
+            None,
+            &["Directory.Build.props", "Directory.Parse.config"][..],
+        ),
+        (
+            Some("sdk/1.0.100/Sdks/Std/Sdk"),
+            &[
+                "Directory.Build.props",
+                "Directory.Parse.config",
+                "Directory.Build.rsp",
+            ][..],
+        ),
+    ] {
+        let sdk = TempDir::new().unwrap();
+        let std = match layout {
+            None => write_standard_sdk(&canon(sdk.path())),
+            Some(relative) => {
+                let root = canon(sdk.path()).join(relative);
+                SdkPaths {
+                    props: write_at(
+                        &root,
+                        "Sdk.props",
+                        &format!("<Project>\n{COMMON_PROPS_BLOCK}</Project>\n"),
+                    ),
+                    targets: write_at(
+                        &root,
+                        "Sdk.targets",
+                        &format!("<Project>\n{COMMON_TARGETS_BLOCK}</Project>\n"),
+                    ),
+                    root,
+                }
+            }
+        };
+        let tmp = TempDir::new().unwrap();
+        let tree = canon(tmp.path());
+        let project = write_at(
+            &tree,
+            "a/b/p.fsproj",
+            "<Project Sdk=\"Std\">\n  <PropertyGroup X=\"1\"><R>x</R></PropertyGroup>\n  \
+             <ItemGroup><Compile Include=\"body.fs\" /></ItemGroup>\n</Project>\n",
+        );
+        let parsed = parse_file_with_sdk(&project, |name| {
+            if name == "Std" {
+                Ok(std.clone())
+            } else {
+                Err(SdkResolveError::NotFound)
+            }
+        });
+        let probed: std::collections::BTreeSet<String> = parsed
+            .read_set
+            .reads()
+            .iter()
+            .filter(|read| {
+                read.path
+                    .parent()
+                    .is_some_and(|parent| tree.starts_with(parent) && parent != tree)
+                    && !tree.starts_with(&read.path)
+            })
+            .filter_map(|read| read.path.file_name()?.to_str().map(str::to_owned))
+            .collect();
+        for name in expected {
+            assert!(
+                probed.contains(*name),
+                "{layout:?}: the evaluation probed no {name} above the tree, so this shows \
+                 nothing: {probed:?}"
+            );
+        }
+        let unlisted: Vec<&String> = probed
+            .iter()
+            .filter(|name| !searched.contains(name.as_str()))
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "{layout:?}: the evaluator probes {unlisted:?} above a project's tree, which \
+             temp_root::SEARCHED_NAMES does not list"
+        );
+    }
+}
