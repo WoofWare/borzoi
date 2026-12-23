@@ -13,7 +13,7 @@ use borzoi_cst::parser::parse;
 use tempfile::NamedTempFile;
 
 use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
-use crate::common::{fcs_ast_batch, fcs_parse_had_errors, par_map};
+use crate::common::{assert_asts_match, fcs_ast_batch, fcs_parse_had_errors, par_map};
 
 /// Where a pattern stands, at the `@`.
 const PLACES: &[&str] = &[
@@ -144,4 +144,14 @@ fn diff_access_modifier_in_every_pattern() {
             "FCS refuses a modifier before a name in {place}"
         );
     }
+}
+
+/// A match the source writes keeps its scrutinee, whatever its name and its
+/// clause: only the one FCS makes of a parameter reads its name off the pattern.
+#[test]
+fn diff_a_written_match_on_a_name_beside_an_operator_alias() {
+    assert_asts_match("let f op_input = match op_input with | v as (+) -> v\n");
+    assert_asts_match("let f op_Addition = match op_Addition with | v as (+) -> v\n");
+    assert_asts_match("let f = fun (v as (+)) -> v\n");
+    assert_asts_match("let f = fun (v as private (+)) -> v\n");
 }
