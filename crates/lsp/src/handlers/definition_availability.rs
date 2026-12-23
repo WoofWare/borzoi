@@ -78,6 +78,13 @@ pub enum UnavailableReason {
     /// [`classify_repeated_implementation`] gives it; the earlier file is
     /// named beside it ([`DefinitionUnavailable::explain_repeating`]).
     RepeatedImplementation,
+    /// [`Self::IncompleteAssemblies`] where nothing went unread and nothing
+    /// is unbuilt, and what is missing is the output of a referenced project
+    /// whose sources have changed since its last build
+    /// ([`ReferenceShortfall::OutOfDate`]): rebuilding it is what clears
+    /// this. [`classify`] never gives it; [`DefinitionUnavailable::in_env`]
+    /// does.
+    ReferencesOutOfDate,
     /// The name resolves to nothing in any scope or import we model
     /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
     /// not produce it yet; carried so the mapping is total the day it does.
@@ -149,6 +156,9 @@ impl DefinitionUnavailable {
         let reason = match (self.reason, shortfall) {
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
+            }
+            (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::OutOfDate)) => {
+                UnavailableReason::ReferencesOutOfDate
             }
             (reason, _) => reason,
         };
@@ -289,6 +299,8 @@ impl UnavailableReason {
             UnavailableReason::IncompleteAssemblies => false,
             // FCS rejects the file whatever the references hold.
             UnavailableReason::RepeatedImplementation => false,
+            // Its own sentence already says to rebuild the referenced project.
+            UnavailableReason::ReferencesOutOfDate => false,
         }
     }
 
@@ -329,6 +341,13 @@ impl UnavailableReason {
                 "An earlier implementation file of this project has the same qualified name as \
                  this one (its `module` path, or its file name where it has none). The F# \
                  compiler rejects this file whole (FS0239), so nothing in it has a definition."
+            }
+            UnavailableReason::ReferencesOutOfDate => {
+                "A project this one references has had its sources changed since its last build, \
+                 so its built output may no longer say what its sources do, and any name that \
+                 resolves into a referenced assembly could be shadowed by something it now \
+                 declares — the analyzer declines all of them rather than guess. Rebuild the \
+                 referenced project. The server log names the project and the file."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -725,7 +744,7 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 8] = {
+    const REASONS: [UnavailableReason; 9] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
@@ -733,6 +752,7 @@ mod tests {
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::RepeatedImplementation,
+            UnavailableReason::ReferencesOutOfDate,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
         ];
@@ -743,6 +763,7 @@ mod tests {
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
             | UnavailableReason::RepeatedImplementation
+            | UnavailableReason::ReferencesOutOfDate
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
         }
@@ -780,6 +801,7 @@ mod tests {
                     Some(ReferenceShortfall::Unread),
                     Some(ReferenceShortfall::NotBuilt),
                     Some(ReferenceShortfall::UnreadAndNotBuilt),
+                    Some(ReferenceShortfall::OutOfDate),
                 ]
                 .into_iter()
                 .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
@@ -789,6 +811,10 @@ mod tests {
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => UnavailableReason::ReferencesNotBuilt,
+                        (
+                            UnavailableReason::IncompleteAssemblies,
+                            Some(ReferenceShortfall::OutOfDate),
+                        ) => UnavailableReason::ReferencesOutOfDate,
                         _ => reason,
                     };
                     let want_analysis = match (reason, analysis, shortfall) {
@@ -959,6 +985,13 @@ mod tests {
                     assert!(!note, "{reason:?}: {body}");
                     assert!(!body.contains("uild"), "{reason:?}: {body}");
                 }
+                UnavailableReason::ReferencesOutOfDate => {
+                    assert!(!note, "{reason:?}: {body}");
+                    assert!(
+                        body.ends_with(UnavailableReason::ReferencesOutOfDate.sentence()),
+                        "{reason:?}: {body}"
+                    );
+                }
             }
         }
         assert!(UNBUILT_NOTE.contains("no built output"));
@@ -978,6 +1011,21 @@ mod tests {
             .explain();
             assert!(!body.contains(UNBUILT_NOTE), "{shortfall:?}: {body}");
         }
+    }
+
+    /// The out-of-date explanation says the sources changed and to rebuild,
+    /// and neither that a reference has no built output nor that one could
+    /// not be read, which are the other causes' texts.
+    #[test]
+    fn the_out_of_date_explanation_says_to_rebuild() {
+        let stale = UnavailableReason::ReferencesOutOfDate.sentence();
+        assert!(
+            stale.contains("sources changed since its last build"),
+            "{stale}"
+        );
+        assert!(stale.contains("Rebuild the referenced project"), "{stale}");
+        assert!(!stale.contains("no built output"), "{stale}");
+        assert!(!stale.contains("couldn't be read"), "{stale}");
     }
 
     /// The unbuilt explanation names the remedy, and does not say a reference

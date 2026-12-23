@@ -256,19 +256,28 @@ fn only_the_version_differs(bytes: &[u8], version: &str, checksum: &SourceChecks
     checksum.is_checksum_of(&rewritten)
 }
 
-/// `path`'s real path: that of its deepest ancestor that resolves (itself,
-/// where it does), with the rest of `path` after it. So a source deleted
-/// with its directory still lies where its directory did.
+/// `path`'s real path, as far as telling whether it lies in a directory
+/// goes: its directory's, with its file name. A directory's real path is
+/// that of its deepest ancestor that resolves, with the rest after it, so a
+/// source deleted with its directory still lies where its directory did.
+/// Sources in one directory share its canonicalisation, which an
+/// [`Observer`] asks once, so confirming the reading later costs a check of
+/// each directory and not of each source. A path with no file name (`..`)
+/// is canonicalised whole.
 fn real_path(observer: &Observer, path: &Path) -> Option<PathBuf> {
-    path.ancestors().find_map(|ancestor| {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return observed::canonicalize(observer, path).ok();
+    };
+    let real_dir = dir.ancestors().find_map(|ancestor| {
         let real = observed::canonicalize(observer, ancestor).ok()?;
-        let rest = path.strip_prefix(ancestor).ok()?;
+        let rest = dir.strip_prefix(ancestor).ok()?;
         Some(if rest.as_os_str().is_empty() {
             real
         } else {
             real.join(rest)
         })
-    })
+    })?;
+    Some(real_dir.join(name))
 }
 
 /// Whether the build `reading` describes is out of date, given `buffer`,
