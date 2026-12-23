@@ -303,6 +303,37 @@ fn every_sdk_oracle_runs_that_sdks_msbuild() {
     }
 }
 
+/// An oracle pinned to an SDK through a link runs the SDK the file system finds
+/// there, and reports its directory as a build does, by its real path. A `..` in
+/// a link's target climbs from where the link in front of it leads, so taken as
+/// text here it would be another SDK's.
+#[cfg(unix)]
+#[test]
+fn an_oracle_pinned_through_a_link_runs_the_sdk_the_link_leads_to() {
+    use std::os::unix::fs::symlink;
+    let sdks = &shared().sdks;
+    let (spelt, led_to) = (&sdks[0].dir, &sdks[sdks.len() - 1].dir);
+    assert_ne!(spelt, led_to);
+    let dir = tempfile::TempDir::new().unwrap();
+    for made in ["spelt", "led/here"] {
+        std::fs::create_dir_all(dir.path().join(made)).unwrap();
+    }
+    symlink(dir.path().join("led/here"), dir.path().join("spelt/jump")).unwrap();
+    symlink(spelt, dir.path().join("spelt/sdk")).unwrap();
+    symlink(led_to, dir.path().join("led/sdk")).unwrap();
+    let entry = dir.path().join("entry");
+    symlink("spelt/jump/../sdk", &entry).unwrap();
+
+    let names = ["MSBuildBinPath".to_string()];
+    let bin = crate::common::Oracle::spawn_for_sdk(&entry, dir.path())
+        .project("<Project />", &names, None, &[])
+        .expect("an empty project evaluates")
+        .remove("MSBuildBinPath")
+        .expect("MSBuildBinPath");
+    let real = borzoi_msbuild::observed::host_fs::canonicalize(led_to).unwrap();
+    assert_eq!(bin, real.to_str().unwrap());
+}
+
 /// Each SDK's layout reaches our evaluator as that SDK's, exactly: the toolset
 /// our evaluator seeds from a case's synthetic SDK names that SDK's version
 /// directory, `<root>/dotnet-<version>/sdk/<version>`, for every SDK, feature

@@ -23,6 +23,25 @@ use tempfile::TempDir;
 
 use super::*;
 
+/// A temporary directory named by its real path, by which discovery names an
+/// SDK in it: macOS reaches its temporary directories through a link.
+struct RealTempDir {
+    _dir: TempDir,
+    path: PathBuf,
+}
+
+impl RealTempDir {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        let path = crate::observed::host_fs::canonicalize(dir.path()).unwrap();
+        Self { _dir: dir, path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// Create `{dotnet_root}/sdk/{version}/Sdks/{sdk_name}/Sdk/Sdk.{props,targets}`
 /// (both empty `<Project/>` stubs).
 fn install_sdk(dotnet_root: &Path, version: &str, sdk_name: &str) {
@@ -442,7 +461,7 @@ fn config_choosing(value: &str) -> String {
 /// from one it can read) whose default packages folder holds `My.Custom.Sdk`
 /// 1.2.3, and a project directory beneath a `global.json` that stops the walk.
 struct PackagesLayout {
-    tmp: TempDir,
+    tmp: RealTempDir,
     dotnet: PathBuf,
     home: PathBuf,
     /// `My.Custom.Sdk` 1.2.3's `Sdk.props` in the home's default folder.
@@ -452,7 +471,7 @@ struct PackagesLayout {
 
 impl PackagesLayout {
     fn new() -> Self {
-        let tmp = TempDir::new().unwrap();
+        let tmp = RealTempDir::new();
         let dotnet = tmp.path().join("dotnet");
         install_sdk(&dotnet, "8.0.401", "Microsoft.NET.Sdk");
         let home = tmp.path().join("home");
@@ -702,7 +721,7 @@ fn no_global_json_with_vs_host_still_filters_prereleases() {
     // The correctness case the previous shape got wrong: VS-style
     // host (allowPrerelease = false), no global.json, must still
     // refuse a higher prerelease SDK over a stable one.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let dotnet = tmp.path().join("dotnet");
     install_sdk(&dotnet, "8.0.401", "Microsoft.NET.Sdk");
     install_sdk(&dotnet, "9.0.100-preview.1.24070.1", "Microsoft.NET.Sdk");
@@ -882,7 +901,7 @@ fn resolve_picks_global_json_pinned_sdk() {
     // End-to-end through `resolve`: install two SDK versions, pin to
     // 8.0.401 with rollForward=disable, verify that's the one picked
     // even though 9.0.100 is also installed and higher.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let dotnet = tmp.path().join("dotnet");
     install_sdk(&dotnet, "8.0.401", "Microsoft.NET.Sdk");
     install_sdk(&dotnet, "9.0.100", "Microsoft.NET.Sdk");
@@ -1063,7 +1082,7 @@ fn paths_resolved_against_global_json_dir() {
     // against the project dir, the lookup would scan
     // tmp/a/b/proj/alt/ — which doesn't exist — and resolve would
     // fail.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let alt_root = tmp.path().join("a").join("alt");
     install_sdk(&alt_root, "8.0.401", "Microsoft.NET.Sdk");
 
@@ -1105,7 +1124,7 @@ fn host_token_expands_to_discovered_root() {
     // `paths: ["$host$"]` is just an explicit way of writing the
     // default — the resulting `roots` and `resolve` outcome must
     // match what no-`paths` produces for the same workspace.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let dotnet = tmp.path().join("dotnet");
     install_sdk(&dotnet, "8.0.401", "Microsoft.NET.Sdk");
 
@@ -1161,7 +1180,7 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     // First-match-wins, even when the host has a *newer* SDK than
     // the relative entry. `paths: ["./alt", "$host$"]` with 8.0.401
     // in alt and 9.0.100 in the host must pick 8.0.401 from alt.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let alt = tmp.path().join("alt");
     let dotnet = tmp.path().join("dotnet");
     install_sdk(&alt, "8.0.401", "Microsoft.NET.Sdk");
@@ -1236,7 +1255,7 @@ fn nonexistent_relative_root_falls_through() {
     // continues to the next entry. Tests two scenarios in one: the
     // first entry has no SDKs at all (directory absent), the second
     // entry resolves cleanly.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let alt = tmp.path().join("alt");
     install_sdk(&alt, "8.0.401", "Microsoft.NET.Sdk");
 
@@ -1265,7 +1284,7 @@ fn host_token_skipped_when_host_resolution_fails() {
     // host resolution fails, `$host$` is dropped (NOT fatal — the
     // strict-MissingDotnetRoot error only fires when `paths` is
     // absent), and the surviving relative entry still resolves.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let alt = tmp.path().join("alt");
     install_sdk(&alt, "8.0.401", "Microsoft.NET.Sdk");
 
@@ -1302,7 +1321,7 @@ fn global_json_version_pin_applies_across_roots() {
     // alt roots, only the second has the pinned 8.0.401; both have
     // a 9.0.100 we expect to be filtered out. With rollForward=disable
     // and pin=8.0.401, resolve must land in altB.
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let alt_a = tmp.path().join("altA");
     let alt_b = tmp.path().join("altB");
     install_sdk(&alt_a, "9.0.100", "Microsoft.NET.Sdk");
@@ -1707,7 +1726,7 @@ fn install_workload_layout(dotnet_root: &Path) -> PathBuf {
 
 #[test]
 fn resolve_workload_locator_exactly_without_global_json_pin() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let dotnet_root = tmp.path().join("dotnet");
     let manifest_dir = install_workload_layout(&dotnet_root);
     let project_dir = tmp.path().join("proj");
@@ -1821,7 +1840,7 @@ fn an_install_state_under_the_muxer_s_architecture_is_read() {
 /// has no install state, so the newest manifest wins.
 #[test]
 fn a_muxer_of_another_architecture_invalidates_the_resolution() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let (older, newer, muxer, disc) = install_state_world(tmp.path(), ARM64_MUXER, false);
     let (resolved, reads) = resolve_locator(&disc);
     assert_eq!(resolved.unwrap(), SdkResolution::Roots(vec![older]));
@@ -2121,7 +2140,7 @@ fn resolve_declines_when_build_environment_sets_msbuild_sdks_path() {
 /// value must not trip the decline; normal resolution stands.
 #[test]
 fn resolve_unaffected_by_empty_msbuild_sdks_path() {
-    let tmp = TempDir::new().unwrap();
+    let tmp = RealTempDir::new();
     let dotnet = tmp.path().join("dotnet");
     install_sdk(&dotnet, "8.0.401", "Microsoft.NET.Sdk");
 
@@ -2378,13 +2397,16 @@ fn resolve_declines_when_build_environment_sets_msbuild_exe_path() {
 /// highest entry's `dotnet.dll` links to another SDK's, the host runs that
 /// SDK's MSBuild, and discovery declines every name, a workload locator
 /// included. The control is the devshell's shape, a linked dotnet root of
-/// linked entries holding regular files, which resolves.
+/// linked entries holding regular files, which resolves, to the store's own
+/// path.
 #[cfg(unix)]
 #[test]
 fn discovery_declines_an_sdk_whose_dotnet_dll_is_another_s() {
     use std::os::unix::fs::symlink;
     let tmp = TempDir::new().unwrap();
-    let store = tmp.path().join("store");
+    let store = crate::observed::host_fs::canonicalize(tmp.path())
+        .unwrap()
+        .join("store");
     install_sdk(&store, "10.0.100", "Microsoft.NET.Sdk");
     install_sdk(&store, "10.0.300", "Microsoft.NET.Sdk");
     let combined = tmp.path().join("combined");
@@ -2411,7 +2433,7 @@ fn discovery_declines_an_sdk_whose_dotnet_dll_is_another_s() {
     match resolve("Microsoft.NET.Sdk") {
         Ok(SdkResolution::Single(paths)) => assert_eq!(
             paths.root,
-            dotnet_root.join("sdk/10.0.300/Sdks/Microsoft.NET.Sdk/Sdk"),
+            store.join("sdk/10.0.300/Sdks/Microsoft.NET.Sdk/Sdk"),
             "the devshell's shape resolves the highest SDK"
         ),
         other => panic!("the devshell's shape must resolve: {other:?}"),
