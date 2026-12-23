@@ -1097,8 +1097,8 @@ fn define_constants_uncertainty_records_its_cause() {
     );
 }
 
-/// The define axis is raised at exactly one site, which records its cause at the
-/// same moment — so the flag and the cause vector are the same fact, and a
+/// Each site that raises the define axis records its cause at the same moment
+/// (`ParsedProject::define_constants_uncertainties` lists them) — so the flag and the cause vector are the same fact, and a
 /// consumer may read either. This is what lets the LSP's message never say
 /// "uncertain, no reason given" on this axis.
 #[test]

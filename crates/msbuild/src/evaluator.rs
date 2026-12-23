@@ -3573,10 +3573,12 @@ impl<'r> State<'r> {
     /// the view the define set is published in: the project's own, without
     /// the defines the SDK adds ([`crate::ParsedProject::define_constants_uncertain`]).
     /// Not once the walk has passed content it did not see, which may have
-    /// written it (#843), nor when the environment names it in spellings
-    /// promotion skipped, where MSBuild holds one of their values. A write the
-    /// walk refused does not end the view: in a user's file that write raised
-    /// the flag itself, and in an SDK file it is the SDK's own define.
+    /// written it (#843), nor when the environment names it: there the read is
+    /// undefined only because promotion skipped spellings that collide or a
+    /// write the walk refused unbound the name, and the project's own view
+    /// holds the environment's value. A write the walk refused does not by
+    /// itself end the view: in a user's file that write raised the flag
+    /// itself, and in an SDK file it is the SDK's own define.
     fn self_append_reads_the_sdk_free_view(&self) -> bool {
         self.walk_opaque.is_none() && !self.env_property_names.contains("defineconstants")
     }
