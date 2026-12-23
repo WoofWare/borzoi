@@ -8,9 +8,17 @@ use std::path::Path;
 
 /// A point of an env build.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum BuildPoint<'a> {
+pub(crate) enum BuildPoint<'a> {
     /// The references are resolved, and none of their contents is read.
     Resolved,
+    /// The directory of the package version at this index, in the order the
+    /// DLLs name them, is opened next, before any DLL is read.
+    BeforeLook(usize),
+    /// The same, after every DLL is read, if it was seen committed.
+    BeforeLookAgain(usize),
+    /// A version's directory has just been opened, for either look or for a
+    /// DLL's read, and nothing in it is read yet.
+    DirectoryOpened,
     /// The DLL at this index of the build's list, at this path, is read next.
     BeforeRead(usize, &'a Path),
     /// Every DLL is read, and no check of what was read is made.
@@ -24,7 +32,7 @@ std::thread_local! {
 }
 
 /// Run `f` with `hook` told of each point of the env builds this thread makes.
-pub(super) fn with<T>(hook: impl FnMut(BuildPoint<'_>) + 'static, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with<T>(hook: impl FnMut(BuildPoint<'_>) + 'static, f: impl FnOnce() -> T) -> T {
     struct Remove;
     impl Drop for Remove {
         fn drop(&mut self) {
@@ -42,7 +50,7 @@ pub(super) fn hooked() -> bool {
     HOOK.with_borrow(Option::is_some)
 }
 
-pub(super) fn at(point: BuildPoint<'_>) {
+pub(crate) fn at(point: BuildPoint<'_>) {
     HOOK.with_borrow_mut(|hook| {
         if let Some(hook) = hook {
             hook(point);
