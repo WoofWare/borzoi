@@ -334,31 +334,59 @@ pub(crate) fn damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Dam
         })
         .collect();
     let texts: Vec<&str> = tokens.iter().map(|t| t.text()).collect();
-    let mut names = ExtensionNames::default();
-    let mut declares_members = false;
-    let mut active_pattern = false;
-    let mut opens = false;
-    for (i, (tok, &text)) in tokens.iter().zip(&texts).enumerate() {
-        declares_members |= MEMBER_KEYWORDS.contains(&text);
-        opens |= text == "open";
-        // By spelling, not kind: in a damaged region the lexer's context may
-        // give `#` or `[<` a kind of its own.
-        if matches!(
-            tok.kind(),
-            SyntaxKind::LBRACK_LESS_TOK | SyntaxKind::HASH_TOK
-        ) || text.starts_with('#')
-            || text.starts_with("[<")
-        {
-            names.fail(NamesUnknowable::Recovered);
-            break;
-        }
-        // An active pattern's banana clips, however the lexer split them:
-        // `(|`, `|)`, or a `(` and a `|` apart.
+    // The tokens read: those before the first attribute list or directive,
+    // which makes the names unknowable whatever comes after it.
+    let stop = tokens
+        .iter()
+        .zip(&texts)
+        .position(|(tok, text)| stops_reading(tok.kind(), text));
+    let read = &texts[..stop.unwrap_or(texts.len())];
+    let opens = read.contains(&"open");
+    // The name sets are built only for text that may declare a member, after
+    // scans of the tokens, none of which allocates, for the stop, the
+    // keywords and the clips: text with no keyword that opens a member or a
+    // type declares no member at all, whatever names it spells, and costs no
+    // name.
+    let names = if stop.is_some() {
+        ExtensionNames::Unknowable(NamesUnknowable::Recovered)
+    } else if !read.iter().any(|text| MEMBER_KEYWORDS.contains(text)) {
+        ExtensionNames::default()
+    } else if spells_active_pattern(read) {
+        ExtensionNames::Unknowable(NamesUnknowable::Recovered)
+    } else {
+        spelled_names(read)
+    };
+    Some(Damage { names, opens })
+}
+
+/// Whether a damaged region's token stops the reading: an attribute list or
+/// a directive, whose effect no token's name bounds. By spelling, not kind:
+/// in a damaged region the lexer's context may give `#` or `[<` a kind of its
+/// own.
+fn stops_reading(kind: SyntaxKind, text: &str) -> bool {
+    matches!(kind, SyntaxKind::LBRACK_LESS_TOK | SyntaxKind::HASH_TOK)
+        || text.starts_with('#')
+        || text.starts_with("[<")
+}
+
+/// Whether `texts` spell an active pattern's banana clips, however the lexer
+/// split them: `(|`, `|)`, or a `(` and a `|` apart.
+fn spells_active_pattern(texts: &[&str]) -> bool {
+    texts.iter().enumerate().any(|(i, text)| {
         let next = texts.get(i + 1).copied().unwrap_or("");
-        active_pattern |= text.contains("(|")
+        text.contains("(|")
             || text.contains("|)")
             || (text.ends_with('(') && next.starts_with('|'))
-            || (text.ends_with('|') && next.starts_with(')'));
+            || (text.ends_with('|') && next.starts_with(')'))
+    })
+}
+
+/// Every name `texts` may declare a member under: each token as an
+/// identifier and as an operator's compiled name, and each parenthesised
+/// operator they spell.
+fn spelled_names(texts: &[&str]) -> ExtensionNames {
+    let mut names = ExtensionNames::default();
+    for (i, &text) in texts.iter().enumerate() {
         let unquoted = text
             .strip_prefix("``")
             .and_then(|t| t.strip_suffix("``"))
@@ -373,15 +401,7 @@ pub(crate) fn damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Dam
             names.add(&operator, true, true);
         }
     }
-    if active_pattern && declares_members {
-        names.fail(NamesUnknowable::Recovered);
-    }
-    if !declares_members && names.unknowable().is_none() {
-        // Text with no keyword that opens a member or a type declares no
-        // member at all, whatever names it spells.
-        names = ExtensionNames::default();
-    }
-    Some(Damage { names, opens })
+    names
 }
 
 /// The compiled name of the operator `texts` opens with a parenthesised
@@ -687,8 +707,15 @@ fn member_name(m: &MemberDefn) -> MemberName {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExtensionNames, MarkerQuestion, NamesUnknowable, file_extension_names};
+    use super::{
+        Damage, ExtensionNames, MEMBER_KEYWORDS, MarkerQuestion, NamesUnknowable,
+        file_extension_names, parenthesised_operator,
+    };
+    use crate::FcsRange as _;
+    use crate::recovery::SyntaxRecovery;
+    use borzoi_assembly::op_name::compile_op_name;
     use borzoi_cst::parser::parse;
+    use borzoi_cst::syntax::{SyntaxKind, SyntaxNode};
 
     /// The names `src` declares when every attribute may be the marker
     /// (`marked`) or none may.
@@ -951,5 +978,158 @@ type T with
         let d = damage_of("module M\nopen System.Linq\nlet a = 1\nlet b = 2\nlet broken = (1 +\n")
             .expect("damaged");
         assert!(!d.opens, "an intact open is the resolver's: {d:?}");
+    }
+
+    /// The single pass [`super::damage`] was, kept as the reference its two
+    /// passes are held to: it spells every token of the damaged regions into
+    /// the name sets while it looks for a member keyword, and throws the sets
+    /// away when it saw none.
+    fn reference_damage(root: &SyntaxNode, recovery: &SyntaxRecovery) -> Option<Damage> {
+        if matches!(recovery, SyntaxRecovery::Unretained) {
+            return Some(Damage {
+                names: ExtensionNames::Unknowable(NamesUnknowable::Recovered),
+                opens: true,
+            });
+        }
+        let regions = recovery.damaged_regions(root)?;
+        let mut next_region = 0;
+        let tokens: Vec<_> = root
+            .descendants_with_tokens()
+            .filter_map(|el| el.into_token())
+            .filter(|t| !t.kind().is_trivia())
+            .filter(move |t| {
+                let r = t.fcs_range();
+                while next_region < regions.len() && regions[next_region].end() <= r.start() {
+                    next_region += 1;
+                }
+                regions
+                    .get(next_region)
+                    .is_some_and(|region| region.intersect(r).is_some())
+            })
+            .collect();
+        let texts: Vec<&str> = tokens.iter().map(|t| t.text()).collect();
+        let mut names = ExtensionNames::default();
+        let mut declares_members = false;
+        let mut active_pattern = false;
+        let mut opens = false;
+        for (i, (tok, &text)) in tokens.iter().zip(&texts).enumerate() {
+            declares_members |= MEMBER_KEYWORDS.contains(&text);
+            opens |= text == "open";
+            if matches!(
+                tok.kind(),
+                SyntaxKind::LBRACK_LESS_TOK | SyntaxKind::HASH_TOK
+            ) || text.starts_with('#')
+                || text.starts_with("[<")
+            {
+                names.fail(NamesUnknowable::Recovered);
+                break;
+            }
+            let next = texts.get(i + 1).copied().unwrap_or("");
+            active_pattern |= text.contains("(|")
+                || text.contains("|)")
+                || (text.ends_with('(') && next.starts_with('|'))
+                || (text.ends_with('|') && next.starts_with(')'));
+            let unquoted = text
+                .strip_prefix("``")
+                .and_then(|t| t.strip_suffix("``"))
+                .unwrap_or(text);
+            names.add(unquoted, true, true);
+            names.add(&compile_op_name(text), true, true);
+            if text == ".." {
+                names.add("op_RangeStep", true, true);
+            }
+            if let Some(operator) = parenthesised_operator(&texts[i..]) {
+                names.add(&operator, true, true);
+            }
+        }
+        if active_pattern && declares_members {
+            names.fail(NamesUnknowable::Recovered);
+        }
+        if !declares_members && names.unknowable().is_none() {
+            names = ExtensionNames::default();
+        }
+        Some(Damage { names, opens })
+    }
+
+    /// A closed grid of damaged declarations: every sequence of three
+    /// fragments (a member keyword, `open`, an attribute list's and a
+    /// directive's opener, active-pattern clips split each way the lexer
+    /// may, operators in parentheses, a quoted name, a plain name, a stray
+    /// closer) at the end of a broken `let` and of a broken augmentation
+    /// member, each before an intact declaration and an intact `open`. The
+    /// damage is the reference single pass's on every one, and the grid
+    /// reaches every outcome: names built, none declared, unknowable after a
+    /// stop and after an active pattern, with and without `open`.
+    #[test]
+    fn damage_equals_the_single_pass_over_a_grid_of_damaged_declarations() {
+        const FRAGMENTS: [&str; 15] = [
+            "",
+            "member",
+            "static",
+            "type",
+            "open",
+            "[<",
+            "#",
+            "(|A|)",
+            "( | A | )",
+            "(*)",
+            "( .. .. )",
+            "``q r``",
+            "x",
+            ")",
+            "|",
+        ];
+        const SHAPES: [(&str, &str); 2] = [
+            (
+                "module M\nlet early = 1\nlet broken = (1 + ",
+                "\nopen System\nlet later = 2\n",
+            ),
+            (
+                "module M\ntype System.String with\n    member s.M() = (1 + ",
+                "\nopen System\nlet later = 2\n",
+            ),
+        ];
+        let (mut built, mut declared_none, mut stopped, mut active, mut opened, mut damaged) =
+            (0, 0, 0, 0, 0, 0);
+        for (head, tail) in SHAPES {
+            for a in FRAGMENTS {
+                for b in FRAGMENTS {
+                    for c in FRAGMENTS {
+                        let src = format!("{head}{a} {b} {c}{tail}");
+                        let parsed = parse(&src);
+                        let recovery = SyntaxRecovery::of(&parsed);
+                        let ours = super::damage(&parsed.root, &recovery);
+                        assert_eq!(ours, reference_damage(&parsed.root, &recovery), "{src:?}");
+                        let Some(d) = ours else { continue };
+                        damaged += 1;
+                        opened += usize::from(d.opens);
+                        match d.names {
+                            ExtensionNames::Known { ref instance, .. } if instance.is_empty() => {
+                                declared_none += 1;
+                            }
+                            ExtensionNames::Known { .. } => built += 1,
+                            ExtensionNames::Unknowable(_)
+                                if [a, b, c]
+                                    .iter()
+                                    .any(|f| f.starts_with('#') || f.starts_with("[<")) =>
+                            {
+                                stopped += 1
+                            }
+                            ExtensionNames::Unknowable(_) => active += 1,
+                        }
+                    }
+                }
+            }
+        }
+        for (count, what) in [
+            (built, "names built"),
+            (declared_none, "no member declared"),
+            (stopped, "stopped at an attribute list or a directive"),
+            (active, "an active pattern"),
+            (opened, "an open"),
+            (damaged - opened, "no open"),
+        ] {
+            assert!(count > 0, "no damaged case with {what}");
+        }
     }
 }
