@@ -6831,31 +6831,19 @@ fn adjustment_is_immaterial(decoded: &str) -> bool {
 }
 
 /// Whether MSBuild's Unix path adjustment rewrites every `\` of a plain
-/// import's expansion `escaped` as `/`, whatever MSBuild's working directory:
-/// the probe the decision turns on (`LooksLikeUnixFilePath`) is asked of the
-/// file system through `observer` where it names an absolute path, and a first
-/// segment of `.` or `..` is a directory under any working directory that
-/// exists.
+/// import's expansion `escaped` as `/`, as [`properties::path_fixup::adjust`]
+/// answers it through `observer`: the probe the decision turns on
+/// (`LooksLikeUnixFilePath`) asked where it names an absolute path, and in
+/// the folder the build is taken to start in where it names a relative one.
 pub(super) fn unix_adjustment_rewrites(escaped: &str, observer: &Observer) -> bool {
     // MSBuild on Windows reads `\` as a separator and adjusts nothing.
     if cfg!(windows) {
         return true;
     }
-    // `None`: a `$(`, `@(` or `\\` prefix, which MSBuild returns unadjusted.
-    let Some(rewrite) = properties::path_fixup::worlds(escaped) else {
-        return false;
-    };
-    match properties::path_fixup::unix_path_probe(&rewrite) {
-        properties::path_fixup::UnixPathProbe::Exists => true,
-        properties::path_fixup::UnixPathProbe::Absent
-        | properties::path_fixup::UnixPathProbe::WorkingDirectory => false,
-        properties::path_fixup::UnixPathProbe::Directory(dir) => {
-            observed::is_dir(observer, Path::new(dir))
-        }
-        properties::path_fixup::UnixPathProbe::FileOrDirectory(path) => {
-            observed::exists(observer, Path::new(path))
-        }
-    }
+    matches!(
+        properties::path_fixup::adjust(escaped, Some(observer)),
+        properties::path_fixup::Adjusted::Rewritten(_)
+    )
 }
 
 /// What `Path.Combine(root, Project)` appends to an SDK root, for a `Project`

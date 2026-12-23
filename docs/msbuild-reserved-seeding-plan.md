@@ -188,6 +188,9 @@ reads `18.0`. The other three stay unseeded.
 ### (c) Unknowable to a served evaluation — and this is the interesting one
 
 `MSBuildStartupDirectory` is the working directory of the MSBuild *process*.
+(The Unix path adjustment's relative probes are asked in the project's own
+folder, the start a build of the project takes (#993); that assumption does not
+extend to this name, which stays undecided.)
 For the evaluations the LSP serves there is no such process: they model a build
 the user has not run, and the value depends on where it would have been launched
 from. There it is not expensive to model, it is **undefined**: no default launch

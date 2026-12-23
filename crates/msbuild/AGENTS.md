@@ -178,6 +178,17 @@ prerelease is graded too). `workload_locator_diff` holds the feature band,
 the band order and both locators' answers on generated dotnet layouts to it,
 for every SDK of `BORZOI_DOTNET_ROOT_SDK11`.
 
+An evaluation that may read the disk (`parse_fsproj_with_imports` and its
+kin) is of a build started in the project's own folder, or in the folder a
+test or the restore cone supplies: MSBuild's Unix path adjustment asks there
+whether a relative first segment (`obj` of `obj\`) is a directory, and so
+does the walk (`Observer::started_in`, `path_fixup::adjust`), so `obj\`
+reads `obj/` beside a restored project's `obj/` (#993). It makes no claim
+about a build started elsewhere (a solution's folder, a referencing
+project's: MSBuild uses one start for a whole build). `parse_fsproj`, which
+reads no disk, takes project text's relative probe to miss, and a condition
+decided with no file system declines such a probe.
+
 ## Working here
 
 Iterate with `nix develop -c cargo test -p borzoi-msbuild`; the repository's root `AGENTS.md` has the pre-push gate.
