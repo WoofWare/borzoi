@@ -1,11 +1,12 @@
 //! The tree's refusals are a closed list, each with what it prevents.
 //!
-//! What F#'s checker refuses with an error is the compiler's to report, so a
+//! A tree may hold a program F#'s checker refuses with an error, so a
 //! constructor in `src/tree.rs` refuses a value only where, without the
 //! refusal, the tree could print a text that does not read back as the tree,
 //! or a program F# silently reads as another; or, for [`StmtExpr`] alone, a
 //! program F# accepts that the printer would write in a form F# refuses
-//! (`AGENTS.md` states the contract). This group parses `src/tree.rs` and
+//! (`AGENTS.md` states the contract). Only the constructors are held to that:
+//! an error borzoi detects in a file's source, and reports, is no refusal. This group parses `src/tree.rs` and
 //! holds the set of functions callable from outside it (public, a trait
 //! impl's, or a public trait's provided method) that can refuse, any
 //! returning a `Result` or an `Option` of their own type, to [`REFUSALS`]

@@ -151,16 +151,23 @@ arguments, `(int, string) Map`, has no form of its own.
 ## What the tree refuses
 
 The printer must write correct code, which means that the printed program
-means what the tree means. What F#'s checker refuses with an error is the
-compiler's to report, loudly: a tree may hold a program F# refuses, and a
-file printed from it fails to compile with that error, as the text it was
-read from does. So a constructor in `tree` refuses a value only where,
+means what the tree means. A tree may hold a program F#'s checker refuses,
+and a file printed from it fails to compile with that error, as the text it
+was read from does. So a constructor in `tree` refuses a value only where,
 without the refusal, the tree could print
 
 1. a text that does not read back as the tree,
 2. a program F# reads as another without an error, or
 3. for `StmtExpr` alone, a program F# accepts that the printer would write
    in a form F# refuses.
+
+This limits what the constructors refuse, and nothing else. It is no reason
+for borzoi not to detect or report an error: a constructor cannot resolve a
+name, so it guesses at what F# refuses, and a refusal leaves no file to show
+the error in. A fast check of our own, over the source of a generated file as
+of any other, is welcome in the analysis the LSP does. Where the
+documentation of `tree` calls an error the compiler's to report, it says only
+that the constructor takes the value.
 
 These are all, each with its reason in its documentation
 (`tests/all/refusals.rs` holds `tree.rs` to the list):
