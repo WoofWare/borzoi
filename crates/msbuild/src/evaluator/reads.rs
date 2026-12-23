@@ -344,9 +344,9 @@ impl State<'_> {
         }
         // The list an `@(…)` reference in the walk itself would take as exact,
         // by the same predicate; else the table as captured, for reporting.
-        // An identity that keeps a backslash is one whose spelling turns on
-        // MSBuild's working directory (`msbuild_spelling`): the walk knows the
-        // list, not how MSBuild spells it.
+        // An identity that keeps a backslash is MSBuild's own spelling in a
+        // build started in the project's folder (`msbuild_spelling`), which
+        // the walk still declines to read as exact.
         let view = item_list_view(item_type, self);
         let exact = view
             .as_ref()

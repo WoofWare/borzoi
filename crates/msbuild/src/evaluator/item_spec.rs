@@ -43,8 +43,9 @@
 //!   (`FileUtilities.MaybeAdjustFilePath`). [`include_spelling`] applies that
 //!   rewrite when capturing an `Include` wherever the working directory cannot
 //!   change it — `..\X\X.fsproj` is captured as `../X/X.fsproj` — so a
-//!   backslash that survives into an identity is one whose spelling depends on
-//!   where MSBuild runs, or an escaped `%5c`.
+//!   backslash that survives into an identity is one MSBuild keeps in a build
+//!   started in the project's folder, where the expansion asked, or an escaped
+//!   `%5c`; the walk still declines it.
 //! - **No trailing separator.** `File.Exists` answers `false` for one outright
 //!   and `Directory.Exists` does not, a split not worth reproducing.
 //! - **No dangling symlink at the leaf.** .NET's Unix `File.Exists` reads the
@@ -183,7 +184,7 @@ pub(super) fn include_spelling<'a>(raw: &str, expanded: &'a str) -> Option<Cow<'
         UnixPathProbe::Absent => unchanged,
         UnixPathProbe::Directory(_)
         | UnixPathProbe::FileOrDirectory(_)
-        | UnixPathProbe::WorkingDirectory => None,
+        | UnixPathProbe::WorkingDirectory(_) => None,
     }
 }
 

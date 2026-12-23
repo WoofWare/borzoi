@@ -6842,6 +6842,39 @@ mod tests {
         );
     }
 
+    /// An `AssemblyName` written under a condition on a relative `obj\\` names
+    /// the output as a build started in the project's folder does: that folder
+    /// holds `obj/`, so MSBuild reads `obj/` and takes the condition (#993).
+    #[test]
+    fn a_graph_node_s_output_name_reads_obj_in_its_own_folder() {
+        let tmp = TempDir::new().unwrap();
+        let a = tmp.path().join("A/A.fsproj");
+        let moved = tmp.path().join("Moved/Moved.fsproj");
+        write_file(&a, &fsproj_with_refs(&["../Moved/Moved.fsproj"]));
+        write_file(
+            &moved,
+            r#"<Project>
+              <PropertyGroup>
+                <P>obj\</P>
+                <AssemblyName Condition="'$(P)' == 'obj/'">Renamed</AssemblyName>
+              </PropertyGroup>
+            </Project>"#,
+        );
+        std::fs::create_dir_all(tmp.path().join("Moved/obj")).unwrap();
+        let ws = Workspace::default();
+        let graph = ws.project_graph_with_producer_tfms(
+            &a,
+            &BTreeMap::new(),
+            &borzoi_msbuild::observed::Observer::new(),
+        );
+        let node = graph
+            .nodes
+            .iter()
+            .find(|n| n.path == lexically_normalize(&moved))
+            .expect("Moved is in the graph");
+        assert_eq!(node.output_name.as_deref(), Some("Renamed"));
+    }
+
     /// A project whose `<ProjectReference>` list the evaluator could not trust
     /// has that list **emptied** by the compile walk. The node must record
     /// that, because an emptied list is otherwise indistinguishable from a
