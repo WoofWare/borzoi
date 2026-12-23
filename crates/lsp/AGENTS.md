@@ -35,11 +35,13 @@ guard there is out of domain. What is checked is that the root's own
 `dotnet` runs from the root (its real path a regular file named `dotnet` in
 the root's real directory): the muxer finds its install from its own real
 path, so discovery declines every pick of a root whose launcher links to
-another install's (#1620). The LSP's builds start the launcher of the root
-the pick lies in, so discovery also declines every pick outside the host
-root: one from another `sdk.paths` root would be built with that root's
-`dotnet` or the `PATH` one, which the cross-check cannot confirm runs it
-(#1622).
+another install's (#1620). Every `dotnet` the LSP starts itself
+(on-demand restore and the C# sidecar) is that launcher, `R/dotnet`, through
+`sdk_discovery::HostLauncher`, the one place a `dotnet` to start is named;
+where there is no host root (no `$DOTNET_ROOT`, and no `PATH` entry holding
+an install: a shim-only `PATH`), or its launcher does not run from it, restore
+declines and C# references are unread.
+Discovery commits only picks in the host root (#1622).
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`
