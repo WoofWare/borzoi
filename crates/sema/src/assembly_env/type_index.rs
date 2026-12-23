@@ -31,8 +31,8 @@ pub(super) struct NamespaceTypes {
     /// behind `AssemblyEnv::types_at_logical_segment`.
     by_il_or_source_name: HashMap<Name, Vec<EntityHandle>>,
     /// Memo for `AssemblyEnv::open_namespace_fold_surfaces` of this
-    /// namespace. Every `mark_*` mutator resets it
-    /// (`AssemblyEnv::drop_memos`).
+    /// namespace. Empty when the env is built; filled on
+    /// first use, and never reset.
     pub(super) fold_surfaces: OnceLock<Vec<OpenFoldSurface>>,
 }
 
@@ -164,13 +164,6 @@ impl TypeIndex {
         namespace: PathKey<'_>,
     ) -> Option<&OnceLock<Vec<OpenFoldSurface>>> {
         self.namespace(namespace).map(|types| &types.fold_surfaces)
-    }
-
-    /// Drop every namespace's memoised fold surfaces.
-    pub(super) fn reset_fold_memos(&mut self) {
-        for types in self.namespaces.values_mut() {
-            types.fold_surfaces = OnceLock::new();
-        }
     }
 
     /// The same index, keyed by `to`'s ids, its memos dropped.

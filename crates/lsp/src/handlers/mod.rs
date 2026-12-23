@@ -40,12 +40,7 @@ pub mod workspace_symbol;
 /// ([`file_export_symbols`]), which lists declarations and resolves no use,
 /// does not.
 pub fn single_file_env() -> AssemblyEnv {
-    let mut env = AssemblyEnv::default();
-    // Both marks, as `crate::semantic::build_env` applies them to a
-    // reference it could not read.
-    env.mark_referenced_assemblies_incomplete();
-    env.mark_extension_surface_unknowable();
-    env
+    AssemblyEnv::from_projections(Vec::new(), borzoi_sema::ReferenceCoverage::SomeUnread)
 }
 
 /// A byte range as an LSP [`Range`] over `text`.
