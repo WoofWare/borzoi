@@ -1332,6 +1332,9 @@ struct State<'r> {
     /// Where the construct [`Self::walk_opaque`] is about stands, as a
     /// diagnostic's span and origin.
     walk_opaque_at: Option<(Range<usize>, DiagnosticOrigin)>,
+    /// That construct, where the walk skipped it whole
+    /// ([`HiddenContent::skipped`](crate::HiddenContent::skipped)).
+    walk_opaque_skipped: Option<StructuralCompileItemUncertainty>,
     /// The first construct the walk claims makes MSBuild reject the whole project
     /// ([`rejection`]); [`Self::into_project`] withdraws what the walk publishes
     /// when it is set.
@@ -1817,6 +1820,7 @@ impl<'r> State<'r> {
             env_property_names,
             walk_opaque: None,
             walk_opaque_at: None,
+            walk_opaque_skipped: None,
             rejection: None,
             reach_doubted: 0,
             taken_import_path_certain: false,
@@ -2207,6 +2211,7 @@ impl<'r> State<'r> {
             .zip(self.walk_opaque_at.clone())
             .map(|(cause, (span, origin))| crate::HiddenContent {
                 cause: crate::UntrustedCause::of_opacity(cause),
+                skipped: self.walk_opaque_skipped.clone(),
                 span,
                 origin,
             });
@@ -2316,6 +2321,7 @@ impl<'r> State<'r> {
             env_property_names: _,
             walk_opaque: _,
             walk_opaque_at: _,
+            walk_opaque_skipped: _,
             rejection,
             reach_doubted: _,
             taken_import_path_certain: _,
@@ -2415,6 +2421,7 @@ impl<'r> State<'r> {
             project_references_uncertain = true;
             hidden_content.get_or_insert_with(|| crate::HiddenContent {
                 cause: crate::UntrustedCause::Rejected(Box::new(rejection.clone())),
+                skipped: None,
                 span: rejection.span.clone(),
                 origin: rejection.origin.clone(),
             });
@@ -2625,6 +2632,9 @@ impl<'r> State<'r> {
             self.project_references_uncertain = true;
         }
         self.items_uncertain = true;
+        if self.walk_opaque.is_none() {
+            self.walk_opaque_skipped = Some(kind.clone());
+        }
         self.mark_package_structural_skip(
             package_structural_uncertainty_from_compile(&kind),
             span.clone(),

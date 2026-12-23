@@ -42,10 +42,10 @@ use std::path::{Path, PathBuf};
 use lsp_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, Range};
 
 use borzoi_msbuild::{
-    CompileItemUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, GlobResolver, HiddenContent,
-    ImportFailReason, LoadTimeError, ParseError, ParsedProject, ProjectFile, ProjectFileError,
-    RejectionCause, ResolvedItem, SdkResolver, SdkVersion, UnloadableImport, UntrustedCause,
-    VersionSpec, parse_fsproj_with_imports,
+    DiagnosticKind, DiagnosticOrigin, GlobResolver, HiddenContent, ImportFailReason, LoadTimeError,
+    ParseError, ParsedProject, ProjectFile, ProjectFileError, RejectionCause, ResolvedItem,
+    SdkResolver, SdkVersion, UnloadableImport, UntrustedCause, VersionSpec,
+    parse_fsproj_with_imports,
 };
 
 use crate::paths::lexically_normalize;
@@ -786,8 +786,8 @@ fn lsp_error_at_origin(message: String) -> Diagnostic {
     }
 }
 
-/// The warning that the walk missed content inside a file the buffer imports,
-/// at that import, or `None` where it missed none there first
+/// The warning that the walk missed content inside a file the buffer imports, or
+/// could not tell whether the build has it, at that import, or `None` where it missed none there first
 /// ([`ParsedProject::hidden_content`], whose cause is the first), one of the
 /// diagnostics `shown` says so already, or MSBuild rejects the project. What the
 /// walk reported on the way (a condition or a path it does not evaluate) is
@@ -803,6 +803,7 @@ fn missed_in_an_import(
     }
     let HiddenContent {
         cause,
+        skipped,
         span,
         origin: DiagnosticOrigin::Imported,
     } = parsed.hidden_content.as_ref()?
@@ -815,17 +816,17 @@ fn missed_in_an_import(
     {
         return None;
     }
-    let skipped = parsed
-        .compile_item_uncertainties
-        .iter()
-        .find_map(|uncertain| match &uncertain.kind {
-            CompileItemUncertaintyCauseKind::Structural(structural) if uncertain.span == *span => {
-                Some(crate::project_deferral::render_structural(structural))
-            }
-            _ => None,
-        })
-        .filter(|_| matches!(cause, UntrustedCause::Unentered(_)));
-    let why = skipped.unwrap_or_else(|| crate::project_deferral::untrusted_cause_phrase(cause));
+    use crate::project_deferral::{render_structural, untrusted_cause_phrase};
+    let missed = match (skipped, cause) {
+        (Some(skipped), _) => format!("a file imported here has {}", render_structural(skipped)),
+        (None, UntrustedCause::Unentered(_)) => {
+            format!("a file imported here has {}", untrusted_cause_phrase(cause))
+        }
+        (None, gate) => format!(
+            "whether a file imported here makes an import of its own depends on {}",
+            untrusted_cause_phrase(gate)
+        ),
+    };
     Some(Diagnostic {
         range: Range {
             start: offset_to_position(text, span.start),
@@ -833,10 +834,7 @@ fn missed_in_an_import(
         },
         severity: Some(DiagnosticSeverity::WARNING),
         source: Some("borzoi".to_string()),
-        message: format!(
-            "a file imported here imports content I couldn't follow, because of {why} — what \
-             this project evaluates to is uncertain"
-        ),
+        message: format!("{missed} — what this project evaluates to is uncertain"),
         ..Default::default()
     })
 }
@@ -1900,6 +1898,19 @@ mod tests {
             (
                 "<Import Project=\"other.props\" Condition=\"'$(P)' == 'x'\" />".to_owned(),
                 "$(P)",
+            ),
+            // A gate the walk took, on a name whose value it does not know.
+            (
+                "<Import Project=\"other.props\" Condition=\"'$(P)' != 'x'\" />".to_owned(),
+                "whether a file imported here makes an import of its own depends on `$(P)`",
+            ),
+            // Another construct it could not evaluate, before the import.
+            (
+                format!(
+                    "<Choose><When Condition=\"{undecided}\"><ItemGroup><Compile Include=\"a.fs\" />\
+                     </ItemGroup></When></Choose><Import Project=\"{uncomputed}\" />"
+                ),
+                "a file imported here has an `<Import Project=",
             ),
             (
                 "<Import Sdk=\"No.Such.Sdk\" Project=\"Sdk.props\" />".to_owned(),

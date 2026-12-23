@@ -443,8 +443,12 @@ pub enum CompileConditionReason {
 /// ([`crate::ParsedProject::hidden_content`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HiddenContent {
-    /// Why the walk did not see it.
+    /// Why the walk did not see it, or could not tell whether the build does.
     pub cause: UntrustedCause,
+    /// The construct the walk skipped, where it skipped one whole; `None` where
+    /// it could not decide an import's condition ([`Self::cause`] is what that
+    /// rests on), or a diagnostic names the file it could not load.
+    pub skipped: Option<StructuralCompileItemUncertainty>,
     /// Byte span of the construct that would have brought it in, in the entry
     /// project's source, remapped to the `<Import>` site for imported files.
     pub span: Range<usize>,

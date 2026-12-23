@@ -976,6 +976,7 @@ mod tests {
     fn an_import_not_entered() -> borzoi_msbuild::HiddenContent {
         borzoi_msbuild::HiddenContent {
             cause: UntrustedCause::Unentered("an import".into()),
+            skipped: None,
             span: 0..0,
             origin: borzoi_msbuild::DiagnosticOrigin::Buffer,
         }

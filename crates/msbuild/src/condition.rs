@@ -117,7 +117,8 @@ pub(crate) struct Probes<'a> {
 /// definition, which expands properties and metadata alone and records no
 /// conditioned properties. The oracle's `eval` op, which `evaluate` is held
 /// to, evaluates as the item pass does. `tests/all/condition_diff.rs`'s
-/// `condition_sites_expand_as_msbuild_does` pins each construct's site.
+/// `each_construct_reads_its_condition_as_msbuild_does` holds each construct to
+/// its site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Site {
     /// A condition of the property pass, in design-time evaluation.
@@ -166,8 +167,9 @@ pub enum Outcome {
     /// `Unsupported`, the [`Eval`] carries no undefined names. Nor is every
     /// condition MSBuild meets in a document evaluated: those under a false
     /// `<PropertyGroup>`, `<ItemDefinitionGroup>` or unchosen `<When>`, and
-    /// those under a `<Target>`, are not, while an item's condition under a
-    /// false `<ItemGroup>`, or its metadata's under a false item, are
+    /// those under a `<Target>`, are not; an item's condition under a false
+    /// `<ItemGroup>`, or its metadata's under a false item, is in design-time
+    /// evaluation, and not in a build
     /// (`tests/all/condition_diff.rs`'s `where_msbuild_evaluates_a_condition`).
     Illegal,
     /// The condition contains syntax or operators outside the

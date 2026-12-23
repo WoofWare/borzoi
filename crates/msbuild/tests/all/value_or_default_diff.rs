@@ -11,8 +11,8 @@
 //! ([`CALLS`]), and it must be what the rule gives, computed here.
 //!
 //! SDK 8's `NuGet.targets` calls it in a condition that every project
-//! evaluates ([`AUDIT_MODE`]), so a decline would leave each of them one
-//! MSBuild may reject.
+//! evaluates ([`AUDIT_MODE`]), so a decline would leave each of them
+//! without an answer.
 
 use crate::common;
 

@@ -50,7 +50,7 @@ fn illegal_corners() -> Vec<Case> {
         // An item list its properties' values form is expanded by this
         // evaluation, as by the item pass (to nothing here: false), which we do
         // not model; the property pass reads it as text
-        // (`an_item_list_formed_in_a_property_condition_is_text`).
+        // (`each_construct_reads_its_condition_as_msbuild_does`).
         (
             "'$(A)$(B)' != ''",
             props(&[("A", "@"), ("B", "(I)")]),
@@ -915,6 +915,220 @@ fn whitespace_variant_sweep_fixed_seed() {
         "only {} committed cases broke a line inside a quote",
         census.committed_inside_quote
     );
+}
+
+/// A property MSBuild evaluates to the host's value returns wherever it is read,
+/// in any case of its type's and its own name: what `expr`'s
+/// `NON_THROWING_PROPERTIES` says of it.
+#[test]
+fn host_properties_are_values_msbuild_does_not_throw_on() {
+    let mut oracle = Oracle::spawn();
+    for member in [
+        "ProcessArchitecture",
+        "OSArchitecture",
+        "OSDescription",
+        "FrameworkDescription",
+        "RuntimeIdentifier",
+        "processarchitecture",
+    ] {
+        for ty in [
+            "System.Runtime.InteropServices.RuntimeInformation",
+            "system.runtime.interopservices.runtimeinformation",
+        ] {
+            let call = format!("$([{ty}]::{member})");
+            let value = oracle.expand(&call, &[]);
+            assert!(value.is_some_and(|value| !value.is_empty()), "{call}");
+        }
+    }
+}
+
+/// What a project graded by [`each_construct_reads_its_condition_as_msbuild_does`]
+/// makes of its constructs: `R`, the Compile items' names, and the references'
+/// names with their `ReferenceOutputAssembly`. `None` where nothing is claimed
+/// of one.
+type Constructs = [Option<Vec<String>>; 3];
+
+/// Each construct whose condition decides something a project publishes, under a
+/// condition that reads an item list its properties' values form: `$(A)$(B)` is
+/// `@(None)`, of a type with no item. The property pass and an item definition
+/// read it as that text, and the item pass expands it, to nothing. So which
+/// operand the condition holds it to tells the two apart. What the walk claims
+/// is MSBuild's, for the construct and for the ones beside it.
+#[test]
+fn each_construct_reads_its_condition_as_msbuild_does() {
+    const REFERENCE: &str = "<ProjectReference Include=\"p.fsproj\" />";
+    // Each construct, its condition `{c}`, and whether it expands the list.
+    let constructs: &[(String, bool)] = &[
+        (
+            "<PropertyGroup Condition=\"{c}\"><R>x</R></PropertyGroup>".to_owned(),
+            false,
+        ),
+        (
+            "<PropertyGroup><R Condition=\"{c}\">x</R></PropertyGroup>".to_owned(),
+            false,
+        ),
+        (
+            "<Choose><When Condition=\"{c}\"><PropertyGroup><R>x</R></PropertyGroup></When></Choose>"
+                .to_owned(),
+            false,
+        ),
+        (
+            "<Import Project=\"r.props\" Condition=\"{c}\" />".to_owned(),
+            false,
+        ),
+        (
+            "<ImportGroup Condition=\"{c}\"><Import Project=\"r.props\" /></ImportGroup>".to_owned(),
+            false,
+        ),
+        (
+            "<ItemGroup Condition=\"{c}\"><Compile Include=\"b.fs\" /></ItemGroup>".to_owned(),
+            true,
+        ),
+        (
+            "<ItemGroup><Compile Include=\"b.fs\" Condition=\"{c}\" /></ItemGroup>".to_owned(),
+            true,
+        ),
+        (
+            "<ItemGroup><Compile Remove=\"a.fs\" Condition=\"{c}\" /></ItemGroup>".to_owned(),
+            true,
+        ),
+        (
+            format!("<ItemGroup Condition=\"{{c}}\">{REFERENCE}</ItemGroup>"),
+            true,
+        ),
+        (
+            "<ItemGroup><ProjectReference Include=\"p.fsproj\" Condition=\"{c}\" /></ItemGroup>"
+                .to_owned(),
+            true,
+        ),
+        (
+            "<ItemGroup><ProjectReference Include=\"p.fsproj\"><ReferenceOutputAssembly \
+             Condition=\"{c}\">false</ReferenceOutputAssembly></ProjectReference></ItemGroup>"
+                .to_owned(),
+            true,
+        ),
+        (
+            format!(
+                "<ItemDefinitionGroup Condition=\"{{c}}\"><ProjectReference>\
+                 <ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference>\
+                 </ItemDefinitionGroup><ItemGroup>{REFERENCE}</ItemGroup>"
+            ),
+            false,
+        ),
+        (
+            format!(
+                "<ItemDefinitionGroup><ProjectReference Condition=\"{{c}}\">\
+                 <ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference>\
+                 </ItemDefinitionGroup><ItemGroup>{REFERENCE}</ItemGroup>"
+            ),
+            false,
+        ),
+        (
+            format!(
+                "<ItemDefinitionGroup><ProjectReference><ReferenceOutputAssembly \
+                 Condition=\"{{c}}\">false</ReferenceOutputAssembly></ProjectReference>\
+                 </ItemDefinitionGroup><ItemGroup>{REFERENCE}</ItemGroup>"
+            ),
+            false,
+        ),
+    ];
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    std::fs::write(
+        dir.join("r.props"),
+        "<Project><PropertyGroup><R>x</R></PropertyGroup></Project>",
+    )
+    .unwrap();
+    let path = dir.join("Demo.fsproj");
+    let mut oracle = Oracle::spawn();
+    let mut msbuild = |xml: &str| -> [Vec<String>; 3] {
+        std::fs::write(&path, xml).unwrap();
+        let evaluates = "MSBuild evaluates the project";
+        let r = oracle
+            .project(xml, &["R".to_owned()], Some(&path), &[])
+            .expect(evaluates);
+        let compile = oracle
+            .items_meta(xml, &path, "Compile", &[])
+            .expect(evaluates);
+        const META: &str = "ReferenceOutputAssembly";
+        let references = oracle
+            .items_meta(xml, &path, "ProjectReference", &[META])
+            .expect(evaluates);
+        [
+            vec![r["R"].clone()],
+            compile.into_iter().map(|(name, _)| name).collect(),
+            references
+                .into_iter()
+                .map(|(name, meta)| format!("{name} {}", meta.get(META).map_or("", String::as_str)))
+                .collect(),
+        ]
+    };
+    let name = |path: &std::path::Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+    let ours = |xml: &str| -> Constructs {
+        std::fs::write(&path, xml).unwrap();
+        let parsed = common::parse_fsproj_with_imports(
+            &borzoi_msbuild::ProjectFile::buffer(&path, xml).expect("a full path"),
+            &std::collections::HashMap::new(),
+            &common::oracle_environment(),
+            None,
+            None,
+        )
+        .expect("well-formed");
+        assert_eq!(parsed.rejection, None, "{xml}");
+        let r = match parsed.property("R") {
+            borzoi_msbuild::PropertyRead::Unset => Some(String::new()),
+            read => read.value().map(str::to_owned),
+        };
+        let (claim, held) = common::reference_claim(&parsed);
+        // A metadatum the walk does not know claims nothing.
+        let references: Option<Vec<String>> = held
+            .iter()
+            .map(|item| match &item.reference_output_assembly {
+                borzoi_msbuild::ItemMetadataValue::Known(value) => Some(format!(
+                    "{} {}",
+                    name(&item.include),
+                    value.as_deref().unwrap_or_default()
+                )),
+                borzoi_msbuild::ItemMetadataValue::Unknown => None,
+            })
+            .collect();
+        [
+            r.map(|r| vec![r]),
+            (!parsed.items_uncertain).then(|| {
+                parsed
+                    .items
+                    .iter()
+                    .map(|item| name(&item.include))
+                    .collect()
+            }),
+            references.filter(|_| claim == common::ReferenceClaim::Exact),
+        ]
+    };
+    for (construct, expands) in constructs {
+        let project = |condition: &str| {
+            format!(
+                "<Project><PropertyGroup><A>@</A><B>(None)</B></PropertyGroup>\
+                 <ItemGroup><Compile Include=\"a.fs\" /></ItemGroup>{}</Project>",
+                construct.replace("{c}", condition)
+            )
+        };
+        let (taken, skipped) = (msbuild(&project("true")), msbuild(&project("false")));
+        assert_ne!(taken, skipped, "{construct} decides nothing");
+        for (condition, holds) in [
+            ("'$(A)$(B)' == ''", *expands),
+            ("'$(A)$(B)' != ''", !*expands),
+        ] {
+            let xml = project(condition);
+            let theirs = msbuild(&xml);
+            assert_eq!(&theirs, if holds { &taken } else { &skipped }, "{xml}");
+            for (ours, theirs) in ours(&xml).iter().zip(&theirs) {
+                assert!(
+                    ours.as_ref().is_none_or(|ours| ours == theirs),
+                    "ours {ours:?}, MSBuild's {theirs:?}: {xml}"
+                );
+            }
+        }
+    }
 }
 
 /// Which of a document's conditions MSBuild evaluates, so an illegal one

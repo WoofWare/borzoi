@@ -707,6 +707,14 @@ fn whole_evaluation_uncertain(kind: DirectoryBuildFile, state: &mut State<'_>) {
 /// [`whole_evaluation_uncertain`] for an import whose `Project` text is
 /// `project`, its products carrying `root`.
 fn everything_uncertain(project: &str, root: UnpinnedRoot, state: &mut State<'_>) {
+    if state.walk_opaque.is_none() {
+        state.walk_opaque_skipped = Some(
+            StructuralCompileItemUncertainty::DirectoryBuildImportUndecided {
+                project: project.to_string(),
+                references: true,
+            },
+        );
+    }
     state.latch_walk_opaque(OpacityCause::Gate(root.clone()), 0..0);
     let names: Vec<String> = state.lookup.canonical_keys().map(str::to_owned).collect();
     for name in names {

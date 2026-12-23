@@ -142,7 +142,7 @@ fn an_undecided_import_of_a_wildcard_is_a_doubt() {
     // Under a gate the walk cannot decide, it does not settle what a wildcard
     // matches, nor whether each match loads (matching by UTF-16 unit, a match
     // a link names, a spelling MSBuild collapses), so even one matching nothing
-    // may be rejected.
+    // is a doubt.
     let tmp = TempDir::new().unwrap();
     let project_path = project(
         &tmp,
