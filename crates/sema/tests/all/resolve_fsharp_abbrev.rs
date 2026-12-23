@@ -1458,7 +1458,7 @@ fn a_retained_surface_walk_declines_on_projection_uncertainty() {
 }
 
 /// A union imported through an `open` of an assembly **module** (not a
-/// namespace) is a documented completeness gap: `assembly_prefixes_by_priority`
+/// namespace) is a documented completeness gap: `contributors_in_order`
 /// carries only namespace readings, and the module open sets
 /// `opaque_value_open`, so `record_qualified_case_pattern` returns before the
 /// assembly branch runs. The point of this test is that the gap is a **sound

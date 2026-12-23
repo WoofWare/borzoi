@@ -45,7 +45,7 @@ use borzoi_sema::test_support::{
     logical_full_name,
 };
 use borzoi_sema::{
-    AssemblyEnv, DeclineCause, DeclineTier, Def, DeferredReason, InferredFile, InferredProject,
+    AssemblyEnv, ContributorKind, DeclineCause, Def, DeferredReason, InferredFile, InferredProject,
     OpenOpacity, PrecedingTypes, Resolution, ResolvedFile, ResolvedProject, infer_named_file,
     infer_project,
 };
@@ -1647,7 +1647,7 @@ pub fn write_json_report_line(path: &Path, summary: &CorpusSummary) -> std::io::
 /// Which guard declined, over a whole run — the census
 /// ([`borzoi_sema::ResolvedFile::decline_site`]) aggregated.
 ///
-/// Closed by construction: `DeclineCause::ALL` and `DeclineTier::ALL` are
+/// Closed by construction: `DeclineCause::ALL` and `ContributorKind::ALL` are
 /// iterated when rendering, so a cause that did not occur emits a zero rather
 /// than vanishing. A sparse map would mint a different metric set each run,
 /// which `docs/continuous-measurements.md` names as the way a series stops
@@ -1752,7 +1752,7 @@ impl DeclineCensus {
 
     /// Every tier with its count, including the zeros.
     pub fn tiers(&self) -> BTreeMap<&'static str, usize> {
-        DeclineTier::ALL
+        ContributorKind::ALL
             .iter()
             .map(|t| (t.label(), self.by_tier.get(t.label()).copied().unwrap_or(0)))
             .collect()
@@ -1783,7 +1783,7 @@ impl DeclineCensus {
     ///   winning tier is reattached to a cause the walk never saw.
     /// - a tier set fixed by the **caller**. `resolve_assembly_path_over` is
     ///   handed `prefixes_outranking_the_manifest_surface` (explicit opens and
-    ///   the enclosing namespace) by one caller and `assembly_prefixes_by_priority`
+    ///   the enclosing namespace) by one caller and `contributors_in_order`
     ///   (those, plus the implicit opens and the root) by another, so one cause
     ///   flowing through both has two different reachable sets.
     /// - a statically-possible tier that is **dynamically unreachable**.
@@ -1801,7 +1801,7 @@ impl DeclineCensus {
         DeclineCause::ALL
             .iter()
             .map(|c| {
-                let tiers = DeclineTier::ALL
+                let tiers = ContributorKind::ALL
                     .iter()
                     .map(|t| {
                         (
@@ -8013,7 +8013,7 @@ mod tests {
         let mut census = DeclineCensus::default();
         census.observe(DeferralCause::Guard(DeclineSite {
             cause: DeclineCause::OpaqueOpen,
-            tier: DeclineTier::PreWalk,
+            tier: ContributorKind::PreWalk,
         }));
         census.observe(DeferralCause::Shape(DeferralShape::TypeParameter));
         census.observe(DeferralCause::Unexplained);
@@ -8024,9 +8024,9 @@ mod tests {
         assert_eq!(causes[DeclineCause::ContestedRooting.label()], 0);
 
         let tiers = census.tiers();
-        assert_eq!(tiers.len(), DeclineTier::ALL.len());
-        assert_eq!(tiers[DeclineTier::PreWalk.label()], 1);
-        assert_eq!(tiers[DeclineTier::Root.label()], 0);
+        assert_eq!(tiers.len(), ContributorKind::ALL.len());
+        assert_eq!(tiers[ContributorKind::PreWalk.label()], 1);
+        assert_eq!(tiers[ContributorKind::Root.label()], 0);
 
         // Serialising is part of the contract, not an afterthought: this type
         // is a field of the `Serialize`-derived summary, and a tuple-keyed map
@@ -8039,14 +8039,14 @@ mod tests {
         let pairs = census.pairs();
         assert_eq!(pairs.len(), DeclineCause::ALL.len());
         for tiers in pairs.values() {
-            assert_eq!(tiers.len(), DeclineTier::ALL.len());
+            assert_eq!(tiers.len(), ContributorKind::ALL.len());
         }
         assert_eq!(
-            pairs[DeclineCause::OpaqueOpen.label()][DeclineTier::PreWalk.label()],
+            pairs[DeclineCause::OpaqueOpen.label()][ContributorKind::PreWalk.label()],
             1
         );
         assert_eq!(
-            pairs[DeclineCause::OpaqueOpen.label()][DeclineTier::Root.label()],
+            pairs[DeclineCause::OpaqueOpen.label()][ContributorKind::Root.label()],
             0
         );
 
@@ -8146,7 +8146,7 @@ mod tests {
 
     fn every_deferral_cause() -> Vec<DeferralCause> {
         let guards = DeclineCause::ALL.iter().flat_map(|&cause| {
-            DeclineTier::ALL
+            ContributorKind::ALL
                 .iter()
                 .map(move |&tier| DeferralCause::Guard(DeclineSite { cause, tier }))
         });
