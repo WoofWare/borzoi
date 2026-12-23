@@ -63,6 +63,7 @@ crates/cst/src/parser/tests/expressions.rs	pending	3
 crates/cst/src/parser/tests/tabs.rs	pending	3
 crates/cst/src/parser/tree_builder.rs	pending	3
 crates/cst/src/parser/warn_directives.rs	pending	3
+crates/cst/tests/all/directive_run_grid.rs	not-applicable	a closed grid of every run of up to three lines from a table of conditional directives, in each of a closed list of line ends and behind a byte-order mark, each cell held to FCS; the order of the directives is the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the lexer, lex-filter and parser harnesses' to grade
 crates/cst/tests/all/facade_properties/mod.rs	pending	3
 crates/cst/tests/all/fcs_divergence.rs	pending	3
 crates/cst/tests/all/fcs_record_stack_bound.rs	pending	3
