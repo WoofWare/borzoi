@@ -21,11 +21,9 @@
 //! does not lex back ([`the_oracle_sees_the_unicode_category_difference`]).
 //! `format_fsharp_name` still confines its bare spelling to ASCII.
 //!
-//! Our lexer has no `__token_…` entries, though, so it reads the compiler's
-//! synthetic offside words as ordinary identifiers. That blind spot is
-//! *pinned* ([`the_oracle_is_blind_to_the_synthetic_lexer_words`]) so a later
-//! reader cannot mistake this test's silence for coverage, and so the part of
-//! `format_fsharp_name` that covers it is not mistaken for redundancy.
+//! It sees the compiler's synthetic offside words too: our lexer reads each
+//! `__token_…` word as the token it names, as FCS does, never as an identifier
+//! ([`the_oracle_sees_the_synthetic_lexer_words`]).
 
 use borzoi_assembly::format_fsharp_name;
 use borzoi_cst::lexer::{Token, lex};
@@ -165,23 +163,26 @@ proptest! {
     }
 }
 
-/// The second blind spot: our lexer has no `__token_…` entries at all, so it
-/// reads the compiler's synthetic offside/parser words as ordinary identifiers
-/// and the round-trip property would pass on a bare one. `format_fsharp_name`
-/// carries them in its table for that reason — the table is not redundant with
-/// this oracle, it covers exactly what the oracle cannot see.
+/// The compiler's nine synthetic offside/parser words (`__token_OBLOCKSEP`
+/// …) lex as tokens of their own, as FCS's keyword table makes them, so a bare
+/// one does not lex back as an identifier, and each rendered name does.
 #[test]
-fn the_oracle_is_blind_to_the_synthetic_lexer_words() {
-    assert_eq!(
-        lexes_as_one_identifier("__token_OBLOCKSEP").as_deref(),
-        Some("__token_OBLOCKSEP"),
-        "our lexer takes a synthetic token word as an identifier; if this ever \
-         fails, it models them and the oracle now covers this axis"
-    );
-    assert_eq!(
-        format_fsharp_name("__token_OBLOCKSEP"),
-        "``__token_OBLOCKSEP``"
-    );
+fn the_oracle_sees_the_synthetic_lexer_words() {
+    for word in [
+        "__token_OBLOCKSEP",
+        "__token_OWITH",
+        "__token_ODECLEND",
+        "__token_OTHEN",
+        "__token_OELSE",
+        "__token_OEND",
+        "__token_ODO",
+        "__token_OLET",
+        "__token_constraint",
+    ] {
+        assert_eq!(lexes_as_one_identifier(word), None, "{word}");
+        assert_round_trips(word);
+        assert_eq!(format_fsharp_name(word), format!("``{word}``"));
+    }
 }
 
 /// The Unicode categories, seen. F# rejects `A²` (`OtherNumber`) and `A𝐀` (a

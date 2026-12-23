@@ -176,6 +176,30 @@ fn diff_keyword_strings() {
     ));
 }
 
+/// FCS's nine `__token_*` words lex as the offside or grammar token each names
+/// (`LexHelpers.fs`), never as identifiers; glued to a `!` or `#` the
+/// identifier is the longer match. The raw stream is read before the
+/// lex-filter, so each is FCS's token in a one-line binding whatever the
+/// grammar would make of it.
+#[test]
+fn diff_offside_keywords() {
+    for word in [
+        "__token_OBLOCKSEP",
+        "__token_OWITH",
+        "__token_ODECLEND",
+        "__token_OTHEN",
+        "__token_OELSE",
+        "__token_OEND",
+        "__token_ODO",
+        "__token_OLET",
+        "__token_constraint",
+    ] {
+        assert_streams_match(&format!(
+            "let x = {word}\nlet y = {word}!\nlet z = {word}x\n"
+        ));
+    }
+}
+
 /// Byte char literals (`'A'B`) become `UINT8`, not `CHAR`, in FCS
 /// (lex.fsl:526-585 → `ServiceLexing.fs:1555`). The Rust lexer's `Char`
 /// regex aggregates both forms; the harness must dispatch on the `B` suffix.

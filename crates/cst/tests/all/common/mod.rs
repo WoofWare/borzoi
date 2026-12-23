@@ -1114,6 +1114,20 @@ pub fn rust_kind_name(tok: &Token<'_>) -> String {
         // ---- identifiers ----------------------------------------------------
         Ident(_) | QuotedIdent(_) => "Identifier",
         KeywordString(_) => "KeywordString",
+        // The offside token each `__token_*` word names (`LexHelpers.fs`), by
+        // its kind in `ServiceLexing.fs`.
+        OffsideKeyword(word) => match *word {
+            "__token_OBLOCKSEP" => "OffsideBlockSep",
+            "__token_OWITH" => "OffsideWith",
+            "__token_ODECLEND" => "OffsideDeclEnd",
+            "__token_OTHEN" => "OffsideThen",
+            "__token_OELSE" => "OffsideElse",
+            "__token_OEND" => "OffsideEnd",
+            "__token_ODO" => "OffsideDo",
+            "__token_OLET" => "OffsideLet",
+            "__token_constraint" => "Constraint",
+            other => panic!("{other:?} is no offside keyword"),
+        },
 
         // ---- numeric literals ----------------------------------------------
         Int(_) | MalformedNumeric(_) => "Int32",
