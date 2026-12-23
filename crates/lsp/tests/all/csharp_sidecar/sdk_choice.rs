@@ -15,7 +15,7 @@
 //!
 //! The sidecar is started through a shell wrapper that sets its working
 //! directory, its `PATH` and `COREHOST_TRACE`, then runs a launcher: in rows
-//! 1 to 3 the one the LSP would (`plan_csharp_builds`: the picked root's
+//! 1 to 3 the one the LSP would (`plan_csharp_builds`: the host root's
 //! `dotnet`), in row 4 one the LSP starts nothing with (below). The host
 //! trace, appended to one file by every process under it, says which app
 //! each `dotnet` ran, which root it ran from, and which SDK directories
@@ -27,9 +27,9 @@
 //! Four closed layouts, one row each, each pinning the producer's SDK and
 //! the entry build's. Where the two differ in rows 1 to 3, the sidecar's
 //! answer is a known wrong one. Row 4 pins no answer of the LSP's: its pick
-//! lies outside `R`, so discovery declines it and names no root to start a
-//! sidecar from (asserted), and the row records what the picked root's
-//! `dotnet` would do if it were started.
+//! lies outside `R`, so discovery declines it (asserted), and the LSP starts
+//! only `R`'s launcher. The row records what the picked root's `dotnet` would
+//! do if it were started.
 //!
 //! What they measure on the devshell (`R` holding 10.0.112 and 10.0.401):
 //! the producer is evaluated by an SDK of version 10.0.401, `R`'s highest,
@@ -543,8 +543,9 @@ fn a_path_dotnet_that_is_not_r_s() {
     );
 }
 
-/// The root the LSP would start `fixture`'s sidecar from, with `R` the host.
-fn lsp_root(fixture: &Fixture) -> Option<PathBuf> {
+/// The install discovery finds the entry project's SDK in, with `R` the host:
+/// the one the SDK really lies in, or `None` where it declines the pick.
+fn sdk_install(fixture: &Fixture) -> Option<PathBuf> {
     common::workspace(SdkDiscoveryEnv {
         dotnet_root: Some(host_root()),
         ..SdkDiscoveryEnv::from_process_env()
@@ -554,16 +555,20 @@ fn lsp_root(fixture: &Fixture) -> Option<PathBuf> {
 
 /// Row 4: the `global.json` over both lists `alt` and then the host in
 /// `sdk.paths`; `alt` holds `R`'s lower SDK (a link to its directory), so the
-/// pick lies in `alt`, and `alt/dotnet` links to the other install's. The LSP
-/// names no root for this pick, which lies outside `R`, so it starts no
-/// sidecar; the row records what `alt/dotnet` would do if it were started.
+/// pick lies in `alt`, and `alt/dotnet` links to the other install's.
+/// Discovery declines this pick, which lies outside `R`, and the LSP never
+/// starts `alt/dotnet`; the row records what it would do if it were started.
 #[test]
 fn a_pick_in_alt_whose_launcher_links_to_a_third_install() {
     let versions = all_versions();
-    let low = sdk_versions(&host_root())[0].clone();
+    let (low, high) = low_and_high();
     let fixture = Fixture::new(&versions, unique_nonce());
-    // Without the `global.json` below the LSP names `R`.
-    assert_eq!(lsp_root(&fixture), Some(host_root()));
+    // Without the `global.json` below, discovery picks `R`'s highest SDK,
+    // which `R` may hold as a link into another install.
+    let highest = common::host_fs::canonicalize(host_root().join("sdk").join(&high))
+        .expect("R's highest SDK resolves");
+    let install = highest.ancestors().nth(2).expect("an SDK lies in `sdk/`");
+    assert_eq!(sdk_install(&fixture).as_deref(), Some(install));
     let alt = fixture.work.join("alt");
     std::fs::create_dir_all(alt.join("sdk")).unwrap();
     std::os::unix::fs::symlink(
@@ -580,7 +585,7 @@ fn a_pick_in_alt_whose_launcher_links_to_a_third_install() {
         r#"{ "sdk": { "paths": [ "alt", "$host$" ] } }"#,
     )
     .unwrap();
-    assert_eq!(lsp_root(&fixture), None);
+    assert_eq!(sdk_install(&fixture), None);
     let observed = observe(
         &fixture,
         &versions,
@@ -597,7 +602,7 @@ fn a_pick_in_alt_whose_launcher_links_to_a_third_install() {
     pin_row(
         "row 4",
         &observed,
-        &low_and_high().1,
+        &high,
         &low,
         runs_from(&other_root().join("dotnet")),
     );
