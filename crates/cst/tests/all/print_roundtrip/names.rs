@@ -6,12 +6,13 @@ use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator, TyparName,
     UnionCaseName, ValueName,
 };
+use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Const, ExceptionDefn, ForDirection, ModuleBody, RecordField, Type, TypeRepr, UnionCase,
     UnionField,
 };
 use borzoi_print::vec::Vec1;
-use borzoi_print::version::DefaultVersion;
+use borzoi_print::version::{DefaultVersion, Version};
 
 type Expr = borzoi_print::tree::Expr<DefaultVersion>;
 type ImplFile = borzoi_print::tree::ImplFile<DefaultVersion>;
@@ -32,8 +33,10 @@ fn module_let(group: LetBindings) -> ModuleDecl {
     ModuleDecl::Let(ModuleBindings::new(group).expect("a module's group"))
 }
 
-use super::{linear_pat, parameters, round_trips};
-use crate::common::{corpus_root, par_map};
+use super::lower::lower_file_strict;
+use super::{fcs_record_at, linear_pat, parameters, round_trips};
+use crate::common::normalised_ast::normalise_fcs_dump;
+use crate::common::{corpus_root, fcs_parse_had_errors, par_map};
 
 /// Every word FCS's lexer treats as other than a plain identifier, read from
 /// the pinned compiler source's `LexHelpers.fs`: each string literal from its
@@ -424,4 +427,82 @@ fn every_operator_of_up_to_two_characters_round_trips() {
 #[ignore = "deep twin of every_operator_of_up_to_two_characters_round_trips (~4,000 FCS parses)"]
 fn deep_every_operator_of_up_to_three_characters_round_trips() {
     every_operator_round_trips(3);
+}
+
+/// The operators FCS's lexer spells one by one, `.[]` and `.()<-` among them,
+/// read from the rules of the pinned compiler source's `lex.fsl` that make a
+/// `FUNKY_OPERATOR_NAME`.
+fn bracket_operators() -> Vec<String> {
+    let path = corpus_root().join("src/Compiler/lex.fsl");
+    let src =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let names: Vec<String> = src
+        .lines()
+        .filter(|line| {
+            line.trim_start().starts_with("| \".[") || line.trim_start().starts_with("| \".(")
+        })
+        .flat_map(|line| line.split('"').skip(1).step_by(2).map(str::to_owned))
+        .collect();
+    for expected in [".[]", ".[,,,]<-", ".[..,..]", ".()", ".()<-"] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "the operators read from lex.fsl have lost {expected:?}: {names:?}"
+        );
+    }
+    names
+}
+
+/// No [`Ident`] is spelled as an operator is. The normalised AST holds an
+/// operator as the source spells it, so were `?` an identifier, the operator
+/// of `let (?) a b = …` would read as one, and print as ``` ``?`` ```, a name
+/// F# compiles as itself and not as `op_Dynamic`. Over every operator of up to
+/// two characters and each longer one FCS's lexer spells, wherever its parser
+/// takes the operator: at a function, a value, a parameter and a use.
+#[test]
+fn no_identifier_is_spelled_as_an_operator() {
+    const CHARS: &str = "!$%&*+-./:<=>?@^|~";
+    const LONGER: &[&str] = &["?<-", "?>=", "?>=?", "<=?", "<?>", ">>=", ".. .."];
+    let one = CHARS.chars().map(String::from);
+    let two = CHARS
+        .chars()
+        .flat_map(|a| CHARS.chars().map(move |b| format!("{a}{b}")));
+    let operators: Vec<String> = one
+        .chain(two)
+        .chain(LONGER.iter().map(|&op| op.to_owned()))
+        .chain(bracket_operators())
+        .collect();
+    let lang = DefaultVersion::LANGUAGE;
+    let read = par_map(operators.len(), |i| {
+        // Spaces, as `(*` opens a comment.
+        let op = format!("( {} )", operators[i]);
+        let mut accepted = false;
+        let mut why = Vec::new();
+        for text in [
+            format!("let {op} a b = a\n"),
+            format!("let {op} = 1\n"),
+            format!("let f {op} = 1\n"),
+            format!("let x = {op}\n"),
+        ] {
+            let json = fcs_record_at(&text, lang);
+            if fcs_parse_had_errors(&json) {
+                continue;
+            }
+            accepted = true;
+            if let Ok(tree) = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json)) {
+                let printed = print_impl_file(&tree);
+                if !printed.contains(&op) {
+                    why.push(format!("{text}prints as {printed}"));
+                }
+            }
+        }
+        if accepted && Ident::new(&operators[i]).is_ok() {
+            why.push(format!("{:?} is an identifier", operators[i]));
+        }
+        (accepted, why)
+    });
+    for op in ["+", "?", "?<-", ".[]", ".. .."] {
+        let i = operators.iter().position(|o| o == op).expect("listed");
+        assert!(read[i].0, "FCS's parser takes {op:?} nowhere");
+    }
+    report(read.into_iter().flat_map(|(_, why)| why).collect());
 }
