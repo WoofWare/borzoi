@@ -634,15 +634,15 @@ let private projectRequest (line: string) : ProjectRequest =
           ExclusiveRefs = boolField fields "exclusiveRefs"
           InputsMayChange = boolField fields "inputsMayChange" })
 
-/// What a `file-batch` request checks: one file, or (`types-project`) a
-/// project of several.
+/// What a `file-batch` request checks: one file, or (`types-project`,
+/// `census-project`) a project of several.
 type private FileTarget =
     | OneFile of path: string
     | Project of paths: string[]
 
 /// A `file-batch` request: `{ "kind": <projection>, "path": <abs>, "refs":
-/// [<abs dll>…]?, "langversion": <text|null>? }`, or for `types-project`
-/// `paths` in place of `path`.
+/// [<abs dll>…]?, "langversion": <text|null>? }`, or for a project kind
+/// (`types-project`, `census-project`) `paths` in place of `path`.
 type private FileRequest =
     { Kind: string
       Target: FileTarget
@@ -654,10 +654,11 @@ let private fileRequest (line: string) : FileRequest =
         let kind = requiredString fields "kind"
         let target =
             match kind, Map.containsKey "path" fields, Map.containsKey "paths" fields with
-            | "types-project", false, true when langVersionField fields <> None ->
-                failwith "a types-project request checks at FCS's default language version, and takes no langversion"
-            | "types-project", false, true -> Project(pathsField fields)
-            | "types-project", _, _ -> failwith "a types-project request names its files in paths, and no path"
+            | ("types-project" | "census-project"), false, true when langVersionField fields <> None ->
+                failwithf "a %s request checks at FCS's default language version, and takes no langversion" kind
+            | ("types-project" | "census-project"), false, true -> Project(pathsField fields)
+            | ("types-project" | "census-project"), _, _ ->
+                failwithf "a %s request names its files in paths, and no path" kind
             | _, true, false -> OneFile(requiredString fields "path")
             | _, _, _ -> failwithf "a %s request names its file in path, and no paths" kind
         { Kind = kind
@@ -8994,6 +8995,78 @@ let private typesProjectFiles (checker: FSharpChecker) (paths: string[]) (refArg
            Errors = errors
            Unconverted = unconverted |})
 
+/// The census of every file of a multi-file project, checked in Compile
+/// order as one project, for the resident `file-batch` oracle
+/// (`census-project`): `uses-census-project`'s row per file, `{ Path, Ok,
+/// Error, HasCheckErrors, Uses }` with `Uses` in [`projectSymbolUseCensus`]'s
+/// shape, and `References`, every assembly the project was checked against,
+/// as `uses-census-batch` reports it. A file whose check aborts or throws
+/// reports `Ok = false` with the reason; the others still report.
+///
+/// Options come from script resolution of the first file (the SDK's
+/// references plus `refArgs`), as [`typesProjectFiles`] takes them.
+let private censusProjectFiles (checker: FSharpChecker) (paths: string[]) (refArgs: string[]) =
+    let scriptOpts, scriptDiags =
+        projectScriptOptions checker paths.[0] (readRegularText paths.[0]) [||]
+    let blocking =
+        scriptDiags
+        |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+    if not (List.isEmpty blocking) then
+        let summary =
+            blocking
+            |> List.map (fun d -> sprintf "FS%04d: %s" d.ErrorNumber d.Message)
+            |> String.concat "; "
+        failwithf "census-project: reference resolution failed: %s" summary
+    let projOpts =
+        { scriptOpts with
+            ProjectFileName =
+                let dir = Option.ofObj (Path.GetDirectoryName(paths.[0])) |> Option.defaultValue "."
+                Path.Combine(dir, "fcs-dump-census-project.fsproj")
+            SourceFiles = paths
+            OtherOptions =
+                Array.append
+                    (scriptOpts.OtherOptions |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/")))
+                    refArgs
+            UseScriptResolutionRules = false }
+    let references =
+        projOpts.OtherOptions
+        |> Array.filter (fun o -> o.StartsWith "-r:")
+        |> Array.map (fun o -> o.Substring 3)
+    let failed (absolute: string) (why: string) =
+        {| Path = absolute
+           Ok = false
+           Error = why
+           HasCheckErrors = false
+           References = ([||]: string[])
+           Uses = ([||]: obj[]) |}
+    paths
+    |> Array.map (fun absolute ->
+      try
+        let sourceText = SourceText.ofString (readRegularText absolute)
+        let _parse, checkAnswer =
+            checker.ParseAndCheckFileInProject(
+                absolute, 0, sourceText, projOpts, userOpName = "fcs-dump-census-project")
+            |> Async.RunSynchronously
+        match checkAnswer with
+        | FSharpCheckFileAnswer.Succeeded r ->
+            let hasCheckErrors =
+                r.Diagnostics
+                |> Array.exists (fun d ->
+                    d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+            let uses =
+                r.GetAllUsesOfAllSymbolsInFile()
+                |> Seq.map projectSymbolUseCensus
+                |> Seq.map box
+                |> Seq.toArray
+            {| Path = absolute
+               Ok = true
+               Error = ""
+               HasCheckErrors = hasCheckErrors
+               References = references
+               Uses = uses |}
+        | FSharpCheckFileAnswer.Aborted -> failed absolute "type-check aborted"
+      with ex -> failed absolute ex.Message)
+
 /// Every entry of `diagnostics`, with its full range: `{ Code, Severity,
 /// Message, StartLine, StartCol, EndLine, EndCol }` (lines 1-based, columns
 /// 0-based UTF-16, as FCS reports them).
@@ -10242,6 +10315,9 @@ let private fileBatchCore () =
             let kind = request.Kind
             let refs = requestReferences request.Refs
             match request.Target with
+            | Project paths when kind = "census-project" ->
+                let files = censusProjectFiles checker (paths |> Array.map Path.GetFullPath) (requestRefArgs refs)
+                JsonSerializer.Serialize({| Files = files |}, compact)
             | Project paths ->
                 let files = typesProjectFiles checker (paths |> Array.map Path.GetFullPath) (requestRefArgs refs)
                 JsonSerializer.Serialize({| Files = files |}, compact)
