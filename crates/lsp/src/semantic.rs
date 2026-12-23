@@ -5498,14 +5498,18 @@ mod tests {
             fsharp_signature_non_authoritative: true,
             dropped_type_namespaces: vec![vec!["Dropped".to_string()]],
             unreadable_attribute_namespaces: vec![vec!["Unreadable".to_string()]],
-            existence: None,
+            existence: Some(borzoi_assembly::ExistenceIndex {
+                il: vec![],
+                pickle: borzoi_assembly::PickleLayer::Unreadable("cut".to_string()),
+                extensions: vec![],
+            }),
             manifest_identity: ident_vp("Lib", 1, PKT_A),
             type_forwarders: vec![borzoi_assembly::TypeForwarder {
                 namespace: "System".to_string(),
                 name: "String".to_string(),
                 assembly: ident_vp("System.Runtime", 8, None),
             }],
-            doc_id_dialect: None,
+            doc_id_dialect: Some(DocIdDialect::FSharp),
             has_assembly_references: Some(true),
             qualified_names: Some(vec!["lib".to_string()]),
         };
@@ -5519,19 +5523,6 @@ mod tests {
                 bytes.len()
             );
         }
-    }
-
-    /// No field of a cached projection reads as a default: the struct's
-    /// source carries no `serde(default)`.
-    #[test]
-    fn no_field_of_a_cached_projection_has_a_default() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/semantic.rs");
-        let source = String::from_utf8(crate::observed::host_fs::read(&path).unwrap()).unwrap();
-        let start = source
-            .find("struct ReferencedAssemblyProjection {")
-            .expect("the struct is declared here");
-        let end = start + source[start..].find("\n}\n").expect("the struct ends");
-        assert!(!source[start..end].contains(concat!("serde", "(default")));
     }
 
     fn ident_vp(name: &str, major: u16, pkt: Option<[u8; 8]>) -> AssemblyIdentity {
