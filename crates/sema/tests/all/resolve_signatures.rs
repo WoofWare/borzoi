@@ -38,8 +38,10 @@ use borzoi_sema::{
 
 use crate::common::{fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project};
 
-/// Parse one Compile item under the grammar its path selects and wrap it.
-pub(crate) fn source_file(path: &str, src: &str) -> SourceFile {
+/// Parse one Compile item under the grammar its path selects, with the
+/// recovery its parse reports ([`SyntaxRecovery::of`]): what the LSP hands
+/// the fold for the file.
+pub(crate) fn parsed_source_file(path: &str, src: &str) -> (SourceFile, SyntaxRecovery) {
     if path.ends_with(".fsi") {
         let p = parse_sig(src);
         assert!(
@@ -47,7 +49,11 @@ pub(crate) fn source_file(path: &str, src: &str) -> SourceFile {
             "sig parse errors in {src:?}: {:?}",
             p.errors
         );
-        SourceFile::Sig(SigFile::cast(p.root).expect("sig file"))
+        let recovery = SyntaxRecovery::of(&p);
+        (
+            SourceFile::Sig(SigFile::cast(p.root).expect("sig file")),
+            recovery,
+        )
     } else {
         let p = parse(src);
         assert!(
@@ -55,19 +61,37 @@ pub(crate) fn source_file(path: &str, src: &str) -> SourceFile {
             "parse errors in {src:?}: {:?}",
             p.errors
         );
-        SourceFile::Impl(ImplFile::cast(p.root).expect("impl file"))
+        let recovery = SyntaxRecovery::of(&p);
+        (
+            SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
+            recovery,
+        )
     }
 }
 
-/// Build the fold input from `(path, source)` rows: parse each file under its
-/// extension's grammar and derive the QNOFs over the whole Compile order.
+/// The fold input for `(path, source)` rows, as the LSP builds it for clean
+/// files: each parsed under its extension's grammar and carrying the recovery
+/// its parse reports, with the QNOFs derived over the whole Compile order.
 pub(crate) fn project(files: &[(&str, &str)]) -> Vec<ProjectFile> {
-    let srcs: Vec<SourceFile> = files.iter().map(|(p, s)| source_file(p, s)).collect();
     let paths: Vec<PathBuf> = files.iter().map(|(p, _)| PathBuf::from(p)).collect();
-    let qnofs = qualified_names(&srcs, &paths);
-    srcs.into_iter()
+    project_at(files, &paths)
+}
+
+/// [`project`] with each file's QNOF derived from `paths` (the materialised
+/// fixture's, parallel to `files`) rather than from the row's own path, which
+/// still selects the grammar.
+pub(crate) fn project_at(files: &[(&str, &str)], paths: &[PathBuf]) -> Vec<ProjectFile> {
+    assert_eq!(files.len(), paths.len(), "one path per file");
+    let parsed: Vec<(SourceFile, SyntaxRecovery)> = files
+        .iter()
+        .map(|(p, s)| parsed_source_file(p, s))
+        .collect();
+    let srcs: Vec<SourceFile> = parsed.iter().map(|(file, _)| file.clone()).collect();
+    let qnofs = qualified_names(&srcs, paths);
+    parsed
+        .into_iter()
         .zip(qnofs)
-        .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
+        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
         .collect()
 }
 
@@ -170,6 +194,27 @@ fn unsigned_project_still_exports() {
     let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
     assert_item_in(&proj, res_at(&proj, &files, 1, "A.shown"), 0, "A.shown");
     assert_item_in(&proj, res_at(&proj, &files, 1, "A.hidden"), 0, "A.hidden");
+}
+
+/// [`project`] hands each file the recovery its own parse reports, as the LSP
+/// does for a clean file, so the paths a clean parse admits are open: an
+/// augmentation's body is walked, and its `y` reaches the module's `let y`
+/// (FCS's scoping: the augmentation sits after the `let` in the same module).
+#[test]
+fn project_files_carry_their_parse_recovery() {
+    let src = "module A\nlet y = 1\ntype T() = class end\ntype T with\n    member _.P = y\n";
+    let files = [("/p/A.fs", src)];
+    let input = project(&files);
+    assert_eq!(input[0].recovery, SyntaxRecovery::of(&parse(src)));
+    let proj = resolve_project_files(&input, &AssemblyEnv::default());
+    let use_at = src.rfind('y').expect("the use of y");
+    let def_at = src.find("y =").expect("the let y");
+    let res = proj.file(0).resolution_at(span(use_at, use_at + 1));
+    let def = res.and_then(|r| proj.item_def(r));
+    assert!(
+        matches!(def, Some((0, d)) if d.range == span(def_at, def_at + 1)),
+        "the augmentation's y: expected the let y, got {res:?}"
+    );
 }
 
 /// An unsigned sibling module in a `.fsi`-bearing project is untouched
@@ -650,13 +695,9 @@ fn incremental_matches_cold_across_signature_edits() {
     let prev = resolve_project_files(&prev_files, &env);
 
     // Sig-content edit: reparse only the sig; reuse the impl trees verbatim.
-    let v2_sig = source_file("/p/A.fsi", "module A\n\nval hidden: int\n");
+    let (v2_sig, v2_sig_recovery) = parsed_source_file("/p/A.fsi", "module A\n\nval hidden: int\n");
     let mut new_files = prev_files.clone();
-    new_files[0] = ProjectFile::new(
-        v2_sig,
-        new_files[0].qnof.clone(),
-        SyntaxRecovery::Unretained,
-    );
+    new_files[0] = ProjectFile::new(v2_sig, new_files[0].qnof.clone(), v2_sig_recovery);
     let (incr, reused) = resolve_project_files_incremental(&prev_files, &prev, &new_files, &env);
     let cold = resolve_project_files(&new_files, &env);
     assert_eq!(incr, cold, "incremental ≡ batch after a .fsi edit");
@@ -666,16 +707,12 @@ fn incremental_matches_cold_across_signature_edits() {
     );
 
     // Body-only impl edit (same exports): the suffix stays reusable.
-    let v3_impl = source_file(
+    let (v3_impl, v3_impl_recovery) = parsed_source_file(
         "/p/A.fs",
         "module A\n\nlet shown = (let t = 1 in t)\nlet hidden = 2\n",
     );
     let mut new_files3 = prev_files.clone();
-    new_files3[1] = ProjectFile::new(
-        v3_impl,
-        new_files3[1].qnof.clone(),
-        SyntaxRecovery::Unretained,
-    );
+    new_files3[1] = ProjectFile::new(v3_impl, new_files3[1].qnof.clone(), v3_impl_recovery);
     let (incr3, reused3) = resolve_project_files_incremental(&prev_files, &prev, &new_files3, &env);
     assert_eq!(
         incr3,
@@ -743,19 +780,8 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
     let json = invoke_fcs_dump_project_with_refs(&paths, &p.refs);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
-    let srcs: Vec<SourceFile> = p
-        .files
-        .iter()
-        .zip(&written)
-        .map(|((rel, src), _)| source_file(rel, src))
-        .collect();
     let full_paths: Vec<PathBuf> = written.iter().map(|(path, _)| path.clone()).collect();
-    let qnofs = qualified_names(&srcs, &full_paths);
-    let input: Vec<ProjectFile> = srcs
-        .into_iter()
-        .zip(qnofs)
-        .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
-        .collect();
+    let input = project_at(&p.files, &full_paths);
     let env = if p.refs.is_empty() {
         AssemblyEnv::default()
     } else {
@@ -1172,21 +1198,9 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                     let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
                     let fcs_files = parse_fcs_uses_project(&json, &written);
 
-                    let srcs: Vec<SourceFile> = row_refs
-                        .iter()
-                        .zip(&written)
-                        .map(|((rel, src), _)| source_file(rel, src))
-                        .collect();
                     let full_paths: Vec<PathBuf> =
                         written.iter().map(|(path, _)| path.clone()).collect();
-                    let qnofs = qualified_names(&srcs, &full_paths);
-                    let input: Vec<ProjectFile> = srcs
-                        .into_iter()
-                        .zip(qnofs)
-                        .map(|(file, qnof)| {
-                            ProjectFile::new(file, qnof, SyntaxRecovery::Unretained)
-                        })
-                        .collect();
+                    let input = project_at(&row_refs, &full_paths);
                     let env = if collision {
                         &reflib_environment
                     } else {
