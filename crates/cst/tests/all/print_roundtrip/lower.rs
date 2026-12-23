@@ -114,7 +114,8 @@ pub struct Tally {
     /// Declarations lowered, nested modules' own declarations counted instead
     /// of the module.
     pub kept: usize,
-    /// Why each dropped declaration was dropped.
+    /// Why each dropped declaration was dropped. The corpus reader adds an
+    /// entry for each warn directive ([`super::corpus::WARN_DIRECTIVE`]).
     pub dropped: Vec<Decline>,
 }
 

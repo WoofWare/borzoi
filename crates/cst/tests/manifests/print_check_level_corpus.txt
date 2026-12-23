@@ -208,7 +208,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingCompari
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Sample_Records.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Sample_Tuples.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Unions.fsx	same
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/Prelude.fs	differ warnings(+FS3370)
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/Generalization/E_DynamicTypeTestOverFreeArg01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/Generalization/GenGroup01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/AutoOpen/Module01.fs	same
@@ -596,7 +595,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationF
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceAndModule02.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NoNamespaceModuleDec01a.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NoNamespaceModuleDec02a.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/HashDirectives03.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/LastFileExeCanBeAnona.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/LastFileExeCanBeAnonb.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/NoWarningForOneCompiland.fs	same
@@ -623,11 +621,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InStringLiteral01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InStringLiteral03.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/OCaml01.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn01.fs	differ warnings(+FS0044)
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn01.fsx	differ warnings(+FS0044)
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn02.fsx	differ warnings(+FS0044)
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn_many.fs	differ warnings(+FS0044)
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn_one.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_ReservedIdentKeywords.fs	differ warnings(-FS0046)
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/ValidIdentifier02.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/W_ReservedWord01.fs	same
@@ -670,8 +663,6 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_Failw
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_InvalidOpRedundantArgs.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_LowercaseLiteralIgnored.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_LowercaseLiteralNotIgnored.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_Multiline02.fs	same
-tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_NoValueHasBeenCopiedWarning.fs	differ warnings(+FS0064)
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_NullArgRedundantArgs.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/X-DontWarnOnImplicitModule01.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/fileModuleImpl03.fs	same
@@ -698,11 +689,8 @@ tests/fsharp/core/fsi-reload/a1.fs	same
 tests/fsharp/core/fsi-reload/b1.fs	same
 tests/fsharp/core/large/lists/LargeList-500.fs	same
 tests/fsharp/core/load-script/1.fsx	same
-tests/fsharp/core/load-script/FlagCheck.fs	same
 tests/fsharp/core/load-script/FlagCheck.fsx	same
-tests/fsharp/core/math/numbers/test.fsx	same
 tests/fsharp/core/nested/test.fsx	same
-tests/fsharp/core/reflect/test.fs	same
 tests/fsharp/core/refnormalization/DependentAssembly.fs	same
 tests/fsharp/core/samename/folder1/a.fs	same
 tests/fsharp/core/samename/folder1/b.fs	same
@@ -945,9 +933,6 @@ tests/service/data/SyntaxTree/UnionCase/MultipleSynUnionCasesHaveBarRange.fs	sam
 tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseHasBarRange.fs	same
 tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseWithoutBar.fs	same
 tests/service/data/SyntaxTree/UnionCase/UnionCaseFieldsCanHaveComments.fs	same
-tests/service/data/SyntaxTree/WarnScope/IndentedWarnDirective.fs	same
-tests/service/data/SyntaxTree/WarnScope/WarnScope.fs	same
-tests/service/data/SyntaxTree/WarnScope/WarnScopeInSubmodule.fs	same
 tests/service/data/samename/folder1/a.fs	same
 tests/service/data/samename/folder2/a.fs	same
 vsintegration/ProjectTemplates/ConsoleProject/Template/Program.fs	same
