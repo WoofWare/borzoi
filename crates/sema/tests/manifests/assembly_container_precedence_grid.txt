@@ -132,11 +132,13 @@ S31 Module [Union(Rqa), SubModule] / OpenQual | fcs SemaContainerPrecedenceFixtu
 S31 Module [Union(Rqa), SubModule] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S31.GridLib.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S31.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
 S31 Module [Union(Rqa), SubModule] / Tail | fcs SemaContainerPrecedenceFixture:AqFix.S31.GridLib.GridC.Make:member / - (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours decline
+S32 Module [Union(PrivateRepr), Class] / BareAfterLet | fcs SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours decline
 S32 Module [Union(PrivateRepr), Class] / Fallback | fcs SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC:ctor (clean) | ours commit
 S32 Module [Union(PrivateRepr), Class] / Tail | fcs SemaContainerPrecedenceFixture:AqFix.S32.GridLib.GridC.Make:member / - (clean) | ours commit
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours decline
+S33 Module [Union(PrivateRepr), Union(Nullary), Class] / BareAfterLet | fcs SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours decline
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / Fallback | fcs SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours decline
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours decline
 S33 Module [Union(PrivateRepr), Union(Nullary), Class] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S33.GridLib.GridC:ctor (clean) | ours decline
@@ -152,6 +154,7 @@ S35 Module [Union(Private), Union(Nullary), Class] / OpenQual | fcs SemaContaine
 S35 Module [Union(Private), Union(Nullary), Class] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S35.GridLib.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S35.GridLib.GridC:ctor (clean) | ours decline
 S35 Module [Union(Private), Union(Nullary), Class] / Tail | fcs SemaContainerPrecedenceFixture:AqFix.S35.GridLib.GridC.Make:member / - (clean) | ours decline
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU2.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU2.GridC:unioncase (clean) | ours decline
+S36 Module [Union(PrivateRepr), Union(Nullary), Record] / BareAfterLet | fcs SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU2.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU2.GridC:unioncase (clean) | ours decline
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / Fallback | fcs SemaContainerPrecedenceFixture:AqFix.L36.GridLib.GridC:member / SemaContainerPrecedenceFixture:AqFix.L36.GridLib.GridC:member (clean) | ours decline
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
 S36 Module [Union(PrivateRepr), Union(Nullary), Record] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S36.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
@@ -235,10 +238,22 @@ S53 Namespace [Union(Rqa), SubModule] / Bare | fcs - / - (erroring) | ours decli
 S53 Namespace [Union(Rqa), SubModule] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase (erroring) | ours decline
 S53 Namespace [Union(Rqa), SubModule] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S53.GridU1.GridC:unioncase (erroring) | ours decline
 S53 Namespace [Union(Rqa), SubModule] / Tail | fcs SemaContainerPrecedenceFixture:AqFix.S53.GridC.Make:member / - (clean) | ours commit
-S54 Namespace [Union(PrivateRepr), Class] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours commit
+S54 Namespace [Union(PrivateRepr), Class] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours decline
+S54 Namespace [Union(PrivateRepr), Class] / BareAfterLet | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours decline
 S54 Namespace [Union(PrivateRepr), Class] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours commit
 S54 Namespace [Union(PrivateRepr), Class] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor / SemaContainerPrecedenceFixture:AqFix.S54.GridC:ctor (clean) | ours commit
 S54 Namespace [Union(PrivateRepr), Class] / Tail | fcs SemaContainerPrecedenceFixture:AqFix.S54.GridC.Make:member / - (clean) | ours commit
+S55 Module [Union(PrivateRepr)] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
+S55 Module [Union(PrivateRepr)] / BareAfterLet | fcs SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
+S55 Module [Union(PrivateRepr)] / Fallback | fcs SemaContainerPrecedenceFixture:AqFix.L55.GridLib.GridC:member / SemaContainerPrecedenceFixture:AqFix.L55.GridLib.GridC:member (clean) | ours commit
+S55 Module [Union(PrivateRepr)] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
+S55 Module [Union(PrivateRepr)] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
+S55 Module [Union(PrivateRepr)] / Tail | fcs - / SemaContainerPrecedenceFixture:AqFix.S55.GridLib.GridU1.GridC:unioncase (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / BareAfterLet | fcs SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / OpenQual | fcs SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / Qual | fcs SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase / SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase (erroring) | ours decline
+S56 Namespace [Union(PrivateRepr)] / Tail | fcs - / SemaContainerPrecedenceFixture:AqFix.S56.GridU1.GridC:unioncase (erroring) | ours decline
 S6 Module [Record] / Bare | fcs SemaContainerPrecedenceFixture:AqFix.S6.GridLib.GridC:type / SemaContainerPrecedenceFixture:AqFix.S6.GridLib.GridC:type (erroring) | ours decline
 S6 Module [Record] / Fallback | fcs SemaContainerPrecedenceFixture:AqFix.L6.GridLib.GridC:member / SemaContainerPrecedenceFixture:AqFix.L6.GridLib.GridC:member (clean) | ours commit
 S6 Module [Record] / OpenQual | fcs - / - (erroring) | ours entity on error
