@@ -1,31 +1,20 @@
-//! What may make MSBuild reject the whole project (#820, #845, #783), and the
-//! withdrawal that follows: [`crate::ParsedProject::rejection`].
+//! What makes MSBuild reject the whole project, where the walk claims it, and
+//! the withdrawal that follows: [`crate::ParsedProject::rejection`].
 //!
 //! MSBuild fails the evaluation when an import it makes names no file it can
-//! load, when a file it loads breaks its loader's schema ([`judge_load_time`],
-//! #888, #917), or when a condition it evaluates throws, and then has no value
-//! for anything. The walk records the first such construct as a [`Rejection`]
-//! (the first [`RejectionCertainty::Certain`] one, if any) and keeps going,
-//! for the read set and the diagnostics; [`State::into_project`] withdraws
-//! what it publishes.
+//! load, or when a file it loads breaks its loader's schema
+//! ([`judge_load_time`], #888, #917), and then has no value for anything. The
+//! walk records the first such construct it is certain of as a [`Rejection`]
+//! and keeps going, for the read set and the diagnostics;
+//! [`State::into_project`] withdraws what it publishes.
+//!
+//! Nothing else is recorded ([`State::note_rejection_at`]): a project MSBuild
+//! rejects is out of domain, so that MSBuild *may* reject this one withdraws
+//! nothing (#1779). The judgement below still finds the conditions, texts and
+//! `<UsingTask>`s MSBuild may throw on, and what it finds is dropped there.
 //!
 //! **Possible.** A [`RejectionCertainty::Possible`] site claims nothing about
-//! MSBuild, so it needs no proof that MSBuild reaches it. The import sites are:
-//!
-//! - an import the walk took whose path is empty or absent, which failed to
-//!   load ([`State::push`]), or whose path it could not compute and may load
-//!   nothing ([`taken_import_with_undecided_path`]);
-//! - an import whose gate the walk could not decide and skipped, which MSBuild
-//!   may make ([`undecided_import`]), and each import of an `<ImportGroup>` the
-//!   walk skipped so ([`undecided_import_group`]);
-//! - a `Directory.Build.*` import point the walk could not decide
-//!   (`directory_build::visit_point`, through [`may_load_nothing_at`]).
-//!
-//! An import under a gate the walk could not decide is excused when the gate
-//! is false whenever MSBuild's `Exists` of the import's own `Project` text is
-//! (`Exists` as a conjunct, [`condition::requires_exists`]) and nothing is at
-//! that path. `Exists` is true of a directory and of a dangling link, neither
-//! of which an import loads, so either is still a rejection.
+//! MSBuild, so it needs no proof that MSBuild reaches it.
 //!
 //! A condition is a site too ([`judge_condition_rejection`]): one the walk
 //! evaluates to [`condition::Outcome::Illegal`], or one whose evaluation stops
@@ -113,12 +102,7 @@
 //!
 //! **What is not judged.** Content the walk did not see may hold an import
 //! that fails, or rewrite a value so that one the walk reached fails; the walk
-//! cannot know of either. So for a Possible import site, a doubt that is only
-//! the walk's opacity — an undefined read that would be exact had the walk
-//! seen every write, or a value hidden content may have rewritten
-//! ([`super::Trust::stale`]) — is that content's doubt, and the judgement reads
-//! such a name as the walk holds it ([`certain_but_for_opacity`]), as every
-//! reader but the import points and the Compile items does (#792). Nor is an
+//! cannot know of either. Nor is an
 //! SDK the walk cannot resolve: its resolver may decline one MSBuild resolves.
 //! The pure walker follows no import and judges none; it judges conditions.
 //!
@@ -151,7 +135,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use roxmltree::Node;
 
@@ -161,12 +145,10 @@ use crate::imports::normalise;
 use crate::{DiagnosticKind, Rejection, RejectionCause, RejectionCertainty, UnloadableImport};
 
 use super::item_pass::{DeferredGroupKind, expand_silent, metadata_attribute};
-use super::observed::{self, EntryKind};
+use super::observed;
 use super::{
-    Arm, PathOf, SdkResolution, Speculation, State, collect_element_text, condition,
-    condition_exists, directory_build, import_dedup_key, loader, properties, sdk_import_path,
-    sdk_project_in_alphabet, sdk_project_under_root, sdk_project_written_rooted,
-    sdk_root_is_reparsed,
+    Arm, PathOf, Speculation, State, collect_element_text, condition, condition_exists,
+    directory_build, loader, properties,
 };
 
 impl State<'_> {
@@ -192,6 +174,19 @@ impl State<'_> {
         span: Range<usize>,
         text: u32,
     ) {
+        // A project MSBuild rejects is out of domain (#1779), so that it may
+        // reject this one is no reason to withdraw it. What the walk could not
+        // see or compute at the site is a doubt of its own, marked there.
+        // What stays is a rejection that rests on no judgement of a value: a
+        // file that breaks the loader's schema, and an import of a missing file.
+        if certainty == RejectionCertainty::Possible
+            || !matches!(
+                cause,
+                RejectionCause::Import { .. } | RejectionCause::LoadTime(_)
+            )
+        {
+            return;
+        }
         let replaces = match &self.rejection {
             None => true,
             Some(held) => {
@@ -2737,401 +2732,6 @@ fn judge_item_definition_group(node: Node<'_, '_>, reached: bool, state: &mut St
             }
         }
     }
-}
-
-/// Whether a read of `name` now is the build's but for the walk's opacity: a
-/// value no channel but staleness doubts, or an undefined read that would be
-/// exact had the walk seen every write.
-pub(super) fn certain_but_for_opacity(state: &State<'_>, name: &str) -> bool {
-    !state.trust_of(name).reference_is_untrusted()
-        && (state.lookup.is_bound(name) || state.undefined_read_is_exact_but_for_opacity(name))
-}
-
-/// What `condition` decides from the names [`certain_but_for_opacity`].
-fn decision_but_for_opacity(
-    state: &State<'_>,
-    condition: &str,
-    current_file_dir: &Path,
-) -> condition::Decision {
-    let observer = state.observer;
-    let exists = |path: &str| condition_exists(observer, path, current_file_dir);
-    let probes = state.follow_imports.then_some(condition::Probes {
-        exists: &exists,
-        observer,
-    });
-    let unknown = |name: &str| !certain_but_for_opacity(state, name);
-    condition::decide_without(
-        condition,
-        &state.lookup,
-        probes,
-        state.condition_site(),
-        &unknown,
-    )
-}
-
-/// Whether the gate at `node` holds in no build but one hidden content steers.
-pub(super) fn ruled_out_but_for_opacity(
-    node: Node<'_, '_>,
-    current_file_dir: &Path,
-    state: &State<'_>,
-) -> bool {
-    attribute(node, "Condition").is_some_and(|condition| {
-        decision_but_for_opacity(state, &condition, current_file_dir)
-            == condition::Decision::Decided(false)
-    })
-}
-
-/// An import at `node` whose gate the walk could not decide and skipped:
-/// MSBuild may make it.
-pub(super) fn undecided_import(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
-    undecided_import_within(node, current_file_dir, &mut HashSet::new(), state);
-}
-
-/// [`undecided_import`], `seen` holding the imports MSBuild would have made
-/// earlier in the same speculative sequence, by [`import_dedup_key`].
-fn undecided_import_within(
-    node: Node<'_, '_>,
-    current_file_dir: &Path,
-    seen: &mut HashSet<String>,
-    state: &mut State<'_>,
-) {
-    if ruled_out_but_for_opacity(node, current_file_dir, state) {
-        return;
-    }
-    let Some(project) = attribute(node, "Project") else {
-        state.note_possible_rejection(
-            RejectionCause::Import {
-                project: String::new(),
-                gate_undecided: true,
-                why: UnloadableImport::NoPath,
-            },
-            node.range(),
-        );
-        return;
-    };
-    let guard = own_file_guard(node, &project);
-    if let Some(why) = may_load_nothing(node, &project, current_file_dir, guard, seen, state) {
-        state.note_possible_rejection(
-            RejectionCause::Import {
-                project: project.into_owned(),
-                gate_undecided: true,
-                why,
-            },
-            node.range(),
-        );
-    }
-}
-
-/// The imports of an `<ImportGroup>` at `node` whose gate the walk could not
-/// decide and skipped: MSBuild may make each one its own gate does not rule
-/// out.
-pub(super) fn undecided_import_group(
-    node: Node<'_, '_>,
-    current_file_dir: &Path,
-    state: &mut State<'_>,
-) {
-    // The pure walker follows no import and reads no file, so it judges none.
-    if !state.follow_imports || ruled_out_but_for_opacity(node, current_file_dir, state) {
-        return;
-    }
-    // The group's imports run in order, so a later one may be a duplicate of an
-    // earlier one MSBuild would have made. Only an import MSBuild makes
-    // whenever it takes the group, one with no condition of its own, makes a
-    // later one a duplicate: one under a condition of its own may not be made
-    // at all, so it is judged against no earlier import, and what it would
-    // import makes no later one a duplicate.
-    let mut seen = HashSet::new();
-    for child in node.children().filter(|c| c.has_tag_name("Import")) {
-        if attribute(child, "Condition").is_none() {
-            undecided_import_within(child, current_file_dir, &mut seen, state);
-        } else {
-            undecided_import_within(child, current_file_dir, &mut HashSet::new(), state);
-        }
-    }
-}
-
-/// An import at `node` the walk took, whose path it could not compute: MSBuild
-/// makes it, and may load nothing.
-pub(super) fn taken_import_with_undecided_path(
-    node: Node<'_, '_>,
-    current_file_dir: &Path,
-    state: &mut State<'_>,
-) {
-    let project = attribute(node, "Project").unwrap_or_default();
-    let guard = own_file_guard(node, &project);
-    let mut seen = HashSet::new();
-    if let Some(why) = may_load_nothing(node, &project, current_file_dir, guard, &mut seen, state) {
-        state.note_unloadable_import(node, why);
-    }
-}
-
-/// Which gate of an import, if any, is false whenever MSBuild's `Exists` of
-/// its `Project` is ([`own_file_guard`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OwnFileGuard {
-    /// Neither gate has that `Exists` as a conjunct.
-    None,
-    /// The `<ImportGroup>` around it has, which gates it as much. MSBuild
-    /// evaluates that gate once, before the group's imports run, so what an
-    /// earlier one of them writes does not reach it: the walk, reading the
-    /// import's `Project` now, asks that `Exists` again only of a path that
-    /// reads no property.
-    Group,
-    /// Its own condition has, evaluated when the import is reached.
-    Own,
-}
-
-/// [`OwnFileGuard`] of the import at `node` of `project`. An SDK import's path
-/// is not the `Exists` argument's, so none is. The argument and `project` are
-/// compared as written ([`condition::requires_exists`]).
-fn own_file_guard(node: Node<'_, '_>, project: &str) -> OwnFileGuard {
-    let is_own_file = |arg: &str| arg == project;
-    let requires = |gate: Node<'_, '_>| {
-        attribute(gate, "Condition")
-            .is_some_and(|condition| condition::requires_exists(&condition, &is_own_file))
-    };
-    if attribute(node, "Sdk").is_some() {
-        OwnFileGuard::None
-    } else if requires(node) {
-        OwnFileGuard::Own
-    } else if node
-        .parent_element()
-        .is_some_and(|parent| parent.has_tag_name("ImportGroup") && requires(parent))
-    {
-        OwnFileGuard::Group
-    } else {
-        OwnFileGuard::None
-    }
-}
-
-/// Why an import of `project` at `node`, which MSBuild may make, may load no
-/// file, or `None` when every file it names loads. `guard`: which of its gates
-/// is false whenever MSBuild's `Exists` of `project` is.
-fn may_load_nothing(
-    node: Node<'_, '_>,
-    project: &str,
-    current_file_dir: &Path,
-    guard: OwnFileGuard,
-    seen: &mut HashSet<String>,
-    state: &State<'_>,
-) -> Option<UnloadableImport> {
-    if let Some(sdk) = attribute(node, "Sdk") {
-        return sdk_import_may_load_nothing(&sdk, project, seen, state);
-    }
-    let expansion = expand_silent(&super::import_project_as_expanded(project), state);
-    // A guard requiring the file says nothing of a path the walk cannot
-    // compute: `Exists` is true of a directory MSBuild cannot import, and of
-    // a path an earlier import in the group rewrote after the group's gate
-    // ran, and the walk cannot rule either out of text it does not hold.
-    if path_undecided(project, state, expansion.had_unsupported) {
-        return Some(UnloadableImport::PathUndecided);
-    }
-    // Its trust is judged just above, name by name.
-    let value = expansion.value.ignoring_trust();
-    // A `\` a property supplied that MSBuild's Unix path adjustment may keep
-    // can name a file the walk does not (`adjustment_settles`), and `Exists`
-    // collapses its argument otherwise than the import does, so a gate that
-    // requires the file does not guard this one.
-    let mut rewrites = None;
-    if value.split_list().any(|segment| {
-        !super::adjustment_settles(value.as_escaped(), &segment, &mut rewrites, state.observer)
-    }) {
-        return Some(UnloadableImport::PathUndecided);
-    }
-    // The gate's `Exists`, asked as the gate's own evaluation asks it
-    // ([`condition::exists_of_list`]): false rules the import out; true
-    // leaves each entry to be judged below, as with no guard; undecided says
-    // nothing of the import.
-    // A group's guard is asked again only of a path no write can have
-    // changed since the group's gate ran: one that reads no property, or the
-    // group's first import, before which none of its imports ran.
-    // `prev_siblings` starts at `node` itself.
-    let first_in_group = !node
-        .prev_siblings()
-        .skip(1)
-        .any(|s| s.has_tag_name("Import"));
-    let asked_again = match guard {
-        OwnFileGuard::Own => true,
-        OwnFileGuard::Group => {
-            first_in_group || properties::property_references(project).next().is_none()
-        }
-        OwnFileGuard::None => false,
-    };
-    if asked_again {
-        let exists = |path: &str| super::condition_exists(state.observer, path, current_file_dir);
-        match condition::exists_of_list(value, &exists) {
-            Some(false) => return None,
-            Some(true) => {}
-            None => return Some(UnloadableImport::PathUndecided),
-        }
-    }
-    if value.as_escaped().trim().is_empty() && !value.as_escaped().contains(';') {
-        return Some(UnloadableImport::NoPath);
-    }
-    value.split_list().find_map(|segment| {
-        let relative = segment.unescape().replace('\\', "/");
-        // A wildcard MSBuild may expand is not judged: what it matches, and
-        // whether each match loads, the walk declines to settle under a gate
-        // it could not decide.
-        if segment.is_filespec_wildcard() {
-            return Some(UnloadableImport::PathUndecided);
-        }
-        // `GetFullPath` keeps a trailing separator, and a path ending in one
-        // names a directory, which MSBuild never imports (MSB4019); the
-        // collapse in `load_failure` would drop it.
-        if relative.ends_with('/') {
-            return Some(UnloadableImport::Failed(ImportFailReason::NotFound));
-        }
-        let path = current_file_dir.join(relative);
-        load_failure(state, &path, seen).map(UnloadableImport::Failed)
-    })
-}
-
-/// Whether the walk cannot compute `project`: it reads a name not
-/// [`certain_but_for_opacity`], or holds an expression the walk leaves as
-/// text.
-fn path_undecided(project: &str, state: &State<'_>, had_unsupported: bool) -> bool {
-    had_unsupported
-        || properties::property_references(project)
-            .any(|name| !certain_but_for_opacity(state, name))
-}
-
-/// [`may_load_nothing`] for an import of `project` from the SDK `sdk`.
-fn sdk_import_may_load_nothing(
-    sdk: &str,
-    project: &str,
-    seen: &mut HashSet<String>,
-    state: &State<'_>,
-) -> Option<UnloadableImport> {
-    let resolution = state
-        .sdk_resolver
-        .and_then(|resolver| resolver(sdk, state.observer).ok())?;
-    let expansion = expand_silent(&super::import_project_as_expanded(project), state);
-    // A rooted path that keeps a `\` is one the walk does not follow
-    // (`follow_import_after_gate`).
-    if path_undecided(project, state, expansion.had_unsupported)
-        || super::sdk_import_keeps_a_rooted_backslash(
-            project,
-            expansion.value.ignoring_trust(),
-            &resolution,
-        )
-    {
-        return Some(UnloadableImport::PathUndecided);
-    }
-    // Judged name by name just above.
-    let value = expansion.value.ignoring_trust();
-    let relative = value.unescape();
-    if relative.trim().is_empty() {
-        return Some(UnloadableImport::NoPath);
-    }
-    // The file the walk would name, by the walk's own rules
-    // (`follow_import_after_gate`): outside its alphabet, or under a root
-    // MSBuild re-parses, it does not say what MSBuild names.
-    if !sdk_project_in_alphabet(value.as_escaped(), &relative) {
-        return Some(UnloadableImport::PathUndecided);
-    }
-    let relative = relative.replace('\\', "/");
-    if relative.ends_with('/') {
-        return Some(UnloadableImport::Failed(ImportFailReason::NotFound));
-    }
-    let under_root = sdk_project_under_root(project, &relative);
-    let roots: Vec<PathBuf> = match resolution {
-        // The SDK's own two files sit under its root, which MSBuild may read
-        // as another directory.
-        SdkResolution::Single(paths)
-            if matches!(relative.as_str(), "Sdk.props" | "Sdk.targets")
-                && sdk_root_is_reparsed(&paths.root) =>
-        {
-            return Some(UnloadableImport::PathUndecided);
-        }
-        SdkResolution::Single(paths) => match relative.as_str() {
-            "Sdk.props" => {
-                return load_failure(state, &paths.props, seen).map(UnloadableImport::Failed);
-            }
-            "Sdk.targets" => {
-                return load_failure(state, &paths.targets, seen).map(UnloadableImport::Failed);
-            }
-            _ => vec![paths.root],
-        },
-        SdkResolution::Roots(roots) => roots,
-    };
-    roots.iter().find_map(|root| {
-        if !sdk_project_written_rooted(project) && sdk_root_is_reparsed(root) {
-            return Some(UnloadableImport::PathUndecided);
-        }
-        match sdk_import_path(root, under_root) {
-            Ok(path) => load_failure(state, &path, seen).map(UnloadableImport::Failed),
-            Err(e) => Some(UnloadableImport::Failed(ImportFailReason::Io {
-                message: e.to_string(),
-            })),
-        }
-    })
-}
-
-/// Why the file at `path` does not load as an import, or `None` when it does
-/// or MSBuild skips it as a duplicate: it is missing, not a file (a directory,
-/// a dangling link), unreadable, or not well-formed XML. The path is collapsed
-/// lexically first, as MSBuild collapses an import's.
-fn load_failure(
-    state: &State<'_>,
-    path: &Path,
-    seen: &mut HashSet<String>,
-) -> Option<ImportFailReason> {
-    // `NormalizePath` is `GetFullPath`: a relative path resolves against the
-    // working directory before `..` collapses.
-    let path = match std::path::absolute(path) {
-        Ok(path) => normalise(&path),
-        Err(e) => {
-            return Some(ImportFailReason::Io {
-                message: e.to_string(),
-            });
-        }
-    };
-    // MSBuild skips an import of a path it has already imported, by its own
-    // identity for one (`import_dedup_key`), without loading it.
-    let key = import_dedup_key(&path);
-    if state.imports_seen.contains(&key) || seen.contains(&key) {
-        return None;
-    }
-    if observed::kind(state.observer, &path) != Ok(EntryKind::File) {
-        return Some(ImportFailReason::NotFound);
-    }
-    match observed::read_document(state.observer, &path) {
-        Ok(Ok(_)) => {
-            seen.insert(key);
-            None
-        }
-        Ok(Err(e)) => Some(ImportFailReason::MalformedXml {
-            message: e.to_string(),
-        }),
-        Err(e) => Some(ImportFailReason::Io {
-            message: e.to_string(),
-        }),
-    }
-}
-
-/// Why a `Directory.Build.*` import point whose gate the walk could not
-/// decide may load nothing: its path is `path` (`None` when it names nothing)
-/// and `certain` says whether the walk computes it, but for its opacity.
-/// `guarded`: the gate is false whenever MSBuild's `Exists` of the path is.
-pub(super) fn may_load_nothing_at(
-    state: &State<'_>,
-    path: Option<&Path>,
-    certain: bool,
-    guarded: bool,
-) -> Option<UnloadableImport> {
-    // As for an ordinary import, a guard says nothing of a path the walk
-    // cannot compute (`may_load_nothing`).
-    if !certain {
-        return Some(UnloadableImport::PathUndecided);
-    }
-    let Some(path) = path else {
-        return (!guarded).then_some(UnloadableImport::NoPath);
-    };
-    if guarded && observed::link_kind(state.observer, &normalise(path)).is_err() {
-        return None;
-    }
-    load_failure(state, path, &mut HashSet::new()).map(UnloadableImport::Failed)
 }
 
 /// Judge the condition of the group at `node` alone, which the walk skips

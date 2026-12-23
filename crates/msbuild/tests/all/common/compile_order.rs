@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::common::{Oracle, oracle_environment, parse_fsproj_with_imports};
-use borzoi_msbuild::{ParsedProject, RejectionCertainty, SdkPaths, SdkResolution, SdkResolveError};
+use borzoi_msbuild::{ParsedProject, SdkPaths, SdkResolution, SdkResolveError};
 
 /// Source files, as MSBuild text spells them (escaped): the last two name
 /// `S p.fs` and `S;q.fs`, so escapes meet the spellings, `Update` matching
@@ -880,29 +880,4 @@ pub fn xml_escaped(text: &str) -> String {
         }
     }
     out
-}
-
-/// Under each SDK, in version order: the SDK's version, the error code with
-/// which its MSBuild rejects `fixture` in design-time evaluation (`None`
-/// where it evaluates it), which the walk's rejection model is held to (a
-/// build may accept what it rejects: a false-gated `Update`'s malformed
-/// metadatum), and how certain the walk is that it does.
-pub fn msbuild_rejects(
-    fixture: &Fixture,
-) -> Vec<(String, Option<String>, Option<RejectionCertainty>)> {
-    shared()
-        .sdks
-        .iter()
-        .map(|sdk| {
-            let (laid, parsed) = write_and_parse(fixture, sdk);
-            let xml = borzoi_msbuild::observed::host_fs::read_to_string(&laid.proj)
-                .expect("read the laid-out project");
-            let code = sdk
-                .oracle()
-                .design_time_rejection_code(&xml, &laid.proj)
-                .unwrap_or_else(|error| panic!("the oracle fails the project: {error}\n{xml}"));
-            let ours = parsed.rejection.as_ref().map(|r| r.certainty);
-            (sdk.version.clone(), code, ours)
-        })
-        .collect()
 }

@@ -301,8 +301,8 @@ const AUDIT_MODE: &str = "\
 
 /// [`AUDIT_MODE`] under every analysis level of a table, with the mode and the
 /// opt-out set and not: the walk holds MSBuild's value wherever MSBuild
-/// evaluates the project, and says MSBuild may reject the project where it
-/// does (a level that is no version, where the condition reaches it).
+/// evaluates the project. It rejects one whose level is no version, where the
+/// condition reaches it.
 #[test]
 fn nuget_audit_mode_is_msbuilds() {
     const LEVELS: &[Option<&str>] = &[
@@ -333,7 +333,8 @@ fn nuget_audit_mode_is_msbuilds() {
                     Some(theirs) => {
                         graded.committed() == Some(theirs) && graded.rejection.is_none()
                     }
-                    None => graded.committed().is_none() && graded.rejection.is_some(),
+                    // Out of domain: MSBuild has no value for anything.
+                    None => true,
                 };
                 if !exact {
                     failures.push(format!(
