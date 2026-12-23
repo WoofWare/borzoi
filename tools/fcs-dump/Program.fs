@@ -9178,69 +9178,20 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
-/// `text` in quotes, with every character that is not printable ASCII, and
-/// `"` and `\`, as its UTF-16 code: no two strings are written alike, lone
-/// surrogates included, which JSON's encoder does not tell apart.
-let private quoteUtf16 (text: string) : string =
-    let escape (c: char) =
-        if c < ' ' || c > '~' || c = '"' || c = '\\' then sprintf "\\u%04X" (int c) else string c
-    "\"" + String.collect escape text + "\""
-
-/// The value `value` an attribute is given, as FCS evaluates it
-/// (`evalFSharpAttribArg`, `AttributeChecking.fs`), where F# takes a `t`: a
-/// string, or for an array the array of its elements. No two values of one
-/// `t` are written alike, a float's bits included, but that a type is written
-/// as `renderTypeCanonical` renders it.
-///
-/// Where F# takes an `obj`, only a string or a type is accepted, and any other
-/// value fails: FCS gives an enumeration's value as its number or character
-/// and an array as its elements, so what was passed is lost.
-let rec private attributeValue (t: FSharpType) (value: objnull) : objnull =
-    let t = t.StripAbbreviations()
-    let isObj = t.HasTypeDefinition && t.TypeDefinition.TryFullName = Some "System.Object"
-    match value with
-    | :? string as s -> box ("String " + quoteUtf16 s)
-    | :? FSharpType as t -> box ("typeof " + renderTypeCanonical t)
-    | _ when isObj ->
-        failwith
-            "check-currencies: a field's attribute is given an `obj` that is no string or type, and FCS does not say of what type"
-    | null -> box "null"
-    | :? (objnull[]) as elements -> box (Array.map (attributeValue t.GenericArguments.[0]) elements)
-    | :? char as c -> box (quoteUtf16 (string c))
-    | :? double as d -> box (sprintf "0x%016X" (BitConverter.DoubleToInt64Bits d))
-    | :? single as d -> box (sprintf "0x%08X" (BitConverter.SingleToInt32Bits d))
-    | other -> box (string other)
-
-/// An attribute of a field: its type, and its arguments by position and by
-/// name, each by the type F# takes and its value (`attributeValue`).
-///
-/// Fails where FCS does not evaluate an argument, as it does not
-/// `typedefof<_>`.
-let private currencyAttribute (a: FSharpAttribute) =
-    let argument (name: string) (t: FSharpType) (value: objnull) =
-        {| Name = name; Type = renderTypeCanonical t; Value = attributeValue t value |}
-    let positional, named =
-        try
-            List.ofSeq a.ConstructorArguments, List.ofSeq a.NamedArguments
-        with e ->
-            failwithf
-                "check-currencies: FCS does not evaluate an argument of a field's attribute `%s`: %s"
-                a.AttributeType.FullName
-                e.Message
-    {| Type = a.AttributeType.FullName
-       Arguments =
-        [| for t, value in positional -> argument "" t value
-           for t, name, _, value in named -> argument name t value |] |}
-
 /// A field of a record, a union case or a class, in a `Definitions` record,
-/// with the attributes F# puts on it and on the property made for it, each in
-/// the order written. A field the compiler adds to a class is named for a
-/// line (`init@4`), which is removed.
+/// with the type of each attribute F# puts on the field, and of each it puts
+/// on the property made for it, in FCS's order. What an attribute is given is
+/// not held, as no constant's value is (#1609): two fields that exchange
+/// their attributes' arguments answer alike. An attribute's type is by its
+/// full name, which does not say its assembly. A field the compiler adds to a
+/// class is named for a line (`init@4`), which is removed.
 let private currencyField (f: FSharpField) =
+    let types (attributes: seq<FSharpAttribute>) =
+        attributes |> Seq.map (fun a -> a.AttributeType.FullName) |> Seq.toArray
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
        Type = renderTypeCanonical f.FieldType
-       FieldAttributes = f.FieldAttributes |> Seq.map currencyAttribute |> Seq.toArray
-       PropertyAttributes = f.PropertyAttributes |> Seq.map currencyAttribute |> Seq.toArray |}
+       FieldAttributes = types f.FieldAttributes
+       PropertyAttributes = types f.PropertyAttributes |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
@@ -9392,9 +9343,11 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// checks agree in the records below and that is all that is said: a
 /// currency is the records listed for it, each with the fields listed, and
 /// nothing else of the check. The fields were picked by hand, and the check
-/// holds much that none of them does (#1609): a constant's value, which
-/// field a node reads, whether a field is mutable, whether a use implements
-/// a dispatch slot. Two texts that differ only in such a thing answer alike.
+/// holds much that none of them does (#1609): a constant's value, what an
+/// attribute is given and, but for a field's, what it is on, which field a
+/// node reads, whether a field is mutable, whether a use implements a dispatch
+/// slot, which assembly a type is from. Two texts that differ only in such a
+/// thing answer alike.
 ///
 /// The diagnostics are the check's, as `check-diagnostics` reports them.
 ///
@@ -9416,9 +9369,8 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///   * `Definitions`: each declaration of the implementation file. A type or
 ///     module with its kind, documentation signature, type-parameter count,
 ///     abbreviated type, and its fields and its union cases' fields, each by
-///     name, type and attributes, an attribute by its type and what it is
-///     given (`currencyAttribute`); no other declaration's attributes are
-///     held; a value, function or member with its documentation
+///     name, type and the types of its attributes (`currencyField`); a value,
+///     function or member with its documentation
 ///     signature (which holds the compiled parameter list), its type, and
 ///     its curried parameter groups by name and type.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
@@ -9479,10 +9431,9 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 ///     all (#1713).
 ///
 /// Fails, as every `file-batch` kind does, when the check itself cannot be
-/// read: no implementation file, a typed tree FCS cannot convert, a name
+/// read: no implementation file, a typed tree FCS cannot convert, or a name
 /// FCS made that does not stand where its signature or full name is taken to
-/// hold it, or a field's attribute given an argument FCS does not say in full
-/// (`currencyAttribute`).
+/// hold it.
 let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSharpCheckFileResults) : string =
     let errors, others =
         checkResults.Diagnostics

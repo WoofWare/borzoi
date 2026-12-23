@@ -23,7 +23,7 @@
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape. Seven pairs are
+//! would pin `same` for every file that holds the shape. Eight pairs are
 //! ones the comparison is known not to tell apart, pinned `same` beside the
 //! issue that owns them.
 
@@ -35,7 +35,6 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::corpus::lower_whole;
-use super::panic_message;
 use crate::common::{catch_unwind_silent, fcs_check_currencies, par_map};
 
 /// A currency of a check that reports no error, other than its warnings: a
@@ -816,8 +815,8 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
-    // A field's record holds its attributes: which field each is on, and what
-    // it is applied to.
+    // A field's record holds the types of its attributes, and so which field
+    // each is on.
     Pair {
         name: "an attribute moved from a record's field to the next",
         original: "type R = { [<System.Obsolete>] F: int; G: int }\n",
@@ -858,11 +857,20 @@ type C() =
         ),
         verdict: "same",
     },
-    // FCS's checker tells the two texts of each of the seven that follow
+    // FCS's checker tells the two texts of each of the eight that follow
     // apart, and no currency does: each is pinned `same`, so a currency that
-    // comes to hold what it shows moves it. The first two differ in what no
-    // record's fields hold (#1609): a field's mutability, and which of
-    // two members an object expression overrides and which a `nameof` reads.
+    // comes to hold what it shows moves it. The first three differ in what no
+    // record's fields hold (#1609): what an attribute is given, a field's
+    // mutability, and which of two members an object expression overrides and
+    // which a `nameof` reads.
+    Pair {
+        name: "the arguments of two fields' attributes exchanged",
+        original: "type R = { [<System.Obsolete \"a\">] F: int; [<System.Obsolete \"b\">] G: int }\n",
+        printing: Printing::Text(
+            "type R = { [<System.Obsolete \"b\">] F: int; [<System.Obsolete \"a\">] G: int }\n",
+        ),
+        verdict: "same",
+    },
     Pair {
         name: "a record field's mutable removed",
         original: "type R = { mutable F: int; G: int }\n",
@@ -1123,180 +1131,6 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
             )
         })
         .collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// What a field's attribute is applied to, in an attribute whose constructors
-/// and settable members take each ([`field_attributed`]): each is another
-/// program than every other.
-const FIELD_ATTRIBUTE_ARGUMENTS: &[&str] = &[
-    "",
-    "(true)",
-    "(false)",
-    "(1y)",
-    "(1uy)",
-    "(1s)",
-    "(1us)",
-    "(1)",
-    "(2)",
-    "(-1)",
-    "(1u)",
-    "(1L)",
-    "(1UL)",
-    "(1.0f)",
-    "(0.0f)",
-    "(-0.0f)",
-    "(1.0)",
-    "(1.0000000000000002)",
-    "(0.0)",
-    "(-0.0)",
-    "('1')",
-    "('\\uD800')",
-    "('\\uD801')",
-    "(\"\")",
-    "(\"1\")",
-    "(\"null\")",
-    "(\"\\\"\")",
-    "(\"\\\\\")",
-    "(\"\\\\\\\"\")",
-    "(\"\\uD800\")",
-    "(\"\\uD801\")",
-    "(\"\\\\uD801\")",
-    "(System.DayOfWeek.Monday)",
-    "(System.DayOfWeek.Tuesday)",
-    "(System.ConsoleColor.DarkBlue)",
-    "(typeof<int>)",
-    "(typeof<string>)",
-    "(typeof<int list>)",
-    "([| 1 |])",
-    "([| 1; 1 |])",
-    "([| \"1\" |])",
-    "([| \"1; 1\" |])",
-    "([| \"1\"; \"1\" |])",
-    "(1, 1)",
-    "(1, 2)",
-    "(2, 1)",
-    "(1, P = 1)",
-    "(1, P = 2)",
-    "(1, Q = 1)",
-    "(P = 1)",
-    "(P = 1, Q = 1)",
-    "([| typeof<X> |])",
-    "([| typeof<X>; typeof<Y> |])",
-    "([| typeof<``X; typeof Y``> |])",
-    "(\"1\", 1, 1)",
-    "(\"typeof X\", 1, 1)",
-    "(typeof<X>, 1, 1)",
-    "(Os = null)",
-    "(Os = [||])",
-    "(Os = [| \"1\" |])",
-    "(Os = [| \"X\"; typeof<Y> |])",
-    "(Os = [| typeof<X>; \"Y\" |])",
-];
-
-/// What the same attribute may be applied to that FCS does not say in full, or
-/// that the oracle does not tell from such a thing: an `obj` that is neither a
-/// string nor a type, as FCS gives an enumeration's value or an array passed
-/// as one without its type, and a `typedefof`, which FCS does not evaluate.
-const FIELD_ATTRIBUTE_ARGUMENTS_REFUSED: &[&str] = &[
-    "(1, 1, 1)",
-    "(System.DayOfWeek.Monday, 1, 1)",
-    "(enum<System.DayOfWeek> 1, 1, 1)",
-    "([| 1 |], 1, 1)",
-    "([| \"1\" |], 1, 1)",
-    "('a', 1, 1)",
-    "(E.A, 1, 1)",
-    "(true, 1, 1)",
-    "(1.0, 1, 1)",
-    "(1.0f, 1, 1)",
-    "(null, 1, 1)",
-    "(Os = [| 'a' |])",
-    "(Os = [| E.A |])",
-    "(Os = [| 1 |])",
-    "(Os = [| \"1\"; System.DayOfWeek.Monday |])",
-    "(typedefof<int list>)",
-    "(typedefof<int list>, 1, 1)",
-];
-
-/// A record whose field has an attribute applied to `argument`.
-fn field_attributed(argument: &str) -> String {
-    let constructors: String = [
-        "x: bool",
-        "x: sbyte",
-        "x: byte",
-        "x: int16",
-        "x: uint16",
-        "x: int",
-        "x: uint32",
-        "x: int64",
-        "x: uint64",
-        "x: float32",
-        "x: float",
-        "x: char",
-        "x: string",
-        "x: System.DayOfWeek",
-        "x: System.ConsoleColor",
-        "x: System.Type",
-        "x: int[]",
-        "x: string[]",
-        "x: System.Type[]",
-        "x: int, y: int",
-        "x: obj, y: int, z: int",
-    ]
-    .iter()
-    .map(|parameters| format!("    new({parameters}) = AAttribute()\n"))
-    .collect();
-    format!(
-        "\
-type X = class end
-type Y = class end
-type ``X; typeof Y`` = class end
-type E = | A = 'a'
-type AAttribute() =
-    inherit System.Attribute()
-{constructors}    member val P = 0 with get, set
-    member val Q = 0 with get, set
-    member val Os: obj[] = null with get, set
-type R = {{ [<A{argument}>] F: int }}
-"
-    )
-}
-
-/// No two of [`FIELD_ATTRIBUTE_ARGUMENTS`] have one record, and the oracle
-/// refuses each of [`FIELD_ATTRIBUTE_ARGUMENTS_REFUSED`] for the attribute.
-#[test]
-fn a_field_attributes_arguments_are_told_apart_or_refused() {
-    let records = par_map(FIELD_ATTRIBUTE_ARGUMENTS.len(), |i| {
-        let argument = FIELD_ATTRIBUTE_ARGUMENTS[i];
-        match check(&field_attributed(argument), SourceKind::File) {
-            Check::Clean(clean) => Ok(clean.definitions),
-            Check::Rejected(codes) => Err(format!("{argument}: FCS reports {codes:?}")),
-        }
-    });
-    let mut wrong = Vec::new();
-    let mut seen: BTreeMap<&Multiset<String>, &str> = BTreeMap::new();
-    for (argument, record) in FIELD_ATTRIBUTE_ARGUMENTS.iter().zip(&records) {
-        match record {
-            Err(why) => wrong.push(why.clone()),
-            Ok(record) => {
-                if let Some(earlier) = seen.insert(record, argument) {
-                    wrong.push(format!("`{earlier}` and `{argument}` have one record"));
-                }
-            }
-        }
-    }
-    let refused = par_map(FIELD_ATTRIBUTE_ARGUMENTS_REFUSED.len(), |i| {
-        let argument = FIELD_ATTRIBUTE_ARGUMENTS_REFUSED[i];
-        let text = field_attributed(argument);
-        match catch_unwind_silent(|| check(&text, SourceKind::File)) {
-            Ok(answer) => Some(format!("{argument} is not refused: {answer:?}")),
-            Err(panic) => {
-                let why = panic_message(&*panic);
-                (!why.contains("s attribute")).then(|| format!("{argument} is refused for: {why}"))
-            }
-        }
-    });
-    wrong.extend(refused.into_iter().flatten());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
