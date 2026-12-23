@@ -9361,14 +9361,17 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromType = u.IsFromType
        IsFromAttribute = u.IsFromAttribute
        IsFromComputationExpression = u.IsFromComputationExpression
-       IsFromOpenStatement = u.IsFromOpenStatement |}
+       IsFromOpenStatement = u.IsFromOpenStatement
+       IsFromDispatchSlotImplementation = u.IsFromDispatchSlotImplementation
+       IsFromUse = u.IsFromUse |}
 
 /// A field of a record, a union case or a class, in a `Definitions` record.
 /// A field the compiler adds to a class is named for a line (`init@4`),
 /// which is removed.
 let private currencyField (declared: System.Collections.Generic.IList<FSharpGenericParameter>) (f: FSharpField) =
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
-       Type = renderCurrencyType (CurrencyTypars declared) f.FieldType |}
+       Type = renderCurrencyType (CurrencyTypars declared) f.FieldType
+       IsMutable = f.IsMutable |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
@@ -9556,8 +9559,8 @@ let private refuseUnconvertible (kind: string) (impl: FSharpImplementationFileCo
 /// currency is the records listed for it, each with the fields listed, and
 /// nothing else of the check. The fields were picked by hand, and the check
 /// holds much that none of them does (#1609): a constant's value, which
-/// field a node reads, whether a field is mutable, whether a use implements
-/// a dispatch slot. Two texts that differ only in such a thing answer alike.
+/// field a node reads, which member an object expression overrides. Two
+/// texts that differ only in such a thing answer alike.
 ///
 /// The diagnostics are the check's, as `check-diagnostics` reports them.
 ///
@@ -9573,13 +9576,14 @@ let private refuseUnconvertible (kind: string) (impl: FSharpImplementationFileCo
 ///   * `Uses`: each use FCS's name resolution reports, as the symbol (its
 ///     kind, full name, logical name and generic arity, whether it is a
 ///     constructor and whether compiler-generated, and its type if it is a
-///     value or a field) and six things of how the use occurs: whether it is
-///     a definition, and whether it is in a pattern, a type, an attribute, a
-///     computation expression or an open statement.
+///     value or a field) and eight things of how the use occurs: whether it
+///     is a definition, whether it is in a pattern, a type, an attribute, a
+///     computation expression or an open statement, whether it implements a
+///     dispatch slot, and whether FCS reports it as a plain use.
 ///   * `Definitions`: each declaration of the implementation file. A type or
 ///     module with its kind, documentation signature, type-parameter count,
 ///     abbreviated type, and its fields and its union cases' fields, each by
-///     name and type; a value, function or member with its documentation
+///     name, type and whether it is mutable; a value, function or member with its documentation
 ///     signature (which holds the compiled parameter list), its type, and
 ///     its curried parameter groups by name and type.
 ///   * `Binders`: each value the typed tree binds, by name and type, the
