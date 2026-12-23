@@ -7,9 +7,11 @@
 //! both drivers, the same errors, `#line` record and feature-checked `#elif`
 //! spans, the same parse tree, and the same queried names. This file holds the
 //! recording to that over every source its generator draws, a closed language
-//! of directive sources. It draws no hostile source text: that is the lexer's
-//! and parser's input, graded by their own harnesses, where this property
-//! relates two runs of one text (`boundaries.tsv`).
+//! of directive sources, and over those sources changed by the hostile source
+//! mutations (`hostile::source`): each once, in [`enumerated_cases`], and then
+//! mixed into the generated cases at `hostile::RATE`. The two symbol sets vary
+//! the names tools define (`EDITING`, `COMPILED`, `INTERACTIVE`), which only
+//! the mutations query, as they vary the generator's own.
 
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
@@ -19,6 +21,8 @@ use borzoi_cst::directives::{
     preprocess,
 };
 use borzoi_cst::lexer::Token;
+use borzoi_oracle_harness::hostile::source::{self, Mutation};
+use borzoi_oracle_harness::hostile::{self, Dimension, Entry, coverage};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -26,6 +30,15 @@ use proptest::test_runner::TestRunner;
 /// The names conditions read: enough that some appear only where a branch is
 /// dead under a given set.
 const NAMES: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
+
+/// The names some tool defines and another does not, which the hostile source
+/// mutations query (`hostile::Dimension::ToolDefine`).
+const TOOL_NAMES: [&str; 3] = ["EDITING", "COMPILED", "INTERACTIVE"];
+
+/// Every name a symbol set holds or leaves out.
+fn all_names() -> impl Iterator<Item = &'static str> {
+    NAMES.into_iter().chain(TOOL_NAMES)
+}
 
 /// A block of a generated source: content, a conditional with compound
 /// conditions, `#elif` arms and an optional `#else`, a directive-like line
@@ -164,7 +177,11 @@ fn arb_program() -> impl Strategy<Value = String> {
 }
 
 fn arb_symbols() -> impl Strategy<Value = HashSet<String>> {
-    prop::collection::hash_set(arb_name(), 0..6)
+    let names: Vec<&'static str> = all_names().collect();
+    prop::collection::hash_set(
+        proptest::sample::select(names).prop_map(str::to_string),
+        0..9,
+    )
 }
 
 /// Everything the preprocessing of `source` under `symbols` reports, by both
@@ -206,8 +223,7 @@ fn check(source: &str, symbols: &HashSet<String>, other: &HashSet<String>) -> Re
             first.full_trivia_queried, first.parse_record.queried_symbols
         ));
     }
-    let agreeing: HashSet<String> = NAMES
-        .into_iter()
+    let agreeing: HashSet<String> = all_names()
         .map(str::to_string)
         .filter(|name| {
             if queried.contains(name) {
@@ -226,26 +242,165 @@ fn check(source: &str, symbols: &HashSet<String>, other: &HashSet<String>) -> Re
     Ok(())
 }
 
-/// The property over 512 generated sources.
+/// The command that regenerates the census's manifest.
+const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --test all \
+     preprocessor_queried_symbols::";
+
+/// The hostile mutations a case may draw. The not-UTF-8 entry of
+/// `Dimension::NotText` is left out, as the preprocessor reads `&str` and
+/// no such text reaches it; the dimension's NUL entry is UTF-8 and stays.
+fn mutations() -> Vec<Entry<Mutation>> {
+    source::alphabet()
+        .entries()
+        .iter()
+        .filter(
+            |e| !matches!(e.value, Mutation::Append(bytes) if std::str::from_utf8(bytes).is_err()),
+        )
+        .cloned()
+        .collect()
+}
+
+/// `text` changed by `entry`, which is UTF-8 by [`mutations`].
+fn mutated(text: &str, entry: &Entry<Mutation>) -> String {
+    String::from_utf8(entry.value.apply(text)).expect("mutations() keeps UTF-8 results only")
+}
+
+/// One case: a source, the symbol set it is preprocessed under, the set that
+/// decides the names that preprocessing did not query, and the hostile
+/// dimensions mixed into the source.
+struct Case {
+    text: String,
+    symbols: HashSet<String>,
+    other: HashSet<String>,
+    hostile: BTreeSet<Dimension>,
+    /// Whether the case is one of [`enumerated_cases`], whose mutation's
+    /// tool-defined names must be queried.
+    enumerated: bool,
+}
+
+/// Each hostile mutation once, applied to a generated source and checked
+/// under the empty set against every name and every name against the empty
+/// set, so each name the mutation adds is defined in one run and not in the
+/// other.
+fn enumerated_cases(runner: &mut TestRunner) -> Vec<Case> {
+    let every: HashSet<String> = all_names().map(str::to_string).collect();
+    mutations()
+        .iter()
+        .flat_map(|entry| {
+            let text = mutated(
+                &arb_program()
+                    .new_tree(runner)
+                    .expect("a generated program")
+                    .current(),
+                entry,
+            );
+            [
+                (HashSet::new(), every.clone()),
+                (every.clone(), HashSet::new()),
+            ]
+            .map(|(symbols, other)| Case {
+                text: text.clone(),
+                symbols,
+                other,
+                hostile: BTreeSet::from([entry.dimension]),
+                enumerated: true,
+            })
+        })
+        .collect()
+}
+
+/// `n` generated cases, one in `hostile::RATE` changed by a hostile mutation
+/// drawn evenly from those of bounded size: the long runs are enumerated
+/// only, as each case preprocesses its text several times over.
+fn generated_cases(runner: &mut TestRunner, n: usize) -> Vec<Case> {
+    let mixable: Vec<Entry<Mutation>> = mutations()
+        .into_iter()
+        .filter(|e| e.dimension != Dimension::LongRun)
+        .collect();
+    let strategy = (arb_program(), arb_symbols(), arb_symbols(), any::<u64>());
+    (0..n)
+        .map(|_| {
+            let (text, symbols, other, entropy) = strategy
+                .new_tree(runner)
+                .expect("a generated case")
+                .current();
+            match hostile::sample(&mixable, entropy) {
+                Some(entry) => Case {
+                    text: mutated(&text, entry),
+                    symbols,
+                    other,
+                    hostile: BTreeSet::from([entry.dimension]),
+                    enumerated: false,
+                },
+                None => Case {
+                    text,
+                    symbols,
+                    other,
+                    hostile: BTreeSet::new(),
+                    enumerated: false,
+                },
+            }
+        })
+        .collect()
+}
+
+/// The property over each hostile mutation and 512 generated sources.
 #[test]
 fn a_set_agreeing_on_the_queried_names_preprocesses_alike() {
-    let strategy = (arb_program(), arb_symbols(), arb_symbols());
+    let census = coverage::open(file!(), "queried_symbols", &[]);
     let mut runner = TestRunner::deterministic();
+    let mut cases = enumerated_cases(&mut runner);
+    cases.extend(generated_cases(&mut runner, 512));
     let mut failures = Vec::new();
     let mut recorded_line = false;
-    for _ in 0..512usize {
-        let (text, symbols, other) = strategy
-            .new_tree(&mut runner)
-            .expect("a generated case")
-            .current();
-        recorded_line |= !preprocess(&text, &symbols).line_directives.is_empty();
-        if let Err(why) = check(&text, &symbols, &other) {
-            failures.push(format!("{why}\nsource {text:?}"));
+    let mut mixed = 0usize;
+    for case in &cases {
+        let record = preprocess(&case.text, &case.symbols);
+        recorded_line |= !record.line_directives.is_empty();
+        // Not vacuous: an enumerated mutation's `#if` on a tool-defined name
+        // is live, so the name is queried and varies between the two runs. A
+        // generated source ending in a dead branch would hide it.
+        // (A lookalike's `#if` is in a string, and is no directive.)
+        if case.enumerated
+            && case
+                .hostile
+                .iter()
+                .any(|d| matches!(d, Dimension::ToolDefine | Dimension::ScriptDirective))
+        {
+            for name in TOOL_NAMES {
+                if case.text.contains(&format!("\n#if {name}\n")) {
+                    assert!(
+                        record.queried_symbols.contains(name),
+                        "{name} is not queried under {:?}: its `#if` is dead in {:?}",
+                        case.symbols,
+                        &case.text[..case.text.len().min(400)]
+                    );
+                }
+            }
         }
+        mixed += usize::from(!case.hostile.is_empty());
+        let outcome = match check(&case.text, &case.symbols, &case.other) {
+            Ok(()) => "preprocesses alike",
+            Err(why) => {
+                failures.push(format!(
+                    "{why}\nhostile {:?}\nsource {:?}",
+                    case.hostile,
+                    &case.text[..case.text.len().min(400)]
+                ));
+                "differs"
+            }
+        };
+        census.reached(&case.hostile, outcome);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     assert!(
         recorded_line,
         "no case recorded a #line directive, so the #line records compared were all empty"
     );
+    assert!(
+        mixed > 0 && mixed < cases.len(),
+        "{mixed} of {} cases are hostile",
+        cases.len()
+    );
+    census.finish(REGENERATE);
 }
