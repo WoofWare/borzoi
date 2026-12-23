@@ -7,7 +7,6 @@ use borzoi_cst::syntax::{
     TupleSegment, TyparDecls, Type, TypeDefn, TypeDefnRepr, ValSig, VarType,
 };
 
-use super::name_order::NameOrder;
 use super::state::Frame;
 
 use borzoi_cst::syntax::TextRange;
@@ -2333,8 +2332,7 @@ impl<'a> Resolver<'a> {
                 ))
         {
             return match self.resolve_assembly_path_over_rooted(
-                self.contributors_in_order(NameOrder::EnclosingNamespaceFirst)
-                    .map(|c| (c.kind(), c.prefix)),
+                self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
                 core,
                 false,
                 shadow_at,
@@ -2377,8 +2375,7 @@ impl<'a> Resolver<'a> {
         }
 
         match self.resolve_assembly_path_over_rooted(
-            self.contributors_in_order(NameOrder::EnclosingNamespaceFirst)
-                .map(|c| (c.kind(), c.prefix)),
+            self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
             core,
             false,
             shadow_at,
@@ -3281,7 +3278,7 @@ impl<'a> Resolver<'a> {
         let names = [name.to_string()];
         let source = Segments::new(self.assemblies.names(), names.to_vec());
         match self.resolve_assembly_path_over(
-            self.contributors_in_order(NameOrder::EnclosingNamespaceFirst)
+            self.contributors_in_order()
                 .take_while(|c| c.kind() == ContributorKind::ExplicitOpen)
                 .map(|c| (c.kind(), c.prefix)),
             |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity),

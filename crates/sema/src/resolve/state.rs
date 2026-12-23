@@ -591,6 +591,13 @@ pub(super) enum AssemblyPath<R> {
     /// shadow that was read past, for the census when a later reading
     /// declines on its account.
     ReadPastProjectHead(DeclineCause),
+    /// As [`Self::ReadPastProjectHead`], where what was read past is an
+    /// earlier file's **type** at the head
+    /// ([`Resolver::earlier_file_type_alone_at_head`]). A module further down
+    /// may still supply the path, ahead of the type; if none does, FCS binds
+    /// the type's own member or case, which sema has no target for, so the
+    /// walk declines rather than report no match.
+    ReadPastProjectType(DeclineCause),
     /// Not an assembly path at all.
     NoMatch,
 }
@@ -628,7 +635,9 @@ impl<T> AssemblyPath<T> {
             AssemblyPath::SelfModuleShadowed => Some(DeclineCause::SelfModuleShadowed),
             AssemblyPath::AbbreviationOpaque => Some(DeclineCause::AbbreviationOpaque),
             AssemblyPath::ContestedRooting => Some(DeclineCause::ContestedRooting),
-            AssemblyPath::ReadPastProjectHead(cause) => Some(*cause),
+            AssemblyPath::ReadPastProjectHead(cause) | AssemblyPath::ReadPastProjectType(cause) => {
+                Some(*cause)
+            }
             AssemblyPath::Resolved { .. } | AssemblyPath::NoMatch => None,
         }
     }

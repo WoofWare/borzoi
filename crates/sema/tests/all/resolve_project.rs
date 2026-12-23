@@ -816,6 +816,68 @@ fn a_dotted_type_head_reads_past_earlier_declarations_that_lack_the_tail() {
     ));
 }
 
+/// Case (3) of the expression walk: an earlier file's type at the head is
+/// read past to a module of the head's name, which FCS reads first, and if
+/// none supplies the path the walk declines rather than report no match (FCS
+/// would bind the type's own member).
+#[test]
+fn an_earlier_files_type_at_the_head_yields_to_a_module_of_its_name() {
+    const CONTROL: &[&str] = &["Microsoft", "FSharp", "Control"];
+    let env = fsharp_core_module_env(CONTROL, "Event", "map");
+    let earlier = "namespace N\ntype Event () =\n    static member Foo = 1\n";
+    let resolve_at = |use_site: &str, path: &str| {
+        let proj = resolve_project(&[impl_file(earlier), impl_file(use_site)], &env);
+        let (s, len) = at(use_site, path);
+        let range = span(s, len);
+        (
+            proj.file(1).resolution_at(range),
+            proj.file(1).decline_site(range),
+        )
+    };
+    let (got, site) = resolve_at(
+        "namespace N\nmodule M =\n    let v = Event.map\n",
+        "Event.map",
+    );
+    assert!(
+        is_the_module_value(&env, got),
+        "Event.map: got {got:?}, site {site:?}"
+    );
+    let (got, site) = resolve_at(
+        "namespace N\nmodule M =\n    let v = Event.Foo\n",
+        "Event.Foo",
+    );
+    assert!(
+        site.is_some() && !matches!(got, Some(Resolution::Member { .. })),
+        "Event.Foo: got {got:?}, site {site:?}"
+    );
+    let (got, site) = resolve_at(
+        "namespace N\nmodule rec M =\n    let v = Event.map\n",
+        "Event.map",
+    );
+    assert!(
+        !is_the_module_value(&env, got),
+        "rec: got {got:?}, site {site:?}"
+    );
+    // A module beside the type, which may hold the name (here an `extern`,
+    // which FCS binds), keeps the shadow.
+    let proj = resolve_project(
+        &[
+            impl_file(
+                "namespace N\ntype Event () = class end\nmodule Event =\n    [<System.Runtime.InteropServices.DllImport(\"x\")>]\n    extern int map()\n",
+            ),
+            impl_file("namespace N\nmodule M =\n    let v = Event.map\n"),
+        ],
+        &env,
+    );
+    let use_site = "namespace N\nmodule M =\n    let v = Event.map\n";
+    let (s, len) = at(use_site, "Event.map");
+    let got = proj.file(1).resolution_at(span(s, len));
+    assert!(
+        !is_the_module_value(&env, got),
+        "companion module: got {got:?}"
+    );
+}
+
 /// Two entities named `H` that both supply `H.Leaf`: a class in the
 /// implicitly opened `Microsoft.FSharp.Collections` (with a nested class, or
 /// a static member, `Leaf`), and a module in the enclosing namespace `N`'s
@@ -898,4 +960,28 @@ fn a_head_is_looked_up_by_kind_before_scope() {
         !matches!(got, Some(Resolution::Member { parent, .. }) if env.entity(parent).kind != EntityKind::Module),
         "expression path: got the class's member {got:?}"
     );
+}
+
+/// Past an earlier file's type `H` (which holds `Leaf`), a module `N.H`
+/// that lacks `Leaf` is not a reading to commit even partly: FCS's module
+/// search fails on it, and its type search binds the project type's
+/// `Leaf`, so the path declines rather than record the head as the module.
+#[test]
+fn a_module_lacking_the_tail_does_not_commit_past_a_project_type() {
+    let env = fsharp_core_module_env(&["N"], "H", "Other");
+    let src2 = "namespace N\nmodule M =\n    let v = H.Leaf\n";
+    let proj = resolve_project(
+        &[
+            impl_file("namespace N\ntype H () =\n    static member Leaf = 1\n"),
+            impl_file(src2),
+        ],
+        &env,
+    );
+    let (s, len) = at(src2, "H.Leaf");
+    let head = proj.file(1).resolution_at(span(s, 1));
+    assert!(
+        !matches!(head, Some(Resolution::Entity(_))),
+        "the head committed to {head:?}"
+    );
+    assert!(proj.file(1).decline_site(span(s, len)).is_some());
 }

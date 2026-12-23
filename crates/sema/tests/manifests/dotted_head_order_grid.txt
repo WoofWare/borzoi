@@ -67,8 +67,8 @@ HEEa1Fr1/contributor-first	fcs=Ea ours=Fr wrong=#1355
 HEEa1Fr1/decoy-first	fcs=Ea ours=Fr wrong=#1355
 HEEa1Im0/contributor-first	fcs=Ea ours=Ea
 HEEa1Im0/decoy-first	fcs=Ea ours=Ea
-HEEa1Im1/contributor-first	fcs=Ea ours=Im wrong=#1778
-HEEa1Im1/decoy-first	fcs=Ea ours=Im wrong=#1778
+HEEa1Im1/contributor-first	fcs=Ea ours=Ea
+HEEa1Im1/decoy-first	fcs=Ea ours=Ea
 HEEa1Ma0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Ma0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Ma1/contributor-first	fcs=Ma ours=Ma
@@ -81,20 +81,20 @@ HEEa1Ro0/contributor-first	fcs=Ea ours=Ea
 HEEa1Ro0/decoy-first	fcs=Ea ours=Ea
 HEEa1Ro1/contributor-first	fcs=Ea ours=Ea
 HEEa1Ro1/decoy-first	fcs=Ea ours=Ea
-HEEa1Tc0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tc0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tc1/contributor-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tc1/decoy-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Te0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Te0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
+HEEa1Tc0/contributor-first	fcs=Ea ours=Ea
+HEEa1Tc0/decoy-first	fcs=Ea ours=Ea
+HEEa1Tc1/contributor-first	fcs=Ea ours=Ea
+HEEa1Tc1/decoy-first	fcs=Ea ours=Ea
+HEEa1Te0/contributor-first	fcs=Ea ours=Ea
+HEEa1Te0/decoy-first	fcs=Ea ours=Ea
 HEEa1Te1/contributor-first	fcs=Ea ours=Te wrong=#1778
 HEEa1Te1/decoy-first	fcs=Ea ours=Te wrong=#1778
-HEEa1Tr0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tr0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tr1/contributor-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tr1/decoy-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tu0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Tu0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
+HEEa1Tr0/contributor-first	fcs=Ea ours=Ea
+HEEa1Tr0/decoy-first	fcs=Ea ours=Ea
+HEEa1Tr1/contributor-first	fcs=Ea ours=Ea
+HEEa1Tr1/decoy-first	fcs=Ea ours=Ea
+HEEa1Tu0/contributor-first	fcs=Ea ours=Ea
+HEEa1Tu0/decoy-first	fcs=Ea ours=Ea
 HEEa1Tu1/contributor-first	fcs=Ea ours=Tu wrong=#1778
 HEEa1Tu1/decoy-first	fcs=Ea ours=Tu wrong=#1778
 HEEa1Ye0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@root
@@ -759,20 +759,20 @@ HERo1Mb0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@root
 HERo1Mb0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@root
 HERo1Mb1/contributor-first	fcs=Mb ours=Mb
 HERo1Mb1/decoy-first	fcs=Mb ours=Mb
-HERo1Tc0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tc0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tc1/contributor-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tc1/decoy-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Te0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Te0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
+HERo1Tc0/contributor-first	fcs=Ro ours=Ro
+HERo1Tc0/decoy-first	fcs=Ro ours=Ro
+HERo1Tc1/contributor-first	fcs=Ro ours=Ro
+HERo1Tc1/decoy-first	fcs=Ro ours=Ro
+HERo1Te0/contributor-first	fcs=Ro ours=Ro
+HERo1Te0/decoy-first	fcs=Ro ours=Ro
 HERo1Te1/contributor-first	fcs=Ro ours=Te wrong=#1778
 HERo1Te1/decoy-first	fcs=Ro ours=Te wrong=#1778
-HERo1Tr0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tr0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tr1/contributor-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tr1/decoy-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tu0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
-HERo1Tu0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
+HERo1Tr0/contributor-first	fcs=Ro ours=Ro
+HERo1Tr0/decoy-first	fcs=Ro ours=Ro
+HERo1Tr1/contributor-first	fcs=Ro ours=Ro
+HERo1Tr1/decoy-first	fcs=Ro ours=Ro
+HERo1Tu0/contributor-first	fcs=Ro ours=Ro
+HERo1Tu0/decoy-first	fcs=Ro ours=Ro
 HERo1Tu1/contributor-first	fcs=Ro ours=Tu wrong=#1778
 HERo1Tu1/decoy-first	fcs=Ro ours=Tu wrong=#1778
 HERo1Ye0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@root
