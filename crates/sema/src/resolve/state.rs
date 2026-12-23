@@ -580,6 +580,17 @@ pub(super) enum AssemblyPath<R> {
     /// this: FCS falls through such a rooting to a lower reading that completes
     /// the path (fsi-verified — see the walk's contested combinator).
     ContestedRooting,
+    /// A project declaration at the reading's head was read past: it
+    /// provably cannot hold the rest of the path
+    /// ([`Resolver::project_module_head_lacks_the_next_segment`], or the
+    /// relative self-qualifier [`Resolver::self_module_shadow_only`]
+    /// proves), and the assemblies hold nothing at this reading. The walk
+    /// goes on, but FCS reads every module of the head's name before any type
+    /// of it, so from here no reading rooted at a type may commit
+    /// ([`Resolver::resolve_assembly_path_over_rooted`]). The cause is the
+    /// shadow that was read past, for the census when a later reading
+    /// declines on its account.
+    ReadPastProjectHead(DeclineCause),
     /// Not an assembly path at all.
     NoMatch,
 }
@@ -617,6 +628,7 @@ impl<T> AssemblyPath<T> {
             AssemblyPath::SelfModuleShadowed => Some(DeclineCause::SelfModuleShadowed),
             AssemblyPath::AbbreviationOpaque => Some(DeclineCause::AbbreviationOpaque),
             AssemblyPath::ContestedRooting => Some(DeclineCause::ContestedRooting),
+            AssemblyPath::ReadPastProjectHead(cause) => Some(*cause),
             AssemblyPath::Resolved { .. } | AssemblyPath::NoMatch => None,
         }
     }

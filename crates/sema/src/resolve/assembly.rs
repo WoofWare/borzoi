@@ -65,10 +65,8 @@ impl<'a> Resolver<'a> {
         let base = prefix.text.len();
         let mut names: Vec<String> = prefix.text.to_vec();
         names.extend(source.texts.iter().cloned());
-        let n = names.len();
-        // The ids of `names[..k]`, for the project shadow below and for each
-        // source position's namespace: a namespace the env's table never
-        // interned holds no type.
+        // The ids of `names[..k]`, for the project shadow below: a namespace
+        // the env's table never interned holds no type.
         let prefixes = PathPrefixes::under(self.assemblies.names(), prefix, &source.names, &names);
 
         // Decline a path F# resolves within the project (see
@@ -100,17 +98,69 @@ impl<'a> Resolver<'a> {
             //
             // For the as-written reading the two slices are equal and the
             // expanded path is the source path, so only prefixed readings change.
-            let source = &names[base..];
+            let written = &names[base..];
             let shadow_is_the_self_module = base == 0
                 || self
-                    .self_qualified_member_path(source)
+                    .self_qualified_member_path(written)
                     .is_some_and(|reconstructed| reconstructed == names);
-            return if shadow_is_the_self_module && self.self_module_shadow_only(source) {
-                AssemblyPath::SelfModuleShadowed
-            } else {
-                AssemblyPath::Occupied(cause)
+            //
+            // A self-qualifier read under a prefix is the head the walk
+            // supplied, not a name in scope, so the reading goes on to the
+            // assembly half at that prefix; only the as-written one keeps
+            // its place at the root. The same holds for a head that names a
+            // project module which provably lacks the next segment
+            // ([`Self::project_module_head_lacks_the_next_segment`]).
+            let self_module = shadow_is_the_self_module && self.self_module_shadow_only(written);
+            if self_module && base == 0 {
+                return AssemblyPath::SelfModuleShadowed;
+            }
+            if !self_module
+                && !(cause == DeclineCause::ProjectPathShadow
+                    && self.project_module_head_lacks_the_next_segment(&names[..base], written))
+            {
+                return AssemblyPath::Occupied(cause);
+            }
+            return match self.assembly_path_records_unshadowed(prefix, segments, source) {
+                // An assembly module (or namespace) at the same path merges with
+                // the project module, and FCS reads modules before types.
+                AssemblyPath::Resolved {
+                    payload,
+                    owns_path: true,
+                } if !self.records_root_at_a_type(&payload, segments) => AssemblyPath::Resolved {
+                    payload,
+                    owns_path: true,
+                },
+                // A merged module that lacks the next segment too: the walk
+                // reads on as past the project module alone, with the bar on
+                // type readings set, and the partial is not held.
+                AssemblyPath::Resolved { payload, .. }
+                    if !self.records_root_at_a_type(&payload, segments) =>
+                {
+                    AssemblyPath::ReadPastProjectHead(cause)
+                }
+                // A type at the same path: a module further down may still
+                // supply the path ahead of it.
+                AssemblyPath::Resolved { .. } => AssemblyPath::Occupied(cause),
+                AssemblyPath::NoMatch => AssemblyPath::ReadPastProjectHead(cause),
+                other => other,
             };
         }
+        self.assembly_path_records_unshadowed(prefix, segments, source)
+    }
+
+    /// [`Self::assembly_path_records`] once no project declaration shadows
+    /// the reading, or the shadow has been read past.
+    fn assembly_path_records_unshadowed(
+        &self,
+        prefix: PathKey<'_>,
+        segments: &[SyntaxToken],
+        source: &Segments,
+    ) -> AssemblyPath<Vec<(TextRange, Resolution)>> {
+        let base = prefix.text.len();
+        let mut names: Vec<String> = prefix.text.to_vec();
+        names.extend(source.texts.iter().cloned());
+        let n = names.len();
+        let prefixes = PathPrefixes::under(self.assemblies.names(), prefix, &source.names, &names);
 
         // Walk **every** rooting position — each prefix whose
         // `(namespace, name)` names a public top-level entity and whose name is
@@ -1121,6 +1171,28 @@ impl<'a> Resolver<'a> {
         as_written_vetoes_opens: bool,
         shadow_at: impl Fn(PrefixRef<'_>) -> ShadowVeto,
     ) -> TieredResolution<R> {
+        self.resolve_assembly_path_over_rooted(
+            prefixes,
+            records,
+            as_written_vetoes_opens,
+            shadow_at,
+            |_| false,
+        )
+    }
+
+    /// [`Self::resolve_assembly_path_over`], told by `roots_at_a_type`
+    /// whether a reading roots the path at a type named by its head: once
+    /// the walk has read past a project declaration at the head
+    /// ([`AssemblyPath::ReadPastProjectHead`]), such a reading declines.
+    /// Only the expression walk's readings can be read past.
+    pub(super) fn resolve_assembly_path_over_rooted<'p, R>(
+        &self,
+        prefixes: impl Iterator<Item = (ContributorKind, PrefixRef<'p>)>,
+        records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
+        as_written_vetoes_opens: bool,
+        shadow_at: impl Fn(PrefixRef<'_>) -> ShadowVeto,
+        roots_at_a_type: impl Fn(&R) -> bool,
+    ) -> TieredResolution<R> {
         // The veto's root reading is held and consumed when the walk reaches the
         // ROOT tier (the final, empty prefix), instead of recomputing it —
         // `records` is pure, and the root reading is the common case's most
@@ -1143,6 +1215,18 @@ impl<'a> Resolver<'a> {
         // current tier — shadow risk included — so the verdict is not
         // consulted once a fallback has been seen.
         let mut fallback: Option<(R, ContributorKind)> = None;
+        // Where the walk read past a project declaration at the head
+        // ([`AssemblyPath::ReadPastProjectHead`]): FCS reads every module of
+        // the head's name before any type of it, so from there on a reading
+        // rooted at a type may not commit. The as-written reading, held above,
+        // is read past before any open.
+        let mut types_barred: Option<DeclineSite> = match &root {
+            Some(AssemblyPath::ReadPastProjectHead(cause)) => Some(DeclineSite {
+                cause: *cause,
+                tier: ContributorKind::Root,
+            }),
+            _ => None,
+        };
 
         for (tier, prefix) in prefixes {
             let veto = if fallback.is_none() {
@@ -1168,10 +1252,20 @@ impl<'a> Resolver<'a> {
             let declining = reading.decline_cause();
             match reading {
                 AssemblyPath::Resolved { payload, owns_path } => {
+                    if let Some(site) = types_barred
+                        && roots_at_a_type(&payload)
+                    {
+                        return TieredResolution::ShadowDeferred(site);
+                    }
                     if owns_path {
                         return TieredResolution::Resolved { payload, tier };
                     }
                     fallback.get_or_insert((payload, tier));
+                }
+                // A partial reading held above does not stop a lower owning
+                // reading from committing, so the bar is set whatever is held.
+                AssemblyPath::ReadPastProjectHead(cause) => {
+                    types_barred.get_or_insert(DeclineSite { cause, tier });
                 }
                 // A generic-abbreviation reading defers, like a project shadow —
                 // but only once *reached in priority order*. The preemptive
@@ -1197,6 +1291,119 @@ impl<'a> Resolver<'a> {
             Some((payload, tier)) => TieredResolution::Resolved { payload, tier },
             None => TieredResolution::NoMatch,
         }
+    }
+
+    /// Whether an expression reading's records root the path at a **type**
+    /// named by the written head, rather than at a module or below a
+    /// namespace segment: the entity recorded at the head segment, if any,
+    /// is not an authoritative module.
+    pub(super) fn records_root_at_a_type(
+        &self,
+        records: &[(TextRange, Resolution)],
+        segments: &[SyntaxToken],
+    ) -> bool {
+        let Some(head) = segments.first() else {
+            return false;
+        };
+        records.iter().any(|(range, res)| {
+            *range == head.fcs_range()
+                && matches!(res, Resolution::Entity(h) if !self.assemblies.is_authoritative_module(*h))
+        })
+    }
+
+    /// Whether the head of the expression path `written`, read under
+    /// `prefix`, names a project module that provably lacks the next
+    /// segment, so the project shadow at `prefix.head` does not stop the
+    /// walk and the assembly half at that prefix is read next.
+    ///
+    /// FCS merges a project module with whatever else holds its path and
+    /// looks the next segment up member by member: WoofWare.PawPrint's
+    /// `module List` declares one function, and `List.rev` past it binds
+    /// FSharp.Core's. So the module stops the walk only where it may hold
+    /// the name. Every condition is an absence proof, and any doubt keeps
+    /// the shadow:
+    ///
+    /// - the path has a next segment, and no `rec` block is active (inside
+    ///   one, a declaration the walk has not reached is already in scope);
+    /// - the reading prefix is under no project declaration, so the head is
+    ///   the module itself and not something below one;
+    /// - no augmentation head roots the path through the module;
+    /// - no other container enclosing the use may hold a module or namespace
+    ///   of the head's name ([`Self::another_container_may_hold_the_head`]);
+    /// - the module is **an earlier file's** whose contents the earlier
+    ///   files' indices list in full
+    ///   ([`Self::project_module_names_enumerable`]), with no `[<AutoOpen>]`
+    ///   module directly in it, nothing an earlier file binds at or along
+    ///   `module.next` ([`ProjectItems::binds_along_path`]) or declares as a
+    ///   member at it (every union case, `[<RequireQualifiedAccess>]` or
+    ///   possible, an active-pattern case and an `extern` included:
+    ///   [`ProjectItems::declares_member_at`]), and nothing of the head's
+    ///   name this file declares in `prefix`.
+    ///
+    /// A module this file declares, and an earlier file's *type* named like
+    /// the head, keep the shadow.
+    ///
+    /// [`ProjectItems::binds_along_path`]: super::model::ProjectItems::binds_along_path
+    /// [`ProjectItems::declares_member_at`]: super::model::ProjectItems::declares_member_at
+    fn project_module_head_lacks_the_next_segment(
+        &self,
+        prefix: &[String],
+        written: &[String],
+    ) -> bool {
+        let [head, next, ..] = written else {
+            return false;
+        };
+        if self.scope.recursive_module_active
+            || self.project_shadow_cause(&self.prefixes(prefix)).is_some()
+        {
+            return false;
+        }
+        let module: Vec<String> = prefix.iter().chain([head]).cloned().collect();
+        let below: Vec<String> = module.iter().chain([next]).cloned().collect();
+        if self.path_is_augmentation_head_shadowed(&self.prefixes(&below))
+            || self.another_container_may_hold_the_head(prefix, head)
+        {
+            return false;
+        }
+        self.project_module_names_enumerable(&module)
+            && self
+                .preceding
+                .auto_open_modules_directly_in(&module)
+                .is_empty()
+            && !self
+                .preceding
+                .binds_along_path(self.assemblies.names(), &below)
+            && !self
+                .preceding
+                .declares_member_at(self.assemblies.names(), &below)
+            && !self
+                .declared_in(prefix)
+                .is_some_and(|d| d.contains_key(head))
+    }
+
+    /// Whether a module or namespace named `head` may sit directly in a
+    /// container enclosing the use (the root included) other than `prefix`:
+    /// a project module or namespace, or an assembly's entity (by its name or
+    /// with fsc's `Module` suffix) or namespace. FCS tries every module of
+    /// the head's name until one holds the next segment, and those enter
+    /// below the opens, so such a module may supply the path that the opened
+    /// one lacks.
+    fn another_container_may_hold_the_head(&self, prefix: &[String], head: &str) -> bool {
+        let container = &self.lexical.container_path;
+        let suffixed = format!("{head}Module");
+        (0..=container.len()).any(|k| {
+            let at = &container[..k];
+            if at == prefix {
+                return false;
+            }
+            let path: Vec<String> = at.iter().cloned().chain([head.to_string()]).collect();
+            self.is_project_module_path(&path)
+                || self.is_real_project_module(&path)
+                || self.is_project_namespace_path(&path)
+                || self.assemblies.has_namespace(&path)
+                || !self.assemblies.entities_named(at, head).is_empty()
+                || !self.assemblies.entities_named(at, &suffixed).is_empty()
+        })
     }
 
     /// Whether a bare type name `written`, read under `prefix`, may read on

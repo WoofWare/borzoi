@@ -1103,6 +1103,16 @@ impl ProjectItems {
         exact || (1..path.len()).any(|k| value_at(k) || type_at(k))
     }
 
+    /// Whether an earlier file exports anything at exactly `path` in the
+    /// value or pattern namespace, an active-pattern case included — the
+    /// export history [`Self::binds_along_path`] reads with pattern-only
+    /// cases filtered out.
+    pub(super) fn exports_anything_at(&self, names: &NameTable, path: &[String]) -> bool {
+        self.value_exports
+            .get_id(names, names.lookup_path(path))
+            .is_some()
+    }
+
     /// Whether an earlier file defines a **real** nested `module X = …` at exactly
     /// `names` (see [`Self::real_nested_modules`] — unlike
     /// [`Self::is_exact_nested_module`]'s shadow set, a type/exception/alias/

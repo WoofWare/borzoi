@@ -53,8 +53,8 @@ HEEa1Aq0/contributor-first	fcs=Ea ours=Ea
 HEEa1Aq0/decoy-first	fcs=Ea ours=Ea
 HEEa1Aq1/contributor-first	fcs=Aq ours=Ea wrong=#1778
 HEEa1Aq1/decoy-first	fcs=Aq ours=Ea wrong=#1778
-HEEa1Fe0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
-HEEa1Fe0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@enclosing_namespace
+HEEa1Fe0/contributor-first	fcs=Ea ours=Ea
+HEEa1Fe0/decoy-first	fcs=Ea ours=Ea
 HEEa1Fe1/contributor-first	fcs=Fe ours=Fe
 HEEa1Fe1/decoy-first	fcs=Fe ours=Fe
 HEEa1Fo0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@explicit_open
@@ -109,10 +109,10 @@ HEEa1Yu0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Yu0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Yu1/contributor-first	fcs=Ea ours=Yu wrong=#1778
 HEEa1Yu1/decoy-first	fcs=Ea ours=Yu wrong=#1778
-HEFe0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HEFe0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HEFe0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
-HEFe0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
+HEFe0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
+HEFe0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
+HEFe0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
+HEFe0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
 HEFe0Fr1/contributor-first	fcs=Fr ours=Fr
 HEFe0Fr1/decoy-first	fcs=Fr ours=Fr
 HEFe0Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
@@ -183,10 +183,10 @@ HEFe1Yu0/contributor-first	fcs=Fe ours=Fe
 HEFe1Yu0/decoy-first	fcs=Fe ours=Fe
 HEFe1Yu1/contributor-first	fcs=Fe ours=Fe
 HEFe1Yu1/decoy-first	fcs=Fe ours=Fe
-HEFo0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@explicit_open
-HEFo0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@explicit_open
-HEFo0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@explicit_open
-HEFo0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@explicit_open
+HEFo0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
+HEFo0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
+HEFo0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
+HEFo0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
 HEFo0Fe1/contributor-first	fcs=Fe ours=deferred:project_path_shadow@explicit_open
 HEFo0Fe1/decoy-first	fcs=Fe ours=deferred:project_path_shadow@explicit_open
 HEFo0Fr1/contributor-first	fcs=Fr ours=Fr
@@ -263,10 +263,10 @@ HEFo1Yu0/contributor-first	fcs=Fo ours=Fo
 HEFo1Yu0/decoy-first	fcs=Fo ours=Fo
 HEFo1Yu1/contributor-first	fcs=Fo ours=Fo
 HEFo1Yu1/decoy-first	fcs=Fo ours=Fo
-HEFr0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@root
-HEFr0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@root
-HEFr0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@root
-HEFr0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@root
+HEFr0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
+HEFr0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
+HEFr0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
+HEFr0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
 HEFr0Ma1/contributor-first	fcs=Ma ours=Ma
 HEFr0Ma1/decoy-first	fcs=Ma ours=Ma
 HEFr0Mb1/contributor-first	fcs=Mb ours=Mb
@@ -375,12 +375,12 @@ HEIm1Fe0/contributor-first	fcs=Im ours=Im
 HEIm1Fe0/decoy-first	fcs=Im ours=Im
 HEIm1Fe1/contributor-first	fcs=Fe ours=Fe
 HEIm1Fe1/decoy-first	fcs=Fe ours=Fe
-HEIm1Fo0/contributor-first	fcs=Im ours=deferred:project_path_shadow@explicit_open
-HEIm1Fo0/decoy-first	fcs=Im ours=deferred:project_path_shadow@explicit_open
+HEIm1Fo0/contributor-first	fcs=Im ours=Im
+HEIm1Fo0/decoy-first	fcs=Im ours=Im
 HEIm1Fo1/contributor-first	fcs=Fo ours=Fo
 HEIm1Fo1/decoy-first	fcs=Fo ours=Fo
-HEIm1Fr0/contributor-first	fcs=Im ours=deferred:project_path_shadow@root
-HEIm1Fr0/decoy-first	fcs=Im ours=deferred:project_path_shadow@root
+HEIm1Fr0/contributor-first	fcs=Im ours=Im
+HEIm1Fr0/decoy-first	fcs=Im ours=Im
 HEIm1Fr1/contributor-first	fcs=Fr ours=Fr
 HEIm1Fr1/decoy-first	fcs=Fr ours=Fr
 HEIm1Ma0/contributor-first	fcs=Im ours=deferred:project_path_shadow@root
@@ -645,12 +645,12 @@ HEOm1Fe0/contributor-first	fcs=Om ours=Om
 HEOm1Fe0/decoy-first	fcs=Om ours=Om
 HEOm1Fe1/contributor-first	fcs=Om ours=Fe wrong=#1355
 HEOm1Fe1/decoy-first	fcs=Om ours=Fe wrong=#1355
-HEOm1Fo0/contributor-first	fcs=Om ours=deferred:project_path_shadow@explicit_open
-HEOm1Fo0/decoy-first	fcs=Om ours=deferred:project_path_shadow@explicit_open
+HEOm1Fo0/contributor-first	fcs=Om ours=Om
+HEOm1Fo0/decoy-first	fcs=Om ours=Om
 HEOm1Fo1/contributor-first	fcs=Fo ours=Fo
 HEOm1Fo1/decoy-first	fcs=Fo ours=Fo
-HEOm1Fr0/contributor-first	fcs=Om ours=deferred:project_path_shadow@root
-HEOm1Fr0/decoy-first	fcs=Om ours=deferred:project_path_shadow@root
+HEOm1Fr0/contributor-first	fcs=Om ours=Om
+HEOm1Fr0/decoy-first	fcs=Om ours=Om
 HEOm1Fr1/contributor-first	fcs=Om ours=Fr wrong=#1355
 HEOm1Fr1/decoy-first	fcs=Om ours=Fr wrong=#1355
 HEOm1Im0/contributor-first	fcs=Om ours=Om
@@ -747,8 +747,8 @@ HERo1Fo0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@explicit_ope
 HERo1Fo0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@explicit_open
 HERo1Fo1/contributor-first	fcs=Fo ours=Fo
 HERo1Fo1/decoy-first	fcs=Fo ours=Fo
-HERo1Fr0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@root
-HERo1Fr0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@root
+HERo1Fr0/contributor-first	fcs=Ro ours=Ro
+HERo1Fr0/decoy-first	fcs=Ro ours=Ro
 HERo1Fr1/contributor-first	fcs=Fr ours=Fr
 HERo1Fr1/decoy-first	fcs=Fr ours=Fr
 HERo1Ma0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@root
@@ -3019,8 +3019,8 @@ core:List.rev/enclosing/contributor-first	fcs=core ours=core
 core:List.rev/enclosing/decoy-first	fcs=core ours=core
 core:List.rev/inside/contributor-first	fcs=core ours=core
 core:List.rev/inside/decoy-first	fcs=core ours=core
-core:List.rev/open/contributor-first	fcs=core ours=deferred:project_path_shadow@explicit_open
-core:List.rev/open/decoy-first	fcs=core ours=deferred:project_path_shadow@explicit_open
+core:List.rev/open/contributor-first	fcs=core ours=core
+core:List.rev/open/decoy-first	fcs=core ours=core
 core:Option.map/auto-open-with/contributor-first	fcs=project ours=core wrong=#1778
 core:Option.map/auto-open-with/decoy-first	fcs=project ours=core wrong=#1778
 core:Option.map/auto-open-without/contributor-first	fcs=core ours=core
