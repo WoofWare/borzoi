@@ -1,0 +1,139 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-assembly --test all pdb_build_documents::
+debug debug file	sidecar
+debug fsc options	debug:portable optimize- deterministic+
+debug source <project>/Bom.fs	<project>/Bom.fs	sha256 of the file's bytes
+debug source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the file's bytes
+debug source <project>/Empty.fs	<project>/Empty.fs	sha256 of the file's bytes
+debug source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the file's bytes
+debug source <project>/Lib.fs	<project>/Lib.fs	sha256 of the file's bytes
+debug source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the file's bytes
+debug source <project>/Sig.fs	<project>/Sig.fs	sha256 of the file's bytes
+debug source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the file's bytes
+debug source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the file's bytes
+debug source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the file's bytes
+debug source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the file's bytes
+debug source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the file's bytes
+debug source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the file's bytes
+debug source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the file's bytes
+debug unhanded document <project>/Elsewhere.fs	no checksum
+deterministic-source-paths debug file	sidecar
+deterministic-source-paths fsc options	debug:portable optimize- pathmap:<a root outside the fixture>=/_/ deterministic+
+deterministic-source-paths source <project>/Bom.fs	<project>/Bom.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/Empty.fs	<project>/Empty.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/Lib.fs	<project>/Lib.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/Sig.fs	<project>/Sig.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the file's bytes
+deterministic-source-paths source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the file's bytes
+deterministic-source-paths source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the file's bytes
+deterministic-source-paths source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the file's bytes
+deterministic-source-paths unhanded document <project>/Elsewhere.fs	no checksum
+embedded debug file	embedded
+embedded fsc options	debug:embedded optimize- deterministic+
+embedded source <project>/Bom.fs	<project>/Bom.fs	sha256 of the file's bytes
+embedded source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the file's bytes
+embedded source <project>/Empty.fs	<project>/Empty.fs	sha256 of the file's bytes
+embedded source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the file's bytes
+embedded source <project>/Lib.fs	<project>/Lib.fs	sha256 of the file's bytes
+embedded source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the file's bytes
+embedded source <project>/Sig.fs	<project>/Sig.fs	sha256 of the file's bytes
+embedded source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the file's bytes
+embedded source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the file's bytes
+embedded source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the file's bytes
+embedded source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the file's bytes
+embedded source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the file's bytes
+embedded source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the file's bytes
+embedded source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the file's bytes
+embedded unhanded document <project>/Elsewhere.fs	no checksum
+msbuild-condition-oracle document <project>/Program.fs	sha256 of the file's bytes
+msbuild-condition-oracle document <project>/obj/Release/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the file's bytes
+msbuild-condition-oracle document <project>/obj/Release/net10.0/msbuild-condition-oracle.AssemblyInfo.fs	sha256 of the file's bytes
+msbuild-condition-oracle document <project>/unknown	no checksum
+none debug file	sidecar
+none fsc options	optimize- deterministic+
+none source <project>/Bom.fs	<project>/Bom.fs	sha256 of the file's bytes
+none source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the file's bytes
+none source <project>/Empty.fs	<project>/Empty.fs	sha256 of the file's bytes
+none source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the file's bytes
+none source <project>/Lib.fs	<project>/Lib.fs	sha256 of the file's bytes
+none source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the file's bytes
+none source <project>/Sig.fs	<project>/Sig.fs	sha256 of the file's bytes
+none source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the file's bytes
+none source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the file's bytes
+none source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the file's bytes
+none source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the file's bytes
+none source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the file's bytes
+none source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of the file's bytes
+none source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the file's bytes
+none unhanded document <project>/Elsewhere.fs	no checksum
+path-map debug file	sidecar
+path-map fsc options	debug:portable optimize- pathmap:<project>=/_/ deterministic+
+path-map source <project>/Bom.fs	no row
+path-map source <project>/Crlf.fs	no row
+path-map source <project>/Empty.fs	no row
+path-map source <project>/Latin1.fs	no row
+path-map source <project>/Lib.fs	no row
+path-map source <project>/LineDirective.fs	no row
+path-map source <project>/Sig.fs	no row
+path-map source <project>/Sig.fsi	no row
+path-map source <project>/Sub dir é/Spaced.fs	no row
+path-map source <project>/TypesOnly.fs	no row
+path-map source <project>/Utf16.fs	no row
+path-map source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	no row
+path-map source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	no row
+path-map source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the file's bytes
+path-map unhanded document /_//Bom.fs	sha256 of no file
+path-map unhanded document /_//Crlf.fs	sha256 of no file
+path-map unhanded document /_//Elsewhere.fs	no checksum
+path-map unhanded document /_//Empty.fs	sha256 of no file
+path-map unhanded document /_//Latin1.fs	sha256 of no file
+path-map unhanded document /_//Lib.fs	sha256 of no file
+path-map unhanded document /_//LineDirective.fs	sha256 of no file
+path-map unhanded document /_//Sig.fs	sha256 of no file
+path-map unhanded document /_//Sig.fsi	sha256 of no file
+path-map unhanded document /_//Sub dir é/Spaced.fs	sha256 of no file
+path-map unhanded document /_//TypesOnly.fs	sha256 of no file
+path-map unhanded document /_//Utf16.fs	sha256 of no file
+path-map unhanded document /_//obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of no file
+path-map unhanded document /_//obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha256 of no file
+release debug file	sidecar
+release fsc options	debug:portable optimize+ deterministic+
+release source <project>/Bom.fs	<project>/Bom.fs	sha256 of the file's bytes
+release source <project>/Crlf.fs	<project>/Crlf.fs	sha256 of the file's bytes
+release source <project>/Empty.fs	<project>/Empty.fs	sha256 of the file's bytes
+release source <project>/Latin1.fs	<project>/Latin1.fs	sha256 of the file's bytes
+release source <project>/Lib.fs	<project>/Lib.fs	sha256 of the file's bytes
+release source <project>/LineDirective.fs	<project>/LineDirective.fs	sha256 of the file's bytes
+release source <project>/Sig.fs	<project>/Sig.fs	sha256 of the file's bytes
+release source <project>/Sig.fsi	<project>/Sig.fsi	sha256 of the file's bytes
+release source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha256 of the file's bytes
+release source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha256 of the file's bytes
+release source <project>/Utf16.fs	<project>/Utf16.fs	sha256 of the file's bytes
+release source <project>/obj/Release/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Release/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha256 of the file's bytes
+release source <project>/obj/Release/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Release/net10.0/Lib.AssemblyInfo.fs	sha256 of the file's bytes
+release source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha256 of the file's bytes
+release unhanded document <project>/Elsewhere.fs	no checksum
+sha1 debug file	sidecar
+sha1 fsc options	debug:portable optimize- checksumalgorithm:Sha1 deterministic+
+sha1 source <project>/Bom.fs	<project>/Bom.fs	sha1 of the file's bytes
+sha1 source <project>/Crlf.fs	<project>/Crlf.fs	sha1 of the file's bytes
+sha1 source <project>/Empty.fs	<project>/Empty.fs	sha1 of the file's bytes
+sha1 source <project>/Latin1.fs	<project>/Latin1.fs	sha1 of the file's bytes
+sha1 source <project>/Lib.fs	<project>/Lib.fs	sha1 of the file's bytes
+sha1 source <project>/LineDirective.fs	<project>/LineDirective.fs	sha1 of the file's bytes
+sha1 source <project>/Sig.fs	<project>/Sig.fs	sha1 of the file's bytes
+sha1 source <project>/Sig.fsi	<project>/Sig.fsi	sha1 of the file's bytes
+sha1 source <project>/Sub dir é/Spaced.fs	<project>/Sub dir é/Spaced.fs	sha1 of the file's bytes
+sha1 source <project>/TypesOnly.fs	<project>/TypesOnly.fs	sha1 of the file's bytes
+sha1 source <project>/Utf16.fs	<project>/Utf16.fs	sha1 of the file's bytes
+sha1 source <project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	<project>/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.fs	sha1 of the file's bytes
+sha1 source <project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	<project>/obj/Debug/net10.0/Lib.AssemblyInfo.fs	sha1 of the file's bytes
+sha1 source <root>/shared/Linked.fs	<root>/shared/Linked.fs	sha1 of the file's bytes
+sha1 unhanded document <project>/Elsewhere.fs	no checksum
