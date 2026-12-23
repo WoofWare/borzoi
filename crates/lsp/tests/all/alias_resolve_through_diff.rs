@@ -77,9 +77,7 @@ use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
-use borzoi_sema::test_support::{
-    AssemblyDecl, assembly_full_name_agrees, certified_expected, kind_admits,
-};
+use borzoi_sema::test_support::{AssemblyDecl, assembly_full_name_agrees_for, kind_admits};
 use borzoi_sema::{
     AssemblyEnv, InferredFile, ProjectFile, Resolution, ResolvedFile, SourceFile, SyntaxRecovery,
     infer_project, qualified_names, resolve_project_files,
@@ -858,31 +856,22 @@ pub(crate) fn agrees(
     res: Resolution,
     u: &NormalisedProjectUse,
 ) -> bool {
-    // The record must be of our answer's sort: a full name cannot tell a type
-    // from its companion module.
-    let sort = || {
-        kind_admits(
-            env,
-            res,
-            &AssemblyDecl {
-                assembly: u.assembly.clone().unwrap_or_default(),
-                full_name: u.full_name.clone().unwrap_or_default(),
-                kind: u.kind.clone(),
-                is_constructor: u.is_constructor,
-                structural: u.structural.clone(),
-            },
-        )
+    // The record must be of our answer's sort, since a full name cannot tell
+    // a type from its companion module, and name it identifier by identifier.
+    let decl = || AssemblyDecl {
+        assembly: u.assembly.clone().unwrap_or_default(),
+        full_name: u.full_name.clone().unwrap_or_default(),
+        leaf: u.leaf.clone(),
+        kind: u.kind.clone(),
+        is_constructor: u.is_constructor,
+        structural: u.structural.clone(),
     };
+    let sort = || kind_admits(env, res, &decl());
     let names = |assembly: &str, ours: String| {
         u.decl.is_none()
             && u.assembly.as_deref() == Some(assembly)
-            && u.full_name.as_deref().is_some_and(|full| {
-                assembly_full_name_agrees(&ours, full)
-                    || u.structural
-                        .as_ref()
-                        .and_then(|s| certified_expected(env, res, s))
-                        .is_some_and(|c| assembly_full_name_agrees(&ours, &c))
-            })
+            && u.full_name.is_some()
+            && assembly_full_name_agrees_for(env, res, &ours, &decl())
     };
     match res {
         Resolution::Local(_) => {

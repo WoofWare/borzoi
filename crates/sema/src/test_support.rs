@@ -213,16 +213,39 @@ pub fn assembly_full_name_agrees(actual: &str, expected: &str) -> bool {
 /// `Microsoft.FSharp.Core.Operators.(+)` — while every name on our side is the
 /// logical one, `op_Addition`, which is also what the oracle reports as the
 /// symbol's `LogicalName`. Only an operator and a constructor (`.ctor`) differ
-/// between the two, and a constructor's full name is its type's, which does not
-/// end in its display name, so it is returned unchanged.
+/// between the two. A constructor's full name is its type's: where that ends
+/// in its display name (`Demo.Holder`, displayed `Holder`) `.ctor` is swapped
+/// in, giving `Demo..ctor`, which names nothing on our side, so only the
+/// structural route accepts it; where it does not (a use through the
+/// abbreviation `ResizeArray`), it is returned unchanged.
 pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) -> String {
-    match logical {
-        Some(logical) if logical != display => match full_name.strip_suffix(display) {
-            Some(head) if head.ends_with('.') => format!("{head}{logical}"),
-            Some(_) | None => full_name.to_string(),
-        },
-        Some(_) | None => full_name.to_string(),
+    match logical_head(full_name, display, logical) {
+        Some((head, logical)) => format!("{head}{logical}"),
+        None => full_name.to_string(),
     }
+}
+
+/// The record's own name in the domain [`logical_full_name`] puts its full
+/// name in: the logical name where that swapped it in, else the display name
+/// as FCS gave it, quotes and all ([`AssemblyDecl::leaf`]).
+pub fn logical_leaf(full_name: &str, display: &str, logical: Option<&str>) -> String {
+    match logical_head(full_name, display, logical) {
+        Some((_, logical)) => logical.to_string(),
+        None => display.to_string(),
+    }
+}
+
+/// The head of `full_name` before its display leaf, with the logical name to
+/// put after it, when the two names differ and the full name ends in the
+/// display one.
+fn logical_head<'a, 'b>(
+    full_name: &'a str,
+    display: &str,
+    logical: Option<&'b str>,
+) -> Option<(&'a str, &'b str)> {
+    let logical = logical.filter(|logical| *logical != display)?;
+    let head = full_name.strip_suffix(display)?;
+    head.ends_with('.').then_some((head, logical))
 }
 
 /// The oracle declaration named the way **we** name it, or `None` when our own
@@ -348,6 +371,13 @@ pub struct AssemblyDecl {
     pub assembly: String,
     /// The full name, in the logical domain ([`logical_full_name`]).
     pub full_name: String,
+    /// The declaration's own name, the last identifier of [`Self::full_name`],
+    /// in the same domain ([`logical_leaf`]). The oracle's may keep the double
+    /// backticks FCS displays it with (``` ``Nested.f`` ```), which
+    /// [`identifiers_agree`] removes; ours never has them. A constructor's is
+    /// not compared: FCS displays it by its type's name or by the abbreviation
+    /// the use wrote (`ResizeArray`), and its logical name is `.ctor`.
+    pub leaf: String,
     /// The oracle's `SymbolKind` for the use (`unioncase`, `member`, …), or
     /// `None` on our own side and wherever the oracle reported none. It is what
     /// tells a union case from a same-named member or type, and a type from its
@@ -446,6 +476,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
                 kind: None,
                 is_constructor: false,
                 full_name: env.entity_full_name(handle),
+                leaf: entity_leaf(env, handle).to_string(),
                 structural: None,
             }
         }
@@ -458,6 +489,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
                 env.entity_full_name(union),
                 env.union_case_name(union, case)
             ),
+            leaf: env.union_case_name(union, case).to_string(),
             structural: None,
         },
         Resolution::Member { parent, idx } => {
@@ -471,6 +503,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
                     env.entity_full_name(parent),
                     env.member_display_name(parent, idx)
                 ),
+                leaf: env.member_display_name(parent, idx).to_string(),
                 structural: None,
             }
         }
@@ -544,18 +577,98 @@ pub fn assembly_names_agree(
 /// its declaring entity and display name compose to
 /// `System.ArgumentOutOfRangeException.ArgumentOutOfRangeException`, so
 /// substituting would turn agreement into a divergence.
+///
+/// A dotted name loses its identifier boundaries, and dropping the quotes
+/// loses the rest: the value ``` ``Nested.f`` ``` of `M` and the value `f` of
+/// `M.Nested` both render `M.Nested.f`. So each route accepts only where
+/// [`identifiers_agree`] does, and the rendered one only where
+/// [`enclosing_identifiers_agree`] does as well.
 pub fn assembly_full_name_agrees_for(
     env: &AssemblyEnv,
     res: Resolution,
     actual: &str,
     expected: &AssemblyDecl,
 ) -> bool {
-    assembly_full_name_agrees(actual, &expected.full_name)
+    if !identifiers_agree(env, res, expected) {
+        return false;
+    }
+    (enclosing_identifiers_agree(env, res, expected)
+        && assembly_full_name_agrees(actual, &expected.full_name))
         || expected
             .structural
             .as_ref()
             .and_then(|structural| certified_expected(env, res, structural))
             .is_some_and(|certified| assembly_full_name_agrees(actual, &certified))
+}
+
+/// Whether our answer `res` and the record `expected` have the same leaf, as
+/// one identifier: the record's [`AssemblyDecl::leaf`] with its outer double
+/// backticks removed, against the name ours ends in. A constructor's record
+/// names no leaf of its own (see [`AssemblyDecl::leaf`]), so it is not asked.
+pub fn identifiers_agree(env: &AssemblyEnv, res: Resolution, expected: &AssemblyDecl) -> bool {
+    if expected.is_constructor {
+        return true;
+    }
+    let ours = match res {
+        Resolution::Entity(handle) => entity_leaf(env, handle),
+        Resolution::Member { parent, idx } => env.member_display_name(parent, idx),
+        Resolution::UnionCase { union, case } => env.union_case_name(union, case),
+        Resolution::Local(_)
+        | Resolution::Item(_)
+        | Resolution::EarlierFileType { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => return false,
+    };
+    let theirs = expected
+        .leaf
+        .strip_prefix("``")
+        .and_then(|leaf| leaf.strip_suffix("``"))
+        .unwrap_or(&expected.leaf);
+    ours == theirs
+}
+
+/// Whether our answer `res` sits under as many identifiers as the record
+/// `expected` says its declaration does: its namespace's segments plus its
+/// declaring path, less the constructed type for a constructor, whose
+/// declaring path names it. A record with no declaring path says nothing, and
+/// agrees.
+pub fn enclosing_identifiers_agree(
+    env: &AssemblyEnv,
+    res: Resolution,
+    expected: &AssemblyDecl,
+) -> bool {
+    let Some(structural) = &expected.structural else {
+        return true;
+    };
+    let declaring = &structural.declaring;
+    let theirs = (declaring.namespace.len() + declaring.path.len())
+        .checked_sub(usize::from(declaring.is_constructor));
+    let ours = match res {
+        Resolution::Entity(handle) => enclosing_identifiers(env, handle) - 1,
+        Resolution::Member { parent: handle, .. } | Resolution::UnionCase { union: handle, .. } => {
+            enclosing_identifiers(env, handle)
+        }
+        Resolution::Local(_)
+        | Resolution::Item(_)
+        | Resolution::EarlierFileType { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => return false,
+    };
+    theirs == Some(ours)
+}
+
+/// How many identifiers [`AssemblyEnv::entity_full_name`] spells `handle`
+/// with: its namespace's, and one per entity from the top-level one down to
+/// `handle` itself.
+fn enclosing_identifiers(env: &AssemblyEnv, handle: EntityHandle) -> usize {
+    let chain = env.enclosing_chain(handle);
+    env.entity(chain[0]).namespace.len() + chain.len()
+}
+
+/// The name [`AssemblyEnv::entity_full_name`] ends `handle`'s full name with.
+fn entity_leaf(env: &AssemblyEnv, handle: EntityHandle) -> &str {
+    let entity = env.entity(handle);
+    entity.source_name.as_deref().unwrap_or(&entity.name)
 }
 
 /// Every function and value of the F# module `module` that inference reads a type off

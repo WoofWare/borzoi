@@ -102,7 +102,8 @@ use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
 use borzoi_cst::syntax::TextRange;
 use borzoi_sema::test_support::{
-    AssemblyDecl, assembly_full_name_agrees, certified_expected, kind_admits,
+    AssemblyDecl, assembly_full_name_agrees, certified_expected, enclosing_identifiers_agree,
+    identifiers_agree, kind_admits,
 };
 use borzoi_sema::{AssemblyEnv, Resolution, resolve_project_files};
 
@@ -261,6 +262,76 @@ fn nested_rendering_gap(ours: &OurAsm, fcs: &str) -> bool {
     let fs: Vec<&str> = f.split('.').collect();
     let us: Vec<&str> = u.split('.').collect();
     !us.is_empty() && us.len() < fs.len() && fs.ends_with(us.as_slice())
+}
+
+/// How the gate buckets one imported use FCS resolved into an assembly.
+#[derive(Debug, PartialEq, Eq)]
+enum AsmVerdict {
+    /// Our answer names the record's declaration.
+    Match,
+    /// Our answer may be right, but its name could not be reconstructed to
+    /// say so: counted, not gated.
+    Gap,
+    /// The record is of another sort than our answer, or ends in another
+    /// identifier.
+    WrongSortOrLeaf,
+    /// Our answer names another declaration.
+    Diverges,
+}
+
+/// Buckets our answer `r` against FCS's record `decl` of the same use.
+///
+/// The oracle's *rendered* name and the structural one our own resolution
+/// certifies are both accepted, and neither replaces the other: FCS names a
+/// constructor use by its type while the declaring entity and display name
+/// compose to `T.T`, so substituting would turn agreement into a divergence.
+///
+/// A dotted full name cannot tell a type from its companion module, a module
+/// value from a same-named nested module, nor where one identifier ends: the
+/// record must be of our answer's sort and end in its leaf, and a rendered
+/// name, whether it matches or is only a tail ([`nested_rendering_gap`]),
+/// must also sit under as many identifiers as ours.
+fn assembly_verdict(env: &AssemblyEnv, r: Resolution, decl: &AssemblyDecl) -> AsmVerdict {
+    let ours = our_assembly_full(env, r);
+    let full = &decl.full_name;
+    // Computed at most once, and only once the rendered name has already
+    // missed: `certified_expected` runs `enclosing_chain` and
+    // `entity_full_name`, both searches from the environment's roots, while
+    // nearly every one of a real project's tens of thousands of imported uses
+    // agrees on the rendered name alone.
+    let certified_cell: OnceCell<Option<String>> = OnceCell::new();
+    let certified = || {
+        certified_cell
+            .get_or_init(|| {
+                decl.structural
+                    .as_ref()
+                    .and_then(|s| certified_expected(env, r, s))
+            })
+            .as_deref()
+    };
+    let same_assembly = ours.assembly == decl.assembly;
+    let rendered = enclosing_identifiers_agree(env, r, decl);
+    if !kind_admits(env, r, decl) || !identifiers_agree(env, r, decl) {
+        AsmVerdict::WrongSortOrLeaf
+    } else if same_assembly
+        && ((rendered && full_matches(&ours, full))
+            || certified().is_some_and(|c| full_matches(&ours, c)))
+    {
+        AsmVerdict::Match
+    } else if same_assembly
+        && our_assembly_full_nested(env, r).is_some_and(|n| {
+            (rendered && assembly_full_name_agrees(&n, full))
+                || certified().is_some_and(|c| assembly_full_name_agrees(&n, c))
+        })
+    {
+        // A nested entity named in full: an adjudicated match, not a
+        // rendering gap.
+        AsmVerdict::Match
+    } else if same_assembly && rendered && nested_rendering_gap(&ours, full) {
+        AsmVerdict::Gap
+    } else {
+        AsmVerdict::Diverges
+    }
 }
 
 #[test]
@@ -530,70 +601,26 @@ fn project_resolution_matches_fcs() {
                         | Resolution::Member { .. }
                         | Resolution::UnionCase { .. }),
                     ) => {
-                        let ours = our_assembly_full(&env, r);
-                        // The oracle's *rendered* name and the structural one
-                        // our own resolution certifies are both accepted, and
-                        // neither replaces the other: FCS names a constructor
-                        // use by its type while the declaring entity and
-                        // display name compose to `T.T`, so substituting would
-                        // turn agreement into a divergence.
-                        //
-                        // Computed at most once, and only once the rendered
-                        // name has already missed: `certified_expected` runs
-                        // `enclosing_chain` and `entity_full_name`, both
-                        // searches from the environment's roots, while nearly
-                        // every one of a real project's tens of thousands of
-                        // imported uses agrees on the rendered name alone.
-                        let certified_cell: OnceCell<Option<String>> = OnceCell::new();
-                        let certified = || {
-                            certified_cell
-                                .get_or_init(|| {
-                                    u.structural
-                                        .as_ref()
-                                        .and_then(|s| certified_expected(&env, r, s))
-                                })
-                                .as_deref()
+                        let decl = AssemblyDecl {
+                            assembly: asm.clone(),
+                            full_name: full.clone(),
+                            leaf: u.leaf.clone(),
+                            kind: u.kind.clone(),
+                            is_constructor: u.is_constructor,
+                            structural: u.structural.clone(),
                         };
-                        // A full name cannot tell a type from its companion
-                        // module, nor a module value from a same-named nested
-                        // module: the record must be of our answer's sort.
-                        let sort = kind_admits(
-                            &env,
-                            r,
-                            &AssemblyDecl {
-                                assembly: asm.clone(),
-                                full_name: full.clone(),
-                                kind: u.kind.clone(),
-                                is_constructor: u.is_constructor,
-                                structural: u.structural.clone(),
-                            },
-                        );
-                        if !sort {
-                            tally.divergences.push(site(
-                                format!("{asm}!{full} ({:?})", u.kind),
+                        let ours = our_assembly_full(&env, r);
+                        match assembly_verdict(&env, r, &decl) {
+                            AsmVerdict::Match => tally.asm_match += 1,
+                            AsmVerdict::Gap => tally.gaps += 1,
+                            AsmVerdict::WrongSortOrLeaf => tally.divergences.push(site(
+                                format!("{asm}!{full} ({:?} {})", u.kind, u.leaf),
                                 format!("{}!{}", ours.assembly, ours.qualified),
-                            ));
-                        } else if &ours.assembly == asm
-                            && (full_matches(&ours, full)
-                                || certified().is_some_and(|c| full_matches(&ours, c)))
-                        {
-                            tally.asm_match += 1;
-                        } else if &ours.assembly == asm
-                            && our_assembly_full_nested(&env, r).is_some_and(|n| {
-                                assembly_full_name_agrees(&n, full)
-                                    || certified().is_some_and(|c| assembly_full_name_agrees(&n, c))
-                            })
-                        {
-                            // A nested entity named in full — an adjudicated
-                            // match, not a rendering gap.
-                            tally.asm_match += 1;
-                        } else if &ours.assembly == asm && nested_rendering_gap(&ours, full) {
-                            tally.gaps += 1;
-                        } else {
-                            tally.divergences.push(site(
+                            )),
+                            AsmVerdict::Diverges => tally.divergences.push(site(
                                 format!("{asm}!{full}"),
                                 format!("{}!{}", ours.assembly, ours.qualified),
-                            ));
+                            )),
                         }
                     }
                     Some(other) => tally
@@ -703,5 +730,149 @@ fn print_sites(label: &str, sites: &[Site]) {
             s.fcs,
             s.ours,
         );
+    }
+}
+
+/// A module `M` holding a module `Nested`, beside a module whose one name is
+/// `M.Nested`, in namespace `Demo` of assembly `Demo`; each holds a value `f`.
+/// F# rejects the dotted name, so only another compiler's assembly holds both.
+mod dotted_module {
+    use super::{AsmVerdict, assembly_verdict};
+    use borzoi_sema::test_support::{AssemblyDecl, DeclaringEntity, StructuralName};
+    use borzoi_sema::{AssemblyEnv, Resolution};
+
+    fn module(name: &str, values: &[&str]) -> borzoi_assembly::Entity {
+        borzoi_assembly::Entity {
+            assembly: borzoi_assembly::AssemblyIdentity {
+                name: "Demo".to_string(),
+                version: borzoi_assembly::Version {
+                    major: 1,
+                    minor: 0,
+                    build: 0,
+                    revision: 0,
+                },
+                public_key_token: None,
+            },
+            namespace: vec!["Demo".to_string()],
+            name: name.to_string(),
+            kind: borzoi_assembly::EntityKind::Module,
+            access: borzoi_assembly::Access::Public,
+            is_sealed: false,
+            generic_parameters: vec![],
+            base_type: None,
+            interfaces: vec![],
+            members: values
+                .iter()
+                .map(|v| {
+                    borzoi_assembly::Member::Field(borzoi_assembly::Field {
+                        name: (*v).to_string(),
+                        access: borzoi_assembly::Access::Public,
+                        ty: borzoi_assembly::TypeRef::Primitive(borzoi_assembly::Primitive::I4),
+                        is_static: true,
+                        is_init_only: false,
+                        is_volatile: false,
+                        is_literal: false,
+                        is_required: false,
+                        compiler_feature_required: vec![],
+                        nullability: borzoi_assembly::Nullability::Oblivious,
+                        custom_attrs: vec![],
+                    })
+                })
+                .collect(),
+            skipped_members: vec![],
+            method_def_tokens: vec![],
+            nested_types: vec![],
+            is_readonly: false,
+            is_byref_like: false,
+            is_struct: false,
+            is_auto_open: false,
+            is_require_qualified_access: false,
+            metadata_name: Some(name.to_string()),
+            marker_compiled_name: None,
+            is_no_equality: false,
+            is_no_comparison: false,
+            is_structural_equality: false,
+            is_structural_comparison: false,
+            is_allow_null_literal: false,
+            is_no_pia_local: false,
+            obsolete: None,
+            compiler_message: None,
+            experimental: None,
+            default_member: None,
+            compiler_feature_required: vec![],
+            source_name: None,
+            extension_member_names: vec![],
+            union_cases: borzoi_assembly::UnionCases::Unknowable,
+            union_case_makers: Vec::new(),
+            static_extension_member_names: Vec::new(),
+            is_extension_container: false,
+            custom_attrs: vec![],
+            abbreviation_target: None,
+            definition_range: None,
+            member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+        }
+    }
+
+    /// FCS's record of a module value `f` declared at `path` in `Demo`.
+    fn record(path: &[&str]) -> AssemblyDecl {
+        AssemblyDecl {
+            assembly: "Demo".to_string(),
+            full_name: "Demo.M.Nested.f".to_string(),
+            leaf: "f".to_string(),
+            kind: Some("member".to_string()),
+            is_constructor: false,
+            structural: Some(StructuralName {
+                declaring: DeclaringEntity {
+                    namespace: vec!["Demo".to_string()],
+                    path: path.iter().map(|p| ((*p).to_string(), 0)).collect(),
+                    is_constructor: false,
+                },
+                leaf: "f".to_string(),
+                leaf_arity: None,
+            }),
+        }
+    }
+
+    /// The two values render alike and have the same leaf, so only the count
+    /// of enclosing identifiers tells them apart: each matches its own record
+    /// and diverges from the other's, never a tolerated gap.
+    #[test]
+    fn a_count_mismatch_diverges() {
+        let mut m = module("M", &[]);
+        m.nested_types = vec![module("Nested", &["f"])];
+        let env = AssemblyEnv::from_entities(vec![m, module("M.Nested", &["f"])]);
+        let top = |name| {
+            env.public_entities_named(&["Demo".to_string()], name)
+                .into_iter()
+                .find(|h| env.is_module(*h))
+                .expect("a top-level module")
+        };
+        let nested = env
+            .children(top("M"))
+            .iter()
+            .copied()
+            .find(|h| env.entity(*h).name == "Nested")
+            .expect("module M.Nested");
+        let value = |parent| Resolution::Member {
+            parent,
+            idx: env.member(parent, "f").expect("f"),
+        };
+        let nested_record = record(&["M", "Nested"]);
+        let dotted_record = record(&["M.Nested"]);
+        for (res, own, other) in [
+            (value(nested), &nested_record, &dotted_record),
+            (value(top("M.Nested")), &dotted_record, &nested_record),
+        ] {
+            assert_eq!(
+                assembly_verdict(&env, res, own),
+                AsmVerdict::Match,
+                "{own:?}"
+            );
+            assert_eq!(
+                assembly_verdict(&env, res, other),
+                AsmVerdict::Diverges,
+                "{other:?}"
+            );
+        }
     }
 }
