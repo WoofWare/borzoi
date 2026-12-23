@@ -16,30 +16,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse_with_options};
 
-/// [`borzoi_cst::parser::parse_with_options`] for an implementation file,
+/// [`borzoi_cst::parser::parse_with_options`] under `file_kind`'s grammar,
 /// wrapped in [`catch_unwind`]. Returns `None` if the parser panicked so callers
 /// can degrade to a no-result answer — never an LSP error envelope, never a
 /// server crash. `lang` drives the language-version feature gate (e.g. `#elif`);
 /// resolve it with [`crate::workspace::Workspace::lang_version_for`].
-pub fn parse_with_symbols(
-    text: &str,
-    symbols: &HashSet<String>,
-    lang: LanguageVersion,
-) -> Option<Parse> {
-    parse_kind_with_symbols(text, symbols, lang, FileKind::Impl)
-}
-
-/// The `.fsi` counterpart of [`parse_with_symbols`]: the signature-file
-/// grammar (`SIG_FILE` root), same panic guard.
-pub fn parse_sig_with_symbols(
-    text: &str,
-    symbols: &HashSet<String>,
-    lang: LanguageVersion,
-) -> Option<Parse> {
-    parse_kind_with_symbols(text, symbols, lang, FileKind::Sig)
-}
-
-pub(crate) fn parse_kind_with_symbols(
+///
+/// A source is parsed through [`crate::parses::ParseMemo`], so a call of this
+/// says why it is not (the crate's `clippy.toml`).
+pub fn parse_kind_with_symbols(
     text: &str,
     symbols: &HashSet<String>,
     lang: LanguageVersion,
@@ -50,7 +35,12 @@ pub(crate) fn parse_kind_with_symbols(
         symbols,
         lang,
     };
-    match catch_unwind(AssertUnwindSafe(|| parse_with_options(text, opts))) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the panic guard every parse of the server goes through"
+    )]
+    let parsed = catch_unwind(AssertUnwindSafe(|| parse_with_options(text, opts)));
+    match parsed {
         Ok(parsed) => Some(parsed),
         Err(_) => {
             crate::log_warn!("parser panicked; returning no result for this buffer");

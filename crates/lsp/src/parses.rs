@@ -50,6 +50,7 @@ impl SourceParse {
         symbols: &HashSet<String>,
         lang: LanguageVersion,
     ) -> SourceParse {
+        #[expect(clippy::disallowed_methods, reason = "the parse a memo entry holds")]
         let parse = crate::cst_panic_safe::parse_kind_with_symbols(&text, symbols, lang, file_kind);
         SourceParse {
             text,
@@ -157,6 +158,10 @@ impl ParseMemo {
     ) -> Arc<SourceParse> {
         let Some(path) = path else {
             self.counts.parsed += 1;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the memo's own parse of a buffer that names no file"
+            )]
             return Arc::new(SourceParse::new(Arc::clone(text), file_kind, symbols, lang));
         };
         let parses = self
@@ -171,6 +176,10 @@ impl ParseMemo {
             return Arc::clone(hit);
         }
         self.counts.parsed += 1;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the memo's own parse, which it remembers"
+        )]
         let fresh = Arc::new(SourceParse::new(Arc::clone(text), file_kind, symbols, lang));
         match parses
             .iter_mut()
