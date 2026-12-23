@@ -125,6 +125,7 @@ pub fn symbol_kind_for(kind: DefKind) -> Option<SymbolKind> {
         // is properties and single static methods). Not exported as an item, so
         // this arm is reached only once cross-file member export lands.
         DefKind::Member => Some(SymbolKind::PROPERTY),
+        DefKind::Module => Some(SymbolKind::MODULE),
         // A type parameter is a definition-scoped binder, never a document-outline
         // symbol — like parameters and match-clause locals.
         DefKind::Parameter | DefKind::PatternLocal | DefKind::TypeParam => None,

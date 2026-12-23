@@ -513,7 +513,6 @@ let p = g () |> f
     /// A row is checked to be a real deferral first, so a resolver change that
     /// starts answering one makes the row fail rather than pass vacuously.
     const ROWS: &[(&str, &str, DeferralShape)] = &[
-        ("module Fixture", "Fixture", DeferralShape::DeclarationPath),
         ("open Inner", "Inner", DeferralShape::DeclarationPath),
         ("(x : 'b)", "'b", DeferralShape::TypeParameter),
         ("'c : equality", "'c", DeferralShape::TypeParameter),
@@ -541,7 +540,7 @@ let p = g () |> f
             DeferralShape::MemberDefinitionName,
         ),
         ("Run = q", "q", DeferralShape::ObjectExpressionBody),
-        ("q = Inner.v", "Inner", DeferralShape::Qualifier),
+        ("Demo.Widget.Missing", "Demo", DeferralShape::Qualifier),
         ("1<pos>", "pos", DeferralShape::Measure),
         ("(name = N)", "name", DeferralShape::NamedArgument),
         (

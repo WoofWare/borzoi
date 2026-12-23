@@ -87,6 +87,10 @@ pub(super) struct Indexes {
     /// or an `open` of it, either of which FCS checks
     /// ([`Resolver::behind_attributed_entity`](crate::resolve::Resolver::behind_attributed_entity)).
     pub(super) under_attributed_module: HashMap<DefId, crate::names::PathId>,
+    /// Each named module this file declares ([`DefKind::Module`](crate::DefKind::Module)),
+    /// by its full path; `None` where the file declares two modules at the
+    /// path, which no segment then names.
+    pub(super) module_defs: HashMap<crate::names::PathId, Option<DefId>>,
     /// The **complete declared-name view of each container** — keyed by the
     /// container's [`PathId`], like [`Self::type_defs`], mapping each
     /// declared name to the namespaces it occupies ([`DeclKinds`]); read by

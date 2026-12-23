@@ -320,6 +320,12 @@ fn walk_file(
                 .map(|li| li.idents().map(|t| id_text(&t).to_string()).collect())
                 .unwrap_or_default(),
         );
+        if matches!(module.kind(), ModuleOrNamespaceKind::NamedModule)
+            && let Some(name) = module.long_id().and_then(|li| li.idents().last())
+        {
+            let path = r.lexical.container_path.id();
+            r.define_module(&name, path);
+        }
         // Record the project namespaces this header declares — so a later (or
         // same-project) file's `open <namespace>` resolves relatively
         // ([`open_interpretations`](Resolver::open_interpretations)),

@@ -1197,6 +1197,7 @@ fn format_def(env: &AssemblyEnv, name: &str, kind: DefKind, ty: Option<&Ty>) -> 
         DefKind::EnumCase => "enum case",
         DefKind::Member => "static member",
         DefKind::TypeParam => "type parameter",
+        DefKind::Module => "module",
     };
     match ty {
         Some(ty) => format!(

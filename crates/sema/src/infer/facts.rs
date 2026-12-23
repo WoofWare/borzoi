@@ -165,11 +165,13 @@ impl<'a> FileFacts<'a> {
 
     /// The in-file binder a source range resolves to, if any (a cross-file item,
     /// assembly entity/member, deferred, or unresolved use returns `None`, so it
-    /// stays Deferred).
+    /// stays Deferred). A module ([`DefKind::Module`])
+    /// is no binder inference reads: it is no value, so never a receiver.
     pub(super) fn def_at(&self, range: TextRange) -> Option<DefId> {
         self.resolved
             .resolution_at(range)
             .and_then(|res| self.resolved.resolved_def_id(res))
+            .filter(|&def| self.resolved.def(def).kind != crate::DefKind::Module)
     }
 
     /// Whether `node` — a `let` declaration or one of its bindings — carries an
