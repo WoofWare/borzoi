@@ -2407,11 +2407,11 @@ impl<'r> State<'r> {
                 crate::UntrustedCause::Rejected(Box::new(rejection.clone()))
             });
         }
-        let is_partial = !diagnostics.is_empty();
-        assert!(
-            is_partial || hidden_content.is_none(),
+        debug_assert!(
+            !diagnostics.is_empty() || hidden_content.is_none(),
             "content the walk did not see is unexplained: {hidden_content:?}"
         );
+        let is_partial = !diagnostics.is_empty() || hidden_content.is_some();
         let mut items = into_resolved_items(compile_first);
         items.extend(into_resolved_items(explicit_compile_before));
         items.extend(into_resolved_items(compile_before));

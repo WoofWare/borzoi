@@ -224,7 +224,7 @@ fn depth_limit_aborts_pathological_chain() {
 /// of one, an import a wildcard takes, and a `Directory.Build.props` or
 /// `Directory.Build.targets` that is one. MSBuild's own open of it waits for
 /// a writer, so there is no build to be exact with, and the walk may only
-/// decline: a possible rejection, never a certain one. Each evaluation runs
+/// decline: it claims no rejection. Each evaluation runs
 /// under a deadline, so that an open that blocks fails the test rather than
 /// hangs it.
 #[test]

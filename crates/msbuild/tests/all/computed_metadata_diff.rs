@@ -193,6 +193,14 @@ impl Grid {
     }
 }
 
+/// Whether `text` holds a `$(…)` that is not a plain `$(Name)`.
+fn computes(text: &str) -> bool {
+    text.split("$(").skip(1).any(|after| {
+        let name = after.split(')').next().unwrap_or_default();
+        !name.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 /// The ways an item of `item_type` writes `body` as the metadatum `name` in an
 /// element: alone, and over an attribute.
 fn elements(item_type: &str, name: &str, body: &str) -> [String; 2] {
@@ -244,12 +252,27 @@ fn published_metadata_are_msbuilds_or_declined() {
             .collect();
     for &(item_type, name) in &metadata {
         let attribute = |text: &str| format!(" {name}=\"{text}\" />");
+        // An `Update` of the item, in a group of its own.
+        let update = |text: &str| {
+            format!(
+                " {name}=\"none\" /></ItemGroup><ItemGroup><{item_type} Update=\"p\" \
+                 {name}=\"{text}\" />"
+            )
+        };
         for text in TEXTS {
-            grid.check((item_type, name), "", &attribute(text));
+            for tail in [attribute(text), update(text)] {
+                let published = grid.check((item_type, name), "", &tail);
+                if computes(text) {
+                    assert_ne!(published, Some(true), "a function's result: {tail}");
+                }
+            }
         }
         for body in TEXTS.iter().chain(BODIES) {
             for tail in elements(item_type, name, body) {
-                grid.check((item_type, name), "", &tail);
+                let published = grid.check((item_type, name), "", &tail);
+                if computes(body) {
+                    assert_ne!(published, Some(true), "a function's result: {tail}");
+                }
             }
         }
         for (writes, dimensions) in &values {
