@@ -75,6 +75,16 @@ macro_rules! id_impls {
 id_impls!(Name);
 id_impls!(PathId);
 
+#[cfg(test)]
+impl PathId {
+    /// The id's position in its table, comparable across tables: two
+    /// tables that interned the same paths in the same order give each the
+    /// same position.
+    pub(crate) fn position(self) -> u32 {
+        self.index
+    }
+}
+
 /// Where a path node's parent and last name are kept.
 #[derive(Clone, Copy, Debug)]
 struct PathNode {

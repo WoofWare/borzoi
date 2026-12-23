@@ -1356,7 +1356,9 @@ pub fn doc_key_env_of(
                 abbreviation_visibility: borzoi_sema::AbbreviationVisibility::Modelled,
                 extension_index_unknowable: false,
                 signature_non_authoritative: false,
-                auto_opens: Vec::new(),
+                auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+                dropped_type_namespaces: Vec::new(),
+                unreadable_attribute_namespaces: Vec::new(),
                 manifest_identity: None,
                 type_forwarders: Vec::new(),
                 doc_id_dialect: Some(dialect),
@@ -1365,7 +1367,7 @@ pub fn doc_key_env_of(
             },
         )
         .collect();
-    borzoi_sema::AssemblyEnv::from_assemblies_with_projection_knowability(inputs)
+    borzoi_sema::AssemblyEnv::from_projections(inputs, borzoi_sema::ReferenceCoverage::Every)
 }
 
 /// `path`'s key in a corpus manifest: its repository's directory name and its

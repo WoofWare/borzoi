@@ -1076,6 +1076,7 @@ fn only_pack_dlls_touch_the_assembly_cache() {
                 installed: &installed,
             },
             &observer,
+            borzoi_sema::ReferenceCoverage::Every,
         );
         let entities: Vec<String> = env
             .all_handles()

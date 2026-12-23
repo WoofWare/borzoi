@@ -102,6 +102,7 @@ pub fn build_env(
             installed: &installed,
         },
         &borzoi_msbuild::observed::Observer::new(),
+        borzoi_sema::ReferenceCoverage::Every,
     );
     (Arc::new(env), kept)
 }
