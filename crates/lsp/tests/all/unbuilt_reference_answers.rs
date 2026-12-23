@@ -769,6 +769,56 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
     );
 }
 
+/// A built reference whose project redirects its output (`<OutDir>`) is not
+/// found by the scan of `bin/<configuration>/<target framework>/`, so its
+/// consumer is told what an unbuilt one's is: that the output is looked for
+/// there, and that a project writing it elsewhere is not found.
+#[test]
+fn a_reference_built_to_a_redirected_output_is_explained_as_not_found_there() {
+    let root = tempfile::Builder::new()
+        .prefix("redirected-reference-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .expect("a temporary directory");
+    let (app, standard_dll) = write_workspace(root.path());
+    let lib = root.path().join("Lib");
+    std::fs::write(
+        lib.join("Lib.fsproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    \
+         <TargetFramework>net10.0</TargetFramework>\n    <OutDir>artifacts/</OutDir>\n  \
+         </PropertyGroup>\n  <ItemGroup>\n    <Compile Include=\"Lib.fs\" />\n  </ItemGroup>\n\
+         </Project>\n",
+    )
+    .expect("write Lib.fsproj");
+
+    dotnet(
+        &[
+            "build",
+            "-nologo",
+            "-v:q",
+            "-c",
+            borzoi::BUILD_CONFIGURATION,
+        ],
+        &app,
+    );
+    assert!(
+        lib.join("artifacts").join("Lib.dll").host_is_file() && !standard_dll.host_exists(),
+        "the build writes the reference's output under `artifacts/`, not `bin/`"
+    );
+    let reading = read_workspace(&app);
+    assert_eq!(reading.shortfall, Some(ReferenceShortfall::NotBuilt));
+    let not_built = DefinitionUnavailable {
+        reason: UnavailableReason::ReferencesNotBuilt,
+        analysis: Analysis::Project,
+    }
+    .explain();
+    let head = motivating_head();
+    assert!(
+        matches!(&reading.handlers[head.0].hover, HoverAnswer::Explains(_, text) if *text == not_built),
+        "the consumer is told where the output was looked for: {:?}",
+        reading.handlers[head.0].hover
+    );
+}
+
 /// [`hover_is_the_built_ones`] over each way two descriptions can stand to
 /// one another.
 #[test]

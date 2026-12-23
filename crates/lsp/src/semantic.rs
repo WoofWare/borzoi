@@ -3319,11 +3319,16 @@ fn build_assembly_env(
     }
     // An unbuilt reference's types are as unknown as an unread one's, so it
     // marks the env the same way; it is named apart so the user can be told
-    // which project to build.
+    // which project to build, and where its output was looked for: only the
+    // standard layout ([`locate_fsharp_output_dll`]), so a project whose
+    // output is redirected reads as unbuilt even once it is built.
     let not_built: Vec<&Path> = refs.not_built().collect();
     if !not_built.is_empty() {
         crate::log_warn!(
-            "project references have no built output; the env's identity set is incomplete until they are built",
+            "project references have no built output in bin/<configuration>/<target framework>/ beside each project; \
+             the env's identity set is incomplete until they are built. \
+             A project that writes its output anywhere else (for example through OutDir, OutputPath, BaseOutputPath, \
+             a RuntimeIdentifier folder, or the artifacts layout) is not found there even once built",
             project = project.display(),
             references = format_args!("{not_built:?}"),
         );
