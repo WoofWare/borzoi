@@ -165,6 +165,20 @@ pub(super) fn typar_occurrence(node: &SyntaxNode) -> Option<(TextRange, String)>
     Some((range, format!("{}{}", sigil.text(), name.text())))
 }
 
+/// Which walk asks [`Resolver::type_position_shadow_at`], which decides how
+/// an assembly `[<AutoOpen>]` module's child of the head's name is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ShadowAsker {
+    /// [`Resolver::decide_type_path`]: the child stops a bare name only if
+    /// its kind could bind it
+    /// ([`AssemblyEnv::auto_open_child_may_root_type_path_at`](crate::AssemblyEnv::auto_open_child_may_root_type_path_at)).
+    TypePath,
+    /// The type head of a `Type.Case` pattern
+    /// (`Resolver::assembly_case_pattern_reading`): any child of the name
+    /// stops it.
+    CasePattern,
+}
+
 impl<'a> Resolver<'a> {
     /// Intern a genuine type definition's name as a first-class
     /// [`DefKind::Type`] binder: record its self-resolution (so the defining
@@ -2140,7 +2154,9 @@ impl<'a> Resolver<'a> {
         // definition every type-position walk shares.
         let source = Segments::new(self.assemblies.names(), names.to_vec());
         let core = |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity);
-        let shadow_at = |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, names);
+        let shadow_at = |prefix: PrefixRef<'_>| {
+            self.type_position_shadow_at(prefix, names, ShadowAsker::TypePath)
+        };
 
         // A manifest auto-open — `[<assembly: AutoOpen("N.Ops")>]` naming a
         // module, or `[<assembly: AutoOpen("N")>]` naming a namespace some
@@ -3015,14 +3031,22 @@ impl<'a> Resolver<'a> {
         &self,
         prefix: PrefixRef<'_>,
         names: &[String],
+        asker: ShadowAsker,
     ) -> ShadowVeto {
         let Some(head) = names.first() else {
             return ShadowVeto::None;
         };
-        if self
-            .assemblies
-            .auto_open_modules_in_namespace_shadow_type_named_at(prefix.key(), head)
-        {
+        let auto_open_child = match asker {
+            ShadowAsker::TypePath => self.assemblies.auto_open_child_may_root_type_path_at(
+                prefix.key(),
+                head,
+                names.len() == 1,
+            ),
+            ShadowAsker::CasePattern => self
+                .assemblies
+                .auto_open_modules_in_namespace_shadow_type_named_at(prefix.key(), head),
+        };
+        if auto_open_child {
             return ShadowVeto::Vetoed(DeclineCause::AssemblyAutoOpenShadow);
         }
         let prefix = prefix.path;
@@ -3208,7 +3232,9 @@ impl<'a> Resolver<'a> {
                 .map(|c| (c.kind(), c.prefix)),
             |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity),
             false,
-            |prefix: PrefixRef<'_>| self.type_position_shadow_at(prefix, &names),
+            |prefix: PrefixRef<'_>| {
+                self.type_position_shadow_at(prefix, &names, ShadowAsker::TypePath)
+            },
         ) {
             TieredResolution::Resolved { .. } => return None,
             TieredResolution::ShadowDeferred(_) => {

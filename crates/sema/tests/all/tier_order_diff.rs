@@ -383,12 +383,14 @@ mod decline {
     pub const RISK_LOSES_AT_ROOT: &str = "the hidden entity shares the root tier with the plant and FCS binds the plant's direct \
          declaration; the veto cannot express a same-tier loss, so it declines";
 
-    /// `auto_open_modules_in_namespace_shadow_type_named` matches a *name*
+    /// For a dotted head the assembly auto-open channel matches a *name*
     /// among an auto-open module's public children — not a shape, and not a
-    /// reading. The name is really there, so the veto is not wrong to fire; but
-    /// a module cannot bind a bare type reference and a type cannot own a
-    /// dotted tail, and in those two cells FCS falls straight through to the
-    /// visible plant.
+    /// reading. The name is really there, so the veto is not wrong to fire;
+    /// a type that cannot own the dotted tail still stops the walk, because
+    /// FCS's type table keeps the latest type of the name and reports the
+    /// tail missing rather than read an earlier one. When the visible plant
+    /// is a namespace or module, FCS falls through to it; the veto cannot
+    /// tell that case apart, so it declines.
     pub const NAME_KEYED_SHAPE_BLIND: &str = "an assembly [<AutoOpen>] module declares this name, so the exact channel vetoes — but \
          what it declares cannot bind the probe's form, and FCS falls through to the visible tier";
 
@@ -504,126 +506,6 @@ const KNOWN_DEFERRALS: &[(&str, &str, &str, &str)] = &[
     // form. Exactly the two off-diagonal cells of the Risk x Form square,
     // in every order and at every risk tier the walk reaches before the
     // plant's own. 40 cases.
-    (
-        "SEnMEn/contributor-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SEnMEn/decoy-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SEnMEx/contributor-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SEnMEx/decoy-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SEnMNs/contributor-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SEnMNs/decoy-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SExMEx/contributor-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "Explicit",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SExMEx/decoy-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "Explicit",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SNsMEx/contributor-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "NsAuto",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SNsMEx/decoy-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "NsAuto",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SNsMNs/contributor-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "NsAuto",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SNsMNs/decoy-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "NsAuto",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMEn/contributor-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMEn/decoy-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMEx/contributor-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMEx/decoy-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMNs/contributor-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMNs/decoy-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMRo/contributor-first",
-        "deferred:assembly_auto_open_shadow@root",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "SRoMRo/decoy-first",
-        "deferred:assembly_auto_open_shadow@root",
-        "Root",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
     (
         "VEnYEn/contributor-first",
         "deferred:assembly_auto_open_shadow@enclosing_namespace",
@@ -1660,25 +1542,25 @@ const KNOWN_DEFERRALS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "SMoMEn/contributor-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "deferred:manifest_surface_contest@whole_walk",
         "ModAuto",
         decline::MANIFEST_SURFACE,
     ),
     (
         "SMoMEn/decoy-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "deferred:manifest_surface_contest@whole_walk",
         "ModAuto",
         decline::MANIFEST_SURFACE,
     ),
     (
         "SMoMEx/contributor-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
+        "deferred:manifest_surface_contest@whole_walk",
         "ModAuto",
         decline::MANIFEST_SURFACE,
     ),
     (
         "SMoMEx/decoy-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
+        "deferred:manifest_surface_contest@whole_walk",
         "ModAuto",
         decline::MANIFEST_SURFACE,
     ),
@@ -2357,25 +2239,25 @@ const KNOWN_DEFERRALS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "SCoMEn/contributor-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "deferred:manifest_surface_contest@whole_walk",
         "Contested",
         decline::CONTESTED_DROPPED,
     ),
     (
         "SCoMEn/decoy-first",
-        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "deferred:manifest_surface_contest@whole_walk",
         "Contested",
         decline::CONTESTED_DROPPED,
     ),
     (
         "SCoMEx/contributor-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
+        "deferred:manifest_surface_contest@whole_walk",
         "Contested",
         decline::CONTESTED_DROPPED,
     ),
     (
         "SCoMEx/decoy-first",
-        "deferred:assembly_auto_open_shadow@explicit_open",
+        "deferred:manifest_surface_contest@whole_walk",
         "Contested",
         decline::CONTESTED_DROPPED,
     ),
