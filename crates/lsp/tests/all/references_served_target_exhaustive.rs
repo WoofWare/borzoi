@@ -181,6 +181,22 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         ],
         targets: &[("item", 5), ("local", 6), ("type", 1)],
     },
+    // A case reached through its namespace from another namespace: the
+    // namespace segment declines, the type segment names the earlier type.
+    Fixture {
+        name: "a namespace qualifier",
+        files: &[
+            (
+                "A.fs",
+                "namespace N\ntype Kind =\n    | Const of int\n    | Var\n",
+            ),
+            (
+                "B.fs",
+                "namespace M\nmodule Use =\n    let k = N.Kind.Const 1\n",
+            ),
+        ],
+        targets: &[("item", 3), ("type", 1)],
+    },
 ];
 
 /// A cursor's target under the project-wide identity find-references

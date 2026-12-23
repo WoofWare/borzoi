@@ -266,8 +266,9 @@ pub fn classify(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> Opti
             return Some(DeferralShape::MemberAccessOnValue);
         }
         Some(Resolution::Entity(_)) => return Some(DeferralShape::AssemblyTypeMember),
-        // An earlier file's type is recorded only at a single-segment type
-        // name, never a receiver: it shapes nothing here.
+        // An earlier file's type is recorded at a type name, or at the type
+        // segment of a path whose case committed: a type, never a value
+        // receiver, so it shapes nothing here.
         Some(
             Resolution::EarlierFileType { .. } | Resolution::Deferred(_) | Resolution::Unresolved,
         )

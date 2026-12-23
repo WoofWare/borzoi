@@ -143,7 +143,7 @@ qualified_union_case/before_open_type/dotted_head/use | fcs File0.fs:14:P.Shape:
 qualified_union_case/before_open_type/nullary_pattern/use | fcs File0.fs:45:P.Shape.Bar:unioncase (clean) | with decline | without decline
 qualified_union_case/earlier_file_no_open/applied/use | fcs File0.fs:28:A.Shape.Foo:unioncase (clean) | with agrees | without decline
 qualified_union_case/earlier_file_no_open/applied_pattern/use | fcs File0.fs:28:A.Shape.Foo:unioncase (clean) | with agrees | without decline
-qualified_union_case/earlier_file_no_open/dotted_head/use | fcs File0.fs:14:A.Shape:type (clean) | with decline | without decline
+qualified_union_case/earlier_file_no_open/dotted_head/use | fcs File0.fs:14:A.Shape:type (clean) | with agrees | without decline
 qualified_union_case/earlier_file_no_open/nullary_pattern/use | fcs File0.fs:45:A.Shape.Bar:unioncase (clean) | with agrees | without decline
 qualified_union_case/earlier_file_with_open/applied/use | fcs SemaUnreadOpenFixture:Ns.Shape.Foo:unioncase (clean) | with decline | without decline
 qualified_union_case/earlier_file_with_open/applied_pattern/use | fcs SemaUnreadOpenFixture:Ns.Shape.Foo:unioncase (clean) | with decline | without decline
