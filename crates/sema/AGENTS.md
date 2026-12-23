@@ -8,7 +8,10 @@ builds a position-ordered scope tree and resolves each name use to its
 defining binder; `resolve_project` folds that over the Compile order,
 threading each file's exports forward; `AssemblyEnv` resolves
 fully-qualified paths into referenced assemblies via the
-`borzoi-assembly` entity model. `infer_file` infers a resolved file's
+`borzoi-assembly` entity model. An env is told what it lacks when it is
+built (`AssemblyEnv::from_projections`, whose `ReferenceCoverage` has no
+default): no public method changes one afterwards, and a test that wants an
+env lacking something asks `test_support::missing::lacking`. `infer_file` infers a resolved file's
 types and `infer_project` folds it over the Compile order; each records
 only the types and member resolutions it is certain of and defers the
 rest. Depends on `borzoi-cst`, `borzoi-assembly` and

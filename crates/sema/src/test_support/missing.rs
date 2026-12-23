@@ -1,13 +1,15 @@
 //! What a test's env lacks, said in one place.
 //!
-//! A host learns what it failed to read only after it has built an
-//! [`AssemblyEnv`], and states it through the env's `mark_*` mutators. A test
-//! that wants an env lacking something asks [`lacking`] for it, naming each
-//! [`Gap`], so the states tests build are the ones a host builds: in
-//! particular an unread reference always costs both the identity fact and the
-//! extension fact, as `build_env` in the LSP applies them.
+//! A host tells an [`AssemblyEnv`] what it failed to read when it builds it
+//! ([`AssemblyEnv::from_projections`]). A test that wants an env lacking
+//! something asks [`lacking`] for it, naming each [`Gap`], and the env records
+//! them through the function the constructors use, so the states tests build
+//! are the ones a host builds: in particular an unread reference always costs
+//! both the identity fact and the extension fact
+//! ([`crate::ReferenceCoverage::SomeUnread`]).
 
 use crate::AssemblyEnv;
+use crate::assembly_env::ProjectionGaps;
 
 /// One thing a host can fail to read out of its references.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,20 +31,23 @@ pub enum Gap {
 /// A clone, so it shares `env`'s name and type tables: a test may compare
 /// what the two envs answer id for id.
 pub fn lacking(env: &AssemblyEnv, gaps: &[Gap]) -> AssemblyEnv {
-    let mut env = env.clone();
+    let mut recorded = ProjectionGaps::default();
     for gap in gaps {
         match gap {
-            Gap::UnreadReference => {
-                env.mark_referenced_assemblies_incomplete();
-                env.mark_extension_surface_unknowable();
+            Gap::UnreadReference => recorded.some_unread = true,
+            Gap::UnreadAutoOpens => recorded.auto_opens_unread = true,
+            Gap::DroppedType(namespace) => {
+                recorded.dropped_type_namespaces.push(namespace.clone());
             }
-            Gap::UnreadAutoOpens => env.mark_extension_surface_unknowable(),
-            Gap::DroppedType(namespace) => env.mark_namespace_dropped_type(namespace.clone()),
             Gap::UnreadableAttribute(namespace) => {
-                env.mark_namespace_unreadable_attribute(namespace.clone());
+                recorded
+                    .unreadable_attribute_namespaces
+                    .push(namespace.clone());
             }
         }
     }
+    let mut env = env.without_memos();
+    env.record_gaps(recorded);
     env
 }
 

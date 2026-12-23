@@ -189,9 +189,9 @@ impl ExtensionView<'_> {
     /// ([`ExistenceSet::lends_extensions_through_an_abbreviation`]).
     ///
     /// A reference the host could not read, or that has no built output to
-    /// read, is missing from the existence index; the host marks the surface
-    /// unknowable for it ([`AssemblyEnv::mark_extension_surface_unknowable`]),
-    /// and this then answers `true` for every name.
+    /// read, is missing from the existence index; the host tells the env's
+    /// constructor so ([`ReferenceCoverage::SomeUnread`]), the surface is
+    /// unknowable, and this then answers `true` for every name.
     pub(crate) fn extension_named_in_scope(
         self,
         in_scope_namespaces: &[Vec<String>],
@@ -1018,7 +1018,7 @@ pub struct AssemblyEnv {
     /// referenced-CCU uniqueness undecidable, and [`Self::unique_assembly_key_for_name`]
     /// declines wholesale (correctness over availability). Set when a `None`
     /// identity is registered (a rootless projection the shorter constructors
-    /// could not name) or by [`Self::mark_referenced_assemblies_incomplete`] (the
+    /// could not name) or by [`ReferenceCoverage::SomeUnread`] (the
     /// LSP host, when the projector **skipped** a DLL FCS can still load — issue
     /// #150 / codex P2). The runtime env supplies every identity and skips no
     /// loadable DLL, so this stays `false` there.
@@ -1101,23 +1101,26 @@ pub struct AssemblyEnv {
     /// a *global* projection failure that could hide an extension in any namespace:
     /// an assembly-level `[<AutoOpen>]` list that could not be read (its implicit
     /// opens are unknown), or an entirely **skipped assembly** projection. The OV-6
-    /// gate then defers wholesale. Set by
-    /// [`Self::mark_extension_surface_unknowable`] (the LSP host, which observes
-    /// these failures); false by default (a clean projection is trusted).
+    /// gate then defers wholesale. Set by the constructor from the host's
+    /// [`AutoOpensUnread`] and [`ReferenceCoverage::SomeUnread`] (the LSP
+    /// observes these failures); false otherwise (a clean projection is
+    /// trusted).
     extension_surface_unknowable: bool,
     /// The namespaces where a referenced assembly carries an attribute whose
     /// owner its reader cannot name
     /// ([`AssemblyProjectionSkips::unreadable_attribute_namespaces`](borzoi_assembly::AssemblyProjectionSkips::unreadable_attribute_namespaces)):
     /// a C#-style extension there is unread, not absent, so each answers every
-    /// extension name. Set by [`Self::mark_namespace_unreadable_attribute`].
+    /// extension name. Set by the constructor from each projection's
+    /// [`AssemblyProjectionInput::unreadable_attribute_namespaces`].
     namespaces_with_unreadable_attributes: HashSet<Vec<String>>,
     /// Namespaces in which a referenced assembly **dropped an undecodable type**
     /// (possibly a C#-style `[<Extension>]` class the entity tree no longer shows).
     /// The OV-6 gate treats these as possibly-extension-bearing per
     /// [`Self::extension_named_in_scope`] — *namespace-scoped* uncertainty, so a file
     /// whose in-scope namespaces had no drop still commits (unlike the global
-    /// [`Self::extension_surface_unknowable`]). Populated by
-    /// [`Self::mark_namespace_dropped_type`] (the LSP host).
+    /// [`Self::extension_surface_unknowable`]). Populated by the constructor
+    /// from each projection's
+    /// [`AssemblyProjectionInput::dropped_type_namespaces`].
     namespaces_with_dropped_types: PathIdSet,
     /// Every prefix of each of [`Self::namespaces_with_dropped_types`], each
     /// namespace itself included.
@@ -1154,9 +1157,10 @@ pub struct AssemblyEnv {
 /// The memos of an [`AssemblyEnv`]: answers it has worked out from its other
 /// fields, kept so they are worked out once. Each is a function of those
 /// fields alone, so dropping one costs time and never changes an answer.
-/// [`AssemblyEnv::drop_memos`] drops them all at once, with the type index's
-/// fold-surface memos, and every `mark_*` calls it: the marks are the only
-/// changes an env takes once it is built, so none can leave a memo stale.
+/// No public method changes an env once it is built: what it lacks is
+/// recorded before any question is asked ([`AssemblyEnv::record_gaps`]), so
+/// no memo answers for an env it is not. A test that derives an env lacking
+/// more (`test_support::missing::lacking`) starts it with none.
 #[derive(Debug, Default, Clone)]
 struct Memos {
     /// Memo for [`AssemblyEnv::resolve_abbreviation_target`] /
@@ -1204,8 +1208,8 @@ struct Memos {
     bare_value_index: std::sync::OnceLock<BareValueIndex>,
     /// Lazily-built [`AssemblyEnv::implicit_union_cases`]. A property of the closure.
     implicit_union_cases: std::sync::OnceLock<Vec<OpenFoldName>>,
-    /// Lazily-built [`AssemblyEnv::implicit_seed`]. It reads the env's marks
-    /// through [`AssemblyEnv::open_static_entries`].
+    /// Lazily-built [`AssemblyEnv::implicit_seed`]. It reads what the env
+    /// lacks through [`AssemblyEnv::open_static_entries`].
     implicit_seed: std::sync::OnceLock<crate::resolve::ImplicitSeed>,
     /// Lazily-built [`AssemblyEnv::augmentation_member_names`].
     augmentation_members: std::sync::OnceLock<AugmentationNames>,
@@ -1266,7 +1270,7 @@ pub(crate) enum ManifestSurfacePosition {
 
 /// The abbreviation-chase memo: `(marker, allow_args) → chase result`. `Arc`
 /// so the derived `Clone` shares it (a clone holds the same entities and
-/// flags until one of them is marked, and a mark replaces its memos);
+/// flags, and an env derived lacking more starts with fresh memos);
 /// `RwLock` because the env is queried from multiple threads.
 type AbbreviationChaseCache =
     std::sync::Arc<std::sync::RwLock<HashMap<(EntityHandle, bool), Option<EntityHandle>>>>;
@@ -1368,16 +1372,20 @@ pub struct AssemblyProjectionInput {
     pub qualified_names: Option<Vec<String>>,
 }
 
-/// What the host failed to read across every projection handed to
-/// [`AssemblyEnv::from_projections`], gathered for
-/// [`AssemblyEnv::record_projection_gaps`].
-struct ProjectionGaps {
+/// What a host failed to read, as an [`AssemblyEnv`] records it
+/// ([`AssemblyEnv::record_gaps`]).
+#[derive(Debug, Default)]
+pub(crate) struct ProjectionGaps {
+    /// Some reference was not read at all ([`ReferenceCoverage::SomeUnread`]).
+    pub(crate) some_unread: bool,
     /// Some projection's auto-open list is unknown.
-    auto_opens_unread: bool,
-    /// Every projection's dropped types' namespaces, in input order.
-    dropped_type_namespaces: Vec<Vec<String>>,
-    /// Every projection's unreadable attributes' namespaces, in input order.
-    unreadable_attribute_namespaces: Vec<Vec<String>>,
+    pub(crate) auto_opens_unread: bool,
+    /// The enclosing namespace of each type a projection dropped, in input
+    /// order.
+    pub(crate) dropped_type_namespaces: Vec<Vec<String>>,
+    /// Each namespace where a projection carries an attribute whose owner
+    /// its reader cannot name, in input order.
+    pub(crate) unreadable_attribute_namespaces: Vec<Vec<String>>,
 }
 
 /// How [`AssemblyEnv::abbreviation_target_at_path_splits`] finds the top-level
@@ -1786,9 +1794,11 @@ impl AssemblyEnv {
         )> = Vec::new();
         let mut auto_opens: Vec<(AssemblyId, String, Vec<String>)> = Vec::new();
         let mut gaps = ProjectionGaps {
-            auto_opens_unread: false,
-            dropped_type_namespaces: Vec::new(),
-            unreadable_attribute_namespaces: Vec::new(),
+            some_unread: match coverage {
+                ReferenceCoverage::Every => false,
+                ReferenceCoverage::SomeUnread => true,
+            },
+            ..ProjectionGaps::default()
         };
         for input in assemblies {
             let AssemblyProjectionInput {
@@ -1875,37 +1885,60 @@ impl AssemblyEnv {
         env.qualified_names_read = qualified_read;
         env.index_roots(tagged);
         env.record_assembly_auto_opens(auto_opens);
-        env.record_projection_gaps(gaps, coverage);
+        env.record_gaps(gaps);
         env
     }
 
-    /// Record what the host failed to read, once the assemblies are indexed:
-    /// an unread reference or auto-open list makes the extension surface
-    /// unknowable, an unread reference makes the identity set incomplete,
-    /// then each dropped type's namespace and each unreadable attribute's, in
-    /// input order (the dropped namespaces intern their paths, so the order
-    /// fixes their ids).
-    fn record_projection_gaps(&mut self, gaps: ProjectionGaps, coverage: ReferenceCoverage) {
+    /// Record what the host failed to read, once the assemblies are indexed
+    /// and before any question is asked: the one way an env learns what it
+    /// lacks. An unread reference or auto-open list makes the extension
+    /// surface unknowable, and so does the existence set (an unread auto-open
+    /// list leaves the containers in every file's scope unknown); an unread
+    /// reference makes the identity set incomplete, as an assembly the env
+    /// cannot name may declare anything. Then each dropped type's namespace,
+    /// whose paths are interned in input order, and each unreadable
+    /// attribute's.
+    ///
+    /// Every memo reads these facts, so the env must hold none:
+    /// `test_support::missing::lacking` drops them first.
+    pub(crate) fn record_gaps(&mut self, gaps: ProjectionGaps) {
         let ProjectionGaps {
+            some_unread,
             auto_opens_unread,
             dropped_type_namespaces,
             unreadable_attribute_namespaces,
         } = gaps;
-        let some_unread = match coverage {
-            super::ReferenceCoverage::Every => false,
-            ReferenceCoverage::SomeUnread => true,
-        };
         if some_unread || auto_opens_unread {
-            self.mark_extension_surface_unknowable();
+            self.extension_surface_unknowable = true;
+            self.existence.mark_unknowable();
         }
         if some_unread {
-            self.mark_referenced_assemblies_incomplete();
+            self.assembly_identities_incomplete = true;
         }
-        for namespace in dropped_type_namespaces {
-            self.mark_namespace_dropped_type(namespace);
+        if !dropped_type_namespaces.is_empty() {
+            for namespace in &dropped_type_namespaces {
+                for len in 0..=namespace.len() {
+                    self.dropped_type_namespace_prefixes
+                        .insert(&self.names, &namespace[..len]);
+                }
+                self.namespaces_with_dropped_types
+                    .insert(&self.names, namespace);
+            }
+            self.seeded_entries = self.entry_count();
         }
-        for namespace in unreadable_attribute_namespaces {
-            self.mark_namespace_unreadable_attribute(namespace);
+        self.namespaces_with_unreadable_attributes
+            .extend(unreadable_attribute_namespaces);
+    }
+
+    /// A clone of this env holding none of its memos, for
+    /// [`crate::test_support::missing::lacking`] to record gaps on. It
+    /// shares this env's name and type tables.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn without_memos(&self) -> Self {
+        AssemblyEnv {
+            memos: Memos::default(),
+            types_by_namespace: self.types_by_namespace.rekey(&self.names, &self.names),
+            ..self.clone()
         }
     }
 
@@ -2211,12 +2244,12 @@ impl AssemblyEnv {
         env.qualified_names_read = qualified_read;
         env.index_roots(tagged);
         env.record_assembly_auto_opens(auto_opens);
-        for namespace in dropped_namespaces {
-            env.mark_namespace_dropped_type(namespace);
-        }
-        for namespace in unreadable_namespaces {
-            env.mark_namespace_unreadable_attribute(namespace);
-        }
+        env.record_gaps(ProjectionGaps {
+            some_unread: false,
+            auto_opens_unread: false,
+            dropped_type_namespaces: dropped_namespaces,
+            unreadable_attribute_namespaces: unreadable_namespaces,
+        });
         Ok(env)
     }
 
@@ -3090,7 +3123,7 @@ impl AssemblyEnv {
     ///
     /// A raw index read answers from the entities that survived projection, so it
     /// cannot see that a same-`(namespace, name)` sibling in another DLL was
-    /// **dropped** ([`Self::mark_namespace_dropped_type`]). FCS reads every DLL and
+    /// **dropped** ([`Self::namespace_has_dropped_type`]). FCS reads every DLL and
     /// may bind the dropped one; committing the survivor's members would then be a
     /// definite answer decided against a half we could not see. So a drop anywhere
     /// in `namespace` declines the whole read — a name-keyed surface answer alone
@@ -3391,7 +3424,7 @@ impl AssemblyEnv {
     ///
     /// When the surface is **globally unknowable** — an assembly's `AutoOpen`
     /// list could not be read, or a whole projection was skipped
-    /// ([`Self::mark_extension_surface_unknowable`]) — an *unseen* auto-open
+    /// ([`Self::extension_surface_unknowable`]) — an *unseen* auto-open
     /// could supply any name at higher priority, so every candidate is
     /// unrulable (codex round 5).
     pub(crate) fn retained_auto_open_could_supply_entity_named(&self, name: &str) -> bool {
@@ -4898,8 +4931,8 @@ impl AssemblyEnv {
     /// so a residue-only surface is appended: an unseen constructible abbreviation
     /// could contest the module half, which must therefore defer.
     ///
-    /// Memoised per namespace: the surfaces are built once per env (and again
-    /// after a `mark_*` mutator) and borrowed from then on.
+    /// Memoised per namespace: the surfaces are built once per env and
+    /// borrowed from then on.
     pub fn open_namespace_fold_surfaces(&self, namespace: &[String]) -> &[OpenFoldSurface] {
         let names = self.names();
         let key = PathKey::of(names, namespace);
@@ -5459,29 +5492,6 @@ impl AssemblyEnv {
         }
     }
 
-    /// Mark the env's referenced-assembly **extension surface unknowable** — a
-    /// projection failure (an unreadable `[<AutoOpen>]` list, a dropped type that
-    /// may be a C#-style `[<Extension>]` class, or an entirely skipped assembly)
-    /// could hide an extension the gate cannot otherwise see. Forces the OV-6
-    /// extension-absence gate to defer wholesale. Called by the host (the LSP)
-    /// after building the env, since the projection happens outside this crate.
-    pub fn mark_extension_surface_unknowable(&mut self) {
-        self.extension_surface_unknowable = true;
-        // The extension universe is unknown too: an unread auto-open list
-        // leaves the containers in every file's scope unknown.
-        self.existence.mark_unknowable();
-        self.drop_memos();
-    }
-
-    /// Record that a referenced assembly carries, in `namespace`, an attribute
-    /// whose owner its reader cannot name, so no extension-name answer in
-    /// that namespace is an absence proof. Called by the host
-    /// (the LSP), which reads the projection, and by [`Self::from_views`].
-    pub fn mark_namespace_unreadable_attribute(&mut self, namespace: Vec<String>) {
-        self.namespaces_with_unreadable_attributes.insert(namespace);
-        self.drop_memos();
-    }
-
     /// The extension-scope gate's view of the referenced assemblies
     /// ([`ExtensionView`]).
     pub(crate) fn extension_view(&self) -> ExtensionView<'_> {
@@ -5506,65 +5516,16 @@ impl AssemblyEnv {
 
     /// Whether the env's loaded-DLL **identity set is incomplete**: some DLL is
     /// present that the env cannot name, so nothing read out of the assemblies
-    /// is provably unshadowed by it (see
-    /// [`Self::mark_referenced_assemblies_incomplete`]). `false` for every env
+    /// is provably unshadowed by it (see [`ReferenceCoverage::SomeUnread`]).
+    /// `false` for every env
     /// whose host supplied an identity for each DLL it read and skipped none it
     /// could not name, which is the runtime case.
     pub fn identities_incomplete(&self) -> bool {
         self.assembly_identities_incomplete
     }
 
-    /// Mark the env's loaded-DLL **identity set incomplete** — the host skipped a
-    /// DLL it could not project at all, so its manifest name is unregistered.
-    /// That name could collide with a referenced CCU, so the abbreviation-target
-    /// resolver can no longer prove any referenced-CCU name unique and declines
-    /// every abbreviation target into a referenced CCU (correctness over
-    /// availability). Called by the host (the LSP) after building the env, since
-    /// which DLLs were skipped is known there.
-    pub fn mark_referenced_assemblies_incomplete(&mut self) {
-        self.assembly_identities_incomplete = true;
-        // An assembly the env cannot name may declare anything.
-        self.existence.mark_unknowable();
-        // Chase results, the core library and the attribute aliases all read
-        // the identity flag. A clone taken before the mark keeps its own
-        // memos and its own unmarked flag, so it goes on answering as before.
-        self.drop_memos();
-    }
-
-    /// Record that a referenced assembly **dropped an undecodable type** in
-    /// `namespace` (it may be a C#-style `[<Extension>]` class the entity tree no
-    /// longer shows). The OV-6 gate treats `namespace` as possibly-extension-bearing
-    /// — namespace-scoped, unlike [`Self::mark_extension_surface_unknowable`], so a
-    /// file whose in-scope namespaces had no drop still commits. Called by the host
-    /// (the LSP), which observes the drop. `namespace` is the dropped type's
-    /// enclosing namespace (empty for a root-namespace type).
-    pub fn mark_namespace_dropped_type(&mut self, namespace: Vec<String>) {
-        for len in 0..=namespace.len() {
-            self.dropped_type_namespace_prefixes
-                .insert(&self.names, &namespace[..len]);
-        }
-        self.namespaces_with_dropped_types
-            .insert(&self.names, &namespace);
-        self.seeded_entries = self.entry_count();
-        self.drop_memos();
-    }
-
-    /// Drop every memo this env holds: its [`Memos`], and the type index's
-    /// memo of each namespace's [`Self::open_namespace_fold_surfaces`].
-    ///
-    /// Called by every `mark_*` mutator. A memo is a function of the env's
-    /// other fields, so a mark that arrives after the first query would
-    /// otherwise leave it answering for the env before the mark; a soundness
-    /// memo left stale is a wrong commitment, not a stale optimisation.
-    /// Dropping all of them costs one rebuild of each memo asked again, and
-    /// means a mark never has to know which memos read what it marks.
-    fn drop_memos(&mut self) {
-        self.memos = Memos::default();
-        self.types_by_namespace.reset_fold_memos();
-    }
-
     /// Whether a referenced assembly **dropped an undecodable type** in `namespace`
-    /// (see [`Self::mark_namespace_dropped_type`]) — so a same-FQN sibling of some
+    /// (see [`AssemblyProjectionInput::dropped_type_namespaces`]) — so a same-FQN sibling of some
     /// type there may have been dropped, making a lone surviving entry's identity
     /// unreliable. The applicability matcher's named-argument affirmation reads this.
     pub(crate) fn namespace_has_dropped_type(&self, namespace: &[String]) -> bool {
@@ -5677,7 +5638,7 @@ impl AssemblyEnv {
     /// deferred set, never license a commit a complete name enumeration would not:
     ///
     /// 1. the global unknowables — a projection failure
-    ///    ([`Self::mark_extension_surface_unknowable`]) or a contested auto-open —
+    ///    ([`Self::extension_surface_unknowable`]) or a contested auto-open —
     ///    which stay a **wholesale** defer, since an extension of *any* name may be
     ///    hiding behind them;
     /// 2. the auto-open surfaces (implicit `[<assembly: AutoOpen>]` namespaces, and
@@ -5804,7 +5765,7 @@ impl AssemblyEnv {
     /// The per-namespace half of [`Self::extension_named_in_scope`]: whether any
     /// referenced assembly declares an extension member **named `name`** in
     /// `namespace`'s entity tree (or in one of its auto-open modules). A namespace
-    /// with a **dropped type** ([`Self::mark_namespace_dropped_type`]) answers
+    /// with a **dropped type** ([`Self::namespace_has_dropped_type`]) answers
     /// `true` for every name — the dropped type may be an `[<Extension>]` class
     /// declaring anything, and we cannot see it.
     fn namespace_has_extension_named(
@@ -8469,6 +8430,7 @@ mod presence_table_tests {
 mod dropped_type_split_tests {
     use super::AssemblyEnv;
     use crate::names::PathKey;
+    use crate::test_support::missing::{Gap, lacking};
     use proptest::prelude::*;
 
     /// A small alphabet, so the dropped namespaces and the paths asked about
@@ -8488,13 +8450,13 @@ mod dropped_type_split_tests {
             decoys in prop::collection::vec(path(), 0..4),
             asked in prop::collection::vec((path(), path()), 0..8),
         ) {
-            let mut env = AssemblyEnv::default();
+            let decoyed = AssemblyEnv::default();
             for decoy in &decoys {
-                env.names().intern_path(decoy);
+                decoyed.names().intern_path(decoy);
             }
-            for namespace in &dropped {
-                env.mark_namespace_dropped_type(namespace.clone());
-            }
+            // A clone sharing the name table, so the decoys keep their ids.
+            let gaps: Vec<Gap> = dropped.iter().cloned().map(Gap::DroppedType).collect();
+            let env = lacking(&decoyed, &gaps);
             let names = env.names();
             for (prefix, tail) in &asked {
                 let full: Vec<String> = prefix.iter().chain(tail).cloned().collect();
@@ -9491,26 +9453,21 @@ pub(crate) mod from_views_tests {
 
     /// No attribute spelling is trusted once the env may have missed an
     /// abbreviation: a DLL the host could not read, or a type the projection
-    /// dropped. Both marks withdraw trust even after a first query, which
-    /// memoises the answer, and both alias scans follow.
+    /// dropped. Both alias scans follow.
     #[test]
     fn attribute_aliases_are_untrusted_once_an_abbreviation_may_be_unread() {
-        type Mark = fn(&mut AssemblyEnv);
-        let marks: [(&str, Mark); 2] = [
-            ("unread reference", |env| {
-                env.mark_referenced_assemblies_incomplete()
-            }),
-            ("dropped type", |env| {
-                env.mark_namespace_dropped_type(vec!["Lib".to_string()])
-            }),
+        use crate::test_support::missing::{Gap, lacking};
+        let gaps = [
+            ("unread reference", Gap::UnreadReference),
+            ("dropped type", Gap::DroppedType(vec!["Lib".to_string()])),
         ];
-        for (label, mark) in marks {
-            let mut env = AssemblyEnv::from_entities(vec![module_entity("Lib", &["Lib"], "M")]);
-            assert!(!env.core_attribute_aliases().certain, "{label}: before");
-            assert!(!env.custom_operation_aliases().certain, "{label}: before");
-            mark(&mut env);
-            assert!(env.core_attribute_aliases().certain, "{label}: after");
-            assert!(env.custom_operation_aliases().certain, "{label}: after");
+        for (label, gap) in gaps {
+            let read = AssemblyEnv::from_entities(vec![module_entity("Lib", &["Lib"], "M")]);
+            assert!(!read.core_attribute_aliases().certain, "{label}: read");
+            assert!(!read.custom_operation_aliases().certain, "{label}: read");
+            let unread = lacking(&read, &[gap]);
+            assert!(unread.core_attribute_aliases().certain, "{label}: unread");
+            assert!(unread.custom_operation_aliases().certain, "{label}: unread");
         }
     }
 
@@ -9984,8 +9941,8 @@ pub(crate) mod from_views_tests {
     #[test]
     fn resolve_abbreviation_target_declines_when_a_dll_was_skipped() {
         // A DLL the projector skipped entirely leaves no registry entry, so its
-        // manifest name is unknown to the env. Once the host marks the env
-        // incomplete, a `Some("Lib")` target must decline — the skipped DLL could
+        // manifest name is unknown to the env. Once the host says the env
+        // lacks it, a `Some("Lib")` target must decline — the skipped DLL could
         // itself be `Lib`, so the sole *registered* `Lib` is no longer provably the
         // one the pickle meant (codex P2).
         let widget = Entity {
@@ -9999,16 +9956,19 @@ pub(crate) mod from_views_tests {
             Some(named_target(Some("Lib"), &["N", "Widget"])),
         );
         let contributor = ConfigView::new("Lib", vec![widget, marker], &[]);
-        let mut env = AssemblyEnv::from_views(&[contributor]).expect("build env");
+        let env = AssemblyEnv::from_views(&[contributor]).expect("build env");
 
-        // Before any skip, the sole registered `Lib` resolves.
+        // With no skip, the sole registered `Lib` resolves.
         assert!(
             env.resolve_abbreviation_target(handle_of(&env, &["Lib"], "RefAlias"))
                 .is_some(),
-            "the sole loaded `Lib` resolves before the env is marked incomplete",
+            "the sole loaded `Lib` resolves in an env that read every reference",
         );
         // A skipped DLL makes the identity set incomplete — decline.
-        env.mark_referenced_assemblies_incomplete();
+        let env = crate::test_support::missing::lacking(
+            &env,
+            &[crate::test_support::missing::Gap::UnreadReference],
+        );
         assert_eq!(
             env.resolve_abbreviation_target(handle_of(&env, &["Lib"], "RefAlias")),
             None,
@@ -10465,20 +10425,21 @@ pub(crate) mod from_views_tests {
             super::ReferenceCoverage::Every,
         );
         assert!(!env.primitive_binds(Primitive::I4), "an internal Object");
-        // The verdict follows the env's identity set: marked incomplete after
-        // a first answer, it can no longer name the core library.
-        let mut env = AssemblyEnv::from_projections(
+        // The verdict follows the env's identity set: with a reference
+        // unread, it can no longer name the core library.
+        let env = AssemblyEnv::from_projections(
             vec![manifest_input(
                 "Core",
                 vec![object_entity("Core"), int32()],
                 Some(false),
                 Some(vec![]),
             )],
-            super::ReferenceCoverage::Every,
+            super::ReferenceCoverage::SomeUnread,
         );
-        assert!(env.primitive_binds(Primitive::I4));
-        env.mark_referenced_assemblies_incomplete();
-        assert!(!env.primitive_binds(Primitive::I4), "after the mark");
+        assert!(
+            !env.primitive_binds(Primitive::I4),
+            "with a reference unread"
+        );
         // `System.Object` is the root class: an interface of the name, or a
         // class with a base, is not it.
         for (label, object) in [
@@ -10514,19 +10475,19 @@ pub(crate) mod from_views_tests {
             );
             assert!(!env.primitive_binds(Primitive::I4), "{label}");
         }
-        // A type dropped from `System` may be a competing `System.Object`,
-        // learnt after a first answer as well as before.
-        let mut env = AssemblyEnv::from_projections(
-            vec![manifest_input(
-                "Core",
-                vec![object_entity("Core"), int32()],
-                Some(false),
-                Some(vec![]),
-            )],
+        // A type dropped from `System` may be a competing `System.Object`.
+        let env = AssemblyEnv::from_projections(
+            vec![super::AssemblyProjectionInput {
+                dropped_type_namespaces: vec![vec!["System".to_string()]],
+                ..manifest_input(
+                    "Core",
+                    vec![object_entity("Core"), int32()],
+                    Some(false),
+                    Some(vec![]),
+                )
+            }],
             super::ReferenceCoverage::Every,
         );
-        assert!(env.primitive_binds(Primitive::I4));
-        env.mark_namespace_dropped_type(vec!["System".to_string()]);
         assert!(
             !env.primitive_binds(Primitive::I4),
             "after a drop in System"
@@ -12137,209 +12098,46 @@ pub(crate) mod from_views_tests {
             .boxed()
     }
 
-    /// One DLL's gaps for [`from_projections_records_the_gaps_the_marks_did`]:
-    /// whether its auto-open list was read, and the namespaces of its dropped
-    /// types and its unreadable attributes.
-    type DllGaps = (bool, Vec<Vec<String>>, Vec<Vec<String>>);
-
     fn fold_namespace() -> impl Strategy<Value = Vec<String>> {
         prop::sample::select(&FOLD_NAMESPACES[..])
             .prop_map(|ns| ns.iter().map(|s| (*s).to_string()).collect())
     }
 
-    /// The facts [`AssemblyEnv::from_projections`] takes give the env the
-    /// marks gave the same projections without them, applied in the order
-    /// the LSP applied them: the extension mark, the identity mark, each
-    /// dropped type's namespace, then each unreadable attribute's.
-    #[test]
-    fn from_projections_records_the_gaps_the_marks_did() {
-        use crate::names::PathId;
-        use proptest::test_runner::{Config, TestRunner};
-        let dll = (
-            prop::sample::select(&INDEX_DLLS[..]),
-            prop::collection::vec(fold_entity("A", 1), 0..4),
-            prop::bool::weighted(0.3),
-            prop::collection::vec(fold_namespace(), 0..3),
-            prop::collection::vec(fold_namespace(), 0..3),
-        );
-        let case = (prop::collection::vec(dll, 1..4), any::<bool>());
-        let mut runner = TestRunner::new(Config {
-            cases: 256,
-            failure_persistence: None,
-            ..Config::default()
-        });
-        let input =
-            |dll: &'static str, roots: Vec<Entity>, auto_opens| super::AssemblyProjectionInput {
-                auto_opens,
-                ..forwarder_input(dll, roots, Vec::new())
-            };
-        let outcome = runner.run(&case, |(dlls, some_unread)| {
-            let gaps: Vec<DllGaps> = dlls
-                .iter()
-                .map(|(_, _, unread, dropped, unreadable)| {
-                    (*unread, dropped.clone(), unreadable.clone())
-                })
-                .collect();
-            let with_facts = AssemblyEnv::from_projections(
-                dlls.iter()
-                    .map(|(dll, roots, unread, dropped, unreadable)| {
-                        super::AssemblyProjectionInput {
-                            dropped_type_namespaces: dropped.clone(),
-                            unreadable_attribute_namespaces: unreadable.clone(),
-                            ..input(
-                                dll,
-                                roots.clone(),
-                                if *unread {
-                                    borzoi_verdict::Verdict::Unknown(super::AutoOpensUnread)
-                                } else {
-                                    borzoi_verdict::Verdict::Certain(vec!["N".to_string()])
-                                },
-                            )
-                        }
-                    })
-                    .collect(),
-                if some_unread {
-                    super::ReferenceCoverage::SomeUnread
-                } else {
-                    super::ReferenceCoverage::Every
-                },
-            );
-            let mut marked = AssemblyEnv::from_projections(
-                dlls.iter()
-                    .map(|(dll, roots, unread, _, _)| {
-                        input(
-                            dll,
-                            roots.clone(),
-                            borzoi_verdict::Verdict::Certain(if *unread {
-                                Vec::new()
-                            } else {
-                                vec!["N".to_string()]
-                            }),
-                        )
-                    })
-                    .collect(),
-                super::ReferenceCoverage::Every,
-            );
-            if some_unread || gaps.iter().any(|(unread, _, _)| *unread) {
-                marked.mark_extension_surface_unknowable();
-            }
-            if some_unread {
-                marked.mark_referenced_assemblies_incomplete();
-            }
-            for (_, dropped, _) in &gaps {
-                for namespace in dropped {
-                    marked.mark_namespace_dropped_type(namespace.clone());
-                }
-            }
-            for (_, _, unreadable) in &gaps {
-                for namespace in unreadable {
-                    marked.mark_namespace_unreadable_attribute(namespace.clone());
-                }
-            }
-            prop_assert_eq!(
-                with_facts.identities_incomplete(),
-                marked.identities_incomplete()
-            );
-            prop_assert_eq!(
-                with_facts.extension_surface_unknowable,
-                marked.extension_surface_unknowable
-            );
-            prop_assert_eq!(
-                with_facts.retained_auto_open_is_uncertain(),
-                marked.retained_auto_open_is_uncertain()
-            );
-            // Nothing is declared at this path, so only an unknowable set
-            // fails to rule it out.
-            let nowhere = ["NoSuchNamespace".to_string()];
-            prop_assert_eq!(
-                with_facts.existence.holds_nothing_at(&nowhere),
-                marked.existence.holds_nothing_at(&nowhere)
-            );
-            prop_assert_eq!(
-                &with_facts.namespaces_with_unreadable_attributes,
-                &marked.namespaces_with_unreadable_attributes
-            );
-            prop_assert_eq!(
-                &with_facts.implicit_open_namespace_paths,
-                &marked.implicit_open_namespace_paths
-            );
-            // The same names, interned in the same order.
-            prop_assert_eq!(with_facts.entry_count(), marked.entry_count());
-            prop_assert_eq!(with_facts.seeded_entries, marked.seeded_entries);
-            for namespace in FOLD_NAMESPACES {
-                let namespace: Vec<String> = namespace.iter().map(|s| (*s).to_string()).collect();
-                for len in 0..=namespace.len() {
-                    let path = &namespace[..len];
-                    prop_assert_eq!(
-                        with_facts.names().lookup_path(path).map(PathId::position),
-                        marked.names().lookup_path(path).map(PathId::position),
-                        "{:?}",
-                        path
-                    );
-                    prop_assert_eq!(
-                        with_facts.namespace_has_dropped_type(path),
-                        marked.namespace_has_dropped_type(path),
-                        "{:?}",
-                        path
-                    );
-                    prop_assert_eq!(
-                        with_facts
-                            .dropped_type_namespace_prefixes
-                            .contains_path(with_facts.names(), path),
-                        marked
-                            .dropped_type_namespace_prefixes
-                            .contains_path(marked.names(), path),
-                        "{:?}",
-                        path
-                    );
-                }
-            }
-            Ok(())
-        });
-        if let Err(failure) = outcome {
-            panic!("{failure}");
-        }
-    }
-
-    /// A mutator applied to a [`fold_surface_env`] after its memo has filled.
-    #[derive(Debug, Clone)]
-    enum FoldMark {
-        DroppedType(Vec<String>),
-        ExtensionSurfaceUnknowable,
-        ReferencedAssembliesIncomplete,
-    }
-
     /// One to four DLLs drawn from [`INDEX_DLLS`] (names may repeat), each
-    /// with top-level entities from [`fold_entity`] and either knowable or
-    /// unknowable abbreviations and extension index, plus the marks applied
-    /// once the memo is full.
-    fn fold_surface_env() -> impl Strategy<Value = (AssemblyEnv, Vec<FoldMark>)> {
+    /// with top-level entities from [`fold_entity`], either knowable or
+    /// unknowable abbreviations and extension index, an auto-open list read
+    /// or not, and up to two dropped types' namespaces; and every reference
+    /// read or not.
+    fn fold_surface_env() -> impl Strategy<Value = AssemblyEnv> {
         let dll = (
             prop::sample::select(&INDEX_DLLS[..]),
             any::<bool>(),
             prop::bool::weighted(0.2),
+            prop::bool::weighted(0.2),
+            prop::collection::vec(fold_namespace(), 0..3),
         )
-            .prop_flat_map(|(dll, abbreviations_unknowable, extensions_unknowable)| {
+            .prop_flat_map(|facts| {
+                let dll = facts.0;
                 (
-                    Just((dll, abbreviations_unknowable, extensions_unknowable)),
+                    Just(facts),
                     prop::collection::vec(fold_entity(dll, 2), 0..6),
                 )
             });
-        let mark = prop_oneof![
-            prop::sample::select(&FOLD_NAMESPACES[..])
-                .prop_map(|ns| FoldMark::DroppedType(ns.iter().map(|s| s.to_string()).collect())),
-            Just(FoldMark::ExtensionSurfaceUnknowable),
-            Just(FoldMark::ReferencedAssembliesIncomplete),
-        ];
-        (
-            prop::collection::vec(dll, 1..5),
-            prop::collection::vec(mark, 0..4),
-        )
-            .prop_map(|(dlls, marks)| {
+        (prop::collection::vec(dll, 1..5), prop::bool::weighted(0.2)).prop_map(
+            |(dlls, some_unread)| {
                 let inputs = dlls
                     .into_iter()
                     .map(
-                        |((dll, abbreviations_unknowable, extensions_unknowable), roots)| {
+                        |(
+                            (
+                                dll,
+                                abbreviations_unknowable,
+                                extensions_unknowable,
+                                auto_opens_unread,
+                                dropped,
+                            ),
+                            roots,
+                        )| {
                             super::AssemblyProjectionInput {
                                 existence: super::ExistenceInput::Synthetic,
                                 abbreviation_visibility: if abbreviations_unknowable {
@@ -12348,16 +12146,27 @@ pub(crate) mod from_views_tests {
                                     super::AbbreviationVisibility::Modelled
                                 },
                                 extension_index_unknowable: extensions_unknowable,
+                                auto_opens: if auto_opens_unread {
+                                    borzoi_verdict::Verdict::Unknown(super::AutoOpensUnread)
+                                } else {
+                                    borzoi_verdict::Verdict::Certain(Vec::new())
+                                },
+                                dropped_type_namespaces: dropped,
                                 ..forwarder_input(dll, roots, Vec::new())
                             }
                         },
                     )
                     .collect();
-                (
-                    AssemblyEnv::from_projections(inputs, super::ReferenceCoverage::Every),
-                    marks,
+                AssemblyEnv::from_projections(
+                    inputs,
+                    if some_unread {
+                        super::ReferenceCoverage::SomeUnread
+                    } else {
+                        super::ReferenceCoverage::Every
+                    },
                 )
-            })
+            },
+        )
     }
 
     /// How often [`namespace_fold_surface_memo_agrees_with_the_scan`] reached
@@ -12368,14 +12177,13 @@ pub(crate) mod from_views_tests {
         two_surfaces: usize,
         residue_only: usize,
         contestants: usize,
-        marked_after_fill: usize,
+        lacking: usize,
     }
 
     /// [`AssemblyEnv::open_namespace_fold_surfaces`], memoised and read from
     /// the namespace index, answers exactly what the scan of every top-level
-    /// type does, for every namespace and every prefix of one, before and after
-    /// each `mark_*` mutator lands on a filled memo, and in a clone taken before
-    /// the marks.
+    /// type does, for every namespace and every prefix of one, in envs that
+    /// read every reference and envs told they lack some.
     #[test]
     fn namespace_fold_surface_memo_agrees_with_the_scan() {
         use proptest::test_runner::{Config, TestRunner};
@@ -12419,22 +12227,27 @@ pub(crate) mod from_views_tests {
             failure_persistence: None,
             ..Config::default()
         });
-        let outcome = runner.run(&fold_surface_env(), |(mut env, marks)| {
-            agree(&env, "before any mark")?;
-            let before_marks = env.clone();
-            for mark in &marks {
-                match mark {
-                    FoldMark::DroppedType(ns) => env.mark_namespace_dropped_type(ns.clone()),
-                    FoldMark::ExtensionSurfaceUnknowable => env.mark_extension_surface_unknowable(),
-                    FoldMark::ReferencedAssembliesIncomplete => {
-                        env.mark_referenced_assemblies_incomplete()
-                    }
-                }
-                hits.borrow_mut().marked_after_fill += 1;
-                agree(&env, &format!("after {mark:?}"))?;
-            }
-            agree(&before_marks, "in a clone taken before the marks")?;
-            Ok(())
+        let outcome = runner.run(&fold_surface_env(), |env| {
+            let lacks = env.retained_auto_open_is_uncertain()
+                || !env.namespaces_with_dropped_types.is_empty();
+            hits.borrow_mut().lacking += usize::from(lacks);
+            agree(
+                &env,
+                if lacks {
+                    "lacking something"
+                } else {
+                    "complete"
+                },
+            )?;
+            // The env a test derives lacking more re-keys the type index
+            // onto its own table; it must answer what the scan does too.
+            let derived = crate::test_support::missing::lacking(
+                &env,
+                &[crate::test_support::missing::Gap::DroppedType(vec![
+                    "M".to_string(),
+                ])],
+            );
+            agree(&derived, "derived lacking a type in M")
         });
         if let Err(failure) = outcome {
             panic!("{failure}");
@@ -12449,7 +12262,7 @@ pub(crate) mod from_views_tests {
                 hits.residue_only,
             ),
             ("a surface named a contestant", hits.contestants),
-            ("a mark landed on a filled memo", hits.marked_after_fill),
+            ("the env lacked something", hits.lacking),
         ] {
             assert!(
                 count > 0,
@@ -12625,31 +12438,16 @@ mod memo_tests {
     use crate::names::PathKey;
     use borzoi_assembly::NamedTypeHead;
 
-    /// A mark an env can receive.
-    #[derive(Debug, Clone, Copy)]
-    enum Mark {
-        ReferencedAssembliesIncomplete,
-        ExtensionSurfaceUnknowable,
-        NamespaceDroppedType,
-        NamespaceUnreadableAttribute,
-    }
+    use crate::test_support::missing::{Gap, lacking};
 
-    const MARKS: [Mark; 4] = [
-        Mark::ReferencedAssembliesIncomplete,
-        Mark::ExtensionSurfaceUnknowable,
-        Mark::NamespaceDroppedType,
-        Mark::NamespaceUnreadableAttribute,
-    ];
-
-    fn apply(env: &mut AssemblyEnv, mark: Mark) {
-        match mark {
-            Mark::ReferencedAssembliesIncomplete => env.mark_referenced_assemblies_incomplete(),
-            Mark::ExtensionSurfaceUnknowable => env.mark_extension_surface_unknowable(),
-            Mark::NamespaceDroppedType => env.mark_namespace_dropped_type(vec!["Elsewhere".into()]),
-            Mark::NamespaceUnreadableAttribute => {
-                env.mark_namespace_unreadable_attribute(vec!["Elsewhere".into()]);
-            }
-        }
+    /// Every gap a test can ask [`lacking`] for.
+    fn every_gap() -> [Gap; 4] {
+        [
+            Gap::UnreadReference,
+            Gap::UnreadAutoOpens,
+            Gap::DroppedType(vec!["Elsewhere".into()]),
+            Gap::UnreadableAttribute(vec!["Elsewhere".into()]),
+        ]
     }
 
     /// The names of the memos `env` holds filled, its namespace `Ns`'s
@@ -12765,31 +12563,99 @@ mod memo_tests {
         env.open_namespace_fold_surfaces(&["Ns".to_string()]);
     }
 
-    /// A built env holds no memo, and each mark drops every memo the env
-    /// held, so no mark can leave one answering for the env before it.
+    /// A built env holds no memo, and neither does an env [`lacking`]
+    /// derives from one whose memos are all filled, so no gap is recorded
+    /// under a memo that answers for the env without it.
     #[test]
-    fn every_mark_drops_every_memo() {
+    fn an_env_is_told_its_gaps_while_it_holds_no_memo() {
         let built = AssemblyEnv::from_entities(vec![module_entity("Probe", &["Ns"], "M")]);
         assert_eq!(filled(&built), Vec::<&str>::new(), "a newly built env");
-        let mut all = built.clone();
-        fill(&all);
-        let every = filled(&all);
+        fill(&built);
+        let every = filled(&built);
         assert_eq!(every.len(), 16, "fill reaches every memo: {every:?}");
-        for mark in MARKS {
-            let mut env = built.clone();
+        for gap in every_gap() {
+            let env = lacking(&built, std::slice::from_ref(&gap));
+            assert_eq!(filled(&env), Vec::<&str>::new(), "lacking {gap:?}");
             fill(&env);
-            apply(&mut env, mark);
-            assert_eq!(filled(&env), Vec::<&str>::new(), "after {mark:?}");
-            // And on an env already marked.
-            apply(&mut all, mark);
-            assert_eq!(filled(&all), Vec::<&str>::new(), "after {mark:?}, marked");
-            fill(&all);
-            let refilled = filled(&all);
-            assert_eq!(
-                refilled.len(),
-                16,
-                "fill reaches every memo after {mark:?}: {refilled:?}"
-            );
+            let refilled = filled(&env);
+            assert_eq!(refilled.len(), 16, "lacking {gap:?}: {refilled:?}");
         }
+        let env = lacking(&built, &every_gap());
+        assert_eq!(filled(&env), Vec::<&str>::new(), "lacking every gap");
+    }
+
+    /// An env cannot change once built: no public method of `AssemblyEnv`,
+    /// in any inherent `impl` block of any file of the crate, takes
+    /// `&mut self` (or `self: &mut Self`). What it lacks is told to its
+    /// constructor.
+    #[test]
+    fn no_public_method_changes_an_env() {
+        struct Mutators {
+            file: String,
+            found: Vec<String>,
+            impls: usize,
+        }
+        impl<'ast> syn::visit::Visit<'ast> for Mutators {
+            fn visit_item_impl(&mut self, block: &'ast syn::ItemImpl) {
+                let is_env = matches!(
+                    &*block.self_ty,
+                    syn::Type::Path(ty) if ty.path.segments.last().is_some_and(|s| s.ident == "AssemblyEnv")
+                );
+                if is_env && block.trait_.is_none() {
+                    self.impls += 1;
+                    for item in &block.items {
+                        let syn::ImplItem::Fn(method) = item else {
+                            continue;
+                        };
+                        let takes_mut_self = matches!(
+                            method.sig.inputs.first(),
+                            Some(syn::FnArg::Receiver(receiver))
+                                if matches!(&*receiver.ty, syn::Type::Reference(r) if r.mutability.is_some())
+                        );
+                        if matches!(method.vis, syn::Visibility::Public(_)) && takes_mut_self {
+                            self.found
+                                .push(format!("{}: {}", self.file, method.sig.ident));
+                        }
+                    }
+                }
+                syn::visit::visit_item_impl(self, block);
+            }
+        }
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read src") {
+                let path = entry.expect("read src entry").path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut mutators = Mutators {
+            file: String::new(),
+            found: Vec::new(),
+            impls: 0,
+        };
+        for path in &files {
+            let source = std::fs::read_to_string(path).expect("read a source file");
+            let file = syn::parse_file(&source).expect("parse a source file");
+            mutators.file = path.display().to_string();
+            syn::visit::Visit::visit_file(&mut mutators, &file);
+        }
+        assert!(
+            mutators.impls >= 3,
+            "the walk finds the inherent impls of AssemblyEnv: {}",
+            mutators.impls
+        );
+        assert_eq!(
+            mutators.found,
+            Vec::<String>::new(),
+            "public methods taking &mut self"
+        );
     }
 }
