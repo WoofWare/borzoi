@@ -950,11 +950,15 @@ Documented early, since closed — listed so readers don't chase ghosts.
   BMP mirror of FCS's parse-time classifier
   `String.isLeadingIdentifierCharacterUpperCase` (`ident_text_leads_uppercase`,
   `parser/classify.rs`): backtick-stripped, BMP-only like .NET's UTF-16
-  `Char.IsUpper`, with Rust's derived Unicode properties corrected (subtracting
-  `Other_Uppercase`, `Other_Lowercase`, `Nl`, BMP `Other_Alphabetic`
-  non-letters). Uppercase head → `SynPat.LongIdent`, else `SynPat.Named`; the
+  `Char.IsUpper`, true exactly for general categories `Lu`, `Lt`, `Lm` and `Lo`,
+  read from a checked-in Unicode 16.0 range table (`parser/leads_uppercase.rs`)
+  rather than Rust's `char` properties, whose Unicode version is the
+  toolchain's. `parser_diff_let_bindings::diff_ast_let_quoted_head_every_bmp_character`
+  holds it to FCS over every BMP character. Not claimed: a compiler on a .NET
+  runtime at another Unicode version, for a character whose category changed.
+  Uppercase head → `SynPat.LongIdent`, else `SynPat.Named`; the
   constructor-vs-binding question is deferred to name resolution. Also covers
-  FS0623 active-pattern case-name validation. (`f16a201` (#150), `d0952fd` (#279))
+  FS0623 active-pattern case-name validation. (`f16a201` (#150), `d0952fd` (#279), #1053)
 - **LSP / Directives (structural preprocessor errors surfaced):** every
   non-lex `PreprocError` variant — `UnmatchedEndIf`, `OrphanElse`, `OrphanElif`,
   `DoubleElse`, `ElifAfterElse`, `UnclosedIfAtEof`, and malformed directive
