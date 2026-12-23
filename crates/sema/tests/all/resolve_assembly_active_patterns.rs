@@ -373,3 +373,135 @@ fn multi_case_assembly_pattern_nullary_use_resolves() {
         }
     }
 }
+
+/// A recognizer reached with no source `open`, through an assembly-level
+/// `[<assembly: AutoOpen>]` — of a namespace whose `[<AutoOpen>]` module
+/// declares it (`ImplicitDivBy`), or of the declaring module itself
+/// (`DirectDivBy`) — splits its arguments as FCS does: `divisor` is a
+/// parameter naming the outer `let`, in the pattern and so in the arm. A tag
+/// two such surfaces supply (`ContestedDivBy`) is applied in the attributes'
+/// order, which is not modelled: it enters with no shape, and the names under
+/// it decline. Graded against FCS.
+#[test]
+fn a_recognizer_behind_an_assembly_auto_open_splits_as_fcs_does() {
+    use crate::common::{
+        ensure_active_pattern_autoopen_fixture_built, ensure_fsharp_core_dll, fixture_tree,
+        invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    };
+    use crate::unmodelled_contributor_grid::{env_of, fcs_at};
+
+    let fixture = ensure_active_pattern_autoopen_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    let src = "module Client\n\nlet divisor = 3\n\n\
+               let h n = match n with ImplicitDivBy divisor -> divisor | _ -> 0\n\n\
+               let g n = match n with DirectDivBy divisor -> divisor | _ -> 0\n\n\
+               let c n = match n with ContestedDivBy divisor -> divisor | _ -> 0\n";
+    let (_, written) = fixture_tree("ap_autoopen", &[("Client.fs", src)]);
+    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let fcs = parse_fcs_uses_project(&json, &written);
+    let uses = &fcs[0];
+    assert!(
+        uses.errors.is_empty(),
+        "the consumer checks: {:?}",
+        uses.errors
+    );
+
+    let outer = nth(src, "divisor", 0);
+    // FCS: every `divisor` under the three heads names the outer `let`.
+    for i in 1..=6 {
+        let u = fcs_at(uses, nth(src, "divisor", i))
+            .unwrap_or_else(|| panic!("FCS records `divisor` ({i})"));
+        let decl = u.decl.as_ref().expect("an in-project declaration");
+        assert_eq!(
+            (decl.start, decl.end),
+            (usize::from(outer.start()), usize::from(outer.end())),
+            "FCS reads `divisor` ({i}) as the outer value"
+        );
+    }
+
+    let rf = resolve(src, &env);
+    for i in 1..=4 {
+        let def = rf
+            .resolution_at(nth(src, "divisor", i))
+            .and_then(|res| rf.resolved_def(res))
+            .unwrap_or_else(|| panic!("`divisor` ({i}) commits"));
+        assert_eq!(def.range, outer, "`divisor` ({i}) names the outer `let`");
+    }
+    assert!(
+        rf.opaque_binders().contains(&nth(src, "divisor", 5)),
+        "the contested tag's argument is an opaque binder"
+    );
+    for i in [5, 6] {
+        let def = rf
+            .resolution_at(nth(src, "divisor", i))
+            .and_then(|res| rf.resolved_def(res));
+        assert!(def.is_none(), "`divisor` ({i}) declines, got {def:?}");
+    }
+}
+
+/// A tag beside a `[<Literal>]` of its name in the same auto-opened module,
+/// declared after it: in FCS's pattern table the literal is the later entry,
+/// a constant pattern, and an applied use is an error. The implicit seed
+/// cannot order the two, so the tag enters with no shape and `factor`
+/// declines rather than naming the outer value. (A soundness pin: the
+/// applied form is FCS-illegal.)
+#[test]
+fn a_recognizer_behind_an_assembly_auto_open_beside_its_literal_declines() {
+    use crate::common::{ensure_active_pattern_autoopen_fixture_built, ensure_fsharp_core_dll};
+    use crate::unmodelled_contributor_grid::env_of;
+
+    let fixture = ensure_active_pattern_autoopen_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    let src = "module Client\nlet factor = 4\n\
+               let f n = match n with LitShadow factor -> factor | _ -> 0\n";
+    let rf = resolve(src, &env);
+    assert_factor_declined(src, &rf, "a tag beside its literal");
+}
+
+/// A tag, then an exception of its name in the auto-opened module's
+/// `[<AutoOpen>]` child: FCS folds the child after the parent's values, so
+/// the exception holds the name and `factor` binds. The seed cannot order
+/// the two, so the tag enters with no shape and `factor` declines rather
+/// than naming the outer value.
+#[test]
+fn a_recognizer_behind_an_assembly_auto_open_beside_a_later_case_declines() {
+    use crate::common::{ensure_active_pattern_autoopen_fixture_built, ensure_fsharp_core_dll};
+    use crate::unmodelled_contributor_grid::env_of;
+
+    let fixture = ensure_active_pattern_autoopen_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    let src = "module Client\nlet factor = 4\n\
+               let f (e: exn) = match e with CaseShadow factor -> factor | _ -> 0\n";
+    let rf = resolve(src, &env);
+    assert_factor_declined(src, &rf, "a tag beside a later case");
+}
+
+/// A tag named like a union case of an implicitly opened surface: on its own
+/// namespace's surface (`UnionDivBy`, `type Shape` beside the `[<AutoOpen>]`
+/// module) or on another implicit surface (`CrossDivBy`, whose tag is in the
+/// module the manifest names). FCS folds the namespace's union cases before
+/// the modules' values, so the tag holds the name and `factor` is the outer
+/// value. The seed cannot order the two, so the tag enters with no shape,
+/// before the opaque case it would otherwise sit under, and `factor`
+/// declines rather than binding. (A soundness pin.)
+#[test]
+fn a_recognizer_behind_an_assembly_auto_open_beside_a_union_case_declines() {
+    use crate::common::{ensure_active_pattern_autoopen_fixture_built, ensure_fsharp_core_dll};
+    use crate::unmodelled_contributor_grid::env_of;
+
+    let fixture = ensure_active_pattern_autoopen_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    for head in ["UnionDivBy", "CrossDivBy"] {
+        let src = format!(
+            "module Client\nlet factor = 4\n\
+             let f n = match n with {head} factor -> factor | _ -> 0\n"
+        );
+        let rf = resolve(&src, &env);
+        assert_factor_declined(&src, &rf, head);
+    }
+}

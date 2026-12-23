@@ -303,8 +303,8 @@ type's slot is answered position-blind and name-keyed
 `crates/sema/tests/all/assembly_union_case_table.rs` grades every spelling against FCS
 (a pinned table, a recovered-input table, an implicit-collision table, and a generated
 shadower × placement × use grid). Still outstanding: the implicit namespaces' direct
-**exceptions** (`MatchFailureException`) and active-pattern tags (`KeyValue`), which stay
-unfolded.
+**exceptions** (`MatchFailureException`), which stay unfolded. Their `[<AutoOpen>]`
+modules' active-pattern tags (`KeyValue`) are seeded pattern-only (#108).
 
 ## 6. Why this before A4/S4
 
