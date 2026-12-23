@@ -343,7 +343,7 @@ fn escaped(s: &str, extra: impl Fn(u8) -> bool) -> String {
 mod reread_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
 
@@ -605,6 +605,168 @@ mod tests {
         }
     }
 
+    /// `name` spelt in a URI segment: each byte as it is where RFC 3986
+    /// allows that (a `pchar`: unreserved, a sub-delimiter, `:` or `@`),
+    /// else escaped (a `%` included, which is a literal one), and where
+    /// `escape` says so escaped anyway, in upper- or lower-case hex.
+    pub(crate) fn spelt(name: &[u8], escape: &[bool], upper: bool) -> String {
+        let pchar = |b: u8| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'-' | b'.'
+                        | b'_'
+                        | b'~'
+                        | b'!'
+                        | b'$'
+                        | b'&'
+                        | b'\''
+                        | b'('
+                        | b')'
+                        | b'*'
+                        | b'+'
+                        | b','
+                        | b';'
+                        | b'='
+                        | b':'
+                        | b'@'
+                )
+        };
+        name.iter()
+            .zip(escape.iter().copied().chain(std::iter::repeat(false)))
+            .map(|(&b, escape)| {
+                if !escape && pchar(b) {
+                    char::from(b).to_string()
+                } else if upper {
+                    format!("%{b:02X}")
+                } else {
+                    format!("%{b:02x}")
+                }
+            })
+            .collect()
+    }
+
+    /// A `file:` URI a client sends denotes one path component per segment,
+    /// each that segment decoded, or nothing when a segment decodes to a
+    /// byte no file name holds.
+    ///
+    /// The segments are `url`'s parse of the URI, which does WHATWG's
+    /// dot-segment removal; what this holds is the layer above it. The URI
+    /// is deserialised as the server reads it off the wire, and
+    /// `to_file_path` is `Ok` exactly when no segment decodes to a byte in
+    /// [`NOT_IN_A_NAME`] and `url` spells the path as `/` and the decoded
+    /// segments joined by `/` (a trailing empty segment, a trailing `/`); its
+    /// path is then spelt so, byte for byte, and holds no `.` or `..` name,
+    /// whatever dot segments the URI spells, however far they climb, and
+    /// however a separator is smuggled into a segment. `Ok` carries whether
+    /// it denotes a path.
+    #[cfg(unix)]
+    fn check_client_file_uri(s: &str) -> Result<bool, TestCaseError> {
+        let uri: Uri = serde_json::from_value(serde_json::Value::String(s.to_string()))
+            .expect("a file URI built from RFC 3986 segments is a URI");
+        let reference = url::Url::parse(s).expect("a URI is a URL");
+        let names: Vec<Vec<u8>> = reference
+            .path_segments()
+            .expect("a file URL has a path")
+            .map(decoded)
+            .collect();
+        let names_a_file = names
+            .iter()
+            .all(|name| !name.iter().any(|b| NOT_IN_A_NAME.contains(b)));
+        let joined: Vec<u8> = names.iter().fold(Vec::new(), |mut out, name| {
+            out.push(b'/');
+            out.extend_from_slice(name);
+            out
+        });
+        // `url`'s own spelling, which declines where it is not `joined`.
+        let by_url = reference.to_file_path().ok();
+        let url_joins = by_url
+            .as_ref()
+            .is_some_and(|p| p.as_os_str().as_encoded_bytes() == joined.as_slice());
+        let path = uri.to_file_path();
+        prop_assert_eq!(
+            path.is_ok(),
+            names_a_file && url_joins,
+            "{} gave {:?}",
+            s,
+            path
+        );
+        if let Ok(path) = &path {
+            let spelt = path.as_os_str().as_encoded_bytes();
+            prop_assert_eq!(spelt, joined.as_slice(), "{} denotes {:?}", s, path);
+            prop_assert!(!has_dot_name(path), "{} denotes {:?}", s, path);
+        }
+        Ok(path.is_ok())
+    }
+
+    /// The command that regenerates the `client_file_uri_names` census's
+    /// manifest.
+    #[cfg(unix)]
+    const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
+         uri::tests::every_hostile_name_in_a_file_uri_denotes_its_segments";
+
+    /// Every hostile file name (`borzoi_oracle_harness::hostile::name`), and
+    /// its twin, with each extension of [`server`](crate::server)'s
+    /// classifiers, spelt in a `file:` URI with every byte escaped and with
+    /// only the bytes RFC 3986 needs escaped, as the last segment, as a
+    /// directory followed by another name, and as a directory followed by
+    /// `..` and another name, holds to [`check_client_file_uri`]. The last
+    /// position reaches the decoding only for a name `url` keeps as a
+    /// segment there: WHATWG removes `name/..` as it parses, so for most
+    /// names it holds `url`'s dot-segment removal to the property.
+    #[cfg(unix)]
+    #[test]
+    fn every_hostile_name_in_a_file_uri_denotes_its_segments() {
+        use borzoi_oracle_harness::hostile::{coverage, name};
+        use std::collections::BTreeSet;
+        let census = coverage::open(file!(), "client_file_uri_names", &[]);
+        let mut failures = Vec::new();
+        for ext in [".fs", ".fsproj", ".dll", ".md"] {
+            let plain = name::Name {
+                parts: name::PLAIN,
+                twin: None,
+            };
+            let mut names = vec![(plain.render("Lib", ext), BTreeSet::new())];
+            for entry in name::alphabet().entries() {
+                if !entry.value.varies("Lib", ext) {
+                    continue;
+                }
+                let rendered = std::iter::once(entry.value.render("Lib", ext))
+                    .chain(entry.value.twin("Lib", ext));
+                names.extend(rendered.map(|r| (r, BTreeSet::from([entry.dimension]))));
+            }
+            for (name, dimensions) in names {
+                let bytes = name.bytes();
+                let mut outcome = None;
+                for segment in [
+                    spelt(bytes, &vec![true; bytes.len()], true),
+                    spelt(bytes, &[], false),
+                ] {
+                    for uri in [
+                        format!("file:///p/{segment}"),
+                        format!("file:///p/{segment}/B.fs"),
+                        format!("file:///p/{segment}/../B.fs"),
+                    ] {
+                        match check_client_file_uri(&uri) {
+                            Ok(denotes) => {
+                                outcome.get_or_insert(if denotes { "a path" } else { "refused" });
+                            }
+                            Err(failure) => failures.push(failure.to_string()),
+                        }
+                    }
+                }
+                census.reached(&dimensions, outcome.unwrap_or("failed"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} spellings fail:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+        census.finish(REGENERATE);
+    }
+
     /// The bytes no file name holds.
     const NOT_IN_A_NAME: &[u8] = b"/\0";
 
@@ -619,10 +781,6 @@ mod tests {
     /// keeps from `..`); `%XX` of any byte, a [`BOUNDARY_BYTES`] one more
     /// often, its hex digits in either case; or that escape escaped again
     /// (`%252F`), which names a file holding the escape's text.
-    ///
-    /// The file's row in the hostile library's table is `pending 3`: drawing
-    /// `hostile::name` here belongs to the library's level-3 retrofit
-    /// (#1286).
     fn segment_piece() -> impl Strategy<Value = String> {
         let byte = prop_oneof![prop::sample::select(BOUNDARY_BYTES), any::<u8>()];
         let escape = (byte, any::<bool>()).prop_map(|(byte, upper)| {
@@ -747,25 +905,34 @@ mod tests {
     }
 
     proptest! {
-        /// A `file:` URI a client sends denotes one path component per
-        /// segment, each that segment decoded, or nothing when a segment
-        /// decodes to a byte no file name holds.
-        ///
-        /// The segments are `url`'s parse of the URI, which does WHATWG's
-        /// dot-segment removal; what this holds is the layer above it. The
-        /// URI is deserialised as the server reads it off the wire, and
-        /// `to_file_path` is `Ok` exactly when no segment decodes to a byte
-        /// in [`NOT_IN_A_NAME`] and `url` spells the path as `/` and the
-        /// decoded segments joined by `/` (a trailing empty segment, a
-        /// trailing `/`); its path is then spelt so, byte for byte, and holds
-        /// no `.` or `..` name, whatever dot segments the URI spells, however
-        /// far they climb, and however a separator is smuggled into a segment.
+        /// [`check_client_file_uri`] over generated URIs: segments of
+        /// [`uri_segment`], one of which, in one case in
+        /// `hostile::RATE`, is a hostile file name
+        /// (`borzoi_oracle_harness::hostile::name`, or its twin) spelt with
+        /// the escapes [`spelt`] chooses.
         #[cfg(unix)]
         #[test]
         fn client_file_uri_denotes_one_component_per_segment(
-            segments in prop::collection::vec(uri_segment(), 1..8),
+            mut segments in prop::collection::vec(uri_segment(), 1..8),
             trailing_slash in any::<bool>(),
+            hostile in (any::<u64>(), any::<usize>(), any::<bool>(), any::<bool>(), any::<u64>()),
         ) {
+            use borzoi_oracle_harness::hostile::{self, name};
+            let (entropy, at, twin, upper, escapes) = hostile;
+            if hostile::mixes(entropy) {
+                let entry = name::alphabet().pick(entropy);
+                let rendered = entry.value.render("Lib", ".fs");
+                let rendered = if twin {
+                    entry.value.twin("Lib", ".fs").unwrap_or(rendered)
+                } else {
+                    rendered
+                };
+                let bytes = rendered.bytes();
+                let escape: Vec<bool> =
+                    (0..bytes.len()).map(|i| escapes >> (i % 64) & 1 == 1).collect();
+                let at = at % segments.len();
+                segments[at] = spelt(bytes, &escape, upper);
+            }
             let mut s = segments.iter().fold(String::from("file://"), |mut s, segment| {
                 s.push('/');
                 s.push_str(segment);
@@ -774,34 +941,7 @@ mod tests {
             if trailing_slash {
                 s.push('/');
             }
-            let uri: Uri = serde_json::from_value(serde_json::Value::String(s.clone()))
-                .expect("a file URI built from RFC 3986 segments is a URI");
-            let reference = url::Url::parse(&s).expect("a URI is a URL");
-            let names: Vec<Vec<u8>> = reference
-                .path_segments()
-                .expect("a file URL has a path")
-                .map(decoded)
-                .collect();
-            let names_a_file = names
-                .iter()
-                .all(|name| !name.iter().any(|b| NOT_IN_A_NAME.contains(b)));
-            let joined: Vec<u8> = names.iter().fold(Vec::new(), |mut out, name| {
-                out.push(b'/');
-                out.extend_from_slice(name);
-                out
-            });
-            // `url`'s own spelling, which declines where it is not `joined`.
-            let by_url = reference.to_file_path().ok();
-            let url_joins = by_url
-                .as_ref()
-                .is_some_and(|p| p.as_os_str().as_encoded_bytes() == joined.as_slice());
-            let path = uri.to_file_path();
-            prop_assert_eq!(path.is_ok(), names_a_file && url_joins, "{} gave {:?}", s, path);
-            if let Ok(path) = path {
-                let spelt = path.as_os_str().as_encoded_bytes();
-                prop_assert_eq!(spelt, joined.as_slice(), "{} denotes {:?}", s, path);
-                prop_assert!(!has_dot_name(&path), "{} denotes {:?}", s, path);
-            }
+            check_client_file_uri(&s)?;
         }
 
         /// Any absolute path has a URI, and it decodes to the path `url`
