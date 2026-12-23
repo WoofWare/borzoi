@@ -259,13 +259,13 @@ impl<'a> Resolver<'a> {
                         id: item_id,
                         def: super::model::ExportDef::Own(id),
                         case: None,
-                        // Own `let private` modifier narrows to the value's own
+                        // The name's own `private` narrows to the value's own
                         // container; otherwise it inherits any `private` enclosing
                         // module (see `export_access_root_len` / `access_floor`).
                         // This keeps the collapse recovery from committing an
                         // inaccessible value to an outside `open`.
                         access_root_len: self.export_access_root_len(
-                            super::decls::header_is_private(binding.syntax()),
+                            super::decls::bound_name_is_private(binding.syntax(), range),
                         ),
                         repr_access_root: None,
                         attributed,

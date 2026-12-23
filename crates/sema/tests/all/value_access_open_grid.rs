@@ -13,7 +13,9 @@
 //!   the enclosing module, from a sibling module of the same file, and from a
 //!   descendant and an unrelated namespace in the same file and in a later
 //!   file, each through an `open` of its module, a qualified path, a bare name
-//!   with no `open`, and an `open` of the enclosing namespace.
+//!   with no `open`, and an `open` of the enclosing namespace. The same sites
+//!   grade a `secret` bound inside a pattern, whose own modifier decides its
+//!   accessibility and no other name's does.
 //! - **Type contestants.** A constructible type `X` under each accessibility
 //!   next to an `[<AutoOpen>]` module's value `X`, in every file and block
 //!   order, referenced bare from the namespace, a descendant and an unrelated
@@ -31,7 +33,7 @@
 //! and a site FCS leaves unbound must not commit.
 
 use crate::common::use_grade::{
-    FcsVerdict, FileBuilder, Graded, OurVerdict, Site, assert_sound_and_live, grade,
+    FcsVerdict, FileBuilder, Graded, OurVerdict, Site, agrees, assert_sound_and_live, grade,
 };
 
 // ---- the value half ---------------------------------------------------------
@@ -174,19 +176,49 @@ fn sibling_sites(
     }
 }
 
+/// How the binding of `secret` spells it: the text around the name with its
+/// modifier, which stands at the `@`. F# reads a modifier before any name of a
+/// pattern, and it is that name's alone.
+const PATTERNS: &[&str] = &[
+    "let (@) = 1",
+    "let @, t = 1, 0",
+    "let t, @ = 0, 1",
+    "let (t, @), u = (0, 1), 2",
+    "let (@ : int) = 1",
+    "let (t, (@ : int)) = 0, 1",
+    "let struct (t, @) = struct (0, 1)",
+    "let @ :: t = [ 1 ]",
+    "let t :: @ = [ 1 ]",
+    "let [ t; @ ] = [ 0; 1 ]",
+    "let (@ as t) = 1",
+    "let (Some (@)) = Some 1",
+    "let (@ & t) = 1",
+    "let (0, @ | @, _) = 0, 1",
+    "let (0, @ | secret, _) = 0, 1",
+    "let (0, secret | @, _) = 0, 1",
+];
+
+/// Patterns whose modifier is before a name other than `secret`, which it says
+/// nothing of; the modifier is each of [`Access::ALL`].
+const OTHERS_MODIFIED: &[&str] = &[
+    "let @t, secret = 0, 1",
+    "let secret, @t = 1, 0",
+    "let (@t :: secret) = [ 1 ]",
+    "let (secret as t), @u = 1, 0",
+];
+
 /// One value cell: its definitions and same-file sites appended to `defs`, its
-/// later-file sites to `later`.
+/// later-file sites to `later`. `binding` declares `secret`.
 fn value_cell(
     i: usize,
-    access: Access,
+    label: &str,
+    binding: &str,
     container: Container,
     defs: &mut FileBuilder,
     later: &mut FileBuilder,
     sites: &mut Vec<Site>,
 ) {
     let ns = format!("N{i}");
-    let label = format!("{}/{}", container.tag(), access.tag());
-    let acc = access.keyword();
     defs.line(&format!("namespace {ns}"));
     defs.line("");
     match container {
@@ -199,7 +231,7 @@ fn value_cell(
                 "module {}A =",
                 if private { "private " } else { "" }
             ));
-            defs.line(&format!("    let {acc}secret = 1"));
+            defs.line(&format!("    {binding}"));
             defs.probe(
                 "    let inside = secret",
                 "secret",
@@ -217,7 +249,7 @@ fn value_cell(
                 "    module {}B =",
                 if private { "private " } else { "" }
             ));
-            defs.line(&format!("        let {acc}secret = 1"));
+            defs.line(&format!("        {binding}"));
             defs.probe(
                 "        let inside = secret",
                 "secret",
@@ -580,7 +612,11 @@ fn value_accessibility_through_open_agrees_with_fcs() {
     let mut i = 0;
     for container in Container::ALL {
         for access in Access::ALL {
-            value_cell(i, access, container, &mut defs, &mut later, &mut sites);
+            let label = format!("{}/{}", container.tag(), access.tag());
+            let binding = format!("let {}secret = 1", access.keyword());
+            value_cell(
+                i, &label, &binding, container, &mut defs, &mut later, &mut sites,
+            );
             i += 1;
         }
     }
@@ -604,6 +640,58 @@ fn value_accessibility_through_open_agrees_with_fcs() {
         "no later-file site agreed on a first-file declaration"
     );
     assert_sound_and_live("value", &graded, &[], &[]);
+}
+
+/// A name a pattern binds is as accessible as the modifier before it says, and
+/// no other name's modifier says anything of it.
+#[test]
+fn a_pattern_names_own_modifier_agrees_with_fcs() {
+    let mut defs = FileBuilder::new(0);
+    let mut later = FileBuilder::new(1);
+    let mut sites = Vec::new();
+    let mut i = 0;
+    let named = PATTERNS.iter().map(|p| (*p, "secret"));
+    let others = OTHERS_MODIFIED.iter().map(|p| (*p, ""));
+    for (pattern, name) in named.chain(others) {
+        for access in Access::ALL {
+            let binding = pattern.replace('@', &format!("{}{name}", access.keyword()));
+            for container in [Container::Mod, Container::AutoOpen, Container::Nested] {
+                let label = format!("{}/`{binding}`", container.tag());
+                value_cell(
+                    i, &label, &binding, container, &mut defs, &mut later, &mut sites,
+                );
+                i += 1;
+            }
+        }
+    }
+    let graded = grade(
+        "vaog",
+        &[("defs.fs", defs.text), ("later.fs", later.text)],
+        &sites,
+    );
+    let count = |p: &dyn Fn(&Graded) -> bool| graded.iter().filter(|g| p(g)).count();
+    assert!(count(&|g| matches!(g.fcs, FcsVerdict::Inaccessible)) > 0);
+    assert!(count(&|g| matches!(g.fcs, FcsVerdict::Resolved(..))) > 0);
+    // A modifier before another name costs `secret` no answer that the pattern
+    // without one gives.
+    let declined: Vec<String> = OTHERS_MODIFIED
+        .iter()
+        .flat_map(|pattern| {
+            let spelled = |access: Access| pattern.replace('@', access.keyword());
+            let plain = spelled(Access::None);
+            Access::ALL.map(|access| (plain.clone(), spelled(access)))
+        })
+        .flat_map(|(plain, modified)| {
+            graded
+                .iter()
+                .filter(|g| g.label.contains(&format!("`{plain}`")) && agrees(g))
+                .map(|g| g.label.replace(&plain, &modified))
+                .collect::<Vec<_>>()
+        })
+        .filter(|label| !graded.iter().any(|g| g.label == *label && agrees(g)))
+        .collect();
+    assert!(declined.is_empty(), "declined: {declined:#?}");
+    assert_sound_and_live("pattern", &graded, &[], &[]);
 }
 
 #[test]
