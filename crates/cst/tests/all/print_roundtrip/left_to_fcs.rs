@@ -908,7 +908,6 @@ fn decl_refusal_row(r: &DeclRefusal) -> (&'static str, Decline) {
         DeclRefusal::CaseNamedAsTester(_) => ("CaseNamedAsTester", refused),
         DeclRefusal::FieldNamedAsGenerated(_) => ("FieldNamedAsGenerated in a union case", refused),
         DeclRefusal::UnmodelledName(_) => ("UnmodelledName: op_", refused),
-        DeclRefusal::RenamesSeveralValues => ("RenamesSeveralValues", refused),
     }
 }
 
@@ -929,7 +928,6 @@ fn every_decl_refusal() -> Vec<DeclRefusal> {
         DeclRefusal::CaseNamedAsTester(ident()),
         DeclRefusal::FieldNamedAsGenerated(ident()),
         DeclRefusal::UnmodelledName(ident()),
-        DeclRefusal::RenamesSeveralValues,
     ]
 }
 

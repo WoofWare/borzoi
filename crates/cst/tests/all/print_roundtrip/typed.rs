@@ -3198,11 +3198,8 @@ fn binding<V: Version>(
             head_and_body(scope).prop_filter_map(
                 "CompiledName on a binding of several values",
                 move |(head, body, vs)| {
-                    compiled_name_fits(&attributes, &head).then(|| {
-                        let b = Binding::new(attributes.clone(), is_inline, head, body)
-                            .expect(OWN_RULE);
-                        (b, vs)
-                    })
+                    compiled_name_fits(&attributes, &head)
+                        .then(|| (Binding::new(attributes.clone(), is_inline, head, body), vs))
                 },
             )
         })
