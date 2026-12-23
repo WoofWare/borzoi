@@ -8041,10 +8041,36 @@ let private respondGraphCheck (checker: FSharpChecker) (root: JsonElement) =
     finally
         release ()
 
+/// A defect a test plants to show it would catch one
+/// (`crates/sema/tests/all/referenced_oracle.rs`), named by
+/// `BORZOI_FCS_DUMP_PLANT` when `uses-project-graph-batch` starts. Nothing
+/// else sets it.
+type private PlantedDefect =
+    /// Unset or empty: none.
+    | NoPlant
+    /// `referenced-cache`: the `referenced` op answers a target id it
+    /// answered before from that earlier answer, a cache that crosses
+    /// requests.
+    | ReferencedCache
+    /// `compile-refusal`: the `compile` op records a refusal
+    /// ([`fcsRefusals`]) once the compiler returns, as one FCS swallowed and
+    /// went on from would be.
+    | CompileRefusal
+
+/// The [`PlantedDefect`] `BORZOI_FCS_DUMP_PLANT` names; any other value
+/// fails.
+let private plantedDefect () : PlantedDefect =
+    match Environment.GetEnvironmentVariable "BORZOI_FCS_DUMP_PLANT" with
+    | null
+    | "" -> NoPlant
+    | "referenced-cache" -> ReferencedCache
+    | "compile-refusal" -> CompileRefusal
+    | other -> failwithf "BORZOI_FCS_DUMP_PLANT=%s names no defect this oracle plants" other
+
 /// A `compile` request's response: `{ op, project, outDir }`. The project's
 /// references must all be DLLs; FCS's compiler builds it on [`graphArgv`]'s
 /// argument vector, writing `<outDir>/<assemblyName>.dll`.
-let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
+let private respondGraphCompile (planted: PlantedDefect) (checker: FSharpChecker) (root: JsonElement) =
     let fields = strictObject "request" [ "op"; "project"; "outDir" ] root
     let p = parseGraphProject (required "request" "project" fields)
     let outDir = absolutePath "outDir" (required "request" "outDir" fields)
@@ -8079,6 +8105,8 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
     let diagnostics, failure =
         checker.Compile(Array.append [| "fsc.exe" |] argv, userOpName = "fcs-dump-graph-compile")
         |> Async.RunSynchronously
+    if planted = CompileRefusal then
+        fcsRefusals.Add "a refusal planted after the compile (BORZOI_FCS_DUMP_PLANT=compile-refusal)"
     if p.Sources |> Array.map digestOf <> checkedText then
         failwithf "project %s: a source changed between the check and the compile" p.Id
     // A source error comes back as diagnostics *and* an exception; only an
@@ -8117,6 +8145,12 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
         match staged with
         | null -> null
         | dll ->
+            // A compile during which FCS was refused a file is not the
+            // compile asked for, so it replaces nothing; [`writeAnswer`]
+            // refuses the answer too, and clears the checkers.
+            match fcsRefusal () with
+            | Some message -> failwith message
+            | None -> ()
             let final = Path.Combine(outDir, p.AssemblyName + ".dll")
             File.Move(dll, final, true)
             final
@@ -10055,18 +10089,6 @@ let private respondGraphReferenced (checker: FSharpChecker) (root: JsonElement) 
     finally
         release ()
 
-/// A defect a test plants to show it would catch one
-/// (`crates/sema/tests/all/referenced_oracle.rs`): with
-/// `BORZOI_FCS_DUMP_PLANT=referenced-cache` set when the batch starts, the
-/// `referenced` op answers a target id it answered before from that earlier
-/// answer, a cache that crosses requests. Nothing else sets it.
-let private plantedReferencedCache () : bool =
-    match Environment.GetEnvironmentVariable "BORZOI_FCS_DUMP_PLANT" with
-    | null
-    | "" -> false
-    | "referenced-cache" -> true
-    | other -> failwithf "BORZOI_FCS_DUMP_PLANT=%s names no defect this oracle plants" other
-
 /// `uses-project-graph-batch`: one JSON request per stdin line, one compact
 /// response per stdout line.
 ///
@@ -10094,7 +10116,7 @@ let private plantedReferencedCache () : bool =
 let private usesProjectGraphBatchCore () =
     let checker = projectChecker ()
     let compact = buildOptionsCompact ()
-    let planted = plantedReferencedCache ()
+    let planted = plantedDefect ()
     let plantedAnswers = System.Collections.Generic.Dictionary<string, string>()
     let respond (line: string) : string =
         try
@@ -10117,7 +10139,7 @@ let private usesProjectGraphBatchCore () =
             checker.InvalidateAll()
             match op with
             | "check" -> JsonSerializer.Serialize(respondGraphCheck checker root, compact)
-            | "compile" -> JsonSerializer.Serialize(respondGraphCompile checker root, compact)
+            | "compile" -> JsonSerializer.Serialize(respondGraphCompile planted checker root, compact)
             | "referenced" ->
                 let answer () =
                     try
@@ -10129,7 +10151,7 @@ let private usesProjectGraphBatchCore () =
                     | true, v when v.ValueKind = JsonValueKind.String -> v.GetString() |> Option.ofObj
                     | _ -> None
                 match key with
-                | Some key when planted ->
+                | Some key when planted = ReferencedCache ->
                     match plantedAnswers.TryGetValue key with
                     | true, earlier -> earlier
                     | false, _ ->
