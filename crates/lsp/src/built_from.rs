@@ -29,6 +29,19 @@
 //! names), and so is one whose name is not an absolute path, one that exists
 //! but cannot be read, and one gone with its directory.
 //!
+//! **A new commit alone** changes nothing: a build's generated
+//! `obj/…/<Name>.AssemblyInfo.fs` names the commit it was built from in its
+//! `AssemblyInformationalVersionAttribute` string, so a build of the same
+//! sources at another commit rewrites it. Such a file (a recorded source
+//! under the project's `obj` directory, by real path, whose name ends
+//! `.AssemblyInfo.fs`) counts as unchanged when putting the DLL's own
+//! informational version in place of the one string on its one line naming
+//! that attribute gives the recorded checksum: the checksum then proves the
+//! version string is the only difference, and no answer reads it. Any other
+//! difference counts, as does a file with no such line, or more than one, a
+//! line holding other than one string, or a string holding a backslash (an
+//! escape, which can carry the string past its closing quote).
+//!
 //! An open buffer path-equal to a recorded source
 //! ([`crate::vfs::Vfs::path_buffer`]) stands for the file: it matches when
 //! its text, with or without a UTF-8 byte-order mark, hashes to the
@@ -51,8 +64,14 @@ pub enum BuildReading {
     /// beside it, one of another build, or one that does not parse.
     NoDebugFile,
     /// The debug file's recorded sources that have a checksum and an
-    /// absolute name, in its `Document` table's order.
-    Recorded(Vec<RecordedSource>),
+    /// absolute name, in its `Document` table's order, and the DLL's
+    /// informational version, read only where a generated `AssemblyInfo.fs`
+    /// differs on disk (`None` there when the DLL names none or cannot be
+    /// read as an assembly).
+    Recorded {
+        sources: Vec<RecordedSource>,
+        informational_version: Option<String>,
+    },
 }
 
 /// A recorded source, as [`read_build`] found it.
@@ -66,6 +85,12 @@ pub struct RecordedSource {
     pub in_project: bool,
     /// What lies at the path now.
     pub disk: OnDisk,
+    /// Whether it is the build's generated `AssemblyInfo.fs`: under the
+    /// project's `obj` directory by real path, named `*.AssemblyInfo.fs`.
+    pub assembly_info: bool,
+    /// Its bytes on disk, kept for an `assembly_info` source whose bytes
+    /// differ from the recorded ones, and for no other.
+    pub differing_bytes: Option<Vec<u8>>,
 }
 
 /// What lies at a recorded source's path now.
@@ -128,16 +153,33 @@ pub fn read_build(observer: &Observer, dll: &Path, project_dir: &Path) -> BuildR
         }
     }
     let project_real = observed::canonicalize(observer, project_dir).ok();
-    let sources = documents
+    let sources: Vec<RecordedSource> = documents
         .into_iter()
         .filter(|(path, _)| path.is_absolute())
         .map(|(path, checksum)| {
+            let real = real_path(observer, &path);
+            let in_project = project_real
+                .as_deref()
+                .is_some_and(|project| real.as_ref().is_some_and(|real| real.starts_with(project)));
+            let assembly_info = project_real.as_deref().is_some_and(|project| {
+                real.as_ref().is_some_and(|real| {
+                    real.starts_with(project.join("obj"))
+                        && real
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.ends_with(".AssemblyInfo.fs"))
+                })
+            });
+            let mut differing_bytes = None;
             let disk = match observed::read_stamped(observer, &path) {
                 Ok(bytes) => {
                     let utf8 = is_utf8(&bytes);
                     if checksum.is_checksum_of(&bytes) {
                         OnDisk::Same { utf8 }
                     } else {
+                        if assembly_info {
+                            differing_bytes = Some(bytes);
+                        }
                         OnDisk::Other { utf8 }
                     }
                 }
@@ -149,18 +191,69 @@ pub fn read_build(observer: &Observer, dll: &Path, project_dir: &Path) -> BuildR
                 }
                 Err(_) => OnDisk::Unreadable,
             };
-            let in_project = project_real.as_deref().is_some_and(|project| {
-                real_path(observer, &path).is_some_and(|real| real.starts_with(project))
-            });
             RecordedSource {
                 path,
                 checksum,
                 in_project,
                 disk,
+                assembly_info,
+                differing_bytes,
             }
         })
         .collect();
-    BuildReading::Recorded(sources)
+    let informational_version = sources
+        .iter()
+        .any(|source| source.differing_bytes.is_some())
+        .then(|| {
+            borzoi_assembly::Ecma335Assembly::parse(&dll_bytes)
+                .ok()?
+                .informational_version()
+                .ok()?
+        })
+        .flatten();
+    BuildReading::Recorded {
+        sources,
+        informational_version,
+    }
+}
+
+/// Whether `bytes` hash to `checksum` once the one string on their one line
+/// naming `AssemblyInformationalVersionAttribute` holds `version`: that is,
+/// whether that string is all they differ in from the recorded bytes.
+fn only_the_version_differs(bytes: &[u8], version: &str, checksum: &SourceChecksum) -> bool {
+    const ATTRIBUTE: &[u8] = b"AssemblyInformationalVersionAttribute";
+    let lines: Vec<&[u8]> = bytes.split_inclusive(|&b| b == b'\n').collect();
+    let mut naming = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.windows(ATTRIBUTE.len()).any(|w| w == ATTRIBUTE));
+    let (Some((at, line)), None) = (naming.next(), naming.next()) else {
+        return false;
+    };
+    let quotes: Vec<usize> = line
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'"')
+        .map(|(i, _)| i)
+        .collect();
+    let [open, close] = quotes[..] else {
+        return false;
+    };
+    // A backslash in the string is an escape to F#, which can carry the
+    // string past the quote that closes it bytewise: the bytes outside it
+    // would then be source of another meaning.
+    if line[open + 1..close].contains(&b'\\') {
+        return false;
+    }
+    let rewritten = [
+        lines[..at].concat().as_slice(),
+        &line[..=open],
+        version.as_bytes(),
+        &line[close..],
+        lines[at + 1..].concat().as_slice(),
+    ]
+    .concat();
+    checksum.is_checksum_of(&rewritten)
 }
 
 /// `path`'s real path: that of its deepest ancestor that resolves (itself,
@@ -184,8 +277,20 @@ pub fn freshness<'a>(
     reading: &BuildReading,
     buffer: impl Fn(&Path) -> Option<&'a str>,
 ) -> Freshness {
-    let BuildReading::Recorded(sources) = reading else {
+    let BuildReading::Recorded {
+        sources,
+        informational_version,
+    } = reading
+    else {
         return Freshness::NoEvidence;
+    };
+    // Whether `bytes`, standing for an `AssemblyInfo.fs`, differ from the
+    // recorded ones in the version string alone.
+    let new_commit = |source: &RecordedSource, bytes: &[u8]| {
+        source.assembly_info
+            && informational_version
+                .as_deref()
+                .is_some_and(|version| only_the_version_differs(bytes, version, &source.checksum))
     };
     if !sources.iter().any(|source| source.in_project) {
         return Freshness::NoEvidence;
@@ -202,11 +307,16 @@ pub fn freshness<'a>(
         {
             let bytes = text.as_bytes();
             let marked = [BOM, bytes].concat();
-            return !(source.checksum.is_checksum_of(bytes)
-                || source.checksum.is_checksum_of(&marked));
+            return ![bytes, marked.as_slice()]
+                .into_iter()
+                .any(|bytes| source.checksum.is_checksum_of(bytes) || new_commit(source, bytes));
         }
         match source.disk {
-            OnDisk::Other { .. } | OnDisk::Absent => true,
+            OnDisk::Other { .. } => !source
+                .differing_bytes
+                .as_deref()
+                .is_some_and(|bytes| new_commit(source, bytes)),
+            OnDisk::Absent => true,
             OnDisk::Same { .. } | OnDisk::AbsentWithDirectory | OnDisk::Unreadable => false,
         }
     });
@@ -409,6 +519,194 @@ mod tests {
             answer(&f.project, &dll, &HashMap::new()),
             Freshness::NoEvidence
         );
+    }
+
+    /// A generated `AssemblyInfo.fs` naming `version` and `file_version`.
+    fn assembly_info(version: &str, file_version: &str) -> Vec<u8> {
+        format!(
+            "// <auto-generated>\n//     Generated by the FSharp WriteCodeFragment class.\n\
+             // </auto-generated>\nnamespace FSharp\n\nopen System\nopen System.Reflection\n\n\n\
+             [<assembly: System.Reflection.AssemblyCompanyAttribute(\"Lib\")>]\n\
+             [<assembly: System.Reflection.AssemblyFileVersionAttribute(\"{file_version}\")>]\n\
+             [<assembly: System.Reflection.AssemblyInformationalVersionAttribute(\"{version}\")>]\n\
+             [<assembly: System.Reflection.AssemblyVersionAttribute(\"1.0.0.0\")>]\n\
+             do()\n\n"
+        )
+        .into_bytes()
+    }
+
+    /// The answer for a build that recorded `recorded` as its generated
+    /// `AssemblyInfo.fs` at `relative` under the project, which now holds
+    /// `now`, beside a DLL whose informational version is `version`.
+    fn assembly_info_answer(
+        relative: &str,
+        recorded: &[u8],
+        now: &[u8],
+        version: &str,
+    ) -> Freshness {
+        let f = fixture();
+        let path = f.project.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, now).unwrap();
+        let dll = write_build(&f.project, &[recorded_doc(&path, recorded)], ID);
+        let mut reading = read_build(&Observer::new(), &dll, &f.project);
+        // The minimal PE names no version: the DLL's is handed in.
+        if let BuildReading::Recorded {
+            informational_version,
+            ..
+        } = &mut reading
+        {
+            *informational_version = Some(version.to_string());
+        }
+        freshness(&reading, |_| None)
+    }
+
+    fn recorded_doc(path: &Path, bytes: &[u8]) -> WrittenDocument {
+        recorded(path, bytes)
+    }
+
+    const INFO: &str = "obj/Debug/net10.0/Lib.AssemblyInfo.fs";
+
+    #[test]
+    fn a_new_commit_alone_leaves_a_library_unchanged() {
+        let recorded = assembly_info("1.0.0+aaaa", "1.0.0.0");
+        let now = assembly_info("1.0.0+bbbb", "1.0.0.0");
+        assert_eq!(
+            assembly_info_answer(INFO, &recorded, &now, "1.0.0+aaaa"),
+            Freshness::Unchanged
+        );
+        // The DLL's version is the reference: another one proves nothing.
+        assert!(matches!(
+            assembly_info_answer(INFO, &recorded, &now, "1.0.0+cccc"),
+            Freshness::Changed(_)
+        ));
+        // A second attribute changed too.
+        // A backslash ending the new string escapes its closing quote.
+        let escaped = assembly_info("1.0.0+aaa\\", "1.0.0.0");
+        assert!(matches!(
+            assembly_info_answer(INFO, &recorded, &escaped, "1.0.0+aaaa"),
+            Freshness::Changed(_)
+        ));
+        let both = assembly_info("1.0.0+bbbb", "2.0.0.0");
+        assert!(matches!(
+            assembly_info_answer(INFO, &recorded, &both, "1.0.0+aaaa"),
+            Freshness::Changed(_)
+        ));
+        // The same file outside `obj`, or under another name, is a source
+        // like any other.
+        assert!(matches!(
+            assembly_info_answer("Lib.AssemblyInfo.fs", &recorded, &now, "1.0.0+aaaa"),
+            Freshness::Changed(_)
+        ));
+        assert!(matches!(
+            assembly_info_answer("obj/Debug/net10.0/Info.fs", &recorded, &now, "1.0.0+aaaa"),
+            Freshness::Changed(_)
+        ));
+        // A second line naming the attribute, or the line holding a second
+        // string, in the recorded file and the new one alike: the rule
+        // reads one string on one line, or nothing.
+        let comment = b"// AssemblyInformationalVersionAttribute\n";
+        assert!(matches!(
+            assembly_info_answer(
+                INFO,
+                &[recorded.as_slice(), comment].concat(),
+                &[now.as_slice(), comment].concat(),
+                "1.0.0+aaaa"
+            ),
+            Freshness::Changed(_)
+        ));
+        let second_string = |info: &[u8]| {
+            String::from_utf8(info.to_vec())
+                .unwrap()
+                .replace(
+                    "\")>]\n[<assembly: System.Reflection.AssemblyVersion",
+                    "\")>] // \"x\"\n[<assembly: System.Reflection.AssemblyVersion",
+                )
+                .into_bytes()
+        };
+        assert_ne!(second_string(&now), now, "the second string is written");
+        assert!(matches!(
+            assembly_info_answer(
+                INFO,
+                &second_string(&recorded),
+                &second_string(&now),
+                "1.0.0+aaaa"
+            ),
+            Freshness::Changed(_)
+        ));
+    }
+
+    #[test]
+    fn a_new_commit_in_a_buffer_of_another_source_is_a_change() {
+        // A source that is not the generated file, holding the same text,
+        // edited in a buffer in its version string alone.
+        let f = fixture();
+        let path = f.project.join("Info.fs");
+        let recorded = assembly_info("1.0.0+aaaa", "1.0.0.0");
+        std::fs::write(&path, &recorded).unwrap();
+        let dll = write_build(&f.project, &[recorded_doc(&path, &recorded)], ID);
+        let mut reading = read_build(&Observer::new(), &dll, &f.project);
+        if let BuildReading::Recorded {
+            informational_version,
+            ..
+        } = &mut reading
+        {
+            *informational_version = Some("1.0.0+aaaa".to_string());
+        }
+        let buffer = String::from_utf8(assembly_info("1.0.0+bbbb", "1.0.0.0")).unwrap();
+        assert_eq!(
+            freshness(&reading, |p| (p == path).then_some(buffer.as_str())),
+            Freshness::Changed(path.clone())
+        );
+    }
+
+    proptest! {
+        #![proptest_config(Config { cases: 512, failure_persistence: None, ..Config::default() })]
+
+        /// Any one-byte change to a generated `AssemblyInfo.fs` but in its
+        /// version string stays a change, whichever commit it names.
+        #[test]
+        fn any_other_change_to_assembly_info_is_a_change(
+            at in any::<proptest::sample::Index>(),
+            byte in any::<u8>(),
+            new_commit in any::<bool>(),
+        ) {
+            let recorded = assembly_info("1.0.0+aaaa", "1.0.0.0");
+            let mut now = assembly_info(if new_commit { "1.0.0+bbbb" } else { "1.0.0+aaaa" }, "1.0.0.0");
+            let version = now
+                .windows(b"1.0.0+".len())
+                .position(|w| w == b"1.0.0+")
+                .expect("the version string");
+            let version = version..version + "1.0.0+aaaa".len();
+            let at = at.index(now.len());
+            prop_assume!(!version.contains(&at) && now[at] != byte);
+            now[at] = byte;
+            prop_assert!(matches!(
+                assembly_info_answer(INFO, &recorded, &now, "1.0.0+aaaa"),
+                Freshness::Changed(_)
+            ));
+        }
+
+        /// A quote, a line break or a backslash written into the version
+        /// string, at any place in it, is a change: each moves where the
+        /// string ends.
+        #[test]
+        fn a_string_breaking_byte_in_the_version_is_a_change(
+            at in any::<proptest::sample::Index>(),
+            byte in proptest::sample::select(vec![b'"', b'\n', b'\\']),
+        ) {
+            let recorded = assembly_info("1.0.0+aaaa", "1.0.0.0");
+            let mut now = assembly_info("1.0.0+bbbb", "1.0.0.0");
+            let start = now
+                .windows(b"1.0.0+".len())
+                .position(|w| w == b"1.0.0+")
+                .expect("the version string");
+            now[start + at.index("1.0.0+bbbb".len())] = byte;
+            prop_assert!(matches!(
+                assembly_info_answer(INFO, &recorded, &now, "1.0.0+aaaa"),
+                Freshness::Changed(_)
+            ));
+        }
     }
 
     /// What a source's file holds when the build records it.
