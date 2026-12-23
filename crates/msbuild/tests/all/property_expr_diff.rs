@@ -1510,6 +1510,119 @@ fn assert_calls_with_are_msbuilds(
     exact
 }
 
+/// `ToUpperInvariant` over every receiver of up to three of a letter in each
+/// case, a digit, punctuation and an escape. Every ASCII one commits, and one
+/// holding a letter whose upper case .NET takes from its own table (`é`), or
+/// that has none (`ß`, `ı`), is MSBuild's or declines.
+#[test]
+fn to_upper_invariant_over_every_short_receiver_is_msbuilds() {
+    let calls = |pieces: &[&str]| -> Vec<(String, Vec<(String, String)>)> {
+        strings_of(pieces, 3)
+            .into_iter()
+            .flat_map(|receiver| {
+                [
+                    "$(P.ToUpperInvariant())",
+                    "$(P.toupperinvariant())",
+                    "$(P.ToUpperInvariant().Contains('A'))",
+                ]
+                .map(|call| (call.to_string(), props(&[("P", &receiver)])))
+            })
+            .collect()
+    };
+    let ascii = calls(&["a", "Z", "i", "1", "-", "%3b"]);
+    let asked = ascii.len();
+    let exact = assert_calls_with_are_msbuilds("ToUpperInvariant, ASCII", ascii.into_iter());
+    assert_eq!(exact, asked, "every ASCII receiver commits");
+    assert_calls_with_are_msbuilds(
+        "ToUpperInvariant, beyond ASCII",
+        calls(&["a", "é", "ß", "ı", "ǆ", "𐐨"]).into_iter(),
+    );
+    // With an argument it is no method .NET has.
+    assert_eq!(
+        assert_calls_with_are_msbuilds(
+            "ToUpperInvariant, with an argument",
+            ["'a'", "a", "''"]
+                .map(|argument| {
+                    (
+                        format!("$(P.ToUpperInvariant({argument}))"),
+                        props(&[("P", "ab")]),
+                    )
+                })
+                .into_iter()
+        ),
+        0
+    );
+}
+
+/// `Replace` over every pair of arguments from a closed table of spellings,
+/// on receivers that hold them, overlap them and do not hold them. Every pair
+/// of quoted ASCII strings whose first is not empty commits.
+#[test]
+fn replace_over_every_pair_of_arguments_is_msbuilds() {
+    const PLAIN: &[&str] = &["'a'", "'aa'", "'.'", "\"-\"", "`_`", "' '", "'A'", "'a,b'"];
+    const OTHER: &[&str] = &[
+        "''",
+        "a",
+        "aa",
+        "1",
+        "12",
+        "null",
+        "'null'",
+        "NULL",
+        "'%2e'",
+        "%2e",
+        "'$(Q)'",
+        "$(Q)",
+        "'é'",
+        "'\\'",
+        "'/'",
+        "'$(Unset)'",
+        "'(' ",
+        "' a'",
+        "true",
+    ];
+    const RECEIVERS: &[&str] = &[
+        "", "a", "aaa", "a.b-a_b", "A a,b", "1-12", "null", "é.aé", "a%2eb", "a%3bb", "x/y(z) a",
+    ];
+    let calls = |olds: &[&str], news: &[&str]| -> Vec<(String, Vec<(String, String)>)> {
+        let mut calls = Vec::new();
+        for receiver in RECEIVERS {
+            for old in olds {
+                for new in news {
+                    calls.push((
+                        format!("$(P.Replace({old}, {new}))"),
+                        props(&[("P", receiver), ("Q", "a.")]),
+                    ));
+                }
+            }
+        }
+        calls
+    };
+    let with_empty: Vec<&str> = PLAIN.iter().copied().chain(["''"]).collect();
+    let plain = calls(PLAIN, &with_empty);
+    let asked = plain.len();
+    let exact = assert_calls_with_are_msbuilds("Replace, quoted ASCII", plain.into_iter());
+    assert_eq!(exact, asked, "every plain pair commits");
+    let every: Vec<&str> = PLAIN.iter().chain(OTHER).copied().collect();
+    assert_calls_with_are_msbuilds("Replace, every pair", calls(&every, &every).into_iter());
+    // The SDK's own use, chained, and the arities `Replace` has no overload
+    // for that we read.
+    assert_eq!(
+        assert_calls_with_are_msbuilds(
+            "Replace, chained and of other arities",
+            [
+                "$(P.ToUpperInvariant().Replace('-', '_').Replace('.', '_'))",
+                "$(P.Replace('a'))",
+                "$(P.Replace())",
+                "$(P.Replace('a', 'b', 'c'))",
+            ]
+            .map(|call| (call.to_string(), props(&[("P", "My-Config.1")])))
+            .into_iter()
+        ),
+        1
+    );
+}
+
 /// The path functions over every argument of up to four of a name, a dot and a
 /// separator of each kind; those of more arguments over every pair of up to
 /// three and two, the first rooted and not; and `NormalizePath` over every

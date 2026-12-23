@@ -815,8 +815,6 @@ fn eval_member(
     }
 }
 
-/// `System.String` instance members MSBuild binds: the `bool`-returning
-/// comparisons, `TrimStart`, `Split`, and the paren-less `Length`.
 /// A string result re-entering the escaped domain. Every `.NET` method that
 /// returns a string escapes its result (`Expander.cs:4129`), so the receiver of
 /// the next chain link decodes it back to exactly this text.
@@ -824,6 +822,9 @@ fn str_result(s: &str) -> Value {
     Value::Str(super::escaping::escape(s))
 }
 
+/// `System.String` instance members MSBuild binds: the `bool`-returning
+/// comparisons, `TrimStart`, `Split`, `ToUpperInvariant`, `Replace`, and the
+/// paren-less `Length`.
 fn eval_string_member(
     recv: &str,
     member: &Member<'_>,
@@ -892,6 +893,28 @@ fn eval_string_member(
             return Err(Unsupported);
         }
         return Ok(str_result(recv.trim_start_matches(|c| chars.contains(c))));
+    }
+    if name.eq_ignore_ascii_case("ToUpperInvariant") {
+        // .NET upper-cases beyond ASCII by a table of its own, which Rust's
+        // full mapping is not (`ß` stays `ß`), so only ASCII commits.
+        if !args.is_empty() || !recv.is_ascii() {
+            return Err(Unsupported);
+        }
+        return Ok(str_result(&recv.to_ascii_uppercase()));
+    }
+    if name.eq_ignore_ascii_case("Replace") {
+        let [old, new] = args else {
+            return Err(Unsupported);
+        };
+        let old = eval_string_arg(old, props, issues, depth)?;
+        let new = eval_string_arg(new, props, issues, depth)?;
+        // `String.Replace(string, string)` compares ordinally, so an ASCII
+        // `old` is found where its bytes are. .NET throws on an empty one. A
+        // `\` put into the result would meet the unix path fixup.
+        if old.is_empty() || !old.is_ascii() || !new.is_ascii() || new.contains('\\') {
+            return Err(Unsupported);
+        }
+        return Ok(str_result(&recv.replace(&old, &new)));
     }
     if name.eq_ignore_ascii_case("Split") {
         let [charset] = args else {
@@ -2798,15 +2821,15 @@ mod tests {
 
     #[test]
     fn chain_ending_in_unsupported_member_is_unsupported() {
-        // `.ToString()` / `.Replace()` are not pinned → the whole chain aborts,
-        // exactly as the old flat matchers rejected any chained call.
+        // `.ToString()` of a boolean and `.ToLowerInvariant()` are not pinned,
+        // so the whole chain aborts.
         assert_eq!(
             ev("P.Contains('a').ToString()", &map(&[("P", "abc")])),
             None
         );
         assert_eq!(
             ev(
-                "TargetFrameworkVersion.TrimStart('vV').Replace('.', '_')",
+                "TargetFrameworkVersion.TrimStart('vV').ToLowerInvariant()",
                 &map(&[("TargetFrameworkVersion", "v8.0")])
             ),
             None
@@ -2819,6 +2842,14 @@ mod tests {
         assert_eq!(
             ev("P.TrimStart('v').Contains('.')", &map(&[("P", "v1.2")])),
             Some(("True".into(), vec![]))
+        );
+        // How the SDK spells a configuration's symbol.
+        assert_eq!(
+            ev(
+                "C.ToUpperInvariant().Replace('-', '_').Replace('.', '_')",
+                &map(&[("C", "My-Config.1")])
+            ),
+            Some(("MY_CONFIG_1".into(), vec![]))
         );
     }
 
