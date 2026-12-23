@@ -257,6 +257,7 @@ crates/msbuild/tests/all/fsproj_file_above_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_generic_items_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_glob_case_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_global_perturbation_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_hostile_text_generative_diff.rs	draws	hostile_texts=value
 crates/msbuild/tests/all/fsproj_item_escape_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_packageref_generative_diff.rs	pending	2
 crates/msbuild/tests/all/fsproj_packageref_identity_generative_diff.rs	pending	2
