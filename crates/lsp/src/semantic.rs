@@ -52,8 +52,12 @@ use crate::xml_doc::lookup::{DocLookup, DocSources};
 use borzoi_verdict::Verdict;
 
 #[cfg(test)]
+mod build_points;
+#[cfg(test)]
 mod commit_marker_tests;
 mod file_folds;
+#[cfg(test)]
+mod package_swap_tests;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1412,6 +1416,8 @@ impl SemanticState {
     ) -> (CachedAssemblyEnv, bool) {
         let id = key.0.clone();
         let project = id.as_path();
+        #[cfg(test)]
+        build_points::at(build_points::BuildPoint::Resolved);
         let installed = workspace.installed_dlls(
             &id,
             dotnet_root,
@@ -1424,6 +1430,8 @@ impl SemanticState {
             installed: installed.dlls(),
         };
         let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
+        #[cfg(test)]
+        build_points::at(build_points::BuildPoint::ContentsRead);
         let (contents_reads, contents_counts) = contents.finish();
         let reads = EnvReads {
             reads: resolution_reads.clone().union(contents_reads.clone()),
@@ -4719,6 +4727,8 @@ pub fn build_env_from_dll_paths<'a>(
     let workers = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(paths.len().max(1));
+    #[cfg(test)]
+    let workers = if build_points::hooked() { 1 } else { workers };
 
     // Single DLL (or a platform reporting one core): no threading overhead.
     let probed: Vec<(usize, Result<ReferencedAssemblyProjection, SkipCause>)> = if workers <= 1 {
@@ -4726,6 +4736,8 @@ pub fn build_env_from_dll_paths<'a>(
             .iter()
             .enumerate()
             .map(|(i, p)| {
+                #[cfg(test)]
+                build_points::at(build_points::BuildPoint::BeforeRead(i, p));
                 let _span =
                     tracing::info_span!("enumerate_dll_type_defs", dll = %p.display()).entered();
                 (i, enumerate_dll_type_defs_cached(cache, p, observer))

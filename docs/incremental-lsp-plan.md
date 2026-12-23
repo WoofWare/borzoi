@@ -5257,6 +5257,16 @@ Oracle:
   a cold build writes one entry, the pack's, and a warm build opens exactly
   the other DLLs and leaves the entry the same file with the same
   modification time; probed one DLL at a time, only the pack's is a hit.
+- `semantic::package_swap_tests`: an env's life over package directories
+  swapped for others, by a rename or a link at the version, its id or the
+  package folder, at every set of up to two points (three in a `deep_` twin
+  the sweeps run) before, between and after its reads and between the next two
+  generations. The env each later generation serves is held to a fresh
+  server's; the cells where it is not are named in
+  `tests/manifests/package_swaps.txt` with their issue (#1811, #1798, #1800).
+  The env a build returns is held to less: each DLL is the one that stood at
+  its path when it was read. Files, packages and versions made around a
+  package, and its ancestors moved away and back, cost no trust.
 - `semantic::commit_marker_tests`: an env build's seam on the host file
   system, two package versions, each marker removed, rewritten, put back
   with its old modification time, or appearing with an old one, before,
