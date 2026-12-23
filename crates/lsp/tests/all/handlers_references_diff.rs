@@ -10,10 +10,14 @@
 //! handler locations ⊆ FCS uses of the cursor symbol          (soundness)
 //! FCS uses − handler locations = EXPECTED_DECLINED           (completeness, pinned)
 //! a use site's answer, when non-empty, = its definition's    (cursor independence)
+//! targets answered [] without the declaration that FCS
+//!   reports a use of                                  = FALSE_EMPTY (pinned)
 //! ```
 //!
 //! The declined set is pinned exactly rather than bounded, so a reference the
-//! handler stops returning fails the test as surely as a wrong one does.
+//! handler stops returning fails the test as surely as a wrong one does. So is
+//! the set of false empty answers: an empty list asked with the declaration left
+//! out reads as "no uses", and is false wherever FCS reports one.
 //!
 //! The currency is `(display name, declaration file, declaration byte range)`.
 //! A source declaration gives FCS and the handler a common stable identity
@@ -253,10 +257,12 @@ fn render_span(sources: &[(PathBuf, String)], (path, start, _): &Span) -> String
 /// location missing from the definition site's answer or a use site whose own
 /// query returned nothing.
 ///
-/// Two shapes today, both deferrals rather than wrong answers: a module is
-/// answered nowhere, and a value reached through a qualified path into another
+/// Three shapes today, all declines rather than wrong answers: a module is
+/// answered nowhere; a value reached through a qualified path into another
 /// file (`Library.alpha`) is answered neither from that use nor from the
-/// value's definition — the resolver defers the path, so the handler omits it.
+/// value's definition — the resolver defers the path, so the handler omits it;
+/// and the left of an equality argument (`viaFilter`, `viaCallee` in
+/// Unused.fs), which find-references omits as a possible argument label.
 const EXPECTED_DECLINED: &[&str] = &[
     "Client.fs:1:8 Client (from its definition)",
     "Client.fs:3:6 Library (from its definition)",
@@ -274,6 +280,34 @@ const EXPECTED_DECLINED: &[&str] = &[
     "Client.fs:9:18 pair (from its definition)",
     "Client.fs:9:18 pair (from this use)",
     "Library.fs:1:8 Library (from its definition)",
+    "Unused.fs:1:8 Unused (from its definition)",
+    "Unused.fs:6:16 viaFilter (from its definition)",
+    "Unused.fs:6:16 viaFilter (from this use)",
+    "Unused.fs:7:14 viaCallee (from its definition)",
+    "Unused.fs:7:14 viaCallee (from this use)",
+];
+
+/// The targets whose references, asked at their declaration with the
+/// declaration left out, are an empty list while FCS reports a use of them:
+/// `<name> <file>:<line>:<col>` of the declaration, sorted. Each is an answer
+/// that reads as "unused" and is false.
+const FALSE_EMPTY: &[&str] = &[
+    // A module: the resolver records no use of one.
+    "Library Library.fs:1:8",
+    // Its only use is the qualified path `Library.add`, which the resolver
+    // defers.
+    "add Library.fs:5:5",
+    // Its only use is the qualified path `Library.pair`, which the resolver
+    // defers.
+    "pair Library.fs:6:5",
+    // `not` is not known to be a function, so the resolver leaves
+    // `viaCallee` in `not (viaCallee = 2)` unrecorded in case it is a named
+    // argument.
+    "viaCallee Unused.fs:4:5",
+    // The resolver records `viaFilter` in `check (viaFilter = 1)`, since
+    // `check` is proven a function, but find-references drops it as a
+    // possible argument label.
+    "viaFilter Unused.fs:3:5",
 ];
 
 #[test]
@@ -282,6 +316,7 @@ fn every_reported_reference_is_the_cursor_symbol_according_to_fcs() {
     let project = tmp.path().join("References.fsproj");
     let library = tmp.path().join("Library.fs");
     let client = tmp.path().join("Client.fs");
+    let unused = tmp.path().join("Unused.fs");
     let library_source = r#"module Library
 
 let alpha = 1
@@ -312,21 +347,33 @@ let classify c =
     | Red -> alpha
     | Blue -> shadow
 "#;
+    // After the other two, so their lines in EXPECTED_DECLINED stay put.
+    let unused_source = r#"module Unused
+let check b = b
+let viaFilter = 1
+let viaCallee = 2
+let unused = 3
+let a = check (viaFilter = 1)
+let b = not (viaCallee = 2)
+"#;
     write(
         &project,
         r#"<Project>
   <ItemGroup>
     <Compile Include="Library.fs" />
     <Compile Include="Client.fs" />
+    <Compile Include="Unused.fs" />
   </ItemGroup>
 </Project>"#,
     );
     write(&library, library_source);
     write(&client, client_source);
+    write(&unused, unused_source);
 
     let sources = vec![
         (library.clone(), library_source.to_string()),
         (client.clone(), client_source.to_string()),
+        (unused.clone(), unused_source.to_string()),
     ];
     let paths: Vec<&Path> = sources.iter().map(|(path, _)| path.as_path()).collect();
     // No references of our own: this fixture's sources use only FSharp.Core and
@@ -354,6 +401,9 @@ let classify c =
     let mut declined: Vec<String> = Vec::new();
     // What a query from a *use* site returned, against the definition site's.
     let mut use_site_queries = 0usize;
+    // The targets answered `[]` with the declaration left out though FCS
+    // reports a use of them.
+    let mut false_empty: Vec<String> = Vec::new();
     for target in &targets {
         let with_declaration =
             check_answer(&mut state, &sources, &fcs, target, true, &mut coverage);
@@ -365,15 +415,36 @@ let classify c =
                 target.key.name
             ));
         }
+        let without_declaration =
+            check_answer(&mut state, &sources, &fcs, target, false, &mut coverage);
         if !with_declaration.is_empty() {
             coverage.answered_targets += 1;
-            let without_declaration =
-                check_answer(&mut state, &sources, &fcs, target, false, &mut coverage);
             assert!(
                 without_declaration.len() < with_declaration.len(),
                 "including the declaration added nothing for {:?}",
                 target.key,
             );
+        }
+        let used = oracle.iter().any(|(path, start, end)| {
+            uses_for(&fcs, path).uses.iter().any(|u| {
+                (u.start, u.end) == (*start, *end)
+                    && u.name == target.key.name
+                    && !u.is_from_definition
+            })
+        });
+        if without_declaration.is_empty() && used {
+            false_empty.push(format!(
+                "{} {}",
+                target.key.name,
+                render_span(
+                    &sources,
+                    &(
+                        target.key.decl.file.clone(),
+                        target.key.decl.start,
+                        target.key.decl.end
+                    )
+                )
+            ));
         }
 
         // The same question asked from every use FCS reports, with the cursor
@@ -423,6 +494,11 @@ let classify c =
             }
         }
     }
+    false_empty.sort();
+    assert_eq!(
+        false_empty, FALSE_EMPTY,
+        "the targets answered [] without the declaration while FCS reports a use changed"
+    );
     declined.sort();
     assert_eq!(
         declined, EXPECTED_DECLINED,
