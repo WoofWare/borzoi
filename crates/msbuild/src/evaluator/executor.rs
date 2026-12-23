@@ -1281,7 +1281,7 @@ impl<'s, 'r> Engine<'s, 'r> {
             return Ok(());
         }
         // Within a target these name the file that defines it.
-        if lower.starts_with("msbuildthisfile") {
+        if properties::is_this_file_name(&lower) {
             return decline(format!("a target reads {name}"));
         }
         match self.state.read_property(name) {

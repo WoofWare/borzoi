@@ -278,7 +278,8 @@ fn read_untrusted(read: PropertyRead) -> bool {
             InexactUnset::Refused
             | InexactUnset::Environment
             | InexactUnset::Rejected(_)
-            | InexactUnset::Opaque(_),
+            | InexactUnset::Opaque(_)
+            | InexactUnset::ThisFile,
         ) => true,
         PropertyRead::Value(value) => value.contains("$("),
         PropertyRead::Unset

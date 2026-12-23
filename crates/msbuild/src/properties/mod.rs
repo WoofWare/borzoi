@@ -521,6 +521,25 @@ pub fn well_known(project_path: &Path) -> PropertyMap {
     map
 }
 
+/// The names of the `MSBuildThisFile*` reserved properties, as
+/// `this_file_seeds` binds them: each is the current file's, so no value of
+/// one is the evaluation's.
+pub const THIS_FILE_NAMES: [&str; 6] = [
+    "MSBuildThisFile",
+    "MSBuildThisFileDirectory",
+    "MSBuildThisFileDirectoryNoRoot",
+    "MSBuildThisFileFullPath",
+    "MSBuildThisFileName",
+    "MSBuildThisFileExtension",
+];
+
+/// Whether `name`, in any casing, is one of [`THIS_FILE_NAMES`].
+pub(crate) fn is_this_file_name(name: &str) -> bool {
+    THIS_FILE_NAMES
+        .iter()
+        .any(|this_file| this_file.eq_ignore_ascii_case(name))
+}
+
 /// The `MSBuildThisFile*` reserved properties for the file at `path`, which
 /// MSBuild binds to whichever file is being walked: the project's own body,
 /// then each imported file for the duration of its import. Probed against
@@ -535,7 +554,7 @@ pub fn well_known(project_path: &Path) -> PropertyMap {
 /// escapes when it seeds them. So a file named `a%20b.props` is `a b` to
 /// `100 1 57 100MSBuildThisFileName)`, and one named `x;y.props` splits an
 /// `Include="100 1 57 100MSBuildThisFile)"` in two (probed against `dotnet msbuild`).
-pub(crate) fn this_file_seeds(path: &Path) -> [(&'static str, Escaped); 6] {
+pub(crate) fn this_file_seeds(path: &Path) -> [(&'static str, Escaped); THIS_FILE_NAMES.len()] {
     // MSBuild names an imported file by its full path, `.` and `..` resolved
     // (`Import Project="sub/../x/Imp.props"` is `…/x/Imp.props`), lexically:
     // a symlinked directory is not resolved.
@@ -1915,6 +1934,12 @@ mod tests {
             assert_eq!(infer_target_framework_identifier(tfm), None, "{tfm}");
             assert_eq!(infer_target_framework_version(tfm, 2), None, "{tfm}");
         }
+    }
+
+    #[test]
+    fn the_this_file_seeds_are_the_this_file_names() {
+        let seeded = this_file_seeds(Path::new("/repo/proj/Demo.fsproj")).map(|(name, _)| name);
+        assert_eq!(seeded, THIS_FILE_NAMES);
     }
 
     #[test]
