@@ -857,6 +857,13 @@ type C() =
         ),
         verdict: "same",
     },
+    // F# makes up the name of a parameter whose pattern has a modifier.
+    Pair {
+        name: "a parameter's access modifier removed",
+        original: "let f (private None) = 1\n",
+        printing: Printing::Text("let f (None) = 1\n"),
+        verdict: "differ uses definitions binders",
+    },
     // A list of type parameters that declares none is not the absence of one.
     Pair {
         name: "a function's empty list of type parameters removed",
@@ -1264,6 +1271,34 @@ fn the_lowering_declines_a_list_of_type_parameters() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join(""));
+}
+
+/// No pattern with an access modifier inside it lowers: the tree has none, and
+/// F# reads one. A binding's own, on its head, the tree holds.
+#[test]
+fn the_lowering_declines_an_access_modifier_in_a_pattern() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let private f x = 1\n", true),
+        ("let private x = 1\n", true),
+        ("let (private x) = 1\n", false),
+        ("let x, private y = 1, 2\n", false),
+        ("let f (private x) = 1\n", false),
+        ("let f (private None) = 1\n", false),
+        ("let f (Some (internal x)) = 1\n", false),
+        ("let f = fun (public x) -> 1\n", false),
+        ("let f x = match x with | private y -> 1\n", false),
+        ("let f = function private None -> 1 | _ -> 2\n", false),
+        (
+            "let x = async { let! (private y) = z in return 1 }\n",
+            false,
+        ),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
 }
 
 /// Which spellings of a lambda whose body is a function lower: the printer

@@ -1602,15 +1602,13 @@ fn fcs_val_sig_access(v: &Value) -> Option<NormalisedAccess> {
     }
 }
 
-/// Extract the head-pattern accessibility of a `SynBinding` (a `SynPat`): FCS
-/// stores a binding's access on its `headPat` — field 2 of `SynPat.Named`,
-/// field 4 of `SynPat.LongIdent`. Any other head-pattern shape carries no
-/// access slot.
+/// The accessibility of a `SynPat`: field 2 of `SynPat.Named`, field 4 of
+/// `SynPat.LongIdent`; no other case has one. A `SynBinding`'s own is its
+/// `headPat`'s.
 fn fcs_pat_access(pat: &Value) -> Option<NormalisedAccess> {
-    let f = fields(pat);
     match case_name(pat) {
-        "Named" => fcs_access(&f[2]),
-        "LongIdent" => fcs_access(&f[4]),
+        "Named" => fcs_access(&fields(pat)[2]),
+        "LongIdent" => fcs_access(&fields(pat)[4]),
         _ => None,
     }
 }
@@ -1885,7 +1883,7 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
     let is_mutable = f[3]
         .as_bool()
         .expect("SynBinding.isMutable (field 3) must be a JSON bool");
-    let pat = fcs_pat(&f[7]);
+    let pat = fcs_pat(&f[7]).without_access();
     let return_type = fcs_return_type(&f[8]);
     let expr = fcs_expr(&f[9]);
     // Field 4 is `attributes: SynAttributes` (a `SynAttributeList list`).
@@ -2067,7 +2065,19 @@ fn fcs_syn_long_ident(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A `SynPat`, in a [`NormalisedPat::Access`] if it has an accessibility.
 fn fcs_pat(v: &Value) -> NormalisedPat {
+    let pat = fcs_pat_alone(v);
+    match fcs_pat_access(v) {
+        Some(access) => NormalisedPat::Access {
+            access,
+            pat: Box::new(pat),
+        },
+        None => pat,
+    }
+}
+
+fn fcs_pat_alone(v: &Value) -> NormalisedPat {
     let case = case_name(v);
     match case {
         // `SynPat.FromParseError(pat, range)` — the survivor of a failed
@@ -2108,10 +2118,10 @@ fn fcs_pat(v: &Value) -> NormalisedPat {
             // We project the function-form binding head / applied union-case
             // pattern: the path segments, the explicit value-typar decls (field 2,
             // generic heads), and the `SynArgPats` args (the curried `Pats` list
-            // or the named-field `NamePatPairs` group). `extraId` (a deprecated
-            // member-binding slot) and `accessibility` are elided; `extraId`
-            // panics if ever populated so the diff harness flags an unhandled
-            // shape. Any other `SynArgPats` case panics too.
+            // or the named-field `NamePatPairs` group). `accessibility` is
+            // [`fcs_pat`]'s. `extraId` (a deprecated member-binding slot) is
+            // elided, and panics if ever populated so the diff harness flags an
+            // unhandled shape. Any other `SynArgPats` case panics too.
             let f = fields(v);
             let head: Vec<String> = fcs_syn_long_ident_segments(&f[0]);
             if !f[1].is_null() {
@@ -2123,11 +2133,6 @@ fn fcs_pat(v: &Value) -> NormalisedPat {
             // head (phase 9.10b) carries is no written list
             // ([`fcs_pat_typar_decls`]).
             let typars = fcs_pat_typar_decls(&f[2]);
-            // `accessibility: SynAccess option`. An access-modified explicit
-            // constructor head (phase 9.10b — `private new(…)`) carries
-            // `Some(Private/Internal/Public)`; accessibility is elided throughout
-            // the normaliser, so elide it here too (our side consumes the modifier
-            // as an `ACCESS_TOK` and likewise elides it).
             let arg_pats = &f[3];
             let args = match case_name(arg_pats) {
                 "Pats" => {
