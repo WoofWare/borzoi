@@ -21,10 +21,11 @@
 //! (for `Item`); `Entity`/`Member` have no source-side declaration, so
 //! `include_declaration` is a no-op there.
 //!
-//! A cursor served [`Resolution::Deferred`] / [`Resolution::Unresolved`], or
-//! nothing, yields `Some(vec![])` (the spec says return the empty list, never
-//! an error), so a stale "Find Usages" panel clears cleanly rather than
-//! sticking with the previous answer.
+//! A cursor served [`Resolution::Deferred`] / [`Resolution::Unresolved`], or,
+//! in an implementation file the project's folds serve, nothing, yields
+//! `Some(vec![])` (the spec says return the empty list, never an error), so a
+//! stale "Find Usages" panel clears cleanly rather than sticking with the
+//! previous answer.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -95,9 +96,9 @@ pub fn handle_watched(
 
     let answer = match project_references(state, &uri, byte, include_declaration, watch)? {
         Some(answer) => answer,
-        // Fallback: orphan / partial-project buffer — single-file references
-        // only. `Local` is the only resolution kind that survives without a
-        // project context anyway.
+        // Fallback: a buffer no project's folds serve, or a signature item —
+        // single-file references only. `Local` is the only resolution kind
+        // that survives without a project context anyway.
         None => single_file_references(state, &uri, &text, byte, include_declaration),
     };
     span.record("mode", answer.mode);
@@ -180,12 +181,14 @@ fn inference_can_name(res: Resolution) -> bool {
 }
 
 /// Project-level lookup. Returns `None` when the URI isn't in any project,
-/// the project failed to evaluate, the URI isn't a Compile item, or nothing
-/// is served at the cursor — letting the handler fall through to the
-/// single-file fallback. Returns
-/// `Some(vec![])` for a cursor whose served resolution is
-/// [`Resolution::Deferred`] / [`Resolution::Unresolved`] (we know the project
-/// layout; we just have nothing meaningful to report).
+/// the project failed to evaluate, or the URI isn't a Compile item, and for
+/// a signature item where nothing is served at the cursor — letting the
+/// handler fall through to the single-file fallback, as hover and
+/// go-to-definition do. An implementation item is answered from the folds
+/// alone: no locations for a cursor whose served resolution is
+/// [`Resolution::Deferred`] / [`Resolution::Unresolved`], where nothing is
+/// served at all, or where the answer needs inference and none is
+/// available.
 ///
 /// The target is the cursor's served resolution
 /// ([`served_resolution_with_range`]): the resolver's answer, else
@@ -229,9 +232,24 @@ fn project_references(
     // at the cursor and at every use. A signature item has no implementation
     // tree to infer over, so its cursor is the resolver's alone, as
     // go-to-definition reads it.
+    // An implementation file the folds serve is answered from them alone:
+    // where they serve nothing at the cursor, or the inference the answer
+    // needs is unavailable, the answer is no locations, never the
+    // single-file analysis, which reads neither the files before this one
+    // nor the project's assemblies. A signature item, inert in the folds,
+    // falls back to it, as hover and go-to-definition do.
+    let implementation = prefix.parses().files()[idx].file.as_impl().is_some();
+    let nothing = |target_kind| {
+        Ok(implementation.then(|| ReferencesAnswer {
+            mode: "project",
+            target_kind,
+            project_files: prefix.resolved().len(),
+            scan: ReferenceScan::empty(),
+        }))
+    };
     let reads_inference = match resolver_verdict(prefix.resolved().file(idx), byte) {
         ResolverVerdict::Served(_, res) => inference_can_name(res),
-        ResolverVerdict::Undecided(_) => prefix.parses().files()[idx].file.as_impl().is_some(),
+        ResolverVerdict::Undecided(_) => implementation,
     };
     // The answer is read from one fold, so the target's handles and every
     // use's index into one env; and with the parses that fold ran over, so
@@ -243,7 +261,7 @@ fn project_references(
         let Some(inferred) =
             semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
         else {
-            return Ok(None);
+            return nothing("inference_unavailable");
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
@@ -258,12 +276,12 @@ fn project_references(
         }
     };
     let Some(idx) = fold.parses.index_of(&path) else {
-        return Ok(None);
+        return nothing("not_in_inference_fold");
     };
     let Some((target_range, target_res)) =
         served_resolution_with_range(fold.resolved.file(idx), fold.inferred_file(idx), byte)
     else {
-        return Ok(None);
+        return nothing("none");
     };
     let project_files = fold.resolved.len();
     let declined = ReferencesAnswer {
