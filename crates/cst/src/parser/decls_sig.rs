@@ -865,6 +865,16 @@ impl<'src> Parser<'src> {
                     Some(Token::DotDot) => matches!(sig.next(), Some(Token::RParen)),
                     _ => false,
                 },
+                // The quotation operators' names `( <@ @> )` and
+                // `( <@@ @@> )`, under the same spaces-only proviso.
+                Some(Token::LQuote) => {
+                    matches!(sig.next(), Some(Token::RQuote))
+                        && matches!(sig.next(), Some(Token::RParen))
+                }
+                Some(Token::LQuoteRaw) => {
+                    matches!(sig.next(), Some(Token::RQuoteRaw))
+                        && matches!(sig.next(), Some(Token::RParen))
+                }
                 // Operator name (`(+)`, `( * )`): `( op )`. A `&` with trivia
                 // before its `)` is admitted here too, though the parser takes
                 // `( & )` only when the `&` touches the `)`; it fails in
