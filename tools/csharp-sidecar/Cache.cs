@@ -46,6 +46,19 @@ internal static class Cache
         Compilation compilation,
         EmitOptions emitOptions,
         string csprojPath,
+        IReadOnlyList<(string ProjectPath, byte[] Key)> transitiveProjectKeys) =>
+        ComputeKey(project, compilation, emitOptions, File.ReadAllBytes(csprojPath), transitiveProjectKeys);
+
+    /// <summary>
+    /// <see cref="ComputeKey(Project, Compilation, EmitOptions, string, IReadOnlyList{ValueTuple{string, byte[]}})"/>
+    /// over the project file's bytes as the caller read them once, for the
+    /// key and for the report of what was compiled alike.
+    /// </summary>
+    public static byte[] ComputeKey(
+        Project project,
+        Compilation compilation,
+        EmitOptions emitOptions,
+        byte[] csprojBytes,
         IReadOnlyList<(string ProjectPath, byte[] Key)> transitiveProjectKeys)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -54,7 +67,7 @@ internal static class Cache
         // evaluation but not directly Compilation (e.g. SDK target reads from
         // disk) would still flip this. Roslyn's deterministic key sees only
         // the already-evaluated Compilation.
-        AppendBytes(hash, "csproj", File.ReadAllBytes(csprojPath));
+        AppendBytes(hash, "csproj", csprojBytes);
 
         // Roslyn's authoritative description of "what affects emit output."
         // Covers compilation options (all fields), parse options, syntax

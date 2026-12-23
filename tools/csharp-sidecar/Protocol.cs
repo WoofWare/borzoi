@@ -105,7 +105,24 @@ internal sealed record BuildMetadataResult(
     string ContentHash,
     bool FromCache,
     CompilerDiagnosticDto[] Diagnostics,
-    TransitiveProjectRefDto[] TransitiveProjectRefs);
+    TransitiveProjectRefDto[] TransitiveProjectRefs,
+    CompiledFileDto[] CompiledFiles);
+
+/// <summary>
+/// One row of <c>BuildMetadataResult.CompiledFiles</c> (protocol
+/// <c>0.5.0</c>): a file the sidecar used to build a project of the
+/// closure, with the checksum of the bytes it used. The files are each
+/// project's file, its source documents, its additional files and its
+/// analyzer config files, those that have a path. Not reported: imported
+/// project files, directories a glob searched, and referenced assemblies.
+/// <c>Algorithm</c> is <c>SHA1</c> or <c>SHA256</c>; <c>Checksum</c> is the
+/// lowercase hex digest. Sorted by project, then path.
+/// </summary>
+internal sealed record CompiledFileDto(
+    string ProjectPath,
+    string Path,
+    string Algorithm,
+    string Checksum);
 
 /// <summary>
 /// One row of <c>BuildMetadataResult.TransitiveProjectRefs</c>. The csproj

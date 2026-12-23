@@ -22,8 +22,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// phase 4 alongside the addition of the required `contentHash` field on the
 /// `buildMetadata` success response; bumped again to `0.4.0` for the
 /// addition of the required `projectTfms` field on `BuildMetadataParams`
-/// (phase 3 of `docs/completed/multi-tfm-resolution-plan.md`).
-pub const PROTOCOL_VERSION: &str = "0.4.0";
+/// (phase 3 of `docs/completed/multi-tfm-resolution-plan.md`); and to `0.5.0`
+/// for the required `compiledFiles` field on the `buildMetadata` success
+/// response ([`CompiledFile`]).
+pub const PROTOCOL_VERSION: &str = "0.5.0";
 
 /// Sidecar-specific JSON-RPC error code. The `data` field on the error then
 /// carries a [`RawSidecarErrorData`] discriminating the actual kind.
@@ -130,6 +132,71 @@ pub struct BuildMetadataResult {
     /// here, one per non-root project), with the root project's own
     /// metadata DLL only appearing as `metadata_dll_path` above.
     pub transitive_project_refs: Vec<TransitiveProjectRef>,
+    /// The files the sidecar built every project of the closure from, each
+    /// with the checksum of the bytes it used, whether it emitted or served
+    /// its cache. Sorted by project, then path.
+    pub compiled_files: Vec<CompiledFile>,
+}
+
+/// A file the sidecar built a project of the closure from: the project
+/// file, a source document, an additional file or an analyzer config file,
+/// those that have a path. Not reported: imported project files, the
+/// directories a glob searched, and referenced assemblies.
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", try_from = "RawCompiledFile")]
+pub struct CompiledFile {
+    /// The project it was compiled for.
+    pub project_path: PathBuf,
+    /// The file.
+    pub path: PathBuf,
+    /// The checksum of the bytes the sidecar used.
+    pub checksum: borzoi_assembly::pdb::SourceChecksum,
+}
+
+/// [`CompiledFile`] as the wire spells it: the algorithm by name (`SHA1` or
+/// `SHA256`) and the checksum in lowercase hex.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawCompiledFile {
+    project_path: PathBuf,
+    path: PathBuf,
+    algorithm: String,
+    checksum: String,
+}
+
+impl TryFrom<RawCompiledFile> for CompiledFile {
+    type Error = String;
+
+    fn try_from(raw: RawCompiledFile) -> Result<CompiledFile, String> {
+        use borzoi_assembly::pdb::SourceChecksum;
+        let bytes: Vec<u8> = raw
+            .checksum
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| match pair {
+                [hi, lo] => Some((hex_nibble(*hi)? << 4) | hex_nibble(*lo)?),
+                _ => None,
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(|| format!("checksum {:?} is not lowercase hex", raw.checksum))?;
+        let checksum = match raw.algorithm.as_str() {
+            "SHA1" => bytes.try_into().map(SourceChecksum::Sha1).ok(),
+            "SHA256" => bytes.try_into().map(SourceChecksum::Sha256).ok(),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            format!(
+                "a {} checksum of {} hex characters",
+                raw.algorithm,
+                raw.checksum.len()
+            )
+        })?;
+        Ok(CompiledFile {
+            project_path: raw.project_path,
+            path: raw.path,
+            checksum,
+        })
+    }
 }
 
 /// Hex-decode the 64-char lowercase string the sidecar sends into a fixed
@@ -454,5 +521,41 @@ mod tests {
                 csproj_path: String::new(),
             }
         );
+    }
+
+    /// A compiled file's checksum is parsed by its algorithm, and a checksum
+    /// of another length, an unknown algorithm or a digit that is not
+    /// lowercase hex is refused.
+    #[test]
+    fn a_compiled_file_parses_by_its_algorithm() {
+        use borzoi_assembly::pdb::SourceChecksum;
+        let parse = |algorithm: &str, checksum: &str| {
+            serde_json::from_value::<CompiledFile>(serde_json::json!({
+                "projectPath": "/w/Lib.csproj",
+                "path": "/w/Lib.cs",
+                "algorithm": algorithm,
+                "checksum": checksum,
+            }))
+        };
+        assert_eq!(
+            parse("SHA256", &"ab".repeat(32)).unwrap().checksum,
+            SourceChecksum::Sha256([0xab; 32])
+        );
+        assert_eq!(
+            parse("SHA1", &"0f".repeat(20)).unwrap().checksum,
+            SourceChecksum::Sha1([0x0f; 20])
+        );
+        for (algorithm, checksum) in [
+            ("SHA256", "ab".repeat(20)),
+            ("SHA1", "ab".repeat(32)),
+            ("MD5", "ab".repeat(16)),
+            ("SHA256", "AB".repeat(32)),
+            ("SHA256", format!("{}a", "ab".repeat(31))),
+        ] {
+            assert!(
+                parse(algorithm, &checksum).is_err(),
+                "{algorithm} {checksum}"
+            );
+        }
     }
 }
