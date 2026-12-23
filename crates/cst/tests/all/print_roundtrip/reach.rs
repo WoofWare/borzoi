@@ -815,6 +815,33 @@ pub fn arguments<V: Version>(file: &ImplFile<V>) -> BTreeSet<Argument> {
     out
 }
 
+/// Whether `file` holds a function's or a lambda's parameters with an active
+/// pattern's argument naming what the parameters bind, which the generator
+/// keeps only where F# reads the argument as drawn (`params_read_as_drawn`,
+/// #1680).
+pub fn names_a_parameter<V: Version>(file: &ImplFile<V>) -> bool {
+    let mut lists: Vec<&[Pat<V>]> = Vec::new();
+    each_node(file, &mut |node| match node {
+        Node::Expr(Expr::Lambda { params, .. }) => lists.push(params.pats().as_slice()),
+        Node::Let(group, _) => {
+            for b in group.as_slice() {
+                if let BindingHead::Function { params, .. } = b.head() {
+                    lists.push(params.pats().as_slice());
+                }
+            }
+        }
+        _ => {}
+    });
+    lists.into_iter().any(|pats| {
+        let (mut bound, mut used) = (Vec::new(), Vec::new());
+        for p in pats {
+            pat_names(p, &mut bound);
+            pat_uses(p, &mut used);
+        }
+        used.iter().any(|u| bound.contains(u))
+    })
+}
+
 /// What FCS's checker makes of a row's parenthesised spelling where the site
 /// applies, and whether [`sites`] counts the row's shape.
 enum Reading {
@@ -1582,6 +1609,9 @@ struct Reach {
     files: BTreeMap<Site, usize>,
     /// How many files hold each class of argument.
     arguments: BTreeMap<Argument, usize>,
+    /// How many files hold parameters an argument of which names what they
+    /// bind ([`names_a_parameter`]).
+    naming_a_parameter: usize,
     /// Each file holding [`Site::TypeTestAlias`], printed with every type
     /// test under `as` in parentheses ([`type_tests_parenthesised`]).
     type_tests_parenthesised: Vec<String>,
@@ -1591,7 +1621,9 @@ fn reach<V: Version>() -> Reach {
     let mut files = BTreeMap::new();
     let mut held = BTreeMap::new();
     let mut respelled = Vec::new();
+    let mut naming_a_parameter = 0;
     for file in default_files::<V>() {
+        naming_a_parameter += usize::from(names_a_parameter(&file));
         for argument in arguments(&file) {
             *held.entry(argument).or_default() += 1;
         }
@@ -1616,6 +1648,7 @@ fn reach<V: Version>() -> Reach {
         applies: Site::ALL.into_iter().filter(|s| s.applies::<V>()).collect(),
         files,
         arguments: held,
+        naming_a_parameter,
         type_tests_parenthesised: respelled,
     }
 }
@@ -1741,6 +1774,7 @@ fn run_of<V: Version>(texts: Vec<String>) -> Reach {
         applies: Site::ALL.into_iter().filter(|s| s.applies::<V>()).collect(),
         files: BTreeMap::new(),
         arguments: BTreeMap::new(),
+        naming_a_parameter: 0,
         type_tests_parenthesised: texts,
     }
 }
@@ -1785,6 +1819,25 @@ mod default_run {
     #[test]
     fn active_pattern_arguments() {
         assert_arguments();
+    }
+
+    /// The checker grades parameters whose argument names what they bind:
+    /// the default run draws some, at some version (#1680).
+    #[test]
+    fn an_argument_naming_a_parameter() {
+        let census: Vec<String> = DEFAULT_RUN
+            .iter()
+            .map(|r| format!("{}: {}", r.lang, r.naming_a_parameter))
+            .collect();
+        eprintln!(
+            "files of the default run whose parameters' argument names one of them, by version: {}",
+            census.join(", ")
+        );
+        assert!(
+            DEFAULT_RUN.iter().any(|r| r.naming_a_parameter > 0),
+            "no file of the default run: {}",
+            census.join(", ")
+        );
     }
 
     /// A printer that wrote a type test under `as` in parentheses would fail
