@@ -682,7 +682,10 @@ fn parse_inner_stopping_at(
     parse_tree(source, symbols, file_kind, lang, initial_stop)
 }
 
-/// [`parse_inner_stopping_at`]'s work.
+/// [`parse_inner_stopping_at`]'s work, in three steps: lex the source once
+/// ([`lex_source`]), read its tokens ([`read_tokens`]: the lex filter, the
+/// sign fold and the parser), and assemble the [`Parse`] from the two
+/// ([`assemble`]).
 fn parse_tree(
     source: &str,
     symbols: &HashSet<String>,
@@ -690,9 +693,57 @@ fn parse_tree(
     lang: LanguageVersion,
     initial_stop: usize,
 ) -> Parse {
+    let Lexed { raw_tokens, found } = lex_source(source, symbols, lang);
+    let reading = read_tokens(source, raw_tokens, file_kind, lang, initial_stop);
+    assemble(source, lang, found, reading)
+}
+
+/// A source lexed once: its token table, and what the lexer and the
+/// preprocessor found in it. [`read_tokens`] takes the table by value, so a
+/// second reading of one lex reads a clone of it, at the `lang` the source
+/// was lexed at (the lexer itself depends on the version).
+struct Lexed<'src> {
+    raw_tokens: RawTokens<'src>,
+    found: LexFindings,
+}
+
+/// What lexing a source found, apart from its token table: the diagnostics
+/// of the lexer and the preprocessor, and the spans later checks read off the
+/// table.
+struct LexFindings {
+    /// The preprocessor errors that are not stream entries.
+    directive_errors: Vec<ParseError>,
+    /// The `#elif` directives FCS feature-checks.
+    elif_directives: Vec<Range<usize>>,
+    preprocessor: Preprocessed,
+    // [`lexical_diagnostics`]' five lists.
+    tab_errors: Vec<ParseDiagnostic>,
+    reserved_warnings: Vec<ParseDiagnostic>,
+    operator_char_errors: Vec<ParseDiagnostic>,
+    colon_directive_errors: Vec<ParseDiagnostic>,
+    malformed_numeric_errors: Vec<ParseDiagnostic>,
+    /// Whether an extended interpolated string's opener (`$$"""`) makes the
+    /// table depend on the language version.
+    extended_openers_present: bool,
+    extended_interpolation_errors: Vec<ParseDiagnostic>,
+    /// The `#nowarn` / `#warnon` directives.
+    warn_directive_spans: Vec<Range<usize>>,
+    /// Every glued `(*)` the lexer read.
+    #[cfg(feature = "walk-reference")]
+    glued_stars: Vec<Range<usize>>,
+}
+
+/// The first step of [`parse_tree`]: lex `source` and collect the lexer's
+/// and the directives' errors.
+fn lex_source<'src>(
+    source: &'src str,
+    symbols: &HashSet<String>,
+    lang: LanguageVersion,
+) -> Lexed<'src> {
     // Non-`Lex` preprocessor errors — malformed directive lines (`#if *FOO*`),
     // orphan `#else`/`#elif`/`#endif`, bad chains, and `#if` unclosed at EOF —
-    // are dropped from the raw stream but re-attached to `Parse::errors` below.
+    // are dropped from the raw stream but re-attached to `Parse::errors` by
+    // [`assemble`].
     // Dropping them from the raw stream is load-bearing: their bytes are already
     // covered by the directive's trivia token (so keeping them would double-count
     // in the lossless drain), and a raw `Err` acts as a phantom stopper in the
@@ -715,9 +766,85 @@ fn parse_tree(
     // Every `#elif` directive FCS feature-checks (all branches/depths,
     // separator required); `langversion_diagnostics` turns them into errors
     // when `lang` predates 11.0.
-    let elif_directives: &[Range<usize>] = &lexed.elif_directives;
+    let elif_directives = lexed.elif_directives;
     let preprocessor = lexed.preprocessed;
     let raw_tokens = lexed.tokens;
+    let extended_openers = extended_interpolation_openers(source, &raw_tokens);
+    let extended_interpolation_errors = extended_interpolation_diagnostics(&extended_openers, lang);
+
+    // FS1161 tabs, FS0046 reserved-identifier warnings, `:`/`$` inside an
+    // operator lexeme and FS1156 malformed numeric literals: lexer-level
+    // diagnostics, scanned off the raw table before the parser consumes it.
+    // [`assemble`] merges the errors into the parse's (and sorts them into source order
+    // alongside the directive and production errors); the reserved-identifier warnings
+    // leave `ParseHadErrors` false, so they never affect the parse-error
+    // parity the differential harness checks.
+    let [
+        tab_errors,
+        reserved_warnings,
+        operator_char_errors,
+        colon_directive_errors,
+        malformed_numeric_errors,
+    ] = lexical_diagnostics(source, &raw_tokens);
+
+    // The `#nowarn` / `#warnon` directives, read off the raw table's kind
+    // column: the tree emits each raw entry as one token, so these are the
+    // tree's `WARN_DIRECTIVE` tokens, found without materialising a red node
+    // per element of the file.
+    let warn_directive_spans: Vec<Range<usize>> = (0..raw_tokens.len())
+        .filter(|&i| raw_tokens.kind(i) == RawKind::WarnDirective)
+        .map(|i| raw_tokens.span(i))
+        .collect();
+
+    // Every glued `(*)` the lexer read, for [`assemble`]'s check that the
+    // tree's glued spelling is exactly these.
+    #[cfg(feature = "walk-reference")]
+    let glued_stars: Vec<Range<usize>> = (0..raw_tokens.len())
+        .filter(|&i| raw_tokens.kind(i) == RawKind::Lexed(TokenKind::LParenStarRParen))
+        .map(|i| raw_tokens.span(i))
+        .collect();
+
+    Lexed {
+        raw_tokens,
+        found: LexFindings {
+            directive_errors,
+            elif_directives,
+            preprocessor,
+            tab_errors,
+            reserved_warnings,
+            operator_char_errors,
+            colon_directive_errors,
+            malformed_numeric_errors,
+            extended_openers_present: !extended_openers.is_empty(),
+            extended_interpolation_errors,
+            warn_directive_spans,
+            #[cfg(feature = "walk-reference")]
+            glued_stars,
+        },
+    }
+}
+
+/// One reading of a lexed source: the parser that read it, and what the lex
+/// filter reported on the way.
+struct ReadOutcome<'src> {
+    parser: Parser<'src>,
+    /// The lex filter's offside / indentation diagnostics (FS0058).
+    offside_diagnostics: Vec<OffsideDiagnostic>,
+    /// The lex filter's language-version gates, at the ranges FCS reports.
+    filter_gates: Vec<ParseDiagnostic>,
+    /// [`crate::lexfilter::FilterRun::shape_depends_on_language_version`].
+    shape_depends_on_language_version: bool,
+}
+
+/// The second step of [`parse_tree`]: read `raw_tokens` through the lex
+/// filter, the sign fold and the parser.
+fn read_tokens<'src>(
+    source: &'src str,
+    raw_tokens: RawTokens<'src>,
+    file_kind: FileKind,
+    lang: LanguageVersion,
+    initial_stop: usize,
+) -> ReadOutcome<'src> {
     // The active-branch real tokens are the substream LexFilter and the
     // productions consume. Directive / inactive-code trivia are not active
     // code, so they are dropped here; the parser still emits them from
@@ -725,10 +852,6 @@ fn parse_tree(
     let filter_run = filter_collect(&raw_tokens, lang);
     let mut filtered_tokens = filter_run.tokens;
     let offside_diagnostics: Vec<OffsideDiagnostic> = filter_run.diagnostics;
-    let extended_openers = extended_interpolation_openers(source, &raw_tokens);
-    let shape_depends_on_language_version =
-        filter_run.shape_depends_on_language_version || !extended_openers.is_empty();
-    let extended_interpolation_errors = extended_interpolation_diagnostics(&extended_openers, lang);
     // Fold an adjacent `+`/`-` into the following numeric literal, mirroring
     // FCS's token-layer sign fold (`LexFilter.fs:2694`). Done before the
     // parser runs so a signed literal is a single token in both expression
@@ -750,45 +873,6 @@ fn parse_tree(
                 .unwrap_or(span);
             ParseDiagnostic::gate(feature, feature.not_available_message(lang), span)
         })
-        .collect();
-
-    // FS1161 tabs, FS0046 reserved-identifier warnings, `:`/`$` inside an
-    // operator lexeme and FS1156 malformed numeric literals: lexer-level
-    // diagnostics, scanned off the raw table before the parser consumes it.
-    // The errors are merged into `errors` below (and sorted into source order
-    // alongside the directive and production errors); the reserved-identifier warnings
-    // leave `ParseHadErrors` false, so they never affect the parse-error
-    // parity the differential harness checks.
-    let [
-        tab_errors,
-        reserved_warnings,
-        operator_char_errors,
-        colon_directive_errors,
-        malformed_numeric_errors,
-    ] = lexical_diagnostics(source, &raw_tokens);
-
-    // Language-version legality gate. The version never threads into the
-    // preprocessor — the driver records the gated `#elif` spans, and we turn
-    // them into diagnostics here — so the tree shape is identical regardless of
-    // `lang`. Mirrors FCS, which gates `#elif` with `CheckLanguageFeatureAndRecover`:
-    // it reports the feature error and recovers, leaving the parse unchanged.
-    let langversion_errors = langversion_diagnostics(elif_directives, lang);
-
-    // The `#nowarn` / `#warnon` directives, read off the raw table's kind
-    // column: the tree emits each raw entry as one token, so these are the
-    // tree's `WARN_DIRECTIVE` tokens, found without materialising a red node
-    // per element of the file.
-    let warn_directive_spans: Vec<Range<usize>> = (0..raw_tokens.len())
-        .filter(|&i| raw_tokens.kind(i) == RawKind::WarnDirective)
-        .map(|i| raw_tokens.span(i))
-        .collect();
-
-    // Every glued `(*)` the lexer read, for the check below that the tree's
-    // glued spelling is exactly these.
-    #[cfg(feature = "walk-reference")]
-    let glued_stars: Vec<Range<usize>> = (0..raw_tokens.len())
-        .filter(|&i| raw_tokens.kind(i) == RawKind::Lexed(TokenKind::LParenStarRParen))
-        .map(|i| raw_tokens.span(i))
         .collect();
 
     let mut parser = Parser::new(source, raw_tokens, filtered_tokens);
@@ -823,6 +907,51 @@ fn parse_tree(
             break;
         }
     }
+    ReadOutcome {
+        parser,
+        offside_diagnostics,
+        filter_gates,
+        shape_depends_on_language_version: filter_run.shape_depends_on_language_version,
+    }
+}
+
+/// The third step of [`parse_tree`]: the [`Parse`] of `source` from what
+/// lexing found and what the reading built.
+fn assemble(
+    source: &str,
+    lang: LanguageVersion,
+    found: LexFindings,
+    reading: ReadOutcome<'_>,
+) -> Parse {
+    let LexFindings {
+        directive_errors,
+        elif_directives,
+        preprocessor,
+        tab_errors,
+        reserved_warnings,
+        operator_char_errors,
+        colon_directive_errors,
+        malformed_numeric_errors,
+        extended_openers_present,
+        extended_interpolation_errors,
+        warn_directive_spans,
+        #[cfg(feature = "walk-reference")]
+        glued_stars,
+    } = found;
+    let ReadOutcome {
+        parser,
+        offside_diagnostics,
+        filter_gates,
+        shape_depends_on_language_version,
+    } = reading;
+    let shape_depends_on_language_version =
+        shape_depends_on_language_version || extended_openers_present;
+    // Language-version legality gate. The version never threads into the
+    // preprocessor — the driver records the gated `#elif` spans, and we turn
+    // them into diagnostics here — so the tree shape is identical regardless of
+    // `lang`. Mirrors FCS, which gates `#elif` with `CheckLanguageFeatureAndRecover`:
+    // it reports the feature error and recovers, leaving the parse unchanged.
+    let langversion_errors = langversion_diagnostics(&elif_directives, lang);
     // If the depth guard fired (the recursion bound or the tree-height bound),
     // the parse stopped at the breach and drained the rest of the input to EOF;
     // the unwinding productions emitted a cascade of "expected closer" errors
@@ -857,7 +986,8 @@ fn parse_tree(
     #[cfg(feature = "walk-reference")]
     assert_glued_stars_are_the_lexer_s(&root, &glued_stars);
     let gates = feature_gates::feature_gate_diagnostics(&root, lang);
-    // Merge the directive errors (collected in source order above), the FS1161
+    // Merge the directive errors (collected in source order by
+    // [`lex_source`]), the FS1161
     // tab errors (scanned off the whitespace trivia), the `#elif` trivia gate,
     // the feature gates, the lex-filter's and the lexer's gates and the
     // `#nowarn` diagnostics with the productions' errors (emitted in parse
