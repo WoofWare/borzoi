@@ -12,6 +12,8 @@
 //! Gated behind the `test-support` feature: nothing at runtime compares against
 //! an oracle.
 
+use borzoi_verdict::Verdict;
+
 use crate::{AssemblyEnv, EntityHandle, GateInput, MemberIndex, Resolution, ResolvedFile};
 
 /// What the extension-name pass reads off a member head's long-identifier
@@ -648,6 +650,13 @@ pub fn assembly_names_agree(
 /// [`identifiers_agree`] does, and the rendered one only where
 /// [`enclosing_identifiers_agree`] does as well and [`rendering_is_shared`]
 /// does not.
+///
+/// `actual` is our answer's F# name. The rendered route compares FCS's
+/// spelling of it ([`fcs_spelled_full_name`]), which names a module enclosing
+/// a module, a module's value or a union case by its compiled name, and
+/// accepts nothing where that spelling is unknown. The structural route
+/// compares `actual` itself, since [`certified_expected`] names in the F#
+/// domain.
 pub fn assembly_full_name_agrees_for(
     env: &AssemblyEnv,
     res: Resolution,
@@ -658,13 +667,160 @@ pub fn assembly_full_name_agrees_for(
         return false;
     }
     (enclosing_identifiers_agree(env, res, expected)
-        && assembly_full_name_agrees(actual, &expected.full_name)
+        && match fcs_spelled_full_name(env, res, actual) {
+            Verdict::Certain(spelled) => assembly_full_name_agrees(&spelled, &expected.full_name),
+            Verdict::Unknown(_) => false,
+        }
         && !rendering_is_shared(env, res))
         || expected
             .structural
             .as_ref()
             .and_then(|structural| certified_expected(env, res, structural))
             .is_some_and(|certified| assembly_full_name_agrees(actual, &certified))
+}
+
+/// Why [`fcs_spelled_full_name`] cannot say how FCS renders our answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpellingUnknown {
+    /// A module FCS names by its compiled name has a source name the
+    /// projection does not show to be a `ModuleSuffix` demangling: its
+    /// compiled name is not that source name plus `Module`.
+    UnprovenSuffix,
+    /// A sibling module, in the same assembly, of a module FCS names by its
+    /// compiled name has that name as its F# name, so FCS may render the two
+    /// places alike.
+    SharedSegment,
+}
+
+/// Our answer `res` spelled as FCS renders it (`SymbolHelpers.FullNameOfItem`),
+/// where that spelling differs from `logical`, our answer's F# name, else
+/// `logical` itself.
+///
+/// FCS names a module's value through `fullNameOfParentOfValRef`, a union
+/// case through `fullDisplayTextOfTyconRef` of its union, and a module
+/// (`fcs-dump` qualifies one from its `AccessPath`) through the logical names
+/// of its compilation path. Each of those spells every module **enclosing**
+/// the declaring entity by its logical name, which for a `ModuleSuffix` module
+/// is its compiled one (`ArrayModule`), and the declaring entity itself by its
+/// display name: `Microsoft.FSharp.Collections.ArrayModule.Parallel.init`. A
+/// union case's union is the declaring entity, so every module above it is
+/// spelled compiled. A type, a type's member and an extension member keep the
+/// F# spelling, as does a module value whose kind the projection cannot tell
+/// ([`member_value_kind`]).
+///
+/// A compiled spelling is taken from the projection only where it is the
+/// source name plus `Module`, and is refused where a sibling module of the
+/// same assembly has it as its F# name, since FCS may then render both places
+/// alike. No sibling has it as its compiled name, since IL holds no two
+/// siblings of one name, so a module spelled by its F# name needs no check.
+pub fn fcs_spelled_full_name(
+    env: &AssemblyEnv,
+    res: Resolution,
+    logical: &str,
+) -> Verdict<String, SpellingUnknown> {
+    // The declaring entity whose enclosing modules FCS spells compiled, and
+    // the identifier that follows it in the full name.
+    let (declarer, leaf) = match res {
+        Resolution::Entity(handle) if env.is_module(handle) => (handle, None),
+        Resolution::Member { parent, idx }
+            if env.is_module(parent)
+                && member_value_kind(env, parent, idx) == Some(ValueKind::Module) =>
+        {
+            (parent, Some(env.member_display_name(parent, idx)))
+        }
+        Resolution::UnionCase { union, case } => (union, Some(env.union_case_name(union, case))),
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::Local(_)
+        | Resolution::Item(_)
+        | Resolution::EarlierFileType { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => return Verdict::Certain(logical.to_string()),
+    };
+    let chain = env.enclosing_chain(declarer);
+    let Some((_, enclosing)) = chain.split_last() else {
+        return Verdict::Certain(logical.to_string());
+    };
+    let mut segments: Vec<&str> = Vec::with_capacity(chain.len());
+    let mut renamed = false;
+    for (position, &module) in enclosing.iter().enumerate() {
+        let segment = match compiled_module_spelling(env, module) {
+            Verdict::Certain(segment) => segment,
+            Verdict::Unknown(cause) => return Verdict::Unknown(cause),
+        };
+        if segment != entity_leaf(env, module) {
+            renamed = true;
+            if sibling_modules(env, &chain, position)
+                .any(|sibling| sibling != module && entity_leaf(env, sibling) == segment)
+            {
+                return Verdict::Unknown(SpellingUnknown::SharedSegment);
+            }
+        }
+        segments.push(segment);
+    }
+    if !renamed {
+        return Verdict::Certain(logical.to_string());
+    }
+    segments.push(entity_leaf(env, declarer));
+    segments.extend(leaf);
+    let namespace = &env.entity(chain[0]).namespace;
+    Verdict::Certain(
+        namespace
+            .iter()
+            .map(String::as_str)
+            .chain(segments)
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
+/// How FCS spells `module` when it encloses a declaration: its logical name,
+/// which is its compiled one. A module whose source name differs from its
+/// compiled name is spelled compiled only when that compiled name is the
+/// source name plus `Module`, the `ModuleSuffix` mangling. Anything not a
+/// module is spelled by its F# name.
+fn compiled_module_spelling(
+    env: &AssemblyEnv,
+    module: EntityHandle,
+) -> Verdict<&str, SpellingUnknown> {
+    let entity = env.entity(module);
+    match &entity.source_name {
+        Some(source) if env.is_module(module) => {
+            if entity.name.strip_suffix("Module") == Some(source.as_str()) {
+                Verdict::Certain(&entity.name)
+            } else {
+                Verdict::Unknown(SpellingUnknown::UnprovenSuffix)
+            }
+        }
+        Some(_) | None => Verdict::Certain(entity_leaf(env, module)),
+    }
+}
+
+/// The modules beside `chain[position]` in its own assembly: the children of
+/// the entity above it, or the top-level modules of its namespace. FCS's
+/// record names its assembly, which is compared apart from the name.
+fn sibling_modules<'a>(
+    env: &'a AssemblyEnv,
+    chain: &[EntityHandle],
+    position: usize,
+) -> impl Iterator<Item = EntityHandle> + 'a {
+    let siblings: Vec<EntityHandle> = match position.checked_sub(1) {
+        Some(parent) => env.children(chain[parent]).to_vec(),
+        None => {
+            let entity = env.entity(chain[position]);
+            env.top_level_handles()
+                .iter()
+                .copied()
+                .filter(|sibling| {
+                    let sibling = env.entity(*sibling);
+                    sibling.namespace == entity.namespace && sibling.assembly == entity.assembly
+                })
+                .collect()
+        }
+    };
+    siblings
+        .into_iter()
+        .filter(move |&sibling| env.is_module(sibling))
 }
 
 /// Whether FCS may render another declaration with our answer's rendered

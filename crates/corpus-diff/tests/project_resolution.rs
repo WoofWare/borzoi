@@ -4829,3 +4829,71 @@ fn the_manifest_lists_every_unexpected_hover_type() {
         ]
     );
 }
+
+/// FCS names `Array.Parallel.init` through the compiled name of the module
+/// enclosing `Parallel`, `Microsoft.FSharp.Collections.ArrayModule.Parallel.init`,
+/// and the comparator spells our answer the same way, so the use is an
+/// assembly match rather than a divergence (#1002).
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn array_parallel_project_matches_fcs() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = write_restored_project(tmp.path());
+    let src = "module A\nlet xs = Array.Parallel.init 3 id\n";
+    write(&tmp.path().join("A.fs"), src);
+    let loaded = load_lsp_project(&project).expect("project should load");
+    assert_references_resolved(&loaded, "Array.Parallel.init");
+    let json = uses_project_batch(&loaded);
+    let sources: Vec<_> = loaded
+        .parses
+        .paths()
+        .iter()
+        .cloned()
+        .zip(loaded.parses.texts().iter().cloned())
+        .collect();
+    let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+    // FCS's record of a module function spans the whole dotted path; the
+    // module records span their own identifiers.
+    let named = |name: &str| {
+        fcs.iter()
+            .flat_map(|file| &file.uses)
+            .find(|u| u.name == name)
+            .unwrap_or_else(|| panic!("FCS records the use of {name}"))
+    };
+    for (name, full_name) in [
+        (
+            "init",
+            "Microsoft.FSharp.Collections.ArrayModule.Parallel.init",
+        ),
+        (
+            "Parallel",
+            "Microsoft.FSharp.Collections.ArrayModule.Parallel",
+        ),
+    ] {
+        let u = named(name);
+        assert_eq!(
+            (u.assembly.as_deref(), u.full_name.as_deref()),
+            (Some("FSharp.Core"), Some(full_name)),
+            "FCS spells the module enclosing Parallel by its compiled name"
+        );
+    }
+    let comparison = compare(&loaded, &fcs);
+    assert_eq!(comparison.fcs_error_files, Vec::<FcsErrorFile>::new());
+    assert_eq!(comparison.assembly_divergences, Vec::new());
+    for name in ["init", "Parallel"] {
+        let u = named(name);
+        let outcome = comparison
+            .ledger
+            .iter()
+            .find(|item| item.range == (u.start, u.end))
+            .map(|item| item.outcome);
+        assert_eq!(
+            outcome,
+            Some(ItemOutcome::Match(
+                Graded::Assembly,
+                borzoi_corpus_diff::AnswerSurface::Resolver
+            )),
+            "{name}"
+        );
+    }
+}

@@ -9242,4 +9242,251 @@ mod tests {
         assert_eq!(statistics["coverage"]["basis_points"], 2000);
         assert_eq!(statistics["projects"]["comparable"], 1);
     }
+
+    /// A module `name` compiled with a `ModuleSuffix` (`<name>Module`), holding
+    /// `nested` (#1002).
+    fn suffixed_module(
+        name: &str,
+        nested: Vec<borzoi_assembly::Entity>,
+        fields: &[&str],
+    ) -> borzoi_assembly::Entity {
+        let mut module = fixture_entity(&format!("{name}Module"), EntityKind::Module, 0, fields);
+        module.source_name = Some(name.to_string());
+        module.nested_types = nested;
+        module
+    }
+
+    /// The nested entity of `parent` whose compiled name is `name`.
+    fn child_named(env: &AssemblyEnv, parent: EntityHandle, name: &str) -> EntityHandle {
+        env.children(parent)
+            .iter()
+            .copied()
+            .find(|h| env.entity(*h).name == name)
+            .unwrap_or_else(|| panic!("a child {name}"))
+    }
+
+    /// A record in assembly `Demo` of the given kind and value kind, rendered
+    /// `rendered`, with the structural path when there is one.
+    fn sorted_record(
+        rendered: &str,
+        kind: &str,
+        value_kind: Option<RecordValueKind>,
+        path: Option<&[(&str, usize)]>,
+    ) -> AssemblyDecl {
+        let leaf = rendered.rsplit('.').next().expect("a leaf").to_string();
+        AssemblyDecl {
+            assembly: "Demo".to_string(),
+            full_name: rendered.to_string(),
+            leaf: leaf.clone(),
+            kind: Some(kind.to_string()),
+            value_kind,
+            is_constructor: false,
+            structural: path.map(|path| StructuralName {
+                declaring: DeclaringEntity {
+                    namespace: vec!["Demo".to_string()],
+                    path: path
+                        .iter()
+                        .map(|(name, arity)| ((*name).to_string(), *arity))
+                        .collect(),
+                    is_constructor: false,
+                },
+                leaf,
+                leaf_arity: None,
+            }),
+        }
+    }
+
+    /// Whether both comparators accept `res` against `record`, asserting that
+    /// they agree with each other.
+    fn both_accept(env: &AssemblyEnv, res: Resolution, record: &AssemblyDecl) -> bool {
+        let shared = assembly_answer_agrees(env, res, record);
+        assert_eq!(
+            shared,
+            assembly_resolution_confirms_decl(env, res, record),
+            "{record:?}"
+        );
+        shared
+    }
+
+    /// FCS spells a module enclosing a module's value by its compiled name
+    /// (`ArrayModule.Parallel.init`), so a value of `Inner` in the suffixed
+    /// `M` is `Demo.MModule.Inner.x` to it (#1002).
+    #[test]
+    fn a_value_under_a_suffixed_module_agrees_in_fcs_spelling() {
+        let inner = fixture_entity("Inner", EntityKind::Module, 0, &["x"]);
+        let env = AssemblyEnv::from_entities(vec![suffixed_module("M", vec![inner], &[])]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let inner = child_named(&env, m, "Inner");
+        let res = Resolution::Member {
+            parent: inner,
+            idx: env.member(inner, "x").expect("Inner.x"),
+        };
+        assert_eq!(
+            assembly_resolution_decl(&env, res).full_name,
+            "Demo.M.Inner.x"
+        );
+        let path: &[(&str, usize)] = &[("MModule", 0), ("Inner", 0)];
+        for path in [Some(path), None] {
+            let fcs = sorted_record(
+                "Demo.MModule.Inner.x",
+                "member",
+                Some(RecordValueKind::Module),
+                path,
+            );
+            assert!(both_accept(&env, res, &fcs), "{path:?}");
+            // The F# spelling is a name FCS never gives this value.
+            let logical = sorted_record(
+                "Demo.M.Inner.x",
+                "member",
+                Some(RecordValueKind::Module),
+                path,
+            );
+            assert!(!both_accept(&env, res, &logical), "{path:?}");
+        }
+    }
+
+    /// The declaring module itself is spelled by its F# name, and a module
+    /// enclosing a nested module by its compiled one.
+    #[test]
+    fn a_suffixed_module_is_spelled_compiled_only_where_it_encloses() {
+        let inner = fixture_entity("Inner", EntityKind::Module, 0, &[]);
+        let env = AssemblyEnv::from_entities(vec![suffixed_module("M", vec![inner], &["y"])]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let value = Resolution::Member {
+            parent: m,
+            idx: env.member(m, "y").expect("M.y"),
+        };
+        let record =
+            |name: &str| sorted_record(name, "member", Some(RecordValueKind::Module), None);
+        assert!(both_accept(&env, value, &record("Demo.M.y")));
+        assert!(!both_accept(&env, value, &record("Demo.MModule.y")));
+        let nested = Resolution::Entity(child_named(&env, m, "Inner"));
+        let module = |name: &str| sorted_record(name, "module", None, None);
+        assert!(both_accept(&env, nested, &module("Demo.MModule.Inner")));
+        assert!(!both_accept(&env, nested, &module("Demo.M.Inner")));
+        assert!(both_accept(&env, Resolution::Entity(m), &module("Demo.M")));
+    }
+
+    /// A union case's union is its declaring entity, so every module above it
+    /// is spelled compiled, as `fullDisplayTextOfTyconRef` does.
+    #[test]
+    fn a_union_case_under_a_suffixed_module_agrees_in_fcs_spelling() {
+        let mut union = fixture_entity("U", EntityKind::Union, 0, &[]);
+        union.union_cases = UnionCases::Known(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
+        let env = AssemblyEnv::from_entities(vec![suffixed_module("M", vec![union], &[])]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let u = child_named(&env, m, "U");
+        let res = Resolution::UnionCase {
+            union: u,
+            case: env.union_case_index(u, "Case").expect("U.Case"),
+        };
+        assert!(both_accept(
+            &env,
+            res,
+            &sorted_record("Demo.MModule.U.Case", "unioncase", None, None)
+        ));
+        assert!(!both_accept(
+            &env,
+            res,
+            &sorted_record("Demo.M.U.Case", "unioncase", None, None)
+        ));
+    }
+
+    /// A type and a type's member keep the F# spelling of the modules above
+    /// them.
+    #[test]
+    fn a_type_member_under_a_suffixed_module_keeps_its_spelling() {
+        let class = fixture_entity("C", EntityKind::Class, 0, &["z"]);
+        let env = AssemblyEnv::from_entities(vec![suffixed_module("M", vec![class], &[])]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let c = child_named(&env, m, "C");
+        let res = Resolution::Member {
+            parent: c,
+            idx: env.member(c, "z").expect("C.z"),
+        };
+        let record = |name: &str| sorted_record(name, "field", Some(RecordValueKind::Field), None);
+        assert!(both_accept(&env, res, &record("Demo.M.C.z")));
+        assert!(!both_accept(&env, res, &record("Demo.MModule.C.z")));
+    }
+
+    /// Where a sibling module is called by the compiled name FCS spells ours
+    /// with, FCS renders the two places alike, so the rendered name certifies
+    /// neither.
+    #[test]
+    fn a_sibling_called_by_the_compiled_spelling_refuses_the_rendered_name() {
+        let inner = fixture_entity("Inner", EntityKind::Module, 0, &["x"]);
+        let twin_inner = fixture_entity("Inner", EntityKind::Module, 0, &["x"]);
+        let mut twin = fixture_entity("Other", EntityKind::Module, 0, &[]);
+        twin.source_name = Some("MModule".to_string());
+        twin.nested_types = vec![twin_inner];
+        let env = AssemblyEnv::from_entities(vec![suffixed_module("M", vec![inner], &[]), twin]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let inner = child_named(&env, m, "Inner");
+        let res = Resolution::Member {
+            parent: inner,
+            idx: env.member(inner, "x").expect("Inner.x"),
+        };
+        let fcs = sorted_record(
+            "Demo.MModule.Inner.x",
+            "member",
+            Some(RecordValueKind::Module),
+            None,
+        );
+        assert!(!both_accept(&env, res, &fcs));
+    }
+
+    /// The sibling check reads the siblings of a nested module from the module
+    /// above it, and is the only thing refusing the rendered name there.
+    #[test]
+    fn a_nested_sibling_called_by_the_compiled_spelling_refuses_the_rendered_name() {
+        let build = |with_twin: bool| {
+            let inner = fixture_entity("Inner", EntityKind::Module, 0, &["x"]);
+            let mut parent = fixture_entity("P", EntityKind::Module, 0, &[]);
+            parent.nested_types = vec![suffixed_module("M", vec![inner], &[])];
+            if with_twin {
+                let mut twin = fixture_entity("Other", EntityKind::Module, 0, &[]);
+                twin.source_name = Some("MModule".to_string());
+                twin.nested_types = vec![fixture_entity("Inner", EntityKind::Module, 0, &["x"])];
+                parent.nested_types.push(twin);
+            }
+            AssemblyEnv::from_entities(vec![parent])
+        };
+        let fcs = sorted_record(
+            "Demo.P.MModule.Inner.x",
+            "member",
+            Some(RecordValueKind::Module),
+            None,
+        );
+        for (with_twin, accepted) in [(false, true), (true, false)] {
+            let env = build(with_twin);
+            let p = fixture_handle(&env, "P", 0, true);
+            let inner = child_named(&env, child_named(&env, p, "MModule"), "Inner");
+            let res = Resolution::Member {
+                parent: inner,
+                idx: env.member(inner, "x").expect("Inner.x"),
+            };
+            assert_eq!(both_accept(&env, res, &fcs), accepted, "twin: {with_twin}");
+        }
+    }
+
+    /// FCS's spelling is taken from the projection only where the compiled
+    /// name is the source name plus `Module`.
+    #[test]
+    fn a_renamed_module_that_is_not_a_suffix_refuses_the_rendered_name() {
+        let inner = fixture_entity("Inner", EntityKind::Module, 0, &["x"]);
+        let mut renamed = fixture_entity("Clr", EntityKind::Module, 0, &[]);
+        renamed.source_name = Some("M".to_string());
+        renamed.nested_types = vec![inner];
+        let env = AssemblyEnv::from_entities(vec![renamed]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let inner = child_named(&env, m, "Inner");
+        let res = Resolution::Member {
+            parent: inner,
+            idx: env.member(inner, "x").expect("Inner.x"),
+        };
+        for rendered in ["Demo.M.Inner.x", "Demo.Clr.Inner.x"] {
+            let record = sorted_record(rendered, "member", Some(RecordValueKind::Module), None);
+            assert!(!both_accept(&env, res, &record), "{rendered}");
+        }
+    }
 }
