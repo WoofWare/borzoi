@@ -65,7 +65,7 @@ fn write_root(root: &Path, versions: Option<&[&str]>) {
     }
 }
 
-/// `pick`, a resolved SDK directory, as `{root label}:{version}`.
+/// `pick`, a root's `sdk` entry, as `{root label}:{version}`.
 fn label(pick: &Path, roots: &[(&str, PathBuf)], host: &Path) -> String {
     let version = pick
         .file_name()
@@ -154,7 +154,8 @@ fn hostfxr_runs_from_the_first_root_holding_an_admitted_sdk() {
         let text = format!("{{ \"sdk\": {{ {} }} }}", sdk.join(", "));
         std::fs::write(project.join("global.json"), &text).unwrap();
 
-        // Ours: the first root where `running_sdk_dir` is `Ok`.
+        // Ours: the first root where `running_sdk_dir` is `Ok`, and its entry
+        // of that SDK's name, which may be a link out of the root.
         let settings = parse_global_json(&text)
             .expect("the sweep writes valid global.json")
             .sdk
@@ -173,8 +174,11 @@ fn hostfxr_runs_from_the_first_root_holding_an_admitted_sdk() {
         let observer = Observer::new();
         let ours = ordered
             .iter()
-            .find_map(|root| running_sdk_dir(root, Some(&spec), &observer).ok())
-            .map(|dir| label(&dir, &roots, &host));
+            .find_map(|root| {
+                let running = running_sdk_dir(root, Some(&spec), &observer).ok()?;
+                Some(root.join("sdk").join(running.file_name()?))
+            })
+            .map(|entry| label(&entry, &roots, &host));
         let theirs = hostfxr_pick(&dotnet, &project, &trace).map(|dir| label(&dir, &roots, &host));
         cases += 1;
         match theirs.as_deref() {

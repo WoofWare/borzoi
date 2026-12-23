@@ -65,11 +65,10 @@ fn manifest(root: &Path, band: &str, id: &str, version: &str) -> PathBuf {
 }
 
 fn resolve_targets(
-    root: &Path,
     version_dir: &Path,
     env: &WorkloadEnvironment<'_>,
 ) -> Result<SdkResolution, SdkResolveError> {
-    resolve_workload_locator(TARGETS, root, version_dir, env, &Observer::new())
+    resolve_workload_locator(TARGETS, version_dir, env, &Observer::new())
 }
 
 #[test]
@@ -82,7 +81,7 @@ fn manifest_targets_locator_returns_known_list_order() {
     let zeta = manifest(root, "10.0.100", "zeta.workload", "1.0.0");
     let alpha = manifest(root, "10.0.100", "alpha.workload", "2.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![zeta, alpha]));
 }
 
@@ -95,7 +94,7 @@ fn manifest_id_missing_on_disk_is_skipped() {
     let version_dir = host_sdk(root, "10.0.300", &["present.workload", "absent.workload"]);
     let present = manifest(root, "10.0.100", "present.workload", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![present]));
 }
 
@@ -111,7 +110,7 @@ fn flat_manifest_layout_resolves_to_id_dir() {
     write(&id_dir.join("WorkloadManifest.json"), MANIFEST);
     write(&id_dir.join("WorkloadManifest.targets"), "<Project/>");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![id_dir]));
 }
 
@@ -126,7 +125,7 @@ fn band_fallback_prefers_newest_band_not_above_host() {
     let expected = manifest(root, "10.0.100", "w.workload", "2.0.0");
     manifest(root, "11.0.100", "w.workload", "3.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -138,7 +137,7 @@ fn exact_host_band_dir_wins_over_older() {
     manifest(root, "10.0.100", "w.workload", "1.0.0");
     let expected = manifest(root, "10.0.300", "w.workload", "2.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -151,7 +150,7 @@ fn multiple_manifest_versions_pick_the_latest() {
     manifest(root, "10.0.100", "w.workload", "1.0.0");
     let latest = manifest(root, "10.0.100", "w.workload", "1.0.1");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![latest]));
 }
 
@@ -168,7 +167,7 @@ fn prerelease_manifest_versions_order_by_semver_not_lexically() {
     manifest(root, "10.0.100", "w.workload", "10.0.0-preview.2");
     let latest = manifest(root, "10.0.100", "w.workload", "10.0.0-preview.10");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![latest]));
 }
 
@@ -183,7 +182,7 @@ fn an_uncertified_manifest_version_directory_beside_another_degrades() {
     manifest(root, "10.0.100", "w.workload", "not a version!");
     manifest(root, "10.0.100", "w.workload", "1.0.0");
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -195,7 +194,7 @@ fn a_lone_manifest_version_directory_wins_whatever_its_name() {
     let version_dir = host_sdk(root, "10.0.300", &["w.workload"]);
     let only = manifest(root, "10.0.100", "w.workload", "not a version!");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![only]));
 }
 
@@ -208,7 +207,7 @@ fn manifest_version_directories_the_resolver_cannot_tell_apart_degrade() {
     manifest(root, "10.0.100", "w.workload", "1.0.0");
     manifest(root, "10.0.100", "w.workload", "01.0.0");
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -227,7 +226,7 @@ fn manifest_without_targets_file_is_silently_excluded() {
     write(&dir.join("WorkloadManifest.json"), MANIFEST);
     // No WorkloadManifest.targets.
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(Vec::new()));
 }
 
@@ -240,7 +239,7 @@ fn an_empty_host_band_workloadsets_dir_changes_nothing() {
     let w = manifest(root, "10.0.100", "w.workload", "1.0.0");
     fs::create_dir_all(root.join("sdk-manifests/10.0.300/workloadsets/10.0.300")).unwrap();
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![w]));
 }
 
@@ -266,7 +265,7 @@ fn a_host_band_workload_set_is_selected_unless_the_install_state_opts_out() {
         ..no_user_env()
     };
     assert_eq!(
-        resolve_targets(root, &version_dir, &env).unwrap(),
+        resolve_targets(&version_dir, &env).unwrap(),
         SdkResolution::Roots(vec![old])
     );
     write(
@@ -274,11 +273,11 @@ fn a_host_band_workload_set_is_selected_unless_the_install_state_opts_out() {
         r#"{"useWorkloadSets": false,}"#,
     );
     assert_eq!(
-        resolve_targets(root, &version_dir, &env).unwrap(),
+        resolve_targets(&version_dir, &env).unwrap(),
         SdkResolution::Roots(vec![new])
     );
     // Without the architecture, the install state cannot be found.
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -301,7 +300,7 @@ fn an_empty_host_band_workload_set_in_the_user_root_changes_nothing() {
         ..no_user_env()
     };
 
-    let result = resolve_targets(&root, &version_dir, &env).unwrap();
+    let result = resolve_targets(&version_dir, &env).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![w]));
 }
 
@@ -328,11 +327,11 @@ fn baseline_workload_set_does_not_change_the_answer() {
     let root = tmp.path();
     let version_dir = host_sdk(root, "10.0.401", &["w.workload"]);
     let w = manifest(root, "10.0.400", "w.workload", "1.0.0");
-    let bare = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let bare = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(bare, SdkResolution::Roots(vec![w]));
 
     manifest(root, "10.0.400", "w.workload", "2.0.0");
-    let with_set_target = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let with_set_target = resolve_targets(&version_dir, &no_user_env()).unwrap();
     // A set naming the *older* manifest: were it selected, the answer would
     // move back to 1.0.0.
     write_set(
@@ -354,12 +353,11 @@ fn baseline_workload_set_does_not_change_the_answer() {
         ],
     );
     assert_eq!(
-        resolve_targets(root, &version_dir, &no_user_env()).unwrap(),
+        resolve_targets(&version_dir, &no_user_env()).unwrap(),
         with_set_target
     );
     assert_eq!(
-        resolve_workload_locator(AUTO, root, &version_dir, &no_user_env(), &Observer::new())
-            .unwrap(),
+        resolve_workload_locator(AUTO, &version_dir, &no_user_env(), &Observer::new()).unwrap(),
         SdkResolution::Roots(Vec::new())
     );
 }
@@ -384,7 +382,7 @@ fn a_workload_set_with_a_trailing_comma_loads() {
         )],
     );
     assert_eq!(
-        resolve_targets(&root, &version_dir, &no_user_env()).unwrap(),
+        resolve_targets(&version_dir, &no_user_env()).unwrap(),
         SdkResolution::Roots(vec![w])
     );
 
@@ -399,7 +397,7 @@ fn a_workload_set_with_a_trailing_comma_loads() {
         &[("x.workloadset.json", "{\"W.Workload\": \"1.0.0\" , }")],
     );
     assert_eq!(
-        resolve_targets(&root, &version_dir, &no_user_env()).unwrap(),
+        resolve_targets(&version_dir, &no_user_env()).unwrap(),
         SdkResolution::Roots(vec![old])
     );
 }
@@ -437,13 +435,12 @@ fn a_host_whose_rules_we_do_not_model_declines() {
         let w = manifest(root, band, "w.workload", "1.0.0");
         let expected = answered.then(|| SdkResolution::Roots(vec![w]));
         assert_eq!(
-            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            resolve_targets(&version_dir, &no_user_env()).ok(),
             expected,
             "{host}"
         );
         let auto_import = resolve_workload_locator(
             WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
-            root,
             &version_dir,
             &no_user_env(),
             &Observer::new(),
@@ -504,7 +501,7 @@ fn a_host_older_than_sdk_10_declines_where_a_set_could_be_selected() {
         let tmp = TempDir::new().unwrap();
         let (version_dir, w) = host(tmp.path());
         let global_json = add(tmp.path());
-        let result = resolve_targets(tmp.path(), &version_dir, &env(global_json));
+        let result = resolve_targets(&version_dir, &env(global_json));
         match result {
             Ok(roots) if *answered => assert_eq!(roots, SdkResolution::Roots(vec![w]), "{what}"),
             Err(SdkResolveError::UnsupportedLayout { .. }) if !answered => {}
@@ -521,7 +518,7 @@ fn a_host_older_than_sdk_10_declines_where_a_set_could_be_selected() {
     ] {
         let (_tmp, root) = real_temp_dir();
         let version_dir = host_sdk(&root, version, &["w.workload"]);
-        let resolve = || resolve_targets(&root, &version_dir, &env(GlobalJsonWorkloads::Silent));
+        let resolve = || resolve_targets(&version_dir, &env(GlobalJsonWorkloads::Silent));
         assert_eq!(
             resolve().unwrap(),
             SdkResolution::Roots(Vec::new()),
@@ -565,7 +562,7 @@ fn a_host_older_than_sdk_10_declines_versions_it_may_order_otherwise() {
             SdkResolution::Roots(vec![dir.join(version)])
         });
         assert_eq!(
-            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            resolve_targets(&version_dir, &no_user_env()).ok(),
             expected,
             "{host}: {versions:?}"
         );
@@ -576,8 +573,8 @@ fn a_host_older_than_sdk_10_declines_versions_it_may_order_otherwise() {
 /// locator asks, so one that does not load fails the targets locator there.
 #[test]
 fn sdk_8_0_1xx_answers_neither_locator_over_a_manifest_that_does_not_load() {
-    let auto_import = |root: &Path, version_dir: &Path| {
-        resolve_workload_locator(AUTO, root, version_dir, &no_user_env(), &Observer::new())
+    let auto_import = |version_dir: &Path| {
+        resolve_workload_locator(AUTO, version_dir, &no_user_env(), &Observer::new())
     };
     for (host, band, targets_answered) in
         [("8.0.134", "8.0.100", false), ("8.0.428", "8.0.400", true)]
@@ -588,19 +585,19 @@ fn sdk_8_0_1xx_answers_neither_locator_over_a_manifest_that_does_not_load() {
         let w = manifest(root, band, "w.workload", "1.0.0");
         let x = manifest(root, band, "x.workload", "1.0.0");
         assert_eq!(
-            resolve_targets(root, &version_dir, &no_user_env()).unwrap(),
+            resolve_targets(&version_dir, &no_user_env()).unwrap(),
             SdkResolution::Roots(vec![w.clone(), x.clone()]),
             "{host}"
         );
-        assert!(auto_import(root, &version_dir).is_ok(), "{host}");
+        assert!(auto_import(&version_dir).is_ok(), "{host}");
 
         write(&x.join("WorkloadManifest.json"), r#"{"other": 1}"#);
         assert_eq!(
-            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            resolve_targets(&version_dir, &no_user_env()).ok(),
             targets_answered.then(|| SdkResolution::Roots(vec![w, x])),
             "{host}"
         );
-        assert!(auto_import(root, &version_dir).is_err(), "{host}");
+        assert!(auto_import(&version_dir).is_err(), "{host}");
     }
 }
 
@@ -635,7 +632,7 @@ fn sdk_8_0_1xx_declines_a_version_directory_it_may_pass_over() {
             SdkResolution::Roots(vec![dir.join(version)])
         });
         assert_eq!(
-            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            resolve_targets(&version_dir, &no_user_env()).ok(),
             expected,
             "{host}: {versions:?}"
         );
@@ -655,7 +652,7 @@ fn sdk_8_0_1xx_declines_a_band_directory_it_may_read_otherwise() {
         let w = manifest(root, band, "w.workload", "1.0.0");
         std::fs::create_dir_all(root.join("sdk-manifests").join(odd_band)).unwrap();
         assert_eq!(
-            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            resolve_targets(&version_dir, &no_user_env()).ok(),
             answered.then(|| SdkResolution::Roots(vec![w.clone()])),
             "{host}"
         );
@@ -665,64 +662,34 @@ fn sdk_8_0_1xx_declines_a_band_directory_it_may_read_otherwise() {
             "w.workload",
         );
         assert_eq!(
-            resolve_targets(root, &version_dir, &no_user_env()).unwrap(),
+            resolve_targets(&version_dir, &no_user_env()).unwrap(),
             SdkResolution::Roots(vec![w]),
             "{host}"
         );
     }
 }
 
-/// A build knows its SDK by the real path of its directory: that says which
-/// install's workloads it reads, as which SDK, and by what paths
-/// (`sdk_directory_probe_diff` asks a real one). So SDK 8.0.1xx answers only
-/// where that is the path named.
-#[cfg(unix)]
+/// The install whose workloads are read is the one the SDK's directory lies in,
+/// by the path it is given: a build is handed that path alone.
 #[test]
-fn sdk_8_0_1xx_declines_unless_named_by_its_real_path() {
-    use std::os::unix::fs::symlink;
-    let (_tmp, tmp) = real_temp_dir();
-    let install = tmp.join("install");
-    let version_dir = host_sdk(&install, "8.0.134", &["w.workload"]);
-    let w = manifest(&install, "8.0.100", "w.workload", "1.0.0");
-    assert_eq!(
-        resolve_targets(&install, &version_dir, &no_user_env()).unwrap(),
-        SdkResolution::Roots(vec![w])
-    );
-
-    // The whole install, through a link.
-    let linked = tmp.join("linked");
-    symlink(&install, &linked).unwrap();
-    // Its SDK alone, in a root with workloads of its own.
-    let other = tmp.join("other");
-    manifest(&other, "8.0.100", "w.workload", "1.0.0");
-    fs::create_dir_all(other.join("sdk")).unwrap();
-    symlink(&version_dir, other.join("sdk/8.0.134")).unwrap();
-    // An SDK of the root's own, under another version's name.
-    let renamed = tmp.join("renamed");
-    manifest(&renamed, "8.0.100", "w.workload", "1.0.0");
-    let elsewhere = renamed.join("elsewhere/8.0.999");
-    crate::test_support::install_host_sdk_dir(&elsewhere);
-    write(&elsewhere.join("KnownWorkloadManifests.txt"), "w.workload");
-    fs::create_dir_all(renamed.join("sdk")).unwrap();
-    symlink(&elsewhere, renamed.join("sdk/8.0.134")).unwrap();
-    // The whole install, with no link but by a path the build does not spell.
-    let respelt = tmp.join("./install");
-    for root in [&linked, &other, &renamed, &respelt] {
-        for locator in [TARGETS, AUTO] {
-            let answer = resolve_workload_locator(
-                locator,
-                root,
-                &root.join("sdk/8.0.134"),
-                &no_user_env(),
-                &Observer::new(),
-            );
-            assert!(
-                matches!(answer, Err(SdkResolveError::UnsupportedLayout { .. })),
-                "{}, {locator}: {answer:?}",
-                root.display()
-            );
-        }
+fn the_install_is_the_one_the_sdk_s_directory_lies_in() {
+    for (host, band) in [("8.0.134", "8.0.100"), ("10.0.300", "10.0.300")] {
+        let tmp = TempDir::new().unwrap();
+        let version_dir = host_sdk(&tmp.path().join("install"), host, &["w.workload"]);
+        let w = manifest(&tmp.path().join("install"), band, "w.workload", "1.0.0");
+        manifest(&tmp.path().join("other"), band, "w.workload", "2.0.0");
+        assert_eq!(
+            resolve_targets(&version_dir, &no_user_env()).unwrap(),
+            SdkResolution::Roots(vec![w]),
+            "{host}"
+        );
     }
+    // No install is two levels up.
+    let answer = resolve_targets(Path::new("/10.0.300"), &no_user_env());
+    assert!(
+        matches!(answer, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "{answer:?}"
+    );
 }
 
 /// .NET, MSBuild and the file system may each read a user-local root spelt with
@@ -752,7 +719,7 @@ fn a_user_root_net_may_read_otherwise_declines() {
         let version_dir = host_sdk(&root, host, &["w.workload"]);
         let w = manifest(&root, band, "w.workload", "1.0.0");
         assert_eq!(
-            resolve_targets(&root, &version_dir, &env).unwrap(),
+            resolve_targets(&version_dir, &env).unwrap(),
             SdkResolution::Roots(vec![w]),
             "{host}"
         );
@@ -760,10 +727,7 @@ fn a_user_root_net_may_read_otherwise_declines() {
             &root.join("metadata/workloads").join(band).join("userlocal"),
             "",
         );
-        assert!(
-            resolve_targets(&root, &version_dir, &env).is_err(),
-            "{host}"
-        );
+        assert!(resolve_targets(&version_dir, &env).is_err(), "{host}");
     }
 }
 
@@ -779,7 +743,7 @@ fn sdk_8_0_1xx_declines_beside_a_baseline_set() {
     let w = manifest(root, "8.0.100", "w.workload", "1.0.0");
     let answer = SdkResolution::Roots(vec![w]);
     for host in [&older, &newer] {
-        assert_eq!(resolve_targets(root, host, &no_user_env()).unwrap(), answer);
+        assert_eq!(resolve_targets(host, &no_user_env()).unwrap(), answer);
     }
     write_set(
         root,
@@ -790,11 +754,8 @@ fn sdk_8_0_1xx_declines_beside_a_baseline_set() {
             r#"{"w.workload": "1.0.0/8.0.100",}"#,
         )],
     );
-    assert!(resolve_targets(root, &older, &no_user_env()).is_err());
-    assert_eq!(
-        resolve_targets(root, &newer, &no_user_env()).unwrap(),
-        answer
-    );
+    assert!(resolve_targets(&older, &no_user_env()).is_err());
+    assert_eq!(resolve_targets(&newer, &no_user_env()).unwrap(), answer);
 }
 
 /// Sets in a band that is neither the host's nor the baseline's are never
@@ -812,7 +773,7 @@ fn workload_set_of_an_unscanned_band_is_never_read() {
         &[("x.workloadset.json", "{")],
     );
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![w]));
 }
 
@@ -892,7 +853,7 @@ fn baseline_workload_set_that_may_not_load_degrades() {
         manifest(root, "10.0.400", "w.workload", "1.0.0");
         write_set(root, "8.0.100", set, files);
 
-        let result = resolve_targets(root, &version_dir, &no_user_env());
+        let result = resolve_targets(&version_dir, &no_user_env());
         assert!(
             matches!(result, Err(SdkResolveError::UnsupportedLayout { .. })),
             "set {set:?} with {files:?} resolved: {result:?}"
@@ -910,14 +871,14 @@ fn baseline_set_directory_shapes() {
     let w = manifest(root, "10.0.400", "w.workload", "1.0.0");
     write_set(root, "8.0.100", "not a version", &[("README", "x")]);
     assert_eq!(
-        resolve_targets(root, &version_dir, &no_user_env()).unwrap(),
+        resolve_targets(&version_dir, &no_user_env()).unwrap(),
         SdkResolution::Roots(vec![w])
     );
 
     let set = write_set(root, "8.0.100", "10.0.401", &[]);
     fs::create_dir_all(set.join("s.workloadset.json")).unwrap();
     assert!(matches!(
-        resolve_targets(root, &version_dir, &no_user_env()),
+        resolve_targets(&version_dir, &no_user_env()),
         Err(SdkResolveError::UnsupportedLayout { .. })
     ));
 }
@@ -968,7 +929,7 @@ fn install_state_pin_degrades() {
         "{}",
     );
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -985,7 +946,7 @@ fn arch_scoped_install_state_pin_degrades() {
         "{}",
     );
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -1002,7 +963,7 @@ fn msi_installer_type_marker_degrades() {
         "",
     );
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -1018,7 +979,7 @@ fn fallback_passes_over_unresolvable_bands() {
     fs::create_dir_all(root.join("sdk-manifests/10.0.200/w.workload")).unwrap();
     let older = manifest(root, "9.0.100", "w.workload", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![older]));
 }
 
@@ -1030,7 +991,7 @@ fn userlocal_marker_without_user_root_degrades() {
     manifest(root, "10.0.100", "w.workload", "1.0.0");
     write(&root.join("metadata/workloads/10.0.300/userlocal"), "");
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -1045,7 +1006,7 @@ fn userlocal_marker_that_is_a_directory_is_not_a_marker() {
     let w = manifest(root, "10.0.100", "w.workload", "1.0.0");
     fs::create_dir_all(root.join("metadata/workloads/10.0.300/userlocal")).unwrap();
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![w]));
 }
 
@@ -1062,7 +1023,7 @@ fn stray_non_version_directory_under_sdk_manifests_degrades() {
     fs::create_dir_all(root.join("sdk-manifests/10.0.300")).unwrap();
     fs::create_dir_all(root.join("sdk-manifests/not-a-band")).unwrap();
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(
         matches!(err, SdkResolveError::UnsupportedLayout { .. }),
         "got {err:?}"
@@ -1081,7 +1042,7 @@ fn stray_non_version_directory_does_not_degrade_when_nothing_is_missing() {
     let w = manifest(root, "10.0.300", "w.workload", "1.0.0");
     fs::create_dir_all(root.join("sdk-manifests/not-a-band")).unwrap();
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![w]));
 }
 
@@ -1099,7 +1060,7 @@ fn stray_file_under_sdk_manifests_is_ignored_like_get_directories() {
     let w = manifest(root, "10.0.100", "w.workload", "1.0.0");
     write(&root.join("sdk-manifests/.DS_Store"), "");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![w]));
 }
 
@@ -1121,7 +1082,7 @@ fn symlinked_manifest_id_directory_is_followed_like_get_directories() {
     fs::create_dir_all(root.join("sdk-manifests/10.0.300")).unwrap();
     std::os::unix::fs::symlink(&real, root.join("sdk-manifests/10.0.300/w.workload")).unwrap();
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(
         result,
         SdkResolution::Roots(vec![root.join("sdk-manifests/10.0.300/w.workload/1.0.0")])
@@ -1143,7 +1104,7 @@ fn known_manifest_list_with_a_leading_bom_still_resolves() {
     );
     let w = manifest(root, "10.0.100", "w.workload", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![w]));
 }
 
@@ -1169,7 +1130,7 @@ fn user_root_participates_in_the_primary_band_only() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result = resolve_targets(&root, &version_dir, &env).unwrap();
+    let result = resolve_targets(&version_dir, &env).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![shared]));
 }
 
@@ -1191,7 +1152,7 @@ fn user_root_shadows_dotnet_root_in_the_current_band() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result = resolve_targets(&root, &version_dir, &env).unwrap();
+    let result = resolve_targets(&version_dir, &env).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![user_copy]));
 }
 
@@ -1222,7 +1183,7 @@ fn user_root_shadows_by_name_even_when_it_holds_no_valid_manifest() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result = resolve_targets(&root, &version_dir, &env).unwrap();
+    let result = resolve_targets(&version_dir, &env).unwrap();
     assert_eq!(
         result,
         SdkResolution::Roots(vec![root.join("sdk-manifests/10.0.300/w.workload/1.0.0")]),
@@ -1248,7 +1209,7 @@ fn user_root_equal_to_dotnet_root_participates_once() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result = resolve_targets(root, &version_dir, &env).unwrap();
+    let result = resolve_targets(&version_dir, &env).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -1264,7 +1225,7 @@ fn known_manifests_file_missing_means_current_band_only() {
     let current = manifest(root, "10.0.300", "b.workload", "1.0.0");
     manifest(root, "10.0.100", "old-band.workload", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![current]));
 }
 
@@ -1278,7 +1239,7 @@ fn prerelease_host_sdk_resolves_in_its_own_band() {
     let expected = manifest(root, "11.0.100-rc.1", "w.workload", "1.0.0");
     manifest(root, "11.0.100", "w.workload", "2.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -1292,7 +1253,7 @@ fn host_version_with_build_metadata_degrades() {
     let version_dir = host_sdk(root, "10.0.300+abc", &["w.workload"]);
     manifest(root, "10.0.300", "w.workload", "1.0.0");
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -1315,7 +1276,7 @@ fn prerelease_host_falls_back_to_earlier_previews_and_its_release_band() {
     manifest(root, "11.0.100-rc.2", "b.workload", "1.0.0");
     manifest(root, "11.0.200", "b.workload", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![a, b]));
 }
 
@@ -1330,7 +1291,7 @@ fn a_fallback_band_is_looked_up_under_its_own_name() {
     manifest(root, "10.0.200-preview.3.25123.4", "w.workload", "2.0.0");
     let expected = manifest(root, "10.0.100", "w.workload", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -1349,7 +1310,7 @@ fn a_missing_outdated_id_still_enumerates_the_fallback_bands() {
     manifest(root, "10.0.300", "w.workload", "1.0.0");
     fs::create_dir_all(root.join("sdk-manifests/not-a-band")).unwrap();
 
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -1366,7 +1327,7 @@ fn env_overrides_present_degrade() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let err = resolve_targets(root, &version_dir, &env).unwrap_err();
+    let err = resolve_targets(&version_dir, &env).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -1381,7 +1342,7 @@ fn host_band_derives_from_patch_hundreds() {
     write(&root.join("metadata/workloads/10.0.300/userlocal"), "");
 
     // Marker under 10.0.300 must be honoured for host 10.0.301.
-    let err = resolve_targets(root, &version_dir, &no_user_env()).unwrap_err();
+    let err = resolve_targets(&version_dir, &no_user_env()).unwrap_err();
     assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
 }
 
@@ -1398,8 +1359,7 @@ fn auto_import_returns_empty_when_no_pack_ships_auto_import_props() {
     );
 
     let result =
-        resolve_workload_locator(AUTO, root, &version_dir, &no_user_env(), &Observer::new())
-            .unwrap();
+        resolve_workload_locator(AUTO, &version_dir, &no_user_env(), &Observer::new()).unwrap();
     assert_eq!(result, SdkResolution::Roots(Vec::new()));
 }
 
@@ -1425,8 +1385,7 @@ fn auto_import_ignores_a_pack_no_manifest_defines() {
     );
 
     let result =
-        resolve_workload_locator(AUTO, root, &version_dir, &no_user_env(), &Observer::new())
-            .unwrap();
+        resolve_workload_locator(AUTO, &version_dir, &no_user_env(), &Observer::new()).unwrap();
     assert_eq!(result, SdkResolution::Roots(Vec::new()));
 }
 
@@ -1441,7 +1400,7 @@ fn unknown_manifest_in_current_band_is_included_after_known_ids() {
     let zeta = manifest(root, "10.0.300", "zeta.workload", "1.0.0");
     let third_party = manifest(root, "10.0.300", "acme.thirdparty.workload", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![zeta, third_party]));
 }
 
@@ -1454,7 +1413,7 @@ fn unknown_manifests_order_alphabetically_after_known() {
     let b = manifest(root, "10.0.300", "b.extra", "1.0.0");
     let a = manifest(root, "10.0.300", "a.extra", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![known, a, b]));
 }
 
@@ -1468,7 +1427,7 @@ fn outdated_manifest_ids_are_skipped() {
     let expected = manifest(root, "10.0.300", "w.workload", "1.0.0");
     manifest(root, "10.0.300", "microsoft.net.workload.android", "1.0.0");
 
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -1483,10 +1442,8 @@ fn auto_import_returns_the_sdk_folder_of_an_installed_sdk_pack() {
     manifest_with_sdk_pack(root, "w.workload");
     let pack = root.join("packs/Fake.Workload.Sdk/1.0.0");
     write(&pack.join("AutoImport.props"), "<Project/>");
-    let observe = || {
-        resolve_workload_locator(AUTO, root, &version_dir, &no_user_env(), &Observer::new())
-            .unwrap()
-    };
+    let observe =
+        || resolve_workload_locator(AUTO, &version_dir, &no_user_env(), &Observer::new()).unwrap();
     assert_eq!(observe(), SdkResolution::Roots(Vec::new()));
 
     write(&pack.join("Sdk/AutoImport.props"), "<Project/>");
@@ -1515,8 +1472,7 @@ fn auto_import_finds_user_packs_even_without_user_manifests() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result =
-        resolve_workload_locator(AUTO, &root, &version_dir, &env, &Observer::new()).unwrap();
+    let result = resolve_workload_locator(AUTO, &version_dir, &env, &Observer::new()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![pack.join("Sdk")]));
 }
 
@@ -1541,7 +1497,7 @@ fn manifestless_user_root_still_resolves_targets_from_dotnet() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result = resolve_targets(&root, &version_dir, &env).unwrap();
+    let result = resolve_targets(&version_dir, &env).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -1563,8 +1519,7 @@ fn auto_import_empty_when_manifestless_user_root_ships_no_props() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result =
-        resolve_workload_locator(AUTO, &root, &version_dir, &env, &Observer::new()).unwrap();
+    let result = resolve_workload_locator(AUTO, &version_dir, &env, &Observer::new()).unwrap();
     assert_eq!(result, SdkResolution::Roots(Vec::new()));
 }
 
@@ -1586,7 +1541,7 @@ fn nonexistent_user_root_participates_nowhere() {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let result = resolve_targets(&root, &version_dir, &env).unwrap();
+    let result = resolve_targets(&version_dir, &env).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![expected]));
 }
 
@@ -1609,8 +1564,8 @@ fn a_global_json_pin_of_a_missing_workload_set_degrades_both_locators() {
         process_architecture: None,
     };
     for locator in [TARGETS, AUTO] {
-        let err = resolve_workload_locator(locator, root, &version_dir, &env, &Observer::new())
-            .unwrap_err();
+        let err =
+            resolve_workload_locator(locator, &version_dir, &env, &Observer::new()).unwrap_err();
         assert!(matches!(err, SdkResolveError::UnsupportedLayout { .. }));
     }
 }
@@ -1652,8 +1607,8 @@ fn resolve_sdk_routes_locators_and_ordinary_names() {
     // End-to-end through the public entry point: an ordinary SDK
     // resolves Single, the locator resolves Roots against the same
     // host SDK selection.
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path();
+    let (_tmp, root) = real_temp_dir();
+    let root = root.as_path();
     let version_dir = host_sdk(root, "10.0.300", &["w.workload"]);
     let expected = manifest(root, "10.0.100", "w.workload", "1.0.0");
     let sdk_dir = version_dir.join("Sdks/Some.Sdk/Sdk");
@@ -1711,7 +1666,7 @@ fn unreadable_band_directory_degrades() {
     let band_dir = root.join("sdk-manifests/10.0.300");
 
     let result = with_dir_mode(&band_dir, 0o000, || {
-        resolve_targets(root, &version_dir, &no_user_env())
+        resolve_targets(&version_dir, &no_user_env())
     });
     // Root bypasses permission bits; only assert degrade when the
     // chmod actually bit (it does everywhere we run tests).
@@ -1741,7 +1696,7 @@ fn a_pack_under_an_unsearchable_directory_is_not_installed() {
     let (searchable, result) = with_dir_mode(&packs, 0o000, || {
         (
             host_fs::metadata(packs.join("Fake.Workload.Sdk")).is_ok(),
-            resolve_workload_locator(AUTO, root, &version_dir, &no_user_env(), &Observer::new()),
+            resolve_workload_locator(AUTO, &version_dir, &no_user_env(), &Observer::new()),
         )
     });
     // Root bypasses permission bits.
@@ -1767,7 +1722,7 @@ fn unreadable_known_manifests_file_degrades() {
     use std::os::unix::fs::PermissionsExt;
     let original = host_fs::metadata(&known).unwrap().permissions();
     fs::set_permissions(&known, fs::Permissions::from_mode(0o000)).unwrap();
-    let result = resolve_targets(root, &version_dir, &no_user_env());
+    let result = resolve_targets(&version_dir, &no_user_env());
     let unreadable = host_fs::read_to_string(&known).is_err();
     fs::set_permissions(&known, original).unwrap();
     if unreadable {
@@ -1792,8 +1747,7 @@ fn what_resolution_observes_does_not_depend_on_hash_order() {
     manifest(root, "10.0.300", "b.workload", "1.0.0");
     let observe = || {
         let observer = Observer::new();
-        let result =
-            resolve_workload_locator(TARGETS, root, &version_dir, &no_user_env(), &observer);
+        let result = resolve_workload_locator(TARGETS, &version_dir, &no_user_env(), &observer);
         assert!(matches!(
             result,
             Err(SdkResolveError::UnsupportedLayout { .. })
@@ -1810,11 +1764,7 @@ fn what_resolution_observes_does_not_depend_on_hash_order() {
 fn a_relative_root_declines() {
     // The resolver's `File.Exists` takes a relative path against a working
     // directory we cannot see.
-    let result = resolve_targets(
-        Path::new("dotnet"),
-        Path::new("dotnet/sdk/10.0.300"),
-        &no_user_env(),
-    );
+    let result = resolve_targets(Path::new("dotnet/sdk/10.0.300"), &no_user_env());
     assert!(
         matches!(result, Err(SdkResolveError::UnsupportedLayout { .. })),
         "{result:?}"
@@ -1833,7 +1783,7 @@ fn a_dangling_targets_link_keeps_its_directory() {
     let alpha = manifest(root, "10.0.300", "alpha.workload", "1.0.0");
     fs::remove_file(alpha.join("WorkloadManifest.targets")).unwrap();
     std::os::unix::fs::symlink("missing", alpha.join("WorkloadManifest.targets")).unwrap();
-    let result = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    let result = resolve_targets(&version_dir, &no_user_env()).unwrap();
     assert_eq!(result, SdkResolution::Roots(vec![alpha]));
 }
 
@@ -1861,7 +1811,7 @@ fn an_auto_import_folder_shaped_as_the_running_sdk_declines() {
         &root.join("packs/Sdks/1.0.0/Sdk/AutoImport.props"),
         "<Project/>",
     );
-    let got = resolve_workload_locator(AUTO, &root, &version_dir, &no_user_env(), &Observer::new());
+    let got = resolve_workload_locator(AUTO, &version_dir, &no_user_env(), &Observer::new());
     assert!(
         matches!(got, Err(SdkResolveError::UnsupportedLayout { .. })),
         "{got:?}"

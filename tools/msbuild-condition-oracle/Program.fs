@@ -1713,30 +1713,53 @@ let private respondBench (root: JsonElement) : string =
             bench (root.GetProperty("project").GetString()) globals mode (root.GetProperty("reps").GetInt32()) scratch
         )
 
+/// The runtime's binding of `realpath(3)`: a string of its own allocation, or
+/// null.
+[<Runtime.InteropServices.DllImport("libSystem.Native", EntryPoint = "SystemNative_RealPath")>]
+extern nativeint private systemRealPath(
+    [<Runtime.InteropServices.MarshalAs(Runtime.InteropServices.UnmanagedType.LPUTF8Str)>] string path
+)
+
+/// `path` with every link on the way to it followed, as the kernel follows them.
+/// (`Path.GetFullPath` takes a `..` back as text, before the link in front of
+/// it.) Called once, so what it allocates is left to the process's end.
+let private realPath (path: string) : string =
+    match systemRealPath path with
+    | 0n -> failwith $"%s{path} does not resolve"
+    | resolved -> Runtime.InteropServices.Marshal.PtrToStringUTF8 resolved
+
 /// Register the MSBuild the oracle runs. With no arguments, the SDK `dotnet`
-/// resolves from the working directory (`RegisterDefaults`). With
-/// `--msbuild-sdk <dir>`, the SDK installed at `<dir>` (`<root>/sdk/<version>`),
-/// spelt exactly as given: MSBuild records paths into its own directory in what
-/// it computes (the runtime identifier graph's path lands in the restore spec),
-/// so the caller chooses the spelling the build it stands in for would see.
-/// The environment is what `MSBuildLocator.RegisterInstance` sets for a .NET
-/// SDK instance; the process fails if `<dir>` holds no MSBuild, since a census
-/// of one SDK that quietly ran another would be a census of the wrong thing.
+/// resolves from the working directory, as `MSBuildLocator.RegisterDefaults`
+/// does. With `--msbuild-sdk <dir>`, the SDK installed at `<dir>`
+/// (`<root>/sdk/<version>`).
+///
+/// Either is registered by its real path. MSBuild spells its own directory, and
+/// every file of the SDK's, by the path it was loaded from, and a build loads it
+/// from there: the .NET host runs the SDK from the real path of its
+/// `dotnet.dll`. The environment is what `MSBuildLocator.RegisterInstance` sets
+/// for a .NET SDK instance; the process fails if `<dir>` holds no MSBuild, since
+/// a census of one SDK that quietly ran another would be a census of the wrong
+/// thing.
 let private registerMSBuild (argv: string[]) =
-    match argv with
-    | [||] -> MSBuildLocator.RegisterDefaults() |> ignore
-    | [| "--msbuild-sdk"; dir |] ->
-        let dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath dir)
-        let msbuild = Path.Combine(dir, "MSBuild.dll")
+    let sdk =
+        match argv with
+        | [||] ->
+            match Seq.tryHead (MSBuildLocator.QueryVisualStudioInstances()) with
+            | Some instance -> instance.MSBuildPath
+            | None -> failwith "`dotnet` resolves no SDK from the working directory"
+        | [| "--msbuild-sdk"; dir |] -> dir
+        | _ -> failwith $"usage: msbuild-condition-oracle [--msbuild-sdk <dir>] [--sdks-path <dir>]; got %A{argv}"
 
-        if not (File.Exists msbuild) then
-            failwith $"no MSBuild at %s{msbuild}"
+    let dir = realPath sdk
+    let msbuild = Path.Combine(dir, "MSBuild.dll")
 
-        Environment.SetEnvironmentVariable("MSBUILD_EXE_PATH", msbuild)
-        Environment.SetEnvironmentVariable("MSBuildExtensionsPath", dir)
-        Environment.SetEnvironmentVariable("MSBuildSDKsPath", Path.Combine(dir, "Sdks"))
-        MSBuildLocator.RegisterMSBuildPath dir
-    | _ -> failwith $"usage: msbuild-condition-oracle [--msbuild-sdk <dir>] [--sdks-path <dir>]; got %A{argv}"
+    if not (File.Exists msbuild) then
+        failwith $"no MSBuild at %s{msbuild}"
+
+    Environment.SetEnvironmentVariable("MSBUILD_EXE_PATH", msbuild)
+    Environment.SetEnvironmentVariable("MSBuildExtensionsPath", dir)
+    Environment.SetEnvironmentVariable("MSBuildSDKsPath", Path.Combine(dir, "Sdks"))
+    MSBuildLocator.RegisterMSBuildPath dir
 
 /// Split off a trailing `--sdks-path <dir>`: the directory MSBuild's default SDK
 /// resolver looks in for a `<Project Sdk="Name">` (`<dir>/Name/Sdk`), set as

@@ -133,18 +133,23 @@ enum Entry {
     WithoutDll,
     /// A directory named `dotnet.dll`.
     DllDirectory,
-    /// A link to a directory outside `sdk` holding a `dotnet.dll`.
+    /// A link to the `sdk` entry of the same name in another install, as each
+    /// of Nix's is.
     LinkOut,
+    /// A link to a directory of another version's name, holding a
+    /// `dotnet.dll`.
+    LinkRenamed,
     /// A file of the entry's name.
     File,
 }
 
-const ENTRIES: [Entry; 6] = [
+const ENTRIES: [Entry; 7] = [
     Entry::Absent,
     Entry::WithDll,
     Entry::WithoutDll,
     Entry::DllDirectory,
     Entry::LinkOut,
+    Entry::LinkRenamed,
     Entry::File,
 ];
 
@@ -351,7 +356,7 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
     let highest = (0..NAMES.len() - 1).rev().find(|index| {
         matches!(
             layout.entries[*index],
-            Entry::WithDll | Entry::DllDirectory | Entry::LinkOut
+            Entry::WithDll | Entry::DllDirectory | Entry::LinkOut | Entry::LinkRenamed
         )
     });
     let entry = match highest {
@@ -452,7 +457,7 @@ impl Tree {
         host(&tree.other());
         sdk_dir(&tree.other().join("sdk"), "11.0.100");
         sdk_dir(&s.join("alt-sdk"), "10.0.400");
-        sdk_dir(&s.join("outside"), "10.0.500");
+        sdk_dir(&s.join("outside/sdk"), "10.0.500");
         for level in 0..LEVELS {
             sdk_dir(&tree.alt(level).join("sdk"), "10.0.600");
             std::os::unix::fs::symlink(tree.other().join("dotnet"), tree.alt(level).join("dotnet"))
@@ -519,7 +524,12 @@ impl Tree {
                 std::fs::create_dir_all(path.join("dotnet.dll")).unwrap();
             }
             Entry::LinkOut => {
-                std::os::unix::fs::symlink(self.scratch.join("outside").join("10.0.500"), &path)
+                let outside = self.scratch.join("outside/sdk");
+                sdk_dir(&outside, NAMES[index]);
+                std::os::unix::fs::symlink(outside.join(NAMES[index]), &path).unwrap()
+            }
+            Entry::LinkRenamed => {
+                std::os::unix::fs::symlink(self.scratch.join("outside/sdk/10.0.500"), &path)
                     .unwrap()
             }
             Entry::File => std::fs::write(&path, "").unwrap(),
@@ -780,7 +790,9 @@ fn must_commit_own() -> Vec<Layout> {
 /// choice is; with none, hostfxr is not asked); a linked `sdk`, which
 /// leaves the install for a directory with no runtime, so the host would run
 /// the build on another root's frameworks (#1295) and the model declines
-/// before hostfxr is asked; and a launcher that does not run from the
+/// before hostfxr is asked; a linked entry whose target has another version's
+/// name, which a build takes for the SDK's (#1296), so the model declines there
+/// too; and a launcher that does not run from the
 /// install, where the install's own would commit: every [`must_commit_own`]
 /// layout with its launcher a link to the other install's, and the base with
 /// no launcher, a directory in its place, or a link to a launcher of another
@@ -797,6 +809,20 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
         (
             Layout {
                 sdk_linked: true,
+                ..base()
+            },
+            "declined by the model",
+        ),
+        (
+            Layout {
+                entries: [
+                    Entry::Absent,
+                    Entry::WithDll,
+                    Entry::Absent,
+                    Entry::Absent,
+                    Entry::LinkRenamed,
+                    Entry::Absent,
+                ],
                 ..base()
             },
             "declined by the model",
@@ -1006,9 +1032,9 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
         let Ok(committed) = resolved else { continue };
         let working = host_fs::canonicalize(tree.project_dir()).unwrap();
         let answer = fresh_answer(&tree.root(), &working).unwrap();
-        // The committed directory, spelt as hostfxr spells a pick: through
-        // the real path of the `sdk` directory of whichever root it lies in.
-        let expected = host_fs::canonicalize(committed.parent().unwrap())
+        // The entry of the committed directory's name, spelt as hostfxr spells
+        // a pick: through the real path of the host root's `sdk` directory.
+        let expected = host_fs::canonicalize(tree.root().join("sdk"))
             .unwrap()
             .join(committed.file_name().unwrap());
         assert_eq!(

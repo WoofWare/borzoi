@@ -191,8 +191,16 @@ host older than 8.0.400 everything does, but for a release of 8.0.1xx, the band
 Linux distributions package. SDK 9 is graded only by hand, by naming its
 directory in `BORZOI_WORKLOAD_SDKS`. The oracle is handed a dotnet root, so
 `sdk_directory_probe_diff` asks a real build which workloads it imports past a
-link: it goes by the real path of its SDK's directory. SDK 8.0.1xx declines
-wherever that is not the path named (later SDKs do not, #1306).
+link.
+
+A build goes by the real path of its SDK's directory: it spells the SDK's files
+by it, and takes the .NET install from two levels up and the SDK's version from
+its name. Nix's combined .NET links every `sdk/{version}` to an install of its
+own, so that path is often not under the root a build is started from. The
+resolver answers by it (`running_sdk_dir`), and declines where it is no
+`sdk/{version}` of the name the SDK was selected by. `sdk_directory_probe_diff`
+holds every property we commit over a plain project to a build of each SDK, in
+place and through links.
 
 ## What is out of domain
 
