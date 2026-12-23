@@ -2129,7 +2129,9 @@ impl Workspace {
     /// recovers the install root from the returned `SdkPaths::root` (the *SDK
     /// import directory*: layout `<install_root>/sdk/<ver>/Sdks/<name>/Sdk`,
     /// so the install root is five `parent()` calls up). Falls through to
-    /// `roots().first()` when probing finds no SDK, then `None`.
+    /// `roots().first()` when discovery's own model finds no root that runs
+    /// an SDK, unconfirmed by the host
+    /// ([`SdkDiscovery::resolve_for_pack_probe`]), then `None`.
     ///
     /// Where the resolution declines (`UnsupportedLayout`, by whatever
     /// route: a build environment that reroutes SDK resolution, a layout
@@ -2143,7 +2145,7 @@ impl Workspace {
     /// uses that instead, so the probe's multi-root ambiguity never bites.
     fn probe_dotnet_root(&self, project_path: &Path, observer: &Observer) -> Option<PathBuf> {
         let disc = SdkDiscovery::for_project(project_path, &self.env, observer).ok()?;
-        match disc.resolve("Microsoft.NET.Sdk", observer) {
+        match disc.resolve_for_pack_probe("Microsoft.NET.Sdk", observer) {
             Ok(SdkResolution::Single(paths)) => {
                 if let Some(install_root) = install_root_from_sdk_path(&paths.root) {
                     return Some(install_root.to_path_buf());
@@ -8950,6 +8952,8 @@ mod tests {
             let tmp = TempDir::new().unwrap();
             let dotnet = tmp.path().join("dotnet");
             fs::create_dir_all(dotnet.join("sdk")).unwrap();
+            // Its hostfxr confirms the install runs no SDK.
+            crate::sdk_host::hosted::host(&dotnet);
             let proj = tmp.path().join("Sample.fsproj");
             let file = tmp.path().join("Lib.fs");
             write_file(

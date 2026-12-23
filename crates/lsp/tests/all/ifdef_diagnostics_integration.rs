@@ -316,7 +316,8 @@ fn sdk_paths_empty_list_drops_repo_local_define() {
     // Same fixture as `sdk_paths_resolves_repo_local_sdk_for_defines`
     // but with `paths: []` — the explicit opt-out from
     // `docs/ifdef-plan.md`'s "Empty-roots semantics". The resolver
-    // returns `NotFound` for every lookup, so the SDK's
+    // returns `NotFound` for every lookup, which the host's hostfxr
+    // confirms (it honours the empty list), so the SDK's
     // `<DefineConstants>FROM_LOCAL</DefineConstants>` never reaches
     // the project; the body has no defines of its own; the file's
     // `#if FROM_LOCAL` arm goes inactive and the bad `#else` arm

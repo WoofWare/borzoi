@@ -18,12 +18,11 @@
 //! A committed verdict is right where hostfxr's answer and the launcher's
 //! trace agree with it: a directory where both name that directory (the
 //! same one by real path, whatever its spelling), `NotFound` where both name
-//! none and the launcher says no SDK is installed, and `VersionNotSatisfied`
-//! where both name none and the launcher says none is compatible. Every row
-//! where it is not is listed in
-//! [`KNOWN_WRONG`], and only those: the list is asserted in both directions,
-//! so a row that comes right, or goes wrong, fails the test until the list
-//! follows. A decline makes no claim and is never wrong.
+//! none, and `VersionNotSatisfied` where both name none and the launcher says
+//! none is compatible. The launcher says that wherever the `global.json` pins
+//! a version, SDKs installed or not, so its message does not tell a pinned
+//! `NotFound` from a `VersionNotSatisfied`. Every row
+//! is right or declines: a decline makes no claim and is never wrong.
 //!
 //! Unix only: the helper is.
 #![cfg(unix)]
@@ -73,6 +72,12 @@ enum Layout {
     PathsAltEmpty,
     /// `sdk.paths` is `[]`.
     PathsEmpty,
+    /// `sdk.paths` is `["alt"]`, `alt/sdk` empty, and a pin of 10.0.101 with
+    /// no roll forward refuses R's SDKs.
+    PathsAltEmptyPinRefuses,
+    /// `sdk.paths` is `["alt"]`, and a pin of 10.0.101 with no roll forward
+    /// refuses alt's SDK and R's.
+    PathsAltPinRefuses,
     /// `sdk.paths` is `["alt", "../R"]`, `alt/sdk` empty: R named by its
     /// path, not as `$host$`, after a root holding no SDK.
     PathsHostByPath,
@@ -85,7 +90,7 @@ enum Layout {
     LauncherLinkedPinRefuses,
 }
 
-const LAYOUTS: [Layout; 17] = [
+const LAYOUTS: [Layout; 19] = [
     Layout::Plain,
     Layout::RootNamedThroughLink,
     Layout::SdkLinkedInside,
@@ -100,6 +105,8 @@ const LAYOUTS: [Layout; 17] = [
     Layout::PathsAlt,
     Layout::PathsAltEmpty,
     Layout::PathsEmpty,
+    Layout::PathsAltEmptyPinRefuses,
+    Layout::PathsAltPinRefuses,
     Layout::PathsHostByPath,
     Layout::LauncherLinkedNoSdk,
     Layout::LauncherLinkedPinRefuses,
@@ -123,6 +130,8 @@ impl Layout {
             Layout::PathsAlt => "paths-alt",
             Layout::PathsAltEmpty => "paths-alt-empty",
             Layout::PathsEmpty => "paths-empty",
+            Layout::PathsAltEmptyPinRefuses => "paths-alt-empty-pin-refuses",
+            Layout::PathsAltPinRefuses => "paths-alt-pin-refuses",
             Layout::PathsHostByPath => "paths-host-by-path",
             Layout::LauncherLinkedNoSdk => "launcher-linked-no-sdk",
             Layout::LauncherLinkedPinRefuses => "launcher-linked-pin-refuses",
@@ -144,6 +153,9 @@ impl Layout {
             Layout::PathsAltHost => Some(r#"{"sdk":{"paths":["alt","$host$"]}}"#),
             Layout::PathsAlt | Layout::PathsAltEmpty => Some(r#"{"sdk":{"paths":["alt"]}}"#),
             Layout::PathsEmpty => Some(r#"{"sdk":{"paths":[]}}"#),
+            Layout::PathsAltEmptyPinRefuses | Layout::PathsAltPinRefuses => {
+                Some(r#"{"sdk":{"paths":["alt"],"version":"10.0.101","rollForward":"disable"}}"#)
+            }
             Layout::PathsHostByPath => Some(r#"{"sdk":{"paths":["alt","../R"]}}"#),
             Layout::LauncherLinkedPinRefuses => {
                 Some(r#"{"sdk":{"version":"11.0.100","rollForward":"disable"}}"#)
@@ -168,41 +180,6 @@ impl Layout {
         )
     }
 }
-
-/// The rows, `<hostfxr version> <layout name>`, whose committed verdict
-/// hostfxr or the launcher contradicts.
-///
-/// hostfxr 8 and 9 have no `sdk.paths`: they resolve R's own SDK whatever
-/// the list says, where discovery, reading the list, finds none. And a
-/// launcher that links to another install runs that install's hostfxr and
-/// SDKs, where discovery, finding no SDK R runs, never asks whether R's
-/// launcher runs from R.
-const KNOWN_WRONG: &[&str] = &[
-    "8.0.34 paths-alt-empty",
-    "8.0.34 paths-empty",
-    "9.0.23 paths-alt-empty",
-    "9.0.23 paths-empty",
-    "8.0.34 launcher-linked-no-sdk",
-    "8.0.34 launcher-linked-pin-refuses",
-    "9.0.23 launcher-linked-no-sdk",
-    "9.0.23 launcher-linked-pin-refuses",
-    "10.0.11 launcher-linked-no-sdk",
-    "10.0.11 launcher-linked-pin-refuses",
-    "10.0.12 launcher-linked-no-sdk",
-    "10.0.12 launcher-linked-pin-refuses",
-    "10.0.13 launcher-linked-no-sdk",
-    "10.0.13 launcher-linked-pin-refuses",
-    "10.0.14 launcher-linked-no-sdk",
-    "10.0.14 launcher-linked-pin-refuses",
-    "10.0.15 launcher-linked-no-sdk",
-    "10.0.15 launcher-linked-pin-refuses",
-    "10.0.16 launcher-linked-no-sdk",
-    "10.0.16 launcher-linked-pin-refuses",
-    "11.0.0 launcher-linked-no-sdk",
-    "11.0.0 launcher-linked-pin-refuses",
-    "11.0.1 launcher-linked-no-sdk",
-    "11.0.1 launcher-linked-pin-refuses",
-];
 
 /// An SDK directory named `version` under `sdk`, as the cross-check's
 /// tests lay one out: the entry assemblies hostfxr and a build require, and
@@ -263,7 +240,10 @@ impl Tree {
         }
         let alt_sdk = w.join("alt").join("sdk");
         std::fs::create_dir_all(&alt_sdk).unwrap();
-        if !matches!(layout, Layout::PathsAltEmpty | Layout::PathsHostByPath) {
+        if !matches!(
+            layout,
+            Layout::PathsAltEmpty | Layout::PathsAltEmptyPinRefuses | Layout::PathsHostByPath
+        ) {
             sdk_dir(&alt_sdk, "10.0.600");
         }
         if layout.launcher_linked() {
@@ -353,6 +333,21 @@ fn spell_verdict(tree: &Tree, verdict: &Result<PathBuf, SdkResolveError>) -> Str
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        // Discovery's finding of no SDK, which the host did not confirm.
+        Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("which the .NET host did not confirm") =>
+        {
+            let why = if reason.contains("does not run from") {
+                "launcher runs elsewhere"
+            } else if reason.contains("is not known to read") {
+                "hostfxr reads no sdk.paths"
+            } else if reason.contains("hostfxr resolves") {
+                "hostfxr resolves an SDK"
+            } else {
+                "other"
+            };
+            format!("declined: no SDK, unconfirmed: {why}")
+        }
         Err(SdkResolveError::UnsupportedLayout { reason }) => WHY
             .iter()
             .find(|(text, _)| reason.contains(text))
@@ -482,7 +477,7 @@ fn row(version: &str, library: &Path, layout: Layout, asker: &HostfxrAsker) -> R
             let dir = real(dir);
             answer.returned != 0 || answered.as_ref() != Some(&dir) || traced != Traced::Runs(dir)
         }
-        Err(SdkResolveError::NotFound) => answered.is_some() || traced != Traced::NoneInstalled,
+        Err(SdkResolveError::NotFound) => answered.is_some() || matches!(traced, Traced::Runs(_)),
         Err(SdkResolveError::VersionNotSatisfied { .. }) => {
             answered.is_some() || traced != Traced::NoneCompatible
         }
@@ -509,11 +504,10 @@ fn row(version: &str, library: &Path, layout: Layout, asker: &HostfxrAsker) -> R
     }
 }
 
-/// Every row of the grid is pinned in the manifest, and the rows whose
-/// committed verdict hostfxr or the launcher contradicts are exactly
-/// [`KNOWN_WRONG`].
+/// Every row of the grid is pinned in the manifest, and no row's committed
+/// verdict is one hostfxr or the launcher contradicts.
 #[test]
-fn every_row_is_pinned_and_the_wrong_ones_are_known() {
+fn every_row_is_pinned_and_none_is_wrong() {
     let asker = HostfxrAsker::new(helper().to_path_buf());
     let rows: Vec<Row> = grading_set()
         .iter()
@@ -524,24 +518,15 @@ fn every_row_is_pinned_and_the_wrong_ones_are_known() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    for known in KNOWN_WRONG {
-        assert!(
-            rows.iter().any(|row| row.key == *known),
-            "KNOWN_WRONG names {known}, which is no row of the grid"
-        );
-    }
-    let moved: Vec<String> = rows
+    let wrong: Vec<String> = rows
         .iter()
-        .filter(|row| row.wrong != KNOWN_WRONG.contains(&row.key.as_str()))
-        .map(|row| {
-            let now = if row.wrong { "wrong" } else { "right" };
-            format!("{} is {now}: {}", row.key, row.value)
-        })
+        .filter(|row| row.wrong)
+        .map(|row| format!("{}: {}", row.key, row.value))
         .collect();
     assert!(
-        moved.is_empty(),
-        "rows whose rightness is not as KNOWN_WRONG says:\n{}",
-        moved.join("\n")
+        wrong.is_empty(),
+        "rows whose committed verdict hostfxr or the launcher contradicts:\n{}",
+        wrong.join("\n")
     );
     let manifest = Manifest::from_keyed(rows.into_iter().map(|row| (row.key, row.value)))
         .expect("each row is one entry");
