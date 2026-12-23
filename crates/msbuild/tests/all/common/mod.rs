@@ -2058,7 +2058,21 @@ pub fn check_target(
             };
             let file = Path::new(theirs["file"].as_str().expect("a target's file"));
             let text = borzoi_msbuild::observed::host_fs::read_to_string(&ours.file)
-                .unwrap_or_else(|e| panic!("read {}: {e}", ours.file.display()));
+                .map_err(|e| {
+                    format!(
+                        "we keep a target in {}, which cannot be read ({e}); MSBuild keeps {theirs}",
+                        ours.file.display()
+                    )
+                })?;
+            if !text.is_char_boundary(ours.range.start) {
+                return Err(format!(
+                    "we keep a target at byte {} of {}, which its {} bytes of text do not \
+                     place; MSBuild keeps {theirs}",
+                    ours.range.start,
+                    ours.file.display(),
+                    text.len()
+                ));
+            }
             let (line, column) = line_column(&text, ours.range.start);
             let same_place = canonical(&ours.file) == canonical(file)
                 && theirs["line"].as_u64() == Some(line as u64)
@@ -2073,6 +2087,51 @@ pub fn check_target(
             }
         }
     }
+}
+
+/// A target file our side cannot read, or whose text does not hold the read's
+/// offset, is a finding against that read, not a panic: [`check_target`]
+/// answers `Err` naming the file and MSBuild's answer, even where MSBuild names
+/// the same file at the start.
+#[test]
+fn an_unreadable_target_file_is_a_finding() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let existing = dir.path().join("existing.targets");
+    std::fs::write(&existing, "<Project><Target Name=\"T\" /></Project>").unwrap();
+    let not_utf8 = dir.path().join("not-utf8.targets");
+    std::fs::write(&not_utf8, b"<Project>\xff</Project>").unwrap();
+    let read =
+        |file: &Path, range: std::ops::Range<usize>| borzoi_msbuild::test_support::TargetRead {
+            exact: true,
+            definition: Some(borzoi_msbuild::test_support::TargetDefinition {
+                file: file.to_path_buf(),
+                range,
+                xml: String::new(),
+            }),
+        };
+    let at_start =
+        |file: &Path| serde_json::json!({ "file": file.to_str().unwrap(), "line": 1, "column": 1 });
+    let missing = dir.path().join("missing.targets");
+    let why = check_target(&read(&missing, 0..1), &at_start(&existing))
+        .expect_err("a missing file agrees with nothing");
+    assert!(
+        why.contains("missing.targets") && why.contains("cannot be read"),
+        "{why}"
+    );
+    assert!(why.contains("existing.targets"), "{why}");
+    let why = check_target(&read(&not_utf8, 0..1), &at_start(&not_utf8))
+        .expect_err("a file we cannot read as text agrees with nothing");
+    assert!(
+        why.contains("not-utf8.targets") && why.contains("cannot be read"),
+        "{why}"
+    );
+    let why = check_target(&read(&existing, 1000..1001), &at_start(&existing))
+        .expect_err("an offset past the text is placed nowhere");
+    assert!(why.contains("existing.targets"), "{why}");
+    assert_eq!(
+        check_target(&read(&existing, 0..1), &at_start(&existing)),
+        Ok(true)
+    );
 }
 
 /// `text` with each space respelt, now and then, as a tab, line feed, carriage
