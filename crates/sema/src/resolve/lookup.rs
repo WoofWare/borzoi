@@ -7193,18 +7193,19 @@ impl<'a> Resolver<'a> {
                 note(open.pos, assembly_slot_class(kind, is_struct));
             }
         }
-        // …and a referenced-assembly type in the enclosing namespace, which
-        // `ImplicitlyOpenOwnNamespace` adds at the block's start, after the
-        // assembly-level auto-opens: unordered against a value that entered
-        // there too.
+        // …and a referenced-assembly type the enclosing namespace could
+        // supply (one it lists, one its `[<AutoOpen>]` modules nest, or one
+        // its uncertainty hides), which `ImplicitlyOpenOwnNamespace` adds at
+        // the block's start, after the assembly-level auto-opens: unordered
+        // against a value that entered there too.
         if !namespace.is_empty() {
             let namespace_id = self.lexical.container_path.prefix_id(namespace.len());
             let prefix = PathKey::new(Some(namespace_id), namespace);
-            for (kind, is_struct) in self.assemblies.public_types_named_at(prefix, head_key) {
-                let class = assembly_slot_class(kind, is_struct);
-                if class != SlotClass::Keeps {
-                    at_block_start.push((class, None));
-                }
+            if self
+                .assemblies
+                .namespace_could_supply_slot_type(prefix, head_key)
+            {
+                at_block_start.push((SlotClass::Unknown, None));
             }
         }
         // The value's slot position. An OPENED value sits at its `open`'s
