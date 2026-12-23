@@ -6373,7 +6373,7 @@ impl<'a> Resolver<'a> {
     /// type of a `Mod.Type.Case`, given by a channel that read the case
     /// through its type: [`Self::earlier_case_type`]). The qualifiers before
     /// it name this file's modules where they can
-    /// ([`Self::same_file_modules_named`]) and are deferred otherwise.
+    /// ([`Self::modules_named`]) and are deferred otherwise.
     fn record_answered_path(
         &mut self,
         segments: &[SyntaxToken],
@@ -6394,27 +6394,29 @@ impl<'a> Resolver<'a> {
             }
             _ => &segments[..segments.len() - 1],
         };
-        let modules = self.same_file_modules_named(qualifiers, answer);
+        let modules = self.modules_named(qualifiers, answer);
         self.record_qualifiers(qualifiers, &modules);
     }
 
-    /// The module of this file each of `qualifiers` names, when the path they
-    /// qualify commits to `answer`, an item this file declares: the written
-    /// segments line up, last to last, with the modules that hold the item,
-    /// read from the item's own declaration path, and a segment whose module
-    /// this file declares names it ([`DefKind::Module`]).
-    /// A segment naming a namespace, or a module this file declares twice,
-    /// names none; so does every segment when they do not line up (a module
-    /// abbreviation), when the item is another file's, when it has no path
-    /// (a headerless file's implicit module), and when it sits behind a
-    /// module that may carry an error-level attribute
+    /// The module each of `qualifiers` names, when the path they qualify
+    /// commits to `answer`, an item this file or an earlier one declares:
+    /// the written segments line up, last to last, with the modules that hold
+    /// the item, read from the item's own declaration path, and a segment
+    /// names the module at its place when the item's file declares it — this
+    /// file's def ([`DefKind::Module`]), or an earlier
+    /// file's placed module ([`Resolution::EarlierFileDecl`]), which no other
+    /// file declares.
+    /// A segment naming a namespace, or a module declared twice, names none;
+    /// so does every segment when they do not line up (a module abbreviation),
+    /// when the item has no path (a headerless file's implicit module), and
+    /// when it sits behind a module that may carry an error-level attribute
     /// ([`Self::behind_attributed_entity`]): FCS raises there before it
     /// records any segment of the path (`case_head_grid`'s `pathLocal` rows).
-    fn same_file_modules_named(
+    fn modules_named(
         &self,
         qualifiers: &[SyntaxToken],
         answer: Resolution,
-    ) -> Vec<Option<DefId>> {
+    ) -> Vec<Option<Resolution>> {
         let none = vec![None; qualifiers.len()];
         let Resolution::Item(id) = answer else {
             return none;
@@ -6422,16 +6424,22 @@ impl<'a> Resolver<'a> {
         if self.behind_attributed_entity(answer) {
             return none;
         }
-        let Some(path) = id
+        let names = self.assemblies.names();
+        let own = id
             .index()
             .checked_sub(self.item_base as usize)
-            .and_then(|local| self.out.items.get(local))
-            .and_then(|item| item.qualified.as_ref())
-        else {
+            .and_then(|local| self.out.items.get(local));
+        let path = match own {
+            Some(item) => item.qualified.as_ref().map(|p| p.spell(names)),
+            None => self
+                .preceding
+                .item_paths
+                .get(&id)
+                .map(|&p| names.segments(p).into_iter().map(str::to_string).collect()),
+        };
+        let Some(path) = path else {
             return none;
         };
-        let names = self.assemblies.names();
-        let path = path.spell(names);
         let container = &path[..path.len() - 1];
         let written: Vec<String> = qualifiers.iter().map(|t| id_text(t).to_string()).collect();
         if !container.ends_with(&written) {
@@ -6444,10 +6452,28 @@ impl<'a> Resolver<'a> {
             return none;
         }
         let base = container.len() - written.len();
+        let file = self.preceding.file_of(id);
         (1..=written.len())
             .map(|k| {
-                let module = names.lookup_path(&container[..base + k])?;
-                self.index.module_defs.get(&module).copied().flatten()
+                let module = &container[..base + k];
+                if own.is_some() {
+                    let module = names.lookup_path(module)?;
+                    return self
+                        .index
+                        .module_defs
+                        .get(&module)
+                        .copied()
+                        .flatten()
+                        .map(Resolution::Local);
+                }
+                let [Some((at, index))] = self.preceding.earlier_modules.get(module)?.as_slice()
+                else {
+                    return None;
+                };
+                (*at == file).then(|| Resolution::EarlierFileDecl {
+                    file: u32::try_from(*at).expect("more than u32::MAX files"),
+                    index: *index,
+                })
             })
             .collect()
     }
@@ -6562,10 +6588,20 @@ impl<'a> Resolver<'a> {
     /// head, the module its lookup tries first, which is the latest of the
     /// name in scope even when the item is not there and it falls back to an
     /// earlier one (`resolve_project_diff`'s `xopen_pat`). So the head is
-    /// answered only when this file declares exactly one module or namespace
-    /// of the name, no earlier file declares a module of it, and no explicit
-    /// `open` brings an assembly entity of it
-    /// ([`Self::assembly_case_head_contends_at_an_open`]). A head that may
+    /// answered only when the project declares exactly one module or
+    /// namespace of the name — this file's or an earlier one's, a module
+    /// placed or not, and no earlier file a nested module, abbreviation or
+    /// type of it at a path no placed module holds — and no module
+    /// abbreviation of it in this file, and the referenced
+    /// assemblies are fully read and bring nothing of the name into scope: no
+    /// entity through an explicit `open`
+    /// ([`Self::assembly_case_head_contends_at_an_open`]) and no namespace
+    /// through an `open` or the enclosing namespace
+    /// ([`Self::assembly_namespace_named_in_scope`]), nor any public entity
+    /// of the name at a non-root prefix an explicit `open` or the enclosing
+    /// namespace puts in scope. FSharp.Core's implicit opens come before the
+    /// project's files, so FCS tries the project's module first there
+    /// (`qualifier_segment_grid`'s `contendCore`). A head that may
     /// name an FSharp.Core operator never is: FCS's head lookup takes a value
     /// in scope before any module, and the operators are in scope under their
     /// compiled names (`op_BooleanAnd` is `&&`; `operator_name_diff`).
@@ -6575,18 +6611,19 @@ impl<'a> Resolver<'a> {
         }
         let names = self.assemblies.names();
         let named = |path: &[String]| path.last().is_some_and(|last| last == head);
+        let earlier = self
+            .preceding
+            .earlier_modules
+            .keys()
+            .filter(|p| named(p))
+            .count();
         let own = self
             .index
             .module_defs
             .keys()
             .filter(|&&p| names.segments(p).last() == Some(&head))
             .count();
-        let earlier = self.preceding.project_module_simple_names.contains(head)
-            || self
-                .preceding
-                .module_headers
-                .iter()
-                .any(|id| names.segments(id).last() == Some(&head));
+        let unplaced = earlier == 0 && self.preceding.project_module_simple_names.contains(head);
         let namespaces: HashSet<&[String]> = self
             .preceding
             .namespace_paths
@@ -6595,18 +6632,63 @@ impl<'a> Resolver<'a> {
             .map(Vec::as_slice)
             .filter(|p| named(p))
             .collect();
-        own + namespaces.len() != 1 || earlier || self.assembly_case_head_contends_at_an_open(head)
+        // An earlier file's name at a path no placed module holds: a nested
+        // module, a module abbreviation, or a type (over-approximate).
+        let unplaced_nested = self.preceding.nested_module_paths.iter().any(|p| {
+            let segments = names.segments(p);
+            segments.last() == Some(&head)
+                && !self.preceding.earlier_modules.keys().any(|placed| {
+                    placed
+                        .iter()
+                        .map(String::as_str)
+                        .eq(segments.iter().copied())
+                })
+        });
+        let key = NameKey::of(names, head);
+        earlier + own + namespaces.len() != 1
+            || unplaced
+            || unplaced_nested
+            || self.index.module_abbreviation_names.contains(head)
+            || self.assemblies.identities_incomplete()
+            || self.assembly_case_head_contends_at_an_open(head)
+            || self.assembly_namespace_named_in_scope(head)
+            || self
+                .assembly_prefixes_by_priority()
+                .filter(|(tier, prefix)| {
+                    !matches!(tier, DeclineTier::ImplicitOpen) && !prefix.path.is_empty()
+                })
+                .any(|(_, prefix)| {
+                    !self
+                        .assemblies
+                        .public_entities_named_at(prefix.key(), key)
+                        .is_empty()
+                })
+    }
+
+    /// Whether an `open` or the enclosing namespace puts an assembly
+    /// namespace named `head` in scope (`open System.Text` brings
+    /// `System.Text.Json` as `Json`), which FCS tries before a project
+    /// module of the name.
+    fn assembly_namespace_named_in_scope(&self, head: &str) -> bool {
+        self.assembly_prefixes_by_priority()
+            .filter(|(_, prefix)| !prefix.path.is_empty())
+            .any(|(_, prefix)| {
+                let mut path = prefix.path.to_vec();
+                path.push(head.to_string());
+                self.assemblies.has_namespace(&path)
+            })
     }
 
     /// Record each of a dotted path's `qualifiers`: the module `modules`
     /// names at its position, or deferred where it names none (or `modules`
     /// is shorter).
-    fn record_qualifiers(&mut self, qualifiers: &[SyntaxToken], modules: &[Option<DefId>]) {
+    fn record_qualifiers(&mut self, qualifiers: &[SyntaxToken], modules: &[Option<Resolution>]) {
         for (n, seg) in qualifiers.iter().enumerate() {
-            let answer = match modules.get(n).copied().flatten() {
-                Some(module) => Resolution::Local(module),
-                None => Resolution::Deferred(DeferredReason::QualifiedAccess),
-            };
+            let answer = modules
+                .get(n)
+                .copied()
+                .flatten()
+                .unwrap_or(Resolution::Deferred(DeferredReason::QualifiedAccess));
             self.record(seg.fcs_range(), answer);
         }
     }

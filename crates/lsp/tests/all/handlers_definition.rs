@@ -440,10 +440,10 @@ fn orphan_file_under_partial_project_falls_back_to_single_file() {
 }
 
 /// `Shared.foo` records the whole path as `Item(foo)` and the qualifier
-/// `Shared` as `Deferred(QualifiedAccess)`. A cursor on `Shared` is on the
-/// module — FCS reports module `Shared` there — so it must not be sent to
-/// `foo`: with no model of a module as a definition, the honest answer is none.
-/// A cursor on `foo` still follows the whole-path resolution to `foo`'s binder.
+/// `Shared` as the earlier file's module. A cursor on `Shared` is on the
+/// module — FCS reports module `Shared` there — so it is sent to the
+/// module's header, not to `foo`. A cursor on `foo` still follows the
+/// whole-path resolution to `foo`'s binder.
 /// `handlers_qualifier_cursors` generalises this over path depth, namespaces,
 /// placement, leaf kind, and the hover and references handlers.
 #[test]
@@ -476,11 +476,18 @@ fn a_cursor_on_a_qualifier_is_not_sent_to_the_leaf() {
         .rsplit_once('\n')
         .map(|(_, last)| last.len())
         .unwrap_or(segment_byte) as u32;
+    let a_uri = Uri::from_file_path(&a).unwrap();
     for c in col..col + "Shared".len() as u32 {
+        let loc = run(&mut state, &b_uri, line, c)
+            .unwrap_or_else(|| panic!("a cursor on the qualifier (column {c}) is answered"));
         assert_eq!(
-            run(&mut state, &b_uri, line, c),
-            None,
-            "a cursor on the qualifier (column {c}) must not be sent to `foo`"
+            loc.uri, a_uri,
+            "column {c}: the module's file, not `foo`'s use"
+        );
+        assert_eq!(
+            (loc.range.start.line, loc.range.start.character),
+            (0, 7),
+            "column {c}: the module's header, not `foo`"
         );
     }
 

@@ -90,6 +90,15 @@ fn assert_def_at(rf: &ResolvedFile, src: &str, use_range: TextRange, def_range: 
     );
 }
 
+/// Assert that `use_range` names file 0's module header: the only declaration
+/// file 0 (`module Color`) places.
+fn assert_module_header_at(rf: &ResolvedFile, src: &str, use_range: TextRange) {
+    match rf.resolution_at(use_range) {
+        Some(Resolution::EarlierFileDecl { file: 0, index: 0 }) => {}
+        other => panic!("expected file 0's module at {use_range:?} in {src:?}, got {other:?}"),
+    }
+}
+
 /// Assert an honest defer (unrecorded or `Deferred`) at `use_range`.
 fn assert_defers_at(rf: &ResolvedFile, src: &str, use_range: TextRange) {
     match rf.resolution_at(use_range) {
@@ -515,9 +524,9 @@ fn a_later_type_evicts_the_value_and_the_module_takes_the_head() {
         .expect("a cross-file item, never the local value");
     assert_eq!(file_idx, 0, "→ file0's export");
     assert_eq!(def.range, nth(src0, "Red", 0), "→ the module's Red value");
-    // The head is a module qualifier (FCS: the module decl) — deferred, never
-    // the evicted local value.
-    assert_defers_at(rf, src1, nth(src1, "Color", 2));
+    // The head is a module qualifier (FCS: the module decl), never the
+    // evicted local value.
+    assert_module_header_at(rf, src1, nth(src1, "Color", 2));
 }
 
 #[test]
@@ -535,7 +544,7 @@ fn a_later_enum_evicts_the_value_and_the_module_takes_the_head() {
         .expect("a cross-file item, never the local value or the enum");
     assert_eq!(file_idx, 0, "→ file0's export");
     assert_eq!(def.range, nth(src0, "Red", 0), "→ the module's Red value");
-    assert_defers_at(rf, src1, nth(src1, "Color", 2));
+    assert_module_header_at(rf, src1, nth(src1, "Color", 2));
 }
 
 #[test]
@@ -623,6 +632,9 @@ fn an_open_supplied_type_evicts_at_the_opens_position() {
         .expect("a cross-file item, never the local value");
     assert_eq!(file_idx, 0, "→ file0's export");
     assert_eq!(def.range, nth(src0, "Red", 0), "→ the module's Red value");
+    // FCS names file 0's module at the head; the earlier `LibNs.Color`
+    // type is an earlier file's name no placed module holds, which keeps
+    // the head declined (over-approximate).
     assert_defers_at(rf, src2, nth(src2, "Color", 1));
 }
 
@@ -837,7 +849,7 @@ fn a_private_type_in_its_own_container_still_evicts() {
         .expect("a cross-file item, never the local value");
     assert_eq!(file_idx, 0, "→ file0's export");
     assert_eq!(def.range, nth(src0, "Red", 0), "→ the module's Red value");
-    assert_defers_at(rf, src1, nth(src1, "Color", 2));
+    assert_module_header_at(rf, src1, nth(src1, "Color", 2));
 }
 
 #[test]
