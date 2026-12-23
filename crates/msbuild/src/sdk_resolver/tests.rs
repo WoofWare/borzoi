@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config as PtConfig, TestRunner};
@@ -14,6 +14,14 @@ use super::version_spec::{RollForward, VersionSpec, select_sdk_version};
 use super::{SdkVersion, locate_dotnet_sdk};
 use crate::sdk_resolver::SdkResolveError;
 use crate::{DiagnosticKind, parse_fsproj_with_imports};
+
+/// A temporary directory, and its real path, by which a build spells an SDK in
+/// it: macOS reaches its temporary directories through a link.
+fn real_temp_dir() -> (TempDir, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    let real = host_fs::canonicalize(tmp.path()).unwrap();
+    (tmp, real)
+}
 
 /// `{dotnet_root}/sdk/{version}/Sdks/{sdk_name}/Sdk`, in an SDK version
 /// directory the .NET host counts as installed (`install_host_sdk_dir`).
@@ -141,11 +149,11 @@ fn empty_sdk_dir_returns_none() {
 
 #[test]
 fn single_sdk_is_returned() {
-    let tmp = TempDir::new().unwrap();
-    let installed = install_sdk(tmp.path(), "8.0.401", "Microsoft.NET.Sdk");
+    let (_tmp, root) = real_temp_dir();
+    let installed = install_sdk(&root, "8.0.401", "Microsoft.NET.Sdk");
 
     let paths = locate_dotnet_sdk(
-        tmp.path(),
+        &root,
         None,
         "Microsoft.NET.Sdk",
         None,
@@ -248,14 +256,13 @@ fn a_selected_sdk_without_the_name_does_not_fall_back_to_a_lower_one() {
 #[cfg(unix)]
 #[test]
 fn a_linked_sdk_directory_is_served() {
-    // `Directory.Exists` follows the link.
-    let tmp = TempDir::new().unwrap();
-    let real = install_sdk(tmp.path(), "8.0.100", "Real.Sdk");
-    let sdks = tmp.path().join("sdk").join("8.0.100").join("Sdks");
+    // `Directory.Exists` follows the link, and the build keeps its spelling.
+    let (_tmp, root) = real_temp_dir();
+    let real = install_sdk(&root, "8.0.100", "Real.Sdk");
+    let sdks = root.join("sdk").join("8.0.100").join("Sdks");
     fs::create_dir_all(sdks.join("Linked.Sdk")).unwrap();
     std::os::unix::fs::symlink(&real, sdks.join("Linked.Sdk").join("Sdk")).unwrap();
-    let paths =
-        locate_dotnet_sdk(tmp.path(), None, "Linked.Sdk", None, None, &Observer::new()).unwrap();
+    let paths = locate_dotnet_sdk(&root, None, "Linked.Sdk", None, None, &Observer::new()).unwrap();
     assert_eq!(paths.root, sdks.join("Linked.Sdk").join("Sdk"));
 }
 
@@ -263,14 +270,14 @@ fn a_linked_sdk_directory_is_served() {
 fn a_broken_nuget_copy_the_installed_sdk_outranks_is_not_judged() {
     // MSBuild serves the installed SDK's copy ahead of NuGet's (measured,
     // #914), so the state of the NuGet copy cannot change the answer.
-    let dotnet = TempDir::new().unwrap();
+    let (_tmp, dotnet) = real_temp_dir();
     let nuget = TempDir::new().unwrap();
-    let installed = install_sdk(dotnet.path(), "10.0.401", "Microsoft.NET.Sdk");
+    let installed = install_sdk(&dotnet, "10.0.401", "Microsoft.NET.Sdk");
     let version = nuget.path().join("microsoft.net.sdk").join("10.0.401");
     fs::create_dir_all(&version).unwrap();
     fs::write(version.join(".nupkg.metadata"), "{}").unwrap();
     let paths = locate_dotnet_sdk(
-        dotnet.path(),
+        &dotnet,
         Some(nuget.path()),
         "Microsoft.NET.Sdk/10.0.401",
         None,
@@ -448,21 +455,82 @@ fn a_selected_sdk_whose_dotnet_dll_is_not_its_own_declines() {
     );
 
     // The control, Nix's shape: the dotnet root and the entry are links, and
-    // the entry's `dotnet.dll` a regular file.
-    let tmp = TempDir::new().unwrap();
-    let store = tmp.path().join("store");
+    // the entry's `dotnet.dll` a regular file. The SDK is the store's.
+    let (_tmp, tmp) = real_temp_dir();
+    let store = tmp.join("store");
     install_sdk(&store, "8.0.401", "Microsoft.NET.Sdk");
-    let combined = tmp.path().join("combined");
+    let combined = tmp.join("combined");
     fs::create_dir_all(combined.join("sdk")).unwrap();
     symlink(store.join("sdk/8.0.401"), combined.join("sdk/8.0.401")).unwrap();
-    let root = tmp.path().join("wrapped");
+    let root = tmp.join("wrapped");
     symlink(&combined, &root).unwrap();
     let (located, running) = resolutions(&root);
     assert_eq!(
         located.map(|paths| paths.root),
-        Ok(root.join("sdk/8.0.401/Sdks/Microsoft.NET.Sdk/Sdk"))
+        Ok(store.join("sdk/8.0.401/Sdks/Microsoft.NET.Sdk/Sdk"))
     );
-    assert_eq!(running, Ok(root.join("sdk/8.0.401")));
+    assert_eq!(running, Ok(store.join("sdk/8.0.401")));
+}
+
+/// A build takes the SDK's version, and the .NET install around it, from the
+/// real path of the SDK's directory. So where the selected entry links to a
+/// directory of another name, or to one in no `sdk` directory, `sdk/` itself
+/// being a link to a directory of another name among them, both resolutions
+/// decline, though the build would run. `sdk_directory_probe_diff` asks real
+/// builds what they read there.
+#[cfg(unix)]
+#[test]
+fn a_selected_sdk_that_lies_elsewhere_than_an_sdk_of_its_name_declines() {
+    use std::os::unix::fs::symlink;
+    let selected = Path::new("sdk/8.0.401");
+    for (lies_at, serves) in [
+        ("store/sdk/8.0.401", true),
+        ("root/other/sdk/8.0.401", true),
+        ("store/sdk/8.0.402", false),
+        ("store/sdk/8.0.401.old", false),
+        ("store/8.0.401", false),
+        ("store/SDK-8/8.0.401", false),
+    ] {
+        let (_tmp, tmp) = real_temp_dir();
+        let real = tmp.join(lies_at);
+        // An install's own `sdk/8.0.401`, moved to where the entry leads.
+        install_sdk(&tmp.join("made"), "8.0.401", "Microsoft.NET.Sdk");
+        fs::create_dir_all(real.parent().unwrap()).unwrap();
+        fs::rename(tmp.join("made").join(selected), &real).unwrap();
+        let root = tmp.join("root");
+        fs::create_dir_all(root.join("sdk")).unwrap();
+        symlink(&real, root.join(selected)).unwrap();
+        let located = locate_dotnet_sdk(
+            &root,
+            None,
+            "Microsoft.NET.Sdk",
+            None,
+            None,
+            &Observer::new(),
+        )
+        .map(|paths| paths.root);
+        let running = super::running_sdk_dir(&root, None, &Observer::new());
+        if serves {
+            assert_eq!(
+                (located, running),
+                (
+                    Ok(real.join("Sdks/Microsoft.NET.Sdk/Sdk")),
+                    Ok(real.clone())
+                ),
+                "{lies_at}"
+            );
+            continue;
+        }
+        for declined in [located, running] {
+            let Err(SdkResolveError::UnsupportedLayout { reason }) = declined else {
+                panic!("{lies_at}: {declined:?}");
+            };
+            assert!(
+                reason.contains(&*real.to_string_lossy()),
+                "{lies_at}: the reason says where the SDK lies: {reason}"
+            );
+        }
+    }
 }
 
 /// hostfxr selects an entry whose `dotnet.dll` `access(F_OK)` finds,
@@ -491,11 +559,11 @@ fn a_selected_sdk_whose_dotnet_dll_is_no_regular_file_declines() {
     shapes.extend(NotRegular::ALL.map(Dll::LinkTo));
     for shape in shapes {
         for linked_entry in [false, true] {
-            let tmp = TempDir::new().unwrap();
-            let root = tmp.path().join("root");
+            let (_tmp, tmp) = real_temp_dir();
+            let root = tmp.join("root");
             install_sdk(&root, "8.0.100", "Microsoft.NET.Sdk");
             let entry = if linked_entry {
-                let store = tmp.path().join("store");
+                let store = tmp.join("store");
                 install_sdk(&store, "8.0.401", "Microsoft.NET.Sdk");
                 symlink(store.join("sdk/8.0.401"), root.join("sdk/8.0.401")).unwrap();
                 store.join("sdk/8.0.401")
@@ -504,19 +572,19 @@ fn a_selected_sdk_whose_dotnet_dll_is_no_regular_file_declines() {
                 root.join("sdk/8.0.401")
             };
             let dll = entry.join("dotnet.dll");
-            let aside = tmp.path().join("aside");
+            let aside = tmp.join("aside");
             match shape {
                 Dll::Regular => {}
                 Dll::Kind(kind) => kind.place(&dll, &aside),
                 Dll::LinkTo(kind) => {
-                    let elsewhere = tmp.path().join("elsewhere/dotnet.dll");
+                    let elsewhere = tmp.join("elsewhere/dotnet.dll");
                     kind.place(&elsewhere, &aside);
                     fs::remove_file(&dll).unwrap();
                     symlink(&elsewhere, &dll).unwrap();
                 }
                 Dll::Dangling => {
                     fs::remove_file(&dll).unwrap();
-                    symlink(tmp.path().join("missing"), &dll).unwrap();
+                    symlink(tmp.join("missing"), &dll).unwrap();
                 }
             }
             let located = locate_dotnet_sdk(
@@ -530,18 +598,12 @@ fn a_selected_sdk_whose_dotnet_dll_is_no_regular_file_declines() {
             .map(|paths| paths.root);
             let running = super::running_sdk_dir(&root, None, &Observer::new());
             let at = format!("{shape:?}, the entry linked: {linked_entry}");
-            let served = |version: &str| {
-                (
-                    Ok(root
-                        .join("sdk")
-                        .join(version)
-                        .join("Sdks/Microsoft.NET.Sdk/Sdk")),
-                    Ok(root.join("sdk").join(version)),
-                )
-            };
+            let served = |real: PathBuf| (Ok(real.join("Sdks/Microsoft.NET.Sdk/Sdk")), Ok(real));
             match shape {
-                Dll::Regular => assert_eq!((located, running), served("8.0.401"), "{at}"),
-                Dll::Dangling => assert_eq!((located, running), served("8.0.100"), "{at}"),
+                Dll::Regular => assert_eq!((located, running), served(entry), "{at}"),
+                Dll::Dangling => {
+                    assert_eq!((located, running), served(root.join("sdk/8.0.100")), "{at}")
+                }
                 Dll::Kind(_) | Dll::LinkTo(_) => {
                     assert!(
                         matches!(located, Err(SdkResolveError::UnsupportedLayout { .. })),
@@ -591,11 +653,11 @@ fn a_selected_sdk_whose_msbuild_dll_is_not_its_own_declines() {
         Shape::Dangling,
         Shape::Absent,
     ] {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path().join("root");
+        let (_tmp, tmp) = real_temp_dir();
+        let root = tmp.join("root");
         install_sdk(&root, "8.0.100", "Microsoft.NET.Sdk");
         let entry = if matches!(shape, Shape::LinkedEntry) {
-            let store = tmp.path().join("store");
+            let store = tmp.join("store");
             install_sdk(&store, "8.0.401", "Microsoft.NET.Sdk");
             symlink(store.join("sdk/8.0.401"), root.join("sdk/8.0.401")).unwrap();
             store.join("sdk/8.0.401")
@@ -608,8 +670,8 @@ fn a_selected_sdk_whose_msbuild_dll_is_not_its_own_declines() {
             Shape::Own | Shape::LinkedEntry => {}
             Shape::HardLink => {
                 fs::remove_file(&msbuild).unwrap();
-                fs::write(tmp.path().join("aside.dll"), "").unwrap();
-                fs::hard_link(tmp.path().join("aside.dll"), &msbuild).unwrap();
+                fs::write(tmp.join("aside.dll"), "").unwrap();
+                fs::hard_link(tmp.join("aside.dll"), &msbuild).unwrap();
             }
             Shape::OtherSdk => {
                 fs::remove_file(&msbuild).unwrap();
@@ -626,7 +688,7 @@ fn a_selected_sdk_whose_msbuild_dll_is_not_its_own_declines() {
             }
             Shape::Dangling => {
                 fs::remove_file(&msbuild).unwrap();
-                symlink(tmp.path().join("missing"), &msbuild).unwrap();
+                symlink(tmp.join("missing"), &msbuild).unwrap();
             }
             Shape::Absent => fs::remove_file(&msbuild).unwrap(),
         }
@@ -640,10 +702,10 @@ fn a_selected_sdk_whose_msbuild_dll_is_not_its_own_declines() {
         );
         let running = super::running_sdk_dir(&root, None, &Observer::new());
         if matches!(shape, Shape::Own | Shape::HardLink | Shape::LinkedEntry) {
-            assert_eq!(running, Ok(root.join("sdk/8.0.401")), "{shape:?}");
+            assert_eq!(running, Ok(entry.clone()), "{shape:?}");
             assert_eq!(
                 located.map(|paths| paths.root),
-                Ok(root.join("sdk/8.0.401/Sdks/Microsoft.NET.Sdk/Sdk")),
+                Ok(entry.join("Sdks/Microsoft.NET.Sdk/Sdk")),
                 "{shape:?}"
             );
         } else {
@@ -665,19 +727,19 @@ fn a_selected_sdk_whose_msbuild_dll_is_not_its_own_declines() {
 #[cfg(unix)]
 #[test]
 fn the_selected_msbuild_dll_is_a_read() {
-    let tmp = TempDir::new().unwrap();
-    install_sdk(tmp.path(), "8.0.100", "Microsoft.NET.Sdk");
-    install_sdk(tmp.path(), "8.0.401", "Microsoft.NET.Sdk");
+    let (_tmp, root) = real_temp_dir();
+    install_sdk(&root, "8.0.100", "Microsoft.NET.Sdk");
+    install_sdk(&root, "8.0.401", "Microsoft.NET.Sdk");
     let observer = Observer::new();
     assert_eq!(
-        super::running_sdk_dir(tmp.path(), None, &observer),
-        Ok(tmp.path().join("sdk/8.0.401"))
+        super::running_sdk_dir(&root, None, &observer),
+        Ok(root.join("sdk/8.0.401"))
     );
     let reads = observer.finish().0;
     assert_eq!(reads.first_stale(), None);
-    let msbuild = tmp.path().join("sdk/8.0.401/MSBuild.dll");
+    let msbuild = root.join("sdk/8.0.401/MSBuild.dll");
     fs::remove_file(&msbuild).unwrap();
-    std::os::unix::fs::symlink(tmp.path().join("sdk/8.0.100/MSBuild.dll"), &msbuild).unwrap();
+    std::os::unix::fs::symlink(root.join("sdk/8.0.100/MSBuild.dll"), &msbuild).unwrap();
     assert!(reads.first_stale().is_some(), "a link now: {reads:?}");
 }
 
@@ -688,16 +750,16 @@ fn the_selected_msbuild_dll_is_a_read() {
 #[cfg(unix)]
 #[test]
 fn the_kind_of_the_selected_dotnet_dll_is_a_read() {
-    let tmp = TempDir::new().unwrap();
-    install_sdk(tmp.path(), "8.0.401", "Microsoft.NET.Sdk");
-    let dll = tmp.path().join("sdk/8.0.401/dotnet.dll");
+    let (_tmp, root) = real_temp_dir();
+    install_sdk(&root, "8.0.401", "Microsoft.NET.Sdk");
+    let dll = root.join("sdk/8.0.401/dotnet.dll");
     let pick = || {
         let observer = Observer::new();
-        let running = super::running_sdk_dir(tmp.path(), None, &observer);
+        let running = super::running_sdk_dir(&root, None, &observer);
         (running, observer.finish().0)
     };
     let (running, reads) = pick();
-    assert_eq!(running, Ok(tmp.path().join("sdk/8.0.401")));
+    assert_eq!(running, Ok(root.join("sdk/8.0.401")));
     assert_eq!(reads.first_stale(), None);
     fs::remove_file(&dll).unwrap();
     fs::create_dir(&dll).unwrap();
@@ -710,16 +772,15 @@ fn the_kind_of_the_selected_dotnet_dll_is_a_read() {
     fs::remove_dir(&dll).unwrap();
     fs::write(&dll, "").unwrap();
     assert!(reads.first_stale().is_some(), "a file again: {reads:?}");
-    assert_eq!(pick().0, Ok(tmp.path().join("sdk/8.0.401")));
+    assert_eq!(pick().0, Ok(root.join("sdk/8.0.401")));
 }
 
 /// The .NET host runs the frameworks of the dotnet root it derives from the
 /// selected SDK, two levels above that SDK's path, which it spells through
 /// the real path of `{dotnet_root}/sdk` (#1295). So where `sdk/` is a link
 /// out of the dotnet root, the build runs on another directory's runtime, or
-/// on none, and both resolutions decline. A link to the dotnet root itself,
-/// or an `sdk/` linked to a directory beside it in the same root, moves the
-/// derived root and the named one alike, and they commit.
+/// on none, and both resolutions decline. A link to the dotnet root itself
+/// moves the derived root and the named one alike, and they commit.
 #[cfg(unix)]
 #[test]
 fn an_sdk_directory_linked_out_of_its_dotnet_root_declines() {
@@ -728,8 +789,6 @@ fn an_sdk_directory_linked_out_of_its_dotnet_root_declines() {
     enum Shape {
         /// `sdk/` a directory, the dotnet root named through a link.
         LinkedRoot,
-        /// `sdk/` a link to `sdk-real/` in the same root.
-        SdkBeside,
         /// `sdk/` a link to `other/sdk`, outside the root.
         SdkElsewhere,
         /// `sdk/` a relative link `../other/sdk`.
@@ -739,19 +798,17 @@ fn an_sdk_directory_linked_out_of_its_dotnet_root_declines() {
     }
     for shape in [
         Shape::LinkedRoot,
-        Shape::SdkBeside,
         Shape::SdkElsewhere,
         Shape::SdkElsewhereRelative,
         Shape::LinkedRootSdkElsewhere,
     ] {
-        let tmp = TempDir::new().unwrap();
-        let physical = tmp.path().join("root");
+        let (_tmp, tmp) = real_temp_dir();
+        let physical = tmp.join("root");
         fs::create_dir_all(&physical).unwrap();
         let sdk_target = match shape {
             Shape::LinkedRoot => None,
-            Shape::SdkBeside => Some(physical.join("sdk-real")),
             Shape::SdkElsewhere | Shape::SdkElsewhereRelative | Shape::LinkedRootSdkElsewhere => {
-                Some(tmp.path().join("other/sdk"))
+                Some(tmp.join("other/sdk"))
             }
         };
         match &sdk_target {
@@ -760,9 +817,6 @@ fn an_sdk_directory_linked_out_of_its_dotnet_root_declines() {
             }
             Some(target) => {
                 install_sdk(target.parent().unwrap(), "8.0.401", "Microsoft.NET.Sdk");
-                if target.file_name().unwrap() != "sdk" {
-                    fs::rename(target.parent().unwrap().join("sdk"), target).unwrap();
-                }
                 match shape {
                     Shape::SdkElsewhereRelative => {
                         symlink("../other/sdk", physical.join("sdk")).unwrap()
@@ -773,7 +827,7 @@ fn an_sdk_directory_linked_out_of_its_dotnet_root_declines() {
         }
         let root = match shape {
             Shape::LinkedRoot | Shape::LinkedRootSdkElsewhere => {
-                let link = tmp.path().join("root-link");
+                let link = tmp.join("root-link");
                 symlink(&physical, &link).unwrap();
                 link
             }
@@ -790,11 +844,11 @@ fn an_sdk_directory_linked_out_of_its_dotnet_root_declines() {
         .map(|paths| paths.root);
         let running = super::running_sdk_dir(&root, None, &Observer::new());
         match shape {
-            Shape::LinkedRoot | Shape::SdkBeside => assert_eq!(
+            Shape::LinkedRoot => assert_eq!(
                 (located, running),
                 (
-                    Ok(root.join("sdk/8.0.401/Sdks/Microsoft.NET.Sdk/Sdk")),
-                    Ok(root.join("sdk/8.0.401"))
+                    Ok(physical.join("sdk/8.0.401/Sdks/Microsoft.NET.Sdk/Sdk")),
+                    Ok(physical.join("sdk/8.0.401"))
                 ),
                 "{shape:?}"
             ),
@@ -820,10 +874,10 @@ fn an_sdk_directory_linked_out_of_its_dotnet_root_declines() {
 #[test]
 fn where_the_sdk_directory_leads_is_a_read() {
     use std::os::unix::fs::symlink;
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path().join("root");
+    let (_tmp, tmp) = real_temp_dir();
+    let root = tmp.join("root");
     install_sdk(&root, "8.0.401", "Microsoft.NET.Sdk");
-    install_sdk(&tmp.path().join("other"), "8.0.401", "Microsoft.NET.Sdk");
+    install_sdk(&tmp.join("other"), "8.0.401", "Microsoft.NET.Sdk");
     let pick = || {
         let observer = Observer::new();
         let running = super::running_sdk_dir(&root, None, &observer);
@@ -832,8 +886,8 @@ fn where_the_sdk_directory_leads_is_a_read() {
     let (running, reads) = pick();
     assert_eq!(running, Ok(root.join("sdk/8.0.401")));
     assert_eq!(reads.first_stale(), None);
-    fs::rename(root.join("sdk"), tmp.path().join("parked")).unwrap();
-    symlink(tmp.path().join("other/sdk"), root.join("sdk")).unwrap();
+    fs::rename(root.join("sdk"), tmp.join("parked")).unwrap();
+    symlink(tmp.join("other/sdk"), root.join("sdk")).unwrap();
     assert!(reads.first_stale().is_some(), "linked out now: {reads:?}");
     let (running, reads) = pick();
     assert!(
@@ -841,7 +895,7 @@ fn where_the_sdk_directory_leads_is_a_read() {
         "{running:?}"
     );
     fs::remove_file(root.join("sdk")).unwrap();
-    fs::rename(tmp.path().join("parked"), root.join("sdk")).unwrap();
+    fs::rename(tmp.join("parked"), root.join("sdk")).unwrap();
     assert!(
         reads.first_stale().is_some(),
         "a directory again: {reads:?}"
@@ -901,9 +955,13 @@ fn symlinked_version_dir_is_followed() {
         &Observer::new(),
     )
     .expect("resolver should follow the symlink");
-    // Path is unresolved (we don't canonicalise), so it goes through
-    // the symlink directly. The file_name check is enough.
-    assert_eq!(version_dir_name(&paths.props), "8.0.401");
+    // Under the store's own path, as a build spells it.
+    assert_eq!(
+        paths.root,
+        host_fs::canonicalize(&real_version_dir)
+            .unwrap()
+            .join("Sdks/Microsoft.NET.Sdk/Sdk")
+    );
 }
 
 #[test]
@@ -3064,17 +3122,17 @@ fn only_the_running_sdk_serves_a_root_of_the_toolset_shape() {
             for package in ["Sdks", "SDKS", "sdks", "Sdk", "Foo"] {
                 for inner in ["Sdk", "sdk"] {
                     for running in [false, true] {
-                        let dotnet = TempDir::new().unwrap();
+                        let (_dotnet, dotnet) = real_temp_dir();
                         let tmp = TempDir::new().unwrap();
-                        let running_dir = dotnet.path().join("sdk").join("10.0.100");
+                        let running_dir = dotnet.join("sdk").join("10.0.100");
                         if running {
-                            install_sdk(dotnet.path(), "10.0.100", "Microsoft.NET.Sdk");
+                            install_sdk(&dotnet, "10.0.100", "Microsoft.NET.Sdk");
                         }
                         let packages = tmp.path().join(parent).join(folder);
                         install_sdk_nuget_cased(&packages, "1.0.0", package, inner);
                         for name in [package.to_owned(), "Microsoft.NET.Sdk".to_owned()] {
                             let got = locate_dotnet_sdk(
-                                dotnet.path(),
+                                &dotnet,
                                 Some(&packages),
                                 &format!("{name}/1.0.0"),
                                 None,

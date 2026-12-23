@@ -74,7 +74,7 @@ use serde_json::json;
 
 /// The devshell's corpus root (flake.nix, `dotnet-sdk-corpus`): the release
 /// SDKs and SDK 11's prerelease.
-const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
+pub(crate) const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
 
 /// The devshell's SDK 8 root (flake.nix, `dotnet-sdk-sdk8`): SDK 8, beside
 /// release SDKs the corpus root holds too.
@@ -789,7 +789,7 @@ fn committed(
     env: &WorkloadEnvironment<'_>,
 ) -> Option<Vec<String>> {
     let sdk_dir = dotnet_root.join("sdk").join(host);
-    match resolve_workload_locator(locator, dotnet_root, &sdk_dir, env, &Observer::new()) {
+    match resolve_workload_locator(locator, &sdk_dir, env, &Observer::new()) {
         Ok(SdkResolution::Roots(roots)) => Some(
             roots
                 .iter()
@@ -2332,7 +2332,6 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
             };
             let ours = match resolve_workload_locator(
                 WORKLOAD_MANIFEST_TARGETS_LOCATOR,
-                &dotnet,
                 &sdk_dir,
                 &env,
                 &Observer::new(),
@@ -2684,13 +2683,8 @@ fn sweep_sets(seed: u64, cases: usize) {
                     ),
                 };
                 let sdk_dir = layout.dotnet_root.join("sdk").join(era.host());
-                let ours = match resolve_workload_locator(
-                    locator,
-                    &layout.dotnet_root,
-                    &sdk_dir,
-                    &env,
-                    &Observer::new(),
-                ) {
+                let ours = match resolve_workload_locator(locator, &sdk_dir, &env, &Observer::new())
+                {
                     Ok(SdkResolution::Roots(roots)) => Some(
                         roots
                             .iter()
@@ -3106,13 +3100,8 @@ fn sweep_packs(seed: u64, cases: usize) {
                     process_architecture: None,
                 };
                 let sdk_dir = layout.dotnet_root.join("sdk").join(&host);
-                let ours = match resolve_workload_locator(
-                    locator,
-                    &layout.dotnet_root,
-                    &sdk_dir,
-                    &env,
-                    &Observer::new(),
-                ) {
+                let ours = match resolve_workload_locator(locator, &sdk_dir, &env, &Observer::new())
+                {
                     Ok(SdkResolution::Roots(roots)) => Some(
                         roots
                             .iter()
@@ -3207,6 +3196,16 @@ fn sweep_packs(seed: u64, cases: usize) {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// The directory of `sdk`, one of [`graded_sdks`], by its real path, and the
+/// install it lies in, whose workloads a build of it reads: the devshell links
+/// each SDK of a combined root from an install of its own, and the combined
+/// root holds the manifests of them all.
+fn as_installed(sdk: &Path) -> (PathBuf, PathBuf) {
+    let sdk = host_fs::canonicalize(sdk).unwrap();
+    let install = sdk.ancestors().nth(2).unwrap().to_path_buf();
+    (sdk, install)
+}
+
 /// Both locators on each graded SDK's own installation, whose manifests
 /// declare real packs (aliased per runtime identifier, of every kind), held
 /// to that SDK's resolver: what we commit must be its answer, and we must
@@ -3225,7 +3224,7 @@ fn the_installed_layouts_resolve_as_their_own_resolvers_do() {
                 .expect("the oracle names its architecture"),
         )
         .expect("the oracle names an Architecture member");
-        let dotnet_root = sdk.parent().unwrap().parent().unwrap();
+        let (sdk_dir, dotnet_root) = as_installed(&sdk);
         let version = sdk.file_name().unwrap().to_string_lossy().into_owned();
         for locator in [
             WORKLOAD_MANIFEST_TARGETS_LOCATOR,
@@ -3237,7 +3236,7 @@ fn the_installed_layouts_resolve_as_their_own_resolvers_do() {
                 global_json: Default::default(),
                 process_architecture: Some(architecture),
             };
-            let ours = resolve_workload_locator(locator, dotnet_root, &sdk, &env, &Observer::new());
+            let ours = resolve_workload_locator(locator, &sdk_dir, &env, &Observer::new());
             let response = oracle.request(&json!({
                 "op": "resolve",
                 "sdk": locator,
@@ -3306,7 +3305,7 @@ fn the_installed_manifests_packs_resolve_as_their_own_resolvers_do() {
     let mut failures = Vec::new();
     for sdk in graded_sdks() {
         let mut oracle = Oracle::spawn_on(&sdk);
-        let real_root = sdk.parent().unwrap().parent().unwrap();
+        let (_, real_root) = as_installed(&sdk);
         let version = sdk.file_name().unwrap().to_string_lossy().into_owned();
         let dir = tempfile::TempDir::new().unwrap();
         let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
@@ -3352,7 +3351,6 @@ fn the_installed_manifests_packs_resolve_as_their_own_resolvers_do() {
         };
         let ours = resolve_workload_locator(
             WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
-            &dotnet_root,
             &sdk_dir,
             &env,
             &Observer::new(),
@@ -3626,7 +3624,6 @@ fn planted_sdk_packs_resolve_as_planted() {
             };
             let ours = match resolve_workload_locator(
                 WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
-                &dotnet_root,
                 &sdk_dir,
                 &env,
                 &Observer::new(),
