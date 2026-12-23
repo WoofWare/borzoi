@@ -253,7 +253,21 @@ impl std::error::Error for GlobalJsonError {}
 /// Strips C-style line/block comments before parsing, matching the
 /// JSONC behaviour of .NET's `System.Text.Json` consumer. UTF-8 BOM
 /// at the start of input is tolerated.
+///
+/// The host reads the file with rapidjson, and discards the whole file
+/// where rapidjson refuses it, so the document is held to a domain
+/// rapidjson accepts: no form feed (which rapidjson does not skip as
+/// whitespace) and no NUL anywhere, comments included, and each number's
+/// integer digits and positive exponent adding up to at most 300. Any
+/// other document is a [`GlobalJsonError::Syntax`], some of which the host
+/// would take.
 pub fn parse_global_json(text: &str) -> Result<GlobalJson, GlobalJsonError> {
+    if let Some(position) = text.find(['\u{c}', '\0']) {
+        return Err(GlobalJsonError::Syntax {
+            message: "a form feed or a NUL, outside the documents modelled".to_owned(),
+            position,
+        });
+    }
     let stripped = strip_jsonc_comments(text)?;
     let mut parser = Parser::new(&stripped);
     parser.skip_ws()?;
@@ -366,8 +380,7 @@ pub enum GlobalJsonWorkloads {
 /// The reader reads the whole document, whatever it holds, so one it throws
 /// on fails the resolution even when it names no workload setting. So the
 /// document, comments stripped, must parse as `System.Text.Json` with
-/// trailing commas allowed parses it ([`parse_strict_json`]; the host-side
-/// parse is more lenient, skipping a form feed, say), or it is
+/// trailing commas allowed parses it ([`parse_strict_json`]), or it is
 /// [`GlobalJsonWorkloads::Unmodelled`].
 ///
 /// The reader matches property names ordinal-case-insensitively (so
@@ -1180,11 +1193,15 @@ impl<'s> Parser<'s> {
     }
 
     /// Validate (but don't decode) a JSON number. The schema doesn't
-    /// reach into numbers; we only need to skip past one.
+    /// reach into numbers; we only need to skip past one. A number whose
+    /// integer digits and positive exponent add up to more than
+    /// [`MAX_NUMBER_MAGNITUDE`] is a syntax error.
     fn parse_number(&mut self) -> Result<(), GlobalJsonError> {
+        let start = self.pos;
         if self.peek() == Some(b'-') {
             self.pos += 1;
         }
+        let integer_start = self.pos;
         // Integer part: 0 alone, or [1-9][0-9]*.
         match self.peek() {
             Some(b'0') => {
@@ -1200,6 +1217,7 @@ impl<'s> Parser<'s> {
             }
             _ => return self.syntax("expected digit in number"),
         }
+        let integer_digits = self.pos - integer_start;
         // Optional fraction.
         if self.peek() == Some(b'.') {
             self.pos += 1;
@@ -1215,25 +1233,52 @@ impl<'s> Parser<'s> {
             }
         }
         // Optional exponent.
+        let mut positive_exponent = 0usize;
         if let Some(b'e' | b'E') = self.peek() {
             self.pos += 1;
+            let negative = self.peek() == Some(b'-');
             if let Some(b'+' | b'-') = self.peek() {
                 self.pos += 1;
             }
-            let start = self.pos;
+            let digits_start = self.pos;
+            let mut exponent = 0usize;
             while let Some(c) = self.peek() {
                 if !c.is_ascii_digit() {
                     break;
                 }
+                exponent = exponent
+                    .saturating_mul(10)
+                    .saturating_add(usize::from(c - b'0'));
                 self.pos += 1;
             }
-            if self.pos == start {
+            if self.pos == digits_start {
                 return self.syntax("expected digit in number exponent");
             }
+            if !negative {
+                positive_exponent = exponent;
+            }
+        }
+        if integer_digits.saturating_add(positive_exponent) > MAX_NUMBER_MAGNITUDE {
+            return Err(GlobalJsonError::Syntax {
+                message: format!(
+                    "a number whose integer digits and exponent add up to more than \
+                     {MAX_NUMBER_MAGNITUDE}, outside the documents modelled"
+                ),
+                position: start,
+            });
         }
         Ok(())
     }
 }
+
+/// The most a number's integer digits and its positive exponent may add up
+/// to. rapidjson, which the host reads `global.json` with, refuses a number
+/// whose value or exponent passes about 10³⁰⁸ (`kParseErrorNumberTooBig`),
+/// before it computes the value: so it refuses `0e400`. A number within this
+/// bound is below 10³⁰⁰, which no reading of rapidjson's checks refuses.
+/// `System.Text.Json`, the reference of [`parse_strict_json`], takes any
+/// number, so the bound only declines more there.
+const MAX_NUMBER_MAGNITUDE: usize = 300;
 
 /// Strip C-style line (`// …`) and block (`/* … */`) comments from
 /// `input`. Comments inside string literals are preserved. The output
