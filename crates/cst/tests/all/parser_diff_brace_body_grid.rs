@@ -122,7 +122,7 @@ fn assert_agree_outside_damage(source: &str, parse: &borzoi_cst::parser::Parse, 
 /// trailing [`AFTER`]) that diverge for a reason outside this grid's subject,
 /// in any way. Each must still diverge, so the list cannot outlive the defect
 /// it records.
-fn sweep(what: &str, cells: impl IntoIterator<Item = String>, known: &[String]) {
+pub(crate) fn sweep(what: &str, cells: impl IntoIterator<Item = String>, known: &[String]) {
     let mut total = 0;
     let mut accepted = 0;
     let mut rejected = 0;
