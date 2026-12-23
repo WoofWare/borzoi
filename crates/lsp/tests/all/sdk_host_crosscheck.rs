@@ -404,8 +404,8 @@ impl Tree {
 
     /// The `alt` root beside the `global.json` of `level`, which `sdk.paths`
     /// lists: it holds `10.0.600`, and its launcher `alt/dotnet` is a link to
-    /// `other/dotnet`, so a build started with it runs the other install's
-    /// hostfxr (#1622).
+    /// `other/dotnet`, so a build started with it would run the other
+    /// install's hostfxr (#1622).
     fn alt(&self, level: usize) -> PathBuf {
         self.global_json(level).with_file_name("alt")
     }
@@ -854,30 +854,11 @@ const NO_SDK: [&str; 2] = [
 /// `dotnet --version`, whose SDK the host's trace names before it runs it
 /// (the layouts' SDKs cannot run, so only the trace counts), by its real
 /// path. `Ok(None)` where the host says it resolved none, and `Err` with
-/// what it says where it says neither: a launcher that refuses to run.
+/// what it says where it says neither: a launcher that refuses to run. The
+/// LSP's own builds are started with it too (`HostLauncher`).
 fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
-    launcher_resolves(tree, &tree.root().join("dotnet"))
-}
-
-/// The launcher the LSP's own builds for a pick of the SDK directory `picked`
-/// start, on-demand restore's and the C# sidecar's: `dotnet` in the install
-/// root the pick lies in where that is a file, and otherwise the `dotnet` on
-/// `PATH` (`restore.rs`'s `offline_restore_command`, `semantic.rs`'s
-/// `dotnet_exe_for`).
-fn the_builds_launcher(picked: &Path) -> PathBuf {
-    let launcher = picked.ancestors().nth(2).unwrap().join("dotnet");
-    if host_fs::metadata(&launcher).is_ok_and(|meta| meta.is_file()) {
-        launcher
-    } else {
-        PathBuf::from("dotnet")
-    }
-}
-
-/// [`the_launcher_resolves`], for the launcher `launcher` (a bare name is
-/// looked up on `PATH`).
-fn launcher_resolves(tree: &Tree, launcher: &Path) -> Result<Option<PathBuf>, String> {
     let trace = tree.scratch.join("host-trace.txt");
-    let mut cmd = std::process::Command::new(launcher);
+    let mut cmd = std::process::Command::new(tree.root().join("dotnet"));
     cmd.current_dir(host_fs::canonicalize(tree.project_dir()).unwrap())
         .env_clear()
         .envs(std::env::vars_os().filter(|(name, _)| {
@@ -996,21 +977,14 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             _ => {}
         }
         if *expected == OUTSIDE {
-            // The pick is `alt/sdk/10.0.600`, and a build of it starts
-            // `alt/dotnet`, the other install's launcher, under which
-            // `$host$` names the other install. Listed first, the other
-            // install runs its own SDK, not the pick; listed after `alt`, it
-            // runs the pick, which declines all the same: only the host
-            // root's picks commit (the over-decline is #1664's).
-            let alt = tree.alt(0);
-            let runs = match layout.global_json[0] {
-                GlobalJson::Paths => tree.other().join("sdk/11.0.100"),
-                GlobalJson::PathsHostLast => alt.join("sdk/10.0.600"),
-                other => panic!("{layout:?}: no expectation for {other:?}"),
-            };
+            // The pick is `alt/sdk/10.0.600`, and a build, which is started
+            // with the install's launcher, runs it: the decline is of more
+            // than it must be (#1664).
             assert_eq!(
-                launcher_resolves(&tree, &the_builds_launcher(&alt.join("sdk/10.0.600"))),
-                Ok(Some(host_fs::canonicalize(runs).unwrap())),
+                the_launcher_resolves(&tree),
+                Ok(Some(
+                    host_fs::canonicalize(tree.alt(0).join("sdk/10.0.600")).unwrap()
+                )),
                 "{layout:?}: a build of the pick in `alt`"
             );
         }
@@ -1047,12 +1021,6 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             the_launcher_resolves(&tree),
             Ok(Some(host_fs::canonicalize(&committed).unwrap())),
             "{layout:?}: discovery committed to {}, which the install's launcher does not run",
-            committed.display()
-        );
-        assert_eq!(
-            launcher_resolves(&tree, &the_builds_launcher(&committed)),
-            Ok(Some(host_fs::canonicalize(&committed).unwrap())),
-            "{layout:?}: discovery committed to {}, which a build the LSP starts does not run",
             committed.display()
         );
     }

@@ -175,6 +175,7 @@ crates/lsp/tests/all/fsharp_name_lexes_back.rs	pending	3
 crates/lsp/tests/all/handlers_document_symbol.rs	draws	document_symbol_source=source
 crates/lsp/tests/all/handlers_references_corpus_diff.rs	pending	3
 crates/lsp/tests/all/handlers_workspace_symbol.rs	pending	3
+crates/lsp/tests/all/host_launcher.rs	not-applicable	its installs are a closed product of slots (the host root's launcher and another root's, each the install's own, a link to another install's or absent, and whether the other root is listed first), each held to a record of which launcher the server started; the slots are the dimension, so no value is drawn from a hostile alphabet
 crates/lsp/tests/all/hover_served_exhaustive.rs	not-applicable	sweeps every cursor byte of the closed table of fixture projects find-references is graded over, holding what hover describes there to the serving precedence; the fixtures are the dimension, and positions under hostile source text are the handler differential's perturbed run (crates/corpus-diff/src/handler_diff.rs)
 crates/lsp/tests/all/incremental_state_machine.rs	pending	3
 crates/lsp/tests/all/observed_counts.rs	pending	3
