@@ -32,7 +32,7 @@ pub(super) struct NamespaceTypes {
     by_il_or_source_name: HashMap<Name, Vec<EntityHandle>>,
     /// Memo for `AssemblyEnv::open_namespace_fold_surfaces` of this
     /// namespace. Every `mark_*` mutator resets it
-    /// (`AssemblyEnv::invalidate_fold_surfaces`).
+    /// (`AssemblyEnv::drop_memos`).
     pub(super) fold_surfaces: OnceLock<Vec<OpenFoldSurface>>,
 }
 

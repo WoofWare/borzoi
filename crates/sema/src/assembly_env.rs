@@ -1011,40 +1011,6 @@ pub struct AssemblyEnv {
     /// [`Self::qualified_names`] is the whole set. `false` for an env
     /// built without them (and by default).
     qualified_names_read: bool,
-    /// Memo for [`Self::resolve_abbreviation_target`] /
-    /// [`Self::resolve_abbreviation_tycon`], keyed by `(marker, allow_args)`.
-    /// The chase is a pure function of the env's immutable entity data, but
-    /// each uncached hop looks up every split of its path and descends from
-    /// each match — and with FSharp.Core's markers live, *every*
-    /// `int`/`string` annotation head chases. Shared across clones via `Arc` (same data ⇒ same results);
-    /// `RwLock` because the env is queried from multiple threads.
-    abbreviation_chase_cache: AbbreviationChaseCache,
-    /// Memo for [`Self::member_types_keep_their_measures`], per entity. Each
-    /// verdict chases every named head the entity's members mention, and those
-    /// heads (`int`, `string`, …) recur across every F# type. Reset with the
-    /// chase cache, on whose results it depends.
-    measure_verdict_cache: MeasureVerdictCache,
-    /// Memo for [`Self::head_hides_no_measure`], keyed by the entity whose
-    /// assembly mentions the head and the head itself. Each verdict chases the
-    /// head through every abbreviation it names, each hop a lookup per path
-    /// split, and the heads (`int`, `string`, …) recur across
-    /// every function read. Reset with the chase cache, on whose inputs it
-    /// depends.
-    measure_head_cache: MeasureHeadCache,
-    /// [`Self::primitive_binds`]'s core library, computed on first use.
-    core_library: std::sync::OnceLock<Option<HashSet<String>>>,
-    /// Memo for [`Self::core_attribute_aliases`]: a scan of every entity,
-    /// asked once per project fold.
-    core_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
-    /// Memo for [`Self::rejecting_case_names`]: a scan of every entity.
-    rejecting_case_name: std::sync::OnceLock<RejectingCaseNames>,
-    /// Memo for [`Self::extension_custom_operations`]: the part read off the
-    /// entities, a scan of every one.
-    extension_custom_operation: std::sync::OnceLock<CustomOperationNames>,
-    /// Memo for [`Self::custom_operation_aliases`].
-    custom_operation_alias: std::sync::OnceLock<CoreAttributeAliases>,
-    /// Memo for [`Self::slot_attribute_aliases`].
-    slot_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
     /// Whether the set of loaded-DLL identities is **incomplete** — some DLL the
     /// env cannot name is present. A referenced CCU is pickled only by simple
     /// name, so an unnameable DLL could *be* that name: its presence makes
@@ -1144,44 +1110,6 @@ pub struct AssemblyEnv {
     /// a C#-style extension there is unread, not absent, so each answers every
     /// extension name. Set by [`Self::mark_namespace_unreadable_attribute`].
     namespaces_with_unreadable_attributes: HashSet<Vec<String>>,
-    /// Lazily-built index behind [`Self::assembly_bare_value_surface_could_supply`]
-    /// for the arms that do **not** vary per call: the implicit-open namespaces,
-    /// the contested ones, and the root. Rebuilding their fold surfaces per name
-    /// made resolution scale as `misses × referenced entities` — measured at ~24µs
-    /// a name over a 175-assembly closure, several times the rest of resolution.
-    ///
-    /// Not the *enclosing* namespace, which is a property of the file being
-    /// resolved rather than of the closure, so it has no fixed answer to cache.
-    bare_value_index: std::sync::OnceLock<BareValueIndex>,
-    /// Lazily-built [`Self::implicit_union_cases`]. A property of the closure,
-    /// like [`Self::bare_value_index`], and invalidated with it.
-    implicit_union_cases: std::sync::OnceLock<Vec<OpenFoldName>>,
-    /// Lazily-built [`Self::implicit_seed`]. It reads the env's marks
-    /// through [`Self::open_static_entries`], so every `mark_*` mutator
-    /// resets it ([`Self::invalidate_fold_surfaces`]).
-    implicit_seed: std::sync::OnceLock<crate::resolve::ImplicitSeed>,
-    /// Lazily-built [`Self::augmentation_member_names`]. The entities are
-    /// fixed once the env is built, so it is never invalidated.
-    augmentation_members: std::sync::OnceLock<AugmentationNames>,
-    /// Lazily-built index behind
-    /// [`Self::contested_child_namespace_declares`]: the first segments of every
-    /// child namespace a contested auto-open's *contributor* declares under it,
-    /// flattened across the contested opens (the predicate asks whether **any**
-    /// of them supplies the head).
-    ///
-    /// Indexed rather than scanned because the query sits on the dotted-path
-    /// resolution path and `Microsoft` is contested in every real closure
-    /// (FSharp.Core auto-opens it; the BCL also declares it), so a linear walk of
-    /// the top-level types would run for every dotted head that is not a direct
-    /// member — `System.String` included — making resolution scale as
-    /// `dotted uses × referenced entities` (codex review).
-    contested_child_namespace_heads: std::sync::OnceLock<crate::hash::HashSet<String>>,
-    /// Lazily-built companion to [`Self::contested_child_namespace_heads`] for
-    /// the *member* half of [`Self::contested_auto_open_surface_declares`]: the
-    /// contributor-owned top-level entities of every contested auto-open's
-    /// namespace. See [`Self::build_contested_surface_members`] for why the
-    /// provenance filter is what needs caching.
-    contested_surface_members: std::sync::OnceLock<Vec<EntityHandle>>,
     /// Namespaces in which a referenced assembly **dropped an undecodable type**
     /// (possibly a C#-style `[<Extension>]` class the entity tree no longer shows).
     /// The OV-6 gate treats these as possibly-extension-bearing per
@@ -1217,6 +1145,88 @@ pub struct AssemblyEnv {
     /// See [`Self::session_seed`].
     #[cfg(feature = "test-support")]
     session_vars: std::sync::Arc<[u32]>,
+    /// What this env has worked out from its other fields on first use
+    /// ([`Memos`]): dropped whole, never one at a time.
+    memos: Memos,
+}
+
+/// The memos of an [`AssemblyEnv`]: answers it has worked out from its other
+/// fields, kept so they are worked out once. Each is a function of those
+/// fields alone, so dropping one costs time and never changes an answer.
+/// [`AssemblyEnv::drop_memos`] drops them all at once, with the type index's
+/// fold-surface memos, and every `mark_*` calls it: the marks are the only
+/// changes an env takes once it is built, so none can leave a memo stale.
+#[derive(Debug, Default, Clone)]
+struct Memos {
+    /// Memo for [`AssemblyEnv::resolve_abbreviation_target`] /
+    /// [`AssemblyEnv::resolve_abbreviation_tycon`], keyed by `(marker, allow_args)`.
+    /// The chase is a pure function of the env's entity data and its identity
+    /// flag, but
+    /// each uncached hop looks up every split of its path and descends from
+    /// each match — and with FSharp.Core's markers live, *every*
+    /// `int`/`string` annotation head chases. Shared across clones via `Arc` (same data ⇒ same results);
+    /// `RwLock` because the env is queried from multiple threads.
+    abbreviation_chase_cache: AbbreviationChaseCache,
+    /// Memo for [`AssemblyEnv::member_types_keep_their_measures`], per entity. Each
+    /// verdict chases every named head the entity's members mention, and those
+    /// heads (`int`, `string`, …) recur across every F# type.
+    measure_verdict_cache: MeasureVerdictCache,
+    /// Memo for [`AssemblyEnv::head_hides_no_measure`], keyed by the entity whose
+    /// assembly mentions the head and the head itself. Each verdict chases the
+    /// head through every abbreviation it names, each hop a lookup per path
+    /// split, and the heads (`int`, `string`, …) recur across
+    /// every function read.
+    measure_head_cache: MeasureHeadCache,
+    /// [`AssemblyEnv::primitive_binds`]'s core library, computed on first use.
+    core_library: std::sync::OnceLock<Option<HashSet<String>>>,
+    /// Memo for [`AssemblyEnv::core_attribute_aliases`]: a scan of every entity,
+    /// asked once per project fold.
+    core_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
+    /// Memo for [`AssemblyEnv::rejecting_case_names`]: a scan of every entity.
+    rejecting_case_name: std::sync::OnceLock<RejectingCaseNames>,
+    /// Memo for [`AssemblyEnv::extension_custom_operations`]: the part read off the
+    /// entities, a scan of every one.
+    extension_custom_operation: std::sync::OnceLock<CustomOperationNames>,
+    /// Memo for [`AssemblyEnv::custom_operation_aliases`].
+    custom_operation_alias: std::sync::OnceLock<CoreAttributeAliases>,
+    /// Memo for [`AssemblyEnv::slot_attribute_aliases`].
+    slot_attribute_alias: std::sync::OnceLock<CoreAttributeAliases>,
+    /// Lazily-built index behind
+    /// [`AssemblyEnv::assembly_bare_value_surface_could_supply`]
+    /// for the arms that do **not** vary per call: the implicit-open namespaces,
+    /// the contested ones, and the root. Rebuilding their fold surfaces per name
+    /// made resolution scale as `misses × referenced entities` — measured at ~24µs
+    /// a name over a 175-assembly closure, several times the rest of resolution.
+    ///
+    /// Not the *enclosing* namespace, which is a property of the file being
+    /// resolved rather than of the closure, so it has no fixed answer to cache.
+    bare_value_index: std::sync::OnceLock<BareValueIndex>,
+    /// Lazily-built [`AssemblyEnv::implicit_union_cases`]. A property of the closure.
+    implicit_union_cases: std::sync::OnceLock<Vec<OpenFoldName>>,
+    /// Lazily-built [`AssemblyEnv::implicit_seed`]. It reads the env's marks
+    /// through [`AssemblyEnv::open_static_entries`].
+    implicit_seed: std::sync::OnceLock<crate::resolve::ImplicitSeed>,
+    /// Lazily-built [`AssemblyEnv::augmentation_member_names`].
+    augmentation_members: std::sync::OnceLock<AugmentationNames>,
+    /// Lazily-built index behind
+    /// [`AssemblyEnv::contested_child_namespace_declares`]: the first segments of every
+    /// child namespace a contested auto-open's *contributor* declares under it,
+    /// flattened across the contested opens (the predicate asks whether **any**
+    /// of them supplies the head).
+    ///
+    /// Indexed rather than scanned because the query sits on the dotted-path
+    /// resolution path and `Microsoft` is contested in every real closure
+    /// (FSharp.Core auto-opens it; the BCL also declares it), so a linear walk of
+    /// the top-level types would run for every dotted head that is not a direct
+    /// member — `System.String` included — making resolution scale as
+    /// `dotted uses × referenced entities` (codex review).
+    contested_child_namespace_heads: std::sync::OnceLock<crate::hash::HashSet<String>>,
+    /// Lazily-built companion to [`Memos::contested_child_namespace_heads`] for
+    /// the *member* half of [`AssemblyEnv::contested_auto_open_surface_declares`]: the
+    /// contributor-owned top-level entities of every contested auto-open's
+    /// namespace. See [`AssemblyEnv::build_contested_surface_members`] for why the
+    /// provenance filter is what needs caching.
+    contested_surface_members: std::sync::OnceLock<Vec<EntityHandle>>,
 }
 
 /// The top-level type index key: namespace segments, simple name, and generic
@@ -1254,8 +1264,9 @@ pub(crate) enum ManifestSurfacePosition {
 }
 
 /// The abbreviation-chase memo: `(marker, allow_args) → chase result`. `Arc`
-/// so the derived `Clone` shares it (same immutable entity data ⇒ same
-/// results); `RwLock` because the env is queried from multiple threads.
+/// so the derived `Clone` shares it (a clone holds the same entities and
+/// flags until one of them is marked, and a mark replaces its memos);
+/// `RwLock` because the env is queried from multiple threads.
 type AbbreviationChaseCache =
     std::sync::Arc<std::sync::RwLock<HashMap<(EntityHandle, bool), Option<EntityHandle>>>>;
 
@@ -1584,8 +1595,8 @@ impl AssemblyEnv {
             types,
             session_seed,
             session_vars: session_vars.into(),
-            // Its entries hold the old table's ids; built again on first use.
-            implicit_seed: std::sync::OnceLock::new(),
+            // Their entries may hold the old table's ids; built again on first use.
+            memos: Memos::default(),
             ..self.clone()
         }
     }
@@ -2822,7 +2833,8 @@ impl AssemblyEnv {
             Primitive::Object => "Object",
             Primitive::String => "String",
         };
-        self.core_library
+        self.memos
+            .core_library
             .get_or_init(|| self.core_library_types())
             .as_ref()
             .is_some_and(|types| types.contains(name))
@@ -2897,7 +2909,7 @@ impl AssemblyEnv {
     /// module dropped a member the projection could not decode, which may be
     /// an extension of any name.
     pub(crate) fn augmentation_member_names(&self) -> &AugmentationNames {
-        self.augmentation_members.get_or_init(|| {
+        self.memos.augmentation_members.get_or_init(|| {
             let mut out = AugmentationNames::default();
             for node in &self.nodes {
                 let entity = &node.entity;
@@ -3450,14 +3462,15 @@ impl AssemblyEnv {
         name: &str,
         position: ManifestSurfacePosition,
     ) -> bool {
-        self.contested_surface_members
+        self.memos
+            .contested_surface_members
             .get_or_init(|| self.build_contested_surface_members())
             .iter()
             .any(|&h| self.open_surface_member_binds(h, name, position))
             || self.contested_child_namespace_declares(name, position)
     }
 
-    /// Build [`Self::contested_surface_members`]: every top-level entity in a
+    /// Build [`Memos::contested_surface_members`]: every top-level entity in a
     /// contested auto-open's namespace that the *contributor* declares.
     ///
     /// The provenance filter is the whole point of caching it. A contested
@@ -3508,12 +3521,13 @@ impl AssemblyEnv {
         ) {
             return false;
         }
-        self.contested_child_namespace_heads
+        self.memos
+            .contested_child_namespace_heads
             .get_or_init(|| self.build_contested_child_namespace_heads())
             .contains(name)
     }
 
-    /// Build [`Self::contested_child_namespace_heads`]: for every contested
+    /// Build [`Memos::contested_child_namespace_heads`]: for every contested
     /// auto-open, the segment immediately below its namespace in each namespace
     /// the *contributor* declares into. Only the contributor's content enters
     /// scope through a contested open, so a sibling's child namespace of the
@@ -3573,6 +3587,7 @@ impl AssemblyEnv {
     /// withholds a commitment, never resolves — so over-approximating is sound.
     pub(crate) fn assembly_bare_value_surface_could_supply(&self, name: &str) -> bool {
         let index = self
+            .memos
             .bare_value_index
             .get_or_init(|| self.build_bare_value_index());
         index.uncertain || index.names.contains(name)
@@ -3583,12 +3598,13 @@ impl AssemblyEnv {
     /// arm. For the decline census, which may name only a cause it can show.
     pub(crate) fn assembly_bare_value_surface_supplies(&self, name: &str) -> bool {
         let index = self
+            .memos
             .bare_value_index
             .get_or_init(|| self.build_bare_value_index());
         !index.uncertain && index.names.contains(name)
     }
 
-    /// Build [`Self::bare_value_index`]: fold every container F# opens without a
+    /// Build [`Memos::bare_value_index`]: fold every container F# opens without a
     /// source `open` whose identity is fixed by the closure, and collect the value
     /// names they contribute.
     ///
@@ -3661,12 +3677,14 @@ impl AssemblyEnv {
     /// The entries every top-level block seeds its frame with
     /// ([`ImplicitSeed`](crate::resolve::ImplicitSeed)), built once.
     pub(crate) fn implicit_seed(&self) -> &crate::resolve::ImplicitSeed {
-        self.implicit_seed
+        self.memos
+            .implicit_seed
             .get_or_init(|| crate::resolve::ImplicitSeed::build(self))
     }
 
     pub fn implicit_union_cases(&self) -> &[OpenFoldName] {
-        self.implicit_union_cases
+        self.memos
+            .implicit_union_cases
             .get_or_init(|| self.build_implicit_union_cases())
     }
 
@@ -4303,7 +4321,7 @@ impl AssemblyEnv {
     /// what a pattern head the walk did not resolve may be to FCS, which then
     /// abandons the pattern under it.
     pub(crate) fn rejecting_case_names(&self) -> &RejectingCaseNames {
-        self.rejecting_case_name.get_or_init(|| {
+        self.memos.rejecting_case_name.get_or_init(|| {
             let mut out = RejectingCaseNames::default();
             for handle in self.all_handles() {
                 // A type another assembly cannot reach offers no case to its
@@ -4361,7 +4379,8 @@ impl AssemblyEnv {
     /// target was not decoded: an attribute written with one of those names
     /// may be either.
     pub(crate) fn core_attribute_aliases(&self) -> &CoreAttributeAliases {
-        self.core_attribute_alias
+        self.memos
+            .core_attribute_alias
             .get_or_init(|| self.attribute_aliases(CORE_ATTRIBUTE_NAMES))
     }
 
@@ -4371,7 +4390,7 @@ impl AssemblyEnv {
     /// spelling in [`CoreAttributeAliases::possible`], an attribute may be a
     /// custom operation whatever it is spelled.
     pub(crate) fn custom_operation_aliases(&self) -> &CoreAttributeAliases {
-        self.custom_operation_alias.get_or_init(|| {
+        self.memos.custom_operation_alias.get_or_init(|| {
             self.attribute_aliases(&["CustomOperation", "CustomOperationAttribute"])
         })
     }
@@ -4395,7 +4414,8 @@ impl AssemblyEnv {
     /// decide a record's or union's slot ([`SLOT_ATTRIBUTE_NAMES`]), as
     /// [`Self::core_attribute_aliases`] says it of `[<AutoOpen>]`.
     pub(crate) fn slot_attribute_aliases(&self) -> &CoreAttributeAliases {
-        self.slot_attribute_alias
+        self.memos
+            .slot_attribute_alias
             .get_or_init(|| self.attribute_aliases(SLOT_ATTRIBUTE_NAMES))
     }
 
@@ -5204,6 +5224,7 @@ impl AssemblyEnv {
     /// reads through IL.
     pub(crate) fn extension_custom_operations(&self) -> CustomOperationNames {
         let mut out = self
+            .memos
             .extension_custom_operation
             .get_or_init(|| {
                 let mut out = CustomOperationNames::default();
@@ -5350,8 +5371,7 @@ impl AssemblyEnv {
         // The extension universe is unknown too: an unread auto-open list
         // leaves the containers in every file's scope unknown.
         self.existence.mark_unknowable();
-        self.invalidate_bare_value_index();
-        self.invalidate_fold_surfaces();
+        self.drop_memos();
     }
 
     /// Record that a referenced assembly carries, in `namespace`, an attribute
@@ -5360,6 +5380,7 @@ impl AssemblyEnv {
     /// (the LSP), which reads the projection, and by [`Self::from_views`].
     pub fn mark_namespace_unreadable_attribute(&mut self, namespace: Vec<String>) {
         self.namespaces_with_unreadable_attributes.insert(namespace);
+        self.drop_memos();
     }
 
     /// The extension-scope gate's view of the referenced assemblies
@@ -5405,19 +5426,10 @@ impl AssemblyEnv {
         self.assembly_identities_incomplete = true;
         // An assembly the env cannot name may declare anything.
         self.existence.mark_unknowable();
-        // Chase results depend on this flag (a `CcuRef` hop declines on an
-        // incomplete identity set), so memoised entries computed before the
-        // mark are stale for THIS env — replace the whole cache handle. A
-        // pre-mark clone keeps the old `Arc` and its own (unmarked) flag
-        // copy, so it correctly goes on serving pre-mark answers; this env
-        // starts fresh under the new flag.
-        self.abbreviation_chase_cache = Default::default();
-        self.measure_verdict_cache = Default::default();
-        self.measure_head_cache = Default::default();
-        // The core library is named only over a complete identity set.
-        self.core_library = Default::default();
-        self.invalidate_attribute_aliases();
-        self.invalidate_fold_surfaces();
+        // Chase results, the core library and the attribute aliases all read
+        // the identity flag. A clone taken before the mark keeps its own
+        // memos and its own unmarked flag, so it goes on answering as before.
+        self.drop_memos();
     }
 
     /// Record that a referenced assembly **dropped an undecodable type** in
@@ -5435,49 +5447,21 @@ impl AssemblyEnv {
         self.namespaces_with_dropped_types
             .insert(&self.names, &namespace);
         self.seeded_entries = self.entry_count();
-        // The core library is named only over a `System` with no drop.
-        self.core_library = Default::default();
-        self.invalidate_bare_value_index();
-        self.invalidate_attribute_aliases();
-        self.invalidate_fold_surfaces();
+        self.drop_memos();
     }
 
-    /// Drop the memoised [`Self::core_attribute_aliases`],
-    /// [`Self::custom_operation_aliases`] and [`Self::slot_attribute_aliases`],
-    /// which read
-    /// [`Self::abbreviations_may_be_unread`]: a mark that arrives after the
-    /// first query must still withdraw trust.
-    fn invalidate_attribute_aliases(&mut self) {
-        self.rejecting_case_name = std::sync::OnceLock::new();
-        self.core_attribute_alias = std::sync::OnceLock::new();
-        self.custom_operation_alias = std::sync::OnceLock::new();
-        self.slot_attribute_alias = std::sync::OnceLock::new();
-    }
-
-    /// Drop every namespace's memoised [`Self::open_namespace_fold_surfaces`].
+    /// Drop every memo this env holds: its [`Memos`], and the type index's
+    /// memo of each namespace's [`Self::open_namespace_fold_surfaces`].
     ///
-    /// Called by every `mark_*` mutator. The fold reads none of what they mark
-    /// today, but it is built from helpers shared with code that does, and a
-    /// stale surface would be a wrong answer where a rebuild costs one fold per
-    /// namespace queried again.
-    fn invalidate_fold_surfaces(&mut self) {
+    /// Called by every `mark_*` mutator. A memo is a function of the env's
+    /// other fields, so a mark that arrives after the first query would
+    /// otherwise leave it answering for the env before the mark; a soundness
+    /// memo left stale is a wrong commitment, not a stale optimisation.
+    /// Dropping all of them costs one rebuild of each memo asked again, and
+    /// means a mark never has to know which memos read what it marks.
+    fn drop_memos(&mut self) {
+        self.memos = Memos::default();
         self.types_by_namespace.reset_fold_memos();
-        self.implicit_seed = std::sync::OnceLock::new();
-    }
-
-    /// Drop the memoised [`Self::bare_value_index`],
-    /// [`Self::contested_child_namespace_heads`] and
-    /// [`Self::contested_surface_members`].
-    ///
-    /// Called by every mutator of an input they fold in. Both answer a
-    /// *soundness* question, so a stale `false` is a wrong commitment, not a
-    /// stale optimisation — a mark that arrives after the first query must still
-    /// take effect. `&mut self` makes this a plain reset rather than a race.
-    fn invalidate_bare_value_index(&mut self) {
-        self.bare_value_index = std::sync::OnceLock::new();
-        self.implicit_union_cases = std::sync::OnceLock::new();
-        self.contested_child_namespace_heads = std::sync::OnceLock::new();
-        self.contested_surface_members = std::sync::OnceLock::new();
     }
 
     /// Whether a referenced assembly **dropped an undecodable type** in `namespace`
@@ -6157,6 +6141,7 @@ impl AssemblyEnv {
         allow_args: bool,
     ) -> Option<EntityHandle> {
         if let Some(&hit) = self
+            .memos
             .abbreviation_chase_cache
             .read()
             .expect("chase cache poisoned")
@@ -6165,7 +6150,8 @@ impl AssemblyEnv {
             return hit;
         }
         let result = self.resolve_abbreviation_target_fueled(marker, ABBREV_CHASE_FUEL, allow_args);
-        self.abbreviation_chase_cache
+        self.memos
+            .abbreviation_chase_cache
             .write()
             .expect("chase cache poisoned")
             .insert((marker, allow_args), result);
@@ -6229,6 +6215,7 @@ impl AssemblyEnv {
     /// declines for all of them.
     pub fn member_types_keep_their_measures(&self, handle: EntityHandle) -> bool {
         if let Some(&hit) = self
+            .memos
             .measure_verdict_cache
             .read()
             .expect("measure verdict cache poisoned")
@@ -6243,7 +6230,8 @@ impl AssemblyEnv {
                 .all(|head| self.head_hides_no_measure(handle, head)),
             MemberMeasures::Measured | MemberMeasures::Unknowable => false,
         };
-        self.measure_verdict_cache
+        self.memos
+            .measure_verdict_cache
             .write()
             .expect("measure verdict cache poisoned")
             .insert(handle, verdict);
@@ -6363,6 +6351,7 @@ impl AssemblyEnv {
     pub(crate) fn head_hides_no_measure(&self, from: EntityHandle, head: &NamedTypeHead) -> bool {
         let key = (from, head.clone());
         if let Some(&hit) = self
+            .memos
             .measure_head_cache
             .read()
             .expect("measure head cache poisoned")
@@ -6371,7 +6360,8 @@ impl AssemblyEnv {
             return hit;
         }
         let verdict = self.head_hides_no_measure_within(from, head, ABBREV_CHASE_FUEL);
-        self.measure_head_cache
+        self.memos
+            .measure_head_cache
             .write()
             .expect("measure head cache poisoned")
             .insert(key, verdict);
@@ -12313,5 +12303,181 @@ mod extension_view_guard {
             certify.contains("use crate::assembly_env::existence::ExistenceSet;"),
             "the certification reads the existence set"
         );
+    }
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::{AssemblyEnv, Memos};
+    use crate::assembly_env::from_views_tests::module_entity;
+    use crate::names::PathKey;
+    use borzoi_assembly::NamedTypeHead;
+
+    /// A mark an env can receive.
+    #[derive(Debug, Clone, Copy)]
+    enum Mark {
+        ReferencedAssembliesIncomplete,
+        ExtensionSurfaceUnknowable,
+        NamespaceDroppedType,
+        NamespaceUnreadableAttribute,
+    }
+
+    const MARKS: [Mark; 4] = [
+        Mark::ReferencedAssembliesIncomplete,
+        Mark::ExtensionSurfaceUnknowable,
+        Mark::NamespaceDroppedType,
+        Mark::NamespaceUnreadableAttribute,
+    ];
+
+    fn apply(env: &mut AssemblyEnv, mark: Mark) {
+        match mark {
+            Mark::ReferencedAssembliesIncomplete => env.mark_referenced_assemblies_incomplete(),
+            Mark::ExtensionSurfaceUnknowable => env.mark_extension_surface_unknowable(),
+            Mark::NamespaceDroppedType => env.mark_namespace_dropped_type(vec!["Elsewhere".into()]),
+            Mark::NamespaceUnreadableAttribute => {
+                env.mark_namespace_unreadable_attribute(vec!["Elsewhere".into()]);
+            }
+        }
+    }
+
+    /// The names of the memos `env` holds filled, its namespace `Ns`'s
+    /// fold-surface memo included. The destructuring names every field, so a
+    /// new memo does not compile until it is listed here.
+    fn filled(env: &AssemblyEnv) -> Vec<&'static str> {
+        let Memos {
+            abbreviation_chase_cache,
+            measure_verdict_cache,
+            measure_head_cache,
+            core_library,
+            core_attribute_alias,
+            rejecting_case_name,
+            extension_custom_operation,
+            custom_operation_alias,
+            slot_attribute_alias,
+            bare_value_index,
+            implicit_union_cases,
+            implicit_seed,
+            augmentation_members,
+            contested_child_namespace_heads,
+            contested_surface_members,
+        } = &env.memos;
+        let fold = env
+            .types_by_namespace
+            .fold_memo(PathKey::of(env.names(), &["Ns".to_string()]))
+            .expect("Ns holds a type");
+        [
+            (
+                "abbreviation_chase_cache",
+                !abbreviation_chase_cache.read().unwrap().is_empty(),
+            ),
+            (
+                "measure_verdict_cache",
+                !measure_verdict_cache.read().unwrap().is_empty(),
+            ),
+            (
+                "measure_head_cache",
+                !measure_head_cache.read().unwrap().is_empty(),
+            ),
+            ("core_library", core_library.get().is_some()),
+            ("core_attribute_alias", core_attribute_alias.get().is_some()),
+            ("rejecting_case_name", rejecting_case_name.get().is_some()),
+            (
+                "extension_custom_operation",
+                extension_custom_operation.get().is_some(),
+            ),
+            (
+                "custom_operation_alias",
+                custom_operation_alias.get().is_some(),
+            ),
+            ("slot_attribute_alias", slot_attribute_alias.get().is_some()),
+            ("bare_value_index", bare_value_index.get().is_some()),
+            ("implicit_union_cases", implicit_union_cases.get().is_some()),
+            ("implicit_seed", implicit_seed.get().is_some()),
+            ("augmentation_members", augmentation_members.get().is_some()),
+            (
+                "contested_child_namespace_heads",
+                contested_child_namespace_heads.get().is_some(),
+            ),
+            (
+                "contested_surface_members",
+                contested_surface_members.get().is_some(),
+            ),
+            ("fold_surfaces of Ns", fold.get().is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, is_filled)| is_filled.then_some(name))
+        .collect()
+    }
+
+    /// Fill every memo of `env`: the ones a question fills by asking it, the
+    /// caches by an entry.
+    fn fill(env: &AssemblyEnv) {
+        let handle = env
+            .lookup_type(&["Ns".to_string()], "M", 0)
+            .expect("Ns.M is the env's one type");
+        env.memos
+            .abbreviation_chase_cache
+            .write()
+            .unwrap()
+            .insert((handle, false), None);
+        env.memos
+            .measure_verdict_cache
+            .write()
+            .unwrap()
+            .insert(handle, true);
+        let head = NamedTypeHead {
+            ccu: None,
+            path: vec!["int".to_string()],
+        };
+        env.memos
+            .measure_head_cache
+            .write()
+            .unwrap()
+            .insert((handle, head), true);
+        env.memos.core_library.get_or_init(|| None);
+        env.core_attribute_aliases();
+        env.rejecting_case_names();
+        env.extension_custom_operations();
+        env.custom_operation_aliases();
+        env.slot_attribute_aliases();
+        env.assembly_bare_value_surface_could_supply("x");
+        env.implicit_union_cases();
+        env.implicit_seed();
+        env.augmentation_member_names();
+        env.memos
+            .contested_child_namespace_heads
+            .get_or_init(Default::default);
+        env.memos
+            .contested_surface_members
+            .get_or_init(Default::default);
+        env.open_namespace_fold_surfaces(&["Ns".to_string()]);
+    }
+
+    /// A built env holds no memo, and each mark drops every memo the env
+    /// held, so no mark can leave one answering for the env before it.
+    #[test]
+    fn every_mark_drops_every_memo() {
+        let built = AssemblyEnv::from_entities(vec![module_entity("Probe", &["Ns"], "M")]);
+        assert_eq!(filled(&built), Vec::<&str>::new(), "a newly built env");
+        let mut all = built.clone();
+        fill(&all);
+        let every = filled(&all);
+        assert_eq!(every.len(), 16, "fill reaches every memo: {every:?}");
+        for mark in MARKS {
+            let mut env = built.clone();
+            fill(&env);
+            apply(&mut env, mark);
+            assert_eq!(filled(&env), Vec::<&str>::new(), "after {mark:?}");
+            // And on an env already marked.
+            apply(&mut all, mark);
+            assert_eq!(filled(&all), Vec::<&str>::new(), "after {mark:?}, marked");
+            fill(&all);
+            let refilled = filled(&all);
+            assert_eq!(
+                refilled.len(),
+                16,
+                "fill reaches every memo after {mark:?}: {refilled:?}"
+            );
+        }
     }
 }
