@@ -4394,9 +4394,10 @@ impl FileSurface {
                 },
                 case: ex.case,
                 access_root_len: ex.access_root_len,
-                // A signature type with any accessibility token exports no
-                // case ([`collect_sig_container_exports`](super::collect_sig_container_exports)),
-                // so no signature-derived case has a restricted representation.
+                // A signature type exports its cases only when every
+                // accessibility token on it is `internal` or `public`
+                // ([`collect_sig_container_exports`](super::collect_sig_container_exports)),
+                // so no signature-derived case has a `private` representation.
                 repr_access_root: None,
                 attributed: ex.attributed,
                 case_attributes: ex.case_attributes,
