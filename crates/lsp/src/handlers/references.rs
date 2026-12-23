@@ -13,8 +13,11 @@
 //! `name = value` is an equality; where the callee may be a method,
 //! constructor or union case it may be a named argument, the resolver records
 //! nothing, and no cursor there has a target. For
-//! [`Resolution::Local`] only the cursor's file can contain references —
-//! locals are file-scoped by definition — so the iteration short-circuits.
+//! [`Resolution::Local`] the list is collected from the cursor's file alone.
+//! A local can still be used from another file (a method's parameter set by a
+//! named argument, a headerless script's type named through its implicit
+//! module), where no record names it, so an empty list is checked against
+//! every file (`every_spelling_answered`).
 //!
 //! `include_declaration` excludes the binder's own self-range when `false`,
 //! per LSP spec. The definition's range is `def.range` from
@@ -29,19 +32,26 @@
 //! cursor. The server answers every reason with the error `RequestFailed`
 //! ([`UsesUnknown::refusal`]), never with `null` or an empty list, which would
 //! read as "no uses": so a list asked for with the declaration is never empty,
-//! as it holds the target's own range.
+//! as it holds the target's own range. An empty list (asked without the
+//! declaration) is given only for a target in a file the project's folds
+//! serve, and only where every name spelled like it in every file that could
+//! use it was given an answer (`every_spelling_answered`); a file analysed
+//! alone never gives one ([`UsesUnknown::OneFileSearched`]). Not claimed:
+//! uses in other projects (#175), and code in an inactive `#if` branch.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
 use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
-use borzoi_cst::syntax::{AstNode as _, ImplFile};
+use borzoi_cst::syntax::{AstNode as _, ImplFile, SyntaxKind, SyntaxNode, TextSize};
 use borzoi_sema::{
-    AssemblyEnv, InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject,
-    SyntaxRecovery, resolve_file,
+    AssemblyEnv, Def, DefKind, FcsRange as _, InferredFile, ProjectItems, Resolution, ResolvedFile,
+    ResolvedProject, SyntaxRecovery, resolve_file,
 };
 use lsp_types::{Location, ReferenceParams, Uri};
+use std::collections::HashSet;
+use std::path::PathBuf;
 
 use crate::handlers::definition_availability::{Analysis, DefinitionUnavailable, classify};
 use crate::handlers::hover::single_file_unavailable_reason;
@@ -73,6 +83,18 @@ pub enum UsesUnknown {
     UndecidedDefines,
     /// The analyzer could not analyse the file.
     NotAnalysed,
+    /// No use was found, but the file was analysed alone, not as part of a
+    /// project the folds serve, so a use in another file is not ruled out.
+    OneFileSearched,
+    /// No use was found, but a token spelled like the target, in a file that
+    /// could use it, was given no answer: the first such, by its file and its
+    /// line (from 1).
+    UndecidedUse { file: PathBuf, line: usize },
+    /// No use was found, but the target's declaration is not one identifier,
+    /// or is an operator or an operator's compiled name (`op_…`), or the
+    /// target is an active pattern or one of its cases, so its uses cannot be
+    /// looked for by spelling.
+    UnsearchableName,
 }
 
 /// What the server says where the cursor's name is one the analyzer did not
@@ -104,6 +126,19 @@ impl UsesUnknown {
                                               doesn't know which code is compiled."
                 .to_string(),
             UsesUnknown::NotAnalysed => "The analyzer couldn't analyse this file.".to_string(),
+            UsesUnknown::OneFileSearched => "Find-references found no use, but it searched \
+                                             this file alone, so another file may use this \
+                                             symbol."
+                .to_string(),
+            UsesUnknown::UndecidedUse { file, line } => format!(
+                "Find-references found no use, but it couldn't tell whether the name at {}:{line} \
+                 is one.",
+                file.display()
+            ),
+            UsesUnknown::UnsearchableName => "Find-references found no use, but it can't \
+                                              search for this symbol's uses by its name, so it \
+                                              can't tell whether it has none."
+                .to_string(),
         }
     }
 }
@@ -378,20 +413,145 @@ fn project_references(
         }));
     }
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
+    let scan = collect_locations(
+        &fold,
+        uri,
+        target_res,
+        decl_anchor,
+        include_declaration,
+        docs,
+        watch,
+    )?;
+    // An empty list says "no uses" only where every name spelled like the
+    // target was given an answer.
+    let scan = if scan.locations.is_empty() {
+        every_spelling_answered(&fold, target_res, idx, watch)?.map(|()| scan)
+    } else {
+        Ok(scan)
+    };
     Ok(ProjectAnswer::Answer(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
-        scan: Ok(collect_locations(
-            &fold,
-            uri,
-            target_res,
-            decl_anchor,
-            include_declaration,
-            docs,
-            watch,
-        )?),
+        scan,
     }))
+}
+
+/// Whether an empty list of `target_res`'s uses (the target served at a
+/// cursor of item `cursor`) can be given: `Ok` where every identifier token
+/// spelled like the target, in every file that could use it, was given an
+/// answer, which is that a served record that is not a deferral or
+/// `Unresolved` ends where the token ends. The files are every Compile item,
+/// for a local too: a method's parameter is used by a named argument in
+/// another file, and a headerless script's types and cases by its implicit
+/// module's name. A
+/// spelling is compared without backticks, and a type whose name ends in
+/// `Attribute` is also looked for without that ending. Reads the fold's own
+/// inference where it read any, and no other.
+fn every_spelling_answered(
+    fold: &ProjectFold,
+    target_res: Resolution,
+    cursor: usize,
+    watch: &Watch,
+) -> Result<Result<(), UsesUnknown>, Superseded> {
+    let Some((decl_file, def)) = target_def(&fold.resolved, target_res, cursor) else {
+        return Ok(Err(UsesUnknown::UnsearchableName));
+    };
+    if matches!(
+        def.kind,
+        DefKind::ActivePattern | DefKind::ActivePatternCase
+    ) {
+        return Ok(Err(UsesUnknown::UnsearchableName));
+    }
+    // An operator is used by other spellings than its declaration's (a
+    // prefix operator without its `~`, any operator by its compiled `op_`
+    // name, and the reverse), so only a plain name is looked for.
+    let Some(name) = single_identifier(fold.parses.files()[decl_file].file.syntax(), def.range)
+        .filter(|name| is_plain_name(name))
+    else {
+        return Ok(Err(UsesUnknown::UnsearchableName));
+    };
+    let mut spellings = vec![name.clone()];
+    if def.kind == DefKind::Type
+        && let Some(short) = name.strip_suffix("Attribute")
+        && !short.is_empty()
+    {
+        spellings.push(short.to_string());
+    }
+    for file_idx in 0..fold.resolved.len() {
+        watch.check()?;
+        let text = &fold.parses.texts()[file_idx];
+        let answered: HashSet<TextSize> = served_records(
+            fold.resolved.file(file_idx),
+            fold.inferred_file(file_idx),
+            text,
+        )
+        .into_iter()
+        .filter(|(_, res)| !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved))
+        .map(|(range, _)| range.end())
+        .collect();
+        let undecided = fold.parses.files()[file_idx]
+            .file
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::IDENT_TOK)
+            .find(|token| {
+                spellings.iter().any(|s| s == unticked(token.text()))
+                    && !answered.contains(&token.fcs_range().end())
+            });
+        if let Some(token) = undecided {
+            let start = usize::from(token.fcs_range().start());
+            return Ok(Err(UsesUnknown::UndecidedUse {
+                file: fold.parses.paths()[file_idx].clone(),
+                line: text[..start].matches('\n').count() + 1,
+            }));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// The declaration of `target_res`, a target served at a cursor of item
+/// `cursor`, and the item it is in.
+fn target_def(
+    resolved: &ResolvedProject,
+    target_res: Resolution,
+    cursor: usize,
+) -> Option<(usize, &Def)> {
+    match target_res {
+        Resolution::Local(id) => Some((cursor, resolved.file(cursor).def(id))),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => resolved.item_def(target_res),
+        Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => None,
+    }
+}
+
+/// The name of the identifier token whose range is `range` in `root`, without
+/// backticks, if `range` is exactly one identifier token's.
+fn single_identifier(root: &SyntaxNode, range: TextRange) -> Option<String> {
+    root.token_at_offset(range.start())
+        .find(|token| token.kind() == SyntaxKind::IDENT_TOK && token.fcs_range() == range)
+        .map(|token| unticked(token.text()).to_string())
+}
+
+/// Whether `name` (without backticks) is spelled only one way by its uses: it
+/// starts with a letter or `_`, and is not an operator's compiled name
+/// (`op_…`).
+fn is_plain_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && !name.starts_with("op_")
+}
+
+/// `text` without the double backticks that quote it, where they do.
+fn unticked(text: &str) -> &str {
+    text.strip_prefix("``")
+        .and_then(|inner| inner.strip_suffix("``"))
+        .unwrap_or(text)
 }
 
 /// The (file_idx, range) of the binder for `target_res`, if any. `Local` is
@@ -419,9 +579,11 @@ fn declaration_anchor(
 
 /// Walk every file in the project, collecting the ranges served as
 /// `target_res` ([`matching_in_file`]). For a [`Resolution::Local`] only the
-/// cursor's file can match (locals never escape their file), so the
-/// iteration is bounded to one file in that case. Each file starts at a
-/// checkpoint of `watch`.
+/// cursor's file has records naming it (no other file's record is a `Local` of
+/// this file), so the iteration is bounded to one file in that case; a use
+/// another file makes without a record (a named argument setting a parameter)
+/// is not listed, and is why an empty list is checked against every file
+/// (`every_spelling_answered`). Each file starts at a checkpoint of `watch`.
 fn collect_locations(
     fold: &ProjectFold,
     request_uri: &Uri,
@@ -441,10 +603,8 @@ fn collect_locations(
         // A type is used by its own file and every later one.
         Resolution::EarlierFileType { file, .. } => file as usize..resolved.len(),
         Resolution::Local(_) => {
-            // Only the cursor's file can have references to a local. Find
-            // it via the same path-lookup we used in `project_references`;
-            // we already know which one it is via `decl_anchor`'s file_idx,
-            // so just use that.
+            // Only the cursor's file records a local. We already know which
+            // one it is via `decl_anchor`'s file_idx, so just use that.
             if let Some((idx, _)) = decl_anchor {
                 idx..idx + 1
             } else {
@@ -549,7 +709,8 @@ fn same_path(path: &std::path::Path, request_uri: &Uri) -> bool {
 /// it and [`Resolution::EarlierFileType`] in every later one, so a `Local`
 /// naming a type the file places for later files is keyed the second way.
 /// Every other resolution is its own key; a `Local` stays file-scoped because
-/// nothing outside its file names it.
+/// no record outside its file names it (a named argument setting a parameter
+/// in another file is left unrecorded there).
 fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Resolution {
     match res {
         Resolution::Local(def) => match file.placed_type_index(def) {
@@ -699,11 +860,17 @@ fn single_file_references(
         mode: "single_file",
         target_kind: resolution_kind(target_res),
         project_files: 1,
-        scan: Ok(ReferenceScan {
-            locations: out,
-            files_scanned,
-            resolutions_scanned,
-        }),
+        // The file alone says nothing of the others, so no list from it is
+        // known to be empty.
+        scan: if out.is_empty() {
+            Err(UsesUnknown::OneFileSearched)
+        } else {
+            Ok(ReferenceScan {
+                locations: out,
+                files_scanned,
+                resolutions_scanned,
+            })
+        },
     }
 }
 

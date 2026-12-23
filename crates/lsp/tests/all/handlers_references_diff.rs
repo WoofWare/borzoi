@@ -11,13 +11,14 @@
 //! FCS uses − handler locations = EXPECTED_DECLINED           (completeness, pinned)
 //! a use site's answer, when non-empty, = its definition's    (cursor independence)
 //! targets answered [] without the declaration that FCS
-//!   reports a use of                                  = FALSE_EMPTY (pinned)
+//!   reports a use of                                  = none
 //! ```
 //!
 //! The declined set is pinned exactly rather than bounded, so a reference the
-//! handler stops returning fails the test as surely as a wrong one does. So is
-//! the set of false empty answers: an empty list asked with the declaration left
-//! out reads as "no uses", and is false wherever FCS reports one.
+//! handler stops returning fails the test as surely as a wrong one does. And an
+//! empty list asked with the declaration left out reads as "no uses", so none
+//! is given where FCS reports a use; `unused`, which FCS reports none of, is
+//! still given one, so the check does not refuse every empty list.
 //!
 //! The currency is `(display name, declaration file, declaration byte range)`.
 //! A source declaration gives FCS and the handler a common stable identity
@@ -298,23 +299,6 @@ const EXPECTED_DECLINED: &[&str] = &[
     "Unused.fs:7:14 viaCallee (from this use)",
 ];
 
-/// The targets whose references, asked at their declaration with the
-/// declaration left out, are an empty list while FCS reports a use of them:
-/// `<name> <file>:<line>:<col>` of the declaration, sorted. Each is an answer
-/// that reads as "unused" and is false.
-const FALSE_EMPTY: &[&str] = &[
-    // Its only use is the qualified path `Library.add`, which the resolver
-    // defers.
-    "add Library.fs:5:5",
-    // Its only use is the qualified path `Library.pair`, which the resolver
-    // defers.
-    "pair Library.fs:6:5",
-    // `not` is not known to be a function, so the resolver leaves
-    // `viaCallee` in `not (viaCallee = 2)` unrecorded in case it is a named
-    // argument.
-    "viaCallee Unused.fs:4:5",
-];
-
 #[test]
 fn every_reported_reference_is_the_cursor_symbol_according_to_fcs() {
     let tmp = TempDir::new().unwrap();
@@ -407,8 +391,9 @@ let b = not (viaCallee = 2)
     // What a query from a *use* site returned, against the definition site's.
     let mut use_site_queries = 0usize;
     // The targets answered `[]` with the declaration left out though FCS
-    // reports a use of them.
+    // reports a use of them, and those answered `[]` at all.
     let mut false_empty: Vec<String> = Vec::new();
+    let mut empty: Vec<String> = Vec::new();
     for target in &targets {
         // A refusal lists nothing.
         let with_declaration =
@@ -440,7 +425,11 @@ let b = not (viaCallee = 2)
             })
         });
         // A refusal is not an empty list: it does not read as "no uses".
-        if matches!(&without_answer, Ok(spans) if spans.is_empty()) && used {
+        let answered_empty = matches!(&without_answer, Ok(spans) if spans.is_empty());
+        if answered_empty {
+            empty.push(target.key.name.clone());
+        }
+        if answered_empty && used {
             false_empty.push(format!(
                 "{} {}",
                 target.key.name,
@@ -504,10 +493,13 @@ let b = not (viaCallee = 2)
             }
         }
     }
-    false_empty.sort();
-    assert_eq!(
-        false_empty, FALSE_EMPTY,
-        "the targets answered [] without the declaration while FCS reports a use changed"
+    assert!(
+        false_empty.is_empty(),
+        "answered [] without the declaration while FCS reports a use: {false_empty:?}"
+    );
+    assert!(
+        empty.iter().any(|name| name == "unused"),
+        "`unused`, which FCS reports no use of, is answered []: {empty:?}"
     );
     declined.sort();
     assert_eq!(
