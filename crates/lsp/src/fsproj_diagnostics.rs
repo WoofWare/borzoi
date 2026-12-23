@@ -53,6 +53,7 @@ use crate::project_graph::{ProjectGraph, ProjectKind, classify};
 use crate::sdk_discovery::{DiscoveryError, SdkDiscovery, SdkDiscoveryEnv};
 use crate::tfm_policy;
 use crate::uri::UriExt as _;
+use crate::workspace::{SeededPass, ServedBuild, served_build};
 
 /// One `.fsproj` buffer's diagnostics, with everything computing them read
 /// and the SDK discovery they evaluated through: an open buffer's
@@ -130,7 +131,7 @@ fn buffer_diagnostics_observed(
         discovery.as_ref().ok(),
         observer,
     ) {
-        Ok(parsed) => {
+        Ok((parsed, _build)) => {
             let lang_version_refusal =
                 lang_version_refusal_diagnostic(&parsed, &env.build_environment, build_properties);
             let mut diags: Vec<Diagnostic> = parsed
@@ -254,7 +255,7 @@ fn evaluate_buffer(
     build_properties: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &Observer,
-) -> Result<borzoi_msbuild::ParsedProject, BufferError> {
+) -> Result<(borzoi_msbuild::ParsedProject, ServedBuild), BufferError> {
     let project = ProjectFile::buffer(project_path, text).map_err(BufferError::Project)?;
     // The environment the *caller* declared, not the ambient process: a
     // workspace constructed with an explicit `SdkDiscoveryEnv` has asked not to
@@ -346,24 +347,30 @@ fn serve_chosen_tfm(
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &Observer,
-) -> borzoi_msbuild::ParsedProject {
+) -> (borzoi_msbuild::ParsedProject, ServedBuild) {
     let choice = tfm_policy::tfm_choice(&pass1, extras);
-    let Some(seed) = choice.reseed() else {
-        return pass1;
+    let caller_supplied_global =
+        tfm_policy::lookup_property_ci(extras, "TargetFramework").is_some();
+    let pass1_outcome = tfm_policy::reseed_outcome(&pass1);
+    let pass2 = choice.reseed().map(|seed| {
+        let mut seeded = extras.clone();
+        tfm_policy::seed_target_framework_global(&mut seeded, seed);
+        parse_buffer(project, &seeded, environment, disc, observer)
+    });
+    let seeded = match &pass2 {
+        None => SeededPass::NotRun,
+        Some(Ok(pass2)) => SeededPass::Parsed(tfm_policy::reseed_outcome(pass2)),
+        Some(Err(_)) => SeededPass::Failed,
     };
-    let mut seeded = extras.clone();
-    tfm_policy::seed_target_framework_global(&mut seeded, seed);
-    match parse_buffer(project, &seeded, environment, disc, observer) {
-        // The document can overwrite the seed mid-evaluation, so the seeded
-        // pass is not one inner build, and the workspace discards it too
-        // (`ReseedOutcome::Overridable`). Diagnosing it would describe a build
-        // that does not exist — and would diverge from the served evaluation,
-        // which is the coherence this whole path exists to restore.
-        Ok(pass2) => match tfm_policy::reseed_outcome(&pass2) {
-            tfm_policy::ReseedOutcome::AsSeeded => pass2,
-            tfm_policy::ReseedOutcome::Overridable => pass1,
-        },
-        Err(_) => pass1,
+    // The document can overwrite the seed mid-evaluation, so the seeded pass
+    // is not one inner build, and is discarded as the workspace discards it
+    // (`ReseedOutcome::Overridable`). Diagnosing it would describe a build
+    // that does not exist — and would diverge from the served evaluation,
+    // which is the coherence this whole path exists to restore.
+    let build = served_build(&choice, caller_supplied_global, &pass1_outcome, &seeded);
+    match (&build, pass2) {
+        (ServedBuild::Inner { .. }, Some(Ok(pass2))) => (pass2, build),
+        _ => (pass1, build),
     }
 }
 
