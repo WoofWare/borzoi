@@ -26,7 +26,8 @@
 //! why ([`UsesUnknown`]). Where hover explains the cursor, the reason is the
 //! one it explains ([`UsesUnknown::Symbol`]), read off the fold the answer
 //! read, or off the single-file analysis where the folds do not serve the
-//! cursor.
+//! cursor. The server answers that reason with the error `RequestFailed`
+//! ([`UsesUnknown::refusal`]): an empty list would read as "no uses".
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
@@ -70,6 +71,31 @@ pub enum UsesUnknown {
     UndecidedDefines,
     /// The analyzer could not analyse the file.
     NotAnalysed,
+}
+
+/// What the server says where the cursor's name is one the analyzer did not
+/// identify, before the reason hover explains there.
+pub const UNIDENTIFIED: &str = "Find-references can't tell which symbol this is, so it \
+                                doesn't know its uses. This doesn't mean it has none.";
+
+impl UsesUnknown {
+    /// The message the server refuses the request with, where it refuses it:
+    /// for [`UsesUnknown::Symbol`], [`UNIDENTIFIED`], a blank line, then the
+    /// reason and note hover explains
+    /// ([`DefinitionUnavailable::explain_without_heading`]). `None` for every
+    /// other reason, which the server answers as it did before.
+    pub fn refusal(&self) -> Option<String> {
+        match self {
+            UsesUnknown::Symbol(unavailable) => Some(format!(
+                "{UNIDENTIFIED}\n\n{}",
+                unavailable.explain_without_heading()
+            )),
+            UsesUnknown::NoName
+            | UsesUnknown::NoText
+            | UsesUnknown::UndecidedDefines
+            | UsesUnknown::NotAnalysed => None,
+        }
+    }
 }
 
 /// Run the find-references handler: every use of the cursor's symbol, or why
