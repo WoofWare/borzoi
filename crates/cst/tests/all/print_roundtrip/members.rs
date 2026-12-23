@@ -14,7 +14,10 @@
 //!   list of programs whose members read their type, each other and
 //!   themselves, checks as the text does ([`super::check_level`]), at the
 //!   version the comparison is made at, and checks with no error at every
-//!   version.
+//!   version. The same is held of every small argument with parentheses at
+//!   any of its positions ([`argument_spellings`]), and no member named by an
+//!   operator is read as one named by the operator's characters
+//!   ([`operator_names`]).
 //! * **Which names its parameters may bind** ([`param_lists`]). Whatever list
 //!   the tree admits, FCS's checker accepts, and the tree admits every list
 //!   that spells no name twice and none F# may make up.
@@ -31,7 +34,7 @@ use borzoi_print::version::{
 
 use super::check::check_text_errors;
 use super::check_level::{Check, Clean, Currency, SourceKind, check, compare};
-use super::lower::lower_file_strict;
+use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict};
 use super::{fcs_record_at, round_trips};
 use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
 use crate::common::{fcs_parse_had_errors, par_map};
@@ -388,6 +391,176 @@ fn members_at<V: Version>() {
     });
     let texts: Vec<String> = of_params.into_iter().chain(of_programs).flatten().collect();
     all_check(&texts, V::LANGUAGE);
+}
+
+// ---- how an argument is spelled ----
+
+/// Every spelling of an argument in the small: a leaf (a name F# binds, one it
+/// may resolve, one the tree's variables leave out, `_`, `()` or a constant),
+/// or an alias, an annotation, a pair or a constructor over leaves, or an
+/// alias, an annotation or a pair with one of those inside it; with and
+/// without parentheses at every position. F# reads some of those parentheses
+/// and no diagnostic says which.
+fn argument_spellings() -> Vec<String> {
+    /// `texts` with no parentheses of their own, and with one pair.
+    fn either(texts: &[String]) -> Vec<String> {
+        let paren = texts.iter().map(|t| format!("({t})"));
+        texts.iter().cloned().chain(paren).collect()
+    }
+    /// Every pattern of one node over `left` and `right`.
+    fn nodes(left: &[String], right: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        for l in left {
+            out.push(format!("{l} : _"));
+            for r in right {
+                out.push(format!("{l} as {r}"));
+                out.push(format!("{l}, {r}"));
+            }
+        }
+        out
+    }
+    fn owned(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|&t| t.to_owned()).collect()
+    }
+    let ctors = |args: &[String]| args.iter().map(|a| format!("Some {a}")).collect::<Vec<_>>();
+
+    let left = either(&owned(&["a", "Aa", "\u{101}", "_", "()", "1"]));
+    let right = either(&owned(&["b", "Bb", "\u{14d}", "_", "()", "1"]));
+    let mut shallow = left.clone();
+    shallow.extend(ctors(&left));
+    shallow.extend(nodes(&left, &right));
+
+    let few = either(&owned(&["a", "_"]));
+    let mut inner = nodes(&few, &either(&owned(&["b", "_"])));
+    inner.extend(ctors(&few));
+    let inner: Vec<String> = inner.iter().map(|t| format!("({t})")).collect();
+    let inner: Vec<String> = either(&inner);
+    let outer = either(&owned(&["c", "_"]));
+    let mut deep = nodes(&inner, &outer);
+    deep.extend(nodes(&outer, &inner));
+
+    let mut spellings: Vec<String> = either(&shallow).into_iter().chain(either(&deep)).collect();
+    spellings.sort();
+    spellings.dedup();
+    spellings
+}
+
+/// A type whose members take each of `arguments`, in turn.
+fn members_taking<'a>(arguments: impl IntoIterator<Item = &'a String>) -> String {
+    let mut text = RECORD.to_owned();
+    for (i, argument) in arguments.into_iter().enumerate() {
+        text += &format!("    static member M{i} ({argument}) = 1\n");
+    }
+    text
+}
+
+/// Of every argument FCS accepts, the lowering declines it for an alias or
+/// F# compiles its printing as it does the text, parameters' names included.
+#[test]
+fn an_arguments_parentheses_are_kept_or_declined() {
+    let lang = DefaultVersion::LANGUAGE;
+    let spellings = argument_spellings();
+    let texts: Vec<String> = spellings.iter().map(|s| members_taking([s])).collect();
+    let accepted: Vec<usize> = check_text_errors(&texts, lang)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, errors)| errors.is_empty().then_some(i))
+        .collect();
+    let lowered = par_map(accepted.len(), |i| {
+        lower_file_strict::<DefaultVersion>(&our_reading(&texts[accepted[i]], lang)).map(|_| ())
+    });
+    let mut kept = Vec::new();
+    let mut failures = Vec::new();
+    for (&i, lowered) in accepted.iter().zip(lowered) {
+        match lowered {
+            Ok(()) => kept.push(&spellings[i]),
+            Err(MEMBER_ALIAS | ALIAS_REFUSED) => {}
+            Err(why) => failures.push(format!("declined for {why:?}: {}", spellings[i])),
+        }
+    }
+    report(failures);
+    // Many members to a file, as a check costs far more than a member does;
+    // a file that differs is then taken member by member.
+    let files: Vec<&[&String]> = kept.chunks(40).collect();
+    let failures = par_map(files.len(), |i| {
+        let checks_as = |arguments: &[&String]| {
+            let text = members_taking(arguments.iter().copied());
+            printing_checks_as(&text, &clean(&text))
+        };
+        let Err(of_file) = checks_as(files[i]) else {
+            return Vec::new();
+        };
+        let mut alone: Vec<String> = files[i]
+            .iter()
+            .filter_map(|argument| checks_as(&[*argument]).err())
+            .collect();
+        if alone.is_empty() {
+            alone.push(of_file);
+        }
+        alone
+    });
+    report(failures.into_iter().flatten().collect());
+    // The two readings of an alias, and what neither is.
+    let is_kept = |s: &str| kept.iter().any(|k| *k == s);
+    for s in [
+        "a as b",
+        "(a as b)",
+        "a as (_)",
+        "(a as b) : _",
+        "(a), (b)",
+        "(a as (b)) as c",
+    ] {
+        assert!(is_kept(s), "{s} is not kept");
+    }
+    for s in ["a as (b)", "(a as (b)) : _", "c, (a as (b))"] {
+        assert!(!is_kept(s), "{s} is kept");
+    }
+}
+
+/// Every operator of up to two characters, and the longer ones F#'s lexer
+/// names one by one.
+fn operator_names() -> Vec<String> {
+    const CHARS: &str = "!$%&*+-./:<=>?@^|~";
+    const LONGER: &[&str] = &[
+        "?<-", "?>=", "?>=?", "<=?", "<?>", ".. ..", ".[]", ".()", ".()<-", ".[]<-", ".[,]",
+        ".[,]<-", ".[,,]", ".[..]", ".[..,..]",
+    ];
+    let one = CHARS.chars().map(String::from);
+    let two = CHARS
+        .chars()
+        .flat_map(|a| CHARS.chars().map(move |b| format!("{a}{b}")));
+    let longer = LONGER.iter().map(|&op| op.to_owned());
+    one.chain(two).chain(longer).collect()
+}
+
+/// A member an operator names, `static member (+) …`, is declined: F# gives
+/// it the operator's compiled name, and the tree's name is an identifier.
+#[test]
+fn a_member_named_by_an_operator_is_declined() {
+    let lang = DefaultVersion::LANGUAGE;
+    let names = operator_names();
+    let read = par_map(names.len(), |i| {
+        // Spaces, as `(*` opens a comment.
+        let text = format!(
+            "{RECORD}    static member ( {} ) (a : T, b : T) = a\n",
+            names[i]
+        );
+        let json = fcs_record_at(&text, lang);
+        if fcs_parse_had_errors(&json) {
+            return None;
+        }
+        let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
+        Some((read.is_err(), names[i].clone()))
+    });
+    let read: Vec<(bool, String)> = read.into_iter().flatten().collect();
+    let admitted: Vec<&String> = read.iter().filter(|(d, _)| !d).map(|(_, n)| n).collect();
+    assert!(admitted.is_empty(), "read as an identifier: {admitted:?}");
+    for op in ["+", "?", "?<-", "<=?"] {
+        assert!(
+            read.iter().any(|(_, name)| name == op),
+            "FCS's parser refuses {op}"
+        );
+    }
 }
 
 // ---- which names its parameters may bind ----
