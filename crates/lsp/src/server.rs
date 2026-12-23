@@ -2377,6 +2377,7 @@ pub(crate) fn grouped_for_uri_linked(
                 &path,
                 workspace.env(),
                 &build_properties,
+                workspace.import_documents(),
             );
             let mut diagnostics = buffer.diagnostics;
             // What these diagnostics read, the buffer evaluation's and the

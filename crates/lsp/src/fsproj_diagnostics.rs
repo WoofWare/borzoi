@@ -1,6 +1,6 @@
 //! `.fsproj`-buffer diagnostics for `textDocument/publishDiagnostics`.
 //!
-//! Parses the buffer with [`parse_fsproj_with_imports`], spliced with an
+//! Parses the buffer with [`parse_fsproj_with_imports_reusing`], spliced with an
 //! [`SdkDiscovery`]-derived resolver (so `<Project Sdk="X">` references
 //! get resolved against the host's `$DOTNET_ROOT`/`$NUGET_PACKAGES` and
 //! any ancestor `global.json` pin), and translates every emitted
@@ -34,7 +34,8 @@
 //! See [`crate::position::offset_to_position`] for how byte spans (from
 //! roxmltree, by way of the msbuild parser) become UTF-16 LSP positions.
 
-use borzoi_msbuild::observed::{self as msbuild_observed, Observer, ReadSet};
+use borzoi_msbuild::observed::{self as msbuild_observed, ImportDocuments, Observer, ReadSet};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -44,7 +45,7 @@ use lsp_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Lo
 use borzoi_msbuild::{
     DiagnosticKind, DiagnosticOrigin, GlobResolver, ImportFailReason, LoadTimeError, ParseError,
     ProjectFile, ProjectFileError, RejectionCause, ResolvedItem, SdkResolver, SdkVersion,
-    UnloadableImport, VersionSpec, parse_fsproj_with_imports,
+    UnloadableImport, VersionSpec, parse_fsproj_with_imports_reusing,
 };
 
 use crate::paths::lexically_normalize;
@@ -68,14 +69,21 @@ pub struct BufferDiagnostics {
 }
 
 /// Translate one fsproj buffer into LSP diagnostics: [`buffer_diagnostics`]
-/// without what it read.
+/// without what it read, parsing every import afresh.
 pub fn diagnostics_for(
     text: &str,
     project_path: &Path,
     env: &SdkDiscoveryEnv,
     build_properties: &HashMap<String, String>,
 ) -> Vec<Diagnostic> {
-    buffer_diagnostics(text, project_path, env, build_properties).diagnostics
+    buffer_diagnostics(
+        text,
+        project_path,
+        env,
+        build_properties,
+        &RefCell::default(),
+    )
+    .diagnostics
 }
 
 /// Translate one fsproj buffer into LSP diagnostics, recording every
@@ -91,11 +99,18 @@ pub fn diagnostics_for(
 /// ([`crate::workspace::Workspace::build_properties`]), so the buffer is
 /// evaluated under the same `Configuration`/`Platform` the workspace resolves
 /// under.
+///
+/// `documents` is the store of parsed import documents every evaluation of
+/// the buffer reuses where an import's bytes have not moved
+/// ([`crate::workspace::Workspace::import_documents`], shared with the
+/// workspace's own evaluations); it never changes what an evaluation reads or
+/// answers, only what it parses again.
 pub fn buffer_diagnostics(
     text: &str,
     project_path: &Path,
     env: &SdkDiscoveryEnv,
     build_properties: &HashMap<String, String>,
+    documents: &RefCell<ImportDocuments>,
 ) -> BufferDiagnostics {
     let observer = Observer::new();
     let discovery = SdkDiscovery::for_project(project_path, env, &observer);
@@ -106,6 +121,7 @@ pub fn buffer_diagnostics(
         build_properties,
         &discovery,
         &observer,
+        documents,
     );
     BufferDiagnostics {
         diagnostics,
@@ -121,6 +137,7 @@ fn buffer_diagnostics_observed(
     build_properties: &HashMap<String, String>,
     discovery: &Result<SdkDiscovery, DiscoveryError>,
     observer: &Observer,
+    documents: &RefCell<ImportDocuments>,
 ) -> Vec<Diagnostic> {
     let discovery_failure = discovery.as_ref().err();
     match evaluate_buffer(
@@ -130,6 +147,7 @@ fn buffer_diagnostics_observed(
         build_properties,
         discovery.as_ref().ok(),
         observer,
+        documents,
     ) {
         Ok((parsed, build)) => {
             let lang_version_refusal =
@@ -248,7 +266,8 @@ impl std::fmt::Display for BufferError {
 /// `disc` is the project's SDK discovery, or `None` if it failed, in which
 /// case the buffer is evaluated without an SDK resolver. Every pass's reads
 /// go into `observer`, a pass whose evaluation is discarded too: it chose
-/// the one served.
+/// the one served. Every pass reuses the import documents in `documents`
+/// whose bytes have not moved.
 fn evaluate_buffer(
     text: &str,
     project_path: &Path,
@@ -256,6 +275,7 @@ fn evaluate_buffer(
     build_properties: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &Observer,
+    documents: &RefCell<ImportDocuments>,
 ) -> Result<(borzoi_msbuild::ParsedProject, ServedBuild), BufferError> {
     let project = ProjectFile::buffer(project_path, text).map_err(BufferError::Project)?;
     // The environment the *caller* declared, not the ambient process: a
@@ -264,18 +284,26 @@ fn evaluate_buffer(
     // `$(…)` evaluation. `SdkDiscoveryEnv::from_process_env` is what fills this
     // with the real environment for production callers.
     let environment = env.build_environment.clone();
-    parse_buffer(&project, build_properties, &environment, disc, observer)
-        .map_err(BufferError::Parse)
-        .map(|pass1| {
-            serve_chosen_tfm(
-                pass1,
-                &project,
-                build_properties,
-                &environment,
-                disc,
-                observer,
-            )
-        })
+    parse_buffer(
+        &project,
+        build_properties,
+        &environment,
+        disc,
+        observer,
+        documents,
+    )
+    .map_err(BufferError::Parse)
+    .map(|pass1| {
+        serve_chosen_tfm(
+            pass1,
+            &project,
+            build_properties,
+            &environment,
+            disc,
+            observer,
+            documents,
+        )
+    })
 }
 
 /// Parse the buffer with or without an SDK resolver depending on whether
@@ -284,13 +312,17 @@ fn evaluate_buffer(
 ///
 /// Unlike the workspace's counterpart this preserves the [`ParseError`]: a
 /// malformed buffer is the one thing this surface reports as an LSP `ERROR`.
+/// Like it, it reuses `documents`, which the evaluation hands back on a parse
+/// error too.
 fn parse_buffer(
     project: &ProjectFile,
     extras: &HashMap<String, String>,
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &Observer,
+    documents: &RefCell<ImportDocuments>,
 ) -> Result<borzoi_msbuild::ParsedProject, ParseError> {
+    let documents = &mut *documents.borrow_mut();
     // Glob resolution is independent of SDK discovery, so both arms get the
     // filesystem-backed resolver. It borrows nothing, so it lives for the
     // whole function.
@@ -298,15 +330,23 @@ fn parse_buffer(
     match disc {
         Some(d) => {
             let resolver: &SdkResolver<'_> = &|name, observer| d.resolve(name, observer);
-            parse_fsproj_with_imports(
+            parse_fsproj_with_imports_reusing(
                 project,
                 extras,
                 environment,
                 Some(resolver),
                 Some(glob_resolver),
+                documents,
             )
         }
-        None => parse_fsproj_with_imports(project, extras, environment, None, Some(glob_resolver)),
+        None => parse_fsproj_with_imports_reusing(
+            project,
+            extras,
+            environment,
+            None,
+            Some(glob_resolver),
+            documents,
+        ),
     }
     .inspect(crate::observed::report_evaluation)
     .inspect(|parsed| observer.absorb((parsed.read_set.clone(), parsed.read_counts)))
@@ -352,6 +392,7 @@ fn serve_chosen_tfm(
     environment: &HashMap<String, String>,
     disc: Option<&SdkDiscovery>,
     observer: &Observer,
+    documents: &RefCell<ImportDocuments>,
 ) -> (borzoi_msbuild::ParsedProject, ServedBuild) {
     let choice = tfm_policy::tfm_choice(&pass1, extras);
     let caller_supplied_global =
@@ -360,7 +401,7 @@ fn serve_chosen_tfm(
     let pass2 = choice.reseed().map(|seed| {
         let mut seeded = extras.clone();
         tfm_policy::seed_target_framework_global(&mut seeded, seed);
-        parse_buffer(project, &seeded, environment, disc, observer)
+        parse_buffer(project, &seeded, environment, disc, observer, documents)
     });
     let seeded = match &pass2 {
         None => SeededPass::NotRun,
@@ -643,7 +684,7 @@ fn restore_diagnostic(unrestored: bool) -> Option<Diagnostic> {
 }
 
 /// Snapshot of the server's process environment, handed to
-/// [`parse_fsproj_with_imports`] as its `environment` parameter. MSBuild
+/// [`parse_fsproj_with_imports_reusing`] as its `environment` parameter. MSBuild
 /// folds every environment variable in as an initial (project-overridable)
 /// property; the server's own environment — typically inherited from the
 /// editor, which inherited it from the user's shell — is the closest
