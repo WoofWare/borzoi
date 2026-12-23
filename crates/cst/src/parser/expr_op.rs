@@ -15,6 +15,17 @@ pub(super) enum Rhs {
     Missing,
 }
 
+/// What the token before an operator can be, for LexFilter's
+/// `ADJACENT_PREFIX_OP` rewrite ([`Parser::op_rewrites_to_adjacent_prefix`]),
+/// whose left condition is `not (prevWasAtomicEnd && no gap)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Preceding {
+    /// Any token, an atomic end included: the gap before the operator decides.
+    MaybeAtomicEnd,
+    /// A token `isAtomicExprEndToken` refuses (a keyword such as `assert`).
+    NotAtomicEnd,
+}
+
 impl<'src> Parser<'src> {
     /// `pars.fsy:5141 minusExpr` — the precedence level where unary
     /// prefix operators bind. Sits between [`Parser::parse_pratt_expr`]
@@ -552,6 +563,10 @@ impl<'src> Parser<'src> {
     /// first-class value" diagnostic, for `lazy` with a plain syntax error).
     pub(super) fn parse_lazy_or_assert(&mut self, expr_kind: SyntaxKind, kw_kind: SyntaxKind) {
         self.builder.start_node(expr_kind);
+        let kw_span = self
+            .peek()
+            .map(|(_, s)| s.clone())
+            .expect("parse_lazy_or_assert called without a peeked keyword");
 
         // Emit the keyword. The same-line form arrives as the raw `Token::Lazy`/
         // `Token::Assert` (a plain `bump_into`); the offside form arrives as the
@@ -638,6 +653,17 @@ impl<'src> Parser<'src> {
             self.parse_open_lower_range();
         } else if self.peek_is_range_op() {
             self.push_missing_operand_error();
+        } else if self.at_bare_assert(kw_kind) {
+            // FCS's bare `ASSERT %prec expr_assert` (`pars.fsy:4431`) reduces
+            // here, raising FS0590 at the keyword; the operator is left to the
+            // enclosing infix loop, which reads it as infix over the bare
+            // `assert`.
+            self.push_in_place_recovery_error(ParseError {
+                message: "'assert' may not be used as a first class value. \
+                          Use 'assert <expr>' instead."
+                    .to_string(),
+                span: kw_span,
+            });
         } else if self.peek_is_expr_start() {
             // `u16::MAX` suppresses every binary continuation (all have
             // `lbp < u16::MAX`) while leaving the unconditional `<-` tail live —
@@ -647,6 +673,25 @@ impl<'src> Parser<'src> {
             self.push_missing_operand_error();
         }
         self.builder.finish_node();
+    }
+
+    /// Whether a same-line `assert` (`kw_kind` is [`SyntaxKind::ASSERT_TOK`])
+    /// stands bare before the current token: FCS's `ASSERT %prec expr_assert`
+    /// outranks every infix operator (`pars.fsy:370`), so on a lookahead that
+    /// is an infix operator the bare production reduces rather than shifting
+    /// into `ASSERT declExpr`. That is the operator classes which both have an
+    /// infix production ([`Self::peek_infix_op`]) and start an operand
+    /// (`MINUS`, `PLUS_MINUS_OP`, `PERCENT_OP`, `AMP_AMP`, `INFIX_AT_HAT_OP`,
+    /// `STAR`), unless LexFilter rewrites the token to `ADJACENT_PREFIX_OP`
+    /// (`assert -y`), which has no infix production. `assert` is never an
+    /// atomic end, so only the operator's own spelling and right-adjacency
+    /// decide that rewrite. `&`, `!` and `~~~` have no infix production and
+    /// stay operands. `lazy` has no bare production, so it never stands bare.
+    fn at_bare_assert(&self, kw_kind: SyntaxKind) -> bool {
+        kw_kind == SyntaxKind::ASSERT_TOK
+            && self.peek_infix_op().is_some()
+            && self.peek_is_expr_start()
+            && !self.op_rewrites_to_adjacent_prefix(Preceding::NotAtomicEnd)
     }
 
     /// `pars.fsy:4624 FIXED declExpr` — the `fixed e` pinning prefix, FCS's
@@ -1209,6 +1254,15 @@ impl<'src> Parser<'src> {
     ///   atomic end → still hits the prefix rule. Phase 3.4 won't see
     ///   this case anyway (no LHS to attach infix to).
     pub(super) fn op_is_adjacent_prefix(&self) -> bool {
+        self.op_rewrites_to_adjacent_prefix(Preceding::MaybeAtomicEnd)
+    }
+
+    /// [`Self::op_is_adjacent_prefix`], told what the token before the
+    /// operator is: after a token that is never an atomic end (a keyword
+    /// such as `assert`), LexFilter's non-adjacent-left condition holds
+    /// whatever the spacing, so only the operator's spelling and its
+    /// right-adjacency decide.
+    pub(super) fn op_rewrites_to_adjacent_prefix(&self, preceding: Preceding) -> bool {
         let (res, op_span) = self.peek().expect("caller already peeked an op");
         let tok = match res {
             Ok(FilteredToken::Raw(t)) => t,
@@ -1263,6 +1317,9 @@ impl<'src> Parser<'src> {
         let adjacent_right = matches!(next_real_start, Some(start) if start == op_span.end);
         if !adjacent_right {
             return false;
+        }
+        if preceding == Preceding::NotAtomicEnd {
+            return true;
         }
         // Non-adjacent-left: there is whitespace (or any trivia) before
         // the op, OR no previous real token. FCS phrases this as

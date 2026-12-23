@@ -21,7 +21,7 @@
 //! `parse_minus_expr` and parses the operand recursively at that level. This
 //! mirrors the `upcast`/`downcast` slice (`parser_diff_coercion.rs`).
 
-use crate::common::assert_asts_match;
+use crate::common::{assert_asts_match, assert_parse_verdicts_and_recovery_match};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, Expr, SyntaxKind};
 
@@ -495,4 +495,70 @@ fn diff_ast_lazy_offside_block_as_infix_rhs() {
 #[test]
 fn diff_ast_lazy_control_flow_as_infix_rhs() {
     assert_asts_match("let x = a || lazy if c then d else e\n");
+}
+
+// ---- `assert` before an operator (issue 1500) ------------------------------
+//
+// FCS's bare `ASSERT %prec expr_assert` outranks every infix operator
+// (`pars.fsy:370`), so before an operator that has an infix production and
+// that LexFilter leaves unrewritten, the bare `assert` reduces (FS0590 at the
+// keyword) and the operator is infix. Before an `ADJACENT_PREFIX_OP` or an
+// operator with no infix production, `ASSERT declExpr` shifts it as the
+// operand's prefix. `lazy` has no bare production.
+
+/// Every prefix spelling the operand of a same-line `assert` can open with,
+/// by operator class: MINUS and PLUS_MINUS_OP (the spellings LexFilter rewrites
+/// when adjacent, `?+`/`?-` which it never does, and `++` which no prefix
+/// production takes valid), PERCENT_OP, AMP and AMP_AMP, INFIX_AT_HAT_OP,
+/// STAR, and PREFIX_OP.
+const ASSERT_OPERATOR_SPELLINGS: &[&str] = &[
+    "-", "+", "+.", "-.", "?+", "?-", "++", "%", "%%", "&", "&&", "^", "@", "*", "!", "~~~",
+];
+
+/// `assert` × each prefix spelling × the gap before and after it × an
+/// operand, each cell's verdict (and, where FCS accepts, its tree) held to FCS.
+#[test]
+fn diff_assert_operator_operand_grid() {
+    let mut accepted = 0;
+    let mut rejected = 0;
+    for op in ASSERT_OPERATOR_SPELLINGS {
+        for before in ["", " "] {
+            // `assert!` lexes as FCS's reserved `ident '!'` (`lex.fsl:358`),
+            // a lexical error outside this grid (issue 1059's class).
+            if before.is_empty() && op.starts_with('!') {
+                continue;
+            }
+            for after in ["", " "] {
+                for operand in ["y", "1", "(y)"] {
+                    let source =
+                        format!("let x = assert{before}{op}{after}{operand}\nlet after = 2\n");
+                    if assert_parse_verdicts_and_recovery_match(&source) {
+                        accepted += 1;
+                    } else {
+                        rejected += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        accepted > 0 && rejected > 0,
+        "the grid must hold both verdicts: {accepted} accepted, {rejected} rejected",
+    );
+}
+
+/// The `lazy` twin of [`diff_assert_operator_operand_grid`]'s spaced cells:
+/// `lazy` has no bare production, so `lazy - y` is `Lazy(-y)`.
+#[test]
+fn diff_ast_lazy_before_spaced_minus() {
+    assert_asts_match("let x = lazy - y\n");
+}
+
+/// An `assert` whose operand starts on the next line is LexFilter's `OASSERT`,
+/// which pushes a block, so `ASSERT`'s bare production never competes: FCS
+/// takes a spaced `- y` there as the operand's prefix.
+#[test]
+fn diff_ast_offside_assert_before_spaced_minus() {
+    assert_asts_match("let x =\n    assert\n        - y\n");
+    assert_asts_match("let x = assert\n            - y\n");
 }
