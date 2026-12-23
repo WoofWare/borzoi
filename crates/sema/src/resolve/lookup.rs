@@ -20,6 +20,7 @@ use super::model::{
     DirectChildren, ItemId, MemberDeclarations, OpenOpacity, OpenTrace, QualifiedMember,
     Resolution, SlotClass, TypeSlot,
 };
+use super::name_order::NameOrder;
 use super::open_scope::{OpacityLevels, PrefixRef};
 use super::rooting::{Rooting, split_root};
 use super::state::{
@@ -4274,8 +4275,9 @@ impl<'a> Resolver<'a> {
                         // merely that one does: this is a ladder fact, and a
                         // census that flattened it could not see the
                         // conflicting reading move between tiers.
-                        let higher_reading_differs =
-                            self.contributors_in_order().find_map(|contributor| {
+                        let higher_reading_differs = self
+                            .contributors_in_order(NameOrder::ImplicitOpensFirst)
+                            .find_map(|contributor| {
                                 let prefix = contributor.prefix;
                                 let differs = match self.assembly_path_records(
                                     prefix.key(),
@@ -4333,11 +4335,13 @@ impl<'a> Resolver<'a> {
                 // clean no-match) fall through identically here — the tail of
                 // this function records the deferral.
                 match self.resolve_assembly_path_over_rooted(
-                    self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
+                    self.contributors_in_order(NameOrder::ImplicitOpensFirst)
+                        .map(|c| (c.kind(), c.prefix)),
                     |prefix| self.assembly_path_records(prefix, segments, &source),
                     true,
                     |_| ShadowVeto::None,
                     |records| self.records_root_at_a_type(records, segments),
+                    || self.module_named_in_scope(&id_text(first)),
                 ) {
                     TieredResolution::Resolved { payload, .. } => Some(payload),
                     TieredResolution::ShadowDeferred(site) => {
@@ -6534,7 +6538,12 @@ impl<'a> Resolver<'a> {
                 ),
             };
         }
-        match self.resolve_assembly_path_tiered(leaf, false, shadow_at) {
+        match self.resolve_assembly_path_tiered(
+            NameOrder::EnclosingNamespaceFirst,
+            leaf,
+            false,
+            shadow_at,
+        ) {
             TieredResolution::Resolved { payload, .. } => (Some(payload), None),
             TieredResolution::ShadowDeferred(site) => (None, Some(site)),
             // Nothing resolves or shadows the head: no guard declined it.

@@ -60,21 +60,19 @@ fn replay() -> BTreeMap<String, (Plant, Ours)> {
     out
 }
 
-/// The case the plan's first stage starts from: the enclosing namespace
-/// against an implicitly opened one. FCS binds `Tier.Enclosing.TEnNs` (the
-/// enclosing namespace enters the environment after every imported assembly);
-/// we commit the implicit open's, which `tier_order_diff` records in
-/// `KNOWN_DIVERGENCES`. Pinned as it is today, wrong, so the stage that fixes
-/// the order moves it.
+/// The enclosing namespace against an implicitly opened one, for a type
+/// name. FCS binds `Tier.Enclosing.TEnNs` (the enclosing namespace enters the
+/// environment after every imported assembly), and so do we: a type head
+/// reads the enclosing namespace above every implicit open.
 #[test]
-fn enclosing_against_implicit_open_is_pinned_wrong() {
+fn enclosing_against_implicit_open_binds_the_enclosing_namespace() {
     let (_, pinned) = pinned();
     let key = "TEnNs/contributor-first";
     let (fcs, ours) = &pinned[key];
     assert_eq!(fcs, "Enclosing", "{key}: FCS's pinned answer");
     let (plant, replayed) = &replay()[key];
-    assert_eq!(tier_corpus::show_ours(plant, replayed), "NsAuto");
-    assert_eq!(ours, "NsAuto", "{key}: the manifest's pinned verdict");
+    assert_eq!(tier_corpus::show_ours(plant, replayed), "Enclosing");
+    assert_eq!(ours, "Enclosing", "{key}: the manifest's pinned verdict");
 }
 
 /// Every case: the run over hand-built entities gives the verdict, decline

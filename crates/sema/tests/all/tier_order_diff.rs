@@ -97,99 +97,40 @@ use borzoi_sema::AssemblyEnv;
 /// recorded, so it states something about the compiler rather than rubber-stamps
 /// whatever the suite happened to print.
 const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
-    // `contributors_in_order` ranks ALL opens — the implicit ones
-    // (FSharp.Core's, and namespace-shaped `[<assembly: AutoOpen>]`s) included —
-    // above the enclosing namespace. FCS enters the enclosing namespace *after*
-    // assembly import, so it shadows every implicit open; only explicit source
-    // `open`s, which come later still, out-rank it. Order-independent, and not
-    // specific to manifest surfaces: a bare `Option` from inside a namespace
-    // declaring its own `Option` binds that one, not FSharp.Core's.
+    // FCS enters the enclosing namespace *after* assembly import, so it
+    // shadows every implicit open (FSharp.Core's, and namespace-shaped
+    // `[<assembly: AutoOpen>]`s); only explicit source `open`s, which come
+    // later still, out-rank it. A type head (annotation, attribute, bare
+    // constructor, a case pattern's type) reads the contributors in that
+    // order (`NameOrder::EnclosingNamespaceFirst`). An expression path still
+    // reads every implicit open above the enclosing namespace
+    // (`NameOrder::ImplicitOpensFirst`).
     //
-    // **Reordering the walk alone does not fix this, and the cost is
-    // measured.** Moving the enclosing namespace above the implicit opens
-    // clears all six rows below and introduces no new divergence — and costs
-    // `resolve_real_project_diff` **627** assembly resolutions on
-    // WoofWare.PawPrint and **32** on WoofWare.PawPrint.Domain, every one a
-    // deferral where FCS binds. The reason is that the walk's *shadow risks*
-    // are keyed by the namespace prefix they live in but take their **rank**
-    // from wherever that prefix happens to sit in the walk, so moving a tier
-    // moves every veto attached to it. Two models are still entangled with
-    // the ladder, each isolated by disabling one arm and re-running rrpd:
+    // Moving expression paths too is what cost `resolve_real_project_diff`
+    // **627** assembly resolutions on WoofWare.PawPrint when it was measured,
+    // every one a deferral where FCS binds: a project `module List` in the
+    // enclosing namespace that lacks the name stopped the walk ahead of
+    // `Microsoft.FSharp.Collections`. A project module that provably lacks the
+    // next segment no longer stops it (`project_module_head_lacks_the_next_segment`),
+    // and the bare `Result` shape behind the type-position share (WoofWare.
+    // PawPrint's `namespace N / module internal Result`) commits FSharp.Core's
+    // `Result` (`resolve_project`'s
+    // `a_project_module_in_the_enclosing_namespace_does_not_occupy_a_bare_type_name`).
+    // Neither figure is re-measured: the corpus has WoofWare.PawPrint.Domain but
+    // not WoofWare.PawPrint.
     //
-    //  1. The **value** path cannot model FCS's per-member merge of a project
-    //     module with an assembly namespace, so a project `module List` in the
-    //     enclosing namespace preempts `Microsoft.FSharp.Collections`. That is
-    //     the bulk of PawPrint's 627; restricting the reorder to type position
-    //     left 37 when it was measured against a 617-loss tree.
-    //  2. Those last 37 are all a bare `Result`, read from source rather than
-    //     re-measured: WoofWare.PawPrint's Result.fs declares `namespace N /
-    //     module internal Result`, and with the enclosing namespace ranked
-    //     first a later file's bare `Result<_, _>` reads `N.Result`, the
-    //     project module. A project module stops a bare type name only when
-    //     some project file declares a type of the name, so that shape
-    //     commits FSharp.Core's `Result` (`resolve_project`'s
-    //     `a_project_module_in_the_enclosing_namespace_does_not_occupy_a_bare_type_name`
-    //     pins the commit under today's order). Domain's two `[<AutoOpen>]`
-    //     modules hold no `Result` at the revision measured, so the assembly
-    //     auto-open shadow is not the cause.
+    // The project-`[<AutoOpen>]` channel (`project_shadow_at`) is keyed on
+    // the name it guards (`project_type_named`, and `project_module_named` for
+    // a dotted head). What is left there is a *rank* error: the risk is asked
+    // per prefix, so it is under-ranked — the `VExQ` rows below.
     //
-    // A fourth was the same conflation in the project-`[<AutoOpen>]` channel
-    // (`project_shadow_at`), `Preemptive` and blind to which name it was
-    // guarding, which deferred *every* bare annotation in a file whose
-    // namespace held an auto-open module. Keying it on `project_type_named` is
-    // what took Domain's cost from 618 to the 32 above, and it is the shape the
-    // rest should follow: bound what a risk can be hiding before ranking it.
-    // Its dotted twin (`project_module_named`) is keyed the same way, and what
-    // is left over there is a *rank* error with the operands swapped — the
-    // `VExQ`/`VNsQ` rows below, where the risk is asked per prefix and so is
-    // under-ranked rather than over-ranked.
+    // The self-qualifier model: `assembly_path_records` asks
+    // `self_module_shadow_only` about the source path, so `N.List.rev` for a
+    // written `List.rev` is not classified `Occupied` on account of a head the
+    // walk itself supplied, and a relative self-qualifier reading goes on to
+    // the assembly half at its prefix. `resolve_self_qualifier_gen_diff`'s
+    // module docs carry the reorder experiment that exercises it.
     //
-    // So the fix is to give each remaining shadow risk an explicit rank instead
-    // of inheriting the prefix's position, and only then move the tier. Until
-    // that lands these rows stay, and a reorder that clears them without
-    // addressing (1) and (2) trades a rare wrong target for hundreds of lost
-    // ones.
-    //
-    // The self-qualifier model was recorded as a third entry until it turned
-    // out not to be separable. Its *recognition* half is settled:
-    // `assembly_path_records` asks `self_module_shadow_only` about the source
-    // path, so `N.List.rev` for a written `List.rev` is no longer classified
-    // `Occupied` on account of a head the walk itself supplied.
-    //
-    // Its other half — letting a lower reading answer once a self shadow is
-    // seen, instead of deferring at it — folds into (1). A `SelfModuleShadowed`
-    // reading can still supply the member from the *assembly* side when the
-    // project module shares an FQN with a referenced entity (`Calc.Zero()`
-    // inside `Demo.Calc` binds the assembly's `Demo.Calc.Zero`, not a lower
-    // open's `Demo.Sub.Calc.Zero`), and nothing in the walk can say "the
-    // project half is shadowed, the assembly half still answers". That *is*
-    // the per-member merge, so the two land together and neither is a slice on
-    // its own. `resolve_self_qualifier_gen_diff`'s module docs carry the
-    // reorder experiment that exercises them.
-    (
-        "TEnNs/contributor-first",
-        "NsAuto",
-        "Enclosing",
-        "implicit opens outrank the enclosing namespace in our ladder; FCS puts them below it",
-    ),
-    (
-        "TEnNs/decoy-first",
-        "NsAuto",
-        "Enclosing",
-        "implicit opens outrank the enclosing namespace in our ladder; FCS puts them below it",
-    ),
-    (
-        "DEnNs/contributor-first",
-        "NsAuto",
-        "Enclosing",
-        "as TEnNs, reached as a dotted head: the tier error is not form-specific",
-    ),
-    (
-        "DEnNs/decoy-first",
-        "NsAuto",
-        "Enclosing",
-        "as TEnNs, reached as a dotted head: the tier error is not form-specific",
-    ),
     // We rank the implicit-open tier above root unconditionally. FCS has no
     // such tier: the root contents of an assembly and its manifest auto-opens
     // both enter the name environment at that assembly's import, so reference
@@ -210,36 +151,12 @@ const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
     // The arity-1 twins of the two errors above. Both reproduce unchanged one
     // arity up, which is the evidence that they are tier errors rather than
     // anything the arity-keyed lookup introduces.
-    (
-        "GEnNs/contributor-first",
-        "NsAuto",
-        "Enclosing",
-        "as TEnNs at arity 1: the enclosing-namespace error is not arity-specific",
-    ),
-    (
-        "GEnNs/decoy-first",
-        "NsAuto",
-        "Enclosing",
-        "as TEnNs at arity 1: the enclosing-namespace error is not arity-specific",
-    ),
     // The dotted-head twins of the same two errors at arity 1. With `D` (dotted
     // at arity 0) and `G` (bare at arity 1) already recorded, these complete the
     // form × arity square: both errors reproduce on all four combinations, so
     // neither is an artefact of the form the name is reached through nor of the
     // arity-keyed leaf lookup, and the final-segment arity keying does not
     // interact with head-tier precedence at all.
-    (
-        "HEnNs/contributor-first",
-        "NsAuto",
-        "Enclosing",
-        "as TEnNs, dotted head at arity 1: the error is neither form- nor arity-specific",
-    ),
-    (
-        "HEnNs/decoy-first",
-        "NsAuto",
-        "Enclosing",
-        "as TEnNs, dotted head at arity 1: the error is neither form- nor arity-specific",
-    ),
     (
         "GNsRo/contributor-first",
         "NsAuto",
@@ -261,32 +178,6 @@ const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
     // the veto that exists to catch exactly this hidden entity never runs: the
     // implicit-open tier resolves and returns before the prefix carrying the
     // risk is ever visited.
-    (
-        "SNsYEn/contributor-first",
-        "NsAuto",
-        "Hidden@Enclosing",
-        "as TEnNs, against a hidden winner: the implicit-open tier commits before the enclosing \
-         namespace's auto-open module is even looked at",
-    ),
-    (
-        "SNsYEn/decoy-first",
-        "NsAuto",
-        "Hidden@Enclosing",
-        "as TEnNs, against a hidden winner: the implicit-open tier commits before the enclosing \
-         namespace's auto-open module is even looked at",
-    ),
-    (
-        "VNsMEn/contributor-first",
-        "NsAuto",
-        "Hidden@Enclosing",
-        "as SNsYEn, reached as a dotted head",
-    ),
-    (
-        "VNsMEn/decoy-first",
-        "NsAuto",
-        "Hidden@Enclosing",
-        "as SNsYEn, reached as a dotted head",
-    ),
     (
         "SNsYRo/contributor-first",
         "NsAuto",
@@ -331,18 +222,6 @@ const KNOWN_DIVERGENCES: &[(&str, &str, &str, &str)] = &[
         "Hidden@Project",
         "a project [<AutoOpen>] module owns this dotted head, but it lives in the enclosing \
          namespace and the plant sits at the explicit open, which our walk commits first",
-    ),
-    (
-        "VNsQ/contributor-first",
-        "NsAuto",
-        "Hidden@Project",
-        "as VExQ, with the plant at the implicit open",
-    ),
-    (
-        "VNsQ/decoy-first",
-        "NsAuto",
-        "Hidden@Project",
-        "as VExQ, with the plant at the implicit open",
     ),
 ];
 
@@ -448,39 +327,63 @@ mod decline {
 /// standing reason. The verdict is what makes the row two-sided on the
 /// *reason*: `deferred` alone would let every guard-moving change through.
 const KNOWN_DEFERRALS: &[(&str, &str, &str, &str)] = &[
+    (
+        "VNsYEn/contributor-first",
+        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "NsAuto",
+        decline::NAME_KEYED_SHAPE_BLIND,
+    ),
+    (
+        "VNsYEn/decoy-first",
+        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "NsAuto",
+        decline::NAME_KEYED_SHAPE_BLIND,
+    ),
+    (
+        "SNsYEn/contributor-first",
+        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "Hidden@Enclosing",
+        decline::HIDDEN_WINS,
+    ),
+    (
+        "SNsYEn/decoy-first",
+        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "Hidden@Enclosing",
+        decline::HIDDEN_WINS,
+    ),
+    (
+        "VNsMEn/contributor-first",
+        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "Hidden@Enclosing",
+        decline::HIDDEN_WINS,
+    ),
+    (
+        "VNsMEn/decoy-first",
+        "deferred:assembly_auto_open_shadow@enclosing_namespace",
+        "Hidden@Enclosing",
+        decline::HIDDEN_WINS,
+    ),
+    (
+        "VNsQ/contributor-first",
+        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "Hidden@Project",
+        decline::PROJECT_HIDDEN_WINS,
+    ),
+    (
+        "VNsQ/decoy-first",
+        "deferred:project_auto_open_shadow@enclosing_namespace",
+        "Hidden@Project",
+        decline::PROJECT_HIDDEN_WINS,
+    ),
     // The blocker's own signature: the hidden entity sits at the
     // implicit-open tier, below the plant FCS binds, and the unranked veto
     // ends the walk from there. Every one is a bare/dotted pair of the same
     // two cases, which is the evidence it is a rank error and not a channel
     // one. 6 cases.
     (
-        "SEnYNs/contributor-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Enclosing",
-        decline::RISK_BELOW_THE_PLANT,
-    ),
-    (
-        "SEnYNs/decoy-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Enclosing",
-        decline::RISK_BELOW_THE_PLANT,
-    ),
-    (
         "SRoYNs/contributor-first",
         "deferred:assembly_auto_open_shadow@implicit_open",
         "Root",
-        decline::RISK_BELOW_THE_PLANT,
-    ),
-    (
-        "VEnMNs/contributor-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Enclosing",
-        decline::RISK_BELOW_THE_PLANT,
-    ),
-    (
-        "VEnMNs/decoy-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Enclosing",
         decline::RISK_BELOW_THE_PLANT,
     ),
     (
@@ -527,18 +430,6 @@ const KNOWN_DEFERRALS: &[(&str, &str, &str, &str)] = &[
     (
         "VEnYEx/decoy-first",
         "deferred:assembly_auto_open_shadow@explicit_open",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "VEnYNs/contributor-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
-        "Enclosing",
-        decline::NAME_KEYED_SHAPE_BLIND,
-    ),
-    (
-        "VEnYNs/decoy-first",
-        "deferred:assembly_auto_open_shadow@implicit_open",
         "Enclosing",
         decline::NAME_KEYED_SHAPE_BLIND,
     ),

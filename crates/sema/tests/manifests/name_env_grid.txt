@@ -5823,7 +5823,7 @@ tier/type/SEnQ	fcs=SemaTierFixture:Tier.Enclosing.SEnQ:type ours=ok
 tier/type/SEnR	fcs=SemaTierFixture:Tier.Enclosing.SEnR:type ours=ok
 tier/type/SEnYEn	fcs=SemaTierFixture:Tier.Enclosing.Hidden.SEnYEn:type ours=deferred:assembly_auto_open_shadow@enclosing_namespace
 tier/type/SEnYEx	fcs=SemaTierFixture:Tier.Explicit.Hidden.SEnYEx:type ours=deferred:assembly_auto_open_shadow@explicit_open
-tier/type/SEnYNs	fcs=SemaTierFixture:Tier.Enclosing.SEnYNs:type ours=deferred:assembly_auto_open_shadow@implicit_open
+tier/type/SEnYNs	fcs=SemaTierFixture:Tier.Enclosing.SEnYNs:type ours=ok
 tier/type/SEnYRo	fcs=SemaTierFixture:Tier.Enclosing.SEnYRo:type ours=ok
 tier/type/SExMEn	fcs=SemaTierFixture:Tier.Explicit.SExMEn:type ours=ok
 tier/type/SExMEx	fcs=SemaTierFixture:Tier.Explicit.SExMEx:type ours=ok
@@ -5854,7 +5854,7 @@ tier/type/SNsMRo	fcs=SemaTierFixture:Tier.NsAuto.SNsMRo:type ours=ok
 tier/type/SNsP	fcs=SemaTierFixture:Tier.NsAuto.SNsP:type ours=ok
 tier/type/SNsQ	fcs=SemaTierFixture:Tier.NsAuto.SNsQ:type ours=ok
 tier/type/SNsR	fcs=SemaTierFixture:Tier.NsAuto.SNsR:type ours=ok
-tier/type/SNsYEn	fcs=SemaTierFixture:Tier.Enclosing.Hidden.SNsYEn:type ours=wrong:SemaTierFixture:Tier.NsAuto.SNsYEn
+tier/type/SNsYEn	fcs=SemaTierFixture:Tier.Enclosing.Hidden.SNsYEn:type ours=deferred:assembly_auto_open_shadow@enclosing_namespace
 tier/type/SNsYEx	fcs=SemaTierFixture:Tier.Explicit.Hidden.SNsYEx:type ours=deferred:assembly_auto_open_shadow@explicit_open
 tier/type/SNsYNs	fcs=SemaTierFixture:Tier.NsAuto.Hidden.SNsYNs:type ours=deferred:assembly_auto_open_shadow@implicit_open
 tier/type/SNsYRo	fcs=SemaTierDecoyFixture:Hidden.SNsYRo:type ours=wrong:SemaTierFixture:Tier.NsAuto.SNsYRo
@@ -5885,7 +5885,7 @@ tier/type/TCoRo	fcs=SemaTierDecoyFixture:TCoRo:type ours=deferred:manifest_surfa
 tier/type/TEn	fcs=SemaTierFixture:Tier.Enclosing.TEn:type ours=ok
 tier/type/TEnCo	fcs=SemaTierFixture:Tier.Enclosing.TEnCo:type ours=ok
 tier/type/TEnMo	fcs=SemaTierFixture:Tier.Enclosing.TEnMo:type ours=ok
-tier/type/TEnNs	fcs=SemaTierFixture:Tier.Enclosing.TEnNs:type ours=wrong:SemaTierFixture:Tier.NsAuto.TEnNs
+tier/type/TEnNs	fcs=SemaTierFixture:Tier.Enclosing.TEnNs:type ours=ok
 tier/type/TEnRo	fcs=SemaTierFixture:Tier.Enclosing.TEnRo:type ours=ok
 tier/type/TEx	fcs=SemaTierFixture:Tier.Explicit.TEx:type ours=ok
 tier/type/TExCo	fcs=SemaTierFixture:Tier.Explicit.TExCo:type ours=ok

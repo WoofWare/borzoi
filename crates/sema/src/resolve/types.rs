@@ -7,6 +7,7 @@ use borzoi_cst::syntax::{
     TupleSegment, TyparDecls, Type, TypeDefn, TypeDefnRepr, ValSig, VarType,
 };
 
+use super::name_order::NameOrder;
 use super::state::Frame;
 
 use borzoi_cst::syntax::TextRange;
@@ -2157,6 +2158,17 @@ impl<'a> Resolver<'a> {
         let shadow_at = |prefix: PrefixRef<'_>| {
             self.type_position_shadow_at(prefix, names, ShadowAsker::TypePath)
         };
+        // A dotted type path's head is looked up among every type of the name
+        // before any module of it, so a reading rooted at a module commits
+        // only if no type reading owns the path further down.
+        let second_kind = |reading: &super::state::TypePathReading| {
+            names.len() > 1 && self.type_reading_roots_at_a_module(reading)
+        };
+        let other_kind = || {
+            names
+                .first()
+                .is_some_and(|head| self.type_named_in_scope(head))
+        };
 
         // A manifest auto-open — `[<assembly: AutoOpen("N.Ops")>]` naming a
         // module, or `[<assembly: AutoOpen("N")>]` naming a namespace some
@@ -2267,11 +2279,13 @@ impl<'a> Resolver<'a> {
                     DeclineCause::ManifestSurfaceUncertain,
                 ));
             }
-            return match self.resolve_assembly_path_over(
+            return match self.resolve_assembly_path_over_rooted(
                 self.prefixes_outranking_the_manifest_surface(),
                 core,
                 false,
                 shadow_at,
+                second_kind,
+                other_kind,
             ) {
                 TieredResolution::Resolved { payload, tier } if payload.leaf.is_some() => {
                     commit(payload, tier)
@@ -2318,7 +2332,15 @@ impl<'a> Resolver<'a> {
                     ManifestSurfacePosition::TypeAnyArity,
                 ))
         {
-            return match self.resolve_assembly_path_tiered(core, false, shadow_at) {
+            return match self.resolve_assembly_path_over_rooted(
+                self.contributors_in_order(NameOrder::EnclosingNamespaceFirst)
+                    .map(|c| (c.kind(), c.prefix)),
+                core,
+                false,
+                shadow_at,
+                second_kind,
+                other_kind,
+            ) {
                 TieredResolution::Resolved {
                     payload: reading,
                     tier,
@@ -2354,7 +2376,15 @@ impl<'a> Resolver<'a> {
             };
         }
 
-        match self.resolve_assembly_path_tiered(core, false, shadow_at) {
+        match self.resolve_assembly_path_over_rooted(
+            self.contributors_in_order(NameOrder::EnclosingNamespaceFirst)
+                .map(|c| (c.kind(), c.prefix)),
+            core,
+            false,
+            shadow_at,
+            second_kind,
+            other_kind,
+        ) {
             TieredResolution::Resolved { payload, tier } => commit(payload, tier),
             // A project entity shadows the name at winning priority, or an
             // unmodelled type shadow won the walk at a higher-or-equal
@@ -2378,6 +2408,30 @@ impl<'a> Resolver<'a> {
             // name at any priority.
             TieredResolution::NoMatch => TypePathResolution::NoMatch,
         }
+    }
+
+    /// Whether a type named `head` may be in scope for a dotted type path: a
+    /// public non-module entity a referenced assembly holds under some
+    /// contributor's prefix, or a project type of that simple name anywhere
+    /// (over-approximate).
+    fn type_named_in_scope(&self, head: &str) -> bool {
+        let names = self.assemblies.names();
+        self.project_type_named(head)
+            || self.every_contributor().any(|prefix| {
+                self.assemblies
+                    .public_entities_named_at(prefix.key(), NameKey::of(names, head))
+                    .into_iter()
+                    .any(|h| !self.assemblies.is_authoritative_module(h))
+            })
+    }
+
+    /// Whether a type path reading roots its written head at an
+    /// authoritative module.
+    fn type_reading_roots_at_a_module(&self, reading: &super::state::TypePathReading) -> bool {
+        reading.idx_recs.iter().any(|(i, res)| {
+            *i == 0
+                && matches!(res, Resolution::Entity(h) if self.assemblies.is_authoritative_module(*h))
+        })
     }
 
     /// Whether the single-segment name `names` has a public occupant at a
@@ -3227,7 +3281,7 @@ impl<'a> Resolver<'a> {
         let names = [name.to_string()];
         let source = Segments::new(self.assemblies.names(), names.to_vec());
         match self.resolve_assembly_path_over(
-            self.contributors_in_order()
+            self.contributors_in_order(NameOrder::EnclosingNamespaceFirst)
                 .take_while(|c| c.kind() == ContributorKind::ExplicitOpen)
                 .map(|c| (c.kind(), c.prefix)),
             |prefix: PathKey<'_>| self.assembly_type_path_core(prefix, &source, arity),

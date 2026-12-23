@@ -3441,9 +3441,20 @@ fn duplicating_a_type_perturbs_only_paths_that_root_at_it() {
                                         // to the no-wrong-target half below;
                                         // `a_root_tier_contest_does_not_preempt_an_open`
                                         // pins the tier-locality it must respect.
+                                        // A same-named **module** in expression
+                                        // position is the other one: FCS reads
+                                        // every module of the head's name before
+                                        // any type of it, so a module that may
+                                        // hold the tail can take a path a type
+                                        // reading held at a higher tier. Held
+                                        // only to the no-wrong-target half too.
+                                        let module_before_types = perturbation
+                                            == Perturbation::AsModule
+                                            && !type_position;
                                         assert!(
                                             rooted_at_dup
-                                                || perturbation == Perturbation::AsOpaqueAlias,
+                                                || perturbation == Perturbation::AsOpaqueAlias
+                                                || module_before_types,
                                             "a duplicate may not perturb a path that does not root at it — \
                                  the lower/uncontested reading still wins in FCS: {context}"
                                         );

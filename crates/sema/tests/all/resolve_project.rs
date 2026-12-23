@@ -732,3 +732,170 @@ fn a_type_reading_does_not_commit_past_a_project_module_read_past() {
         );
     }
 }
+
+/// An env whose only type is `Microsoft.FSharp.Collections.H`, a class
+/// holding the nested class `Leaf`, so every file reads `H.Leaf` through an
+/// implicit open.
+fn implicit_h_leaf_env() -> AssemblyEnv {
+    let calc = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    let mut leaf = calc.clone();
+    leaf.namespace = vec![];
+    leaf.name = "Leaf".to_string();
+    leaf.members = vec![];
+    leaf.nested_types = vec![];
+    let mut h = calc;
+    h.namespace = ["Microsoft", "FSharp", "Collections"]
+        .map(str::to_string)
+        .to_vec();
+    h.name = "H".to_string();
+    h.members = vec![];
+    h.nested_types = vec![leaf];
+    AssemblyEnv::from_entities(vec![h])
+}
+
+/// Whether `x : H.Leaf`, in a file of namespace `N` after an earlier file
+/// `earlier` (also in `N`), commits the env's `H.Leaf`.
+fn h_leaf_commits(earlier: &str, use_site: &str) -> bool {
+    let env = implicit_h_leaf_env();
+    let proj = resolve_project(&[impl_file(earlier), impl_file(use_site)], &env);
+    let (s, len) = at(use_site, "H.Leaf");
+    let leaf = proj.file(1).resolution_at(span(s + 2, len - 2));
+    matches!(leaf, Some(Resolution::Entity(h)) if env.entity(h).name == "Leaf")
+}
+
+/// A dotted type head reads past what earlier files declare at the enclosing
+/// namespace's `N.H` when that cannot hold a type `Leaf`: an F# type (which
+/// holds no nested types) or a module whose contents lack it. FCS binds the
+/// implicit open's `H.Leaf` in both (`dotted_head_order_grid`'s HTIm1Tc0 and
+/// HTIm1Fe0 cells). Anything that may hold it, or that the proof cannot
+/// see through, keeps the shadow.
+#[test]
+fn a_dotted_type_head_reads_past_earlier_declarations_that_lack_the_tail() {
+    let use_site = "namespace N\nmodule M =\n    let f (x : H.Leaf) = x\n";
+    // Read past.
+    assert!(h_leaf_commits(
+        "namespace N\ntype H () = class end\n",
+        use_site
+    ));
+    assert!(h_leaf_commits(
+        "namespace N\nmodule H =\n    let mine = 1\n",
+        use_site
+    ));
+    // An abbreviation, whose target may hold the tail.
+    assert!(!h_leaf_commits(
+        "namespace N\ntype H = int list\n",
+        use_site
+    ));
+    // A module abbreviation.
+    assert!(!h_leaf_commits(
+        "namespace N\nmodule Other =\n    let mine = 1\nmodule H = Other\n",
+        use_site,
+    ));
+    // A module holding the tail.
+    assert!(!h_leaf_commits(
+        "namespace N\nmodule H =\n    type Leaf () = class end\n",
+        use_site,
+    ));
+    // A module with an `[<AutoOpen>]` module in it.
+    assert!(!h_leaf_commits(
+        "namespace N\nmodule H =\n    [<AutoOpen>]\n    module Inner =\n        let mine = 1\n",
+        use_site,
+    ));
+    // This file's own module of the name.
+    assert!(!h_leaf_commits(
+        "namespace N\nmodule Other =\n    let mine = 1\n",
+        "namespace N\nmodule H =\n    let mine = 1\nmodule M =\n    let f (x : H.Leaf) = x\n",
+    ));
+    // A `rec` block at the use.
+    assert!(!h_leaf_commits(
+        "namespace N\nmodule H =\n    let mine = 1\n",
+        "namespace N\nmodule rec M =\n    let f (x : H.Leaf) = x\n",
+    ));
+}
+
+/// Two entities named `H` that both supply `H.Leaf`: a class in the
+/// implicitly opened `Microsoft.FSharp.Collections` (with a nested class, or
+/// a static member, `Leaf`), and a module in the enclosing namespace `N`'s
+/// referenced half (with a nested class, or a value, `Leaf`).
+fn class_and_module_env(nested: bool) -> AssemblyEnv {
+    let calc = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    let zero = calc
+        .members
+        .iter()
+        .find_map(|m| match m {
+            Member::Method(mm) if mm.name == "Zero" => Some(mm.clone()),
+            _ => None,
+        })
+        .expect("Demo.Calc.Zero");
+    let mut leaf_type = calc.clone();
+    leaf_type.namespace = vec![];
+    leaf_type.name = "Leaf".to_string();
+    leaf_type.members = vec![];
+    leaf_type.nested_types = vec![];
+    let mut leaf_member = zero.clone();
+    leaf_member.name = "Leaf".to_string();
+    leaf_member.source_name = Some("Leaf".to_string());
+    let mut class = calc.clone();
+    class.namespace = ["Microsoft", "FSharp", "Collections"]
+        .map(str::to_string)
+        .to_vec();
+    class.name = "H".to_string();
+    let mut module = calc;
+    module.namespace = vec!["N".to_string()];
+    module.name = "H".to_string();
+    module.kind = EntityKind::Module;
+    if nested {
+        class.members = vec![];
+        class.nested_types = vec![leaf_type.clone()];
+        module.members = vec![];
+        module.nested_types = vec![leaf_type];
+    } else {
+        class.members = vec![Member::Method(leaf_member.clone())];
+        class.nested_types = vec![];
+        let mut value = leaf_member;
+        value.module_value = Some(ModuleValue { is_mutable: false });
+        module.members = vec![Member::Method(value)];
+        module.nested_types = vec![];
+    }
+    AssemblyEnv::from_entities(vec![class, module])
+}
+
+/// FCS looks a dotted type path's head up among every type of the name
+/// before any module of it, and an expression path's head among every
+/// module before any type, whichever scope is newer. So in `namespace N`,
+/// `x : H.Leaf` may not commit the enclosing namespace's module `N.H`'s
+/// `Leaf` over the implicitly opened class's, and `H.Leaf` in an
+/// expression may not commit the class's static member over the module's
+/// value.
+#[test]
+fn a_head_is_looked_up_by_kind_before_scope() {
+    let env = class_and_module_env(true);
+    let src = "namespace N\nmodule M =\n    let f (x : H.Leaf) = x\n";
+    let rf = resolve_project(&[impl_file(src)], &env);
+    let (s, len) = at(src, "H.Leaf");
+    let got = rf.file(0).resolution_at(span(s + 2, len - 2));
+    let module = env
+        .lookup_type(&["N".to_string()], "H", 0)
+        .expect("the module N.H");
+    let module_leaf = env.children(module)[0];
+    assert_ne!(
+        got,
+        Some(Resolution::Entity(module_leaf)),
+        "type path: got the module's Leaf"
+    );
+    let env = class_and_module_env(false);
+    let src = "namespace N\nmodule M =\n    let v = H.Leaf\n";
+    let rf = resolve_project(&[impl_file(src)], &env);
+    let (s, len) = at(src, "H.Leaf");
+    let got = rf.file(0).resolution_at(span(s, len));
+    assert!(
+        !matches!(got, Some(Resolution::Member { parent, .. }) if env.entity(parent).kind != EntityKind::Module),
+        "expression path: got the class's member {got:?}"
+    );
+}

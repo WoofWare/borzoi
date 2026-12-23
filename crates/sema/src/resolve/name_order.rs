@@ -84,32 +84,60 @@ impl Contributor<'_> {
     }
 }
 
+/// Where the enclosing namespace ranks against the implicit opens in a
+/// walk's order. FCS enters the enclosing namespace after every imported
+/// assembly and its implicit opens, so it is the newer of the two and wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NameOrder {
+    /// The enclosing namespace above every implicit open: the type heads
+    /// (an annotation, an attribute, a bare constructor, the type head of a
+    /// case pattern).
+    EnclosingNamespaceFirst,
+    /// Every implicit open above the enclosing namespace: expression paths,
+    /// which keep this order until the enclosing namespace is read first for
+    /// them too.
+    ImplicitOpensFirst,
+}
+
 /// The contributor list in walk order, from the open scope's groups, the
-/// enclosing namespace and the root.
+/// enclosing namespace and the root: every explicit open latest first, the
+/// enclosing namespace and the implicit opens latest first in the order
+/// `order` gives, then the root. Within one `open`, its readings in group
+/// order.
 ///
 /// `imports` holds the implicit opens' groups before every explicit one, as
 /// [`OpenScope::imports`] does (it is seeded with the implicit opens, and
-/// only an explicit `open` appends), so walking them latest first puts every
-/// explicit open ahead of every implicit one. An empty enclosing namespace
-/// is the root itself and is not listed twice.
+/// only an explicit `open` appends). An empty enclosing namespace is the
+/// root itself and is not listed twice.
 pub(super) fn in_order<'a>(
     imports: &'a [OpenGroup],
     enclosing: PrefixRef<'a>,
     root: PrefixRef<'a>,
+    order: NameOrder,
 ) -> impl Iterator<Item = Contributor<'a>> + 'a {
-    imports
-        .iter()
-        .rev()
-        .flat_map(|group| {
+    let first_explicit =
+        imports.partition_point(|g| matches!(g.entered, Entered::ImplicitOpen { .. }));
+    let (implicit, explicit) = imports.split_at(first_explicit);
+    let readings = |groups: &'a [OpenGroup]| {
+        groups.iter().rev().flat_map(|group| {
             group.readings.iter().map(|r| Contributor {
                 entered: group.entered,
                 prefix: r.as_ref(),
             })
         })
-        .chain((!enclosing.path.is_empty()).then_some(Contributor {
-            entered: Entered::EnclosingNamespace,
-            prefix: enclosing,
-        }))
+    };
+    let enclosing = (!enclosing.path.is_empty()).then_some(Contributor {
+        entered: Entered::EnclosingNamespace,
+        prefix: enclosing,
+    });
+    let (before, after) = match order {
+        NameOrder::EnclosingNamespaceFirst => (enclosing, None),
+        NameOrder::ImplicitOpensFirst => (None, enclosing),
+    };
+    readings(explicit)
+        .chain(before)
+        .chain(readings(implicit))
+        .chain(after)
         .chain(std::iter::once(Contributor {
             entered: Entered::Root,
             prefix: root,
@@ -153,7 +181,10 @@ impl<'a, I: Iterator<Item = Contributor<'a>>> EveryContributor<I> {
 
 impl Resolver<'_> {
     /// The contributor list in walk order ([`in_order`]).
-    pub(super) fn contributors_in_order(&self) -> impl Iterator<Item = Contributor<'_>> {
+    pub(super) fn contributors_in_order(
+        &self,
+        order: NameOrder,
+    ) -> impl Iterator<Item = Contributor<'_>> {
         in_order(
             &self.scope.imports,
             self.enclosing_namespace_prefix(),
@@ -161,6 +192,7 @@ impl Resolver<'_> {
                 id: self.assemblies.names().root(),
                 path: &[],
             },
+            order,
         )
     }
 
@@ -168,7 +200,7 @@ impl Resolver<'_> {
     pub(super) fn every_contributor(
         &self,
     ) -> EveryContributor<impl Iterator<Item = Contributor<'_>>> {
-        EveryContributor(self.contributors_in_order())
+        EveryContributor(self.contributors_in_order(NameOrder::ImplicitOpensFirst))
     }
 }
 
@@ -176,7 +208,7 @@ impl Resolver<'_> {
 mod tests {
     use proptest::prelude::*;
 
-    use super::{Entered, in_order};
+    use super::{Entered, NameOrder, in_order};
     use crate::names::NameTable;
     use crate::resolve::model::ContributorKind;
     use crate::resolve::open_scope::{InternedPrefix, PrefixRef};
@@ -219,6 +251,28 @@ mod tests {
         out
     }
 
+    /// [`written_out_ladder`] with the enclosing namespace moved up to just
+    /// below the last explicit open: the type heads' order.
+    fn written_out_type_ladder(
+        imports: &[OpenGroup],
+        implicit_count: usize,
+        enclosing: &[String],
+    ) -> Vec<(ContributorKind, Vec<String>)> {
+        let mut ladder = written_out_ladder(imports, implicit_count, enclosing);
+        if let Some(at) = ladder
+            .iter()
+            .position(|(kind, _)| *kind == ContributorKind::EnclosingNamespace)
+        {
+            let entry = ladder.remove(at);
+            let below_explicit = ladder
+                .iter()
+                .position(|(kind, _)| *kind != ContributorKind::ExplicitOpen)
+                .unwrap_or(ladder.len());
+            ladder.insert(below_explicit, entry);
+        }
+        ladder
+    }
+
     proptest! {
         /// For any implicit opens, explicit opens and enclosing namespace,
         /// the list's kinds and prefixes are the written-out ladder.
@@ -249,11 +303,19 @@ mod tests {
             }
             let enclosing_prefix = InternedPrefix::new(&names, enclosing.clone());
             let root = PrefixRef { id: names.root(), path: &[] };
-            let got: Vec<(ContributorKind, Vec<String>)> =
-                in_order(&imports, enclosing_prefix.as_ref(), root)
+            let got = |order| -> Vec<(ContributorKind, Vec<String>)> {
+                in_order(&imports, enclosing_prefix.as_ref(), root, order)
                     .map(|c| (c.kind(), c.prefix.path.to_vec()))
-                    .collect();
-            prop_assert_eq!(got, written_out_ladder(&imports, implicit.len(), &enclosing));
+                    .collect()
+            };
+            prop_assert_eq!(
+                got(NameOrder::ImplicitOpensFirst),
+                written_out_ladder(&imports, implicit.len(), &enclosing)
+            );
+            prop_assert_eq!(
+                got(NameOrder::EnclosingNamespaceFirst),
+                written_out_type_ladder(&imports, implicit.len(), &enclosing)
+            );
         }
     }
 
@@ -286,17 +348,30 @@ mod tests {
             id: names.root(),
             path: &[],
         };
-        let got: Vec<String> = in_order(&imports, enclosing.as_ref(), root)
-            .map(|c| c.prefix.path.join("."))
-            .collect();
+        let got = |order| -> Vec<String> {
+            in_order(&imports, enclosing.as_ref(), root, order)
+                .map(|c| c.prefix.path.join("."))
+                .collect()
+        };
         assert_eq!(
-            got,
+            got(NameOrder::ImplicitOpensFirst),
             [
                 "B",
                 "A",
                 "Microsoft.FSharp.Collections",
                 "Microsoft.FSharp.Core",
                 "N",
+                ""
+            ]
+        );
+        assert_eq!(
+            got(NameOrder::EnclosingNamespaceFirst),
+            [
+                "B",
+                "A",
+                "N",
+                "Microsoft.FSharp.Collections",
+                "Microsoft.FSharp.Core",
                 ""
             ]
         );
