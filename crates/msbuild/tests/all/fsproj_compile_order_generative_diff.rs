@@ -1427,16 +1427,15 @@ const FALSE_GATED_PLACEMENT: usize = 5;
 /// throws there; no other.
 const PARSE_ONLY_PLACEMENTS: [usize; 4] = [FALSE_GATED_PLACEMENT, 8, 9, 10];
 
-/// The item metadata the walk passes without knowing its value is a closed
-/// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
-/// MSBuild throw declines (`rejection::judge_metadata_text`). Every text, at
-/// every place ([`metadata_placements`]), on a Compile item and on an item of
-/// another type, in the project and in its SDK:
+/// Item metadata of a closed grammar ([`METADATA_TEXTS`]) is text MSBuild
+/// cannot throw on. Every text, at every place ([`metadata_placements`]), on
+/// a Compile item and on an item of another type, in the project and in its
+/// SDK:
 ///
 /// - in the project, one in the grammar commits under every SDK, its order
-///   graded against each; one outside it declines under every SDK by
-///   withdrawing the project (a rejection, not only an uncertain order),
-///   claiming no certain rejection where the SDK's MSBuild accepts it; and one that
+///   graded against each; one outside it is graded wherever MSBuild evaluates
+///   it, and the walk claims no certain rejection where the SDK's MSBuild
+///   accepts it (a throw MSBuild may make is no claim, #1779); and one that
 ///   throws is rejected by every SDK's MSBuild, which shows the place
 ///   evaluates the text it holds (but for an item list in a definition's
 ///   metadatum, which the loader refuses before any evaluation);
@@ -1502,7 +1501,9 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     let expect = match (in_sdk, in_grammar) {
                         (true, _) if definition_reads_a_list => Expect::AnyVerdict,
                         (_, true) => Expect::Commits(Commits::EVERY_SDK),
-                        (false, false) => Expect::Commits(Commits::NO_SDK),
+                        // Outside the grammar the walk withdraws no project:
+                        // the cell's own doubt decides the order.
+                        (false, false) => Expect::AnyVerdict,
                         // An item list read in SDK metadata is the walk's
                         // item-list reading's to judge, not this claim's.
                         (true, false) if reads_a_list => Expect::AnyVerdict,
@@ -1541,7 +1542,7 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     } else {
                         None
                     };
-                    for (version, code, ours, not_entered) in msbuild_rejects(&fixture) {
+                    for (version, code, ours, _) in msbuild_rejects(&fixture) {
                         if code.as_deref() != predicted {
                             failures.push(format!(
                                 "{:?} in the {side}, on {item}: MSBuild {version} gives \
@@ -1555,19 +1556,6 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                             failures.push(format!(
                                 "{:?} in the {side}, on {item}: MSBuild {version} accepts \
                                  it, and the walk claims it rejects it\n{placed}",
-                                meta.text
-                            ));
-                        }
-                        // Outside the grammar the walk withdraws the
-                        // project, or does not enter a file the loader port
-                        // is not sure MSBuild accepts, not the compile order
-                        // alone: a pin of what it answers today, whatever
-                        // MSBuild does.
-                        if !in_sdk && !in_grammar && ours.is_none() && !not_entered {
-                            failures.push(format!(
-                                "{:?} in the project, on {item}: SDK {version}'s walk \
-                                 declines the order and does not withdraw the \
-                                 project\n{placed}",
                                 meta.text
                             ));
                         }
@@ -1738,15 +1726,15 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
 /// MSBuild expands a metadatum's metadata before its properties, in the text
 /// the metadata expanded to, so a metadata read may complete a property
 /// expression with the text after it: with `Dollar="$"`, `%(Dollar)(Plain[9])`
-/// is `$(Plain[9])`, which throws. No metadata read is in the grammar, so the
-/// project declines, and every SDK's MSBuild rejects it, which shows the
-/// expansion order.
+/// is `$(Plain[9])`, which throws. Every SDK's MSBuild rejects the project,
+/// which shows the expansion order, so whatever the walk answers is out of
+/// domain.
 #[test]
 fn a_metadata_read_may_complete_a_property_expression() {
     let fixture = project_fixture(&format!(
         "{METADATA_PROPERTIES}\n    <Other Include=\"C.fs\" Dollar=\"$\" Meta=\"%(Dollar)(Plain[9])\" />"
     ));
-    let failed = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
+    let failed = grade(&fixture).failures(Expect::AnyVerdict);
     assert!(failed.is_empty(), "{failed:?}");
     for (version, code, _, _) in msbuild_rejects(&fixture) {
         assert_eq!(

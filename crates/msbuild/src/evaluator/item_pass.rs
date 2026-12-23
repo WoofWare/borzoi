@@ -4223,8 +4223,8 @@ fn evaluate_item_condition_silent(node: Node<'_, '_>, state: &State<'_>) -> (Con
     let gate = match eval.outcome {
         condition::Outcome::True => CondGate::Run,
         condition::Outcome::False => CondGate::Skip,
-        // An illegal condition is judged as a rejection, group by group
-        // ([`rejection::judge_deferred`]); here it gates as an unmodelled one.
+        // An illegal condition gates as an unmodelled one: MSBuild may throw
+        // on it, which is out of domain, or not evaluate it.
         condition::Outcome::Illegal | condition::Outcome::Unsupported => CondGate::Unsupported,
     };
     (gate, tainted)

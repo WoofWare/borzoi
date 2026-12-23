@@ -1248,10 +1248,6 @@ enum RowVerdict {
     /// MSBuild evaluates it, and the walk claims no rejection and commits a
     /// value written after the row.
     Commits,
-    /// MSBuild evaluates it, and the walk, not reading the row as MSBuild
-    /// does, claims it may reject: a decline, which makes no claim, pinned so
-    /// that its closing shows.
-    Withdraws,
     /// MSBuild evaluates it, and the walk does not enter the file, as the
     /// loader port is not sure MSBuild accepts it (a root that keeps
     /// whitespace): no rejection, no value, and the file is hidden content.
@@ -1324,11 +1320,6 @@ fn grade_rows_against_design_time(rows: Vec<(String, RowVerdict)>) {
                 );
                 assert_eq!(parsed.property("After").value(), Some("ok"), "{xml}");
             }
-            RowVerdict::Withdraws => assert_eq!(
-                parsed.rejection.as_ref().map(|r| r.certainty),
-                Some(borzoi_msbuild::RejectionCertainty::Possible),
-                "MSBuild evaluates, and the walk's decline moved: {xml}"
-            ),
             RowVerdict::NotEntered => {
                 assert_eq!(parsed.rejection, None, "{xml}");
                 assert_eq!(parsed.property("After").value(), None, "{xml}");
@@ -1408,7 +1399,7 @@ fn unread_texts_are_judged_as_msbuild_reads_them() {
             "<PropertyGroup><P>x</P></PropertyGroup>\
              <ItemGroup><I Include=\"x\" M=\"&lt;b&gt;$(P[0])&lt;/b&gt;\" /></ItemGroup>"
                 .to_owned(),
-            RowVerdict::Withdraws,
+            RowVerdict::Commits,
         ),
         (
             "<PropertyGroup><P>abc</P>\
@@ -1849,8 +1840,7 @@ fn using_task_texts_are_judged_where_msbuild_expands_them() {
             "<UsingTask {INLINE}><Task{attribute}>{T}</Task></UsingTask>"
         ));
         // An `Evaluate` other than `true` or `false` MSBuild refuses as it
-        // registers the task whatever the body holds (#1099,
-        // `tests/all/using_task_registration_diff.rs`).
+        // registers the task whatever the body holds (#1099).
         rows.push(format!(
             "<UsingTask {INLINE}><Task{attribute}>x</Task></UsingTask>"
         ));

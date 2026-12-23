@@ -1349,45 +1349,28 @@ fn an_undecided_directory_build_gate_write_claims_no_more_than_its_worlds_agree_
 }
 
 /// The opacity tier: a property written in the SDK before content the walk
-/// cannot see, read by the body after it.
+/// cannot see, read by the body after it. The hidden import withdraws what
+/// follows it, so the tier grades declines, not commits: its floor is on the
+/// declines owed.
 #[test]
 fn a_value_written_before_hidden_content_claims_no_more_than_its_worlds_agree_on() {
     let census = sweep_opacity(0x0bac_17e5, 800, &written_names(true));
     census.print("with an undecided SDK import");
-    assert_sound(&census, &[("Compile items", 30)]);
-}
-
-/// The opacity tier with the rejection judgement switched off: the walk that
-/// answers once it goes (#1779).
-#[test]
-fn a_value_written_before_hidden_content_claims_no_more_without_judged_rejections() {
-    let census = borzoi_msbuild::test_support::without_judged_rejections(|| {
-        sweep_opacity(0x0bac_17e5, 800, &written_names(true))
-    });
-    census.print("with an undecided SDK import, without judged rejections");
     println!(
         "  import paths: {:?}, worlds rejected: {:?}",
         census.import_paths, census.rejected_worlds
     );
     assert_sound(&census, &[("Compile items", 30)]);
-    // The hidden import withdraws what follows it, so the tier grades
-    // declines, not commits: its floor is on the declines owed.
     assert_import_paths_reached(&census, 800);
 }
 
 /// A name the environment holds in two spellings whose values disagree:
 /// MSBuild holds one of them, and a document claims only what both worlds
-/// agree on, in production and with the rejection judgement switched off.
+/// agree on.
 #[test]
 fn a_name_the_environment_spells_two_ways_claims_no_more_than_its_worlds_agree_on() {
-    let names = written_names(false);
-    let census = sweep_spellings(0x5be1_1ed5, 300, &names);
+    let census = sweep_spellings(0x5be1_1ed5, 300, &written_names(false));
     census.print("environment spellings");
-    assert_sound(&census, &SPELLING_FLOORS);
-    let census = borzoi_msbuild::test_support::without_judged_rejections(|| {
-        sweep_spellings(0x5be1_1ed5, 300, &names)
-    });
-    census.print("environment spellings, without judged rejections");
     println!(
         "  graded claims: {}, point Before owed: {}",
         census.graded_claims, census.point_before_owed
@@ -1401,16 +1384,15 @@ fn a_name_the_environment_spells_two_ways_claims_no_more_than_its_worlds_agree_o
         census.point_before_owed
     );
     assert!(
-        census.graded_claims >= GRADED_CLAIMS_WITHOUT_JUDGED_REJECTIONS,
+        census.graded_claims >= GRADED_CLAIMS,
         "only {} certain facts graded",
         census.graded_claims
     );
 }
 
-/// A floor on the certain facts the environment tier grades with judged
-/// rejections switched off, about half what the fixed seed gives (2281): what
-/// it grades is what the switch exists to grade.
-const GRADED_CLAIMS_WITHOUT_JUDGED_REJECTIONS: usize = 1100;
+/// A floor on the certain facts the environment tier grades, about half what
+/// the fixed seed gives (2281).
+const GRADED_CLAIMS: usize = 1100;
 
 /// The environment tier's floors on the declines its worlds owe, about half
 /// what the fixed seed produces.

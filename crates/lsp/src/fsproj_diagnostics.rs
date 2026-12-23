@@ -1932,52 +1932,65 @@ mod tests {
     }
 
     #[test]
-    fn a_certain_rejection_is_an_error_and_a_possible_one_a_warning() {
+    fn a_claimed_rejection_is_an_error_at_its_construct() {
         // The missing import fails MSBuild's evaluation, and so does the
-        // condition MSBuild cannot parse: each fails the build, so each is an
-        // error at its construct. Under a gate the walk cannot decide, MSBuild
-        // may never evaluate the condition: a warning.
+        // reserved property name its loader refuses: each is an error at its
+        // construct. A condition MSBuild cannot parse is no rejection the walk
+        // claims (#1779): it is the condition's own warning.
         let tmp = TempDir::new().unwrap();
         let project = tmp.path().join("App.fsproj");
         let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
-        for (text, line, severity) in [
+        for (text, rejection_line) in [
             (
                 "<Project>\n  <Import Project=\"./does-not-exist.props\" />\n</Project>",
-                1,
-                DiagnosticSeverity::ERROR,
+                Some(1),
+            ),
+            (
+                "<Project>\n  <PropertyGroup>\n    <MSBuildProjectName>x</MSBuildProjectName>\n  </PropertyGroup>\n</Project>",
+                Some(2),
             ),
             (
                 "<Project>\n  <PropertyGroup>\n    <R Condition=\"tr ue\">x</R>\n  </PropertyGroup>\n</Project>",
-                2,
-                DiagnosticSeverity::ERROR,
-            ),
-            (
-                "<Project>\n  <PropertyGroup Condition=\"'É' == 'é'\">\n    \
-                 <R Condition=\"tr ue\">x</R>\n  </PropertyGroup>\n</Project>",
-                2,
-                DiagnosticSeverity::WARNING,
+                None,
             ),
         ] {
             let diags = diagnostics_for(text, &project, &env, &default_extras());
             let rejections: Vec<_> = diags
                 .iter()
-                .filter(|d| {
-                    d.message.starts_with("MSBuild rejects this project")
-                        || d.message.starts_with("MSBuild may reject this project")
-                })
+                .filter(|d| d.message.starts_with("MSBuild rejects this project"))
                 .collect();
-            assert_eq!(rejections.len(), 1, "{text}\n{diags:#?}");
-            assert_eq!(rejections[0].severity, Some(severity), "{text}");
-            assert_eq!(rejections[0].range.start.line, line, "{text}");
+            assert_eq!(
+                rejections.len(),
+                usize::from(rejection_line.is_some()),
+                "{text}\n{diags:#?}"
+            );
+            if let Some(line) = rejection_line {
+                assert_eq!(
+                    rejections[0].severity,
+                    Some(DiagnosticSeverity::ERROR),
+                    "{text}"
+                );
+                assert_eq!(rejections[0].range.start.line, line, "{text}");
+            }
+            assert!(
+                !diags
+                    .iter()
+                    .any(|d| d.message.starts_with("MSBuild may reject this project")),
+                "{text}\n{diags:#?}"
+            );
             let errors = diags
                 .iter()
                 .filter(|d| d.severity == Some(DiagnosticSeverity::ERROR))
                 .count();
-            assert_eq!(
-                errors,
-                usize::from(severity == DiagnosticSeverity::ERROR),
-                "{diags:#?}"
-            );
+            assert_eq!(errors, usize::from(rejection_line.is_some()), "{diags:#?}");
+            if rejection_line.is_none() {
+                assert!(
+                    diags
+                        .iter()
+                        .any(|d| d.severity == Some(DiagnosticSeverity::WARNING)),
+                    "the condition's own warning: {diags:#?}"
+                );
+            }
         }
     }
 
