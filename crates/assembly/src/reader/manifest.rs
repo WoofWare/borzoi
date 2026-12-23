@@ -86,8 +86,8 @@ pub(crate) fn read_assembly(tables: &Tables) -> Result<Option<AssemblyIdentity>,
     };
     let flags = row.int(5);
     let public_key = row.blob(6)?.to_vec();
-    let name = row.string(7)?.to_string();
-    let culture = row.string(8)?.to_string();
+    let name = row.string(7)?;
+    let culture = row.string(8)?;
     Ok(Some(AssemblyIdentity {
         name,
         version,
@@ -117,8 +117,8 @@ fn read_assembly_ref(tables: &Tables, r: u32) -> Result<AssemblyIdentity, Error>
     };
     let flags = row.int(4);
     let public_key = row.blob(5)?.to_vec();
-    let name = row.string(6)?.to_string();
-    let culture = row.string(7)?.to_string();
+    let name = row.string(6)?;
+    let culture = row.string(7)?;
     Ok(AssemblyIdentity {
         name,
         version,
@@ -177,8 +177,8 @@ pub(crate) fn read_type_forwarders(tables: &Tables) -> Result<Vec<RawTypeForward
                 .ok_or(Error::TableIndexOutOfRange)?,
         )?;
         out.push(RawTypeForwarder {
-            namespace: row.string(3)?.to_string(),
-            name: row.string(2)?.to_string(),
+            namespace: row.string(3)?,
+            name: row.string(2)?,
             assembly: target,
         });
     }
@@ -202,12 +202,14 @@ pub(crate) fn read_resources(
         // Columns: Offset(0), Flags(1), Name(2), Implementation(3).
         let row = tables.row(table::MANIFEST_RESOURCE, r)?;
         let offset = row.int(0);
-        let name = row.string(2)?.to_string();
+        let name = row.string(2)?;
         let implementation = row.coded(3);
         if implementation != 0 {
             return Err(Error::UnsupportedResourceImplementation);
         }
-        let bytes = extract_embedded_resource(md, offset)?.to_vec();
+        let bytes = extract_embedded_resource(md, offset)?;
+        md.charge(bytes.len())?;
+        let bytes = bytes.to_vec();
         out.push(ManifestResource { name, bytes });
     }
     Ok(out)
