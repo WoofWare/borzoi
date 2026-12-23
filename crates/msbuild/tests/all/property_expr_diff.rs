@@ -1166,10 +1166,10 @@ fn case_variant_sweep_soak() {
 /// over every TFM a compositional alphabet spells: a base (known monikers in
 /// assorted casings, a bare `net` with a .NET Framework compact version, an
 /// unknown word, whitespace, nothing), a version (dotted, compact, single
-/// component, nothing) and a platform suffix (none, real ones, a versioned one,
+/// component, nothing, and the edges of the spelling) and a platform suffix (none, real ones, a versioned one,
 /// a bare `-`). Each is graded certain-implies-exact against MSBuild, as a
-/// quoted literal and as a defined property's value, and with an explicit
-/// `minParts` for the two version functions.
+/// quoted literal and as a defined property's value, and with
+/// each `minParts` for the two version functions.
 ///
 /// The empty TFM is an explicit row because the Web SDK's `Sdk.props` reads
 /// `GetTargetPlatformIdentifier($(TargetFramework))` before any project body has
@@ -1187,7 +1187,46 @@ fn tfm_intrinsic_sweep() {
         "garbage",
         " ",
     ];
-    const VERSIONS: &[&str] = &["", "10.0", "8.0", "2.0", "472", "3.1", "5"];
+    // Versions as projects spell them, then the edges of the spelling: leading
+    // zeros in each component, all zeros, no digit beside a dot, three to five
+    // components, trailing zeros, a compact run past three digits, and a
+    // component past what .NET's version holds.
+    const VERSIONS: &[&str] = &[
+        "",
+        "10.0",
+        "8.0",
+        "2.0",
+        "472",
+        "3.1",
+        "5",
+        "8.00",
+        "08.0",
+        "8.01",
+        "04.7",
+        "04.07.02",
+        "4.7.0",
+        "4.7.00",
+        "0",
+        "0.0",
+        "0.0.0",
+        "00",
+        "05",
+        "080",
+        "8.",
+        ".8",
+        "8..0",
+        "8.0.0",
+        "8.0.0.0",
+        "8.0.0.0.0",
+        "8.1.0.0",
+        "4720",
+        "48000",
+        "10",
+        "100",
+        "2147483647.0",
+        "2147483648.0",
+        "99999999999.0",
+    ];
     const PLATFORMS: &[&str] = &[
         "",
         "-windows",
@@ -1226,7 +1265,12 @@ fn tfm_intrinsic_sweep() {
                         ),
                     ];
                     if function.ends_with("Version") {
-                        calls.push((format!("$([MSBuild]::{function}('{tfm}', 3))"), props(&[])));
+                        for parts in 0..=4 {
+                            calls.push((
+                                format!("$([MSBuild]::{function}('{tfm}', {parts}))"),
+                                props(&[]),
+                            ));
+                        }
                     }
                     for (value, props) in calls {
                         let Some(committed) = ours(&value, &props) else {
