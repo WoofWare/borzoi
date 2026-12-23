@@ -755,25 +755,35 @@ impl StrayDll {
     }
 }
 
-/// What hostfxr's trace says, from the start of a line, where it resolves no
-/// SDK: no SDK installed or admitted at all, or none the pin admits.
+/// What hostfxr says on standard error, from the start of a line, where it
+/// resolves no SDK: no SDK installed or admitted at all, or none the pin
+/// admits.
 const NO_SDK: [&str; 2] = [
     "The command could not be loaded, possibly because:",
     "A compatible .NET SDK was not found.",
 ];
 
+/// What hostfxr's trace says, from the start of a line, where it resolves an
+/// SDK: the directory follows, in brackets.
+const RESOLVED: &str = "SDK path resolved to [";
+
 /// What the C++ runtime says on standard error where hostfxr aborts reading
 /// an SDK directory's name (`stoul` past 2⁶⁴ throws, uncaught): it runs no
-/// SDK. libc++ and libstdc++ both name the exception's type. hostfxr also
-/// traces directory names, so a directory of this name would read as an
-/// abort (#1267); none of the generated names spells it.
+/// SDK. libc++ and libstdc++ both name the exception's type. The SDK 10 host
+/// of the devshell's default root aborts so; SDK 11's reads the number
+/// without throwing.
 const HOST_ABORT: &str = "std::out_of_range";
 
-/// The SDK directory hostfxr resolved, from its trace, running `dotnet
-/// --version` in `project` under the dotnet root `fake`: `None` only where
-/// the trace says it resolved none. A run that outlasts its deadline, or a
-/// trace that says neither, is no answer, and fails the oracle.
+/// The signal an uncaught C++ exception ends the process with (`abort`), on
+/// Linux and macOS.
+const SIGABRT: i32 = 6;
+
+/// The SDK directory hostfxr resolved, running `dotnet --version` in
+/// `project` under the dotnet root `fake`: `None` only where it resolved none.
+/// A run that outlasts its deadline, or that says neither, is no answer, and
+/// fails the oracle.
 fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<PathBuf> {
+    use std::os::unix::process::ExitStatusExt as _;
     let mut cmd = Command::new(fake.join("dotnet"));
     cmd.current_dir(project)
         .env_clear()
@@ -791,27 +801,89 @@ fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<Pat
         .expect("dotnet --version finishes before its deadline");
     let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
     std::fs::remove_file(trace).unwrap();
-    // A resolution is traced; where none resolves, the trace stops, and the
-    // host says so on standard error.
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let outcome = text
+    read_host_outcome(output.status.signal(), &stderr, &text).unwrap_or_else(|| {
+        panic!(
+            "an inconclusive hostfxr run in {}:\n{text}\nstandard error:\n{stderr}",
+            project.display()
+        )
+    })
+}
+
+/// What hostfxr resolved, from how its process ended (`signal`), its
+/// standard error and its trace, or `None` where they say neither.
+///
+/// hostfxr traces each SDK directory name it reads, so a name may spell any
+/// line, and only what a name cannot forge decides. An abort is a process
+/// ended by [`SIGABRT`] whose standard error names [`HOST_ABORT`]: no SDK.
+/// A process ended by any other signal, or by that one without the
+/// exception named, may have stopped before its trace says its outcome, so
+/// it says neither. Where none resolves, the trace stops and hostfxr says so on standard
+/// error ([`NO_SDK`]). Otherwise the outcome is the last trace line that
+/// starts [`RESOLVED`]: the names are traced while hostfxr reads them, before
+/// the outcome, so a name holding a line break forges only an earlier line.
+fn read_host_outcome(signal: Option<i32>, stderr: &str, trace: &str) -> Option<Option<PathBuf>> {
+    if signal.is_some() {
+        return (signal == Some(SIGABRT) && stderr.contains(HOST_ABORT)).then_some(None);
+    }
+    if stderr
         .lines()
-        .chain(stderr.lines())
-        .find(|line| {
-            line.starts_with("SDK path resolved to [")
-                || NO_SDK.iter().any(|marker| line.starts_with(marker))
-                || line.contains(HOST_ABORT)
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "an inconclusive hostfxr run in {}:\n{text}\nstandard error:\n{stderr}",
-                project.display()
-            )
-        });
-    outcome
-        .strip_prefix("SDK path resolved to [")
-        .and_then(|rest| rest.strip_suffix(']'))
-        .map(PathBuf::from)
+        .any(|line| NO_SDK.iter().any(|marker| line.starts_with(marker)))
+    {
+        return Some(None);
+    }
+    let resolved = trace
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(RESOLVED)?.strip_suffix(']'))?;
+    Some(Some(PathBuf::from(resolved)))
+}
+
+/// [`read_host_outcome`] over fixed runs: a forged line in a traced name
+/// decides nothing, and only an abort by signal with the exception named
+/// reads as one.
+#[test]
+fn a_forged_host_line_is_no_outcome() {
+    let real = format!("{RESOLVED}/d/sdk/11.0.100-rc.10]\n");
+    let forging = |name: &str| format!("Ignoring invalid version [{name}]\n");
+    let resolved = Some(Some(PathBuf::from("/d/sdk/11.0.100-rc.10")));
+    for name in forging_names() {
+        let trace = forging(&name) + &real;
+        assert_eq!(read_host_outcome(None, "", &trace), resolved, "{name:?}");
+        assert_eq!(
+            read_host_outcome(None, &format!("{name}\n"), &trace),
+            if NO_SDK
+                .iter()
+                .any(|m| name.lines().any(|line| line.starts_with(m)))
+            {
+                Some(None)
+            } else {
+                resolved.clone()
+            },
+            "{name:?} on standard error"
+        );
+    }
+    // An abort is a signal with the exception named. The same text on a run
+    // that ended normally (which hostfxr never writes) is read past, to the
+    // trace's last resolution line, here a forged one. A run another signal
+    // ended, or that signal without the text, says nothing.
+    let abort = "terminate called after throwing an instance of 'std::out_of_range'\n";
+    let traced = forging(&format!("x\n{RESOLVED}x]"));
+    assert_eq!(read_host_outcome(Some(SIGABRT), abort, &traced), Some(None));
+    assert_eq!(
+        read_host_outcome(None, abort, &traced),
+        Some(Some(PathBuf::from("x]")))
+    );
+    assert_eq!(read_host_outcome(Some(SIGABRT), "", &traced), None);
+    assert_eq!(read_host_outcome(Some(9), abort, &traced), None);
+    assert_eq!(
+        read_host_outcome(
+            None,
+            &format!("{}\n", NO_SDK[1]),
+            &forging(&format!("x\n{RESOLVED}x]"))
+        ),
+        Some(None)
+    );
 }
 
 /// hostfxr runs the highest installed SDK whose directory holds a
@@ -959,6 +1031,29 @@ struct DirectoryCase {
     ours: Result<String, SdkResolveError>,
 }
 
+/// Stray directory names that spell each marker [`hostfxr_resolved_sdk`]
+/// reads, alone and on a line of their own after another: hostfxr traces the
+/// names it reads, so each could forge the oracle's answer. None holds a
+/// digit, so our resolver passes over each, as hostfxr does.
+fn forging_names() -> Vec<String> {
+    let markers = [
+        HOST_ABORT.to_owned(),
+        format!("{RESOLVED}x]"),
+        NO_SDK[0].to_owned(),
+        NO_SDK[1].to_owned(),
+    ];
+    markers
+        .iter()
+        .flat_map(|marker| {
+            [
+                marker.clone(),
+                format!("x\n{marker}"),
+                format!("x\n{marker}\n"),
+            ]
+        })
+        .collect()
+}
+
 /// The SDK directory hostfxr runs is the one we select, over the small grid
 /// of [`grade_directory_names`]: the highest base's spellings, with a
 /// `dotnet.dll` and without, under no pin and under the pin a case variant
@@ -993,6 +1088,7 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
     let names: Vec<String> = bases
         .iter()
         .flat_map(|base| borzoi_oracle_harness::version_spelling::spellings(base))
+        .chain(forging_names())
         .filter(|name| {
             !name.is_empty()
                 && name != "."
