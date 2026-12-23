@@ -67,6 +67,7 @@
 use super::expr::{ParseError as ExprParseError, parse_if_expr};
 use crate::directives::expr::Expr;
 use crate::language_version::{LanguageFeature, LanguageVersion};
+use crate::lexer::ident::ident_char_run;
 use std::ops::Range;
 
 /// A warning number parsed from a `#nowarn` / `#warnon` directive argument.
@@ -297,9 +298,8 @@ pub fn recognise_directive(
     }
     pos += 1;
 
-    // Matched *before* the alphabetic-keyword loop, which would otherwise
-    // over-eagerly consume `#warnonx` as keyword "warnonx" and then fail to
-    // dispatch.
+    // Matched before the word is read, which would take `#warnonx` as the word
+    // "warnonx" and dispatch on that.
     if let Some(directive) = warn_directive_after_hash(source, pos, line_end) {
         return Some(Ok(Recognised {
             directive,
@@ -307,20 +307,14 @@ pub fn recognise_directive(
         }));
     }
 
-    // Read the keyword. All directive keywords we recognise are ASCII lowercase,
-    // so we only accept ASCII letters; an explicit word-boundary check after the
-    // loop rejects continuations like `#ifdef` and `#elseif`.
-    let keyword_start = pos;
-    while pos < line_end && bytes[pos].is_ascii_alphabetic() {
-        pos += 1;
-    }
-    let keyword = &source[keyword_start..pos];
-
     // Bare-numeric `#line` alternate: FCS `'#' anywhite* digit+ ...` — no
     // keyword letters between `#` and the digit run. fslex/fsyacc emit this
-    // form (`# 1 "fsyacclex.fsl"`). Match it before the word-boundary check,
-    // which would otherwise reject the digit-as-identifier-continue.
-    if keyword.is_empty() {
+    // form (`# 1 "fsyacclex.fsl"`). Matched before the word is read, since a
+    // digit is an identifier character.
+    if !bytes[pos..line_end]
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
+    {
         while pos < line_end && matches!(bytes[pos], b' ' | b'\t') {
             pos += 1;
         }
@@ -339,16 +333,12 @@ pub fn recognise_directive(
         }));
     }
 
-    // Word boundary: the next byte must not look like an identifier continuation,
-    // otherwise `#if` was actually the prefix of a longer identifier (`#ifdef`,
-    // `#if5`, …). Identifier-continue per F#: digit, underscore, apostrophe,
-    // or any non-ASCII byte (start of a multibyte Unicode letter / digit).
-    if pos < line_end {
-        let b = bytes[pos];
-        if b.is_ascii_digit() || b == b'_' || b == b'\'' || b >= 0x80 {
-            return None;
-        }
-    }
+    // The word after the `#`, as far as the lexer's identifier characters go:
+    // `#ifdef`, `#if5` and `#elseé` are not directives, and `#else→` is an
+    // `#else` with text after it.
+    let keyword_len = ident_char_run(&source[pos..line_end]);
+    let keyword = &source[pos..pos + keyword_len];
+    pos += keyword_len;
 
     let range = line_start..line_end;
 
@@ -437,7 +427,7 @@ pub fn recognise_directive(
             }
         }
         // `#nowarn` and `#warnon` are handled by the literal-prefix check
-        // above (before the alphabetic-keyword loop), since FCS rule
+        // above (before the word is read), since FCS rule
         // `("#nowarn"|"#warnon") anystring` has no word-boundary requirement
         // and the prefix check needs to fire even for `#nowarn40` / `#warnonx`.
         //
@@ -468,10 +458,7 @@ pub fn recognise_directive(
                 range,
             }))
         }
-        // Not a directive we handle: `#load`, `#r`, `#light`, `#ifdef`
-        // partially consumed (keyword would be `"ifdef"` and the word-boundary
-        // check passed because the next char is whitespace — but `"ifdef"`
-        // falls through here), …
+        // Not a directive we handle: `#load`, `#r`, `#light`, `#ifdef`, …
         _ => None,
     }
 }
@@ -894,6 +881,31 @@ mod tests {
         assert_eq!(err.keyword, DirectiveKind::EndIf);
         assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
         assert_eq!(err.range, 7..8);
+    }
+
+    /// The keyword ends where the lexer ends the word after the `#`, so the
+    /// line is a directive exactly when that word is the keyword: over every
+    /// non-ASCII character of the first two planes. (Of the others, all are
+    /// supplementary, which no identifier takes.)
+    #[test]
+    fn a_keyword_ends_where_the_lexer_ends_the_word() {
+        let mut differ = Vec::new();
+        for c in (0x80..=0x1_FFFFu32).filter_map(char::from_u32) {
+            for keyword in ["#if", "#elif", "#else", "#endif"] {
+                let source = format!("{keyword}{c}");
+                let word = crate::lexer::lex(&source).nth(1).map(|(_, span)| span);
+                let lexer_says = word == Some(1..keyword.len());
+                if recognise_directive(&source, 0).is_some() != lexer_says {
+                    differ.push(source);
+                }
+            }
+        }
+        assert!(
+            differ.is_empty(),
+            "{} words end in different places, the first {:?}",
+            differ.len(),
+            &differ[..differ.len().min(8)]
+        );
     }
 
     // ---- CRLF and BOM ----
