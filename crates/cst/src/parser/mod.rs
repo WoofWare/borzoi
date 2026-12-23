@@ -169,10 +169,11 @@ use crate::syntax::Checkpoint;
 use classify::{
     byte_interp_lit_kind, classify_op_text, ident_text_leads_uppercase, ident_token_text,
     int32_exponent_is_one, int32_exponent_is_zero, is_paren_operator_name, is_prefix_op_text,
-    raw_after_lparen_starts_expr, raw_is_trivia, raw_significant, raw_starts_anon_recd_type,
-    raw_starts_atomic_expr, raw_starts_atomic_pat, raw_starts_atomic_type,
-    raw_starts_attribute_arg, raw_starts_const_payload, raw_starts_minus_expr,
-    raw_starts_pat_element, raw_starts_postfix_app_head, raw_trivia_kind,
+    is_valid_prefix_operator_definition_name, is_valid_prefix_operator_use, op_text_is_at_hat,
+    op_text_is_minus_expr_prefix, raw_after_lparen_starts_expr, raw_is_trivia, raw_significant,
+    raw_starts_anon_recd_type, raw_starts_atomic_expr, raw_starts_atomic_pat,
+    raw_starts_atomic_type, raw_starts_attribute_arg, raw_starts_const_payload,
+    raw_starts_minus_expr, raw_starts_pat_element, raw_starts_postfix_app_head, raw_trivia_kind,
     token_is_folded_signed_literal, token_is_int32_exponent, trivia_kind,
 };
 use escapes::{

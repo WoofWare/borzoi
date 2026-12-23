@@ -42,17 +42,17 @@
 //!   tree is a prefix application (or the address-of or from-the-end index
 //!   FCS builds instead), and where it accepts `(op) p` it is an application
 //!   of the path `op`.
-//! * **Our parser agrees with FCS.** No cell both accept has differing trees.
-//!   The manifest pins every cell's verdict on each side, and FCS's tree where
-//!   ours is compared with it, at every version; so the cells where the two
-//!   verdicts differ are pinned exactly. Each is a diagnostic of FCS's that our
-//!   parser does not model, or one it reports that FCS's parser leaves to its
+//! * **Our parser agrees with FCS.** No cell both accept has differing trees,
+//!   and a cell whose only FCS error is FS1208 has FCS's tree, and FS1208 and
+//!   no other error but a feature gate's from our parser (an operator the
+//!   grammar takes before an operand that is not a valid prefix operator,
+//!   `~-p`, or a `~` name that defines none, `(~++)`), which FCS's grammar
+//!   reports in a semantic action over the tree it builds anyway. The manifest
+//!   pins every cell's verdict on each side, and FCS's tree where ours is
+//!   compared with it, at every version; so the cells where the two verdicts
+//!   differ are pinned exactly. Each is a diagnostic of FCS's that our parser
+//!   does not model, or one it reports that FCS's parser leaves to its
 //!   checker:
-//!     * FS1208, an operator the grammar takes before an operand that is not a
-//!       valid prefix operator (`~-p`), or a `~` name that defines none
-//!       (`(~++)`): we accept, with FCS's tree (#1639). Where our parser
-//!       rejects such an operator too (`++p`), for a reason of its own, the
-//!       trees are not compared;
 //!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
 //!     * `( & )`, which is no operator name: we accept it (#1640);
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
@@ -262,6 +262,9 @@ struct Graded {
     fcs_errors: Vec<i64>,
     /// Whether our parser reports an error.
     we_reject: bool,
+    /// Whether our parser reports FS1208 and, beside it, only the errors of a
+    /// language version's feature gate (which the manifest pins).
+    we_report_only_fs1208: bool,
     /// Whether our normalised tree equals FCS's.
     same_tree: bool,
     /// FCS's normalised tree, whole, for [`assert_currency_keeps_fcs_trees_apart`].
@@ -279,6 +282,19 @@ impl Graded {
         !self.fcs_errors.is_empty()
     }
 
+    /// Whether FCS's only error is FS1208, which its grammar reports in a
+    /// semantic action over the tree it builds anyway, so our tree is held to
+    /// its tree as where it accepts.
+    fn fcs_rejects_only_fs1208(&self) -> bool {
+        self.fcs_errors == [1208]
+    }
+
+    /// Whether our tree must be FCS's: where both accept, and where FCS's
+    /// only error is FS1208.
+    fn trees_compared(&self) -> bool {
+        (!self.fcs_rejects() && !self.we_reject) || self.fcs_rejects_only_fs1208()
+    }
+
     /// The cell's manifest value: each side's verdict, and FCS's tree where
     /// ours is compared with it.
     fn pin(&self) -> String {
@@ -291,6 +307,7 @@ impl Graded {
         let verdict = match (self.fcs_rejects(), self.we_reject, self.same_tree) {
             (false, false, _) => "agree".to_string(),
             (false, true, _) => "fcs-accepts we-reject".to_string(),
+            (true, true, _) if self.fcs_rejects_only_fs1208() => format!("both-reject({codes})"),
             (true, true, _) => return format!("both-reject({codes})"),
             (true, false, true) => format!("fcs-rejects({codes}) we-accept-its-tree"),
             (true, false, false) => return format!("fcs-rejects({codes}) we-accept-another-tree"),
@@ -302,6 +319,13 @@ impl Graded {
         format!("{verdict}: {tree:?}")
     }
 }
+
+/// FS1208's two messages (`FSComp.txt`: `parsInvalidPrefixOperator`,
+/// `parsInvalidPrefixOperatorDefinition`), as our parser reports them.
+const FS1208_MESSAGES: &[&str] = &[
+    "Invalid prefix operator",
+    "Invalid operator definition. Prefix operator definitions must use a valid prefix operator name.",
+];
 
 /// `let x = <rhs>` through FCS and our parser at `lang`.
 fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
@@ -343,6 +367,14 @@ fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
     Graded {
         fcs_errors: fcs_errors.into_iter().collect(),
         we_reject: !parse.errors.is_empty(),
+        we_report_only_fs1208: parse
+            .errors
+            .iter()
+            .any(|e| FS1208_MESSAGES.contains(&e.message.as_str()))
+            && parse
+                .errors
+                .iter()
+                .all(|e| e.gate.is_some() || FS1208_MESSAGES.contains(&e.message.as_str())),
         same_tree: ours == fcs,
         fcs_tree: format!("{fcs:?}"),
         fcs_rhs: right_hand_side(&fcs).cloned(),
@@ -485,15 +517,22 @@ fn diff_prefix_operator_grid() {
         assert_currency_keeps_fcs_trees_apart(lang, &cells, &at);
         assert_forms_read_as_they_are(lang, &cells, &at);
         for ((rhs, graded), pins) in cells.iter().zip(&at).zip(&mut pins) {
-            if !graded.fcs_rejects() && !graded.we_reject && !graded.same_tree {
+            if graded.trees_compared() && !graded.same_tree {
                 failures.push(format!("{rhs:?} at {lang}\n  {}", graded.both));
+            }
+            if graded.fcs_rejects_only_fs1208()
+                && !(graded.we_reject && graded.we_report_only_fs1208)
+            {
+                failures.push(format!(
+                    "{rhs:?} at {lang}: FCS reports only FS1208, and we do not"
+                ));
             }
             pins.push(graded.pin());
         }
     }
     assert!(
         failures.is_empty(),
-        "{} cells both parsers accept have different trees:\n{}",
+        "{} cells whose trees are compared have different trees:\n{}",
         failures.len(),
         failures.join("\n"),
     );
