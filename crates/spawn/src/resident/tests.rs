@@ -217,3 +217,45 @@ fn a_dropped_child_is_killed() {
     assert!(waited < PROMPT, "the drop took {waited:?}");
     assert!(!alive(id), "the dropped child is still running");
 }
+
+/// Whether the process `id` is running: there, and not a zombie awaiting a
+/// reaper that may never come (a container's first process need not reap).
+fn running(id: u32) -> bool {
+    if cfg!(target_os = "linux") {
+        // The state is the field after the parenthesised command name.
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{id}/stat")) else {
+            return false;
+        };
+        let state = stat.rsplit_once(") ").map(|(_, rest)| rest.chars().next());
+        return !matches!(state, Some(Some('Z' | 'X')));
+    }
+    alive(id)
+}
+
+/// A dropped child's descendants in its process group are killed with it:
+/// a `sleep` it starts, which holds its standard output, stops running, so
+/// the thread reading responses is not left blocked on it.
+#[test]
+fn a_dropped_childs_descendants_are_killed() {
+    // The response is a frame holding the `sleep`'s id: its length byte,
+    // in octal for `printf`, then three zero bytes, then the id.
+    let script = format!(
+        r#"sleep {OUTLIVE} & p=$!; dd bs=1 count=8 >/dev/null 2>&1; printf "\\$(printf %o ${{#p}})\\000\\000\\000%s" "$p"; wait"#
+    );
+    let child = ResidentChild::spawn(sh(&script)).unwrap();
+    let (child, response) = child.ask(b"ping", DEADLINE).unwrap();
+    let descendant: u32 = std::str::from_utf8(&response)
+        .expect("an id")
+        .parse()
+        .expect("an id");
+    assert!(running(descendant), "the descendant did not start");
+    drop(child);
+    let started = Instant::now();
+    while running(descendant) && started.elapsed() < PROMPT {
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !running(descendant),
+        "the dropped child's descendant {descendant} is still running"
+    );
+}

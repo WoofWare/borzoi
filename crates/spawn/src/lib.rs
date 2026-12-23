@@ -50,15 +50,17 @@
 //! and a child reaped unseen frees its id for another child of this
 //! process, which a wait by that id would then find.
 //!
-//! **Process groups.** On Unix a [`BoundedCommand`]'s child leads a process
-//! group of its own, and a run that wedges kills the whole group, so a
+//! **Process groups.** On Unix a [`BoundedCommand`]'s child, and a
+//! [`ResidentChild`], leads a process group of its own, and a run that
+//! wedges, or a resident child dropped or failed, kills the whole group, so a
 //! descendant that holds the child's pipes (an MSBuild worker node) is killed
 //! with it, unless it has left the group. The group is killed while its
 //! leader is still unreaped, so its id cannot have been reused. A child in
 //! its own group does not get the terminal's signals: Ctrl-C on a test run,
 //! or an editor killing the server's group, does not reach it. While this
-//! process lives, the run's deadline ends it; once this process is gone,
-//! nothing does, and the child runs until it ends by itself.
+//! process lives, the run's deadline, or a resident child's failed ask or
+//! drop, ends it; once this process is gone, nothing does, and the child
+//! runs until it ends by itself.
 
 use std::fmt;
 use std::io::{self, Read, Write};

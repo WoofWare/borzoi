@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::budget::{Exchange, ExchangeEvent, ExchangeStep};
 use crate::frame::{self, FrameError};
-use crate::spawn_serialised;
+use crate::{group, spawn_serialised};
 
 /// The longest deadline an [`ask`](ResidentChild::ask) takes.
 pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
@@ -21,10 +21,12 @@ pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
 ///
 /// **Preconditions:** the child writes exactly one response to each
 /// request, after reading it; responses are matched to requests by
-/// position. And no descendant of the child holds its standard input or
-/// output after the child dies: one that does keeps the two threads that
-/// write requests and read responses, and their buffers, until it lets go
-/// (#1504). That costs resources, never a wrong answer.
+/// position. The child leads its own process group on Unix, and a dropped
+/// or failed child's whole group is killed, so a descendant that holds its
+/// standard input or output dies with it. One that leaves the group and
+/// holds them keeps the two threads that write requests and read
+/// responses, and their buffers, until it lets go. That costs resources,
+/// never a wrong answer.
 ///
 /// [`ask`](ResidentChild::ask) takes the child and hands it back with the
 /// response once the whole request has been written and the response has
@@ -59,11 +61,12 @@ fn failure(why: impl fmt::Display) -> ResidentFailure {
 
 impl ResidentChild {
     /// Spawn `cmd` ([`spawn_serialised`]) with its standard input and output
-    /// piped.
+    /// piped, as the leader of its own process group on Unix.
     pub fn spawn(mut cmd: Command) -> io::Result<Self> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        group::lead_own_group(&mut cmd);
         let mut child = spawn_serialised(&mut cmd)?;
         let stdin = child.stdin.take().expect("stdin piped");
         let mut stdout = child.stdout.take().expect("stdout piped");
@@ -84,7 +87,7 @@ impl ResidentChild {
                 })
             });
         if let Err(e) = started {
-            let _ = child.kill();
+            group::kill_group(&mut child);
             let _ = child.wait();
             return Err(e);
         }
@@ -172,9 +175,11 @@ impl ResidentChild {
 }
 
 impl Drop for ResidentChild {
-    /// Kill and reap the child.
+    /// Kill the child's process group and reap the child. Nothing here waits
+    /// for the child before this, so it is still unreaped, and the group's
+    /// id still its own.
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        group::kill_group(&mut self.child);
         let _ = self.child.wait();
     }
 }
