@@ -114,6 +114,13 @@ use std::path::{Path, PathBuf};
 /// import-root for custom entry points" — a resolver is free to point
 /// it elsewhere as long as the relative paths in the importing fsproj
 /// make sense against it.
+///
+/// A `root` of the canonical toolset shape `…/sdk/<x>/Sdks/<y>/Sdk` (in any
+/// letter case) is read as the running SDK's own: the walk seeds
+/// `MSBuildToolsPath` and the other toolset names from `…/sdk/<x>`. So a
+/// resolver must return that shape only for the SDK that runs; this
+/// crate's resolvers decline a NuGet package or workload pack served at
+/// such a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SdkPaths {
     pub root: PathBuf,

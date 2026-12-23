@@ -3027,3 +3027,80 @@ fn a_name_without_a_nuget_version_never_reads_the_nuget_folder() {
         read_and_decisive.get()
     );
 }
+
+#[test]
+fn a_nuget_package_shaped_as_the_running_sdk_declines() {
+    // A package named `Sdks` restored into a folder `…/sdk/10.0.100` is served
+    // at `…/sdk/10.0.100/sdks/1.0.0/Sdk`, which the walk would read as the
+    // running toolset `…/sdk/10.0.100` and seed MSBuildToolsPath from (#1235).
+    let dotnet = TempDir::new().unwrap();
+    let tmp = TempDir::new().unwrap();
+    let packages = tmp.path().join("other").join("sdk").join("10.0.100");
+    install_sdk_nuget_cased(&packages, "1.0.0", "Sdks", "Sdk");
+    let got = locate_dotnet_sdk(
+        dotnet.path(),
+        Some(&packages),
+        "Sdks/1.0.0",
+        None,
+        None,
+        &Observer::new(),
+    );
+    assert!(
+        matches!(got, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "{got:?}"
+    );
+}
+
+/// Over every spelling of a NuGet packages folder `{parent}/{name}` and of a
+/// package's name and inner directory, beside a dotnet root that runs an SDK
+/// or none: every root the resolver returns in the shape the walk reads as
+/// the running toolset (`…/sdk/<x>/Sdks/<y>/Sdk`, in any letter case) lies in
+/// the running SDK's own version directory (#1235).
+#[test]
+fn only_the_running_sdk_serves_a_root_of_the_toolset_shape() {
+    let (mut shaped, mut nuget_served) = (0u32, 0u32);
+    for parent in ["sdk", "SDK", "Sdk", "sdks", "packages"] {
+        for folder in ["10.0.100", "x"] {
+            for package in ["Sdks", "SDKS", "sdks", "Sdk", "Foo"] {
+                for inner in ["Sdk", "sdk"] {
+                    for running in [false, true] {
+                        let dotnet = TempDir::new().unwrap();
+                        let tmp = TempDir::new().unwrap();
+                        let running_dir = dotnet.path().join("sdk").join("10.0.100");
+                        if running {
+                            install_sdk(dotnet.path(), "10.0.100", "Microsoft.NET.Sdk");
+                        }
+                        let packages = tmp.path().join(parent).join(folder);
+                        install_sdk_nuget_cased(&packages, "1.0.0", package, inner);
+                        for name in [package.to_owned(), "Microsoft.NET.Sdk".to_owned()] {
+                            let got = locate_dotnet_sdk(
+                                dotnet.path(),
+                                Some(&packages),
+                                &format!("{name}/1.0.0"),
+                                None,
+                                None,
+                                &Observer::new(),
+                            );
+                            let Ok(paths) = got else { continue };
+                            if paths.root.starts_with(&packages) {
+                                nuget_served += 1;
+                            }
+                            if let Some(version_dir) =
+                                crate::evaluator::dotnet_sdk_version_dir(&paths.root)
+                            {
+                                shaped += 1;
+                                assert!(
+                                    running && version_dir == running_dir,
+                                    "{} has the toolset shape outside the running SDK",
+                                    paths.root.display()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(shaped > 0, "the running SDK never served its own copy");
+    assert!(nuget_served > 0, "NuGet never served a package");
+}
