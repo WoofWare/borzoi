@@ -966,12 +966,13 @@ fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
     declaration_list(decl)
 }
 
-/// Up to three of `decl`, as one list F# admits.
+/// Up to three of `decl`, as one list the tree takes: none a value named
+/// `op_` ([`ModuleDecls`]).
 fn declaration_list<V: Version>(
     decl: impl Strategy<Value = ModuleDecl<V>> + 'static,
 ) -> BoxedStrategy<ModuleDecls<V>> {
     prop::collection::vec(decl, 0..=3)
-        .prop_filter_map("F# refuses the list", |ds| ModuleDecls::new(ds).ok())
+        .prop_filter_map("a value named op_", |ds| ModuleDecls::new(ds).ok())
         .boxed()
 }
 
