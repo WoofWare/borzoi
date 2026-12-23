@@ -37,6 +37,9 @@ use std::path::Path;
 
 use crate::vfs::{Disk, Nanos, Stamp};
 
+mod directory;
+pub use directory::{Calls, Directory};
+
 /// The name of the event [`crate::vfs::Vfs::end_generation_with`] emits, whose
 /// fields are the generation's number (`generation`), its source reads'
 /// [`ReadCounts`] (`opens`, `stats`), its [`EvaluationCounts`]
@@ -194,7 +197,7 @@ pub struct HostDisk;
 
 /// The stamp of a file whose metadata is `meta`.
 #[cfg(unix)]
-fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
+pub(crate) fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
     use std::os::unix::fs::MetadataExt as _;
     let nanos = |secs: i64, nsec: i64| Nanos(i128::from(secs) * 1_000_000_000 + i128::from(nsec));
     Stamp {
@@ -229,7 +232,7 @@ fn access_of(_meta: &std::fs::Metadata) -> crate::read_checks::Access {
 /// ctime it is always racy: a timestamp-preserving rewrite of the same size
 /// would leave it unchanged, so every generation re-reads the file.
 #[cfg(not(unix))]
-fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
+pub(crate) fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
     let mtime = meta.modified().map_or(Nanos(0), Nanos::of);
     Stamp {
         dev: 0,

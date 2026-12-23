@@ -736,6 +736,15 @@ impl<D: Probe> ReadChecks<D> {
         self.files.disk().stat(path).ok()
     }
 
+    /// Count `opens` opens and `stats` `stat`s the caller made: of directories
+    /// held open, and of files in them.
+    pub fn count(&self, opens: u64, stats: u64) {
+        let mut counts = self.counts.get();
+        counts.opens += opens;
+        counts.stats += stats;
+        self.counts.set(counts);
+    }
+
     fn count_stat(&self) {
         let mut counts = self.counts.get();
         counts.stats += 1;

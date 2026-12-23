@@ -43,15 +43,15 @@ use crate::sdk_discovery::{HostLauncher, SdkDiscoveryEnv};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
 use crate::workspace::{
-    CacheChecks, DecidedSymbols, EnvChecks, EvaluationId, FileSymbols, ProjectsGeneration,
-    ServedTfm, Workspace,
+    CacheChecks, DecidedSymbols, EnvChecks, EvaluationId, FileSymbols, PackageDirs, PackageReader,
+    ProjectsGeneration, ReadThrough, ServedTfm, Workspace,
 };
 use crate::xml_doc::inherit::{Expansion, expand};
 use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::lookup::{DocLookup, DocSources};
 
 #[cfg(test)]
-mod build_points;
+pub(crate) mod build_points;
 #[cfg(test)]
 mod commit_marker_tests;
 mod file_folds;
@@ -1446,12 +1446,21 @@ impl SemanticState {
             &refs.package_folders,
             EnvInputs::of(refs).dlls(),
         );
+        let packages = workspace.package_dirs(
+            &id,
+            dotnet_root,
+            &refs.package_folders,
+            EnvInputs::of(refs).dlls(),
+            began,
+        );
         let contents = Observer::new();
         let cache = DllCache::Installed {
             cache: &self.assembly_cache,
             installed: installed.dlls(),
         };
-        let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
+        let (env, shortfall, dlls, through) =
+            build_assembly_env(project, refs, cache, &packages, &contents);
+        workspace.count_read_through(&through);
         #[cfg(test)]
         build_points::at(build_points::BuildPoint::ContentsRead);
         let (contents_reads, contents_counts) = contents.finish();
@@ -1497,6 +1506,8 @@ impl SemanticState {
                 &contents_reads,
                 began,
                 &installed,
+                &packages,
+                &through,
             );
             self.assembly_envs.insert(
                 key,
@@ -3352,8 +3363,14 @@ fn build_assembly_env(
     project: &Path,
     refs: &ReferenceSet,
     cache: DllCache<'_>,
+    packages: &PackageDirs,
     observer: &Observer,
-) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
+) -> (
+    AssemblyEnv,
+    Option<ReferenceShortfall>,
+    Vec<PathBuf>,
+    ReadThrough,
+) {
     let _span = tracing::info_span!("build_assembly_env", project = %project.display()).entered();
     // A declared reference we **tried and failed to read** leaves its identity
     // and types unknown, which is the same hazard a skipped DLL poses and the
@@ -3385,7 +3402,7 @@ fn build_assembly_env(
             references = format_args!("{not_built:?}"),
         );
     }
-    build_env(&EnvInputs::of(refs), cache, observer)
+    build_env(&EnvInputs::of(refs), cache, packages, observer)
 }
 
 /// Why an assembly env's identity set is incomplete
@@ -3490,10 +3507,20 @@ impl ReferencesDeclined {
 fn build_env(
     inputs: &EnvInputs,
     cache: DllCache<'_>,
+    packages: &PackageDirs,
     observer: &Observer,
-) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
-    let (mut env, kept) =
-        build_env_from_dll_paths(inputs.dlls().iter().map(PathBuf::as_path), cache, observer);
+) -> (
+    AssemblyEnv,
+    Option<ReferenceShortfall>,
+    Vec<PathBuf>,
+    ReadThrough,
+) {
+    let (mut env, kept, through) = build_env_through(
+        inputs.dlls().iter().map(PathBuf::as_path),
+        cache,
+        packages,
+        observer,
+    );
     let (shortfall, mark) = match *inputs {
         EnvInputs::Resolved {
             incomplete,
@@ -3536,7 +3563,7 @@ fn build_env(
         env.identities_incomplete(),
         "an env's identity set is incomplete exactly where a shortfall says why"
     );
-    (env, shortfall, kept)
+    (env, shortfall, kept, through)
 }
 
 /// What one declared `<ProjectReference>` edge contributed to the env.
@@ -4774,6 +4801,20 @@ pub fn build_env_from_dll_paths<'a>(
     cache: DllCache<'_>,
     observer: &Observer,
 ) -> (AssemblyEnv, Vec<PathBuf>) {
+    let (env, kept, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
+    (env, kept)
+}
+
+/// [`build_env_from_dll_paths`], reading each DLL that lies in one of
+/// `packages`' versions through a handle on its directory where that is still
+/// the directory looked at; and which DLLs were read so.
+fn build_env_through<'a>(
+    dlls: impl Iterator<Item = &'a Path>,
+    cache: DllCache<'_>,
+    packages: &PackageDirs,
+    observer: &Observer,
+) -> (AssemblyEnv, Vec<PathBuf>, ReadThrough) {
+    let mut through = ReadThrough::default();
     let paths: Vec<&Path> = dlls.collect();
     let _span = tracing::info_span!("build_env_from_dll_paths", count = paths.len()).entered();
     let workers = std::thread::available_parallelism()
@@ -4784,7 +4825,8 @@ pub fn build_env_from_dll_paths<'a>(
 
     // Single DLL (or a platform reporting one core): no threading overhead.
     let probed: Vec<(usize, Result<ReferencedAssemblyProjection, SkipCause>)> = if workers <= 1 {
-        paths
+        let mut reader = packages.reader();
+        let probed = paths
             .iter()
             .enumerate()
             .map(|(i, p)| {
@@ -4792,9 +4834,11 @@ pub fn build_env_from_dll_paths<'a>(
                 build_points::at(build_points::BuildPoint::BeforeRead(i, p));
                 let _span =
                     tracing::info_span!("enumerate_dll_type_defs", dll = %p.display()).entered();
-                (i, enumerate_dll_type_defs_cached(cache, p, observer))
+                (i, referenced_type_defs(cache, &mut reader, p, observer))
             })
-            .collect()
+            .collect();
+        through = reader.finish();
+        probed
     } else {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let next = &next;
@@ -4813,6 +4857,7 @@ pub fn build_env_from_dll_paths<'a>(
                         // An observer per worker: one is not shared across
                         // threads, so each joins its reads to the caller's.
                         let local_observer = Observer::new();
+                        let mut reader = packages.reader();
                         let mut local = Vec::new();
                         loop {
                             // Work-stealing: each worker claims the next index, so
@@ -4826,10 +4871,10 @@ pub fn build_env_from_dll_paths<'a>(
                             .entered();
                             local.push((
                                 i,
-                                enumerate_dll_type_defs_cached(cache, path, &local_observer),
+                                referenced_type_defs(cache, &mut reader, path, &local_observer),
                             ));
                         }
-                        (local, local_observer.finish())
+                        (local, local_observer.finish(), reader.finish())
                     })
                 })
                 .collect();
@@ -4839,8 +4884,9 @@ pub fn build_env_from_dll_paths<'a>(
             handles
                 .into_iter()
                 .filter_map(|h| h.join().ok())
-                .flat_map(|(local, reads)| {
+                .flat_map(|(local, reads, local_through)| {
                     observer.absorb(reads);
+                    through.absorb(local_through);
                     local
                 })
                 .collect()
@@ -4980,7 +5026,7 @@ pub fn build_env_from_dll_paths<'a>(
     for namespace in unreadable_attribute_namespaces {
         env.mark_namespace_unreadable_attribute(namespace);
     }
-    (env, kept)
+    (env, kept, through)
 }
 
 /// The on-disk assembly cache as one env build may use it
@@ -4999,6 +5045,21 @@ pub enum DllCache<'a> {
         cache: &'a AssemblyCache,
         installed: &'a HashSet<PathBuf>,
     },
+}
+
+/// One referenced DLL's projection: read through a handle on its package
+/// version's directory where `packages` can, and otherwise by its path
+/// ([`enumerate_dll_type_defs_cached`]).
+fn referenced_type_defs(
+    cache: DllCache<'_>,
+    packages: &mut PackageReader<'_>,
+    path: &Path,
+    observer: &Observer,
+) -> Result<ReferencedAssemblyProjection, SkipCause> {
+    match packages.read(path, observer) {
+        Some((bytes, _)) => project_dll(path, &bytes),
+        None => enumerate_dll_type_defs_cached(cache, path, observer),
+    }
 }
 
 /// One referenced DLL's projection: through `cache` for an installed DLL
@@ -8261,9 +8322,10 @@ mod tests {
                 incomplete,
                 not_built,
             };
-            let (env, got, kept) = build_env(
+            let (env, got, kept, _) = build_env(
                 &inputs,
                 DllCache::Unused,
+                &PackageDirs::default(),
                 &borzoi_msbuild::observed::Observer::new(),
             );
             assert_eq!(got, shortfall, "{inputs:?}");
@@ -8303,7 +8365,12 @@ mod tests {
             package_folders: Vec::new(),
             declined: None,
         });
-        let (env, shortfall, _) = build_env(&reached_nothing, DllCache::Unused, &observer);
+        let (env, shortfall, _, _) = build_env(
+            &reached_nothing,
+            DllCache::Unused,
+            &PackageDirs::default(),
+            &observer,
+        );
         assert!(
             shortfall.is_none() && !env.identities_incomplete(),
             "a resolution that reached its references and found none is complete"
@@ -8355,7 +8422,12 @@ mod tests {
                         EnvInputs::of(&ReferenceSet::declined(other, &targets))
                     );
                 }
-                let (env, shortfall, kept) = build_env(&inputs, DllCache::Unused, &observer);
+                let (env, shortfall, kept, _) = build_env(
+                    &inputs,
+                    DllCache::Unused,
+                    &PackageDirs::default(),
+                    &observer,
+                );
                 assert_eq!(
                     shortfall,
                     Some(ReferenceShortfall::Declined(DeclinedReferences {
@@ -8431,8 +8503,12 @@ mod tests {
                 ReferencesDeclined::RestoreIncomplete => continue,
             };
             assert_eq!(set.declined, Some(why));
-            let (env, shortfall, _) =
-                build_env(&EnvInputs::of(&set), DllCache::Unused, &Observer::new());
+            let (env, shortfall, ..) = build_env(
+                &EnvInputs::of(&set),
+                DllCache::Unused,
+                &PackageDirs::default(),
+                &Observer::new(),
+            );
             assert!(env.identities_incomplete(), "{why:?}");
             assert_eq!(
                 shortfall,
