@@ -1,0 +1,4 @@
+module B
+open A
+let r0 = System.String.op_PlusDot("abc", 1)
+let r1 = "abc".Shout(1)

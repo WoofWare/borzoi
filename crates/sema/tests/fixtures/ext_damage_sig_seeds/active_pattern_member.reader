@@ -1,0 +1,4 @@
+module B
+open A
+let r0 = (1).Third(1)
+let r1 = "abc".``|Big|_|``(1)
