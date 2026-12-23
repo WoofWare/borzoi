@@ -38,10 +38,7 @@ use std::path::PathBuf;
 
 use crate::common::parse_fsproj_with_imports;
 use borzoi_msbuild::test_support::{ReadProbe, parse_fsproj_reads};
-use borzoi_msbuild::{
-    ProjectFileError, PropertyRead, Rejection, RejectionCause, RejectionCertainty,
-    UnloadableImport, parse_fsproj,
-};
+use borzoi_msbuild::{ProjectFileError, PropertyRead, RejectionCertainty, parse_fsproj};
 #[cfg(unix)]
 use common::path_spelling;
 use common::{
@@ -751,55 +748,6 @@ fn a_project_path_naming_no_file_is_refused() {
             "{at}: {refused:?}"
         );
     }
-}
-
-/// An `Exists` guard says nothing of an import whose path the walk cannot
-/// compute. Here the path is a property function the walk does not model,
-/// and it names a directory beside the project: `Exists` is true of it, and
-/// MSBuild then fails to import a directory, rejecting the project. A walk
-/// that let the guard rule the rejection out would publish `After` as the
-/// build's for a project MSBuild refuses.
-#[test]
-fn an_exists_guard_does_not_rule_out_rejecting_an_uncomputed_import() {
-    let tmp = TempDir::new().unwrap();
-    let root = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    std::fs::create_dir_all(root.join("proj/sub")).unwrap();
-    let project = root.join("proj/Demo.fsproj");
-    let xml = "<Project>\n  <PropertyGroup><P>$([System.IO.Path]::GetFileName('x/sub'))</P></PropertyGroup>\n  \
-               <Import Project=\"$(P)\" Condition=\"Exists('$(P)')\" />\n  \
-               <PropertyGroup><After>y</After></PropertyGroup>\n</Project>\n";
-    let mut oracle = Oracle::spawn();
-    assert_eq!(
-        oracle.project(xml, &["After".to_owned()], Some(&project), &[]),
-        None,
-        "MSBuild imports the directory `Exists` admits, and rejects the project"
-    );
-    let parsed = parse_fsproj_with_imports(
-        &borzoi_msbuild::ProjectFile::buffer(&project, xml).unwrap(),
-        &HashMap::new(),
-        &common::oracle_environment(),
-        None,
-        None,
-    )
-    .unwrap();
-    // The rejection names the path the walk does not compute, not a directory
-    // it found.
-    assert!(
-        matches!(
-            parsed.rejection,
-            Some(Rejection {
-                certainty: RejectionCertainty::Possible,
-                cause: RejectionCause::Import {
-                    why: UnloadableImport::PathUndecided,
-                    ..
-                },
-                ..
-            })
-        ),
-        "{:#?}",
-        parsed.rejection
-    );
-    assert!(!parsed.property("After").is_exact());
 }
 
 /// On Unix, an import whose path holds a backslash once expanded imports the
@@ -2002,11 +1950,6 @@ fn imports_that_may_fail_commit_only_what_msbuild_evaluates() {
     const UNDECIDED_TRUE: &str = "'É' == 'é'";
     const UNDECIDED_FALSE: &str = "'É' == 'Ê'";
     // `{p}` is the import's own `Project` text.
-    const PROBES_ITS_OWN_FILE_OR_IS_FALSE: &[&str] = &[
-        "'a' == 'b'",
-        "Exists('{p}')",
-        "UNDECIDED_TRUE And Exists('{p}')",
-    ];
     let gates = [
         "",
         "'a' == 'a'",
@@ -2128,40 +2071,6 @@ fn imports_that_may_fail_commit_only_what_msbuild_evaluates() {
                     "certain-implies-exact violated for {name}\n--- xml ---\n{xml}"
                 );
             }
-            // The other direction, for the gates that rule the import out
-            // whenever it would fail: a gate decided false, and one that
-            // requires the file, MSBuild's `Exists` of which is false where
-            // nothing is. Withdrawing there is a decline MSBuild gives no cause
-            // for, but of a path the walk computes: `Exists` is true of a
-            // directory too, so of a path it cannot compute the walk claims
-            // only a possible rejection, naming that cause.
-            // A gate decided false rules the import out whatever its path;
-            // only an `Exists` gate's discharge turns on computing it.
-            let computes_its_path =
-                !before.contains(UNDECIDED_TRUE) || !gate_template.contains("Exists");
-            if PROBES_ITS_OWN_FILE_OR_IS_FALSE.contains(&gate_template) && !computes_its_path {
-                assert!(
-                    parsed.rejection.as_ref().is_none_or(|r| matches!(
-                        r,
-                        Rejection {
-                            certainty: RejectionCertainty::Possible,
-                            cause: RejectionCause::Import {
-                                why: UnloadableImport::PathUndecided,
-                                ..
-                            },
-                            ..
-                        }
-                    )),
-                    "an uncomputed path declines by name\n--- xml ---\n{xml}\n{:?}",
-                    parsed.rejection
-                );
-            } else if PROBES_ITS_OWN_FILE_OR_IS_FALSE.contains(&gate_template) {
-                assert_eq!(
-                    parsed.rejection, None,
-                    "MSBuild evaluates the project, and the gate rules the import out \
-                     whenever it fails\n--- xml ---\n{xml}"
-                );
-            }
         }
     }
     eprintln!(
@@ -2174,114 +2083,63 @@ fn imports_that_may_fail_commit_only_what_msbuild_evaluates() {
     assert!(committed >= 40, "only {committed} committed");
 }
 
-/// Conditions MSBuild throws on (#783), in every position a condition takes:
-/// where MSBuild evaluates it, where it never does, and where only a gate the
-/// walk cannot decide says which; each position also after content the walk
-/// did not see, and inside an imported file. MSBuild rejects the whole project
-/// when it evaluates one, which grades nothing. One a build evaluates must
-/// commit only its values, and a rejection the walk claims
-/// ([`RejectionCertainty::Certain`]) must be MSBuild's. Where nothing the walk
-/// cannot decide stands between the condition and a position MSBuild never
-/// evaluates, the walk must not withdraw either.
-///
-/// "MSBuild" is design-time evaluation (`Oracle::project_both`), as the walk's
-/// rejection model is: it evaluates an item's condition under a false
-/// `<ItemGroup>`, and an `Include` item's metadata's under a false item, which
-/// a build never reads. Every project a build rejects, design-time evaluation
-/// rejects too; the count of projects only design-time evaluation rejects is
-/// printed.
+/// Conditions MSBuild throws on, may throw on, or stops short of throwing on
+/// (#783), in every position a condition takes, each position also after content
+/// the walk did not see, and inside an imported file. Where a build evaluates
+/// the project, every value the walk commits is the build's, and it commits the
+/// write after the condition: that MSBuild might have thrown is no doubt of it.
 #[test]
-fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
+fn conditions_msbuild_may_throw_on_cost_no_other_write() {
     const UNDECIDED_TRUE: &str = "'É' == 'é'";
     const UNDECIDED_FALSE: &str = "'É' == 'Ê'";
-    // MSBuild's parser rejects each, whatever the values.
-    let by_syntax = [
+    let conditions = [
+        // MSBuild's parser rejects each, whatever the values.
         "tr ue",
-        // Whitespace alone is MSB4092, not the empty condition's `true`.
         " ",
         "'a' = 'a'",
         "$( Word ) == ''",
         "(true",
         "false and (tr ue)",
-    ];
-    // Ill typed on the values written: `Word` holds `abc` for certain,
-    // `Maybe` under a gate the walk cannot decide.
-    let by_value = [
+        // Ill typed, or a function that throws, on the values written: `Word` holds
+        // `abc`, `Maybe` too under a gate the walk cannot decide.
         "1 &lt; abc",
         "$(Word) &gt; 1",
         "$(Word)",
         "$(Maybe) &gt; 1",
-        // A NaN spelling is no empty string, nor the word `abc`, so MSBuild
-        // reaches the error.
         "'NaN' != '' And 1 &lt; abc",
         "'NaN' != 'abc' And 1 &lt; abc",
-        // MSBuild may reach the error past an operand the walk cannot evaluate:
-        // an unknown function, a `$(MSBuildToolsVersion)` equality (MSBuild
-        // reads its `Current` as Visual Studio's version beside a number), or
-        // a comparison that reads the file system.
         "$([System.String]::Unknown()) == '' And 1 &lt; abc",
         "'$(MSBuildToolsVersion)' == '18' And 1 &lt; abc",
         "'Current' != '18' And $([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'flag')) &gt; 1",
-        // A property function MSBuild throws on, on certain values: an indexer
-        // out of range, a malformed version (MSB4184), wherever it sits in the
-        // chain MSBuild evaluates (#1009).
         "'$(Word.Split(`;`)[3])' == ''",
         "'$(Word[5])' == '' And false",
         "$([MSBuild]::VersionGreaterThan('$(Word)', '1.0'))",
         "'a' == 'a' And $([MSBuild]::VersionLessThan('$(Word)', '1.0'))",
-        // One the walk does not model, on certain values, which MSBuild throws
-        // on: a Possible site, before the operand that decides the condition.
         "'$(Word.Substring(5))' == '' And false",
         "!('$(Word.Substring(5))' == '') Or true",
-    ];
-    // Ill typed exactly where `Exists` resolves against the project's
-    // directory, which holds `flag`, or exactly where it resolves against the
-    // imported file's, which does not: each position's `Exists` directory,
-    // graded in the imported context.
-    let by_directory = [
+        // Ill typed exactly where `Exists` resolves against one of the project's
+        // directory, which holds `flag`, and the imported file's, which does not.
         "Exists('flag') And 1 &lt; abc",
         "!Exists('flag') And 1 &lt; abc",
-    ];
-    let legal = [
+        // Legal, or stopping before the operand that is not.
         "'a' == 'a'",
         "'a' == 'b'",
         "false and 1 &lt; abc",
         UNDECIDED_TRUE,
-        // NaN equals nothing, and a number with a NUL after it is that
-        // number, so MSBuild stops before the illegal operand.
         "'NaN' == 'NaN' And 1 &lt; abc And '$(Shaky)' == ''",
         "'1%00' != '1' And 1 &lt; abc And '$(Shaky)' == ''",
         "'$(MSBuildToolsVersion)' != '18' And 1 &lt; abc And '$(Shaky)' == ''",
-        // Equality compares no versions: `Current` is no `18.0.0`.
         "'$(MSBuildToolsVersion)' == '18.0.0' And 1 &lt; abc",
         "'-0.1' &lt; '0.0.0' And 1 &lt; abc And '$(Shaky)' == ''",
-    ];
-    // MSBuild evaluates a condition left to right and stops at the operand
-    // that decides it. The first throws on a certain operand before one the
-    // walk is not sure of, however that one decides: a rejection as certain as
-    // the condition's reach. The second throws on the value the walk holds for
-    // `Shaky` (`1`, no boolean) and on MSBuild's.
-    let reaches_uncertain = ["1 &lt; abc Or $(Maybe) == 'x'", "$(Shaky) Or true"];
-    // Each of these reaches `Shaky` (`1`, then `abc` under a gate the walk
-    // cannot decide, so the walk holds a legal value it is not sure of) where
-    // it throws on MSBuild's value, however a later operand decides. MSBuild
-    // rejects the project; the walk does not yet judge a condition legal on
-    // the values it holds (#1009), so it commits. Pinned where nothing else is
-    // in doubt, so that judging them shows here.
-    let legal_on_held_values = [
+        // Reaching `Shaky`, `1` and then `abc` under a gate the walk cannot decide.
+        "1 &lt; abc Or $(Maybe) == 'x'",
+        "$(Shaky) Or true",
         "$(Shaky) &gt; 2 And false",
         "$(Shaky) &gt; 2 Or true",
         "false Or ($(Shaky) &gt; 2 And 'a' == 'b')",
         "!($(Shaky) &gt; 2) Or true",
-    ];
-    // A property function MSBuild throws on, held (`Maybe` unset) and real
-    // (`abc`) alike, which the walk does not model: it knows nothing of what
-    // the function does on any value, so it withdraws, though it holds no
-    // value of `Maybe` (#1352).
-    let unmodelled_throwing_call = ["$(Maybe.Substring(5)) == ''"];
-    let not_yet_judged: Vec<&str> = legal_on_held_values.to_vec();
-    // ... and each of these stops before it, so MSBuild never reads it.
-    let stops_before_uncertain = [
+        "$(Maybe.Substring(5)) == ''",
+        // Stopping before it.
         "false And $(Shaky) &gt; 2",
         "true Or $(Shaky) &gt; 2",
         "('a' == 'b' And $(Shaky)) Or 'a' == 'a'",
@@ -2291,119 +2149,39 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
         "true Or $([MSBuild]::VersionGreaterThan('$(Word)', '1.0'))",
         "false And '$(Word.Substring(5))' == ''",
     ];
-    // `(template, never)`: `{c}` is the condition, and `never` says MSBuild
-    // evaluates it in no build, the walk deciding every gate that says so.
-    let positions: &[(&str, bool)] = &[
-        (
-            "<PropertyGroup><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
-            false,
-        ),
-        (
-            "<PropertyGroup Condition=\"{c}\"><Alpha>x</Alpha></PropertyGroup>",
-            false,
-        ),
-        (
-            "<PropertyGroup Condition=\"false\"><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
-            true,
-        ),
-        (
-            "<PropertyGroup Condition=\"UNDECIDED_TRUE\"><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
-            false,
-        ),
-        (
-            "<PropertyGroup Condition=\"UNDECIDED_FALSE\"><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
-            false,
-        ),
-        (
-            "<Import Project=\"there.props\" Condition=\"{c}\" />",
-            false,
-        ),
-        (
-            "<ImportGroup Condition=\"{c}\"><Import Project=\"there.props\" /></ImportGroup>",
-            false,
-        ),
-        (
-            "<ImportGroup Condition=\"false\"><Import Project=\"there.props\" Condition=\"{c}\" /></ImportGroup>",
-            true,
-        ),
-        (
-            "<ImportGroup Condition=\"UNDECIDED_TRUE\"><Import Project=\"there.props\" Condition=\"{c}\" /></ImportGroup>",
-            false,
-        ),
-        (
-            "<Choose><When Condition=\"{c}\"><PropertyGroup><Alpha>x</Alpha></PropertyGroup></When></Choose>",
-            false,
-        ),
-        (
-            "<Choose><When Condition=\"true\" /><When Condition=\"{c}\" /></Choose>",
-            true,
-        ),
-        (
-            "<Choose><When Condition=\"UNDECIDED_FALSE\" /><When Condition=\"{c}\" /></Choose>",
-            false,
-        ),
-        (
-            "<Choose><When Condition=\"false\"><PropertyGroup><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup></When>\
+    // `{c}` is the condition.
+    let positions = [
+        "<PropertyGroup><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
+        "<PropertyGroup Condition=\"{c}\"><Alpha>x</Alpha></PropertyGroup>",
+        "<PropertyGroup Condition=\"false\"><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
+        "<PropertyGroup Condition=\"UNDECIDED_TRUE\"><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
+        "<PropertyGroup Condition=\"UNDECIDED_FALSE\"><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup>",
+        "<Import Project=\"there.props\" Condition=\"{c}\" />",
+        "<ImportGroup Condition=\"{c}\"><Import Project=\"there.props\" /></ImportGroup>",
+        "<ImportGroup Condition=\"false\"><Import Project=\"there.props\" Condition=\"{c}\" /></ImportGroup>",
+        "<ImportGroup Condition=\"UNDECIDED_TRUE\"><Import Project=\"there.props\" Condition=\"{c}\" /></ImportGroup>",
+        "<Choose><When Condition=\"{c}\"><PropertyGroup><Alpha>x</Alpha></PropertyGroup></When></Choose>",
+        "<Choose><When Condition=\"true\" /><When Condition=\"{c}\" /></Choose>",
+        "<Choose><When Condition=\"UNDECIDED_FALSE\" /><When Condition=\"{c}\" /></Choose>",
+        "<Choose><When Condition=\"false\"><PropertyGroup><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup></When>\
              <Otherwise><PropertyGroup><Alpha>y</Alpha></PropertyGroup></Otherwise></Choose>",
-            true,
-        ),
-        (
-            "<Choose><When Condition=\"false\" /><Otherwise><PropertyGroup><Alpha Condition=\"{c}\">x</Alpha>\
+        "<Choose><When Condition=\"false\" /><Otherwise><PropertyGroup><Alpha Condition=\"{c}\">x</Alpha>\
              </PropertyGroup></Otherwise></Choose>",
-            false,
-        ),
-        (
-            "<Choose><When Condition=\"UNDECIDED_TRUE\" /><Otherwise><ItemGroup><I Include=\"x\" Condition=\"{c}\" />\
+        "<Choose><When Condition=\"UNDECIDED_TRUE\" /><Otherwise><ItemGroup><I Include=\"x\" Condition=\"{c}\" />\
              </ItemGroup></Otherwise></Choose>",
-            false,
-        ),
-        (
-            "<ItemGroup Condition=\"{c}\"><I Include=\"x\" /></ItemGroup>",
-            false,
-        ),
-        (
-            "<ItemGroup Condition=\"false\"><I Include=\"x\" Condition=\"{c}\" /></ItemGroup>",
-            false,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\" Condition=\"false\"><M Condition=\"{c}\">m</M></I></ItemGroup>",
-            false,
-        ),
-        (
-            "<ItemGroup><I Update=\"x\"><M Condition=\"{c}\">m</M></I></ItemGroup>",
-            false,
-        ),
-        // Metadata evaluated item by item, for no item and for one.
-        (
-            "<ItemGroup><I Include=\"$(Missing)\"><O Condition=\"'%(Identity)' != ''\">o</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
-            false,
-        ),
-        (
-            "<ItemGroup><I Include=\"x\"><O Condition=\"'%(Identity)' != ''\">o</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
-            false,
-        ),
-        ("<ItemDefinitionGroup Condition=\"{c}\" />", false),
-        (
-            "<ItemDefinitionGroup Condition=\"false\"><I Condition=\"{c}\" /></ItemDefinitionGroup>",
-            true,
-        ),
-        (
-            "<ItemDefinitionGroup><I Condition=\"false\"><M Condition=\"{c}\">m</M></I></ItemDefinitionGroup>",
-            true,
-        ),
-        (
-            "<ItemDefinitionGroup><I><M Condition=\"{c}\">m</M></I></ItemDefinitionGroup>",
-            false,
-        ),
-        (
-            "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Condition=\"{c}\" />",
-            false,
-        ),
-        ("<Target Name=\"T\" Condition=\"{c}\" />", true),
-        (
-            "<Target Name=\"T\"><PropertyGroup><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup></Target>",
-            true,
-        ),
+        "<ItemGroup Condition=\"{c}\"><I Include=\"x\" /></ItemGroup>",
+        "<ItemGroup Condition=\"false\"><I Include=\"x\" Condition=\"{c}\" /></ItemGroup>",
+        "<ItemGroup><I Include=\"x\" Condition=\"false\"><M Condition=\"{c}\">m</M></I></ItemGroup>",
+        "<ItemGroup><I Update=\"x\"><M Condition=\"{c}\">m</M></I></ItemGroup>",
+        "<ItemGroup><I Include=\"$(Missing)\"><O Condition=\"'%(Identity)' != ''\">o</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
+        "<ItemGroup><I Include=\"x\"><O Condition=\"'%(Identity)' != ''\">o</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
+        "<ItemDefinitionGroup Condition=\"{c}\" />",
+        "<ItemDefinitionGroup Condition=\"false\"><I Condition=\"{c}\" /></ItemDefinitionGroup>",
+        "<ItemDefinitionGroup><I Condition=\"false\"><M Condition=\"{c}\">m</M></I></ItemDefinitionGroup>",
+        "<ItemDefinitionGroup><I><M Condition=\"{c}\">m</M></I></ItemDefinitionGroup>",
+        "<UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Condition=\"{c}\" />",
+        "<Target Name=\"T\" Condition=\"{c}\" />",
+        "<Target Name=\"T\"><PropertyGroup><Alpha Condition=\"{c}\">x</Alpha></PropertyGroup></Target>",
     ];
     #[derive(Clone, Copy, PartialEq)]
     enum Context {
@@ -2429,21 +2207,10 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
     let names: Vec<String> = ["Alpha", "Beta", "Gamma", "Delta"]
         .map(String::from)
         .to_vec();
-    let (mut rejected, mut committed, mut certain, mut possible) = (0usize, 0, 0, 0);
-    let mut design_time_only = 0usize;
-    let mut short_circuit_checked = 0usize;
-    let mut not_yet_judged_pinned = 0usize;
-    let conditions = by_syntax
+    let (mut rejected, mut committed) = (0usize, 0usize);
+    for (condition, template) in conditions
         .iter()
-        .chain(&by_value)
-        .chain(&by_directory)
-        .chain(&legal)
-        .chain(&reaches_uncertain)
-        .chain(&not_yet_judged)
-        .chain(&unmodelled_throwing_call)
-        .chain(&stops_before_uncertain);
-    for (condition, &(template, never)) in
-        conditions.flat_map(|c| positions.iter().map(move |p| (c, p)))
+        .flat_map(|c| positions.iter().map(move |p| (c, p)))
     {
         for context in [
             Context::Plain,
@@ -2486,212 +2253,65 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
                 None,
             )
             .expect("well-formed");
-            let ours: Vec<(&String, String)> = names
-                .iter()
-                .filter_map(|name| match parsed.property(name) {
-                    PropertyRead::Unset => Some((name, String::new())),
-                    read => read.value().map(|v| (name, v.to_owned())),
-                })
-                .collect();
-            let describe = || {
-                format!(
-                    "--- xml ---\n{xml}--- sub/inner.props ---\n{inner}\n{:#?}",
-                    parsed.rejection
-                )
-            };
-            match parsed.rejection.as_ref().map(|r| r.certainty) {
-                Some(RejectionCertainty::Certain) => certain += 1,
-                Some(RejectionCertainty::Possible) => possible += 1,
-                None => {}
-            }
-            let both = oracle.project_both(&xml, &names, Some(&project_path), &[]);
-            design_time_only += usize::from(both.design_time_only_rejects());
-            let evaluates_at_design_time = both.design_time.is_some();
-            if !evaluates_at_design_time {
-                rejected += 1;
-                if not_yet_judged.contains(condition) {
-                    // Today's verdict (#1009): no site, so the walk commits.
-                    if context == Context::Plain && !template.contains("UNDECIDED") {
-                        assert_eq!(
-                            parsed.rejection,
-                            None,
-                            "a condition the walk does not yet judge is judged now: \
-                             update the pin (#1009)\n{}",
-                            describe()
-                        );
-                        not_yet_judged_pinned += 1;
-                    }
-                }
-            }
-            assert!(
-                !evaluates_at_design_time
-                    || parsed.rejection.as_ref().map(|r| r.certainty)
-                        != Some(RejectionCertainty::Certain),
-                "certain-implies-exact violated: we claim MSBuild rejects this project, and \
-                 it evaluates it\n{}",
-                describe()
-            );
+            let describe = || format!("--- xml ---\n{xml}--- sub/inner.props ---\n{inner}");
             // Out of domain where a build rejects the project.
-            let Some(theirs) = both.build else {
+            let Some(theirs) = oracle.project(&xml, &names, Some(&project_path), &[]) else {
+                rejected += 1;
                 continue;
             };
-            for (name, value) in &ours {
+            assert_eq!(parsed.rejection, None, "{}", describe());
+            assert_eq!(
+                parsed.property("Gamma"),
+                PropertyRead::Value("g".to_owned()),
+                "{}",
+                describe()
+            );
+            for name in &names {
+                let ours = match parsed.property(name) {
+                    PropertyRead::Value(value) => value,
+                    PropertyRead::Unset => String::new(),
+                    PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => continue,
+                };
                 committed += 1;
                 assert_eq!(
-                    Some(value),
-                    theirs.get(*name),
+                    Some(&ours),
+                    theirs.get(name),
                     "certain-implies-exact violated for {name}\n{}",
                     describe()
                 );
             }
-            // Nothing the walk cannot decide stands between the condition and
-            // a position MSBuild never evaluates: no doubt to withdraw for.
-            let decided = context != Context::AfterHiddenContent
-                && !condition.contains("Maybe")
-                && !condition.contains("Shaky")
-                && !condition.contains('É');
-            if never && decided && evaluates_at_design_time {
-                assert_eq!(
-                    parsed.rejection,
-                    None,
-                    "MSBuild never evaluates the condition\n{}",
-                    describe()
-                );
-            }
-            // An operand MSBuild never reaches is no cause to withdraw: where
-            // nothing else the walk cannot decide is in play, the condition
-            // cannot throw.
-            if evaluates_at_design_time
-                && stops_before_uncertain.contains(condition)
-                && context != Context::AfterHiddenContent
-                && !template.contains("UNDECIDED")
-            {
-                assert_eq!(
-                    parsed.rejection,
-                    None,
-                    "MSBuild stops before the operand the walk is not sure of\n{}",
-                    describe()
-                );
-                short_circuit_checked += 1;
-            }
         }
     }
-    assert!(
-        short_circuit_checked >= 50,
-        "only {short_circuit_checked} short-circuited cases checked"
-    );
-    assert!(
-        not_yet_judged_pinned >= 20,
-        "only {not_yet_judged_pinned} cases pinned the conditions not yet judged"
-    );
-    eprintln!(
-        "illegal conditions: {rejected} rejected by MSBuild ({design_time_only} by \
-         design-time evaluation alone); we claim {certain} rejections and allow {possible} \
-         more; {committed} values committed"
-    );
-    // Anti-vacuity: each side of the contract is exercised, the claim too.
-    assert!(certain >= 150, "only {certain} rejections claimed");
-    assert!(possible >= 50, "only {possible} rejections allowed");
+    eprintln!("conditions: {rejected} projects MSBuild rejects; {committed} values committed");
     assert!(rejected >= 200, "only {rejected} rejected");
-    assert!(committed >= 400, "only {committed} committed");
+    assert!(committed >= 1000, "only {committed} committed");
 }
 
-/// Property functions MSBuild throws on (MSB4184) in text it evaluates: a
-/// property body, an item's `Include`, Exclude and metadata, a condition, on
-/// the values the walk is certain of (#1009). Each row pins the walk's verdict
-/// (`None` for no rejection), which claims none design-time evaluation does
-/// not make; where a build evaluates the project, every value the walk commits
-/// is the build's.
-///
-/// The first two rows are #993's first route on `main`'s single world: a
-/// write that throws (`Len` holds no `8`, so the indexer is out of range), and
-/// the write that does not, whose value a later condition coerces and throws
-/// on. The third is its second route: a condition whose substitution forms
-/// an item function MSBuild cannot run, in an item's condition.
+/// Property functions MSBuild throws on (MSB4184), or would on other values, in
+/// text it evaluates: a property body, an item's `Include`, `Exclude` and
+/// metadata, a condition. Where a build evaluates the project, the walk commits
+/// the write after the text, and every value it commits is the build's.
 #[test]
-fn property_functions_msbuild_throws_on_reject_where_it_evaluates_them() {
-    use RejectionCertainty::{Certain, Possible};
-    let coerced = "<PropertyGroup Condition=\"'$(P)' == '' Or $(P)\"><Mid>m</Mid></PropertyGroup>";
-    let rows: &[(String, Option<RejectionCertainty>)] = &[
-        (
-            format!("<PropertyGroup><Len>10x</Len><P>$(Len.Split('8')[1])</P></PropertyGroup>{coerced}"),
-            Some(Certain),
-        ),
-        (
-            format!("<PropertyGroup><Len>8x</Len><P>$(Len.Split('8')[1])</P></PropertyGroup>{coerced}"),
-            Some(Certain),
-        ),
-        (
-            "<PropertyGroup><A>@</A><B>(Foo-&gt;NoSuchFunction())</B></PropertyGroup>\
-             <ItemGroup><Foo Include=\"f\" /><I Include=\"i\" Condition=\"'$(A)$(B)' == 'x'\" /></ItemGroup>"
-                .to_owned(),
-            Some(Possible),
-        ),
-        (
-            "<PropertyGroup><P>a;b</P><Q>$([MSBuild]::VersionLessThan('$(P)', '1.0'))</Q></PropertyGroup>"
-                .to_owned(),
-            Some(Certain),
-        ),
-        // Under a gate the walk cannot decide, MSBuild may take the write.
-        (
-            "<PropertyGroup><P>a;b</P><Q Condition=\"'É' == 'é'\">$(P[9])</Q></PropertyGroup>"
-                .to_owned(),
-            Some(Possible),
-        ),
-        (
-            "<PropertyGroup><P>a;b</P><Q Condition=\"'É' == 'Ê'\">$(P[9])</Q></PropertyGroup>"
-                .to_owned(),
-            Some(Possible),
-        ),
-        // Under a false gate, MSBuild never evaluates the body.
-        (
-            "<PropertyGroup><P>a;b</P><Q Condition=\"false\">$(P[9])</Q></PropertyGroup>"
-                .to_owned(),
-            None,
-        ),
-        (
-            "<PropertyGroup Condition=\"false\"><P>a;b</P><Q>$(P[9])</Q></PropertyGroup>".to_owned(),
-            None,
-        ),
-        // In range, it is a value.
-        (
-            "<PropertyGroup><P>a;b</P><Q>$(P.Split(';')[1])</Q></PropertyGroup>".to_owned(),
-            None,
-        ),
-        (
-            "<PropertyGroup><P>a;b</P></PropertyGroup><ItemGroup><I Include=\"$(P.Split(';')[3])\" /></ItemGroup>"
-                .to_owned(),
-            Some(Certain),
-        ),
-        (
-            "<PropertyGroup><P>a;b</P></PropertyGroup>\
-             <ItemGroup><I Include=\"x\" Exclude=\"$(P.Split(';')[3])\" /></ItemGroup>"
-                .to_owned(),
-            Some(Certain),
-        ),
-        (
-            "<PropertyGroup><P>a;b</P></PropertyGroup>\
-             <ItemGroup><I Include=\"x\"><M>$(P.Split(';')[3])</M></I></ItemGroup>"
-                .to_owned(),
-            Some(Certain),
-        ),
-        // MSBuild does not evaluate the function under the false condition,
-        // but a metadatum outside the no-throw grammar is a possible rejection
-        // whatever its condition (a malformed one throws there): a documented
-        // over-decline (#1253).
-        (
-            "<PropertyGroup><P>a;b</P></PropertyGroup>\
-             <ItemGroup><I Include=\"x\"><M Condition=\"false\">$(P.Split(';')[3])</M></I></ItemGroup>"
-                .to_owned(),
-            Some(Possible),
-        ),
-        // A function the walk does not model, which MSBuild throws on, in a
-        // condition: a Possible site.
-        (
-            "<PropertyGroup><P>abc</P><Q Condition=\"'$(P.Substring(5))' == ''\">q</Q></PropertyGroup>"
-                .to_owned(),
-            Some(Possible),
-        ),
+fn property_functions_msbuild_may_throw_on_cost_no_other_write() {
+    let rows = [
+        "<PropertyGroup><A>@</A><B>(Foo-&gt;NoSuchFunction())</B></PropertyGroup>\
+             <ItemGroup><Foo Include=\"f\" /><I Include=\"i\" Condition=\"'$(A)$(B)' == 'x'\" /></ItemGroup>",
+        "<PropertyGroup><P>a;b</P><Q>$([MSBuild]::VersionLessThan('$(P)', '1.0'))</Q></PropertyGroup>",
+        "<PropertyGroup><P>a;b</P><Q Condition=\"'É' == 'é'\">$(P[9])</Q></PropertyGroup>",
+        "<PropertyGroup><P>a;b</P><Q Condition=\"'É' == 'Ê'\">$(P[9])</Q></PropertyGroup>",
+        "<PropertyGroup><P>a;b</P><Q Condition=\"false\">$(P[9])</Q></PropertyGroup>",
+        "<PropertyGroup Condition=\"false\"><P>a;b</P><Q>$(P[9])</Q></PropertyGroup>",
+        "<PropertyGroup><P>a;b</P><Q>$(P.Split(';')[1])</Q></PropertyGroup>",
+        "<PropertyGroup><P>a;b</P></PropertyGroup><ItemGroup><I Include=\"$(P.Split(';')[3])\" /></ItemGroup>",
+        "<PropertyGroup><P>a;b</P></PropertyGroup>\
+             <ItemGroup><I Include=\"x\" Exclude=\"$(P.Split(';')[3])\" /></ItemGroup>",
+        "<PropertyGroup><P>a;b</P></PropertyGroup>\
+             <ItemGroup><I Include=\"x\"><M>$(P.Split(';')[3])</M></I></ItemGroup>",
+        "<PropertyGroup><P>a;b</P></PropertyGroup>\
+             <ItemGroup><I Include=\"x\"><M Condition=\"false\">$(P.Split(';')[3])</M></I></ItemGroup>",
+        "<PropertyGroup><P>abc</P><Q Condition=\"'$(P.Substring(5))' == ''\">q</Q></PropertyGroup>",
+        "<PropertyGroup><P>abc</P><Q>$(P.Substring(5))</Q></PropertyGroup>",
+        "<PropertyGroup><P>abc</P><Q>$(P.Substring(1))</Q></PropertyGroup>",
     ];
     let mut oracle = Oracle::spawn();
     let tmp = TempDir::new().unwrap();
@@ -2700,73 +2320,22 @@ fn property_functions_msbuild_throws_on_reject_where_it_evaluates_them() {
     let names: Vec<String> = ["Len", "P", "Q", "A", "B", "Mid", "After"]
         .map(String::from)
         .to_vec();
-    for (body, expected) in rows {
+    let mut evaluated = 0usize;
+    for body in rows {
         let xml = format!(
             "<Project>\n  {body}\n  <PropertyGroup><After>ok</After></PropertyGroup>\n</Project>\n"
         );
-        std::fs::write(&project_path, &xml).unwrap();
-        let parsed = parse_fsproj_with_imports(
-            &borzoi_msbuild::ProjectFile::buffer(&project_path, &xml)
-                .expect("a project path spelt as its full path"),
-            &HashMap::new(),
-            &common::oracle_environment(),
-            None,
-            None,
-        )
-        .expect("well-formed");
-        let describe = || format!("--- xml ---\n{xml}\n{:#?}", parsed.rejection);
-        assert_eq!(
-            parsed.rejection.as_ref().map(|r| r.certainty),
-            *expected,
-            "{}",
-            describe()
-        );
-        let ours: Vec<(&String, String)> = names
-            .iter()
-            .filter_map(|name| match parsed.property(name) {
-                PropertyRead::Unset => Some((name, String::new())),
-                read => read.value().map(|v| (name, v.to_owned())),
-            })
-            .collect();
-        let both = oracle.project_both(&xml, &names, Some(&project_path), &[]);
-        assert!(
-            both.design_time.is_none() || *expected != Some(Certain),
-            "the walk claims MSBuild rejects this project, and it evaluates it\n{}",
-            describe()
-        );
+        let committed = check_imports_at_project(&mut oracle, &xml, &names, &project_path);
         // Out of domain where a build rejects the project.
-        for (name, value) in both.build.iter().flat_map(|_| &ours) {
-            assert_eq!(
-                Some(value),
-                both.build.as_ref().and_then(|theirs| theirs.get(*name)),
-                "{name}\n{}",
-                describe()
-            );
+        if oracle
+            .project(&xml, &names, Some(&project_path), &[])
+            .is_some()
+        {
+            evaluated += 1;
+            assert!(committed.iter().any(|name| name == "After"), "{xml}");
         }
     }
-    // The same function in a body is a refused write, and no site yet:
-    // MSBuild rejects the project, and the walk commits (#1094). Pinned, so
-    // that judging it shows here.
-    let body = "<PropertyGroup><P>abc</P><Q>$(P.Substring(5))</Q></PropertyGroup>";
-    let xml = format!(
-        "<Project>\n  {body}\n  <PropertyGroup><After>ok</After></PropertyGroup>\n</Project>\n"
-    );
-    std::fs::write(&project_path, &xml).unwrap();
-    let parsed = parse_fsproj_with_imports(
-        &borzoi_msbuild::ProjectFile::buffer(&project_path, &xml)
-            .expect("a project path spelt as its full path"),
-        &HashMap::new(),
-        &common::oracle_environment(),
-        None,
-        None,
-    )
-    .expect("well-formed");
-    let both = oracle.project_both(&xml, &names, Some(&project_path), &[]);
-    assert!(both.design_time.is_none(), "MSBuild evaluates\n{xml}");
-    assert_eq!(
-        parsed.rejection, None,
-        "an unmodelled body is judged now: update the pin (#1094)\n{xml}"
-    );
+    assert!(evaluated >= 4, "only {evaluated} evaluated");
 }
 
 /// Constructs MSBuild refuses when it loads the file holding them (#888): a
@@ -3014,51 +2583,6 @@ fn load_time_errors_reject_exactly_where_msbuild_loads_them() {
     assert!(evaluated >= 300, "only {evaluated} evaluated");
     assert!(committed >= 1000, "only {committed} committed");
 }
-
-/// The loader-schema cases MSBuild evaluates and the walk withdraws, as
-/// metadata outside the grammar of text that cannot throw (#1253): a
-/// metadatum holding an element the walk does not read as MSBuild does
-/// (a prefixed one), one whose text holds a literal `@`, and an item or
-/// definition declaring a namespace, which MSBuild reads as a metadatum and
-/// the walk does not read (on a `Remove` too, which builds no metadata).
-const LOADER_METADATA_OVER_DECLINES: [&str; 36] = [
-    r#"<ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"<ItemGroup><I Include="x" xmlns=""></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Include="x" xmlns=""></I></ItemGroup>"#,
-    r#"<ItemGroup><I Include="x"><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Include="x"><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemGroup>"#,
-    r#"<ItemGroup><I Include="x"><M>m@<x />(I)</M></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Include="x"><M>m@<x />(I)</M></I></ItemGroup>"#,
-    r#"<ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"<ItemGroup><I Remove="x" xmlns=""></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Remove="x" xmlns=""></I></ItemGroup>"#,
-    r#"<ItemGroup><I Update="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Update="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"<ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
-    r#"<ItemGroup Condition="false"><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup Condition="false"><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"<ItemGroup Condition="false"><I Remove="x" xmlns=""></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup Condition="false"><I Remove="x" xmlns=""></I></ItemGroup>"#,
-    r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
-    r#"(imported) <Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
-    r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns=""></I></ItemGroup></When></Choose>"#,
-    r#"(imported) <Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns=""></I></ItemGroup></When></Choose>"#,
-    r#"<ItemGroup><I Remove="@(J); @(K)" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Remove="@(J); @(K)" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
-    r#"<ItemGroup><I Remove="@(J); @(K)" xmlns=""></I></ItemGroup>"#,
-    r#"(imported) <ItemGroup><I Remove="@(J); @(K)" xmlns=""></I></ItemGroup>"#,
-    r#"<ItemDefinitionGroup><I xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemDefinitionGroup>"#,
-    r#"(imported) <ItemDefinitionGroup><I xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemDefinitionGroup>"#,
-    r#"<ItemDefinitionGroup><I xmlns=""></I></ItemDefinitionGroup>"#,
-    r#"(imported) <ItemDefinitionGroup><I xmlns=""></I></ItemDefinitionGroup>"#,
-    r#"<ItemDefinitionGroup><I><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemDefinitionGroup>"#,
-    r#"(imported) <ItemDefinitionGroup><I><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemDefinitionGroup>"#,
-    r#"<ItemDefinitionGroup><I><M>m@<x />(I)</M></I></ItemDefinitionGroup>"#,
-    r#"(imported) <ItemDefinitionGroup><I><M>m@<x />(I)</M></I></ItemDefinitionGroup>"#,
-];
 
 /// MSBuild's loader schema (#917), from tables rather than hand-picked
 /// cases: every element `ProjectParser` parses, each given every attribute of
@@ -3330,7 +2854,6 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
     let (mut rejected, mut certain, mut possible, mut evaluated) = (0usize, 0, 0, 0);
     let mut design_time_only = 0usize;
     let mut failures: Vec<String> = Vec::new();
-    let mut over_declined: Vec<String> = Vec::new();
     // Each case in the project, and in a file it imports.
     for (site, imported) in cases.iter().flat_map(|site| [(site, false), (site, true)]) {
         let at = if imported {
@@ -3391,12 +2914,6 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
             // The walk's rejections are design-time evaluation's.
         } else if claimed {
             failures.push(format!("MSBuild evaluates, we claim {verdict}: {site}"));
-        } else if let Some(rejection) = &parsed.rejection {
-            if matches!(rejection.cause, RejectionCause::UnjudgedMetadata { .. }) {
-                over_declined.push(site.clone());
-            } else {
-                failures.push(format!("MSBuild evaluates, we withdraw {verdict}: {site}"));
-            }
         }
         for (name, value) in &ours {
             if Some(value) != theirs.get(*name) {
@@ -3413,10 +2930,6 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
         failures.len(),
         2 * cases.len(),
         failures.join("\n")
-    );
-    assert_eq!(
-        over_declined, LOADER_METADATA_OVER_DECLINES,
-        "the metadata MSBuild evaluates and the walk withdraws"
     );
     eprintln!(
         "loader schema: {} cases; {rejected} rejected by MSBuild ({design_time_only} \

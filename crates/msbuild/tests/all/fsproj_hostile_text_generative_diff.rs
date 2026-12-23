@@ -19,7 +19,8 @@
 //! one answers alike. Many of them MSBuild rejects, which is out of domain
 //! (`crates/msbuild/AGENTS.md`): they are counted, and nothing the walk says of
 //! them is graded. What is claimed is that where MSBuild evaluates the project,
-//! each value the walk commits is MSBuild's.
+//! each value the walk commits is MSBuild's, and the walk does not claim MSBuild
+//! rejects it.
 //!
 //! Not claimed: how often the walk commits a value the generated piece decides
 //! (`gate_axis_agreement_grid` has what it must commit); how a certain define
@@ -642,6 +643,9 @@ fn sweep(seed: u64, cases: usize) -> Tally {
         )
         .expect("well-formed");
         let mut wrong = Vec::new();
+        if let Some(rejection) = &parsed.rejection {
+            wrong.push(format!("we claim MSBuild rejects it: {rejection:?}"));
+        }
         for name in GRADED {
             let ours = match parsed.property(name) {
                 PropertyRead::Value(value) => Some(value),
