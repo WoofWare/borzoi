@@ -260,3 +260,18 @@ fn a_declaration_after_a_recovery_records_nothing() {
         receivers(&inferred)
     );
 }
+
+#[test]
+fn a_lambda_in_a_tuple_with_a_trailing_comma_has_none() {
+    // FCS recovers `(…, 1,)` with a third, error element, so the tuple's
+    // arity is not the pattern's or the parameter's: it checks each element
+    // against a fresh type, and `s` is unknown at the dot. Our tree holds two
+    // elements, which would type `s` from the expected pair.
+    let src = "module M\nlet (g: string -> int, b) = ((fun s -> s.), 1,)\n";
+    assert_eq!(receiver_at(src, "s."), None);
+    let src = "module M\nlet two (f: string -> int, n: int) = n\nlet r = two ((fun s -> s.), 1,)\n";
+    assert_eq!(receiver_at(src, "s."), None);
+    // Control: the well-formed pair types `s` from the annotation.
+    let src = "module M\nlet (g: string -> int, b) = ((fun s -> s.), 1)\n";
+    assert_eq!(receiver_at(src, "s.").as_deref(), Some(STRING));
+}

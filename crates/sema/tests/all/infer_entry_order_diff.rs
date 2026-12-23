@@ -1894,8 +1894,9 @@ impl Context {
     /// Whether the context itself keeps the prefix faithful where FCS accepts
     /// the case, so that a [`Claim::Decided`] form in it is followed by a
     /// faithful prefix: an operator's or a conversion's operand is decided
-    /// by a signature inference may not read at the form's type, and a
-    /// statement's relation to `unit` is one inference drops. A body under a
+    /// by a signature inference may not read at the form's type. A statement's
+    /// relation to `unit` is decided, and keeps the prefix where it fails
+    /// between ground types (FCS warns). A body under a
     /// return annotation has nothing after it.
     fn holds_the_prefix(self) -> bool {
         match self {
@@ -1910,11 +1911,9 @@ impl Context {
             | Context::Scrutinee
             | Context::Receiver
             | Context::CaseField
-            | Context::SharesP => true,
-            Context::Operand
-            | Context::ConvertOperand
             | Context::Statement
-            | Context::Annotated => false,
+            | Context::SharesP => true,
+            Context::Operand | Context::ConvertOperand | Context::Annotated => false,
         }
     }
 }
