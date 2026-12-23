@@ -33,6 +33,7 @@ mod element_contents_diff;
 mod escaping_diff;
 mod fsc_args_oracle_calibration;
 mod fsc_args_slash_lines_diff;
+mod fsc_defines_grid;
 mod fsc_name_census;
 mod fsc_parameter_register;
 mod fsproj_assembly_name_perturbation_diff;
