@@ -31,7 +31,8 @@ pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
 /// come; a failure consumes it, killing the child. So no request is asked
 /// of a child that failed, and every response `ask` returns is the one the
 /// child wrote to that request, however late it came. The child is killed
-/// on drop. Killing rests on the crate's reaping precondition (#1462).
+/// on drop. Killing rests on the crate's reaping preconditions (its docs'
+/// **Reaping**).
 pub struct ResidentChild {
     child: Child,
     requests: Sender<Vec<u8>>,

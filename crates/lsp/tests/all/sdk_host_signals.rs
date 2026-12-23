@@ -337,3 +337,129 @@ fn each_state_reaches_the_process_started() {
         },
     );
 }
+
+/// One LSP message, framed for the wire.
+fn lsp_message(body: &serde_json::Value) -> Vec<u8> {
+    let body = body.to_string();
+    format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+/// Every message in `wire`, the server's framed output.
+fn lsp_messages(wire: &[u8]) -> Vec<serde_json::Value> {
+    let mut messages = Vec::new();
+    let mut rest = wire;
+    while let Some(at) = rest.windows(4).position(|w| w == b"\r\n\r\n") {
+        let header = std::str::from_utf8(&rest[..at]).unwrap();
+        let length: usize = header
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .expect("a Content-Length header")
+            .trim()
+            .parse()
+            .unwrap();
+        let body = &rest[at + 4..at + 4 + length];
+        messages.push(serde_json::from_slice(body).unwrap());
+        rest = &rest[at + 4 + length..];
+    }
+    messages
+}
+
+/// The diagnostics' messages the `borzoi` server, started with `state`,
+/// publishes for an SDK-style project opened in a whole session on its
+/// standard input, the project's SDK in a synthetic install of the
+/// devshell's hostfxr, which SDK discovery's cross-check asks in a helper
+/// child. Every list it publishes for the project, in order.
+fn published_for_an_sdk_project(state: SignalState) -> Result<Vec<Vec<String>>, String> {
+    let (_dir, scratch) = scratch();
+    let root = scratch.join("dotnet");
+    let sdk = root.join("sdk/10.0.100/Sdks/Microsoft.NET.Sdk/Sdk");
+    std::fs::create_dir_all(&sdk).unwrap();
+    borzoi_msbuild::test_support::install_host_sdk_of(&sdk);
+    crate::common::hostfxr::host(&root);
+    std::fs::write(sdk.join("Sdk.props"), "<Project />").unwrap();
+    std::fs::write(sdk.join("Sdk.targets"), "<Project />").unwrap();
+    let dir = scratch.join("App");
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("App.fsproj");
+    let text = "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+                <ItemGroup><Compile Include=\"A.fs\" /></ItemGroup>\n\
+                </Project>\n";
+    std::fs::write(&project, text).unwrap();
+    std::fs::write(dir.join("A.fs"), "module A\n").unwrap();
+    let uri = url::Url::from_file_path(&project).unwrap().to_string();
+    let root_uri = url::Url::from_directory_path(&dir).unwrap().to_string();
+    let session: Vec<u8> = [
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"processId": null, "rootUri": root_uri, "capabilities": {}}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "languageId": "xml", "version": 1, "text": text}}}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "exit", "params": null}),
+    ]
+    .iter()
+    .flat_map(lsp_message)
+    .collect();
+    let mut cmd = Command::new(crate::common::hostfxr::helper());
+    cmd.env("DOTNET_ROOT", &root).current_dir(&dir);
+    let output = BoundedCommand::new(imposing(cmd, state))
+        .stdin_bytes(session)
+        .timeout(RUN)
+        .run()
+        .map_err(|failure| failure.to_string())?;
+    let published = lsp_messages(&output.stdout)
+        .into_iter()
+        .filter(|message| {
+            message["method"] == "textDocument/publishDiagnostics"
+                && message["params"]["uri"] == uri.as_str()
+        })
+        .map(|message| {
+            message["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["message"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .collect();
+    Ok(published)
+}
+
+/// The server puts `SIGCHLD` at its default disposition as it starts, so a
+/// server started with it ignored, which `borzoi_spawn` refuses to start
+/// children under, still asks hostfxr in its helper child: the SDK-style
+/// project it is shown gets the diagnostics a server started with the
+/// default does, which rest on that child's answer.
+#[test]
+fn a_server_started_with_sigchld_ignored_still_runs_its_children() {
+    let default = SignalState {
+        alarm: Inherited {
+            ignored: false,
+            blocked: false,
+        },
+        child: Inherited {
+            ignored: false,
+            blocked: false,
+        },
+    };
+    let ignored = SignalState {
+        child: Inherited {
+            ignored: true,
+            blocked: false,
+        },
+        ..default
+    };
+    let expected = published_for_an_sdk_project(default);
+    // The pick is confirmed, so the project's SDK resolves: nothing says
+    // its resolution was declined, as a server whose helper gave no answer
+    // would.
+    assert!(
+        expected.as_ref().is_ok_and(|lists| !lists.is_empty()
+            && lists
+                .iter()
+                .flatten()
+                .all(|m| !m.contains("resolution declined"))),
+        "{expected:?}"
+    );
+    assert_eq!(published_for_an_sdk_project(ignored), expected);
+}

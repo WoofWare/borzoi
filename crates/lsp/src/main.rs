@@ -16,6 +16,11 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     // alone and exits.
     #[cfg(unix)]
     hostfxr_helper::run_if_asked();
+    // Before any thread exists to start a child: `borzoi_spawn` refuses to
+    // start one where `SIGCHLD` is ignored, and a server started so would
+    // otherwise start none.
+    #[cfg(unix)]
+    default_sigchld()?;
     // Held until the end of `main`; on drop it flushes buffered spans. A no-op
     // unless built with `--features otel`.
     let _telemetry = borzoi::telemetry::init();
@@ -29,6 +34,31 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .spawn(serve)?
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Put `SIGCHLD` at its default disposition, without `SA_NOCLDWAIT`, so that
+/// this process's exited children wait to be reaped, as `borzoi_spawn` needs:
+/// `exec` keeps an ignored disposition, so a server can be started with one.
+/// A blocked `SIGCHLD` is left blocked, as it changes no wait.
+#[cfg(unix)]
+fn default_sigchld() -> Result<(), Box<dyn Error + Send + Sync>> {
+    // SAFETY: `sigaction` is handed an action, zeroed with its handler
+    // `SIG_DFL`, no flags and its mask emptied, that outlives the call, and
+    // no previous action to write.
+    let set = unsafe {
+        let mut default: libc::sigaction = std::mem::zeroed();
+        default.sa_sigaction = libc::SIG_DFL;
+        libc::sigemptyset(&mut default.sa_mask);
+        libc::sigaction(libc::SIGCHLD, &default, std::ptr::null_mut())
+    };
+    if set != 0 {
+        return Err(format!(
+            "SIGCHLD cannot be put at its default disposition: {}",
+            std::io::Error::last_os_error()
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Initialise over stdio and run the request loop until the client exits.

@@ -63,6 +63,9 @@ pub(crate) enum RunStep {
     /// Kill the child's group and reap the child, then report it wedged
     /// after this budget.
     Wedged(Duration),
+    /// The child could not be waited for: report it lost, signalling
+    /// nothing.
+    Lost,
     /// Every collection has arrived: the run has its answer.
     Done,
 }
@@ -117,7 +120,7 @@ impl Run {
             (RunPhase::Exit, RunEvent::Started) => RunStep::Poll(Duration::ZERO),
             (RunPhase::Exit, RunEvent::Running) if left.is_zero() => RunStep::Wedged(self.budget),
             (RunPhase::Exit, RunEvent::Running) => RunStep::Poll(left.min(EXIT_POLL)),
-            (RunPhase::Exit, RunEvent::WaitFailed) => RunStep::Wedged(self.budget),
+            (RunPhase::Exit, RunEvent::WaitFailed) => RunStep::Lost,
             (RunPhase::Exit, RunEvent::Exited) => RunStep::Collect(Collection::Stdout, left),
             (RunPhase::Collecting(_), RunEvent::Missed) => RunStep::Wedged(self.budget),
             (RunPhase::Collecting(Collection::Stdout), RunEvent::Collected)
@@ -135,7 +138,7 @@ impl Run {
         self.phase = match step {
             RunStep::Poll(_) => RunPhase::Exit,
             RunStep::Collect(collection, _) => RunPhase::Collecting(collection),
-            RunStep::Wedged(_) | RunStep::Done => RunPhase::Over,
+            RunStep::Wedged(_) | RunStep::Lost | RunStep::Done => RunPhase::Over,
         };
         step
     }
