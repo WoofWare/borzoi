@@ -297,6 +297,359 @@ fn enum_cases_commit_type_qualified() {
     );
 }
 
+/// `internal` on a signature's union, on the type or on its representation,
+/// restricts nothing within one project: the cases commit to the `.fsi`
+/// idents exactly as the un-annotated twin's do (#151).
+#[test]
+fn internal_union_cases_commit() {
+    for sig in [
+        "module Col\n\ntype Color =\n    internal\n    | Red\n    | Green\n",
+        "module Col\n\ntype internal Color =\n    | Red\n    | Green\n",
+    ] {
+        let files = [
+            ("/p/Col.fsi", sig),
+            ("/p/Col.fs", sig),
+            (
+                "/p/B.fs",
+                "module B\n\nlet u1 = Col.Color.Red\nlet u2 = Col.Green\n",
+            ),
+            ("/p/C.fs", "module C\n\nopen Col\n\nlet u3 = Red\n"),
+        ];
+        let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+        for (file, needle, ident) in [
+            (2, "Col.Color.Red", "Red"),
+            (2, "Col.Green", "Green"),
+            (3, "Red", "Red"),
+        ] {
+            assert_def_ident(
+                &proj,
+                &files,
+                res_at(&proj, &files, file, needle),
+                0,
+                ident,
+                &format!("{needle} under {sig:?}"),
+            );
+        }
+    }
+}
+
+/// A union whose representation the signature marks `internal`, beside a
+/// module of the type's name, both inside a module: the cases export as the
+/// un-annotated twin's do, committing to the `.fsi` idents. The module's
+/// `val` is a nested-module signature, which stays deferred either way.
+#[test]
+fn internal_union_beside_its_namesake_module_commits() {
+    let resolve = |repr_access: &str| {
+        let sig = format!(
+            "module Col\n\ntype Cutoff =\n{repr_access}    | Always\n    | Never\n\n\
+             module Cutoff =\n    val always : Cutoff\n"
+        );
+        let imp = format!(
+            "module Col\n\ntype Cutoff =\n{repr_access}    | Always\n    | Never\n\n\
+             module Cutoff =\n    let always = Always\n"
+        );
+        let use_src = "module B\n\nlet u1 = Col.Cutoff.Always\nlet u2 = Col.Never\nlet u3 = Col.Cutoff.always\n";
+        let files = [
+            ("/p/Col.fsi", sig.as_str()),
+            ("/p/Col.fs", imp.as_str()),
+            ("/p/B.fs", use_src),
+        ];
+        let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+        ["Col.Cutoff.Always", "Col.Never", "Col.Cutoff.always"]
+            .map(|needle| committed_ident(&proj, &files, res_at(&proj, &files, 2, needle)))
+    };
+    let twin = resolve("");
+    assert_eq!(
+        twin,
+        [
+            Some((0, "Always".to_string())),
+            Some((0, "Never".to_string())),
+            None
+        ],
+        "the un-annotated twin commits the cases to the signature"
+    );
+    assert_eq!(
+        resolve("    internal\n"),
+        twin,
+        "`internal` exports like the twin"
+    );
+}
+
+/// The cases of an `internal` or `public` signature union or enum, against
+/// FCS: each container shape, the type- and representation-level keyword, an
+/// enum, a `[<RequireQualifiedAccess>]` union, and a union beside its
+/// namesake module (#151). Every count requires the signature-identity
+/// commit; a wrong file or range fails the exactness assertions.
+#[test]
+fn internal_signature_type_cases_agree_with_fcs() {
+    let fixtures = [
+        SigProject {
+            label: "sig151_internal_repr",
+            files: vec![
+                (
+                    "Col.fsi",
+                    "module Col\n\ntype Color =\n    internal\n    | Red\n    | Green\n",
+                ),
+                (
+                    "Col.fs",
+                    "module Col\n\ntype Color =\n    internal\n    | Red\n    | Green\n",
+                ),
+                (
+                    "Use.fs",
+                    "module Use\n\nlet u1 = Col.Color.Red\nlet u2 = Col.Green\n",
+                ),
+                ("Open.fs", "module O\n\nopen Col\n\nlet u3 = Red\n"),
+            ],
+            refs: vec![],
+            expected_cross_file: 3,
+            fcs_must_not_declare: vec![],
+        },
+        SigProject {
+            label: "sig151_internal_type_enum",
+            files: vec![
+                (
+                    "E.fsi",
+                    "module E\n\ntype internal Kind =\n    | Alpha = 0\n    | Beta = 1\n",
+                ),
+                (
+                    "E.fs",
+                    "module E\n\ntype internal Kind =\n    | Alpha = 0\n    | Beta = 1\n",
+                ),
+                ("Use.fs", "module Use\n\nlet u1 = E.Kind.Alpha\n"),
+            ],
+            refs: vec![],
+            expected_cross_file: 1,
+            fcs_must_not_declare: vec![],
+        },
+        SigProject {
+            label: "sig151_rqa_internal",
+            files: vec![
+                (
+                    "R.fsi",
+                    "module R\n\n[<RequireQualifiedAccess>]\ntype internal U =\n    | A\n    | B\n\n\
+                     [<RequireQualifiedAccess>]\ntype V =\n    internal\n    | C\n    | D\n",
+                ),
+                (
+                    "R.fs",
+                    "module R\n\n[<RequireQualifiedAccess>]\ntype internal U =\n    | A\n    | B\n\n\
+                     [<RequireQualifiedAccess>]\ntype V =\n    internal\n    | C\n    | D\n",
+                ),
+                ("Use.fs", "module Use\n\nlet u1 = R.U.A\nlet u2 = R.V.C\n"),
+            ],
+            refs: vec![],
+            expected_cross_file: 2,
+            fcs_must_not_declare: vec![],
+        },
+        SigProject {
+            label: "sig151_public_type_and_repr",
+            files: vec![
+                (
+                    "P.fsi",
+                    "module P\n\ntype public Color =\n    | Red\n    | Green\n\n\
+                     type Shade =\n    public\n    | Light\n    | Dark\n",
+                ),
+                (
+                    "P.fs",
+                    "module P\n\ntype public Color =\n    | Red\n    | Green\n\n\
+                     type Shade =\n    public\n    | Light\n    | Dark\n",
+                ),
+                (
+                    "Use.fs",
+                    "module Use\n\nlet u1 = P.Color.Red\nlet u2 = P.Shade.Light\nlet u3 = P.Dark\n",
+                ),
+            ],
+            refs: vec![],
+            expected_cross_file: 3,
+            fcs_must_not_declare: vec![],
+        },
+        SigProject {
+            label: "sig151_namespace_internal_type",
+            files: vec![
+                (
+                    "Md.fsi",
+                    "namespace Pn\n\nmodule Md =\n    type internal Color =\n        | Red\n        | Green\n",
+                ),
+                (
+                    "Md.fs",
+                    "namespace Pn\n\nmodule Md =\n    type internal Color =\n        | Red\n        | Green\n",
+                ),
+                (
+                    "Use.fs",
+                    "module Use\n\nlet u1 = Pn.Md.Color.Red\nlet u2 = Pn.Md.Green\n",
+                ),
+            ],
+            refs: vec![],
+            expected_cross_file: 2,
+            fcs_must_not_declare: vec![],
+        },
+        SigProject {
+            label: "sig151_headerless_internal_repr",
+            files: vec![
+                (
+                    "Pn.Md.fsi",
+                    "type Color =\n    internal\n    | Red\n    | Green\n",
+                ),
+                (
+                    "Pn.Md.fs",
+                    "type Color =\n    internal\n    | Red\n    | Green\n",
+                ),
+                ("Use.fs", "module Use\n\nlet u2 = Pn.Md.Green\n"),
+            ],
+            refs: vec![],
+            expected_cross_file: 1,
+            fcs_must_not_declare: vec![],
+        },
+        SigProject {
+            label: "sig151_namesake_module",
+            files: vec![
+                (
+                    "Col.fsi",
+                    "module Col\n\ntype Cutoff =\n    internal\n    | Always\n    | Never\n\n\
+                     module Cutoff =\n    val always : Cutoff\n",
+                ),
+                (
+                    "Col.fs",
+                    "module Col\n\ntype Cutoff =\n    internal\n    | Always\n    | Never\n\n\
+                     module Cutoff =\n    let always = Always\n",
+                ),
+                (
+                    "Use.fs",
+                    "module Use\n\nlet u1 = Col.Cutoff.Always\nlet u2 = Col.Never\nlet u3 = Col.Cutoff.always\n",
+                ),
+            ],
+            refs: vec![],
+            expected_cross_file: 2,
+            fcs_must_not_declare: vec![],
+        },
+    ];
+    for fixture in &fixtures {
+        assert_sig_matches_fcs(fixture);
+    }
+}
+
+/// What a cross-file use committed to, as far as a twin can be compared: the
+/// declaring file and the def's text, or `None` for no commitment.
+fn committed_ident(
+    proj: &ResolvedProject,
+    files: &[(&str, &str)],
+    res: Option<Resolution>,
+) -> Option<(usize, String)> {
+    match res {
+        None | Some(Resolution::Deferred(_)) => None,
+        Some(res @ Resolution::Item(_)) => {
+            let (idx, def) = proj.item_def(res).expect("item def");
+            let range = usize::from(def.range.start())..usize::from(def.range.end());
+            Some((idx, files[idx].1[range].to_string()))
+        }
+        other => panic!("expected an Item or no commitment, got {other:?}"),
+    }
+}
+
+/// The accessibility of a signature's union or enum, over every pair of
+/// spellings on the type and on its representation, every container shape
+/// and both case-bearing representations (#151). With no `private`, the
+/// cases export exactly as the un-annotated twin's do; with a `private` on
+/// either, no case commits. An access token on an enum's representation is
+/// not F# and is left out.
+#[test]
+fn signature_type_access_matrix_exports_like_the_unannotated_twin() {
+    const SPELLINGS: [&str; 4] = ["", "internal", "public", "private"];
+    for header in ["module", "namespace", "anon"] {
+        for repr in ["union", "rqa", "enum"] {
+            for type_access in SPELLINGS {
+                for repr_access in SPELLINGS {
+                    if repr == "enum" && !repr_access.is_empty() {
+                        // Not F#: `parsEnumTypesCannotHaveVisibilityDeclarations`.
+                        continue;
+                    }
+                    let indent = if header == "namespace" { "    " } else { "" };
+                    let ty = |type_access: &str, repr_access: &str| {
+                        let ta = if type_access.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{type_access} ")
+                        };
+                        let ra = if repr_access.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{indent}    {repr_access}\n")
+                        };
+                        let (attr, name, cases) = match repr {
+                            "union" => ("", "Color", ["| Red", "| Green"]),
+                            "rqa" => (
+                                "[<RequireQualifiedAccess>]\n",
+                                "Color",
+                                ["| Red", "| Green"],
+                            ),
+                            _ => ("", "Kind", ["| Alpha = 0", "| Beta = 1"]),
+                        };
+                        let attr = if attr.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{indent}{attr}")
+                        };
+                        format!(
+                            "{attr}{indent}type {ta}{name} =\n{ra}{indent}    {}\n{indent}    {}\n",
+                            cases[0], cases[1]
+                        )
+                    };
+                    let (prefix, stem, dotted) = match header {
+                        "module" => ("module Pn.Md\n\n", "/p/Md", "Pn.Md"),
+                        "namespace" => ("namespace Pn\n\nmodule Md =\n", "/p/Md", "Pn.Md"),
+                        _ => ("", "/p/Pn.Md", "Pn.Md"),
+                    };
+                    let use_src = match repr {
+                        "enum" => format!("module Use\n\nlet a = {dotted}.Kind.Alpha\n"),
+                        _ => format!(
+                            "module Use\n\nlet a = {dotted}.Color.Red\nlet b = {dotted}.Green\n"
+                        ),
+                    };
+                    let needles: Vec<String> = match repr {
+                        "enum" => vec![format!("{dotted}.Kind.Alpha")],
+                        _ => vec![format!("{dotted}.Color.Red"), format!("{dotted}.Green")],
+                    };
+                    let sig_path = format!("{stem}.fsi");
+                    let impl_path = format!("{stem}.fs");
+                    let resolve = |type_access: &str, repr_access: &str| {
+                        let src = format!("{prefix}{}", ty(type_access, repr_access));
+                        let files = [
+                            (sig_path.as_str(), src.as_str()),
+                            (impl_path.as_str(), src.as_str()),
+                            ("/p/Use.fs", use_src.as_str()),
+                        ];
+                        let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+                        needles
+                            .iter()
+                            .map(|n| committed_ident(&proj, &files, res_at(&proj, &files, 2, n)))
+                            .collect::<Vec<_>>()
+                    };
+                    let what = format!("{header}/{repr}/type {type_access:?}/repr {repr_access:?}");
+                    let twin = resolve("", "");
+                    // Under a headerless pair's implicit module the twin
+                    // declines the type-qualified form, so only the
+                    // module-qualified case of a plain union is graded there.
+                    let twin_commits = header != "anon" || repr == "union";
+                    assert_eq!(
+                        twin.iter().any(Option::is_some),
+                        twin_commits,
+                        "{what}: which twins commit a case: {twin:?}"
+                    );
+                    let got = resolve(type_access, repr_access);
+                    let private = type_access == "private" || repr_access == "private";
+                    if private {
+                        assert!(
+                            got.iter().all(Option::is_none),
+                            "{what}: no case commits, got {got:?}"
+                        );
+                    } else {
+                        assert_eq!(got, twin, "{what}: exports like the un-annotated twin");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `val private` in the signature is dropped (FS1094 cross-file — never a
 /// clean commit), so the use stays uncommitted.
 #[test]
