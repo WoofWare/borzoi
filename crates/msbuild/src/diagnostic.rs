@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::{SdkVersion, VersionSpec};
+use crate::{SdkVersion, UntrustedCause, VersionSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -516,6 +516,34 @@ pub enum CompileConditionReason {
     /// **exclusionary** (plan D5), so any gated Compile items were dropped —
     /// possibly wrongly.
     Unsupported,
+}
+
+/// The first content of the build the walk did not see, or could not tell
+/// whether the build has ([`crate::ParsedProject::hidden_content`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenContent {
+    /// Why, as an untrusted value that rests on it reads.
+    pub cause: UntrustedCause,
+    /// The construct that would have brought it in.
+    pub construct: HidingConstruct,
+    /// Byte span of that construct in the entry project's source, remapped to
+    /// the `<Import>` site for imported files.
+    pub span: Range<usize>,
+    /// Whether that construct is the entry project's or an imported file's.
+    pub origin: DiagnosticOrigin,
+}
+
+/// What stood between the walk and [`HiddenContent`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HidingConstruct {
+    /// An import that did not load, which the evaluation reports as this
+    /// diagnostic, at the content's own span and origin.
+    Reported(DiagnosticKind),
+    /// A construct the walk skipped whole.
+    Skipped(StructuralCompileItemUncertainty),
+    /// The condition of an import, or of a group of them, which the walk could
+    /// not decide: it rests on [`HiddenContent::cause`].
+    Gate,
 }
 
 /// One concrete reason the captured Compile item set is not trustworthy.
