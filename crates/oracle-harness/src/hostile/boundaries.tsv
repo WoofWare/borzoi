@@ -441,6 +441,7 @@ crates/sema/tests/all/type_qualified_prefix_grid.rs	pending	3
 crates/sema/tests/all/types_census.rs	pending	3
 crates/sema/tests/all/union_rqa_attribute_grid.rs	pending	3
 crates/sema/tests/all/unmodelled_contributor_grid.rs	pending	3
+crates/sema/tests/all/unread_reference_grid.rs	not-applicable	the closed table of F# programs of test_support::unread_reference_rows, handed to FCS with a fixed fixture assembly and resolved with and without it; the input is fixed source text and a fixed DLL, so no file name, path, value or environment reaches it
 crates/sema/tests/all/use_rec.rs	pending	3
 crates/sema/tests/all/uses_census.rs	pending	3
 crates/sema/tests/all/value_access_open_grid.rs	pending	3
