@@ -1631,12 +1631,12 @@ fn agrees(
     u: &NormalisedProjectUse,
 ) -> bool {
     match res {
-        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             let Some(decl) = &u.decl else {
                 return false;
             };
             let (file_idx, range) = match res {
-                Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+                Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
                     match proj.item_def(res) {
                         Some((i, def)) => (i, def.range),
                         None => return false,

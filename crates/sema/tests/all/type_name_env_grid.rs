@@ -239,7 +239,7 @@ fn in_file_type_names_agree_with_fcs_over_every_write_sequence() {
                     continue;
                 }
                 // Single-file: nothing resolves to an earlier file.
-                Resolution::EarlierFileType { .. } => {
+                Resolution::EarlierFileDecl { .. } => {
                     wrong.push(format!("an earlier file's type at {range:?}\n{src}"));
                     continue;
                 }

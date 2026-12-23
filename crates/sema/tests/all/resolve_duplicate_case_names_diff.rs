@@ -148,7 +148,7 @@ fn our_target(
         Resolution::Unresolved => {
             panic!("{cell}: Unresolved at {range:?} in file {i}, where FCS resolved")
         }
-        res @ (Resolution::Item(_) | Resolution::EarlierFileType { .. }) => {
+        res @ (Resolution::Item(_) | Resolution::EarlierFileDecl { .. }) => {
             let (idx, def) = proj.item_def(res).expect("item def for Item");
             Some((idx, def.range))
         }

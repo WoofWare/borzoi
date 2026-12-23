@@ -288,7 +288,7 @@ fn wrong_commitments(src: &str, rf: &ResolvedFile, file: &FileCensus, clean: boo
                 continue;
             }
             // Single-file: nothing resolves to an earlier file.
-            Resolution::EarlierFileType { .. } => {
+            Resolution::EarlierFileDecl { .. } => {
                 wrong.push(format!(
                     "{:?} at {range:?}: an earlier file's type",
                     &src[range]

@@ -711,7 +711,7 @@ fn location_for_resolution(
                 range: range_to_lsp(located.text(), def.range),
             })
         }
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             let (other_idx, def) = resolution.project().item_def(res)?;
             // Cross-file: prefer the URI of an already-open buffer pointing
             // at the same path, so a follow-up textDocument/* request keys

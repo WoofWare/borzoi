@@ -482,7 +482,7 @@ fn declared_at<'f>(
     res: Resolution,
 ) -> Option<(&'f str, &'f str)> {
     let (idx, range) = match res {
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             proj.item_def(res).map(|(idx, def)| (idx, def.range))?
         }
         Resolution::Local(_) => (probe_idx, proj.file(probe_idx).resolved_def(res)?.range),

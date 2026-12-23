@@ -414,7 +414,7 @@ fn same_named_types_of_every_arity_agree_with_fcs_over_every_route() {
                     wrong.push(format!("{}: Unresolved at {range:?}\n{src}", program.label));
                     continue;
                 }
-                Resolution::EarlierFileType { .. } => {
+                Resolution::EarlierFileDecl { .. } => {
                     wrong.push(format!(
                         "{}: an earlier file's type at {range:?}\n{src}",
                         program.label
@@ -754,7 +754,7 @@ fn same_named_types_of_every_arity_agree_with_fcs_across_files() {
                         let at = src.rfind("CT").expect("the use");
                         if !matches!(
                             rf.resolution_at(range_of(at, at + 2)),
-                            Some(Resolution::EarlierFileType { .. })
+                            Some(Resolution::EarlierFileDecl { .. })
                         ) {
                             undercommitted.push(format!(
                                 "{} {:?}\n{src}",
@@ -811,7 +811,7 @@ fn same_named_types_of_every_arity_agree_with_fcs_across_files() {
                                 continue;
                             }
                             Resolution::Local(_) => rf.resolved_def(*res).map(|d| (idx, d.range)),
-                            Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+                            Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
                                 proj.item_def(*res).map(|(i, d)| (i, d.range))
                             }
                             Resolution::Entity(_)

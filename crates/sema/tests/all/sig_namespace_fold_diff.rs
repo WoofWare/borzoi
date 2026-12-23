@@ -534,11 +534,11 @@ fn grade_cell(shape: &Shape, reader: Reader) -> CellCommits {
                     "{ctx}: Unresolved at {text:?} in {file:?} where FCS resolved"
                 )),
                 (
-                    Resolution::Item(_) | Resolution::Local(_) | Resolution::EarlierFileType { .. },
+                    Resolution::Item(_) | Resolution::Local(_) | Resolution::EarlierFileDecl { .. },
                     Some(decl),
                 ) => {
                     let (def_idx, def_range) = match res {
-                        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+                        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
                             let (idx, def) = proj.item_def(res).expect("item def");
                             (idx, def.range)
                         }
@@ -563,7 +563,7 @@ fn grade_cell(shape: &Shape, reader: Reader) -> CellCommits {
                     }
                 }
                 (
-                    Resolution::Item(_) | Resolution::Local(_) | Resolution::EarlierFileType { .. },
+                    Resolution::Item(_) | Resolution::Local(_) | Resolution::EarlierFileDecl { .. },
                     None,
                 ) => commits.wrong.push(format!(
                     "{ctx}: {text:?} in {file:?}: we commit in-project {res:?}, FCS binds \

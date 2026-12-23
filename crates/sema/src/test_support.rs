@@ -260,7 +260,7 @@ pub fn certified_expected(
         Resolution::UnionCase { union, .. } => env.enclosing_chain(union),
         Resolution::Local(_)
         | Resolution::Item(_)
-        | Resolution::EarlierFileType { .. }
+        | Resolution::EarlierFileDecl { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => return None,
     };
@@ -380,7 +380,7 @@ pub fn assembly_answer_agrees(env: &AssemblyEnv, res: Resolution, expected: &Ass
         }
         Resolution::Local(_)
         | Resolution::Item(_)
-        | Resolution::EarlierFileType { .. }
+        | Resolution::EarlierFileDecl { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => false,
     }
@@ -400,7 +400,7 @@ pub fn kind_admits(res: Resolution, expected: &AssemblyDecl) -> bool {
         | Resolution::Member { .. }
         | Resolution::Local(_)
         | Resolution::Item(_)
-        | Resolution::EarlierFileType { .. }
+        | Resolution::EarlierFileDecl { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => true,
     }
@@ -444,7 +444,7 @@ pub fn assembly_resolution_decl(env: &AssemblyEnv, res: Resolution) -> AssemblyD
         }
         Resolution::Local(_)
         | Resolution::Item(_)
-        | Resolution::EarlierFileType { .. }
+        | Resolution::EarlierFileDecl { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => unreachable!("only assembly resolutions have assembly decls"),
     }
@@ -496,7 +496,7 @@ pub fn assembly_names_agree(
         | Resolution::UnionCase { union: handle, .. } => handle,
         Resolution::Local(_)
         | Resolution::Item(_)
-        | Resolution::EarlierFileType { .. }
+        | Resolution::EarlierFileDecl { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => return false,
     };
