@@ -8112,32 +8112,124 @@ impl AssemblyEnv {
         out
     }
 
-    /// The **distinct display names of `handle`'s public instance members** —
-    /// fields, non-indexer properties, **and** methods — the candidate set
-    /// dot-completion offers on a value receiver of this type (Stage 3.3b). A
-    /// completion list is a set of genuinely-callable candidates, not a type
-    /// assertion, so methods belong even though [`Self::instance_data_member`]
-    /// (which *types* an access) admits only data members. Static members are
-    /// excluded (they need a type-qualified path, not a value receiver); an
-    /// overloaded name appears once (deduplicated, first occurrence kept).
-    /// Exact-entity only — unlike the *typing* path ([`Self::instance_method`] /
-    /// [`Self::instance_data_member`], which walk the base chain), completion does
-    /// not yet offer inherited members; a follow-up slice can reuse
-    /// `base_chain` here.
+    /// The **distinct display names of the public instance members** a value
+    /// of `handle`'s type offers — fields, non-indexer properties, **and**
+    /// methods — the candidate set dot-completion offers on a value receiver
+    /// of this type. A completion list is a set of genuinely-callable
+    /// candidates, not a type assertion, so methods belong even though
+    /// [`Self::instance_data_member`] (which *types* an access) admits only
+    /// data members. Static members are excluded (they need a type-qualified
+    /// path, not a value receiver); an overloaded name appears once
+    /// (deduplicated, first occurrence kept).
     ///
     /// Accessibility: a member is included only when public; a property gates on
     /// its **getter** being public (a `private get`-only or write-only property is
     /// not readably completable from another assembly), reusing the same
     /// getter-accessibility rule as [`Self::instance_data_member`].
+    ///
+    /// **Inherited members.** The receiver's own members come first. Then, where
+    /// the levels it inherits from are all known, their names:
+    ///
+    /// - a class or struct walks its base chain (`base_chain`), nearest
+    ///   first, and offers a name from the nearest level that declares it. A
+    ///   public member of any kind (a static, an event, an indexer) or an
+    ///   undecodable one ([`Entity::skipped_members`]) declares its name there
+    ///   and hides it at every farther level, offered or not, as name hiding
+    ///   does for the typing lookup (`data_member_at_level`). A non-public one
+    ///   hides nothing, as from another assembly, which is all the typing
+    ///   lookup models too (a `protected` one seen from a subclass is not);
+    /// - an interface walks the interfaces it inherits and `System.Object`
+    ///   (`interface_member_chain`), which are not ordered by
+    ///   subtyping: a name its own level does not declare is offered only when
+    ///   exactly one inherited level declares it, offerably and with nothing
+    ///   undecodable of the name.
+    ///
+    /// Of the names `System.Object` declares, only `GetType` and `ToString` are
+    /// offered from it (FCS's completion hides the rest on most types); a
+    /// nearer override of another is offered from its own level. A chain that is
+    /// not wholly known (`BaseChain::Incomplete`, `InterfaceChain::Incomplete`:
+    /// a generic, nested or absent level) offers the receiver's own members
+    /// alone; one capped at an absent `System.Object` offers what the levels it
+    /// holds declare.
     pub fn public_instance_member_names(&self, handle: EntityHandle) -> Vec<&str> {
         let mut seen = HashSet::default();
-        self.entity(handle)
+        let mut names: Vec<&str> = self
+            .offerable_names_at(handle)
+            .filter(|name| seen.insert(*name))
+            .collect();
+        // Every name the receiver's own level declares, offerable or not: an
+        // inherited member of the name is hidden.
+        let mut declared: HashSet<&str> = self.declared_names_at(handle).collect();
+        if self.entity(handle).kind == EntityKind::Interface {
+            let levels = match self.interface_member_chain(handle) {
+                InterfaceChain::Complete(c) | InterfaceChain::ObjectCapped(c) => c,
+                InterfaceChain::Incomplete => return names,
+            };
+            let inherited = &levels[1..];
+            for &level in inherited {
+                for name in self.offerable_names_at(level) {
+                    if declared.contains(name) || !seen.insert(name) {
+                        continue;
+                    }
+                    let declaring = inherited
+                        .iter()
+                        .filter(|&&other| self.declared_names_at(other).any(|n| n == name))
+                        .count();
+                    if declaring == 1
+                        && !self.has_skipped_member(level, name)
+                        && self.offered_from(level, name)
+                    {
+                        names.push(name);
+                    }
+                }
+            }
+            return names;
+        }
+        let levels = match self.base_chain(handle) {
+            BaseChain::Complete(c) | BaseChain::ObjectCapped(c) => c,
+            BaseChain::Incomplete => return names,
+        };
+        for &level in &levels[1..] {
+            for name in self.offerable_names_at(level) {
+                if !declared.contains(name) && self.offered_from(level, name) && seen.insert(name) {
+                    names.push(name);
+                }
+            }
+            declared.extend(self.declared_names_at(level));
+        }
+        names
+    }
+
+    /// The names of `level`'s own public instance readable members, in member
+    /// order, repeated for an overloaded name.
+    fn offerable_names_at(&self, level: EntityHandle) -> impl Iterator<Item = &str> {
+        self.entity(level)
             .members
             .iter()
             .filter(|m| !member_is_static(m) && member_is_public(m) && member_is_readable(m))
             .map(member_name)
-            .filter(|name| seen.insert(*name))
-            .collect()
+    }
+
+    /// Every name `level` declares so as to hide an inherited member of it: its
+    /// public members of any kind, static or instance, and its undecodable
+    /// ones ([`Self::has_skipped_member`]).
+    fn declared_names_at(&self, level: EntityHandle) -> impl Iterator<Item = &str> {
+        let entity = self.entity(level);
+        entity
+            .members
+            .iter()
+            .filter(|m| member_is_public(m))
+            .map(member_name)
+            .chain(entity.skipped_members.iter().map(|m| m.name.as_str()))
+    }
+
+    /// Whether the inherited level `level` may offer its member `name`: any
+    /// name but `System.Object`'s, of which only `GetType` and `ToString`.
+    fn offered_from(&self, level: EntityHandle, name: &str) -> bool {
+        let entity = self.entity(level);
+        let is_object =
+            entity.namespace == ["System"] && entity.name == "Object" && entity.base_type.is_none();
+        !is_object || matches!(name, "GetType" | "ToString")
     }
 
     fn member_where(
@@ -10602,6 +10694,173 @@ pub(crate) mod from_views_tests {
         assert!(
             env.entity_full_name(target).starts_with("A.B"),
             "the nested C under the forwarded type must bind, not the unrelated top-level"
+        );
+    }
+
+    /// `op_method` renamed: a public instance method `name`.
+    fn named_method(name: &str) -> Member {
+        match op_method(name, None) {
+            Member::Method(mut m) => {
+                m.name = name.to_string();
+                Member::Method(m)
+            }
+            other => other,
+        }
+    }
+
+    /// `System.Object` with the public instance methods completion sees on it.
+    fn object_with_methods(assembly: &str) -> Entity {
+        Entity {
+            members: ["Equals", "GetHashCode", "GetType", "ToString"]
+                .into_iter()
+                .map(named_method)
+                .collect(),
+            ..object_entity(assembly)
+        }
+    }
+
+    /// A public write-only instance property `name`: not offerable.
+    fn write_only_prop(name: &str) -> Member {
+        match int_prop(name) {
+            Member::Property(p) => Member::Property(Property {
+                has_getter: false,
+                getter_access: None,
+                has_setter: true,
+                ..p
+            }),
+            other => other,
+        }
+    }
+
+    fn sorted_names(env: &AssemblyEnv, handle: super::EntityHandle) -> Vec<&str> {
+        let mut names = env.public_instance_member_names(handle);
+        names.sort_unstable();
+        names
+    }
+
+    /// Completion on an interface offers what it inherits from the interfaces
+    /// it extends and `GetType` and `ToString` from `System.Object`; a name on
+    /// two sibling levels is left out, and so is one the receiver hides.
+    #[test]
+    fn public_instance_member_names_offers_inherited_interface_members() {
+        let env = AssemblyEnv::from_entities(vec![
+            iface_entity("Lib", &["N"], "IBase", vec![], vec![int_prop("Count")]),
+            iface_entity(
+                "Lib",
+                &["N"],
+                "IDerived",
+                vec![iface_ref(&["N"], "IBase")],
+                vec![int_prop("Own")],
+            ),
+            object_with_methods("Lib"),
+        ]);
+        assert_eq!(
+            sorted_names(&env, handle_of(&env, &["N"], "IDerived")),
+            vec!["Count", "GetType", "Own", "ToString"]
+        );
+
+        // `Shared` on two siblings is ambiguous; `Hidden` on a sibling is
+        // hidden by the receiver's static of the name; `Odd` is on one level
+        // with an undecodable member of the name beside it on a sibling.
+        let env = AssemblyEnv::from_entities(vec![
+            iface_entity(
+                "Lib",
+                &["N"],
+                "IA",
+                vec![],
+                vec![
+                    int_prop("Shared"),
+                    int_prop("Hidden"),
+                    int_prop("OnlyA"),
+                    int_prop("Odd"),
+                ],
+            ),
+            Entity {
+                skipped_members: vec![skipped("Odd")],
+                ..iface_entity("Lib", &["N"], "IB", vec![], vec![int_prop("Shared")])
+            },
+            iface_entity(
+                "Lib",
+                &["N"],
+                "IC",
+                vec![iface_ref(&["N"], "IA"), iface_ref(&["N"], "IB")],
+                vec![static_int_prop("Hidden")],
+            ),
+        ]);
+        // No `System.Object`: the chain is capped, and offers what it holds.
+        assert_eq!(
+            sorted_names(&env, handle_of(&env, &["N"], "IC")),
+            vec!["OnlyA"]
+        );
+
+        // An inherited interface that is not known offers the receiver's own.
+        let env = AssemblyEnv::from_entities(vec![
+            iface_entity(
+                "Lib",
+                &["N"],
+                "IOuter",
+                vec![iface_ref(&["N"], "IMissing")],
+                vec![int_prop("Own")],
+            ),
+            object_with_methods("Lib"),
+        ]);
+        assert_eq!(
+            sorted_names(&env, handle_of(&env, &["N"], "IOuter")),
+            vec!["Own"]
+        );
+    }
+
+    /// Completion on a class offers what its base chain declares, each name
+    /// from the nearest level declaring it: a nearer member that is not
+    /// offerable, or not decodable, hides a farther one.
+    #[test]
+    fn public_instance_member_names_offers_the_base_chain() {
+        let object = iface_ref(&["System"], "Object");
+        let class = |name: &str, base: TypeRef, members: Vec<Member>| Entity {
+            kind: EntityKind::Class,
+            base_type: Some(base),
+            members,
+            ..module_entity("Lib", &["N"], name)
+        };
+        let env = AssemblyEnv::from_entities(vec![
+            class(
+                "Base",
+                object.clone(),
+                vec![
+                    int_prop("Name"),
+                    int_prop("Inherited"),
+                    int_prop("Shadowed"),
+                    int_prop("Undecoded"),
+                    named_method("ToString"),
+                ],
+            ),
+            Entity {
+                skipped_members: vec![skipped("Undecoded")],
+                ..class(
+                    "Derived",
+                    iface_ref(&["N"], "Base"),
+                    vec![
+                        int_prop("Own"),
+                        static_int_prop("Shadowed"),
+                        write_only_prop("Name"),
+                    ],
+                )
+            },
+            class(
+                "Orphan",
+                iface_ref(&["N"], "Missing"),
+                vec![int_prop("Own")],
+            ),
+            object_with_methods("Lib"),
+        ]);
+        assert_eq!(
+            sorted_names(&env, handle_of(&env, &["N"], "Derived")),
+            vec!["GetType", "Inherited", "Own", "ToString"]
+        );
+        // A base that is not known offers the receiver's own members alone.
+        assert_eq!(
+            sorted_names(&env, handle_of(&env, &["N"], "Orphan")),
+            vec!["Own"]
         );
     }
 

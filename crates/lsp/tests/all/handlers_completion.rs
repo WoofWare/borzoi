@@ -446,3 +446,23 @@ fn deeper_dot_in_dot_get_chain_offers_the_members_of_its_own_receiver() {
     // `"hi".Length.To` on line 1: `To` at columns 20..22; cursor inside, at 21.
     offers_int32_not_string(labels(&mut state, &uri, 1, 21), "a `DOT_GET_EXPR` chain");
 }
+
+#[test]
+fn a_receiver_offers_the_members_its_base_classes_declare() {
+    // `FullName` is declared on `FileSystemInfo`, which `DirectoryInfo`
+    // derives from; `Parent` on `DirectoryInfo` itself.
+    let labels = labels_at_end_of_line("module M\nlet f (d: System.IO.DirectoryInfo) = d.\n", 1)
+        .expect("member completions on a DirectoryInfo");
+    for name in ["FullName", "Parent", "GetType", "ToString"] {
+        assert!(
+            labels.iter().any(|l| l == name),
+            "expected `{name}` among {labels:?}"
+        );
+    }
+    // Of `System.Object`'s own names, completion offers `GetType` and
+    // `ToString` alone.
+    assert!(
+        !labels.iter().any(|l| l == "GetHashCode"),
+        "`GetHashCode` among {labels:?}"
+    );
+}

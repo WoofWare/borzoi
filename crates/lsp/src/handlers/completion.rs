@@ -17,8 +17,11 @@
 //! the type a later use gives it (`(x.Le, g x)` is FS0072 in FCS, #662's D4).
 //! Only *public instance* members are offered; static members (`Empty`)
 //! need a type-qualified path, not a value receiver, so they are excluded, and
-//! a `private get` / write-only property is excluded (unreadable). No base-class
-//! walk yet — exact-entity members only (as Stage 3.3a).
+//! a `private get` / write-only property is excluded (unreadable). Inherited
+//! members are offered where the receiver's base chain (or, for an interface,
+//! the interfaces it extends) is wholly known, each name from the nearest
+//! level declaring it, and of `System.Object`'s only `GetType` and `ToString`
+//! ([`AssemblyEnv::public_instance_member_names`]).
 //!
 //! **Parse-shape coverage** (probed against the CST — see
 //! `docs/sema-phase3-impl-plan.md` §3.3b). The two *partial-member* shapes parse
