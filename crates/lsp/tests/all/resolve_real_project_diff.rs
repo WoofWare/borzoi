@@ -289,7 +289,7 @@ fn project_resolution_matches_fcs() {
         .unwrap_or_else(|| {
             panic!(
                 "the LSP declined to resolve {project:?}. Common causes: the \
-                 evaluated Compile order is untrustworthy (`items_uncertain`), \
+                 served Compile verdict is `Unknown`, \
                  or a Compile file tripped a CST parser limit. Pick a \
                  cleanly-evaluated project."
             )

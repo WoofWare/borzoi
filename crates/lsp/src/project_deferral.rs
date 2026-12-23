@@ -75,11 +75,14 @@ const MAX_RENDERED_CAUSES: usize = 3;
 pub enum ProjectEvaluation<'a> {
     /// The `.fsproj` evaluated.
     Evaluated {
-        /// What the evaluator produced. Its defines and reference list are read
-        /// through [`Self::Evaluated::defines`] and
-        /// [`Self::Evaluated::references`], never off it: those fold in what
-        /// the evaluator cannot see.
+        /// What the evaluator produced. Its Compile list, defines and
+        /// reference list are read through [`Self::Evaluated::compile`],
+        /// [`Self::Evaluated::defines`] and [`Self::Evaluated::references`],
+        /// never off it: those fold in what the evaluator cannot see.
         parsed: &'a ParsedProject,
+        /// The served build's Compile items in compile order, or why the LSP
+        /// does not take them for the build's (`workspace::served_compile`).
+        compile: Verdict<&'a [ResolvedItem], CompileUnknown<'a>>,
         /// The served build's `DefineConstants`, or why the LSP does not take
         /// them for the build's (`workspace::served_defines`).
         defines: Verdict<&'a [String], DefinesUnknown<'a>>,
@@ -98,6 +101,20 @@ pub enum ProjectEvaluation<'a> {
     /// file, a rejected project path. The buffer's own diagnostics say which;
     /// here we only know that nothing downstream can run.
     Failed,
+}
+
+/// Why the LSP does not take the served evaluation's Compile items for the
+/// build's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileUnknown<'a> {
+    /// The evaluator does not commit to them, for these recorded causes
+    /// (either list may be empty: a site that doubts the list need not record
+    /// why).
+    Evaluation(borzoi_msbuild::CompileItemsUnknown<'a>),
+    /// The evaluation served is pass 1, kept in place of an inner build the
+    /// LSP did not serve (`workspace::ServedBuild::Discarded`): its Compile
+    /// items are the outer build's, which compiles nothing.
+    InnerBuildDiscarded,
 }
 
 /// Why the LSP does not take the served evaluation's `DefineConstants` for the
@@ -253,8 +270,8 @@ pub enum DeferredCapability {
     ///
     /// Declined by `semantic::build_parses` when the project failed to
     /// evaluate, when the Compile set may diverge from MSBuild
-    /// (`items_uncertain`), or when the `#if` symbol set may
-    /// (`define_constants_uncertain`) — under the wrong symbols we would fold
+    /// (the served Compile verdict is `Unknown`), or when the `#if` symbol
+    /// set may (the served defines verdict is) — under the wrong symbols we would fold
     /// the wrong branches and export the wrong bindings.
     ProjectFold,
     /// The inter-project reference edges. Without them, types defined in a
@@ -617,7 +634,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
     let mut out = Vec::new();
 
     let fold_declined_on_evaluation = evaluation_declines_project_fold(eval);
-    let (parsed, defines) = match eval {
+    let (compile, defines) = match eval {
         ProjectEvaluation::Failed => {
             return vec![Deferral::new(
                 DeferredCapability::ProjectFold,
@@ -629,8 +646,8 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
             )];
         }
         ProjectEvaluation::Evaluated {
-            parsed, defines, ..
-        } => (parsed, defines),
+            compile, defines, ..
+        } => (compile, defines),
     };
     // The evaluator's own define causes; the outer-build cause, which it does
     // not record, is `outer_build_cause`'s.
@@ -645,6 +662,15 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => causes,
         Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => &[],
     };
+    // The evaluator's own Compile causes, on the same terms. Each one it
+    // records also doubts the list, so a `Certain` list has none.
+    let (condition_causes, compile_causes): (
+        &[CompileConditionUncertainty],
+        &[CompileItemUncertaintyCause],
+    ) = match compile {
+        Verdict::Unknown(CompileUnknown::Evaluation(causes)) => (causes.conditions, causes.items),
+        Verdict::Unknown(CompileUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => (&[], &[]),
+    };
 
     if fold_declined_on_evaluation {
         // Both axes feed the same decline, so they share one explanation. The
@@ -652,20 +678,14 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         // which is the most actionable thing we can say.
         //
         // The outer-build cause leads when present, because in that case the
-        // evaluator records *nothing*: `workspace::discarded_inner_build` raises
-        // the flags directly, so without it this clause would say "no specific
-        // cause was recorded" about a reason we know exactly.
+        // evaluator records *nothing*: the served verdicts carry
+        // `InnerBuildDiscarded`, so without it this clause would say "no
+        // specific cause was recorded" about a reason we know exactly.
         let causes = outer_build_cause(eval).into_iter().chain(
-            parsed
-                .compile_condition_uncertainties
+            condition_causes
                 .iter()
                 .map(render_condition_uncertainty)
-                .chain(
-                    parsed
-                        .compile_item_uncertainties
-                        .iter()
-                        .map(render_compile_cause),
-                )
+                .chain(compile_causes.iter().map(render_compile_cause))
                 .chain(define_causes.iter().map(render_define_cause)),
         );
         out.push(Deferral::new(
@@ -707,8 +727,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
         // With no structural cause at all, `Causes::Unrecorded` states the
         // absence rather than inventing one.
         let causes = outer_build_cause(eval).into_iter().chain(
-            parsed
-                .compile_item_uncertainties
+            compile_causes
                 .iter()
                 .filter(|cause| explains_dropped_references(&cause.kind))
                 .map(render_compile_cause),
@@ -947,8 +966,8 @@ pub fn evaluation_declines_project_fold(eval: ProjectEvaluation<'_>) -> bool {
     match eval {
         ProjectEvaluation::Failed => true,
         ProjectEvaluation::Evaluated {
-            parsed, defines, ..
-        } => parsed.items_uncertain || matches!(defines, Verdict::Unknown(_)),
+            compile, defines, ..
+        } => matches!(compile, Verdict::Unknown(_)) || matches!(defines, Verdict::Unknown(_)),
     }
 }
 
@@ -974,8 +993,8 @@ pub fn deferral_message(project: &Path, deferrals: &[Deferral]) -> Option<String
 
 /// The reason an evaluation is not an inner build, when it is one.
 ///
-/// `workspace::discarded_inner_build` raises the uncertainty flags directly and
-/// records no evaluator cause — a document that opts `TargetFramework` out of
+/// The served verdicts are `InnerBuildDiscarded` there, which records no
+/// evaluator cause — a document that opts `TargetFramework` out of
 /// the globals decides every `'$(TargetFramework)' == …` gate perfectly cleanly,
 /// so there is nothing to diagnose. The reason is nonetheless known exactly, and
 /// it explains *both* capabilities this evaluation loses.

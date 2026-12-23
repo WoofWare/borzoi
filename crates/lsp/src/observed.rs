@@ -676,7 +676,7 @@ mod tests {
         }
     }
 
-    /// The served build's defines and references are read from
+    /// The served build's Compile items, defines and references are read from
     /// `workspace::EvaluatedProject` (#1112): the ban on the evaluator's own
     /// verdicts and its raw values is what makes any other read say why, so
     /// it must not fall out of the crate's `clippy.toml`.
@@ -685,6 +685,7 @@ mod tests {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let crate_config = host_fs::read_to_string(manifest.join("clippy.toml")).unwrap();
         for method in [
+            "borzoi_msbuild::ParsedProject::compile_items",
             "borzoi_msbuild::ParsedProject::define_constants",
             "borzoi_msbuild::ParsedProject::project_references",
             "borzoi_msbuild::ParsedProject::best_guess",

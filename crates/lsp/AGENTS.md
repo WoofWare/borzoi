@@ -46,8 +46,8 @@ its ordered Compile `items` (the semantic layer's fold order), and its
 `project_references` (the inter-project graph: `.fsproj` diagnostics and
 the assembly env's reference edges) are all consumed
 (`docs/fsproj-consumption-plan.md` tracks the remaining consumers).
-The defines and the reference list are `borzoi-verdict` verdicts, and the
-LSP forms the served build's once, in `workspace::served_evaluation`, folding in
+The Compile list, the defines and the reference list are `borzoi-verdict`
+verdicts, and the LSP forms the served build's once, in `workspace::served_evaluation`, folding in
 what the evaluator cannot see (pass 1 kept in place of an inner build the LSP
 did not serve); every reader takes them from the `ProjectEvaluation` it forms. `crates/lsp/clippy.toml` bans the
 evaluator's own verdicts and `ParsedProject::best_guess` elsewhere, so a reader
