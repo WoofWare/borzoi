@@ -27,7 +27,7 @@ must report no error. That generator keeps out only what the checker refuses
 for name resolution's or inference's reasons, so an error it finds is a hole
 in the types or a printer bug, and each draw is capped in filter
 rejections, so a filter that cannot pass fails naming itself rather than
-spinning. Six of the spellings the printer writes bare are ones whose
+spinning. Eight of the spellings the printer writes bare are ones whose
 parentheses only the checker reads, so only that generator's files hold
 them to FCS (`print_roundtrip::reach`): a closed list of shapes of each, in
 which the spelling's own text makes the checker tell the two apart, is held
@@ -37,7 +37,7 @@ every version where the checker tells the two apart. The list is a lower
 bound on what the checker tells apart (#1626). What it makes of a type
 test's alias is by the type of the test's subject, which a tree does not
 say, so each file of the default run holding one is held to the checker
-with the test in parentheses as well. A seventh such spelling is a unit
+with the test in parentheses as well. A ninth such spelling is a unit
 parameter, `let f () = …` and `fun () -> …`: in parentheses it is a
 parameter F# generates and matches against `()`, which checks as well and
 compiles otherwise, so no error can show it. A closed table holds it to

@@ -552,6 +552,36 @@ let r = T.M (fun x -> (fun y -> y.Length))
         verdict: "printing-errors FS0072",
     },
     Pair {
+        name: "lambdas whose bodies are functions, given to overloaded methods, \
+               as the printer writes them",
+        original: "\
+open System.Linq
+let r = Enumerable.Select ([ \"a\" ], fun x -> fun i -> x.Length + i)
+let s = Enumerable.Select ([ \"a\" ], fun x -> function 0 -> x.Length | i -> i)
+let t = Enumerable.Aggregate ([ \"a\" ], 0, fun n -> _.Length)
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "an annotated name in parentheses, given to nameof",
+        original: "let x = 1\nlet s = nameof (x : int)\n",
+        printing: Printing::Text("let x = 1\nlet s = nameof ((x) : int)\n"),
+        verdict: "printing-errors FS3250",
+    },
+    Pair {
+        name: "annotated names and an operator, given to nameof, as the printer writes them",
+        original: "\
+let x = \"a\"
+let s = nameof (x : string)
+let t = nameof (x.Length : int)
+let u = nameof ((+) : int -> int -> int)
+let v = nameof (System.String : string)
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
         name: "a unit argument in parentheses, given to an overloaded method",
         original: "\
 type T =
@@ -1017,6 +1047,72 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
         // A list has no custom operations.
         ("let x = [ for y in ys do max into y ]\n", true),
         ("let x = [| for y in ys do max into y |]\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// Which spellings of a lambda whose body is a function lower: the printer
+/// writes that body bare, and FCS's checker can tell one in parentheses from
+/// it.
+#[test]
+fn the_lowering_declines_a_lambda_body_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = fun a -> fun b -> b\n", true),
+        ("let x = fun a -> (fun b -> b)\n", false),
+        ("let x = fun a -> ((fun b -> b))\n", false),
+        ("let x = fun a -> function b -> b\n", true),
+        ("let x = fun a -> (function b -> b)\n", false),
+        ("let x = fun a -> _.B\n", true),
+        ("let x = fun a -> (_.B)\n", false),
+        // Under the match F# makes of a parameter that is a pattern.
+        ("let x = fun (Some a) -> fun b -> b\n", true),
+        ("let x = fun (Some a) -> (fun b -> b)\n", false),
+        // A body that is no function, whose parentheses say nothing.
+        ("let x = fun a -> (a)\n", true),
+        ("let x = fun a -> (f a)\n", true),
+        ("let x = fun a -> ((fun b -> b) : int -> int)\n", true),
+        // A function that is no lambda's body.
+        ("let x = f (fun b -> b)\n", true),
+        ("let x = function a -> (fun b -> b)\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// Which spellings of an annotated expression lower: the printer writes a
+/// name and an operator's value bare there, and FCS's checker can tell one in
+/// parentheses from it.
+#[test]
+fn the_lowering_declines_an_annotated_name_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = (a : int)\n", true),
+        ("let x = ((a) : int)\n", false),
+        ("let x = (((a)) : int)\n", false),
+        ("let x = (a.B : int)\n", true),
+        ("let x = ((a.B) : int)\n", false),
+        ("let x = ((+) : int -> int -> int)\n", true),
+        ("let x = (((+)) : int -> int -> int)\n", false),
+        ("let x = nameof (a : int)\n", true),
+        ("let x = nameof ((a : int))\n", true),
+        ("let x = nameof ((a) : int)\n", false),
+        // What has no name, whose parentheses say nothing.
+        ("let x = ((f a) : int)\n", true),
+        ("let x = ((1) : int)\n", true),
+        ("let x = ((f a).B : int)\n", true),
+        ("let x = (((f a).B) : int)\n", true),
+        ("let x = ((a : int) : int)\n", true),
+        // No annotation.
+        ("let x = ((a) :> obj)\n", true),
+        ("let x = ((a) :? int)\n", true),
     ];
     let wrong: Vec<&str> = TEXTS
         .iter()

@@ -2,16 +2,16 @@
 //! only F#'s checker reads.
 //!
 //! The printer parenthesises every expression and pattern, with exceptions.
-//! Seven of them are spellings whose parentheses F#'s parser reads as nothing
+//! Nine of them are spellings whose parentheses F#'s parser reads as nothing
 //! and its checker as a difference, so a printer that wrote the parentheses
 //! would print a file that parses back to the tree it was given and means
-//! something else. Six differ in what type-checks ([`Site`]), and are this
-//! module's. The seventh is a unit parameter, whose two spellings both check
+//! something else. Eight differ in what type-checks ([`Site`]), and are this
+//! module's. The ninth is a unit parameter, whose two spellings both check
 //! and differ in what is compiled, so no error shows it and no generated
 //! file grades it: [`super::unit_parameter`] holds a closed table of it to
 //! FCS's typed tree. [`super::lower`] refuses each parenthesised spelling,
 //! which shows the round trip a printer that writes one; but that refusal is
-//! this oracle's own transcription of the checker's rule, and the seven are all
+//! this oracle's own transcription of the checker's rule, and the nine are all
 //! of its refusals of a spelling in parentheses but a computation
 //! expression's statement, which [`super::statements`] grades exhaustively.
 //!
@@ -57,7 +57,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use borzoi_print::names::{EntityName, Ident, LongIdent, Operator, VarName};
+use borzoi_print::names::{EntityName, Ident, InfixOperator, LongIdent, Operator, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
@@ -95,6 +95,16 @@ pub enum Site {
     /// operation off the application's head, and `(pick e) w` has none there,
     /// so it is no use of the operation (FS3095 before another, else FS0708).
     ApplicationHead,
+    /// `Meth.L (fun x -> …)` whose body is itself a function, of an argument
+    /// whose type only `Meth.L` gives it. F# reads which overload takes
+    /// functions of that many arguments off the nested functions, and stops
+    /// at a parenthesis, so `fun x -> (fun y -> y.Length)` looks a member up
+    /// on a value of no known type (FS0072).
+    LambdaBody(Nested),
+    /// `nameof (x : t)`, of a name or an operator's value. F# looks for the
+    /// name through parentheses only until it meets an annotation, so `nameof
+    /// ((x) : t)` has none (FS3250).
+    AnnotatedName(Annotated),
     /// `:? t as x` in a clause whose guard or result holds `(x : t)`, the
     /// alias annotated with the type tested, outside every construct that
     /// binds names; and `:? t as c`, the alias a constant. `(:? t) as x`
@@ -109,11 +119,37 @@ pub enum Site {
     RecursiveWildcard,
 }
 
+/// The function a lambda's body is, where F# reads one in parentheses
+/// otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Nested {
+    /// `fun x -> fun y -> …`
+    Lambda,
+    /// `fun x -> function …`
+    Function,
+    /// `fun x -> _.Length`
+    Accessor,
+}
+
+/// What an annotation in `nameof` annotates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Annotated {
+    /// `x : t`
+    Name,
+    /// `( + ) : t`
+    Operator,
+}
+
 impl Site {
-    const ALL: [Site; 6] = [
+    const ALL: [Site; 11] = [
         Site::UnitArgument,
         Site::Callee,
         Site::ApplicationHead,
+        Site::LambdaBody(Nested::Lambda),
+        Site::LambdaBody(Nested::Function),
+        Site::LambdaBody(Nested::Accessor),
+        Site::AnnotatedName(Annotated::Name),
+        Site::AnnotatedName(Annotated::Operator),
         Site::TypeTestAlias,
         Site::VariableAlias,
         Site::RecursiveWildcard,
@@ -123,13 +159,21 @@ impl Site {
     fn applies<V: Version>(self) -> bool {
         match self {
             Site::VariableAlias => V::NonVariablePatternsToRightOfAsPatterns::WITNESS.is_none(),
+            Site::LambdaBody(Nested::Accessor) => V::AccessorFunctionShorthand::WITNESS.is_some(),
+            Site::AnnotatedName(_) => has_nameof::<V>(),
             Site::UnitArgument
             | Site::Callee
             | Site::ApplicationHead
+            | Site::LambdaBody(Nested::Lambda | Nested::Function)
             | Site::TypeTestAlias
             | Site::RecursiveWildcard => true,
         }
     }
+}
+
+/// Whether `V` has `nameof`, a function of FSharp.Core's to a tree.
+fn has_nameof<V: Version>() -> bool {
+    V::LANGUAGE >= LanguageVersion::V5_0
 }
 
 /// A node of a file, as [`each_node`] visits it.
@@ -614,9 +658,51 @@ fn annotates_a_type_tests_alias<V: Version>(c: &MatchClause<V>) -> bool {
     found
 }
 
+/// Which function the lambda `arg` has for a body, if it is one that reads
+/// the length of an argument of its own before anything gives that argument a
+/// type: `fun x -> fun y -> y.Length`, alone or added to something.
+fn nested_function<V: Version>(arg: &Expr<V>) -> Option<Nested> {
+    let Expr::Lambda { params, body } = arg else {
+        return None;
+    };
+    let [_] = params.pats().as_slice() else {
+        return None;
+    };
+    let reads_length = |y: &Pat<V>, body: &Expr<V>| {
+        let first = match body {
+            Expr::Infix { op, lhs, .. } if op.operator().as_str() == "+" => lhs,
+            e => e,
+        };
+        matches!(
+            (y, first),
+            (Pat::Name(y), Expr::Name(read))
+                if matches!((y.segments(), read.segments()),
+                    ([y], [of, member]) if y == of && member.as_str() == "Length")
+        )
+    };
+    match &**body {
+        Expr::Lambda { params, body } => {
+            matches!(params.pats().as_slice(), [y] if reads_length(y, body))
+                .then_some(Nested::Lambda)
+        }
+        Expr::Function(clauses) => {
+            let (last, before) = clauses.as_slice().split_last()?;
+            (before.iter().all(|c| matches!(c.pat.pat(), Pat::Null))
+                && last.guard.is_none()
+                && reads_length(last.pat.pat(), &last.result))
+            .then_some(Nested::Function)
+        }
+        Expr::DotLambda { path, .. } => {
+            matches!(path.segments(), [member] if member.as_str() == "Length")
+                .then_some(Nested::Accessor)
+        }
+        _ => None,
+    }
+}
+
 /// The sites `file` holds, each in a shape of its own ([`Site`]). The shapes
 /// are read as [`typed`](super::typed) draws them: `B`, `Meth` and `pick` are
-/// the prelude's. A type test's alias is counted whatever the type of the test's
+/// the prelude's, and `nameof` is F#'s. A type test's alias is counted whatever the type of the test's
 /// subject.
 pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
     let mut out = BTreeSet::new();
@@ -635,6 +721,22 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
         Node::Expr(Expr::App { func, .. }) if matches!(&**func, Expr::App { func, .. } if names(func, "pick")) =>
         {
             out.insert(Site::ApplicationHead);
+        }
+        Node::Expr(Expr::App { func, arg }) if names(func, "Meth.L") => {
+            out.extend(nested_function(arg).map(Site::LambdaBody));
+        }
+        Node::Expr(Expr::App { func, arg }) if names(func, "nameof") => {
+            if let Expr::Typed { expr, .. } = &**arg {
+                match &**expr {
+                    Expr::Name(_) => {
+                        out.insert(Site::AnnotatedName(Annotated::Name));
+                    }
+                    Expr::OpValue(_) => {
+                        out.insert(Site::AnnotatedName(Annotated::Operator));
+                    }
+                    _ => {}
+                }
+            }
         }
         Node::Expr(Expr::MethodApp { func, args }) if names(func, "Meth.F") => {
             let third = match args {
@@ -905,6 +1007,29 @@ fn picks<V: Version>(xs: &[&str]) -> ImplFile<V> {
     }))
 }
 
+/// `fun x -> body`, of `body`'s one parameter.
+fn fun<V: Version>(x: &str, body: Expr<V>) -> Expr<V> {
+    Expr::Lambda {
+        params: parameters(Vec1::new(Pat::Name(path(x)), Vec::new())),
+        body: Box::new(body),
+    }
+}
+
+/// `function | null -> 0 | y -> y.Length`, the first clause if `null`.
+fn length_function<V: Version>(null: bool) -> Expr<V> {
+    let clause = |pat, result| MatchClause {
+        pat: linear_pat(pat),
+        guard: None,
+        result,
+    };
+    let mut clauses = Vec::new();
+    if null {
+        clauses.push(clause(Pat::Null, name("a")));
+    }
+    clauses.push(clause(Pat::Name(path("y")), name("y.Length")));
+    Expr::Function(Vec1::from_vec(clauses).expect("non-empty"))
+}
+
 /// One row for each shape [`sites`] counts, and rows for shapes of each site
 /// that it does not count.
 fn rows<V: Version>() -> Vec<Row<V>> {
@@ -925,6 +1050,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         )))
     };
     let meth_h = || apply(name("Meth.H"), unit());
+    let meth_l = |f| expr_file(ignore(apply(name("Meth.L"), f)));
     let counted_down_from = |from| {
         expr_file(Expr::For {
             var: ident("t"),
@@ -1090,6 +1216,53 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             "(( + )) (a)",
             "((( + )) (a))",
         ),
+        row(
+            Site::LambdaBody(Nested::Lambda),
+            Counted(&[72]),
+            meth_l(fun("x", fun("y", name("y.Length")))),
+            "fun (y) -> (y.Length)",
+            "(fun (y) -> (y.Length))",
+        ),
+        row(
+            Site::LambdaBody(Nested::Lambda),
+            Counted(&[72]),
+            meth_l(fun(
+                "x",
+                fun(
+                    "y",
+                    Expr::Infix {
+                        op: InfixOperator::new(Operator::new("+").expect("an operator"))
+                            .expect("infix"),
+                        lhs: Box::new(name("y.Length")),
+                        rhs: Box::new(name("a")),
+                    },
+                ),
+            )),
+            "fun (y) -> ((y.Length) + (a))",
+            "(fun (y) -> ((y.Length) + (a)))",
+        ),
+        // `ignore` has no overloads to choose among.
+        row(
+            Site::LambdaBody(Nested::Lambda),
+            Alike,
+            expr_file(ignore(fun("x", fun("y", name("y"))))),
+            "fun (y) -> (y)",
+            "(fun (y) -> (y))",
+        ),
+        row(
+            Site::LambdaBody(Nested::Function),
+            Counted(&[72]),
+            meth_l(fun("x", length_function(false))),
+            "function | (y) -> (y.Length)",
+            "(function | (y) -> (y.Length))",
+        ),
+        row(
+            Site::LambdaBody(Nested::Function),
+            Counted(&[72]),
+            meth_l(fun("x", length_function(true))),
+            "function | (null) -> (a) | (y) -> (y.Length)",
+            "(function | (null) -> (a) | (y) -> (y.Length))",
+        ),
         type_test_row(Counted(&[1]), var("x"), None, ignore(typed_int(name("x")))),
         // In the guard.
         type_test_row(
@@ -1221,6 +1394,64 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             "let (_)",
         ),
     ];
+    if let Some(gate) = V::AccessorFunctionShorthand::WITNESS {
+        rows.push(row(
+            Site::LambdaBody(Nested::Accessor),
+            Counted(&[72]),
+            meth_l(fun(
+                "x",
+                Expr::DotLambda {
+                    gate,
+                    path: path("Length"),
+                },
+            )),
+            "_.Length",
+            "(_.Length)",
+        ));
+    }
+    if has_nameof::<V>() {
+        let nameof = |e| expr_file(ignore(apply(name("nameof"), e)));
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Name),
+            Counted(&[3250]),
+            nameof(typed_int(name("a"))),
+            "a : (int)",
+            "(a) : (int)",
+        ));
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Name),
+            Counted(&[3250]),
+            nameof(typed_int(name("w.Length"))),
+            "w.Length : (int)",
+            "(w.Length) : (int)",
+        ));
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Operator),
+            Counted(&[3250]),
+            nameof(Expr::Typed {
+                expr: Box::new(Expr::OpValue(Operator::new("+").expect("an operator"))),
+                ty: Type::Anon,
+            }),
+            "( + ) : (_)",
+            "(( + )) : (_)",
+        ));
+        // With no annotation, F# looks through the parentheses.
+        rows.push(row(
+            Site::AnnotatedName(Annotated::Name),
+            Alike,
+            nameof(name("a")),
+            "nameof (a)",
+            "nameof ((a))",
+        ));
+    }
+    // Any other annotation reads its value through the parentheses.
+    rows.push(row(
+        Site::AnnotatedName(Annotated::Name),
+        Alike,
+        expr_file(ignore(typed_int(name("a")))),
+        "a : (int)",
+        "(a) : (int)",
+    ));
     // A name F# could read as a constructor's is an alias only as a pattern.
     if let Some(gate) = V::NonVariablePatternsToRightOfAsPatterns::WITNESS {
         let alias = AliasPat::new(gate, Pat::Name(path("Item"))).expect("no variable");
@@ -1283,12 +1514,28 @@ fn rows<V: Version>() -> Vec<Row<V>> {
 /// Where the rows of `V` do not hold: [`sites`] counts each row's shape as
 /// the row says, FCS's checker accepts each file as printed, and of the file
 /// with the site in parentheses it reports the row's errors where the site
-/// applies at `V`, and none where it does not or the row has none.
+/// applies at `V`, and none where it does not or the row has none. A site of
+/// [`Site::ALL`] that applies at `V` and that no row holds to a rejection is a
+/// failure too.
 fn spelling_failures<V: Version>() -> Vec<String> {
     let rows = rows::<V>();
     let files: Vec<ImplFile<V>> = rows.iter().map(|r| r.file.clone()).collect();
     let printed: Vec<String> = files.iter().map(print_impl_file).collect();
-    let mut failures = Vec::new();
+    let mut failures: Vec<String> = Site::ALL
+        .into_iter()
+        .filter(|site| site.applies::<V>())
+        .filter(|site| {
+            !rows
+                .iter()
+                .any(|r| r.site == *site && matches!(r.reading, Reading::Counted(_)))
+        })
+        .map(|site| {
+            format!(
+                "{} {site:?}: no row is rejected in parentheses",
+                V::LANGUAGE
+            )
+        })
+        .collect();
     // Each respelled text, with its row's index.
     let mut respelled: Vec<(usize, String)> = Vec::new();
     for (i, (row, printed)) in rows.iter().zip(&printed).enumerate() {
@@ -1610,7 +1857,8 @@ fn unreported<V: Version>() -> Vec<String> {
 /// site's shape at a version fails the site's test, naming the version.
 mod default_run {
     use super::{
-        DEFAULT_RUN, Site, assert_arguments, assert_reach, par_map, type_tests_unrejected,
+        Annotated, DEFAULT_RUN, Nested, Site, assert_arguments, assert_reach, par_map,
+        type_tests_unrejected,
     };
 
     /// The checker grades an active pattern's arguments in the ordinary
@@ -1649,6 +1897,31 @@ mod default_run {
     #[test]
     fn application_head() {
         assert_reach(Site::ApplicationHead);
+    }
+
+    #[test]
+    fn a_lambdas_body_that_is_a_lambda() {
+        assert_reach(Site::LambdaBody(Nested::Lambda));
+    }
+
+    #[test]
+    fn a_lambdas_body_that_is_a_function() {
+        assert_reach(Site::LambdaBody(Nested::Function));
+    }
+
+    #[test]
+    fn a_lambdas_body_that_is_an_accessor() {
+        assert_reach(Site::LambdaBody(Nested::Accessor));
+    }
+
+    #[test]
+    fn a_name_annotated_in_nameof() {
+        assert_reach(Site::AnnotatedName(Annotated::Name));
+    }
+
+    #[test]
+    fn an_operator_annotated_in_nameof() {
+        assert_reach(Site::AnnotatedName(Annotated::Operator));
     }
 
     #[test]

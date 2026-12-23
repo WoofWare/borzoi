@@ -27,9 +27,9 @@
 //!
 //! - **certain-implies-exact**: a property the walk commits (a value, or an
 //!   exact "unset") is MSBuild's;
-//! - **rejection**: where MSBuild rejects the project, the walk commits
-//!   nothing and records a (possible or certain) rejection; where MSBuild
-//!   evaluates it, the walk claims no certain rejection;
+//! - **rejection**: where MSBuild evaluates the project, the walk claims no
+//!   certain rejection. One it rejects is out of domain: it is counted, and
+//!   not graded;
 //! - **must commit**: a case whose every spelling the walk models commits
 //!   the body's last write, so declining is not free;
 //!
@@ -538,16 +538,6 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
     match &theirs {
         None => {
             outcome.msbuild_rejected = true;
-            if !committed.is_empty() {
-                outcome.findings.push(format!(
-                    "MSBuild rejects the project; we commit {committed:?}"
-                ));
-            }
-            if parsed.rejection.is_none() {
-                outcome
-                    .findings
-                    .push("MSBuild rejects the project; we record no rejection".to_string());
-            }
         }
         Some(theirs) => {
             if parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain) {

@@ -358,7 +358,8 @@ fn every_keyword_round_trips_in_every_name_position() {
 
 /// Every spelling over the operator characters (and `:`, `?`) up to
 /// `max_len`, the ones [`Operator::new`] accepts checked as a definition, a
-/// value, and, if infix, between two operands.
+/// value, an annotated value, whose parentheses are the operator's own, and, if
+/// infix, between two operands.
 fn every_operator_round_trips(max_len: usize) {
     const ALPHABET: &[char] = &[
         '!', '$', '%', '&', '*', '+', '-', '.', '/', '<', '=', '>', '@', '^', '|', '~', ':', '?',
@@ -391,6 +392,13 @@ fn every_operator_round_trips(max_len: usize) {
             let_decl(
                 BindingHead::Pattern(linear_pat(Pat::Wildcard)),
                 Expr::OpValue(op.clone()),
+            ),
+            let_decl(
+                BindingHead::Pattern(linear_pat(Pat::Wildcard)),
+                Expr::Typed {
+                    expr: Box::new(Expr::OpValue(op.clone())),
+                    ty: Type::Anon,
+                },
             ),
         ];
         if let Some(infix) = InfixOperator::new(op.clone()) {

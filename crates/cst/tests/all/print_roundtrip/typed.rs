@@ -51,7 +51,7 @@ use borzoi_print::tree::{
     TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
-use borzoi_print::version::{Gate, Version};
+use borzoi_print::version::{Gate, LanguageVersion, Version};
 use proptest::prelude::*;
 use proptest::strategy::{BoxedStrategy, Union};
 
@@ -1768,6 +1768,9 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             alts.push(rule(2, ty, sc, d, |_, sc, d| method_call::<V>(sc, d)));
+            alts.push(rule(5, ty, sc, d, |_, sc, d| {
+                overloaded_by_arity::<V>(sc, d)
+            }));
             alts.push(rule(1, ty, sc, d, |_, sc, d| {
                 prop_oneof![
                     expr::<V>(&Ty::Record, sc, d).prop_map(|r| (r, Ty::Record, "A")),
@@ -1952,6 +1955,9 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     })
                     .boxed()
             }));
+            if V::LANGUAGE >= LanguageVersion::V5_0 {
+                alts.push(rule(6, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
+            }
         }
         Ty::Obj => {
             alts.push(rule(2, ty, sc, d, |_, sc, d| {
@@ -1965,7 +1971,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     .boxed()
             }));
             alts.push(rule(3, ty, sc, d, |_, sc, d| computation::<V>(sc, d)));
-            alts.push(rule(1, ty, sc, d, |_, sc, d| custom_operations::<V>(sc, d)));
+            alts.push(rule(3, ty, sc, d, |_, sc, d| custom_operations::<V>(sc, d)));
         }
         Ty::Record => {
             alts.push(rule(2, ty, sc, d, |_, sc, d| {
@@ -2284,6 +2290,106 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
         }),
     ]
     .boxed()
+}
+
+/// `nameof (x : t)`, of a value in scope at its type or of an operator's
+/// value: F# finds the name under an annotation only where nothing stands
+/// between the two. Not of `( * )`, whose name F# finds in no spelling.
+fn nameof<V: Version>(sc: &Sc) -> BoxedStrategy<Expr<V>> {
+    let operator = prop::sample::select(vec!["+", "-", "/", "&&&"]).prop_map(|op| {
+        (
+            Expr::OpValue(Operator::new(op).expect("an operator")),
+            type_of(&Ty::fun(Ty::Int, Ty::fun(Ty::Int, Ty::Int))),
+        )
+    });
+    // The prelude's values are always in scope, or what hides them is.
+    let value =
+        prop::sample::select(sc.vars.clone()).prop_map(|v| (Expr::Name(v.path), type_of(&v.ty)));
+    prop_oneof![value, operator]
+        .prop_map(|(e, ty)| Expr::App {
+            func: bx(name("nameof")),
+            arg: bx(Expr::Typed { expr: bx(e), ty }),
+        })
+        .boxed()
+}
+
+/// `Meth.L (fun x -> …)`, whose argument's body takes a second argument: a
+/// lambda, a `function`, or `_.Length`. `Meth.L` is overloaded, and only the
+/// overload taking a function of two arguments gives the second a type, which
+/// F# reads off how many arguments the lambdas are written with. The second is
+/// not annotated and its length is the first thing read, so F# must have found
+/// its type by then.
+fn overloaded_by_arity<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
+    // A variable's name in lower case, which no pattern reads as a constant's
+    // or a union case's.
+    let variable = || {
+        binder().prop_filter("a name in upper case", |x| {
+            x.as_str().starts_with(|c: char| c.is_lowercase())
+        })
+    };
+    let outer = sc.clone();
+    (prop::option::of(variable()), variable())
+        .prop_flat_map(move |(x, y)| {
+            let first = match &x {
+                Some(x) => Pat::Name(LongIdent::single(x.clone())),
+                None => Pat::Wildcard,
+            };
+            let outer = Rc::new(outer.with(x.map(|x| local(&x, Ty::Str))));
+            let second = Pat::Name(LongIdent::single(y.clone()));
+            let inner = Rc::new(outer.with([local(&y, Ty::Str)]));
+            let length = Expr::Name(LongIdent(Vec1::new(y, vec![ident("Length")])));
+            let body = expr::<V>(&Ty::Int, &inner, d).prop_map(move |e| Expr::Infix {
+                op: infix("+"),
+                lhs: bx(length.clone()),
+                rhs: bx(e),
+            });
+            let clause = |pat: Pat<V>, result| MatchClause {
+                pat: super::linear_pat(pat),
+                guard: None,
+                result,
+            };
+            let q = second.clone();
+            let mut bodies = vec![
+                (
+                    2,
+                    body.clone()
+                        .prop_map(move |body| Expr::Lambda {
+                            params: admitted_params(vec![second.clone()]),
+                            body: bx(body),
+                        })
+                        .boxed(),
+                ),
+                (
+                    3,
+                    (prop::option::of(expr::<V>(&Ty::Int, &outer, d)), body)
+                        .prop_map(move |(null, body)| {
+                            let mut clauses: Vec<_> =
+                                null.into_iter().map(|e| clause(Pat::Null, e)).collect();
+                            clauses.push(clause(q.clone(), body));
+                            Expr::Function(Vec1::from_vec(clauses).expect("non-empty"))
+                        })
+                        .boxed(),
+                ),
+            ];
+            if let Some(gate) = V::AccessorFunctionShorthand::WITNESS {
+                bodies.push((
+                    2,
+                    Just(Expr::DotLambda {
+                        gate,
+                        path: path("Length"),
+                    })
+                    .boxed(),
+                ));
+            }
+            weighted(bodies).prop_map(move |body| Expr::App {
+                func: bx(name("Meth.L")),
+                arg: bx(Expr::Lambda {
+                    params: admitted_params(vec![first.clone()]),
+                    body: bx(body),
+                }),
+            })
+        })
+        .boxed()
 }
 
 /// A `for … in` source, and the type of what it yields.

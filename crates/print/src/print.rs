@@ -447,7 +447,7 @@ impl Printer {
                     self.parameter(p);
                 }
                 self.out.push_str(" -> ");
-                self.expr(body);
+                self.lambda_body(body);
             }
             Expr::Function(clauses) => {
                 self.out.push_str("function");
@@ -483,7 +483,11 @@ impl Printer {
                 self.out.push_str("; ");
                 self.expr(b);
             }
-            Expr::Typed { expr, ty } => self.expr_and_type(expr, " : ", ty),
+            Expr::Typed { expr, ty } => {
+                self.annotated(expr);
+                self.out.push_str(" : ");
+                self.ty(ty);
+            }
             Expr::TypeTest { expr, ty } => self.expr_and_type(expr, " :? ", ty),
             Expr::Upcast { expr, ty } => self.expr_and_type(expr, " :> ", ty),
             Expr::Downcast { expr, ty } => self.expr_and_type(expr, " :?> ", ty),
@@ -556,6 +560,31 @@ impl Printer {
                 self.comp(body);
                 self.out.push_str(" }");
             }
+        }
+    }
+
+    /// What a lambda gives. A function is bare: F#'s checker reads how many
+    /// arguments a method's argument takes off the functions written directly
+    /// in one another, stopping at a parenthesis, and chooses among the
+    /// method's overloads by it. A lambda and a `function` run as far right as
+    /// they can, so the parentheses round the outermost end each of them.
+    fn lambda_body<V: Version>(&mut self, body: &Expr<V>) {
+        match body {
+            Expr::Lambda { .. } | Expr::Function(_) | Expr::DotLambda { .. } => {
+                self.expr_bare(body)
+            }
+            _ => self.expr(body),
+        }
+    }
+
+    /// What an annotation annotates. A name or an operator's value is bare:
+    /// F#'s checker looks for the name `nameof (x : t)` gives through
+    /// parentheses only until it meets the annotation, so `nameof ((x) : t)`
+    /// has none. Each is atomic, an operator's value in its own parentheses.
+    fn annotated<V: Version>(&mut self, e: &Expr<V>) {
+        match e {
+            Expr::Name(_) | Expr::OpValue(_) => self.expr_bare(e),
+            _ => self.expr(e),
         }
     }
 
@@ -1580,6 +1609,48 @@ mod tests {
             (
                 app(app(computation(ret("f")), name("a")), name("b")),
                 "(async { return (f) }) (a) (b)",
+            ),
+        ] {
+            assert_eq!(let_x(e), format!("let x = ({printed})\n"));
+        }
+    }
+
+    #[test]
+    fn a_lambdas_body_that_is_a_function_is_bare() {
+        let fun = |x: &str, body| Expr::Lambda {
+            params: crate::tree::Params::new(Vec1::new(
+                Pat::Name(LongIdent::single(id(x))),
+                Vec::new(),
+            ))
+            .unwrap(),
+            body: Box::new(body),
+        };
+        let function = || {
+            Expr::Function(Vec1::new(
+                crate::tree::MatchClause {
+                    pat: LinearPat::new(Pat::Wildcard).unwrap(),
+                    guard: None,
+                    result: name("b"),
+                },
+                Vec::new(),
+            ))
+        };
+        let accessor = Expr::DotLambda {
+            gate: Available,
+            path: LongIdent::single(id("B")),
+        };
+        for (e, printed) in [
+            (
+                fun("x", fun("y", fun("z", name("a")))),
+                "fun (x) -> fun (y) -> fun (z) -> (a)",
+            ),
+            (fun("x", function()), "fun (x) -> function | (_) -> (b)"),
+            (fun("x", accessor), "fun (x) -> _.B"),
+            // Any other body, and a function anywhere else, is in
+            // parentheses.
+            (
+                fun("x", Expr::Lazy(Box::new(function()))),
+                "fun (x) -> (lazy (function | (_) -> (b)))",
             ),
         ] {
             assert_eq!(let_x(e), format!("let x = ({printed})\n"));
