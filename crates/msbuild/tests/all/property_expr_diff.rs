@@ -248,6 +248,75 @@ fn hand_picked_corners() {
             props(&[("Foo", "café")]),
             ExpandVerdict::Partial,
         ),
+        // The invariant case mappings commit on ASCII text (the SDK appends
+        // `$(TargetFramework.ToLowerInvariant())` to the intermediate path),
+        // and decline beyond ASCII, with an argument, and on a backslash,
+        // which meets the unix path fixup.
+        (
+            "$(P.ToLowerInvariant())",
+            props(&[("P", "Net10.0-Windows")]),
+            ExpandVerdict::Exact,
+        ),
+        (
+            "$(P.ToUpperInvariant())",
+            props(&[("P", "Net10.0-Windows")]),
+            ExpandVerdict::Exact,
+        ),
+        (
+            "$(P.toupperinvariant().ToLowerInvariant())",
+            props(&[("P", "aBc")]),
+            ExpandVerdict::Exact,
+        ),
+        (
+            "$(P.ToLowerInvariant().StartsWith('net'))",
+            props(&[("P", "NET8.0")]),
+            ExpandVerdict::Exact,
+        ),
+        (
+            "$(P.ToLowerInvariant())",
+            props(&[("P", "A%41%3Bb")]),
+            ExpandVerdict::Exact,
+        ),
+        (
+            "$(P.ToUpperInvariant())",
+            props(&[("P", "%25zz")]),
+            ExpandVerdict::Exact,
+        ),
+        (
+            "$(P.ToLowerInvariant())",
+            props(&[("P", "CAFÉ")]),
+            ExpandVerdict::Partial,
+        ),
+        (
+            "$(P.ToUpperInvariant())",
+            props(&[("P", "stra\u{df}e")]),
+            ExpandVerdict::Partial,
+        ),
+        (
+            "$(P.ToUpperInvariant())",
+            props(&[("P", "i\u{131}")]),
+            ExpandVerdict::Partial,
+        ),
+        (
+            "$(P.ToLowerInvariant())",
+            props(&[("P", "A%C3%89")]),
+            ExpandVerdict::Partial,
+        ),
+        (
+            "$(P.ToLowerInvariant())",
+            props(&[("P", "A\\B")]),
+            ExpandVerdict::Partial,
+        ),
+        (
+            "$(P.ToLowerInvariant('x'))",
+            props(&[("P", "ABC")]),
+            ExpandVerdict::Partial,
+        ),
+        (
+            "$(P.ToLowerInvariant)",
+            props(&[("P", "ABC")]),
+            ExpandVerdict::Partial,
+        ),
         // String `.Split(char-set)[index]`.
         (
             "$(V.Split('-')[0])",

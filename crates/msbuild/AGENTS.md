@@ -96,9 +96,8 @@ moves may be committed, and with each, where every commit must be MSBuild's
 from there; the census counts those points too. Read that census before investing in a
 "depends on a caller-supplied global" provenance dimension: today the
 evaluator is sound on this axis and pays for it in declines
-(`OutDir`/`OutputPath`/`DefineConstants` are untrusted under every global set
-on a real SDK project), which makes such a dimension a coverage investment,
-not a soundness fix.
+(`DefineConstants` is untrusted under every global set on a real SDK project),
+which makes such a dimension a coverage investment, not a soundness fix.
 Three ops execute rather than evaluate. `targetItems` runs one target on an
 evaluation and reads back an item list: `fsproj_compile_order_generative_diff.rs`
 runs F#'s `FSharpSourceCodeCompileOrder` (its text lifted from the installed

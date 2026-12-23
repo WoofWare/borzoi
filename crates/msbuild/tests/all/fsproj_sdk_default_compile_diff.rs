@@ -349,10 +349,10 @@ fn sdk_compile_operations_are_exact_or_declined() {
         failures.join("\n")
     );
     // Non-vacuity of the generator: the cases this harness exists for — the
-    // SDK glob running — must actually be generated. (Today both seams decline
-    // every one of them: the glob's `Exclude` reads `$(OutputPath)`, which the
-    // walk cannot pin, so the census above shows them as declines rather than
-    // commits. Committing them is coverage work, not a soundness fix.)
+    // SDK glob running — must actually be generated. (Without a resolver the
+    // walk declines every one of them, since the glob's `Exclude` reads output
+    // paths the SDK it did not enter would write; the shipped resolver commits
+    // those the census above counts as `committed_with_sdk_items`.)
     assert!(
         glob_running_cases > 0,
         "no generated case runs the SDK default glob"

@@ -813,7 +813,8 @@ fn eval_member(
 }
 
 /// `System.String` instance members MSBuild binds: the `bool`-returning
-/// comparisons, `TrimStart`, `Split`, and the paren-less `Length`.
+/// comparisons, `TrimStart`, `Split`, the invariant case mappings of ASCII
+/// text, and the paren-less `Length`.
 /// A string result re-entering the escaped domain. Every `.NET` method that
 /// returns a string escapes its result (`Expander.cs:4129`), so the receiver of
 /// the next chain link decodes it back to exactly this text.
@@ -873,6 +874,16 @@ fn eval_string_member(
             .map(Value::Bool)
             .ok_or(Unsupported);
     }
+    if let Some(map) = CaseMapping::from_name(name) {
+        // `ToLowerInvariant()` / `ToUpperInvariant()` take no argument. On ASCII
+        // text the invariant culture maps exactly `A`–`Z` to `a`–`z` and back,
+        // which is Rust's ASCII mapping; beyond ASCII the two tables differ, so
+        // a non-ASCII receiver declines.
+        if !args.is_empty() || !recv.is_ascii() {
+            return Err(Unsupported);
+        }
+        return Ok(str_result(&map.apply(recv)));
+    }
     if name.eq_ignore_ascii_case("TrimStart") {
         let [chars] = args else {
             return Err(Unsupported);
@@ -914,6 +925,35 @@ fn eval_string_member(
         return Ok(Value::StrArray(parts));
     }
     Err(Unsupported)
+}
+
+/// The invariant-culture case mappings `String.ToLowerInvariant()` and
+/// `String.ToUpperInvariant()`, committed only on ASCII text.
+#[derive(Clone, Copy)]
+enum CaseMapping {
+    Lower,
+    Upper,
+}
+
+impl CaseMapping {
+    fn from_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("ToLowerInvariant") {
+            Some(Self::Lower)
+        } else if name.eq_ignore_ascii_case("ToUpperInvariant") {
+            Some(Self::Upper)
+        } else {
+            None
+        }
+    }
+
+    /// The mapping of ASCII `text`; the caller has declined any other.
+    fn apply(self, text: &str) -> String {
+        debug_assert!(text.is_ascii());
+        match self {
+            Self::Lower => text.to_ascii_lowercase(),
+            Self::Upper => text.to_ascii_uppercase(),
+        }
+    }
 }
 
 /// `System.Version` instance members: the paren-less `.Major`/`.Minor`/
