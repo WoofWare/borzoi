@@ -44,6 +44,15 @@ pub enum ProjectAssetsError {
     ProjectRefUnresolved {
         name_version: String,
     },
+    /// A `type: "project"` target entry's `framework` is a long form that
+    /// does not convert to a short one as NuGet converts it
+    /// ([`super::tfm::short_framework_name`]): it does not parse, names no
+    /// specific framework, carries a profile, or has no short folder name.
+    /// The resolver refuses to guess the producer's TFM.
+    ProjectRefFrameworkUnconverted {
+        name_version: String,
+        framework: String,
+    },
     /// Phase 2b platform-suffix recovery surfaced a mismatch: the
     /// producer's declared TFMs (its own `project.frameworks` keys) do
     /// not include one whose base matches the producer TFM NuGet recorded
@@ -130,6 +139,16 @@ impl fmt::Display for ProjectAssetsError {
                 write!(
                     f,
                     "no installed version of framework pack {name} contains ref/{tfm}"
+                )
+            }
+            ProjectAssetsError::ProjectRefFrameworkUnconverted {
+                name_version,
+                framework,
+            } => {
+                write!(
+                    f,
+                    "project reference {name_version} records framework `{framework}`, which \
+                     borzoi does not convert to a short name as NuGet does"
                 )
             }
             ProjectAssetsError::ProjectRefUnresolved { name_version } => {

@@ -150,8 +150,9 @@ pub(super) fn pick_producer_tfm(
 /// # Errors
 ///
 /// - `TargetForTfmMissing` when `targets` has neither a direct match for
-///   `consumer_tfm` nor exactly one bare target. The netstandard-alias
-///   case (project.frameworks says `netstandard2.0`, targets says
+///   `consumer_tfm` nor exactly one key whose short form, as NuGet
+///   converts it, is `consumer_tfm`. That long-moniker case
+///   (project.frameworks says `netstandard2.0`, targets says
 ///   `.NETStandard,Version=v2.0`) is the only fallback this helper
 ///   indulges; anything else means the LSP's chosen TFM disagrees with
 ///   what restore produced, which is the user's signal to re-run
@@ -163,6 +164,8 @@ pub(super) fn pick_producer_tfm(
 /// - `ProjectRefUnresolved` when a project-kind target entry has no
 ///   `framework` field. Same recovery as in `enumerate_one`: refuse to
 ///   guess, surface the staleness.
+/// - `ProjectRefFrameworkUnconverted` when that `framework` does not
+///   convert to a short name as NuGet converts it.
 /// - `ProducerAssetsNotProvided` when the producer-declared-TFMs map
 ///   lacks an entry for a project-kind closure node. Caller bug.
 /// - `RestoreMismatch` when the cross-reference between the base
@@ -215,7 +218,12 @@ pub fn transitive_project_tfms(
         // value (NuGet versions we don't model, or hand edits): strip any
         // platform suffix so the base-match filter in `pick_producer_tfm`
         // is comparing apples to apples.
-        let full_producer_tfm = tfm::long_to_short(producer_long_tfm);
+        let full_producer_tfm = tfm::short_framework_name(producer_long_tfm).ok_or_else(|| {
+            ProjectAssetsError::ProjectRefFrameworkUnconverted {
+                name_version: name_version.clone(),
+                framework: producer_long_tfm.to_string(),
+            }
+        })?;
         let (base_producer_tfm, _) = tfm::split_platform(&full_producer_tfm);
         let producer_declared = producer_declared_tfms.get(&producer_path).ok_or_else(|| {
             ProjectAssetsError::ProducerAssetsNotProvided {
@@ -468,6 +476,41 @@ mod tests {
                 assert_eq!(name_version, "Leaf/1.0.0");
             }
             other => panic!("expected ProjectRefUnresolved, got {other:?}"),
+        }
+    }
+
+    /// A producer framework that does not convert as NuGet converts it is an
+    /// error naming it, not a guess.
+    #[test]
+    fn an_unconverted_producer_framework_errors() {
+        for framework in [
+            ".NETFramework,Version=v4x5",
+            ".NETFramework,Version=v4.0,Profile=Client",
+            "N.E.T,Version=v4.8",
+        ] {
+            let assets = build_assets_single_tfm(
+                "net10.0",
+                &[project_row(
+                    "Leaf/1.0.0",
+                    Some(framework),
+                    Some("../Leaf/Leaf.csproj"),
+                    None,
+                )],
+            );
+            let top = Path::new("/repo/App/App.fsproj");
+            let producers = producer_map(&[("/repo/App/../Leaf/Leaf.csproj", &["net48"])]);
+            match transitive_project_tfms(&assets, "net10.0", top, &producers) {
+                Err(ProjectAssetsError::ProjectRefFrameworkUnconverted {
+                    name_version,
+                    framework: recorded,
+                }) => {
+                    assert_eq!(name_version, "Leaf/1.0.0");
+                    assert_eq!(recorded, framework);
+                }
+                other => {
+                    panic!("{framework}: expected ProjectRefFrameworkUnconverted, got {other:?}")
+                }
+            }
         }
     }
 
@@ -774,7 +817,7 @@ mod tests {
         // `.NETCoreApp,Version=v8.0`), but assets files written by tools
         // we don't model — or hand edits — might carry a short
         // platform-qualified value like `net8.0-windows7.0` directly.
-        // `long_to_short` is a no-op on already-short input, so without
+        // `short_framework_name` is a no-op on already-short input, so without
         // suffix-stripping the base-match filter sees `net8.0-windows7.0`
         // as both base and declared and fails to match anything (the
         // declared list always exposes split bases). Strip on the
@@ -1101,7 +1144,10 @@ mod tests {
                         msbuild_project: Some(rel.clone()),
                     },
                 );
-                producers.insert(project_dir.join(&rel), vec![tfm::long_to_short(fw)]);
+                producers.insert(
+                    project_dir.join(&rel),
+                    vec![tfm::short_framework_name(fw).unwrap()],
+                );
             }
 
             let mut targets = BTreeMap::new();
@@ -1154,7 +1200,10 @@ mod tests {
                 .or(lib.path.as_deref())
                 .expect("test setup includes a path");
             let framework = entry.framework.as_deref().expect("test setup");
-            out.insert(project_dir.join(rel), tfm::long_to_short(framework));
+            out.insert(
+                project_dir.join(rel),
+                tfm::short_framework_name(framework).unwrap(),
+            );
         }
         out
     }
