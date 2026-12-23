@@ -565,11 +565,28 @@ pub fn infer_project_reusing(
     env: &AssemblyEnv,
     prev: &InferredProject,
 ) -> InferredProject {
-    infer_project_reusing_with_reuse(files, resolved, env, prev).0
+    infer_project_reusing_with_reuse(files, resolved, usize::MAX, env, &[prev]).0
 }
 
-/// [`infer_project_reusing`], also returning, per file, whether `prev`'s
-/// inference of it was reused (`true`) or the file was inferred afresh.
+/// [`infer_project_reusing`] over the first `horizon` files of `resolved`
+/// only (all of them where it holds fewer), reusing from any of `prevs`,
+/// also returning, per file inferred, whether a previous inference of it was
+/// reused (`true`) or the file was inferred afresh.
+///
+/// A file's inference reads only the files before it, so the result is the
+/// prefix of length `horizon` of the fold of all of `resolved`. Pairing is
+/// still derived from the whole of `files`. A previous fold may run deeper
+/// than `horizon`: what it holds past the horizon is neither read nor kept.
+///
+/// Each previous fold carries its own flag, as `prev` does in
+/// [`infer_project_reusing`]: it holds while the table entering the file
+/// equals the one that fold had entering it. A file is reused from the
+/// first fold, in order, whose flag holds and whose inputs for the file are
+/// this file's. So a caller may pass a recent fold that stops short and an
+/// older one that runs deeper: the recent one serves the files it covers,
+/// and the older one the suffix past them, wherever what the files before
+/// still equals what it read. Every fold in `prevs` must have been inferred
+/// against `env`.
 ///
 /// The reuse vector is what the cutoff exists to produce, and a result that
 /// equals a cold fold's holds even when nothing is reused, so tests read it
@@ -581,8 +598,9 @@ pub fn infer_project_reusing(
 pub fn infer_project_reusing_with_reuse(
     files: &[ProjectFile],
     resolved: &ResolvedProject,
+    horizon: usize,
     env: &AssemblyEnv,
-    prev: &InferredProject,
+    prevs: &[&InferredProject],
 ) -> (InferredProject, Vec<bool>) {
     assert!(
         resolved.len() <= files.len(),
@@ -592,15 +610,16 @@ pub fn infer_project_reusing_with_reuse(
     );
     let partners = signature_partners(files);
     let repeated = repeated_implementations(files);
+    let depth = horizon.min(resolved.len());
     let mut published = PrecedingTypes::default();
-    let mut out = Vec::with_capacity(resolved.len());
-    let mut inputs = Vec::with_capacity(resolved.len());
-    let mut reused = Vec::with_capacity(resolved.len());
-    // True while `published` equals the table `prev` had entering this file.
-    // Monotone true → false: once a file's contribution differs, every later
-    // file reads a different table.
-    let mut in_sync = true;
-    for (idx, rf) in resolved.files().iter().enumerate() {
+    let mut out = Vec::with_capacity(depth);
+    let mut inputs = Vec::with_capacity(depth);
+    let mut reused = Vec::with_capacity(depth);
+    // For each previous fold, true while `published` equals the table it had
+    // entering this file. Monotone true → false: once a file's contribution
+    // differs, every later file reads a different table.
+    let mut in_sync = vec![true; prevs.len()];
+    for (idx, rf) in resolved.files()[..depth].iter().enumerate() {
         let is_impl = files[idx].file.as_impl().is_some();
         let input = FileInputs {
             resolved: Arc::clone(rf),
@@ -610,13 +629,12 @@ pub fn infer_project_reusing_with_reuse(
             screened: is_impl && partners[idx].is_some(),
             repeats: repeated[idx].is_some(),
         };
-        let before = prev
-            .inputs
-            .get(idx)
-            .map(|p| (p, prev.files[idx].as_deref()));
-        let reuse = in_sync && before.is_some_and(|(p, _)| p.same_as(&input));
-        let inferred = if reuse {
-            prev.files[idx].clone()
+        // The first previous fold that read this file's table and inputs.
+        let from = (0..prevs.len())
+            .find(|&b| in_sync[b] && prevs[b].inputs.get(idx).is_some_and(|p| p.same_as(&input)));
+        let reuse = from.is_some();
+        let inferred = if let Some(b) = from {
+            prevs[b].files[idx].clone()
         } else if input.repeats {
             None
         } else {
@@ -632,13 +650,21 @@ pub fn infer_project_reusing_with_reuse(
         };
         let contribution =
             FileContribution::of(env.names(), idx, rf, inferred.as_deref(), input.screened);
-        // A reused file contributes what it contributed before, by
-        // construction; a file inferred afresh is compared.
-        if in_sync && !reuse {
-            in_sync = before.is_some_and(|(p, inferred)| {
-                contribution
-                    == FileContribution::of(env.names(), idx, &p.resolved, inferred, p.screened)
-            });
+        // A file reused from a fold contributes what it contributed there,
+        // by construction; every other fold still in sync is compared.
+        for (b, prev) in prevs.iter().enumerate() {
+            if in_sync[b] && from != Some(b) {
+                in_sync[b] = prev.inputs.get(idx).is_some_and(|p| {
+                    contribution
+                        == FileContribution::of(
+                            env.names(),
+                            idx,
+                            &p.resolved,
+                            prev.files[idx].as_deref(),
+                            p.screened,
+                        )
+                });
+            }
         }
         published.merge(contribution);
         out.push(inferred);

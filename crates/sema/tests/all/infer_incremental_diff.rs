@@ -18,7 +18,10 @@
 //! Each step's incremental result is the next step's `prev`, so reuse drifts
 //! over several edits, and a step may fold only a prefix of the Compile list,
 //! as an LSP request for an early file does, so `prev` is sometimes shallower
-//! and sometimes deeper than the fold reusing it.
+//! and sometimes deeper than the fold reusing it. A step may also infer a
+//! shorter prefix than it resolved (the inference horizon), as an LSP request
+//! does after a deeper one resolved further: its inference is held to the
+//! cold fold's prefix of that length.
 //!
 //! The equation cannot see a missed reuse: inferring every file afresh
 //! satisfies it. [`body_edit_preserves_full_inference_reuse`] guards that
@@ -129,8 +132,10 @@ struct StepReuse {
     withheld_and_changed: usize,
 }
 
-/// Fold `sources` (the first `horizon` files) incrementally from `prev`, and
-/// check the inference equals a cold fold's. The resolver's incremental fold
+/// Fold `sources` (the first `horizon` files) incrementally from `prev`,
+/// infer its first `infer_horizon` of them, reusing from `prev`'s inference
+/// and then from `deeper` (an older fold, as the LSP keeps its deepest), and
+/// check the inference equals a cold fold's prefix of that length. The resolver's incremental fold
 /// is [`resolve_project_files_prefix_incremental`], or, with `skipped`, the
 /// fold that leaves that [`FoldField`] out of its reuse comparison, as
 /// `fold_field_census.rs` runs it.
@@ -138,9 +143,15 @@ fn fold_step(
     prev: &Fold,
     sources: Vec<String>,
     horizon: usize,
+    infer_horizon: usize,
+    deeper: Option<&InferredProject>,
     env: &AssemblyEnv,
     skipped: Option<FoldField>,
 ) -> Result<(Fold, StepReuse), String> {
+    assert!(
+        infer_horizon <= horizon,
+        "inference reads only what was resolved"
+    );
     let files = compile_list(&prev.paths, &sources, Some(prev));
     let (resolved, resolve) = match skipped {
         None => resolve_project_files_prefix_incremental(
@@ -159,24 +170,26 @@ fn fold_step(
             field,
         ),
     };
+    let prevs: Vec<&InferredProject> = std::iter::once(&prev.inferred).chain(deeper).collect();
     let (inferred, infer) =
-        infer_project_reusing_with_reuse(&files, &resolved, env, &prev.inferred);
+        infer_project_reusing_with_reuse(&files, &resolved, infer_horizon, env, &prevs);
     let cold = infer_project(
         &files,
-        &resolve_project_files_prefix(&files, horizon, env),
+        &resolve_project_files_prefix(&files, infer_horizon, env),
         env,
     );
     if inferred != cold {
-        let first = (0..horizon).find(|&i| inferred.file(i) != cold.file(i));
+        let first = (0..infer_horizon).find(|&i| inferred.file(i) != cold.file(i));
         return Err(format!(
-            "incremental != batch inference over {horizon} files; first differing file \
+            "incremental != batch inference over {infer_horizon} of {horizon} resolved files; \
+             first differing file \
              {first:?} (None: only the published tables differ); resolver reuse {resolve:?}, \
              inference reuse {infer:?}\n--- previous ---\n{}\n--- this ---\n{}",
             prev.sources.join("\n----\n"),
             sources.join("\n----\n"),
         ));
     }
-    let withheld_and_changed = (0..horizon)
+    let withheld_and_changed = (0..infer_horizon)
         .filter(|&i| resolve[i] && !infer[i] && inferred.file(i) != prev.inferred.file(i))
         .count();
     let reuse = StepReuse {
@@ -209,6 +222,11 @@ pub(crate) struct Tally {
     /// Files whose resolution was reused and whose inference the cutoff
     /// redid, and which came out different from before.
     withheld_and_changed: usize,
+    /// Steps that inferred fewer files than they resolved.
+    short_inference: usize,
+    /// Steps that reused a file past the end of the latest fold, which only
+    /// the deeper, older fold offered beside it can have held.
+    two_bases: usize,
 }
 
 impl Tally {
@@ -232,6 +250,16 @@ fn horizon(cuts: &[u8], k: usize, n: usize) -> usize {
     }
 }
 
+/// The inference horizon of step `k`, whose resolution horizon is `h`:
+/// usually all of it, sometimes a shorter prefix, as an LSP request infers
+/// for an early file after a deeper request resolved further.
+fn infer_horizon(cuts: &[u8], k: usize, h: usize) -> usize {
+    match cuts.get(k) {
+        Some(&c) if c % 5 == 1 => 1 + usize::from(c / 5) % h,
+        _ => h,
+    }
+}
+
 /// The seeds of [`generator_exercises_the_cutoff`]'s scripts
 /// ([`seeded_tape`]), which `fold_field_census.rs` folds too.
 pub(crate) const SEEDS: std::ops::Range<u64> = 0..1500;
@@ -246,14 +274,27 @@ pub(crate) fn check(
     skipped: Option<FoldField>,
 ) -> Result<Tally, TestCaseError> {
     let env = full_bcl_env();
-    let mut fold = cold_fold(paths, snapshots[0].clone(), env);
+    // Every fold so far, and the deepest inference among them (the latest of
+    // the deepest), which a step reuses from after the latest, as the LSP
+    // keeps its deepest.
+    let mut folds = vec![cold_fold(paths, snapshots[0].clone(), env)];
+    let mut deepest = 0;
     let mut tally = Tally::default();
     for (k, sources) in snapshots.iter().enumerate().skip(1) {
         let h = horizon(cuts, k, sources.len());
-        let (next, reuse) =
-            fold_step(&fold, sources.clone(), h, env, skipped).map_err(TestCaseError::fail)?;
+        let i = infer_horizon(cuts, k, h);
+        let last = folds.len() - 1;
+        let deeper = (deepest != last).then(|| &folds[deepest].inferred);
+        let (next, reuse) = fold_step(&folds[last], sources.clone(), h, i, deeper, env, skipped)
+            .map_err(TestCaseError::fail)?;
         tally.record(&reuse);
-        fold = next;
+        tally.short_inference += usize::from(i < h);
+        let latest = folds[last].inferred.len();
+        tally.two_bases += usize::from(reuse.infer.iter().skip(latest).any(|&r| r));
+        if next.inferred.len() >= folds[deepest].inferred.len() {
+            deepest = folds.len();
+        }
+        folds.push(next);
     }
     Ok(tally)
 }
@@ -333,8 +374,8 @@ fn check_body_edits_reinfer_one_file(base: &[Item]) -> Result<(), TestCaseError>
         for (label, edited) in contribution_preserving_edits(file) {
             let mut after = sources.clone();
             after[i] = edited;
-            let (_, reuse) =
-                fold_step(&prev, after, base.len(), env, None).map_err(TestCaseError::fail)?;
+            let (_, reuse) = fold_step(&prev, after, base.len(), base.len(), None, env, None)
+                .map_err(TestCaseError::fail)?;
             let expected: Vec<bool> = (0..base.len()).map(|j| j != i).collect();
             prop_assert_eq!(
                 &reuse.resolve,
@@ -399,6 +440,20 @@ fn generator_exercises_the_cutoff() {
         total.steps_with_suffix_reuse += t.steps_with_suffix_reuse;
         total.withheld_and_changed += t.withheld_and_changed;
     }
+    // A smaller pass whose steps draw their horizons from seeded cuts, as
+    // `incremental_equals_batch` draws them, so some step infers fewer files
+    // than it resolved and a later one reuses from the deeper fold besides
+    // the latest.
+    for seed in SEEDS.take(300) {
+        let scenario = generate(seeded_tape(seed));
+        let cuts: Vec<u8> = (0..8u64)
+            .map(|k| (seed.wrapping_mul(2_654_435_761).wrapping_add(k * 97) % 251) as u8)
+            .collect();
+        let t = check(&scenario.paths, &scenario.snapshots, &cuts, None)
+            .expect("incremental == batch over seeded scripts and horizons");
+        total.short_inference += t.short_inference;
+        total.two_bases += t.two_bases;
+    }
     assert!(total.steps > 0, "no edit steps were folded");
     assert!(
         total.steps_with_suffix_reuse > 0,
@@ -408,6 +463,14 @@ fn generator_exercises_the_cutoff() {
         total.withheld_and_changed > 0,
         "no file the resolver reused had its inference redone with a different result, so \
          nothing tests that the cutoff withholds reuse when an export's type changes: {total:?}"
+    );
+    assert!(
+        total.short_inference > 0,
+        "no step inferred fewer files than it resolved: {total:?}"
+    );
+    assert!(
+        total.two_bases > 0,
+        "no step reused from a deeper fold besides the latest: {total:?}"
     );
 }
 
@@ -424,7 +487,7 @@ fn edit(prev: &Fold, i: usize, src: &str) -> (Fold, StepReuse) {
     let mut sources = prev.sources.clone();
     sources[i] = src.to_string();
     let n = sources.len();
-    fold_step(prev, sources, n, full_bcl_env(), None).unwrap_or_else(|e| panic!("{e}"))
+    fold_step(prev, sources, n, n, None, full_bcl_env(), None).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// A body edit that keeps every export's type reuses the whole suffix.
@@ -496,9 +559,77 @@ fn a_shallower_prev_is_extended() {
         sources: full.sources.clone(),
         files: full.files.clone(),
     };
-    let (_, reuse) = fold_step(&shallow, full.sources.clone(), 3, full_bcl_env(), None)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let (_, reuse) = fold_step(
+        &shallow,
+        full.sources.clone(),
+        3,
+        3,
+        None,
+        full_bcl_env(),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reuse.infer, vec![true, false, false]);
+    // Extended only to a horizon short of what was resolved: the files past
+    // it are neither inferred nor kept.
+    let (fold, reuse) = fold_step(
+        &shallow,
+        full.sources.clone(),
+        3,
+        2,
+        None,
+        full_bcl_env(),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(reuse.infer, vec![true, false]);
+    assert_eq!(fold.inferred.len(), 2);
+}
+
+/// A fold whose inference horizon is short of what it resolved infers that
+/// prefix exactly as the cold fold does, after an edit before the horizon
+/// (which changes what a later file reads) or after it (which nothing
+/// inferred reads), and where a signature inside the horizon pairs with an
+/// implementation past it. (A signature's partner always follows it, so no
+/// file inside a horizon is screened by a file past it.)
+#[test]
+fn an_inference_horizon_infers_the_cold_folds_prefix() {
+    let prev = fold_of(&[
+        "module A\nlet a = 1\n",
+        "module B\nlet b = A.a\n",
+        "module C\nlet c = B.b\n",
+    ]);
+    let step = |i: usize, src: &str| {
+        let mut sources = prev.sources.clone();
+        sources[i] = src.to_string();
+        fold_step(&prev, sources, 3, 2, None, full_bcl_env(), None)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let (before, reuse) = step(0, "module A\nlet a = \"one\"\n");
+    assert_eq!(before.inferred.len(), 2);
+    assert_eq!(reuse.infer, vec![false, false]);
+    let (after, reuse) = step(2, "module C\nlet c = 3\n");
+    assert_eq!(after.inferred.len(), 2);
+    assert_eq!(reuse.infer, vec![true, true]);
+
+    let paths: Vec<PathBuf> = ["/p/X.fs", "/p/A.fsi", "/p/A.fs"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let sources: Vec<String> = [
+        "module X\nlet x = 1\n",
+        "module A\nval a : int\n",
+        "module A\nlet a = X.x\n",
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect();
+    let prev = cold_fold(&paths, sources.clone(), full_bcl_env());
+    let mut edited = sources;
+    edited[0] = "module X\nlet x = 2\n".to_string();
+    let (fold, _) = fold_step(&prev, edited, 3, 2, None, full_bcl_env(), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fold.inferred.len(), 2);
 }
 
 /// A signature pairs with its implementation, which is then screened: the
@@ -522,7 +653,7 @@ fn a_screened_implementation_edit_reuses_the_suffix() {
     let mut after = sources;
     after[1] = "module A\nlet a = 2\n".to_string();
     let (_, reuse) =
-        fold_step(&prev, after, 3, full_bcl_env(), None).unwrap_or_else(|e| panic!("{e}"));
+        fold_step(&prev, after, 3, 3, None, full_bcl_env(), None).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reuse.infer, vec![true, false, true]);
 }
 
@@ -663,7 +794,7 @@ fn incremental_equals_batch_over_a_corpus_sample() {
             for (label, edited) in corpus_edits(&sources[i]) {
                 let mut after = sources.clone();
                 after[i] = edited;
-                let (_, reuse) = fold_step(&base, after, paths.len(), env, None)
+                let (_, reuse) = fold_step(&base, after, paths.len(), paths.len(), None, env, None)
                     .unwrap_or_else(|e| panic!("{} [{label}]: {e}", paths[i].display()));
                 steps += 1;
                 withheld += reuse.withheld_and_changed;
