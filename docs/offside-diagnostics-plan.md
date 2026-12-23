@@ -1,8 +1,8 @@
 # Offside / indentation diagnostics (FS0058) plan
 
 > **Status:** Stage 1 (infra), Stage 2 (nested-construct §B–D), Stage 3 (§H
-> `|`-misalignment) and Stage 5 (the general offside §A) are landed. Stages 4
-> (§G `in`-misindentation) and 6 (RecordTypes-class parser recovery) remain — full
+> `|`-misalignment), Stage 4 (§G `in`-misindentation) and Stage 5 (the general
+> offside §A) are landed. Stage 6 (RecordTypes-class parser recovery) remains — full
 > detail under "Still to do". Everything above that section is a compact record
 > plus the FCS reference table the §-labels in the code point at.
 
@@ -44,6 +44,12 @@ the project's standing goal.
   disagree. Graded by `parser_diff_offside.rs` (a tree differential and a
   stream grid over the bar's offset, with and without a leading bar).
 
+- **Stage 4 / §G** — `IncorrentIndentationOfIn`: the IN arm of
+  `in_done_balances` (`lexfilter/offside_pops.rs`) reports the FS0058 warning
+  over an `in` left of the `let` it balances, at every language version.
+  Graded by `lexfilter_diff/let_if.rs`, whose stream differential compares
+  the FS0058 set with severity, so no separate warning oracle was needed.
+
 ## Reference: how FCS produces these (all FS0058)
 
 Grounded in `../fsharp/src/Compiler/SyntaxTree/LexFilter.fs`,
@@ -62,7 +68,7 @@ Code comments refer to these constructs by the letters in this table (`§A`,
 | D | `InvalidNestedExceptionDefinition` | error | 10.0 | **landed** (Stage 2) |
 | E | `InvalidNestedOpenDeclaration` | error | 10.0 | **landed** (parser-side, PR #462) |
 | F | `InvalidNestedConstruct` (fallback) | error | 10.0 (currently unreachable) | n/a |
-| G | `IncorrentIndentationOfIn` | warning (always) | none | **Stage 4** |
+| G | `IncorrentIndentationOfIn` | warning (always) | none | **landed** (Stage 4) |
 | H | `SeparatorTokensOfPatternMatchMisaligned` | error (always) | none | **landed** (Stage 3) |
 
 Our parse default is **F# 11.0** (`LanguageVersion::DEFAULT`). The offside
@@ -84,28 +90,6 @@ work, not lex-filter one-liners.
 ---
 
 ## Still to do
-
-### Stage 4 — `in` misindentation (§G / D3-G) + the warning oracle
-
-**Dependencies**: Stage 1 (done). Orthogonal. Always a warning, ungated.
-
-FCS `IncorrentIndentationOfIn` (`LexFilter.fs:1679-1685`): top of stack is
-`CtxtLetDecl(_, offsidePos)`, incoming `IN`, `inTokenCol < offsidePos.Column`.
-
-The `in`-balances-`CtxtLetDecl` arm is present but the warning is explicitly
-elided — see the marker at `lexfilter/offside_pops.rs:310-312` ("diagnostics
-aren't wired yet; first input that misindents `in` will force that port"). Replace
-the marker with a warning push. This is the smallest emission (one site, ungated)
-and forces the **warning-oracle infrastructure** Stage 3's error oracle does not
-need but which is worth having.
-
-**Correctness oracle**:
-- Add `assert_asts_match_with_warning(src, 58)` — FCS `ParseHadErrors == false`,
-  ≥1 FS58 *warning*, trees agree, our warning span matches FCS's. (This helper
-  does **not** exist yet — `tests/all/common/mod.rs` has only the error-comparing
-  `assert_asts_match_with_diagnostic`; fcs-dump already exposes `Severity` and the
-  diagnostic-span extractor.) Test: `assert_asts_match_with_warning(<let with
-  dedented `in`>, 58)`.
 
 ### Stage 6 — RecordTypes-class parser recovery (D4)
 

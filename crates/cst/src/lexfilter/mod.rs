@@ -1013,8 +1013,8 @@ pub enum OffsideSeverity {
 /// FCS would report the squiggle at, and the resolved `severity`. The parser
 /// merges these into [`crate::parser::Parse`]'s `errors` / `warnings`.
 ///
-/// Emission is added by later stages of `docs/offside-diagnostics-plan.md`; the
-/// accumulator exists (and is always empty) as of the infrastructure stage.
+/// `docs/offside-diagnostics-plan.md` lists which of FCS's FS0058 checks the
+/// filter reports and which remain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffsideDiagnostic {
     pub message: String,

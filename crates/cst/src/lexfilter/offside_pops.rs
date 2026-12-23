@@ -326,13 +326,21 @@ impl<'a> Filter<'a> {
         // Must come before the CtxtLetDecl offside-pop below: when `in`
         // sits at or left of the `let`'s column (e.g. `let x = 1\nin x`),
         // both rules' guards hold but FCS's `in` arm runs first and
-        // swallows the `in`, replacing it with ODECLEND. The indentation
-        // warning (`tokenStartCol < offsidePos`) is elided — diagnostics
-        // aren't wired yet; first input that misindents `in` will force
-        // that port.
+        // swallows the `in`, replacing it with ODECLEND. An `in` left of
+        // the `let` (`tokenStartCol < offsidePos`) is FCS's FS0058
+        // warning, at every language version (LexFilter.fs:1685).
         if let TokenContent::Real(TokenKind::In) = &tt.token
-            && let Some(Context::LetDecl { block_let, .. }) = self.head().cloned()
+            && let Some(Context::LetDecl { block_let, pos }) = self.head().cloned()
         {
+            if tt.start.col < pos.col {
+                self.diagnostics.push(OffsideDiagnostic {
+                    message: "The indentation of this 'in' token is incorrect with respect to \
+                              the corresponding 'let'"
+                        .to_string(),
+                    span: tt.span.range(),
+                    severity: OffsideSeverity::Warning,
+                });
+            }
             self.pop_ctxt();
             let dummy = TokenTup {
                 token: TokenContent::Dummy {

@@ -123,3 +123,33 @@ fn diff_filtered_else_if_chain() {
 fn diff_filtered_if_then_else_body_deindent_to_if() {
     assert_filtered_streams_match("if true then 1 else\nlet y = 1\ny\n");
 }
+
+/// An `in` left of its `let`: FCS's IN arm (LexFilter.fs:1685) warns FS0058
+/// over the `in` at every version band, then balances the `let` as usual.
+#[test]
+fn diff_filtered_in_left_of_let_warns() {
+    assert_filtered_streams_match("(let x = 1\nin x)\n");
+}
+
+/// The `in` at the `let`'s column and one column right of it: no warning.
+#[test]
+fn diff_filtered_in_at_or_right_of_let_is_silent() {
+    assert_filtered_streams_match("let x = 1\nin x\n");
+    assert_filtered_streams_match("(let x = 1\n  in x)\n");
+}
+
+/// The `in` grid: the `let` at columns 1 to 3 inside a paren, the `in` from
+/// column 0 to one right of the `let`, block and non-block lets.
+#[test]
+fn diff_filtered_in_column_grid() {
+    for let_col in 1..=3 {
+        for in_col in 0..=let_col + 1 {
+            let source = format!(
+                "let y =\n{}(let x = 1\n{}in x)\n",
+                " ".repeat(let_col - 1),
+                " ".repeat(in_col),
+            );
+            assert_filtered_streams_match(&source);
+        }
+    }
+}
