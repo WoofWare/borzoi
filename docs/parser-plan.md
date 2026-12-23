@@ -262,8 +262,9 @@ carries a known leniency below F# 4.7; see "Known leniencies".)
   divergence — FCS relabels its leading keyword to `Let`, which our text-based
   `is_use` can't reproduce without misrepresenting the source.)
 - **Niche type-defn forms** — `SynMemberDefn.NestedType` (`static type …`
-  inside a class); the narrow residual `SynTypeConstraint` gap
-  `default 'a : t`.
+  inside a class). F# 10 and later reject it in the lex filter and every
+  version's checker refuses it (`tcTypesCannotContainNestedTypes`), so our
+  rejection is right; only the recovered tree differs.
 
 ## Known leniencies (well-formed tree, only a missing FCS diagnostic)
 

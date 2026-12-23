@@ -1181,7 +1181,7 @@ fn diff_ast_typar_decl_attribute_offside() {
 // constraints — and *after* the typar decls at component-info level
 // (`pars.fsy:1605`) — where it lands in `SynComponentInfo.constraints`. The
 // normaliser merges both. Covered here: the constraints that need no fresh
-// sub-parser. Deferred: `default 'a : t` (library-only error), `'a : enum<…>`
+// sub-parser. Deferred: `'a : enum<…>`
 // / `'a : delegate<…>` (constraint type-args), `'a : (member …)` (needs member
 // signatures, phase 10.12), and the self-constrained bare type.
 

@@ -494,9 +494,8 @@ checks it and what we do about it. These remain divergent:
   FCS's recovery from the FS0010 also discards input to its resynchronising
   point, reporting no gate inside it (a second `member _.M`, a `_.M`
   lambda), where we report each. On the pinned corpus at 4.6 that makes 69
-  files `diverge` in `feature_gate_corpus.txt`; two more diverge the other
-  way, our parse losing members FCS keeps (a depth limit in one, and our
-  recovery from the `default` constraint `Query.fs` uses).
+  files `diverge` in `feature_gate_corpus.txt`; one more diverges the other
+  way, our parse losing members FCS keeps through a depth limit.
 - **A `^` index argument is told from an application by its spelling.**
   FCS's checker reads `e[^i]` (no space) as indexing from F# 6.0 only when `e`
   is not a function; a parse cannot know the type, so `f[^1]` with `f` a
