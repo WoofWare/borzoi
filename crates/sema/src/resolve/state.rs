@@ -818,6 +818,10 @@ pub(super) struct ShorteningPrefix {
     pub(super) path: Vec<String>,
     pub(super) namespace_reading: bool,
     pub(super) module_reading: bool,
+    /// Whether an implicit open seeded the prefix at import, which the
+    /// shortening walk reads below the enclosing modules and namespace
+    /// ([`Resolver::open_tier_candidates`]).
+    pub(super) implicit: bool,
 }
 
 impl ShorteningPrefix {
@@ -833,6 +837,15 @@ impl ShorteningPrefix {
             path,
             namespace_reading,
             module_reading,
+            implicit: false,
+        }
+    }
+
+    /// The namespace `path` an implicit open seeds at import.
+    pub(super) fn implicit(names: &NameTable, path: Vec<String>) -> Self {
+        ShorteningPrefix {
+            implicit: true,
+            ..ShorteningPrefix::new(names, path, true, false)
         }
     }
 }
@@ -1355,7 +1368,7 @@ pub(super) fn implicit_open_namespaces(assemblies: &AssemblyEnv) -> Vec<Vec<Stri
 pub(super) fn implicit_shortening_prefixes(assemblies: &AssemblyEnv) -> Vec<ShorteningPrefix> {
     implicit_open_namespaces(assemblies)
         .into_iter()
-        .map(|path| ShorteningPrefix::new(assemblies.names(), path, true, false))
+        .map(|path| ShorteningPrefix::implicit(assemblies.names(), path))
         .collect()
 }
 

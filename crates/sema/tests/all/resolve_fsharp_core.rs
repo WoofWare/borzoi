@@ -24,8 +24,8 @@ use crate::common::ensure_fsharp_core_dll;
 
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
     AssemblyEnv, DeferredReason, ProjectItems, Resolution, ResolvedFile, SemanticClass,
     SyntaxRecovery, resolve_file, resolve_project,
@@ -1028,5 +1028,63 @@ fn primitive_alias_chases_reproduce_the_old_table() {
             .resolve_abbreviation_tycon(marker)
             .unwrap_or_else(|| panic!("`{alias}`'s target must chase"));
         assert_eq!(env.entity_full_name(terminal), fqn, "`{alias}` terminal");
+    }
+}
+
+/// An `open` written in `namespace N` is shortened through the enclosing
+/// namespace before the implicit opens: `open Checked`, after an earlier
+/// file's `namespace N / module Checked`, opens both `N.Checked` and
+/// FSharp.Core's `Operators.Checked`, and the enclosing namespace's, being
+/// newer, wins a name both hold. `fcs-dump uses-project` on this program:
+/// `int` → `N.Checked.int`, `int64` →
+/// `Microsoft.FSharp.Core.Operators.Checked.int64`.
+#[test]
+fn an_open_reads_the_enclosing_namespace_before_the_implicit_opens() {
+    let env = crate::common::full_bcl_env();
+    let src1 = "namespace N\nmodule Checked =\n    let int (x : float) = 42\n";
+    let src2 =
+        "namespace N\nopen Checked\nmodule M =\n    let v = int 3.0\n    let w = int64 3.0\n";
+    let proj = resolve_project(&[impl_file(src1), impl_file(src2)], env);
+    let file = proj.file(1);
+    let int = file.resolution_at(TextRange::new(
+        at(src2, "int 3.0").start(),
+        at(src2, "int 3.0").start() + TextSize::from(3),
+    ));
+    assert!(
+        matches!(int, Some(Resolution::Item(_))),
+        "`int` binds the project's N.Checked.int, got {int:?}"
+    );
+    match file.resolution_at(at(src2, "int64")) {
+        Some(Resolution::Member { parent, .. }) => assert_eq!(
+            env.entity_full_name(parent),
+            "Microsoft.FSharp.Core.Operators.Checked"
+        ),
+        other => panic!("expected the checked int64, got {other:?}"),
+    }
+}
+
+/// A module is not in scope by its own name inside its own body, so `open
+/// Checked` inside `module Checked` opens only FSharp.Core's
+/// `Operators.Checked` (and `ExtraTopLevelOperators.Checked`), and `int`
+/// binds `Operators.Checked.int` over the module's own `int` declared before
+/// the `open` (`fcs-dump uses-project` on this program).
+#[test]
+fn an_open_inside_a_module_does_not_name_that_module() {
+    let env = crate::common::full_bcl_env();
+    let src = "namespace N\nmodule Checked =\n    let int (x : float) = 42\n    open Checked\n    let v = int 3.0\n";
+    let rf = resolve(src, env);
+    let range = TextRange::new(
+        at(src, "int 3.0").start(),
+        at(src, "int 3.0").start() + TextSize::from(3),
+    );
+    // Binding FSharp.Core's member, or declining, are both sound; the
+    // module's own `int` (an `Item`) is the wrong target.
+    match rf.resolution_at(range) {
+        Some(Resolution::Member { parent, .. }) => assert_eq!(
+            env.entity_full_name(parent),
+            "Microsoft.FSharp.Core.Operators.Checked"
+        ),
+        Some(Resolution::Deferred(_)) | None => {}
+        other => panic!("expected the checked int or a decline, got {other:?}"),
     }
 }
