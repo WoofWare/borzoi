@@ -250,3 +250,21 @@ fn an_offside_keyword_is_an_error_over_the_word() {
         assert_eq!(parse(source).errors, vec![], "{source:?}");
     }
 }
+
+/// A `~` that is a whole operator run is FCS's `RESERVED` token: its lexer
+/// reports FS3563 over it (`lex.fsl`'s `"~"`, `lexInvalidIdentifier`).
+#[test]
+fn a_lone_tilde_is_not_a_valid_identifier() {
+    let errors = |source: &str| -> Vec<(String, std::ops::Range<usize>)> {
+        parse(source)
+            .errors
+            .into_iter()
+            .map(|e| (e.message, e.span))
+            .collect()
+    };
+    let fs3563 = "This is not a valid identifier".to_string();
+    let got = errors("let x = foo~\n");
+    assert!(got.contains(&(fs3563.clone(), 11..12)), "{got:?}");
+    // A longer operator that starts with `~` is no `RESERVED`.
+    assert!(!errors("let x = ~~~1\n").iter().any(|(m, _)| *m == fs3563));
+}

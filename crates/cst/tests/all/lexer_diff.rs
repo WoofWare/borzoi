@@ -327,13 +327,16 @@ fn assert_streams_match(source: &str) {
 /// operator classes, `|` among them for the `|]` closer.
 ///
 /// `!` is among them: glued to the operand before it, it is part of that
-/// identifier (`lex.fsl`'s `ident '!'`), so `a!-b` is `a!` then `-b`.
+/// identifier (`lex.fsl`'s `ident '!'`), so `a!-b` is `a!` then `-b`. So is
+/// `~`: a whole run of one is FCS's `RESERVED` token, and a longer run an
+/// operator.
 ///
 /// One `op_char` is left out for a divergence of its own. `$` is both an
 /// `ignored_op_char` and the head of `INFIX_COMPARE_OP`, and FCS classes a run
 /// such as `$-` by the rule that comes first in `lex.fsl` (`PLUS_MINUS_OP`),
 /// where our classifier reads the `$`.
-const OPERATOR_RUN_ALPHABET: &[char] = &['.', '?', ':', '|', '-', '*', '<', '>', '^', '@', '!'];
+const OPERATOR_RUN_ALPHABET: &[char] =
+    &['.', '?', ':', '|', '-', '*', '<', '>', '^', '@', '!', '~'];
 
 /// Every run of one to three operator characters
 /// ([`OPERATOR_RUN_ALPHABET`]) between two operands, bare and inside an
@@ -395,6 +398,56 @@ fn diff_every_short_operator_run() {
     assert!(
         divergent.is_empty(),
         "{} of {} operator-run sources lex differently from FCS:\n{}",
+        divergent.len(),
+        sources.len(),
+        divergent.join("\n"),
+    );
+}
+
+/// Every operator-run source of [`diff_every_short_operator_run`] that holds
+/// a `~` reports FS3563 ("This is not a valid identifier") exactly where FCS
+/// does: over each `~` that is a whole run, FCS's `RESERVED`.
+#[test]
+fn diff_lone_tilde_diagnostic_every_short_operator_run() {
+    const FS3563: &str = "This is not a valid identifier";
+    let mut runs = Vec::new();
+    let mut frontier = vec![String::new()];
+    for _ in 0..3 {
+        frontier = frontier
+            .iter()
+            .flat_map(|r| OPERATOR_RUN_ALPHABET.iter().map(move |c| format!("{r}{c}")))
+            .collect();
+        runs.extend(frontier.iter().cloned());
+    }
+    let sources: Vec<String> = runs
+        .iter()
+        .filter(|r| r.contains('~'))
+        .flat_map(|r| [format!("let x = a{r}b\n"), format!("let x = [a{r}]\n")])
+        .collect();
+    let divergent: Vec<String> = crate::common::par_map(sources.len(), |i| {
+        let source = &sources[i];
+        let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = crate::common::fcs_ast_batch(tmp.path());
+        let fcs: Vec<std::ops::Range<usize>> = crate::common::fcs_all_diagnostics(&json, source)
+            .into_iter()
+            .filter(|(_, message, _)| message == FS3563)
+            .map(|(span, _, _)| span)
+            .collect();
+        let ours: Vec<std::ops::Range<usize>> = borzoi_cst::parser::parse(source)
+            .errors
+            .into_iter()
+            .filter(|e| e.message == FS3563)
+            .map(|e| e.span)
+            .collect();
+        (ours != fcs).then(|| format!("{source:?}: ours {ours:?}, FCS {fcs:?}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        divergent.is_empty(),
+        "{} of {} sources report FS3563 otherwise than FCS:\n{}",
         divergent.len(),
         sources.len(),
         divergent.join("\n"),

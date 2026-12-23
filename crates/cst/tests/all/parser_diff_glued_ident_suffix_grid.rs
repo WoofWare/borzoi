@@ -35,18 +35,16 @@
 //!   [`CATEGORY_IDENTS`], one ending in each Unicode category of FCS's
 //!   `ident_char` and one starting with its `\p{Nl}`;
 //! * suffixes: `!` and `#` glued, and as controls nothing and ` !`;
-//! * following tokens: nothing, every `op_char` of `lex.fsl` but `~`, `#`, and
+//! * following tokens: nothing, every `op_char` of `lex.fsl`, `#`, and
 //!   each non-operator token class (identifier glued and spaced, number,
 //!   string, char, parenthesised and bracketed operand), and a spaced `#!` and
 //!   `# 1`;
 //! * contexts: an expression, an argument, a binding's pattern, after a `.`,
 //!   a computation expression's body, and a type.
 //!
-//! Two neighbours are left out, each for a divergence of its own that holds
-//! without a glued suffix:
+//! One neighbour is left out, for a divergence of its own that holds without
+//! a glued suffix:
 //!
-//! * a lone `~`, which FCS lexes as its reserved `~` token and we as an
-//!   operator (#1321);
 //! * a bracketed operand glued to a binding's name (`let f[b] = 1`), which FCS
 //!   accepts and we reject ([`LEFT_OUT`], #1323).
 //!
@@ -112,13 +110,13 @@ const GLUED_SUFFIXES: &[&str] = &["!", "#"];
 /// that must not fold.
 const SUFFIXES: &[&str] = &["!", "#", "", " !"];
 
-/// What follows the suffix: nothing, every `op_char` of `lex.fsl` but `~`
-/// (each can extend a `!` into a longer operator), `#`, one token of each
+/// What follows the suffix: nothing, every `op_char` of `lex.fsl` (each can
+/// extend a spaced `!` into a longer operator), `#`, one token of each
 /// non-operator class, glued and spaced, and a spaced `#` that heads a
 /// misplaced shebang or a line directive.
 const FOLLOWING: &[&str] = &[
-    "", "!", "$", "%", "&", "*", "+", "-", ".", "/", "<", "=", ">", "?", "@", "^", "|", ":", "#",
-    "b", " b", "1", "\"s\"", "'c'", "(b)", "[b]", " #!", " # 1",
+    "", "!", "$", "%", "&", "*", "+", "-", ".", "/", "<", "=", ">", "?", "@", "^", "|", "~", ":",
+    "#", "b", " b", "1", "\"s\"", "'c'", "(b)", "[b]", " #!", " # 1",
 ];
 
 /// Where the identifier sits. The argument is followed by a parenthesised
