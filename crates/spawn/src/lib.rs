@@ -41,7 +41,14 @@
 //! are sound only while the child is this process's own, unreaped: so
 //! everything here assumes the process does not ignore `SIGCHLD`, nothing
 //! else in it reaps children, and a killed child becomes waitable promptly.
-//! #1462 tracks enforcing that.
+//! [`spawn_serialised`] refuses to start a child where `SIGCHLD` is ignored
+//! or carries `SA_NOCLDWAIT`, and a child that a wait fails for is reported
+//! [`ChildFailure::Lost`] and never signalled. That nothing else reaps, and
+//! that a killed child becomes waitable promptly (one stuck in the kernel
+//! blocks its reap), stay preconditions. Ignoring `SIGCHLD` once a child is
+//! running counts as another reaper: the check is made at each spawn only,
+//! and a child reaped unseen frees its id for another child of this
+//! process, which a wait by that id would then find.
 //!
 //! **Process groups.** On Unix a [`BoundedCommand`]'s child leads a process
 //! group of its own, and a run that wedges kills the whole group, so a
@@ -80,10 +87,47 @@ static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 /// pipe-creation + spawn window.
 // The one legitimate direct `spawn` in the workspace — see the module docs and
 // clippy.toml.
+///
+/// Refuses, starting nothing, where `SIGCHLD` is ignored or carries
+/// `SA_NOCLDWAIT`: there the kernel reaps an exited child itself, so no wait
+/// here could collect it, and its id could be another process's by the time
+/// it is signalled (the crate docs' reaping precondition).
 #[allow(clippy::disallowed_methods)]
 pub fn spawn_serialised(cmd: &mut Command) -> io::Result<Child> {
+    children_are_waitable()?;
     let _guard = SPAWN_LOCK.lock().expect("spawn lock poisoned");
     cmd.spawn()
+}
+
+/// Whether this process's exited children wait to be reaped: `SIGCHLD` is
+/// neither ignored nor marked `SA_NOCLDWAIT`. An `Err` saying which, if not.
+fn children_are_waitable() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        // SAFETY: an all-zero `sigaction` is a valid value of it, and
+        // `sigaction` with no new action only writes the current one there.
+        let current = unsafe {
+            let mut current: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut current) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            current
+        };
+        let refusal = if current.sa_sigaction == libc::SIG_IGN {
+            Some("SIGCHLD is ignored")
+        } else if current.sa_flags & libc::SA_NOCLDWAIT != 0 {
+            Some("SIGCHLD carries SA_NOCLDWAIT")
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            return Err(io::Error::other(format!(
+                "{why} in this process, so the kernel would reap a child before it \
+                 could be waited for; no child is started"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// `f`, run while no child can be launched through this crate: for a caller
@@ -155,6 +199,10 @@ pub enum ChildFailure {
     /// asked — a truncated result the caller has no way to detect, so it is a
     /// failure rather than an `Output`.
     Stdin(io::Error),
+    /// The child could not be waited for, so it may no longer be this
+    /// process's: something else reaped it, and its id may be another
+    /// process's. It has not been signalled.
+    Lost(io::Error),
 }
 
 impl fmt::Display for ChildFailure {
@@ -171,6 +219,11 @@ impl fmt::Display for ChildFailure {
                 "the child stopped reading its input and exited successfully, so \
                  it only answered about part of the question: {e}"
             ),
+            ChildFailure::Lost(e) => write!(
+                f,
+                "the child could not be waited for, so it may no longer be ours; \
+                 it was not signalled: {e}"
+            ),
         }
     }
 }
@@ -180,7 +233,7 @@ impl std::error::Error for ChildFailure {}
 impl From<ChildFailure> for io::Error {
     fn from(e: ChildFailure) -> io::Error {
         match e {
-            ChildFailure::Spawn(io) | ChildFailure::Stdin(io) => io,
+            ChildFailure::Spawn(io) | ChildFailure::Stdin(io) | ChildFailure::Lost(io) => io,
             ChildFailure::Wedged { .. } => io::Error::new(io::ErrorKind::TimedOut, e.to_string()),
         }
     }
@@ -332,6 +385,7 @@ impl BoundedCommand {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut unwritten = None;
+        let mut lost = None;
         let mut event = RunEvent::Started;
         loop {
             match clock.now(event) {
@@ -342,7 +396,10 @@ impl BoundedCommand {
                     event = match group::exited(&mut child) {
                         Ok(true) => RunEvent::Exited,
                         Ok(false) => RunEvent::Running,
-                        Err(_) => RunEvent::WaitFailed,
+                        Err(e) => {
+                            lost = Some(e);
+                            RunEvent::WaitFailed
+                        }
                     };
                 }
                 // The child has exited, unreaped. Its pipes are at EOF *unless*
@@ -369,15 +426,18 @@ impl BoundedCommand {
                     let _ = child.wait();
                     return Err(ChildFailure::Wedged { after });
                 }
+                RunStep::Lost => {
+                    let e = lost.take().expect("a lost child follows a failed wait");
+                    return Err(ChildFailure::Lost(e));
+                }
                 RunStep::Done => break,
             }
         }
         // Every collection has come, so no member of the group holds a pipe;
-        // the exited leader is reaped here.
-        let Ok(status) = child.wait() else {
-            group::kill_group(&mut child);
-            return Err(ChildFailure::Wedged { after: timeout });
-        };
+        // the exited leader is reaped here. The exit poll left it a zombie, so
+        // only another reaper (a stated precondition) can fail this wait; if
+        // one has, the child is not ours to signal.
+        let status = child.wait().map_err(ChildFailure::Lost)?;
 
         // Input we could not deliver means the child answered about a *prefix* of
         // what it was asked — a truncated result the caller cannot detect. Report

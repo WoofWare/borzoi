@@ -73,16 +73,16 @@ fn the_exit_poll_sleeps_no_further_than_the_deadline() {
     );
 }
 
-/// A poll that could not wait for the child kills it as wedged.
+/// A poll that could not wait for the child loses it, before the deadline
+/// and at it: it is not killed.
 #[test]
-fn a_failed_wait_kills_the_child() {
-    let t0 = Instant::now();
-    let mut run = Run::new(t0, secs(10), true);
-    run.next(t0, RunEvent::Started);
-    assert_eq!(
-        run.next(t0 + secs(1), RunEvent::WaitFailed),
-        RunStep::Wedged(secs(10))
-    );
+fn a_failed_wait_loses_the_child() {
+    for at in [secs(1), secs(10)] {
+        let t0 = Instant::now();
+        let mut run = Run::new(t0, secs(10), true);
+        run.next(t0, RunEvent::Started);
+        assert_eq!(run.next(t0 + at, RunEvent::WaitFailed), RunStep::Lost);
+    }
 }
 
 /// The resident case: a write that finishes at `t0 + 7 s` of a 10 s budget
