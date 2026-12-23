@@ -163,14 +163,11 @@ enum DeferredFileKey {
 /// Which construct a [`DeferredItemGroup`] is, deciding both its replay
 /// order and its handler. MSBuild evaluates ALL `<ItemDefinitionGroup>`s
 /// (its pass 2) before ANY `<ItemGroup>` (pass 3), so the replay runs the
-/// definition groups first regardless of document interleaving. A
-/// `<UsingTask>` is MSBuild's pass 4, after every item: only its condition is
-/// judged ([`rejection::judge_deferred`]).
+/// definition groups first regardless of document interleaving.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DeferredGroupKind {
     ItemDefinitionGroup,
     ItemGroup,
-    UsingTask,
 }
 
 impl DeferredGroupKind {
@@ -178,7 +175,6 @@ impl DeferredGroupKind {
         match self {
             DeferredGroupKind::ItemDefinitionGroup => "ItemDefinitionGroup",
             DeferredGroupKind::ItemGroup => "ItemGroup",
-            DeferredGroupKind::UsingTask => "UsingTask",
         }
     }
 }
@@ -200,24 +196,10 @@ pub(super) struct DeferredItemGroup {
     /// exactly as they would have under inline evaluation.
     import_site_span: Option<Range<usize>>,
     in_sdk_subtree: bool,
-    /// Whether MSBuild reaches the group for certain, as the property pass
-    /// found it ([`rejection::reach_is_certain`]).
-    reach_certain: bool,
-    /// A group the walk does not take (in a `<Choose>` branch it could not
-    /// decide) that MSBuild may: judged in the item pass, against the final
-    /// property table, and not evaluated ([`State::defer_judgement`]).
-    judge_only: bool,
-    /// For a judge-only group, where it stands in the walk it was deferred
-    /// from: the writes there that reach it, whose value the walk does not
-    /// hold.
-    written: Option<super::PathOf>,
-    /// For a judge-only group, whether an arm it stands in is one MSBuild
-    /// cannot take (`Speculation::dead_arms`): it holds no reference the
-    /// build makes.
-    in_dead_arm: bool,
-    /// The group's file, as a site's construct names it
-    /// ([`State::site_file`]).
-    site_file: Option<std::rc::Rc<Path>>,
+    /// Whether the group stands in content the walk does not take (an arm of a
+    /// `<Choose>` it could not decide) and MSBuild may
+    /// ([`State::defer_untaken_group`]).
+    untaken: bool,
 }
 
 impl<'r> State<'r> {
@@ -228,32 +210,21 @@ impl<'r> State<'r> {
     /// must not be resolved against the properties-so-far table the
     /// property pass is still building.
     pub(super) fn defer_item_group(&mut self, node: Node<'_, '_>, kind: DeferredGroupKind) {
-        let reach_certain = rejection::reach_is_certain(self);
-        self.defer_group(node, kind, reach_certain, false);
+        self.defer_group(node, kind, false);
     }
 
-    /// Record a group the walk does not take, which MSBuild reaches as
-    /// `reached` says, to be judged in the item pass
-    /// ([`rejection::judge_deferred`]) and not evaluated: MSBuild expands an
-    /// item group's text after every property write, so judging it against
-    /// the table as the property pass holds it now could see a value a later
-    /// write replaces.
-    pub(super) fn defer_judgement(
-        &mut self,
-        node: Node<'_, '_>,
-        kind: DeferredGroupKind,
-        reached: bool,
-    ) {
-        self.defer_group(node, kind, reached, true);
+    /// Record the `<ItemGroup>` at `node`, in an arm the walk does not take, for
+    /// the item pass to look for references in ([`super::untaken`]). MSBuild
+    /// expands an item group's text after every property write, so asking now
+    /// could see a value a later write replaces. An arm MSBuild cannot take
+    /// holds none the build makes.
+    pub(super) fn defer_untaken_group(&mut self, node: Node<'_, '_>) {
+        if !self.in_a_dead_arm() {
+            self.defer_group(node, DeferredGroupKind::ItemGroup, true);
+        }
     }
 
-    fn defer_group(
-        &mut self,
-        node: Node<'_, '_>,
-        kind: DeferredGroupKind,
-        reach_certain: bool,
-        judge_only: bool,
-    ) {
+    fn defer_group(&mut self, node: Node<'_, '_>, kind: DeferredGroupKind, untaken: bool) {
         if self.directory_build.fallback.is_some()
             && node.children().any(|child| {
                 child.is_element()
@@ -295,16 +266,6 @@ impl<'r> State<'r> {
                 DeferredFileKey::Imported(index)
             }
         };
-        let written = if judge_only {
-            self.speculatively_written()
-        } else {
-            None
-        };
-        let in_dead_arm = judge_only
-            && self
-                .speculation
-                .as_ref()
-                .is_some_and(|speculation| speculation.dead_arms > 0);
         self.deferred_item_groups.push(DeferredItemGroup {
             kind,
             file,
@@ -312,11 +273,7 @@ impl<'r> State<'r> {
             range: node.range(),
             import_site_span: self.import_site_span.clone(),
             in_sdk_subtree: self.in_sdk_subtree,
-            reach_certain,
-            judge_only,
-            written,
-            in_dead_arm,
-            site_file: self.site_file.clone(),
+            untaken,
         });
     }
 }
@@ -336,11 +293,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
     let item_groups = groups
         .iter()
         .filter(|group| group.kind == DeferredGroupKind::ItemGroup);
-    let using_tasks = groups
-        .iter()
-        .filter(|group| group.kind == DeferredGroupKind::UsingTask);
-    for group in definition_groups.chain(item_groups).chain(using_tasks) {
-        state.site_file = group.site_file.clone();
+    for group in definition_groups.chain(item_groups) {
         state.item_pass = Some(group.kind);
         // Reinstate the positional context the group was recorded under, so
         // diagnostics/origins/SDK tolerance match inline evaluation.
@@ -350,17 +303,12 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
         let evaluate = match group.kind {
             DeferredGroupKind::ItemDefinitionGroup => evaluate_item_definition_group,
             DeferredGroupKind::ItemGroup => evaluate_item_group,
-            DeferredGroupKind::UsingTask => evaluate_using_task,
         };
-        // MSBuild evaluates the group's conditions in this pass, against the
-        // final property table: judged here, before the group is walked.
-        let judge = |node: Node<'_, '_>, dir: &Path, state: &mut State<'_>| {
-            state.judge_from_path(group.written.as_ref(), |state| {
-                rejection::judge_deferred(node, dir, group.reach_certain, state);
-            });
-            if group.kind == DeferredGroupKind::ItemGroup && group.judge_only && !group.in_dead_arm
-            {
-                taint_group_references_on_doubted_reads(node, state);
+        let replay = |node: Node<'_, '_>, state: &mut State<'_>| {
+            if group.untaken {
+                taint_group_references_on_doubted_reads(node, None, state);
+            } else {
+                evaluate(node, state);
             }
         };
         match group.file {
@@ -368,11 +316,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                 // The entry file's `MSBuildThisFile*` bindings are already
                 // live (every property-pass frame restored them on exit).
                 let node = resolve_deferred_node(entry_doc, group);
-                let dir = state.entry_project_dir.clone();
-                judge(node, &dir, state);
-                if !group.judge_only {
-                    evaluate(node, state);
-                }
+                replay(node, state);
             }
             DeferredFileKey::Imported(index) => {
                 let file = &files[index];
@@ -383,15 +327,7 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
                 // against the import's directory, not the entry project's.
                 let frame = state.enter_this_file(&file.path);
                 let node = resolve_deferred_node(doc, group);
-                let dir = file
-                    .path
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_default();
-                judge(node, &dir, state);
-                if !group.judge_only {
-                    evaluate(node, state);
-                }
+                replay(node, state);
                 state.exit_this_file(frame);
             }
         }
@@ -492,10 +428,6 @@ fn evaluate_item_definition_group(node: Node<'_, '_>, state: &mut State<'_>) {
     }
     record_helper_item_definition_defaults(node, state);
 }
-
-/// A `<UsingTask>` the item pass replays: nothing of it is modelled but its
-/// condition, which the replay judges before calling this.
-fn evaluate_using_task(_node: Node<'_, '_>, _state: &mut State<'_>) {}
 
 /// Whether an `<ItemDefinitionGroup>` declares at least one
 /// `<ProjectReference>` metadata default that could change what a reference
@@ -755,7 +687,8 @@ fn evaluate_item_group(node: Node<'_, '_>, state: &mut State<'_>) {
             }
             // One the build makes there holds items the list lacks where it
             // reads a name the walk doubts.
-            taint_group_references_on_doubted_reads(node, state);
+            let dir = state.entry_project_dir.clone();
+            taint_group_references_on_doubted_reads(node, Some(&dir), state);
             restore(state);
             judge_update_batches_of(node, state);
         }
@@ -773,7 +706,8 @@ fn evaluate_item_group(node: Node<'_, '_>, state: &mut State<'_>) {
             if reference_risk.list_op {
                 state.project_reference_includes_hidden = true;
             }
-            taint_group_references_on_doubted_reads(node, state);
+            let dir = state.entry_project_dir.clone();
+            taint_group_references_on_doubted_reads(node, Some(&dir), state);
             restore(state);
             judge_update_batches_of(node, state);
         }
@@ -782,12 +716,10 @@ fn evaluate_item_group(node: Node<'_, '_>, state: &mut State<'_>) {
 
 /// Whether the gate of `element` (a reference, or its group) is false
 /// whatever the names the walk doubts hold
-/// ([`State::reference_gate_decision`]).
-fn reference_gate_is_dead(element: Node<'_, '_>, state: &State<'_>) -> bool {
-    let dir = state.entry_project_dir.clone();
-    attribute(element, "Condition").is_some_and(|condition| {
-        state.reference_gate_decision(&condition, Some(&dir)) == Some(false)
-    })
+/// ([`State::reference_gate_decision`], which `dir` is passed to).
+fn reference_gate_is_dead(element: Node<'_, '_>, dir: Option<&Path>, state: &State<'_>) -> bool {
+    attribute(element, "Condition")
+        .is_some_and(|condition| state.reference_gate_decision(&condition, dir) == Some(false))
 }
 
 /// Whether `node` is a `<ProjectReference>` `Include` whose `Include` or
@@ -847,7 +779,9 @@ fn reads_a_doubted_name(node: Node<'_, '_>, state: &State<'_>) -> bool {
 /// `@(ProjectReference)` before it in the group sees the list as it stood.
 /// Its gate is probed only for a spec that reads a doubted name.
 fn taint_walked_reference_on_doubted_reads(node: Node<'_, '_>, state: &mut State<'_>) {
-    if reads_a_doubted_name(node, state) && !reference_gate_is_dead(node, state) {
+    if reads_a_doubted_name(node, state)
+        && !reference_gate_is_dead(node, Some(&state.entry_project_dir), state)
+    {
         state.project_references_uncertain = true;
     }
 }
@@ -855,21 +789,26 @@ fn taint_walked_reference_on_doubted_reads(node: Node<'_, '_>, state: &mut State
 /// [`taint_walked_reference_on_doubted_reads`] for every `<ProjectReference>`
 /// of the `<ItemGroup>` at `node`, a group the real build may make and the
 /// walk does not walk: one under a gate it skipped or could not evaluate, or
-/// judged only (an arm of a `<Choose>` it could not decide). A group whose
+/// in an arm of a `<Choose>` it could not decide. A group whose
 /// own gate is dead holds none the build makes. Gates are probed only where
 /// a reference's spec reads a doubted name, so a group with none adds
-/// nothing to the read set.
-fn taint_group_references_on_doubted_reads(node: Node<'_, '_>, state: &mut State<'_>) {
+/// nothing to the read set; and never in such an arm (`dir` is `None`), whose
+/// gates MSBuild may not evaluate at all.
+fn taint_group_references_on_doubted_reads(
+    node: Node<'_, '_>,
+    dir: Option<&Path>,
+    state: &mut State<'_>,
+) {
     let doubted: Vec<Node<'_, '_>> = node
         .children()
         .filter(|child| reads_a_doubted_name(*child, state))
         .collect();
-    if doubted.is_empty() || reference_gate_is_dead(node, state) {
+    if doubted.is_empty() || reference_gate_is_dead(node, dir, state) {
         return;
     }
     if doubted
         .into_iter()
-        .any(|child| !reference_gate_is_dead(child, state))
+        .any(|child| !reference_gate_is_dead(child, dir, state))
     {
         state.project_references_uncertain = true;
     }
@@ -2551,16 +2490,14 @@ fn walk_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
         // match, every name it may write is unknown on every reference.
         #[cfg(any(test, feature = "test-support"))]
         {
-            let written = node
-                .attributes()
-                .map(|attr| attr.name())
-                .filter(|name| is_item_metadata_attribute(name))
-                .chain(
-                    node.children()
-                        .filter(Node::is_element)
-                        .map(|child| child.tag_name().name()),
-                )
-                .map(item_key);
+            let children = node
+                .children()
+                .filter(Node::is_element)
+                .map(|child| child.tag_name().name().to_owned());
+            let written = attribute_metadata_names(node)
+                .into_iter()
+                .chain(children)
+                .map(|name| item_key(&name));
             state.package_reference_unknown_names.extend(written);
         }
         return;
@@ -3896,7 +3833,30 @@ impl GenericItemMetadataBuilder {
     }
 }
 
-/// Every metadatum `node` declares, as attributes and as child elements.
+/// The names of the metadata the item or item definition at `node` writes as
+/// namespace declarations: MSBuild reads one as it reads any attribute
+/// (`%(xmlns)` is its value), and `roxmltree` keeps them out of the attributes.
+pub(super) fn namespace_metadata<'input>(
+    node: Node<'_, 'input>,
+) -> impl Iterator<Item = &'input str> {
+    loader::attribute_names(node)
+        .into_iter()
+        .filter(|name| *name == "xmlns" || name.starts_with("xmlns:"))
+}
+
+/// The names of the metadata the item or item definition at `node` writes in
+/// its start tag, namespace declarations included ([`namespace_metadata`]).
+fn attribute_metadata_names(node: Node<'_, '_>) -> Vec<String> {
+    node.attributes()
+        .map(|attr| attr.name())
+        .filter(|name| is_item_metadata_attribute(name))
+        .map(str::to_owned)
+        .chain(namespace_metadata(node).map(str::to_owned))
+        .collect()
+}
+
+/// Every metadatum `node` declares, as attributes and as child elements. One
+/// written as a namespace declaration is held uncertain.
 fn read_generic_item_metadata(node: Node<'_, '_>, state: &mut State<'_>) -> GenericItemMetadata {
     let mut metadata = GenericItemMetadataBuilder::default();
     for attr in node.attributes() {
@@ -3913,6 +3873,9 @@ fn read_generic_item_metadata(node: Node<'_, '_>, state: &mut State<'_>) -> Gene
                 &mut metadata,
             );
         }
+    }
+    for declaration in namespace_metadata(node) {
+        mark_generic_metadata_uncertain(declaration, declaration, &mut metadata.uncertainties);
     }
     for child in node.children().filter(Node::is_element) {
         let name = child.tag_name().name();
@@ -4083,8 +4046,7 @@ fn evaluate_item_condition_silent(node: Node<'_, '_>, state: &State<'_>) -> (Con
     let gate = match eval.outcome {
         condition::Outcome::True => CondGate::Run,
         condition::Outcome::False => CondGate::Skip,
-        // An illegal condition is judged as a rejection, group by group
-        // ([`rejection::judge_deferred`]); here it gates as an unmodelled one.
+        // An illegal condition gates as an unmodelled one.
         condition::Outcome::Illegal | condition::Outcome::Unsupported => CondGate::Unsupported,
     };
     (gate, tainted)
@@ -4116,37 +4078,58 @@ fn evaluate_item_condition_silent_with_sdk_taint(
 /// in it as written (`Include="$([System.String]::Copy('%(M)'))"` names
 /// `%(M)`; probed, `msbuild-condition-oracle`, SDK 10.0.401), as the walk
 /// does.
+///
+/// Outside the SDK, no property function's result is a metadatum's value
+/// ([`undecided_metadata_expressions`]).
 fn expand_metadata(state: &mut State<'_>, raw: &str, span: Range<usize>) -> Expansion {
     let before = state.diagnostics.len();
     let mut expansion = state.expand(raw, span.clone());
-    for expression in properties::expressions_reading_metadata(raw) {
-        expansion.had_unsupported = true;
-        // The expansion reports one it did not model already.
-        let reported = state.diagnostics[before..].iter().any(|diagnostic| {
-            matches!(
-                &diagnostic.kind,
-                DiagnosticKind::UnsupportedPropertyExpression { expression: seen }
-                    if seen == expression
-            )
-        });
-        if reported {
-            continue;
+    let undecided = undecided_metadata_expressions(raw, state);
+    if undecided.is_empty() {
+        return expansion;
+    }
+    expansion.had_unsupported = true;
+    // The expansion reports one it did not model already.
+    let mut reported: HashSet<String> = state.diagnostics[before..]
+        .iter()
+        .filter_map(|diagnostic| match &diagnostic.kind {
+            DiagnosticKind::UnsupportedPropertyExpression { expression } => {
+                Some(expression.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    for expression in undecided {
+        if reported.insert(expression.to_owned()) {
+            state.push(
+                DiagnosticKind::UnsupportedPropertyExpression {
+                    expression: expression.to_owned(),
+                },
+                span.clone(),
+            );
         }
-        state.push(
-            DiagnosticKind::UnsupportedPropertyExpression {
-                expression: expression.to_owned(),
-            },
-            span.clone(),
-        );
     }
     expansion
 }
 
-/// [`expand_silent`] of a metadatum's value: a property function reading
-/// item metadata is unsupported, as in [`expand_metadata`].
+/// The expressions of a metadatum whose value the walk does not claim: one
+/// that reads item metadata and, outside the SDK, any that is not a plain
+/// `$(Name)`. A project's metadata rarely computes, and the withdrawal is of
+/// the metadatum's own list alone, so what a function returns there is a claim
+/// with nothing to pay for it.
+fn undecided_metadata_expressions<'t>(raw: &'t str, state: &State<'_>) -> Vec<&'t str> {
+    if state.in_sdk_subtree {
+        properties::expressions_reading_metadata(raw)
+    } else {
+        properties::computing_expressions(raw)
+    }
+}
+
+/// [`expand_silent`] of a metadatum's value, with the expressions that are
+/// unsupported in [`expand_metadata`] unsupported.
 fn expand_metadata_silent(raw: &str, state: &State<'_>) -> Expansion {
     let mut expansion = expand_silent(raw, state);
-    if !properties::expressions_reading_metadata(raw).is_empty() {
+    if !undecided_metadata_expressions(raw, state).is_empty() {
         expansion.had_unsupported = true;
     }
     expansion
@@ -4160,7 +4143,6 @@ pub(super) fn expand_silent(raw: &str, state: &State<'_>) -> Expansion {
     };
     let mut had_undefined = false;
     let mut had_unsupported = false;
-    let throws = super::rejection::throws_in(&issues);
     let mut unpinned_root = None;
     for issue in issues {
         match issue {
@@ -4200,7 +4182,6 @@ pub(super) fn expand_silent(raw: &str, state: &State<'_>) -> Expansion {
         had_undefined,
         had_unsupported,
         unpinned_root,
-        throws,
     }
 }
 
@@ -4840,11 +4821,9 @@ fn item_definition_child_metadata_names(
 ) -> Vec<ItemDefinitionMetadataName> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
-    for attr in node.attributes() {
-        if is_item_metadata_attribute(attr.name()) && seen.insert(item_key(attr.name())) {
-            names.push(ItemDefinitionMetadataName {
-                name: attr.name().to_string(),
-            });
+    for name in attribute_metadata_names(node) {
+        if seen.insert(item_key(&name)) {
+            names.push(ItemDefinitionMetadataName { name });
         }
     }
     for child in node.children().filter(Node::is_element) {

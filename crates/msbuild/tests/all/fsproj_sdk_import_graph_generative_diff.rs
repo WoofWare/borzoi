@@ -97,7 +97,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use borzoi_msbuild::observed::host_fs;
 use borzoi_msbuild::test_support::{PropertyRead, ReadProbe, parse_fsproj_reads};
-use borzoi_msbuild::{RejectionCertainty, SdkPaths, SdkResolution, SdkResolveError};
+use borzoi_msbuild::{SdkPaths, SdkResolution, SdkResolveError};
 use common::{Oracle, SplitMix64, path_spelling};
 
 // ---------------------------------------------------------------------------
@@ -1543,7 +1543,7 @@ enum FindingKind {
     Compile,
     References,
     Defines,
-    /// A rejection the walk claims (`RejectionCertainty::Certain`) of a
+    /// A rejection the walk claims of a
     /// project MSBuild evaluates.
     Rejection,
 }
@@ -1738,8 +1738,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
     for (name, text) in rendered.sdk_files.iter().chain(&rendered.case_files) {
         describe.push_str(&format!("--- {name}\n{text}"));
     }
-    let claims_rejection =
-        parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain);
+    let claims_rejection = parsed.rejection.is_some();
     let Some(theirs) = theirs else {
         outcome.rejected = true;
         outcome.claimed_rejection = claims_rejection;

@@ -801,6 +801,9 @@ impl<'s, 'r> Engine<'s, 'r> {
             // and the element's own metadata on top.
             let definitions = self.definitions(item_type)?;
             let mut metadata = BTreeMap::new();
+            if let Some(name) = super::item_pass::namespace_metadata(item).next() {
+                return decline(format!("a target's {item_type} has {name}"));
+            }
             for attr in item.attributes() {
                 match attr.name() {
                     // Structural, not metadata.

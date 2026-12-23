@@ -73,8 +73,13 @@ const INCLUDES: [&str; 14] = [
 /// What an `Exclude` names: MSBuild matches it by normalised path.
 const EXCLUDES: [&str; 6] = ["a", "./a", "A", "b;x%3By", "\\tmp\\foo", "$(Name)"];
 /// Values for a metadata attribute.
-const VALUES: [&str; 22] = [
+const VALUES: [&str; 26] = [
     "1.0",
+    // Functions that keep padding, make some, and take it off.
+    "$([MSBuild]::ValueOrDefault(' v ', 'x'))",
+    "$([MSBuild]::ValueOrDefault('', ' w '))",
+    "$(Name.Trim())",
+    "$(Name.Substring(1))",
     // A property function over a metadatum, which MSBuild hands the
     // metadatum's value (it expands metadata first), not the reference.
     "$([System.String]::IsNullOrEmpty('%(Flavor)'))",
@@ -247,6 +252,10 @@ fn item(rng: &mut SplitMix64, out: &mut String, item_type: &str, operation: &str
     if rng.below(8) == 0 {
         attributes.push_str(" Label=\"group\"");
     }
+    // A namespace declaration, which MSBuild reads as a metadatum.
+    if rng.below(8) == 0 {
+        attributes.push_str(" xmlns=\"urn:x\"");
+    }
     // An item definition (no operation) cannot reference items or batch on
     // metadata.
     let definition = operation.is_empty();
@@ -377,6 +386,7 @@ fn check(oracle: &mut Oracle, xml: &str, gated: bool, tally: &mut Tally) {
         let read = &reads.items[item_type];
         let mut names: Vec<String> = METADATA.iter().map(|n| (*n).to_owned()).collect();
         names.push("Label".to_owned());
+        names.push("xmlns".to_owned());
         // The path item's metadatum is asked of MSBuild whether or not the
         // walk holds it, so a value the walk drops is graded too.
         if item_type == PATH_ITEM {

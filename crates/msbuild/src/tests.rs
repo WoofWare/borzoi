@@ -414,7 +414,7 @@ fn judging_a_long_condition_chain_is_linear() {
     )
     .expect("well-formed XML parses");
     let elapsed = start.elapsed();
-    assert!(p.rejection.is_some());
+    assert_eq!(p.rejection, None);
     assert!(
         elapsed < std::time::Duration::from_secs(20),
         "a chain of {N} operands took {elapsed:?}"
@@ -423,7 +423,7 @@ fn judging_a_long_condition_chain_is_linear() {
 
 /// Looking for a property an operand reads without naming it costs a pass
 /// over the operand, not one per reference in it: an operand of thousands of
-/// references, in a condition judged past one the walk cannot evaluate,
+/// references, in a condition decided past one the walk cannot evaluate,
 /// finishes at once.
 #[test]
 fn judging_an_operand_of_many_references_is_linear() {
@@ -443,7 +443,7 @@ fn judging_an_operand_of_many_references_is_linear() {
     )
     .expect("well-formed XML parses");
     let elapsed = start.elapsed();
-    assert!(p.rejection.is_some());
+    assert_eq!(p.rejection, None);
     assert!(
         elapsed < std::time::Duration::from_secs(20),
         "an operand of {N} references took {elapsed:?}"
@@ -931,30 +931,19 @@ fn unresolved_compile_order_metadata_marks_items_uncertain_and_skips_item() {
     assert_eq!(file_names(&p.items), ["B.fs"]);
     assert_eq!(
         diag_kinds(&p.diagnostics),
-        [
-            &DiagnosticKind::MayBeRejected {
-                cause: crate::RejectionCause::UnjudgedMetadata {
-                    text: "$(RoslynTargetsPath)".to_string()
-                }
-            },
-            &DiagnosticKind::UndefinedProperty {
-                name: "RoslynTargetsPath".to_string()
-            }
-        ]
+        [&DiagnosticKind::UndefinedProperty {
+            name: "RoslynTargetsPath".to_string()
+        }]
     );
     assert!(p.is_partial);
     assert!(p.items_uncertain);
-    // The unresolvable value, and the possible rejection.
+    // The unresolvable value.
     assert_eq!(
         p.compile_item_uncertainties.len(),
-        2,
+        1,
         "{:?}",
         p.compile_item_uncertainties
     );
-    assert!(p.compile_item_uncertainties.iter().any(|u| matches!(
-        &u.kind,
-        crate::CompileItemUncertaintyCauseKind::Diagnostic(DiagnosticKind::MayBeRejected { .. })
-    )));
 }
 
 #[test]
@@ -2310,14 +2299,8 @@ fn import_group_with_unknown_child_flags_unsupported_construct() {
     assert_eq!(
         diag_kinds(&p.diagnostics),
         [
-            // MSB4067 at load time; possible only, as the pure walker cannot
-            // look for a parse configuration that may relax it.
-            &DiagnosticKind::MayBeRejected {
-                cause: crate::RejectionCause::LoadTime(crate::LoadTimeError::UnrecognizedChild {
-                    parent: "ImportGroup".to_string(),
-                    child: "Whatever".to_string()
-                })
-            },
+            // MSB4067 at load time, which the pure walker does not claim: it
+            // cannot look for a parse configuration that may relax it.
             &DiagnosticKind::UnsupportedConstruct {
                 element: "Whatever".to_string()
             }
@@ -3033,20 +3016,11 @@ fn metadata_with_inexact_property_declines_but_keeps_the_item() {
         p.project_references[0].exclude_assets,
         ItemMetadataValue::Unknown
     );
-    // A metadatum reading a property the walk does not hold is outside the
-    // grammar of metadata that cannot throw: the project may be rejected.
     assert_eq!(
         diag_kinds(&p.diagnostics),
-        [
-            &DiagnosticKind::MayBeRejected {
-                cause: crate::RejectionCause::UnjudgedMetadata {
-                    text: "$(RoslynTargetsPath)".to_string()
-                }
-            },
-            &DiagnosticKind::UndefinedProperty {
-                name: "RoslynTargetsPath".to_string()
-            }
-        ]
+        [&DiagnosticKind::UndefinedProperty {
+            name: "RoslynTargetsPath".to_string()
+        }]
     );
 }
 
@@ -11734,10 +11708,7 @@ fn a_missing_import_spelled_with_written_backslashes_is_a_certain_rejection() {
         None,
     )
     .unwrap();
-    assert_eq!(
-        p.rejection.map(|r| r.certainty),
-        Some(crate::RejectionCertainty::Certain)
-    );
+    assert!(p.rejection.is_some(), "{:#?}", p.diagnostics);
 }
 
 /// `Exists`'s argument is respelled before it is expanded with no file
@@ -11795,109 +11766,5 @@ fn an_exists_guard_written_with_a_backslash_is_its_imports_own() {
         )
         .unwrap();
         assert!(p.rejection.is_none(), "{separator}: {:#?}", p.rejection);
-    }
-}
-
-/// An `Exists` guard written apart from its import's `Project` guards it as
-/// no own-file guard, though MSBuild's respelling makes the two name the
-/// same text: the walk's judge of a guarded import reads the guard's path as
-/// one file, which a list, written or expanded, is not. With `a.props`
-/// malformed and both present, MSBuild's guard holds where `'É' == 'é'`
-/// does, and the import rejects the project.
-#[test]
-#[cfg(not(windows))]
-fn an_exists_guard_spelled_apart_from_its_import_list_does_not_discharge_it() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    std::fs::create_dir(root.join("sub")).unwrap();
-    std::fs::write(root.join("sub/a.props"), "<Project>").unwrap();
-    std::fs::write(root.join("sub/b.props"), "<Project />").unwrap();
-    for (project, guard) in [
-        ("sub/a.props;sub/b.props", "sub\\a.props;sub\\b.props"),
-        ("sub/$(Tail)", "sub\\$(Tail)"),
-    ] {
-        let source = format!(
-            r#"<Project>
-  <PropertyGroup><Tail>a.props;sub/b.props</Tail></PropertyGroup>
-  <Import Project="{project}" Condition="Exists('{guard}') And 'É' == 'é'" />
-</Project>"#
-        );
-        let p = crate::parse_fsproj_with_imports(
-            &crate::ProjectFile::buffer(&root.join("Demo.fsproj"), &source).unwrap(),
-            &HashMap::new(),
-            &HashMap::new(),
-            None,
-            None,
-        )
-        .unwrap();
-        assert!(p.rejection.is_some(), "{guard}: {:#?}", p.diagnostics);
-    }
-}
-
-/// An `Exists` guard matched to its import as written proves one file only
-/// where the expansion names one: respelled, `S.Split('\')` splits `x/a`, and
-/// the import's list names `a.props` and `b.props`. With both present and
-/// `a.props` malformed, MSBuild's guard holds where `'É' == 'é'` does, and
-/// the import rejects the project.
-#[test]
-#[cfg(not(windows))]
-fn an_exists_guard_over_an_expanded_list_does_not_discharge_its_import() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    std::fs::write(root.join("a.props"), "<Project>").unwrap();
-    std::fs::write(root.join("b.props"), "<Project />").unwrap();
-    let path = "$(S.Split(`\\`)[1]).props;b.props";
-    let source = format!(
-        r#"<Project>
-  <PropertyGroup><S>x/a</S></PropertyGroup>
-  <Import Project="{path}" Condition="Exists('{path}') And 'É' == 'é'" />
-  <PropertyGroup><After>y</After></PropertyGroup>
-</Project>"#
-    );
-    let p = crate::parse_fsproj_with_imports(
-        &crate::ProjectFile::buffer(&root.join("Demo.fsproj"), &source).unwrap(),
-        &HashMap::new(),
-        &HashMap::new(),
-        None,
-        None,
-    )
-    .unwrap();
-    assert!(p.rejection.is_some(), "{:#?}", p.property("After"));
-}
-
-/// `Exists` of an import's list asks about each entry. With an entry
-/// missing (a file spelled with a trailing slash among them) it is false, and MSBuild skips the import wherever the rest of
-/// the gate holds; with every entry present (`sub` a directory) it is true,
-/// and MSBuild then fails to import `sub` where the rest of the gate holds.
-/// Under a gate the walk cannot decide, the first is no rejection and the
-/// second a possible one.
-#[test]
-#[cfg(not(windows))]
-fn an_exists_guard_over_an_import_list_asks_about_each_entry() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    std::fs::write(root.join("one.props"), "<Project />").unwrap();
-    std::fs::create_dir_all(root.join("sub")).unwrap();
-    for (list, rejects) in [
-        ("one.props;absent.props", false),
-        // A file is no directory: `Exists('one.props/')` is false.
-        ("one.props/;one.props", false),
-        ("one.props;sub", true),
-    ] {
-        let source = format!(
-            r#"<Project>
-  <Import Project="{list}" Condition="'É' == 'é' And Exists('{list}')" />
-  <PropertyGroup><After>ok</After></PropertyGroup>
-</Project>"#
-        );
-        let p = crate::parse_fsproj_with_imports(
-            &crate::ProjectFile::buffer(&root.join("Demo.fsproj"), &source).unwrap(),
-            &HashMap::new(),
-            &HashMap::new(),
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(p.rejection.is_some(), rejects, "{list}: {:#?}", p.rejection);
     }
 }
