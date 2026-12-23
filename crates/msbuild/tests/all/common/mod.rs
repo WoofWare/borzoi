@@ -390,8 +390,22 @@ pub fn msbuild_user_extensions_path() -> &'static str {
 /// is sound because the protocol is stateless — every request carries the full
 /// property set it wants evaluated (and the condition or value to evaluate), so
 /// a fresh child answers identically.
+///
+/// A child started with no working directory of its caller's choosing
+/// ([`Self::spawn`], [`Self::spawn_with_sdks_path`],
+/// [`Self::spawn_for_sdk_with_sdks_path`], [`Self::spawn_with_locale`])
+/// evaluates each request that names a project file (its `path` or `project`)
+/// by a path holding no `\` with that file's folder as the process's working
+/// directory, as a build
+/// started in the project's own folder does: MSBuild's unix path fix-up asks
+/// there whether a relative first segment is a directory. `MSBuildStartupDirectory`
+/// still names the child's own start, since MSBuild reads it once per process;
+/// the walk declines that name, so no differential compares it. The `eval`
+/// and `expand` ops name no project and run where the child started. The
+/// constructors that take a working directory keep it for every request.
 pub struct Oracle {
     child: BatchChild,
+    start_in_project_folder: bool,
 }
 
 impl Oracle {
@@ -479,6 +493,7 @@ impl Oracle {
         env: Vec<(String, String)>,
     ) -> Oracle {
         let bin = ensure_oracle_built().to_path_buf();
+        let start_in_project_folder = working_dir.is_none();
         // A factory rather than a bare program+args: the child's environment must
         // be scrubbed (see `scrub_oracle_env`), and every respawn must scrub it
         // the same way or the fresh child would see a different property set.
@@ -502,24 +517,36 @@ impl Oracle {
                 default_timeout(),
                 2,
             ),
+            start_in_project_folder,
         }
     }
 
-    /// One request/response round-trip. Panics loudly on an `{"error": ..}`
-    /// response — that means the harness or oracle is broken, never a legitimate
+    /// [`Self::round_trip`], panicking loudly on an `{"error": ..}` response —
+    /// that means the harness or oracle is broken, never a legitimate
     /// differential result (an illegal condition is the first-class
-    /// `{"ok":false}` answer, not an error). A dead or wedged child is handled
-    /// beneath us, by [`BatchChild::request`].
+    /// `{"ok":false}` answer, not an error).
     fn request(&mut self, req: &serde_json::Value) -> serde_json::Value {
-        let line = serde_json::to_string(req).expect("serialise request");
-        let response = self.child.request(&line);
-
-        let value: serde_json::Value =
-            serde_json::from_str(&response).expect("oracle response is JSON");
+        let value = self.round_trip(req);
         if let Some(err) = value.get("error") {
-            panic!("oracle errored on {line}: {err}");
+            panic!("oracle errored on {req}: {err}");
         }
         value
+    }
+
+    /// One request/response round-trip, the only one: every request is marked
+    /// here with where it starts. The response may be an `{"error": ..}`. A
+    /// dead or wedged child is handled beneath us, by [`BatchChild::request`].
+    fn round_trip(&mut self, req: &serde_json::Value) -> serde_json::Value {
+        let mut req = req.clone();
+        if self.start_in_project_folder {
+            let fields = req.as_object_mut().expect("a request is a JSON object");
+            fields.insert(
+                "startInProjectFolder".to_owned(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        let line = serde_json::to_string(&req).expect("serialise request");
+        serde_json::from_str(&self.child.request(&line)).expect("oracle response is JSON")
     }
 
     /// Run `GenerateRestoreGraphFile` on `project` in the oracle's MSBuild under
@@ -1036,17 +1063,14 @@ impl Oracle {
     /// project's (an internal error, MSB1025, which fails a build alike):
     /// `Err` with the oracle's report of it, rather than a panic.
     pub fn design_time_verdict(&mut self, xml: &str, path: &Path) -> Result<bool, String> {
-        let line = serde_json::to_string(&serde_json::json!({
+        let response = self.round_trip(&serde_json::json!({
             "op": "project",
             "xml": xml,
             "names": Vec::<String>::new(),
             "path": path.to_string_lossy().into_owned(),
             "globals": serde_json::Value::Null,
             "designTime": true,
-        }))
-        .expect("serialise request");
-        let response: serde_json::Value =
-            serde_json::from_str(&self.child.request(&line)).expect("oracle response is JSON");
+        }));
         match response.get("error") {
             Some(error) => Err(error.to_string()),
             None => Ok(response["ok"].as_bool() == Some(true)),
@@ -1074,14 +1098,11 @@ impl Oracle {
         xml: &str,
         path: &Path,
     ) -> Result<Option<DesignTimeRejection>, String> {
-        let line = serde_json::to_string(&serde_json::json!({
+        let response = self.round_trip(&serde_json::json!({
             "op": "rejectionCode",
             "xml": xml,
             "path": path.to_string_lossy().into_owned(),
-        }))
-        .expect("serialise request");
-        let response: serde_json::Value =
-            serde_json::from_str(&self.child.request(&line)).expect("oracle response is JSON");
+        }));
         if let Some(error) = response.get("error") {
             return Err(error.to_string());
         }
