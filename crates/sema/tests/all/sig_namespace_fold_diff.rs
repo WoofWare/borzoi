@@ -30,16 +30,13 @@ use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::syntax::TextRange;
-use borzoi_sema::{
-    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
-    qualified_names, resolve_project_files,
-};
+use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project_files};
 
 use crate::common::{
     FileUses, ensure_fsharp_core_dll, ensure_system_runtime_dll, fixture_tree,
     invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
-use crate::resolve_signatures::source_file;
+use crate::resolve_signatures::project_at;
 
 /// FSharp.Core plus the ref-pack `System.Runtime`, built once per binary.
 fn env() -> &'static AssemblyEnv {
@@ -452,18 +449,13 @@ fn our_assembly_leaf(env: &AssemblyEnv, res: Resolution) -> (String, String) {
 
 /// Resolve the files with the signature-aware fold over [`env`].
 fn resolve(files: &[(PathBuf, String)], rels: &[String]) -> ResolvedProject {
-    let srcs: Vec<SourceFile> = rels
+    let rows: Vec<(&str, &str)> = rels
         .iter()
         .zip(files)
-        .map(|(rel, (_, src))| source_file(rel, src))
+        .map(|(rel, (_, src))| (rel.as_str(), src.as_str()))
         .collect();
     let paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
-    let qnofs = qualified_names(&srcs, &paths);
-    let input: Vec<ProjectFile> = srcs
-        .into_iter()
-        .zip(qnofs)
-        .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
-        .collect();
+    let input = project_at(&rows, &paths);
     resolve_project_files(&input, env())
 }
 
