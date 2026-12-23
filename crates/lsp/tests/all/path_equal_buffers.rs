@@ -8,7 +8,8 @@
 //! document, at every position of the later-opened buffer, the answer with
 //! both buffers open is the answer the same request gets when only the later
 //! buffer is open, which is then what every fold reads, or, where the two
-//! buffers hold different texts, a decline (a `null` result). And a request
+//! buffers hold different texts, a decline (a `null` result, or
+//! find-references refusing with `RequestFailed`). And a request
 //! on the first-opened document answers as it does when that document is
 //! open alone, so the guard costs it nothing.
 //! The methods are the dispatcher's own list of synchronous document
@@ -219,26 +220,53 @@ fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
     out.into_iter().collect()
 }
 
+/// A graded request's reply: its result, or find-references refusing to
+/// list a symbol's uses ([`crate::common::is_references_refusal`]).
+#[derive(Debug, Clone, PartialEq)]
+enum Reply {
+    Result(Value),
+    Refused { message: String },
+}
+
+impl Reply {
+    /// Whether the reply declines: a `null` result, or a refusal.
+    fn declines(&self) -> bool {
+        match self {
+            Reply::Result(result) => result.is_null(),
+            Reply::Refused { .. } => true,
+        }
+    }
+}
+
 /// What `state` answers to `method` on `uri` at `position` (a request with
-/// no position when `None`): its result, or `Err` saying why there is none,
-/// the protocol error it replied with, the panic its handler raised, or a
-/// result the method's result type does not admit ([`result_type_admits`]).
-/// A graded request has a result, `null` when it declines, and only a method
-/// whose result type admits `null` can decline.
+/// no position when `None`): its reply, or `Err` saying why there is none,
+/// the protocol error it replied with (other than find-references'
+/// refusal), the panic its handler raised, or a result the method's result
+/// type does not admit ([`result_type_admits`]). A graded request has a
+/// result, `null` when it declines, and only a method whose result type
+/// admits `null` can decline that way.
 fn ask(
     state: &mut State,
     method: &str,
     uri: &Uri,
     position: Option<(u32, u32)>,
-) -> Result<Value, String> {
-    let result = respond(state, method, uri, position)?.map_err(|error| {
-        format!(
-            "{method} replied with error {}: {}",
-            error.code, error.message
-        )
-    })?;
+) -> Result<Reply, String> {
+    let result = match respond(state, method, uri, position)? {
+        Ok(result) => result,
+        Err(error) if crate::common::is_references_refusal(method, error.code) => {
+            return Ok(Reply::Refused {
+                message: error.message,
+            });
+        }
+        Err(error) => {
+            return Err(format!(
+                "{method} replied with error {}: {}",
+                error.code, error.message
+            ));
+        }
+    };
     if result_type_admits(method, &result) {
-        Ok(result)
+        Ok(Reply::Result(result))
     } else {
         Err(format!(
             "{method} replied with a result its type does not admit: {result}"
@@ -501,7 +529,7 @@ struct Tally {
 }
 
 /// One buffer's one-buffer answers, by method and position.
-type BufferAnswers = HashMap<(String, Option<(u32, u32)>), Result<Value, String>>;
+type BufferAnswers = HashMap<(String, Option<(u32, u32)>), Result<Reply, String>>;
 
 /// The answers with one buffer open, each asked once. A text recurs across
 /// pairs and opening orders, and a server's answer to a request is a function
@@ -532,7 +560,7 @@ impl Alone {
         text: &str,
         method: &str,
         position: Option<(u32, u32)>,
-    ) -> Result<Value, String> {
+    ) -> Result<Reply, String> {
         if !self.answers.contains_key(text) {
             self.answers.insert(text.to_owned(), HashMap::new());
         }
@@ -624,17 +652,22 @@ fn check(
                 // the two worlds, and nothing declines.
                 let spellings = [world.a(), world.alias()];
                 let spellings = [spellings[0].as_str(), spellings[1].as_str()];
-                either_spelling(spellings, method, &got)
-                    == either_spelling(spellings, method, &alone)
-            } else if got.is_null() {
-                tally.declined += usize::from(!alone.is_null());
+                match (&got, &alone) {
+                    (Reply::Result(got), Reply::Result(alone)) => {
+                        either_spelling(spellings, method, got)
+                            == either_spelling(spellings, method, alone)
+                    }
+                    _ => got == alone,
+                }
+            } else if got.declines() {
+                tally.declined += usize::from(!alone.declines());
                 true
             } else {
                 got == alone
             };
             if agrees {
                 *tally.answered.entry(method.to_owned()).or_default() +=
-                    usize::from(!got.is_null());
+                    usize::from(!got.declines());
             } else {
                 tally.failures.push(format!(
                     "{method} on the later buffer at {position:?}, {case}:\n  both open: {got:?}\n  alone:     {alone:?}"
@@ -690,13 +723,15 @@ fn run(draw: Draw) {
         let mut server = world.state(&[(uri, A_TEXTS[0])]);
         let references = ask(&mut server, References::METHOD, uri, Some((2, 4)));
         assert!(
-            references.as_ref().is_ok_and(|locations| locations
+            references.as_ref().is_ok_and(
+                |reply| matches!(reply, Reply::Result(locations) if locations
                 .as_array()
                 .into_iter()
                 .flatten()
                 .any(|location| location["uri"]
                     .as_str()
-                    .is_some_and(|u| u.ends_with("/B.fs")))),
+                    .is_some_and(|u| u.ends_with("/B.fs"))))
+            ),
             "references to `x` from {} alone reach B.fs: {references:?}",
             uri.as_str()
         );
