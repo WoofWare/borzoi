@@ -3,13 +3,9 @@
 //! (#1622).
 //!
 //! The host cross-check asks the host root R's hostfxr which SDK R's own
-//! launcher runs. The restore is started with the launcher of the install
-//! root the evaluation resolved its SDK from
-//! (`Workspace::dotnet_root_for_project`), or with the `dotnet` on `PATH`
-//! where that root has none. A pick in another root A would start `A/dotnet`
-//! or the `PATH` one, neither of which the cross-check can confirm runs it,
-//! so discovery commits only the host root's picks: every restore it lets run
-//! is started with R's launcher.
+//! launcher runs, and the restore is started with that launcher
+//! (`HostLauncher`), whichever root the evaluation resolved its SDK from.
+//! (Discovery commits only the host root's picks, #1664.)
 //!
 //! Each install is a runnable copy of the devshell's: its launcher copied
 //! (or linked, or absent), each SDK version's entry assemblies copied, and
@@ -41,7 +37,7 @@ enum Launcher {
     Own,
     /// A link to the devshell's, which runs from the devshell's install.
     LinkToDevshell,
-    /// None: a build of a pick here starts the `dotnet` on `PATH`.
+    /// None.
     Absent,
 }
 
@@ -64,11 +60,8 @@ struct Case {
 
 /// Every case, with its verdict. The pick is the host's where the host is
 /// listed first and holds an SDK; otherwise it is `alt`'s, outside the host
-/// root, and declines whatever `alt`'s launcher is. Listed after the host, a
-/// build started with `alt/dotnet` linked to the devshell's, or with the
-/// `PATH` one, runs the devshell's highest SDK, not the pick; with
-/// `alt`'s own launcher, or with `alt` listed first, it runs the pick, which
-/// declines all the same (an over-decline, #1664).
+/// root, and declines whatever `alt`'s launcher is, though the host's would
+/// run it (an over-decline, #1664).
 const CASES: [Case; 6] = [
     Case {
         host_first: true,
@@ -154,11 +147,10 @@ fn env(root: &Path) -> SdkDiscoveryEnv {
 }
 
 /// For every [`CASES`] layout, the on-demand restore the LSP would run for
-/// the project, started from the root it takes from the project's evaluation
-/// (`Workspace::dotnet_root_for_project`), runs the NuGet of the SDK
-/// discovery committed; and discovery commits or declines as pinned. A
-/// decline leaves no root, so no restore runs. Every case is run before any
-/// failure is reported.
+/// the project runs the NuGet of the SDK discovery committed; and discovery
+/// commits or declines as pinned. A decline leaves no root to read reference
+/// packs from (`Workspace::dotnet_root_for_project`), so no restore runs.
+/// Every case is run before any failure is reported.
 #[test]
 fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
     let real = install_root();
@@ -180,6 +172,7 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
     );
     let scratch = tempfile::TempDir::new().unwrap();
     let base = host_fs::canonicalize(scratch.path()).unwrap();
+    let devshell_env = env(&real);
     let mut failures = Vec::new();
     for (index, case) in CASES.iter().enumerate() {
         let dir = base.join(format!("case{index}"));
@@ -259,21 +252,20 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
             let expected = nuget_of(committed);
             if ran.as_deref() != Some(expected.as_str()) {
                 failures.push(format!(
-                    "{case:?}: discovery committed {} (NuGet {expected}), and the restore \
-                     started from {} ran NuGet {ran:?}",
+                    "{case:?}: discovery committed {} (NuGet {expected}), and the restore ran \
+                     NuGet {ran:?}",
                     committed.display(),
-                    root.display()
                 ));
             }
-            // The NuGet tells launchers apart: the same restore started from
-            // `alt`, whose launcher runs from the devshell's install, runs
-            // the devshell's highest SDK.
+            // The NuGet tells launchers apart: the same restore started with
+            // the devshell's launcher, `alt`'s, runs the devshell's highest
+            // SDK.
             if matches!(case.alt_launcher, Launcher::LinkToDevshell) {
                 let elsewhere = restore_to_scratch(
                     &project,
-                    &dir.join("alt"),
+                    root,
                     &served,
-                    Some(&env),
+                    Some(&devshell_env),
                     &Observer::new(),
                 )
                 .shadow
@@ -282,9 +274,9 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                 let highest = nuget_of(&real.join("sdk").join(high));
                 if elsewhere.as_deref() != Some(highest.as_str()) {
                     failures.push(format!(
-                        "{case:?}: a restore started from `alt` ran NuGet {elsewhere:?}, not \
-                         the devshell's highest SDK's ({highest}), so the NuGet does not tell \
-                         the launchers apart"
+                        "{case:?}: a restore started with the devshell's launcher ran NuGet \
+                         {elsewhere:?}, not its highest SDK's ({highest}), so the NuGet does \
+                         not tell the launchers apart"
                     ));
                 }
             }

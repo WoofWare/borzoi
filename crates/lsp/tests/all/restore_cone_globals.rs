@@ -53,12 +53,13 @@ fn the_census_globals_are_the_ones_restore_rs_generates_the_graph_with() {
     // once it is there.
     crate::common::seed_user_nuget_config(&root.join("home"));
     let env = SdkDiscoveryEnv {
+        dotnet_root: Some(dotnet_root),
         nuget_packages_dir: Some(cache.clone()),
         home_dir: Some(root.join("home")),
         ..SdkDiscoveryEnv::default()
     };
 
-    let outcome = restore_graph(&project, &dotnet_root, &env, RestoreGraphSource::Generated);
+    let outcome = restore_graph(&project, &env, RestoreGraphSource::Generated);
     assert!(
         matches!(outcome, RestoreGraph::Declined),
         "the recording dotnet fails, so the oracle declines"

@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::csharp_sidecar::{SidecarError, SidecarHandle, start_bundled_sidecar};
+use crate::sdk_discovery::HostLauncher;
 
 /// Owns the single reused sidecar process. Held on
 /// [`crate::semantic::SemanticState`], which hands it to the env build only
@@ -26,20 +27,19 @@ pub struct SidecarManager {
     /// The live sidecar, or `None` if not yet spawned / dropped after a
     /// transport failure so the next call respawns.
     handle: Option<SidecarHandle>,
-    /// The `dotnet_root` [`Self::handle`] was spawned against. The sidecar
-    /// registers MSBuild **process-wide** from the `dotnet` it was launched
-    /// with, so one handle can only faithfully evaluate projects that resolve
-    /// to that same SDK root. When a project resolves to a *different* root
-    /// (separate `global.json` / `sdk.paths`), we tear the handle down and
-    /// respawn rather than silently evaluate under the wrong SDK.
-    spawned_root: Option<PathBuf>,
+    /// The launcher [`Self::handle`] was started with. The sidecar registers
+    /// MSBuild **process-wide** from the `dotnet` it was launched with, and the
+    /// host's launcher can move while the server runs (an install appears
+    /// earlier on `PATH`). When it does, we tear the handle down and respawn
+    /// rather than silently evaluate under the other install's SDKs.
+    spawned_with: Option<HostLauncher>,
     /// Latched once the bundled sidecar is found to be *structurally*
     /// unavailable this session (built without a .NET SDK, so there is no DLL
     /// to run at all). Stops us re-probing discovery — and re-logging — on every
-    /// C# ref of every build. A stable *spawn/handshake* fault (a bad `dotnet`
-    /// path, a protocol mismatch) does **not** latch this: the failing project
-    /// caches its degraded env, but a *different* project resolving to a working
-    /// SDK root can still spawn. An initialize timeout is transient and leaves
+    /// C# ref of every build. A stable *spawn/handshake* fault (a `dotnet` that
+    /// does not run, a protocol mismatch) does **not** latch this: the failing
+    /// project caches its degraded env, but the next project to need the sidecar
+    /// tries to start it again. An initialize timeout is transient and leaves
     /// even the current project's env uncached. The fast-path latch stays
     /// reserved for the genuinely-nothing-to-run case.
     unavailable: bool,
@@ -95,18 +95,16 @@ impl SidecarManager {
     /// at the first spawn and reused. `project_tfms` is the closure-wide TFM map
     /// (from [`crate::project_assets::resolve_transitive_project_tfms`]); an
     /// empty map is valid.
-    #[allow(clippy::too_many_arguments)]
     pub fn metadata_dlls_for_csproj(
         &mut self,
-        dotnet_exe: &Path,
-        dotnet_root: &Path,
+        launcher: &HostLauncher,
         workspace_root: &Path,
         csproj: &Path,
         configuration: &str,
         target_framework: &str,
         project_tfms: &BTreeMap<PathBuf, String>,
     ) -> CsharpMetadata {
-        match self.ensure_handle(dotnet_exe, dotnet_root, workspace_root) {
+        match self.ensure_handle(launcher, workspace_root) {
             HandleAvailability::Ready => {}
             HandleAvailability::StableFailure => {
                 // A bad executable path, missing sidecar, or protocol mismatch
@@ -157,7 +155,7 @@ impl SidecarManager {
                     "C# sidecar transport failure; dropping handle to respawn on the next request"
                 );
                 self.handle = None;
-                self.spawned_root = None;
+                self.spawned_with = None;
                 CsharpMetadata {
                     dlls: Vec::new(),
                     retryable: true,
@@ -188,21 +186,20 @@ impl SidecarManager {
     /// on a fresh process.
     fn ensure_handle(
         &mut self,
-        dotnet_exe: &Path,
-        dotnet_root: &Path,
+        launcher: &HostLauncher,
         workspace_root: &Path,
     ) -> HandleAvailability {
-        // A live handle bound to a *different* SDK root can't be reused: the
+        // A live handle started with *another* launcher can't be reused: the
         // sidecar's MSBuild registration is process-wide, so it would evaluate
-        // this project under the wrong SDK. Tear it down and respawn.
-        if self.handle.is_some() && self.spawned_root.as_deref() != Some(dotnet_root) {
+        // this project under another install's SDKs. Tear it down and respawn.
+        if self.handle.is_some() && self.spawned_with.as_ref() != Some(launcher) {
             tracing::info!(
-                old = ?self.spawned_root,
-                new = %dotnet_root.display(),
-                "dotnet_root changed; restarting the C# sidecar for the new SDK"
+                old = ?self.spawned_with,
+                new = ?launcher,
+                "the host's `dotnet` changed; restarting the C# sidecar with it"
             );
             self.handle = None; // `Drop` reaps the child.
-            self.spawned_root = None;
+            self.spawned_with = None;
         }
         if self.handle.is_some() {
             return HandleAvailability::Ready;
@@ -210,11 +207,11 @@ impl SidecarManager {
         if self.unavailable {
             return HandleAvailability::StableFailure;
         }
-        match start_bundled_sidecar(dotnet_exe, workspace_root, dotnet_root) {
+        match start_bundled_sidecar(&launcher.dotnet(), workspace_root, launcher.root()) {
             Ok(handle) => {
                 tracing::info!("started C# sidecar for project-reference metadata");
                 self.handle = Some(handle);
-                self.spawned_root = Some(dotnet_root.to_path_buf());
+                self.spawned_with = Some(launcher.clone());
                 HandleAvailability::Ready
             }
             Err(SidecarError::BundledSidecarUnavailable) => {
@@ -269,8 +266,20 @@ mod tests {
     use std::time::Duration;
 
     use crate::csharp_sidecar::start_sidecar_with_timeouts;
+    use crate::sdk_discovery::SdkDiscoveryEnv;
 
     const TEST_INITIALIZE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// The launcher of an install made at `dir`, whose `dotnet` is an empty
+    /// file, which does not run.
+    fn launcher(dir: &Path) -> HostLauncher {
+        std::fs::write(dir.join("dotnet"), "").unwrap();
+        let env = SdkDiscoveryEnv {
+            dotnet_root: Some(dir.to_path_buf()),
+            ..SdkDiscoveryEnv::default()
+        };
+        HostLauncher::find(&env, &borzoi_msbuild::observed::Observer::new()).unwrap()
+    }
 
     #[test]
     fn transport_errors_are_classified_for_respawn() {
@@ -346,15 +355,15 @@ sleep 1
             timeout,
         )
         .expect("fake sidecar should complete initialize");
+        let launcher = launcher(tmp.path());
         let mut mgr = SidecarManager {
             handle: Some(handle),
-            spawned_root: Some(tmp.path().to_path_buf()),
+            spawned_with: Some(launcher.clone()),
             unavailable: false,
         };
 
         let meta = mgr.metadata_dlls_for_csproj(
-            Path::new("sh"),
-            tmp.path(),
+            &launcher,
             tmp.path(),
             &tmp.path().join("Slow.csproj"),
             "Debug",
@@ -365,23 +374,23 @@ sleep 1
         assert!(meta.dlls.is_empty());
         assert!(meta.retryable);
         assert!(mgr.handle.is_none(), "the timed-out handle is poisoned");
-        assert!(mgr.spawned_root.is_none());
+        assert!(mgr.spawned_with.is_none());
     }
 
     #[test]
     fn spawn_failure_degrades_to_empty_and_is_not_retryable() {
-        // A bogus `dotnet` path makes the spawn fail (the bundled DLL exists in
-        // the dev tree, so discovery gets past the availability check and only
-        // the process spawn fails). The call degrades to an empty DLL set, and
-        // is **not** retryable: a bad `dotnet` path won't fix itself mid-session,
-        // so the caller caches the C#-less env rather than re-spawn on every
-        // request. It still doesn't latch the `unavailable` fast-path — that's
-        // reserved for the structural "no DLL bundled at all" case — so a
-        // *different* project resolving to a working SDK root can still spawn.
+        // A `dotnet` that does not run makes the spawn fail (the bundled DLL
+        // exists in the dev tree, so discovery gets past the availability check
+        // and only the process spawn fails). The call degrades to an empty DLL
+        // set, and is **not** retryable: a bad `dotnet` won't fix itself
+        // mid-session, so the caller caches the C#-less env rather than re-spawn
+        // on every request. It still doesn't latch the `unavailable` fast-path —
+        // that's reserved for the structural "no DLL bundled at all" case — so
+        // another project can still try to spawn.
+        let tmp = tempfile::tempdir().unwrap();
         let mut mgr = SidecarManager::default();
         let meta = mgr.metadata_dlls_for_csproj(
-            Path::new("/nonexistent/dotnet"),
-            Path::new("/nonexistent"),
+            &launcher(tmp.path()),
             Path::new("/tmp"),
             Path::new("/tmp/Whatever.csproj"),
             "Debug",

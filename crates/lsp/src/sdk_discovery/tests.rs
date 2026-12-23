@@ -221,6 +221,28 @@ fn dotnet_root_returns_none_when_path_has_no_dotnet() {
     assert!(resolve_dotnet_root(&env, &Observer::new()).is_none());
 }
 
+/// A build is started with the host root's `dotnet` only where an absolute
+/// path names the root. The child starts in the project's directory, from
+/// which a relative path would lead somewhere else, though it leads to a
+/// whole install from this process's.
+#[test]
+fn an_install_named_by_a_relative_path_launches_no_build() {
+    let tmp = TempDir::new().unwrap();
+    let real = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    fs::write(real.join(DOTNET_BIN), "").unwrap();
+    let here = crate::observed::host_fs::canonicalize(".").unwrap();
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let relative = up.join(real.strip_prefix("/").unwrap());
+    assert!(relative.join(DOTNET_BIN).host_is_file(), "precondition");
+
+    let find = |root: &Path| {
+        let env = env_with(|e| e.dotnet_root = Some(root.to_path_buf()));
+        HostLauncher::find(&env, &Observer::new())
+    };
+    assert_eq!(find(&real).unwrap().dotnet(), real.join(DOTNET_BIN));
+    assert!(find(&relative).unwrap_err().contains("a relative path"));
+}
+
 /// Lay down a `dotnet` shim in `dir`: an executable whose real location
 /// has no `sdk/` beside it (the asdf/mise/Nix-wrapper shape). Executing it
 /// creates `sentinel`, then prints a well-formed `dotnet --info` payload
