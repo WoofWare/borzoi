@@ -3311,10 +3311,10 @@ fn build_assembly_env(
     // outcomes live, rather than inside the projector.
     let unread: Vec<(&Path, &str)> = refs.unread().collect();
     if !unread.is_empty() {
-        tracing::warn!(
-            project = %project.display(),
-            references = ?unread,
-            "project references could not be read; the env's identity set is incomplete"
+        crate::log_warn!(
+            "project references could not be read; the env's identity set is incomplete",
+            project = project.display(),
+            references = format_args!("{unread:?}"),
         );
     }
     // An unbuilt reference's types are as unknown as an unread one's, so it
@@ -4870,10 +4870,10 @@ fn project_dll_paths<'a>(
     // already logged where it was decided, and what matters here is the fact
     // about the *env* those causes add up to.
     if !identity_unknown.is_empty() {
-        tracing::warn!(
-            dlls = ?identity_unknown,
+        crate::log_warn!(
             "referenced assemblies whose identity and types are unknown; \
-             the env's identity set is incomplete"
+             the env's identity set is incomplete",
+            dlls = format_args!("{identity_unknown:?}"),
         );
     }
     let identities_incomplete = !identity_unknown.is_empty();
@@ -5027,7 +5027,11 @@ fn enumerate_dll_type_defs(
 /// `observer`, which records the read.
 fn read_dll(path: &Path, observer: &Observer) -> Result<(Vec<u8>, u128), SkipCause> {
     msbuild_observed::read_stamped_digest(observer, path).map_err(|err| {
-        tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
+        crate::log_warn!(
+            "failed to read DLL; skipping",
+            dll = path.display(),
+            error = err
+        );
         SkipCause::UnknownIdentity
     })
 }
@@ -5051,7 +5055,11 @@ fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection
             Err(SkipCause::NotAManagedAssembly)
         }
         Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to parse DLL; skipping");
+            crate::log_warn!(
+                "failed to parse DLL; skipping",
+                dll = path.display(),
+                error = err
+            );
             Err(SkipCause::UnknownIdentity)
         }
     }
@@ -5188,7 +5196,11 @@ fn enumerate_view_catching<V: EcmaView>(
             })
         }
         Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to enumerate DLL types; skipping");
+            crate::log_warn!(
+                "failed to enumerate DLL types; skipping",
+                dll = path.display(),
+                error = err,
+            );
             None
         }
     }
@@ -5203,7 +5215,11 @@ fn catch_reader_panic<T>(path: &Path, stage: &str, op: impl FnOnce() -> T) -> Op
     match catch_unwind(AssertUnwindSafe(op)) {
         Ok(value) => Some(value),
         Err(_) => {
-            tracing::warn!(dll = %path.display(), stage, "assembly reader panicked; skipping DLL");
+            crate::log_warn!(
+                "assembly reader panicked; the stage's answer is lost",
+                dll = path.display(),
+                stage = stage,
+            );
             None
         }
     }
@@ -9785,6 +9801,111 @@ mod tests {
             env.identities_incomplete(),
             "a DLL we could not read could be any assembly, including a referenced CCU"
         );
+    }
+
+    /// The variable that hands [`unread_reference_log_child`] its case: `dll`
+    /// or `project`, a space, and the path to read.
+    #[cfg(not(feature = "otel"))]
+    const UNREAD_LOG_CASE: &str = "BORZOI_UNREAD_LOG_CASE";
+
+    /// Child entry for [`a_default_build_names_each_unread_reference_on_standard_error`]:
+    /// build an env from the one reference the parent names, which cannot be
+    /// read.
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    #[ignore = "child-process entry for a_default_build_names_each_unread_reference_on_standard_error"]
+    fn unread_reference_log_child() {
+        let Some(case) = borzoi_oracle_harness::stack_probe::requested_case(UNREAD_LOG_CASE) else {
+            return;
+        };
+        let (kind, path) = case.split_once(' ').expect("a kind and a path");
+        let observer = borzoi_msbuild::observed::Observer::new();
+        let incomplete = match kind {
+            "dll" => build_env_from_dll_paths(
+                [Path::new(path)].into_iter(),
+                DllCache::Unused,
+                &observer,
+                borzoi_sema::ReferenceCoverage::Every,
+            )
+            .0
+            .identities_incomplete(),
+            "project" => {
+                let refs = ReferenceSet {
+                    dlls: Vec::new(),
+                    edges: vec![ReferenceEdge {
+                        project: PathBuf::from(path),
+                        outcome: ReferenceOutcome::Unread {
+                            why: "no producer TFM known",
+                            transient: false,
+                        },
+                    }],
+                    retryable: false,
+                    unrecorded: Vec::new(),
+                    package_folders: Vec::new(),
+                    declined: None,
+                };
+                let (env, shortfall, _) = build_assembly_env(
+                    Path::new("Consumer.fsproj"),
+                    &refs,
+                    DllCache::Unused,
+                    &observer,
+                );
+                assert_eq!(shortfall, Some(ReferenceShortfall::Unread));
+                env.identities_incomplete()
+            }
+            other => panic!("unknown case kind {other}"),
+        };
+        assert!(
+            incomplete,
+            "the case leaves the env's identity set incomplete"
+        );
+    }
+
+    /// In a default build (no `otel` subscriber), whatever leaves an env's
+    /// identity set incomplete for want of a read is named on standard error,
+    /// as the [`UnavailableReason::IncompleteAssemblies`] hover promises: a
+    /// referenced DLL whose identity is unknown, and a project reference
+    /// graded `Unread`. libtest captures a test's own standard error, so the
+    /// case runs in a child copy of this binary.
+    ///
+    /// [`UnavailableReason::IncompleteAssemblies`]: crate::handlers::definition_availability::UnavailableReason::IncompleteAssemblies
+    #[cfg(not(feature = "otel"))]
+    #[test]
+    fn a_default_build_names_each_unread_reference_on_standard_error() {
+        let tmp = TempDir::new().unwrap();
+        let unreadable = tmp.path().join("unreadable.dll");
+        std::fs::write(&unreadable, b"MZ but nothing else").unwrap();
+        let project = tmp.path().join("Unread").join("Unread.csproj");
+        for (kind, path) in [("dll", &unreadable), ("project", &project)] {
+            let path = path.to_str().expect("a UTF-8 temporary path");
+            let mut cmd =
+                std::process::Command::new(std::env::current_exe().expect("this test binary"));
+            cmd.args([
+                "--exact",
+                "semantic::tests::unread_reference_log_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(UNREAD_LOG_CASE, format!("{kind} {path}"));
+            let out = borzoi_spawn::BoundedCommand::new(cmd)
+                .timeout(std::time::Duration::from_secs(900))
+                .run()
+                .expect("the child runs");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "the {kind} case ran ({}):\n{stdout}\n{stderr}",
+                out.status
+            );
+            assert!(
+                stderr.lines().any(|line| line.starts_with("borzoi: ")
+                    && line.contains("the env's identity set is incomplete")
+                    && line.contains(path)),
+                "the {kind} case names {path} on standard error, in the line about the env:\n{stderr}"
+            );
+        }
     }
 
     // ---- resolved_project_for ----

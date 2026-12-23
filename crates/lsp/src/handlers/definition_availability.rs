@@ -251,11 +251,11 @@ impl UnavailableReason {
                  which type it refers to."
             }
             UnavailableReason::IncompleteAssemblies => {
-                "One of this project's referenced assemblies couldn't be read, so any name that \
-                 resolves into a referenced assembly, or that an `open` after its declaration \
-                 could bring in again, could be shadowed by something in the one \
-                 that's missing — the analyzer declines all of them rather than guess. The \
-                 server log names the DLL."
+                "One of this project's references couldn't be read, so any name that resolves \
+                 into a referenced assembly, or that an `open` after its declaration could bring \
+                 in again, could be shadowed by something in the one that's missing — the \
+                 analyzer declines all of them rather than guess. The server log names what \
+                 couldn't be read, whether a referenced DLL or a project reference."
             }
             UnavailableReason::ReferencesNotBuilt => {
                 "A project this one references has no built output where the analyzer looks for \
@@ -849,6 +849,13 @@ mod tests {
         assert!(!unbuilt.contains("couldn't be read"), "{unbuilt}");
         let unread = UnavailableReason::IncompleteAssemblies.sentence();
         assert!(unread.contains("couldn't be read"), "{unread}");
+        // The log line it points at names a DLL or a project reference, so
+        // the sentence promises neither alone.
+        assert!(
+            unread.contains("server log names what couldn't be read")
+                && unread.contains("DLL or a project reference"),
+            "{unread}"
+        );
     }
 
     #[test]
