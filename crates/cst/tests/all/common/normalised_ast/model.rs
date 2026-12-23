@@ -919,6 +919,21 @@ pub struct NormalisedBinding {
     pub self_id: Option<String>,
     pub pat: NormalisedPat,
     pub expr: NormalisedExpr,
+    /// The return type written after the head, `let f x : T = …` — FCS's
+    /// `SynBinding.returnInfo` (field 8), for every keyword. FCS also wraps
+    /// every binding's body but a bang binder's (`let!`, `use!`, `and!`) in
+    /// a [`NormalisedExpr::Typed`] of the same type, which `expr` keeps, so
+    /// `let f x : T = e` and `let f x = (e : T)` differ here alone. It is
+    /// `None` for a type the source omits (`let x : = …`), which the two
+    /// parsers recover apart ([`written_return_type`]).
+    pub return_type: Option<NormalisedType>,
+}
+
+/// A binding's return type as [`NormalisedBinding::return_type`] keeps it:
+/// `None` where the source omits it and FCS recovers
+/// [`NormalisedType::FromParseError`].
+pub fn written_return_type(ty: Option<NormalisedType>) -> Option<NormalisedType> {
+    ty.filter(|t| !matches!(t, NormalisedType::FromParseError))
 }
 
 /// `SynAttribute { TypeName; ArgExpr; Target; AppliesToGetterAndSetter; Range }`.

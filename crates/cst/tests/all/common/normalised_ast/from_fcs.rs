@@ -1844,7 +1844,8 @@ fn fcs_enum_case(v: &Value) -> NormalisedEnumCase {
 
 /// `SynBinding(access, kind, isInline, isMutable, attributes, xmlDoc, valData,
 /// headPat, returnInfo, expr, range, debugPoint, trivia)`. Field offsets:
-/// 2 = isInline, 3 = isMutable, 7 = headPat, 9 = expr, 12 = trivia. Phase 4.1
+/// 2 = isInline, 3 = isMutable, 7 = headPat, 8 = returnInfo, 9 = expr,
+/// 12 = trivia. Phase 4.1
 /// panics on any non-`Normal` binding kind (field 1) so the diff loudly flags
 /// shapes the projector doesn't model yet.
 fn fcs_binding(v: &Value) -> NormalisedBinding {
@@ -1899,6 +1900,18 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
             other => panic!("unexpected SynValData thisIdOpt Option case {other:?}"),
         }
     };
+    // Field 8 is `returnInfo: SynBindingReturnInfo option`; its type is the
+    // record's field 0.
+    let return_info = &f[8];
+    let return_type = if return_info.is_null() {
+        None
+    } else {
+        match case_name(return_info) {
+            "Some" => written_return_type(Some(fcs_type(&fields(&fields(return_info)[0])[0]))),
+            "None" => None,
+            other => panic!("unexpected SynBinding returnInfo Option case {other:?}"),
+        }
+    };
     NormalisedBinding {
         leading_keyword,
         is_mutable,
@@ -1908,6 +1921,7 @@ fn fcs_binding(v: &Value) -> NormalisedBinding {
         self_id,
         pat,
         expr,
+        return_type,
     }
 }
 

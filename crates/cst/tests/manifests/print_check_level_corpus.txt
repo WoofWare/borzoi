@@ -560,7 +560,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22e.fs	
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22f.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22g.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22h.fs	same
-tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/Verify13043.fs	differ uses
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/Verify13043.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple02.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple03.fs	same
@@ -712,7 +712,7 @@ tests/fsharp/core/samename/folder2/a.fs	same
 tests/fsharp/core/samename/folder2/b.fs	same
 tests/fsharp/core/signedtests/test.fs	same
 tests/fsharp/core/span/common-pre.fsx	same
-tests/fsharp/core/tlr/test.fsx	differ uses exprs
+tests/fsharp/core/tlr/test.fsx	differ exprs
 tests/fsharp/core/topinit/flag_deterministic_init1.fs	same
 tests/fsharp/core/topinit/flag_deterministic_init10.fs	same
 tests/fsharp/core/topinit/flag_deterministic_init11.fs	same

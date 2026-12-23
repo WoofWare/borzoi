@@ -288,14 +288,14 @@ pub fn one_list<V: Version>(decls: Vec<ModuleDecl<V>>) -> ModuleDecls<V> {
     ModuleDecls::new(decls).expect("a list F# admits")
 }
 
-/// A hand-written binding, which F# admits.
+/// A hand-written binding with no return type, which F# admits.
 pub fn binding<V: Version>(
     attributes: Vec<Attribute<V>>,
     is_inline: bool,
     head: BindingHead<V>,
     body: Expr<V>,
 ) -> Binding<V> {
-    Binding::new(attributes, is_inline, head, body)
+    Binding::new(attributes, is_inline, head, None, body)
 }
 
 /// A hand-written pattern at a site of one pattern.

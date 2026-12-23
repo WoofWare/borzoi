@@ -643,6 +643,12 @@ let c = { (t) with A = 2 }
         verdict: "differ uses",
     },
     Pair {
+        name: "a recursive function's return type as the printer writes it",
+        original: "let rec h (x: int) : float = if x = 0 then 1.0 else 2.0 * h (x - 1)\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
         name: "a polymorphically recursive function's return type as an annotation on its body",
         original: "let rec f<'a> (x: 'a) : string = if true then \"\" else f 1 + f \"s\"\n",
         printing: Printing::Text(
@@ -1065,6 +1071,44 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
         .map(|(text, _)| *text)
         .collect();
     assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// A return type written on a binding's head lowers to the binding's return
+/// type, which the printer writes on the head, and not to an annotation on
+/// its body, which F#'s checker reads otherwise in a recursive group (the
+/// PAIRS of a recursive function's return type).
+#[test]
+fn a_return_type_lowers_apart_from_an_annotation_on_the_body() {
+    let lower = |text: &str| lower_whole(text, SourceKind::File).expect("lowers whole");
+    let head = lower("let rec h (x: int) : float = h x\n");
+    let body = lower("let rec h (x: int) = (h x : float)\n");
+    assert_ne!(head, body);
+    let printed = print_impl_file(&head);
+    assert!(
+        printed.contains(") : (float) = "),
+        "the return type is not on the head: {printed}"
+    );
+    assert!(
+        !print_impl_file(&body).contains(") : (float) = "),
+        "the body's annotation is on the head"
+    );
+    // Each text, and its return type as the printer writes it on the head.
+    for (text, written) in [
+        ("let x : int = 1\n", "(int)"),
+        ("let mutable x : int = 1\n", "(int)"),
+        ("let (a, b) : int * int = (1, 2)\n", "((int) * (int))"),
+        ("let _ : int = 1\n", "(int)"),
+        ("let f () : unit = ()\n", "(unit)"),
+        ("let rec f x : int = g x\nand g x : int = f x\n", "(int)"),
+        ("let y = let z : int = 1 in z\n", "(int)"),
+    ] {
+        let tree = lower(text);
+        let printed = print_impl_file(&tree);
+        assert!(
+            printed.contains(&format!(" : {written} = ")) && lower(&printed) == tree,
+            "{text:?} does not keep its return type on its head: {printed}"
+        );
+    }
 }
 
 /// Which spellings of a lambda whose body is a function lower: the printer
