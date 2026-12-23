@@ -113,6 +113,12 @@ enum Kind {
     CompiledNameAway,
     /// `[<CompiledName("Other")>] member this.N`: its logical name is `N`.
     CompiledNameTo,
+    /// A C#-style `[<Extension; CompiledName("N")>] static member Other`: its
+    /// logical name is `Other`.
+    CsCompiledNameAway,
+    /// A C#-style `[<Extension; CompiledName("Other")>] static member N`: its
+    /// logical name is `N`.
+    CsCompiledNameTo,
     /// `[<Extension>] type A = ExtUniverse.Cs.CsExts`: the fixture class's
     /// `ContainsKey` is in scope wherever the abbreviation is.
     ExtAttrOnAbbrev,
@@ -126,7 +132,7 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 21] = [
+    const ALL: [Kind; 23] = [
         Kind::None,
         Kind::FsMethod,
         Kind::FsProperty,
@@ -144,6 +150,8 @@ impl Kind {
         Kind::DeferredAttrOnLet,
         Kind::CompiledNameAway,
         Kind::CompiledNameTo,
+        Kind::CsCompiledNameAway,
+        Kind::CsCompiledNameTo,
         Kind::ExtAttrOnAbbrev,
         Kind::AutoOpenOnAbbrev,
         Kind::PlainAbbrev,
@@ -173,6 +181,8 @@ impl Kind {
                 | Kind::CsInstanceMember
                 | Kind::ExtAttrOnTypeOnly
                 | Kind::DeferredAttrOnStatic
+                | Kind::CsCompiledNameAway
+                | Kind::CsCompiledNameTo
         )
     }
 
@@ -301,6 +311,18 @@ impl Kind {
                 "    [<CompiledName(\"Other\")>]".into(),
                 format!("    member this.{n}(i: int) = 0L"),
             ],
+            Kind::CsCompiledNameAway => vec![
+                "[<Extension>]".into(),
+                "type E =".into(),
+                format!("    [<Extension; CompiledName(\"{n}\")>]"),
+                format!("    static member Other(x: {r}, i: int) = 0L"),
+            ],
+            Kind::CsCompiledNameTo => vec![
+                "[<Extension>]".into(),
+                "type E =".into(),
+                "    [<Extension; CompiledName(\"Other\")>]".into(),
+                format!("    static member {n}(x: {r}, i: int) = 0L"),
+            ],
             Kind::ExtAttrOnAbbrev => vec![
                 "[<Extension>]".into(),
                 "type A = ExtUniverse.Cs.CsExts".into(),
@@ -335,6 +357,7 @@ impl Kind {
                 | Kind::CsInstanceMember
                 | Kind::DeferredAttrOnStatic
                 | Kind::CompiledNameTo
+                | Kind::CsCompiledNameTo
         )
     }
 
@@ -664,7 +687,8 @@ fn receiver_named(cell: Cell) -> [bool; 5] {
 /// method wins), a static augmentation member (an instance call's group takes
 /// none), an `[<Extension>]` instance member, module `let` or type-only
 /// marker, a member under `[<System.Obsolete>]`, a member whose
-/// `[<CompiledName>]` alone is the name, or a plain abbreviation. It does bind
+/// `[<CompiledName>]` alone is the name (an augmentation's or a C#-style
+/// method's), or a plain abbreviation. It does bind
 /// an `[<Extension>]` static member of an intrinsic augmentation of a project
 /// type, as a C#-style member of that type.
 const FCS_BINDS_KINDS: &[Kind] = &[
@@ -676,6 +700,7 @@ const FCS_BINDS_KINDS: &[Kind] = &[
     Kind::CsGenericContainer,
     Kind::CsInIntrinsicAugmentation,
     Kind::CompiledNameTo,
+    Kind::CsCompiledNameTo,
     Kind::ExtAttrOnAbbrev,
     Kind::AutoOpenOnAbbrev,
 ];
