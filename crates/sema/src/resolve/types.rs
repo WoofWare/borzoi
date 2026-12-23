@@ -3986,9 +3986,14 @@ impl<'a> Resolver<'a> {
                         // an outer value, so each is declined.
                         // A shadowed multi-case tag has no parameter to
                         // split off: its arguments are the result whichever
-                        // reading wins, so they bind as before.
+                        // reading wins, so they bind.
+                        // A named-field group under an active pattern is an
+                        // error FCS reports and recovers from by taking the
+                        // pairs' patterns as the arguments, so its names are
+                        // undecided too.
                         let mut split_unknown = opened_shape == OpenedApShape::Withheld
-                            || shadowed && shape.is_none_or(|s| s.single_case);
+                            || shadowed && shape.is_none_or(|s| s.single_case)
+                            || shape.is_some() && p.name_pat_pairs().is_some();
                         if let Some(shape) = shape
                             && !shadowed
                             && !behind
@@ -4102,7 +4107,7 @@ impl<'a> Resolver<'a> {
             .filter(|res| !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved))
     }
 
-    /// Record every name occurrence in an applied pattern's arguments as
+    /// Record every binder name in an applied pattern's arguments as
     /// [undecided](crate::resolve::indexes::Indexes::undecided_pattern_binders):
     /// the head is qualified, the walk committed no resolution for it, and
     /// it is not certain to resolve to a union case whichever reading FCS
@@ -4123,6 +4128,11 @@ impl<'a> Resolver<'a> {
     /// the arguments, so that form is not marked. Whether a qualified head the
     /// walk declines would resolve is otherwise unknown, so the binders under
     /// it are declined rather than committed.
+    ///
+    /// A nested applied head under it (`DivBy (Foo 3)`) is not a binder and is
+    /// not marked: it still resolves as a pattern head, through the
+    /// constructor namespace, although FCS may read it as part of a parameter
+    /// expression, through the value namespace.
     fn mark_undecided_pattern_args(&mut self, p: &LongIdentPat) {
         let mut args: Vec<Pat> = p.args().collect();
         if let Some(group) = p.name_pat_pairs() {

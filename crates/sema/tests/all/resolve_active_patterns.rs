@@ -1014,6 +1014,18 @@ fn point_free_partial_recognizer_argument_declines() {
 }
 
 #[test]
+fn point_free_partial_recognizer_named_field_group_declines() {
+    // FCS reports `tcNamedActivePattern` and recovers by taking the pairs'
+    // patterns as the arguments: with paramCount 1 = one argument, `divisor`
+    // is a parameter naming `let divisor`. The walk declines it.
+    let src = "let mk (d: int) (n: int) = if n % d = 0 then Some () else None\n\
+               let (|DivBy|_|) = mk\n\
+               let divisor = 3\n\
+               let h n = match n with DivBy (d = divisor) -> divisor | _ -> 0\n";
+    assert_declined_argument(src, "divisor", 1, &[2]);
+}
+
+#[test]
 fn local_point_free_partial_recognizer_argument_declines() {
     let src = "let mk (d: int) (n: int) = if n % d = 0 then Some () else None\n\
                let divisor = 3\n\

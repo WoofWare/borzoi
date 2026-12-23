@@ -3503,7 +3503,8 @@ impl<'a> Resolver<'a> {
 
     /// Like [`case_reference`](Self::case_reference) but also reports the
     /// recognizer [`ActivePatternShape`](super::state::ActivePatternShape) carried on the matched scope entry —
-    /// non-`None` only for an opened **assembly** active-pattern tag, whose
+    /// [`OpenedApShape::NotATag`] for everything but an opened **assembly**
+    /// active-pattern tag, whose
     /// `Deferred` resolution has no identity for
     /// [`resolution_active_pattern_shape`](Self::resolution_active_pattern_shape)
     /// to key on (Stage 3b). The applied-head split combines the two: this
