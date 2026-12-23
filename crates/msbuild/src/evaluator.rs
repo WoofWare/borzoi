@@ -7818,20 +7818,21 @@ fn contains_metadata_reference(s: &str) -> bool {
 ///
 /// A CDATA section's content is read verbatim. A body of text and comments
 /// alone reads as its text; one holding a CDATA section reads as its text too
-/// when the section is all of it or comes first (after Unicode whitespace,
-/// .NET's `TrimStart`), and as its inner XML otherwise (`dotnet msbuild`
-/// 10.0):
+/// when the section is all of it or comes first, and as its inner XML
+/// otherwise:
 ///
-/// - ` <![CDATA[ ]]> ` → `" "`; `<![CDATA[a]]>x<!-- c -->` → `"ax"`;
-///   `&#160;<![CDATA[a]]>x` → `"\u{a0}ax"`.
+/// - ` <![CDATA[ ]]> ` → `" "`; `<![CDATA[a]]>x<!-- c -->` → `"ax"`.
 /// - `x<![CDATA[y]]>`, `<!-- c --><![CDATA[y]]>` → themselves, and
 ///   `x>y<![CDATA[z]]>` → `"x&gt;y<![CDATA[z]]>"`: each text re-escaped, and
 ///   whitespace-only runs dropped from between the pieces.
 ///
-/// Returns `None` for a body holding an element or a processing instruction,
-/// whose value we do not derive, so callers degrade rather than commit a
-/// guess: MSBuild then reads the body's inner XML, which re-spells the
-/// markup (`<P>a<x/>b</P>` is `a<x />b`, where the text alone is `ab`).
+/// Returns `None`, so that callers degrade rather than commit a guess, for a
+/// body holding an element or a processing instruction, whose value we do not
+/// derive: MSBuild then reads the body's inner XML, which re-spells the
+/// markup (`<P>a<x/>b</P>` is `a<x />b`, where the text alone is `ab`). And for
+/// one with whitespace that is content before a CDATA section
+/// (`&#160;<![CDATA[a]]>`), which MSBuild's releases read in two ways
+/// ([`crate::document::inner_contents`]).
 fn collect_element_text(node: Node<'_, '_>) -> Option<String> {
     crate::document::inner_contents(&crate::document::element_content(node)?)
 }

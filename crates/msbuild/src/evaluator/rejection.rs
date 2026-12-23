@@ -2001,9 +2001,8 @@ fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>,
 
 /// The text of `element`, which holds an element or a processing
 /// instruction, as MSBuild reads it (`Utilities.GetXmlNodeInnerContents`):
-/// its inner text where it starts with a CDATA section after any
-/// whitespace, else its inner XML as `XmlDocument` serializes it
-/// ([`serialize_inner_xml`]). `None` where it holds neither, which MSBuild
+/// its inner text where it starts with a CDATA section, else its inner XML as
+/// `XmlDocument` serializes it ([`serialize_inner_xml`]). `None` where it holds neither, which MSBuild
 /// reads otherwise, or where the walk does not reproduce that reading: a
 /// text whose line ends `roxmltree` folds and MSBuild's reader keeps, an
 /// `xml:space` scope, a CDATA section beside other text, a namespace

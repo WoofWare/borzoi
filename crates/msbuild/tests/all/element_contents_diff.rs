@@ -492,21 +492,21 @@ fn assert_read_as_msbuild_reads(tally: &Tally) {
     );
 }
 
-fn sweep(rng: &mut SplitMix64, cases: usize) -> Tally {
+/// `cases` generated projects, each graded on `oracle`.
+fn sweep(oracle: &mut Oracle, rng: &mut SplitMix64, cases: usize) -> Tally {
     let census = coverage::open(
         "crates/msbuild/tests/all/element_contents_diff.rs",
         "element_contents",
         EXCLUDED,
     );
     let texts = name::as_text("Stem", "");
-    let mut oracle = Oracle::spawn();
     let tmp = TempDir::new().unwrap();
     let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
     let path = dir.join("Demo.proj");
     let mut tally = Tally::default();
     while tally.cases < cases {
         let (source, site, case) = generate(rng, &texts);
-        let outcome = grade(&mut oracle, &source, site, &path, &mut tally);
+        let outcome = grade(oracle, &source, site, &path, &mut tally);
         census.reached(&case.hostile, outcome);
     }
     census.finish(
@@ -521,23 +521,26 @@ fn sweep(rng: &mut SplitMix64, cases: usize) -> Tally {
 /// every site, with a namespace written back.
 #[test]
 fn sweep_fixed_seed() {
-    let mut rng = SplitMix64(0x1009_b0d1);
-    let tally = sweep(&mut rng, 2_000);
-    for (site, committed) in SITES.iter().zip(tally.committed_with_elements_by_site) {
-        assert!(committed >= tally.cases / 50, "{site:?}: {tally:?}");
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let mut rng = SplitMix64(0x1009_b0d1);
+        let tally = sweep(&mut oracle, &mut rng, 2_000);
+        for (site, committed) in SITES.iter().zip(tally.committed_with_elements_by_site) {
+            assert!(committed >= tally.cases / 50, "{site:?}: {tally:?}");
+        }
+        assert_read_as_msbuild_reads(&tally);
+        eprintln!("element contents sweep: {tally:?}");
+        assert!(tally.committed >= tally.cases / 4, "{tally:?}");
+        assert!(
+            tally.committed_with_elements >= tally.cases / 10,
+            "{tally:?}"
+        );
+        assert!(
+            tally.committed_with_namespace >= tally.cases / 50,
+            "{tally:?}"
+        );
+        assert!(tally.msbuild_refused <= tally.cases / 2, "{tally:?}");
     }
-    assert_read_as_msbuild_reads(&tally);
-    eprintln!("element contents sweep: {tally:?}");
-    assert!(tally.committed >= tally.cases / 4, "{tally:?}");
-    assert!(
-        tally.committed_with_elements >= tally.cases / 10,
-        "{tally:?}"
-    );
-    assert!(
-        tally.committed_with_namespace >= tally.cases / 50,
-        "{tally:?}"
-    );
-    assert!(tally.msbuild_refused <= tally.cases / 2, "{tally:?}");
 }
 
 /// [`sweep_fixed_seed`] at a seed and size of the environment's choosing.
@@ -545,10 +548,13 @@ fn sweep_fixed_seed() {
 #[ignore]
 fn sweep_soak() {
     let (seed, cases) = soak_parameters("element contents", 10_000);
-    let mut rng = SplitMix64(seed);
-    let tally = sweep(&mut rng, cases);
-    assert_read_as_msbuild_reads(&tally);
-    eprintln!("element contents soak: {tally:?}");
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let mut rng = SplitMix64(seed);
+        let tally = sweep(&mut oracle, &mut rng, cases);
+        assert_read_as_msbuild_reads(&tally);
+        eprintln!("element contents soak: {tally:?}");
+    }
 }
 
 /// Each corner's project: the attributes of its `<Project>`, and its body.
@@ -566,56 +572,58 @@ const IN_MSBUILD_NS: &str = " xmlns=\"http://schemas.microsoft.com/developer/msb
 /// tasks, which a sweep could commit to none of without failing a floor.
 #[test]
 fn corner_bodies_are_read_as_msbuild_reads_them() {
-    let corners: &[(&str, &str)] = &[
-        // An element in the project's namespace, which it inherits.
-        (IN_MSBUILD_NS, "<Reference Include=\"$(Lib)\" />"),
-        // Its child, which inherits it from the element too.
-        (IN_MSBUILD_NS, "<Code><Using Namespace=\"N\"/></Code>"),
-        // No namespace at all.
-        ("", "<Reference Include=\"$(Lib)\" />"),
-        // Whitespace nodes between, around and inside elements.
-        (IN_MSBUILD_NS, "\n  <a>x</a>\n  <b> </b>\n"),
-        ("", "\n\t<a/>  <a/>\n"),
-        // The same with Windows line ends.
-        (
-            IN_MSBUILD_NS,
-            "\r\n  <Reference Include=\"$(Lib)\" />\r\n  <Code Type=\"Fragment\"><![CDATA[x]]></Code>\r\n",
-        ),
-        // Code as text, over several lines, which the writer writes as read.
-        (
-            IN_MSBUILD_NS,
-            "<Code Type=\"Fragment\" Language=\"cs\">\n    Log.LogMessage(\"$(P)\");\n  </Code>",
-        ),
-        // A leading CDATA section, read as the inner text.
-        ("", "<![CDATA[$(P)]]><a>y</a>"),
-        // Text, references and quotes, escaped as the serializer escapes them.
-        ("", "<a b='x\"y' c=\"1 &lt; 2\">p &amp; q &apos;r&apos;</a>"),
-        // A line end in an attribute, which the writer writes as a reference.
-        ("", "<a b=\"x&#10;y&#13;z&#9;w\"/>"),
-        // A comment and processing instructions beside an element, an
-        // instruction with no data written with a space all the same.
-        ("", "<!-- c --><a/><?pi d?><?pi?><?pi   e?>"),
-        // A CDATA section within an element of text.
-        (
-            IN_MSBUILD_NS,
-            "<Code Type=\"Fragment\"><![CDATA[ $(P) ]]></Code>",
-        ),
-    ];
-    let mut oracle = Oracle::spawn();
-    let tmp = TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let path = dir.join("Demo.proj");
-    for (project, body) in corners {
-        let source = corner_source(project, body);
-        let theirs = oracle
-            .element_contents(&source, &path)
-            .unwrap_or_else(|| panic!("MSBuild refuses {source}"));
-        let ours = borzoi_msbuild::test_support::element_contents(&source);
-        assert!(
-            ours.is_some(),
-            "the walk declines {source}; MSBuild reads {theirs:?}"
-        );
-        assert_eq!(ours.as_ref(), theirs.first(), "{source}");
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let corners: &[(&str, &str)] = &[
+            // An element in the project's namespace, which it inherits.
+            (IN_MSBUILD_NS, "<Reference Include=\"$(Lib)\" />"),
+            // Its child, which inherits it from the element too.
+            (IN_MSBUILD_NS, "<Code><Using Namespace=\"N\"/></Code>"),
+            // No namespace at all.
+            ("", "<Reference Include=\"$(Lib)\" />"),
+            // Whitespace nodes between, around and inside elements.
+            (IN_MSBUILD_NS, "\n  <a>x</a>\n  <b> </b>\n"),
+            ("", "\n\t<a/>  <a/>\n"),
+            // The same with Windows line ends.
+            (
+                IN_MSBUILD_NS,
+                "\r\n  <Reference Include=\"$(Lib)\" />\r\n  <Code Type=\"Fragment\"><![CDATA[x]]></Code>\r\n",
+            ),
+            // Code as text, over several lines, which the writer writes as read.
+            (
+                IN_MSBUILD_NS,
+                "<Code Type=\"Fragment\" Language=\"cs\">\n    Log.LogMessage(\"$(P)\");\n  </Code>",
+            ),
+            // A leading CDATA section, read as the inner text.
+            ("", "<![CDATA[$(P)]]><a>y</a>"),
+            // Text, references and quotes, escaped as the serializer escapes them.
+            ("", "<a b='x\"y' c=\"1 &lt; 2\">p &amp; q &apos;r&apos;</a>"),
+            // A line end in an attribute, which the writer writes as a reference.
+            ("", "<a b=\"x&#10;y&#13;z&#9;w\"/>"),
+            // A comment and processing instructions beside an element, an
+            // instruction with no data written with a space all the same.
+            ("", "<!-- c --><a/><?pi d?><?pi?><?pi   e?>"),
+            // A CDATA section within an element of text.
+            (
+                IN_MSBUILD_NS,
+                "<Code Type=\"Fragment\"><![CDATA[ $(P) ]]></Code>",
+            ),
+        ];
+        let tmp = TempDir::new().unwrap();
+        let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let path = dir.join("Demo.proj");
+        for (project, body) in corners {
+            let source = corner_source(project, body);
+            let theirs = oracle
+                .element_contents(&source, &path)
+                .unwrap_or_else(|| panic!("MSBuild refuses {source}"));
+            let ours = borzoi_msbuild::test_support::element_contents(&source);
+            assert!(
+                ours.is_some(),
+                "the walk declines {source}; MSBuild reads {theirs:?}"
+            );
+            assert_eq!(ours.as_ref(), theirs.first(), "{source}");
+        }
     }
 }
 
@@ -623,32 +631,34 @@ fn corner_bodies_are_read_as_msbuild_reads_them() {
 /// it must now read each as MSBuild does, or decline.
 #[test]
 fn bodies_once_misread_are_read_as_msbuild_reads_them_or_declined() {
-    let corners: &[(&str, &str)] = &[
-        // A CDATA section and a whitespace node `roxmltree` joins into one
-        // text, where MSBuild's reader drops the whitespace.
-        ("", "<![CDATA[%(M)]]><Code.Sub><![CDATA[x]]>\n</Code.Sub>"),
-        ("", "<![CDATA[a]]>\n <a/>"),
-        // A namespace declared again as what is in scope, which `XmlDocument`
-        // writes back as an attribute where it stands.
-        (
-            IN_MSBUILD_NS,
-            "<Code.Sub xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\" Language=\"$(P)\">x</Code.Sub>",
-        ),
-        (" xmlns:p=\"urn:a\"", "a<a xmlns:p=\"urn:a\"><!--c--></a>"),
-        // A processing instruction with no data.
-        ("", "<?pi?><a/>"),
-    ];
-    let mut oracle = Oracle::spawn();
-    let tmp = TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let path = dir.join("Demo.proj");
-    for (project, body) in corners {
-        let source = corner_source(project, body);
-        let theirs = oracle
-            .element_contents(&source, &path)
-            .unwrap_or_else(|| panic!("MSBuild refuses {source}"));
-        if let Some(ours) = borzoi_msbuild::test_support::element_contents(&source) {
-            assert_eq!(Some(&ours), theirs.first(), "{source}");
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let corners: &[(&str, &str)] = &[
+            // A CDATA section and a whitespace node `roxmltree` joins into one
+            // text, where MSBuild's reader drops the whitespace.
+            ("", "<![CDATA[%(M)]]><Code.Sub><![CDATA[x]]>\n</Code.Sub>"),
+            ("", "<![CDATA[a]]>\n <a/>"),
+            // A namespace declared again as what is in scope, which `XmlDocument`
+            // writes back as an attribute where it stands.
+            (
+                IN_MSBUILD_NS,
+                "<Code.Sub xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\" Language=\"$(P)\">x</Code.Sub>",
+            ),
+            (" xmlns:p=\"urn:a\"", "a<a xmlns:p=\"urn:a\"><!--c--></a>"),
+            // A processing instruction with no data.
+            ("", "<?pi?><a/>"),
+        ];
+        let tmp = TempDir::new().unwrap();
+        let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let path = dir.join("Demo.proj");
+        for (project, body) in corners {
+            let source = corner_source(project, body);
+            let theirs = oracle
+                .element_contents(&source, &path)
+                .unwrap_or_else(|| panic!("MSBuild refuses {source}"));
+            if let Some(ours) = borzoi_msbuild::test_support::element_contents(&source) {
+                assert_eq!(Some(&ours), theirs.first(), "{source}");
+            }
         }
     }
 }

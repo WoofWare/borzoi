@@ -248,20 +248,22 @@ fn check_names_at_project(
 /// names the exact shape.
 #[test]
 fn every_body_shape_is_exact_or_declined() {
-    let mut oracle = Oracle::spawn();
-    let mut committed = 0usize;
-    for body in BODIES {
-        let xml = project_xml(&[("Alpha", body)]);
-        committed += check_property_table_certain_implies_exact(&mut oracle, &xml);
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let mut committed = 0usize;
+        for body in BODIES {
+            let xml = project_xml(&[("Alpha", body)]);
+            committed += check_property_table_certain_implies_exact(&mut oracle, &xml);
+        }
+        eprintln!("body corners: {committed} of {} committed", BODIES.len());
+        // Anti-vacuity: a harness that declined everything would pass while testing
+        // nothing on the committed side.
+        assert!(
+            committed >= 15,
+            "too few committed body shapes ({committed}) — the walker may have \
+             started declining everything, which passes vacuously"
+        );
     }
-    eprintln!("body corners: {committed} of {} committed", BODIES.len());
-    // Anti-vacuity: a harness that declined everything would pass while testing
-    // nothing on the committed side.
-    assert!(
-        committed >= 15,
-        "too few committed body shapes ({committed}) — the walker may have \
-         started declining everything, which passes vacuously"
-    );
 }
 
 /// Bodies that *read* earlier properties, so an XML-layer mistake in the first
@@ -277,24 +279,26 @@ fn every_body_shape_is_exact_or_declined() {
 /// this. Keep both ingredients in their pools.
 #[test]
 fn bodies_reading_earlier_writes_are_exact_or_declined() {
-    let mut oracle = Oracle::spawn();
-    let readers = [
-        "$(Alpha)",
-        "[$(Alpha)]",
-        "$(Alpha.Length)",
-        // Splices `Alpha` twice, so a value ending in a bare `%` can compose an
-        // escape across the boundary. See the doc comment.
-        "$(Alpha)$(Alpha)",
-    ];
-    let mut committed = 0usize;
-    for body in BODIES {
-        for reader in readers {
-            let xml = project_xml(&[("Alpha", body), ("Beta", reader)]);
-            committed += check_property_table_certain_implies_exact(&mut oracle, &xml);
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let readers = [
+            "$(Alpha)",
+            "[$(Alpha)]",
+            "$(Alpha.Length)",
+            // Splices `Alpha` twice, so a value ending in a bare `%` can compose an
+            // escape across the boundary. See the doc comment.
+            "$(Alpha)$(Alpha)",
+        ];
+        let mut committed = 0usize;
+        for body in BODIES {
+            for reader in readers {
+                let xml = project_xml(&[("Alpha", body), ("Beta", reader)]);
+                committed += check_property_table_certain_implies_exact(&mut oracle, &xml);
+            }
         }
+        eprintln!("reader pairs: {committed} committed");
+        assert!(committed >= 30, "too few committed ({committed})");
     }
-    eprintln!("reader pairs: {committed} committed");
-    assert!(committed >= 30, "too few committed ({committed})");
 }
 
 /// Bodies that read the **reserved path derivatives**, with the project living
@@ -859,6 +863,25 @@ fn an_import_path_holding_a_backslash_is_read_as_msbuild_reads_it() {
     }
 }
 
+/// The bodies below that MSBuild before 17.14 reads otherwise, and how. It reads a
+/// body as its text where a CDATA section is the first thing in it; later ones
+/// skip whitespace before the section, .NET's `TrimStart`.
+const BEFORE_17_14: &[(&str, &str)] = &[
+    ("&#32;<![CDATA[x]]>", " <![CDATA[x]]>"),
+    ("&#160;<![CDATA[a]]>x", "\u{a0}<![CDATA[a]]>x"),
+    (
+        "\u{85}\u{2003}<![CDATA[a]]>x",
+        "\u{85}\u{2003}<![CDATA[a]]>x",
+    ),
+];
+
+/// Whether the MSBuild of the SDK of version `sdk` is older than 17.14, which SDK
+/// 9.0.300 ships.
+fn is_before_17_14(sdk: &str) -> bool {
+    use common::compile_order::sdk_version_key;
+    sdk_version_key(sdk) < sdk_version_key("9.0.300")
+}
+
 /// Bodies MSBuild reads apart from roxmltree's text (#642, #787, #855): an
 /// element, a processing instruction or a CDATA section, which may make it
 /// read the body's inner XML, and a carriage return, which it keeps where
@@ -869,118 +892,125 @@ fn an_import_path_holding_a_backslash_is_read_as_msbuild_reads_it() {
 /// read back by a later write, evaluated from text and from a file.
 #[test]
 fn bodies_msbuild_reads_as_inner_xml_or_unfolded_are_exact_or_declined() {
-    let mut oracle = Oracle::spawn();
-    let tmp = TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let names: Vec<String> = NAMES.iter().map(|n| (*n).to_string()).collect();
-    for (body, msbuild, committed) in [
-        ("a<x/>b", "a<x />b", false),
-        ("a<?p q?>b", "a<?p q?>b", false),
-        ("a<?p q?>\r\nb", "a<?p q?>\r\nb", false),
-        // A line end in content is read as written.
-        ("a\r\nb", "a\r\nb", true),
-        ("a\rb", "a\rb", true),
-        ("a\r\r\nb", "a\r\r\nb", true),
-        ("a\n\rb", "a\n\rb", true),
-        ("\r\n  a;\r\n  b\r\n", "\r\n  a;\r\n  b\r\n", true),
-        ("a&amp;\r\nb", "a&\r\nb", true),
-        ("a\r\u{85}\u{2028}b", "a\r\u{85}\u{2028}b", true),
-        // Spelt as references, the same.
-        ("a&#13;b", "a\rb", true),
-        ("a&#xD;&#10;b", "a\r\nb", true),
-        ("&#13;a", "\ra", true),
-        ("a&#13;\nb", "a\r\nb", true),
-        // Each text node split by a comment keeps its own; a whitespace-only
-        // one drops, line ends and all.
-        ("a\r<!-- c -->\nb", "a\r\nb", true),
-        ("a\r<!-- c -->", "a\r", true),
-        ("\r\n<!-- c -->b", "b", true),
-        ("a<!-- c\r\n -->b", "ab", true),
-        ("\r\n", "", true),
-        ("\r", "", true),
-        // Whitespace spelt as a reference: a run one decimal reference
-        // spells is kept whole; one of literal whitespace and hexadecimal
-        // references drops.
-        ("&#13;", "\r", true),
-        ("&#xD;", "", true),
-        ("&#032;", " ", true),
-        ("&#x020;", "", true),
-        (" &#32; ", "   ", true),
-        (" &#x20; ", "", true),
-        ("&#x20;&#32;", "  ", true),
-        ("&#32;&#x20;", "  ", true),
-        ("\t&#x9;\t", "", true),
-        ("&#xa;&#xd;", "", true),
-        ("\r\n&#32;\r\n", "\r\n \r\n", true),
-        ("&#x20;<!--c-->&#32;", " ", true),
-        ("x<!--c-->&#x20;", "x", true),
-        ("&#x20;<![CDATA[x]]>", "x", true),
-        ("&#32;<![CDATA[x]]>", " x", true),
-        ("y<![CDATA[a]]>&#x20;", "y<![CDATA[a]]>", true),
-        ("y<![CDATA[a]]>&#32;", "y<![CDATA[a]]> ", true),
-        ("&#x20;<!--c--><![CDATA[a]]>", "<!--c--><![CDATA[a]]>", true),
-        ("&#32;<!--c--><![CDATA[a]]>", " <!--c--><![CDATA[a]]>", true),
-        // CDATA: its content verbatim, line ends and all, and read as the
-        // body's text when it is all of it or comes first (after Unicode
-        // whitespace), as the body's inner XML otherwise.
-        ("<![CDATA[a\r\nb]]>", "a\r\nb", true),
-        ("<![CDATA[\r]]>", "\r", true),
-        (" <![CDATA[\r\n]]> ", "\r\n", true),
-        ("<![CDATA[]]>", "", true),
-        ("<![CDATA[y]]>x<![CDATA[z]]>", "yxz", true),
-        ("<![CDATA[]]>x<![CDATA[z]]>", "xz", true),
-        ("<![CDATA[a]]><!--c-->b", "ab", true),
-        ("\r\n  <![CDATA[a]]>\r\n  <!--c-->\r\n", "a", true),
-        ("&#160;<![CDATA[a]]>x", "\u{a0}ax", true),
-        ("\u{85}\u{2003}<![CDATA[a]]>x", "\u{85}\u{2003}ax", true),
-        ("\u{200b}<![CDATA[a]]>x", "\u{200b}<![CDATA[a]]>x", true),
-        ("<![CDATA[<a/>&amp;]]>", "<a/>&amp;", true),
-        ("<![CDATA[]]]]><![CDATA[>]]>", "]]>", true),
-        ("x<![CDATA[a\r\nb]]>y", "x<![CDATA[a\r\nb]]>y", true),
-        ("x<![CDATA[]]>", "x<![CDATA[]]>", true),
-        ("<!--c--><![CDATA[a]]>", "<!--c--><![CDATA[a]]>", true),
-        (
-            "a<!--c--> <![CDATA[z]]> <!--d-->b",
-            "a<!--c--><![CDATA[z]]><!--d-->b",
-            true,
-        ),
-        // Inner XML spells each text afresh: `>` and every reference to one
-        // of `&`, `<` and `>` as an entity, every other character as itself.
-        (
-            "x>y&#38;&lt;&quot;'&#65;\t\r\n<![CDATA[z]]>",
-            "x&gt;y&amp;&lt;\"'A\t\r\n<![CDATA[z]]>",
-            true,
-        ),
-        (
-            "x&#x1D11E;\u{e9}<![CDATA[a]]>",
-            "x\u{1d11e}\u{e9}<![CDATA[a]]>",
-            true,
-        ),
-        (
-            "a<!-- c\r\n d -->b<![CDATA[z]]>",
-            "a<!-- c\r\n d -->b<![CDATA[z]]>",
-            true,
-        ),
-        // Expansion runs on what the XML layer reads, CDATA content included.
-        ("<![CDATA[%41]]>", "A", true),
-        ("x<![CDATA[%41]]>", "x<![CDATA[A]]>", true),
-    ] {
-        let xml = project_xml(&[("Alpha", body), ("Beta", "[$(Alpha)]")]);
-        for at in [None, Some(dir.as_path())] {
-            let path = at.map(|dir| dir.join("Demo.fsproj"));
-            let theirs = oracle
-                .project(&xml, &names, path.as_deref(), &[])
-                .expect("MSBuild evaluates the document");
-            assert_eq!(
-                theirs["Alpha"], msbuild,
-                "MSBuild's reading moved: {body:?} at {path:?}"
-            );
-            let ours = check_names_at_path(&mut oracle, &xml, &names, at);
-            assert_eq!(
-                ours.iter().any(|n| n == "Alpha"),
-                committed,
-                "the commitment moved: {body:?} at {path:?}"
-            );
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let tmp = TempDir::new().unwrap();
+        let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let names: Vec<String> = NAMES.iter().map(|n| (*n).to_string()).collect();
+        for (body, msbuild, committed) in [
+            ("a<x/>b", "a<x />b", false),
+            ("a<?p q?>b", "a<?p q?>b", false),
+            ("a<?p q?>\r\nb", "a<?p q?>\r\nb", false),
+            // A line end in content is read as written.
+            ("a\r\nb", "a\r\nb", true),
+            ("a\rb", "a\rb", true),
+            ("a\r\r\nb", "a\r\r\nb", true),
+            ("a\n\rb", "a\n\rb", true),
+            ("\r\n  a;\r\n  b\r\n", "\r\n  a;\r\n  b\r\n", true),
+            ("a&amp;\r\nb", "a&\r\nb", true),
+            ("a\r\u{85}\u{2028}b", "a\r\u{85}\u{2028}b", true),
+            // Spelt as references, the same.
+            ("a&#13;b", "a\rb", true),
+            ("a&#xD;&#10;b", "a\r\nb", true),
+            ("&#13;a", "\ra", true),
+            ("a&#13;\nb", "a\r\nb", true),
+            // Each text node split by a comment keeps its own; a whitespace-only
+            // one drops, line ends and all.
+            ("a\r<!-- c -->\nb", "a\r\nb", true),
+            ("a\r<!-- c -->", "a\r", true),
+            ("\r\n<!-- c -->b", "b", true),
+            ("a<!-- c\r\n -->b", "ab", true),
+            ("\r\n", "", true),
+            ("\r", "", true),
+            // Whitespace spelt as a reference: a run one decimal reference
+            // spells is kept whole; one of literal whitespace and hexadecimal
+            // references drops.
+            ("&#13;", "\r", true),
+            ("&#xD;", "", true),
+            ("&#032;", " ", true),
+            ("&#x020;", "", true),
+            (" &#32; ", "   ", true),
+            (" &#x20; ", "", true),
+            ("&#x20;&#32;", "  ", true),
+            ("&#32;&#x20;", "  ", true),
+            ("\t&#x9;\t", "", true),
+            ("&#xa;&#xd;", "", true),
+            ("\r\n&#32;\r\n", "\r\n \r\n", true),
+            ("&#x20;<!--c-->&#32;", " ", true),
+            ("x<!--c-->&#x20;", "x", true),
+            ("&#x20;<![CDATA[x]]>", "x", true),
+            ("&#32;<![CDATA[x]]>", " x", false),
+            ("y<![CDATA[a]]>&#x20;", "y<![CDATA[a]]>", true),
+            ("y<![CDATA[a]]>&#32;", "y<![CDATA[a]]> ", true),
+            ("&#x20;<!--c--><![CDATA[a]]>", "<!--c--><![CDATA[a]]>", true),
+            ("&#32;<!--c--><![CDATA[a]]>", " <!--c--><![CDATA[a]]>", true),
+            // CDATA: its content verbatim, line ends and all, and read as the
+            // body's text when it is all of it or comes first, as the body's
+            // inner XML otherwise. Which it is after whitespace that is content
+            // turns on MSBuild's release (`BEFORE_17_14`), so there we decline.
+            ("<![CDATA[a\r\nb]]>", "a\r\nb", true),
+            ("<![CDATA[\r]]>", "\r", true),
+            (" <![CDATA[\r\n]]> ", "\r\n", true),
+            ("<![CDATA[]]>", "", true),
+            ("<![CDATA[y]]>x<![CDATA[z]]>", "yxz", true),
+            ("<![CDATA[]]>x<![CDATA[z]]>", "xz", true),
+            ("<![CDATA[a]]><!--c-->b", "ab", true),
+            ("\r\n  <![CDATA[a]]>\r\n  <!--c-->\r\n", "a", true),
+            ("&#160;<![CDATA[a]]>x", "\u{a0}ax", false),
+            ("\u{85}\u{2003}<![CDATA[a]]>x", "\u{85}\u{2003}ax", false),
+            ("\u{200b}<![CDATA[a]]>x", "\u{200b}<![CDATA[a]]>x", true),
+            ("<![CDATA[<a/>&amp;]]>", "<a/>&amp;", true),
+            ("<![CDATA[]]]]><![CDATA[>]]>", "]]>", true),
+            ("x<![CDATA[a\r\nb]]>y", "x<![CDATA[a\r\nb]]>y", true),
+            ("x<![CDATA[]]>", "x<![CDATA[]]>", true),
+            ("<!--c--><![CDATA[a]]>", "<!--c--><![CDATA[a]]>", true),
+            (
+                "a<!--c--> <![CDATA[z]]> <!--d-->b",
+                "a<!--c--><![CDATA[z]]><!--d-->b",
+                true,
+            ),
+            // Inner XML spells each text afresh: `>` and every reference to one
+            // of `&`, `<` and `>` as an entity, every other character as itself.
+            (
+                "x>y&#38;&lt;&quot;'&#65;\t\r\n<![CDATA[z]]>",
+                "x&gt;y&amp;&lt;\"'A\t\r\n<![CDATA[z]]>",
+                true,
+            ),
+            (
+                "x&#x1D11E;\u{e9}<![CDATA[a]]>",
+                "x\u{1d11e}\u{e9}<![CDATA[a]]>",
+                true,
+            ),
+            (
+                "a<!-- c\r\n d -->b<![CDATA[z]]>",
+                "a<!-- c\r\n d -->b<![CDATA[z]]>",
+                true,
+            ),
+            // Expansion runs on what the XML layer reads, CDATA content included.
+            ("<![CDATA[%41]]>", "A", true),
+            ("x<![CDATA[%41]]>", "x<![CDATA[A]]>", true),
+        ] {
+            let msbuild = BEFORE_17_14
+                .iter()
+                .find(|(read_otherwise, _)| is_before_17_14(&sdk) && *read_otherwise == body)
+                .map_or(msbuild, |(_, older)| older);
+            let xml = project_xml(&[("Alpha", body), ("Beta", "[$(Alpha)]")]);
+            for at in [None, Some(dir.as_path())] {
+                let path = at.map(|dir| dir.join("Demo.fsproj"));
+                let theirs = oracle
+                    .project(&xml, &names, path.as_deref(), &[])
+                    .expect("MSBuild evaluates the document");
+                assert_eq!(
+                    theirs["Alpha"], msbuild,
+                    "MSBuild's reading moved: {body:?} at {path:?}"
+                );
+                let ours = check_names_at_path(&mut oracle, &xml, &names, at);
+                assert_eq!(
+                    ours.iter().any(|n| n == "Alpha"),
+                    committed,
+                    "the commitment moved: {body:?} at {path:?}"
+                );
+            }
         }
     }
 }
@@ -1600,24 +1630,26 @@ fn an_import_path_holding_a_tab_is_read_as_written() {
 /// bodies, later ones reading earlier ones.
 #[test]
 fn fixed_seed_document_sweep() {
-    let mut oracle = Oracle::spawn();
-    let mut rng = SplitMix64(0x5eed_1a7e_d0c5);
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let mut rng = SplitMix64(0x5eed_1a7e_d0c5);
 
-    const CASES: usize = 1500;
-    let mut committed = 0usize;
-    for _ in 0..CASES {
-        let count = 1 + rng.below(4);
-        let writes: Vec<(&str, &str)> = (0..count)
-            .map(|i| (NAMES[i % NAMES.len()], *rng.pick(BODIES)))
-            .collect();
-        let xml = project_xml(&writes);
-        committed += check_property_table_certain_implies_exact(&mut oracle, &xml);
+        const CASES: usize = 1500;
+        let mut committed = 0usize;
+        for _ in 0..CASES {
+            let count = 1 + rng.below(4);
+            let writes: Vec<(&str, &str)> = (0..count)
+                .map(|i| (NAMES[i % NAMES.len()], *rng.pick(BODIES)))
+                .collect();
+            let xml = project_xml(&writes);
+            committed += check_property_table_certain_implies_exact(&mut oracle, &xml);
+        }
+        eprintln!("document sweep: {committed} committed over {CASES} documents");
+        assert!(
+            committed >= 500,
+            "too few committed ({committed}) over {CASES} documents"
+        );
     }
-    eprintln!("document sweep: {committed} committed over {CASES} documents");
-    assert!(
-        committed >= 500,
-        "too few committed ({committed}) over {CASES} documents"
-    );
 }
 
 /// Text pieces of a generated body, as element content spells them: plain
@@ -1834,24 +1866,26 @@ fn generated_cdata_bodies_soak() {
 }
 
 fn cdata_sweep(seed: u64, cases: usize) {
-    let mut oracle = Oracle::spawn();
-    let mut rng = SplitMix64(seed);
-    let mut tally = CdataTally::default();
-    for _ in 0..cases {
-        let body = gen_cdata_body(&mut rng);
-        let condition = *rng.pick(CDATA_CONDITIONS);
-        check_cdata_document(&mut oracle, &body, condition, &mut tally);
-    }
-    eprintln!("generated CDATA bodies: {tally:?} committed over {cases} documents");
-    for (position, committed) in [
-        ("property", tally.properties),
-        ("element content", tally.content),
-        ("attribute", tally.attribute),
-    ] {
-        assert!(
-            committed * 4 >= cases,
-            "too few {position} bodies committed ({committed} of {cases})"
-        );
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let mut rng = SplitMix64(seed);
+        let mut tally = CdataTally::default();
+        for _ in 0..cases {
+            let body = gen_cdata_body(&mut rng);
+            let condition = *rng.pick(CDATA_CONDITIONS);
+            check_cdata_document(&mut oracle, &body, condition, &mut tally);
+        }
+        eprintln!("generated CDATA bodies: {tally:?} committed over {cases} documents");
+        for (position, committed) in [
+            ("property", tally.properties),
+            ("element content", tally.content),
+            ("attribute", tally.attribute),
+        ] {
+            assert!(
+                committed * 4 >= cases,
+                "too few {position} bodies committed ({committed} of {cases})"
+            );
+        }
     }
 }
 
@@ -1864,34 +1898,36 @@ fn cdata_sweep(seed: u64, cases: usize) {
 /// an indented one, under `preserve` and `default`.
 #[test]
 fn bodies_under_xml_space_are_exact_or_declined() {
-    let mut oracle = Oracle::spawn();
-    let names: Vec<String> = NAMES.iter().map(|n| (*n).to_string()).collect();
-    let mut rng = SplitMix64(0x5ace_5ace);
-    let mut bodies: Vec<String> = BODIES.iter().map(|b| (*b).to_owned()).collect();
-    bodies.extend((0..100).map(|_| gen_cdata_body(&mut rng)));
-    let (mut loaded, mut committed) = (0usize, 0usize);
-    for body in &bodies {
-        for space in ["preserve", "default"] {
-            for xml in [
-                format!(
-                    "<Project xml:space=\"{space}\"><PropertyGroup><Alpha>{body}</Alpha>\
-                     <Beta>[$(Alpha)]</Beta><Gamma>g</Gamma></PropertyGroup></Project>"
-                ),
-                format!(
-                    "<Project xml:space=\"{space}\">\n  <PropertyGroup>\n    <Alpha>{body}</Alpha>\n    \
-                     <Gamma>g</Gamma>\n  </PropertyGroup>\n</Project>\n"
-                ),
-            ] {
-                loaded += usize::from(oracle.project(&xml, &names, None, &[]).is_some());
-                committed += check_names_at_path(&mut oracle, &xml, &names, None).len();
+    for (sdk, mut oracle) in Oracle::spawn_for_each_sdk() {
+        println!("on SDK {sdk}");
+        let names: Vec<String> = NAMES.iter().map(|n| (*n).to_string()).collect();
+        let mut rng = SplitMix64(0x5ace_5ace);
+        let mut bodies: Vec<String> = BODIES.iter().map(|b| (*b).to_owned()).collect();
+        bodies.extend((0..100).map(|_| gen_cdata_body(&mut rng)));
+        let (mut loaded, mut committed) = (0usize, 0usize);
+        for body in &bodies {
+            for space in ["preserve", "default"] {
+                for xml in [
+                    format!(
+                        "<Project xml:space=\"{space}\"><PropertyGroup><Alpha>{body}</Alpha>\
+                         <Beta>[$(Alpha)]</Beta><Gamma>g</Gamma></PropertyGroup></Project>"
+                    ),
+                    format!(
+                        "<Project xml:space=\"{space}\">\n  <PropertyGroup>\n    <Alpha>{body}</Alpha>\n    \
+                         <Gamma>g</Gamma>\n  </PropertyGroup>\n</Project>\n"
+                    ),
+                ] {
+                    loaded += usize::from(oracle.project(&xml, &names, None, &[]).is_some());
+                    committed += check_names_at_path(&mut oracle, &xml, &names, None).len();
+                }
             }
         }
+        eprintln!("xml:space documents: {loaded} loaded by MSBuild, {committed} values committed");
+        assert!(
+            loaded >= bodies.len(),
+            "too few documents loaded ({loaded})"
+        );
     }
-    eprintln!("xml:space documents: {loaded} loaded by MSBuild, {committed} values committed");
-    assert!(
-        loaded >= bodies.len(),
-        "too few documents loaded ({loaded})"
-    );
 }
 
 /// `<Choose>` nesting around MSBuild's ceiling. MSBuild's loader refuses a

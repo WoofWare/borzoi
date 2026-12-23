@@ -394,16 +394,21 @@ pub(crate) fn fragment_content(fragment: &str) -> Option<Vec<Content<'_>>> {
 ///   section reads as its value.
 /// - Otherwise the inner text (every text and CDATA section, concatenated)
 ///   where the inner XML holds no markup but comments, or starts with a CDATA
-///   section after any leading whitespace (.NET's `char.IsWhiteSpace`, the
-///   set [`char::is_whitespace`] tests).
+///   section.
 /// - Otherwise the inner XML: each text with `&`, `<` and `>` spelt as
 ///   entities and each CDATA section and comment re-spelt around its content,
 ///   everything else as it is (`XmlTextWriter`).
 ///
-/// Pinned against `dotnet msbuild` 10.0 in `fsproj_property_table_diff`.
-/// `None` where the inner XML would spell a character as a reference
-/// (`XmlTextWriter` writes U+0001 as `&#x1;`); no document [`parse`] admits
-/// holds one.
+/// Pinned against the MSBuild of each SDK the devshell holds in
+/// `fsproj_property_table_diff`.
+///
+/// `None` where whitespace (.NET's `char.IsWhiteSpace`, the set
+/// [`char::is_whitespace`] tests) stands before a CDATA section that is
+/// otherwise first. MSBuild 17.14 and later skip it, and read the inner text;
+/// earlier ones, which SDKs before 9.0.300 ship, read the inner XML; and a
+/// reading of the document does not know which will run. `None` too where the
+/// inner XML would spell a character as a reference (`XmlTextWriter` writes
+/// U+0001 as `&#x1;`); no document [`parse`] admits holds one.
 pub(crate) fn inner_contents(children: &[Content<'_>]) -> Option<String> {
     let inner_text = || {
         children
@@ -431,14 +436,11 @@ pub(crate) fn inner_contents(children: &[Content<'_>]) -> Option<String> {
     if !children.iter().any(|c| matches!(c, Content::CData(_))) {
         return Some(inner_text());
     }
-    let starts_with_cdata = children
-        .iter()
-        .find(|child| {
-            !matches!(child, Content::Text { value, .. } if value.chars().all(char::is_whitespace))
-        })
-        .is_some_and(|child| matches!(child, Content::CData(_)));
-    if starts_with_cdata {
-        return Some(inner_text());
+    let after_whitespace = children.iter().find(|child| {
+        !matches!(child, Content::Text { value, .. } if value.chars().all(char::is_whitespace))
+    });
+    if let Some(Content::CData(_)) = after_whitespace {
+        return matches!(children[0], Content::CData(_)).then(inner_text);
     }
     let mut xml = String::new();
     for child in children {
