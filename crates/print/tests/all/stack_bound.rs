@@ -170,11 +170,10 @@ impl Shape {
                 exprs: Vec::new(),
                 last: boxed(inner),
             },
-            // The last argument is a constant: it binds nothing, and F# reads
-            // the whole as an expression, as it must for the level around it.
+            // The last argument is a constant: it binds nothing.
             Shape::CtorEarlierArg => Pat::Ctor {
                 name: LongIdent::single(id("A")),
-                exprs: vec![ExprArg::new(inner).expect("an expression")],
+                exprs: vec![ExprArg::new(inner)],
                 last: boxed(Pat::Const(Const::Int32(1))),
             },
             Shape::TupleItem => Pat::Tuple(Vec2::new(Pat::Wildcard, inner, Vec::new())),

@@ -309,10 +309,11 @@ fn as_alias<V: Version>(pat: BoxedStrategy<Pat<V>>) -> BoxedStrategy<AsAlias<V>>
     }
 }
 
-/// An argument before a constructor pattern's last: a pattern F# reads as an
-/// expression, of each form it reads so. The tree must take every one.
+/// An argument before a constructor pattern's last of a form F# reads as an
+/// expression. [`pat`] draws these most, and any pattern too, which the tree
+/// takes as well.
 fn expr_arg<V: Version>() -> BoxedStrategy<ExprArg<V>> {
-    let expr = |p: Pat<V>| ExprArg::new(p).expect("a pattern F# reads as an expression");
+    let expr = |p: Pat<V>| ExprArg::new(p);
     let leaf = prop_oneof![
         4 => long_ident().prop_map(Pat::Name),
         2 => constant().prop_map(Pat::Const),
@@ -368,7 +369,13 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
         prop_oneof![
             (
                 long_ident(),
-                prop::collection::vec(expr_arg(), 0..=1),
+                prop::collection::vec(
+                    prop_oneof![
+                        3 => expr_arg(),
+                        1 => inner.clone().prop_map(ExprArg::new),
+                    ],
+                    0..=1
+                ),
                 b.clone()
             )
                 .prop_map(|(name, exprs, last)| Pat::Ctor { name, exprs, last }),
