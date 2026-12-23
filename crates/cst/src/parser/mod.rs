@@ -156,6 +156,7 @@ mod expr_control;
 mod expr_op;
 mod feature_gates;
 mod filtered_cursor;
+mod leads_uppercase;
 mod measure;
 mod numeric;
 mod pat;
@@ -429,9 +430,11 @@ type FilteredTok<'src> = (Result<FilteredToken<'src>, LexError>, Range<usize>);
 /// `String.isLeadingIdentifierCharacterUpperCase`, which decides whether a
 /// pattern's head names a constructor and whether a union case's or an
 /// exception's name is legal (FS0053). `text` may be quoted in double
-/// backticks. The mirror's logic is FCS's, but it reads Rust's Unicode
-/// tables, not the .NET runtime's, so for a character whose category the two
-/// versions disagree on (U+0295, U+A7CE) it is an approximation (#1053).
+/// backticks. It is exact for every BMP character against FCS on a .NET
+/// runtime at Unicode 16.0, the version of the .NET 10 runtime the FCS
+/// oracle runs on; for a compiler on a runtime with another Unicode version,
+/// a character whose general category changed between the two is not
+/// claimed.
 pub fn ident_leads_uppercase(text: &str) -> bool {
     ident_text_leads_uppercase(text)
 }
