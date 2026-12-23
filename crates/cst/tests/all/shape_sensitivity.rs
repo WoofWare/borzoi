@@ -162,6 +162,15 @@ fn snippet() -> impl Strategy<Value = String> {
             Just("(match x with"),
             Just("| A -> 1)"),
             Just("|> ignore"),
+            // Definitions that may follow one another with no separator
+            // (#557's accepting reading), a nested declaration FCS rejects
+            // inside a type from F# 10, and a directive whose error varies
+            // by version.
+            Just("type T = int"),
+            Just("open System"),
+            Just("module N ="),
+            Just("[<A>]"),
+            Just("#nowarn \"foo\""),
         ],
     )
         .prop_map(|(indent, stmt)| format!("{}{}", " ".repeat(indent), stmt));
@@ -400,6 +409,32 @@ proptest! {
                     src,
                     lang
                 );
+            }
+        }
+    }
+}
+
+proptest! {
+    /// Two numbered versions in one shape band read a file alike: the same
+    /// tree from [`parse_at`], and the accepting reading
+    /// ([`borzoi_cst::parser::readings`]) winning at both with the same tree,
+    /// or at neither. The LSP's project fold relies on one tree per band.
+    #[test]
+    fn versions_in_one_band_read_alike(src in snippet()) {
+        for band in LanguageVersion::SHAPE_REPRESENTATIVES {
+            let versions: Vec<LanguageVersion> = LanguageVersion::NUMBERED
+                .into_iter()
+                .filter(|v| v.shape_representative() == band)
+                .collect();
+            let first = versions[0];
+            let tree = tree_shape(&parse_at(&src, first));
+            let readings = borzoi_cst::parser::readings(&src, first);
+            let accepting = readings.win().map(tree_shape);
+            for &lang in &versions[1..] {
+                prop_assert_eq!(&tree_shape(&parse_at(&src, lang)), &tree, "{} and {}", first, lang);
+                let readings = borzoi_cst::parser::readings(&src, lang);
+                let other = readings.win().map(tree_shape);
+                prop_assert_eq!(&other, &accepting, "{} and {}", first, lang);
             }
         }
     }

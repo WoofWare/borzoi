@@ -882,6 +882,7 @@ pub fn filter_collect_as<'src>(
         gates: f.gates,
         shape_depends_on_language_version: f.shape_depends_on_language_version,
         layouts_differ: f.layouts_differ,
+        invalid_decl_in_type_defn: f.invalid_decl_in_type_defn,
     }
 }
 
@@ -1004,6 +1005,10 @@ pub struct FilterRun<'a> {
     /// same state until that decision, and it is the only rule that reads the
     /// layout.
     pub layouts_differ: bool,
+    /// Whether a `type`, `module`, `exception` or `open` sat inside a type's
+    /// definition where FCS's `checkForInvalidDeclsInTypeDefn` objects: an
+    /// FS0058 error from F# 10, nothing below. Recorded at every version.
+    pub invalid_decl_in_type_defn: bool,
 }
 
 /// The kinds of token [`FilterRun::swallowed`] records.
@@ -1150,7 +1155,6 @@ struct Filter<'a> {
     /// all (F# 10+). See
     /// [`LanguageFeature::ErrorOnInvalidDeclsInTypeDefinitions`]. Consumed
     /// by the nested-construct (§B–F) emission stage.
-    #[allow(dead_code)]
     reports_invalid_decls_in_type: bool,
     /// Offside / indentation diagnostics accumulated during filtering, in the
     /// order detected. Drained by [`filter_collect`]. Empty until the emission
@@ -1183,6 +1187,8 @@ struct Filter<'a> {
     layout: Layout,
     /// [`FilterRun::layouts_differ`].
     layouts_differ: bool,
+    /// [`FilterRun::invalid_decl_in_type_defn`].
+    invalid_decl_in_type_defn: bool,
     /// The `CtxtMatch` that the two sides of the F# 6.0 boundary disagree
     /// about, from the moment its `CtxtMatchClauses` is popped until the next
     /// token settles it: popped with the clauses from 6.0, left on the stack
@@ -1331,6 +1337,7 @@ impl<'a> Filter<'a> {
             shape_depends_on_language_version: false,
             layout: Layout::Recovering,
             layouts_differ: false,
+            invalid_decl_in_type_defn: false,
             match_ghost: None,
             pushes: None,
             long_ident_scratch: Vec::new(),

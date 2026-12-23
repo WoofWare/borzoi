@@ -21,7 +21,7 @@
 //! [`every_declaration_pair_streams`] grades the same cells' lex-filter
 //! streams, where an agreeing verdict can hide a divergence.
 
-use crate::common::assert_parse_verdicts_match;
+use crate::common::{assert_accepting_reading_agrees, assert_parse_verdicts_and_accepting_match};
 use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
 /// Declarations, one `(column offset, text)` per source line, the offset
@@ -146,10 +146,17 @@ fn every_declaration_pair_in_every_layout() {
     use borzoi_oracle_harness::manifest::Manifest;
     let mut total = 0;
     let mut accepted = 0;
+    let mut wins = 0;
     let mut divergent = Vec::new();
     for source in cells() {
         total += 1;
-        match catch_unwind_silent(|| assert_parse_verdicts_match(&source)) {
+        let won = std::cell::Cell::new(false);
+        let graded =
+            catch_unwind_silent(|| assert_parse_verdicts_and_accepting_match(&source, &won));
+        if won.get() {
+            wins += 1;
+        }
+        match graded {
             Ok(verdict) => {
                 if verdict {
                     accepted += 1;
@@ -170,6 +177,7 @@ fn every_declaration_pair_in_every_layout() {
             }
         }
     }
+    eprintln!("decl_sequence_grid: the accepting reading wins on {wins} of {total} cells");
     let actual = Manifest::from_entries(divergent.clone()).expect("one line per cell");
     check_manifest(
         "decl_sequence_grid",
@@ -423,15 +431,17 @@ fn third_cells() -> Vec<String> {
 
 /// How our parse of `source` diverges from FCS's: `we-reject` (FCS accepts),
 /// `we-accept` (FCS rejects) or `tree` (both accept, with different trees);
-/// `None` when they agree.
-fn parse_divergence_kind(source: &str) -> Option<&'static str> {
+/// `None` when they agree. With it, whether the accepting reading won, graded
+/// by [`assert_accepting_reading_agrees`] against the same FCS record.
+fn parse_divergence_kind(source: &str) -> (Option<&'static str>, bool) {
     use crate::common::{fcs_ast_batch, fcs_parse_had_errors, normalised_ast};
     use std::io::Write as _;
     let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
     tmp.write_all(source.as_bytes()).expect("write source");
     let json = fcs_ast_batch(tmp.path());
+    let won = assert_accepting_reading_agrees(source, &json);
     let parse = borzoi_cst::parser::parse(source);
-    match (parse.errors.is_empty(), fcs_parse_had_errors(&json)) {
+    let kind = match (parse.errors.is_empty(), fcs_parse_had_errors(&json)) {
         (false, false) => Some("we-reject"),
         (true, true) => Some("we-accept"),
         (false, true) => None,
@@ -440,7 +450,8 @@ fn parse_divergence_kind(source: &str) -> Option<&'static str> {
             let rust = normalised_ast::normalise_parse(&parse);
             (rust != fcs).then_some("tree")
         }
-    }
+    };
+    (kind, won)
 }
 
 /// Three module-level declarations in a row: a third declaration after each
@@ -458,7 +469,7 @@ fn every_declaration_triple_in_every_layout() {
     use crate::common::par_map;
     use borzoi_oracle_harness::manifest::Manifest;
     let cells = third_cells();
-    let graded: Vec<Option<&'static str>> = par_map(cells.len(), |i| {
+    let graded: Vec<(Option<&'static str>, bool)> = par_map(cells.len(), |i| {
         let source = &cells[i];
         catch_unwind_silent(|| parse_divergence_kind(source)).unwrap_or_else(|_| {
             let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
@@ -468,7 +479,7 @@ fn every_declaration_triple_in_every_layout() {
     let divergent: Vec<(String, String)> = cells
         .iter()
         .zip(&graded)
-        .filter_map(|(source, kind)| Some((format!("{source:?}"), (*kind)?.to_owned())))
+        .filter_map(|(source, (kind, _))| Some((format!("{source:?}"), (*kind)?.to_owned())))
         .collect();
     let keys: Vec<String> = divergent.iter().map(|(k, _)| k.clone()).collect();
     let actual = Manifest::from_keyed(divergent).expect("one entry per cell");
@@ -494,10 +505,15 @@ fn every_declaration_triple_in_every_layout() {
         let i = cells.iter().position(|c| c == cell);
         let i = i.unwrap_or_else(|| panic!("{cell:?} is not a cell of the grid"));
         if let Some(kind) = kind {
-            assert_eq!(graded[i], Some(kind), "{cell:?}");
+            assert_eq!(graded[i].0, Some(kind), "{cell:?}");
         }
     }
-    let agreeing = graded.iter().filter(|k| k.is_none()).count();
+    let agreeing = graded.iter().filter(|(k, _)| k.is_none()).count();
+    let wins = graded.iter().filter(|(_, won)| *won).count();
+    eprintln!(
+        "decl_sequence_third: the accepting reading wins on {wins} of {} cells",
+        cells.len()
+    );
     assert!(
         agreeing > 0 && !keys.is_empty(),
         "{agreeing} of {} cells agree: the grid has degenerated",

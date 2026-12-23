@@ -215,6 +215,7 @@ fn every_declaration_lands_where_fcs_puts_it() {
             let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
             std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
             let json = crate::common::fcs_ast_batch(tmp.path());
+            crate::common::assert_accepting_reading_agrees(src, &json);
             (
                 fcs_units(&json, src),
                 !crate::common::fcs_parse_had_errors(&json),

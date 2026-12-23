@@ -564,6 +564,11 @@ fn recover_file(file: &CleanFile) -> Option<FileRecovery> {
         let mut tmp = NamedTempFile::with_suffix(format!(".{ext}")).expect("tempfile");
         std::io::Write::write_all(&mut tmp, damaged_src.as_bytes()).expect("write");
         let json = fcs_ast_batch(tmp.path());
+        // The accepting reading reads an implementation file or script with
+        // no preprocessor symbols.
+        if ext != "fsi" && !damaged_src.contains("#if") {
+            crate::common::assert_accepting_reading_agrees(&damaged_src, &json);
+        }
         let damaged = parse_as(&file.path, &damaged_src).expect("damaged parse panicked");
         let token = match catch_unwind_silent(|| {
             grade(&damaged, &symbols_for(&file.path), &json, &damaged_src)

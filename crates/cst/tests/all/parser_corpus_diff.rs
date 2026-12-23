@@ -375,6 +375,11 @@ fn parser_matches_fcs_over_corpus() {
             Err(err) => panic!("{err}"),
         };
         let line = fcs_ast_batch(path);
+        // The accepting reading reads an implementation file or script with
+        // no preprocessor symbols.
+        if path.extension().is_none_or(|e| e != "fsi") && !src.contains("#if") {
+            crate::common::assert_accepting_reading_agrees(&src, &line);
+        }
         classify(path, &src, &line, &compiled_symbols, &script_symbols)
     });
     for (path, outcome) in files.iter().zip(classified) {

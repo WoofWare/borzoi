@@ -1477,6 +1477,63 @@ pub fn assert_parse_verdicts_and_recovery_match(source: &str) -> bool {
     fcs_accepts
 }
 
+/// [`assert_parse_verdicts_match`], with the accepting reading of `source`
+/// graded first by [`assert_accepting_reading_agrees`] against the same FCS
+/// record. Returns whether FCS accepted; `won` is set, before the verdicts
+/// are compared, to whether the accepting reading won.
+pub fn assert_parse_verdicts_and_accepting_match(
+    source: &str,
+    won: &std::cell::Cell<bool>,
+) -> bool {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    won.set(assert_accepting_reading_agrees(source, &json));
+    let parse = parse(source);
+    assert_verdicts_match_on(source, &json, &parse)
+}
+
+/// Grade the accepting reading of `source` (#557,
+/// [`borzoi_cst::parser::readings`], at the version [`parse`] reads) against
+/// FCS's record `json` of it: when it wins, FCS accepts `source` and builds
+/// the same tree; and when both readings are clean, their trees are equal. A
+/// hard assertion: a cell that fails it is a rule of the accepting reading to
+/// make decline, never a cell to pin. Returns whether the reading won.
+pub fn assert_accepting_reading_agrees(source: &str, json: &str) -> bool {
+    let readings = borzoi_cst::parser::readings(source, LanguageVersion::Preview);
+    if let Some(accepting) = &readings.accepting
+        && readings.recovering.errors.is_empty()
+    {
+        assert!(
+            readings.recovering.root.to_string() == accepting.root.to_string()
+                && format!("{:?}", readings.recovering.root) == format!("{:?}", accepting.root)
+                && readings.recovering.root.descendants().count()
+                    == accepting.root.descendants().count()
+                && readings
+                    .recovering
+                    .root
+                    .descendants()
+                    .zip(accepting.root.descendants())
+                    .all(|(a, b)| a.kind() == b.kind() && a.text_range() == b.text_range()),
+            "both readings clean with different trees for {source:?}"
+        );
+    }
+    let Some(accepting) = readings.win() else {
+        return false;
+    };
+    assert!(
+        !fcs_parse_had_errors(json),
+        "accepting-reading win where FCS rejects: {source:?}"
+    );
+    let ours = normalised_ast::normalise_parse(accepting);
+    let fcs = normalised_ast::normalise_fcs_dump(json);
+    assert_eq!(
+        ours, fcs,
+        "accepting-reading tree divergence for {source:?}\n  ours: {ours:#?}\n  fcs:  {fcs:#?}"
+    );
+    true
+}
+
 /// The body of [`assert_parse_verdicts_match`], over FCS's `json` record of
 /// `source` and our `parse` of it.
 fn assert_verdicts_match_on(source: &str, json: &str, parse: &Parse) -> bool {

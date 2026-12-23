@@ -490,6 +490,7 @@ fn recover_debris_grid_matches_fcs() {
             std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
             crate::common::fcs_ast_batch(tmp.path())
         };
+        crate::common::assert_accepting_reading_agrees(src, &json);
         let parse = borzoi_cst::parser::parse(src);
         let verdict = grade(&parse, &Default::default(), &json, src);
         if verdict.relation == Relation::Divergent {
@@ -1049,6 +1050,7 @@ fn recover_nested_module_scope_after_a_broken_declaration_matches_fcs() {
             let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
             std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
             let json = crate::common::fcs_ast_batch(tmp.path());
+            crate::common::assert_accepting_reading_agrees(src, &json);
             (
                 fcs_units(&json, src),
                 !crate::common::fcs_parse_had_errors(&json),
@@ -1272,6 +1274,7 @@ fn recover_bracket_leftovers_grid_loses_no_declaration() {
             std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
             crate::common::fcs_ast_batch(tmp.path())
         };
+        crate::common::assert_accepting_reading_agrees(&src, &json);
         let ours = our_units(&borzoi_cst::parser::parse(&src));
         for unit in fcs_units(&json, &src) {
             let kept = ours
@@ -1375,6 +1378,7 @@ fn recover_rhs_error_grid_loses_no_declaration() {
                                 .expect("write source");
                             crate::common::fcs_ast_batch(tmp.path())
                         };
+                        crate::common::assert_accepting_reading_agrees(&src, &json);
                         let ours = our_units(&borzoi_cst::parser::parse(&src));
                         for unit in fcs_units(&json, &src) {
                             let kept = ours.iter().any(|o| {

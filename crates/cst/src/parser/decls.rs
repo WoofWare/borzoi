@@ -886,6 +886,16 @@ impl<'src> Parser<'src> {
         // top-level decl would diverge from FCS, which emits "Unexpected
         // symbol" error 10 and drops the trailing tokens.
         let mut boundary = Boundary::Separated;
+        // Whether the last declaration is one the accepting reading lets
+        // nothing follow without a separator: a `let` whose follower the
+        // loop does not check as `parse_module_let` checks a plain `let`'s
+        // (`close_module_let_block`, and the keyword after a `let … in`),
+        // that is an attributed `let` or a `let … in` it found no
+        // declaration after; a type or exception definition holding a
+        // `with`, whose members' block FCS reads a shallower line into; or a
+        // type definition with no `=` (`type m`), after which FCS reads
+        // attribute lists as a primary constructor's.
+        let mut unchecked_follower = false;
         // Whether at least one declaration has been parsed in this body. Gates
         // the top-level `;;` separator: `topSeparators` only follows a
         // `moduleDefnOrDirective` (`pars.fsy:1281`), so a *leading* `;;` (before
@@ -970,9 +980,12 @@ impl<'src> Parser<'src> {
             if matches!(&res, Ok(FilteredToken::Virtual(Virtual::Let)))
                 || (depth == 0 && matches!(&res, Ok(FilteredToken::Raw(Token::Let | Token::Use))))
             {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                let Some(unseparated) =
+                    self.start_definition(boundary, depth, &span, &mut unchecked_follower)
+                else {
                     continue;
-                }
+                };
+                let let_start = span.start;
                 let built = self.parse_module_let();
                 // A trailing `;` inside the binding's `typedSequentialExpr` RHS
                 // (`let x = a;`) is absorbed by the RHS block, so it never reaches
@@ -990,6 +1003,20 @@ impl<'src> Parser<'src> {
                 // directly after the `in` yields a `SynModuleDecl.Expr(LetOrUse)`,
                 // while an `in` followed by a dedented sibling stays a flat
                 // `SynModuleDecl.Let` with the `in` claimed as a bare terminator.
+                // A `let … in body` is an expression, which needs a separator
+                // before it; and a `let … in` with no body, which FCS rejects
+                // after a definition on its line, is declined with it.
+                if unseparated
+                    && (built == ModuleLet::Expression || self.raw_since(let_start, TokenKind::In))
+                {
+                    self.errors.push(ParseError {
+                        message: "an expression needs a separator before it".to_string(),
+                        span: span.clone(),
+                    });
+                }
+                unchecked_follower = self.reading == Reading::Accepting
+                    && built == ModuleLet::Definition
+                    && self.raw_since(let_start, TokenKind::In);
                 boundary = match built {
                     ModuleLet::Definition => Boundary::AfterDefinition,
                     ModuleLet::DefinitionUnseparated => Boundary::Separated,
@@ -1004,7 +1031,10 @@ impl<'src> Parser<'src> {
             // filtered stream; detect it before the expression-starter path
             // since `open` is not an expression starter.
             if let Ok(FilteredToken::Raw(Token::Open)) = &res {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                if self
+                    .start_definition(boundary, depth, &span, &mut unchecked_follower)
+                    .is_none()
+                {
                     continue;
                 }
                 self.parse_open_decl();
@@ -1035,7 +1065,10 @@ impl<'src> Parser<'src> {
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(_)), _)))
                 && self.raw_module_head_eq() == Some(true)
             {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                if self
+                    .start_definition(boundary, depth, &span, &mut unchecked_follower)
+                    .is_none()
+                {
                     continue;
                 }
                 self.parse_nested_module_decl();
@@ -1060,10 +1093,17 @@ impl<'src> Parser<'src> {
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(_)), _)))
                 && self.raw_leading_type_defn()
             {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                if self
+                    .start_definition(boundary, depth, &span, &mut unchecked_follower)
+                    .is_none()
+                {
                     continue;
                 }
+                let start = span.start;
                 self.parse_type_defn();
+                unchecked_follower = self.reading == Reading::Accepting
+                    && (self.raw_since(start, TokenKind::With)
+                        || !self.raw_since(start, TokenKind::Equals));
                 boundary = Boundary::AfterDefinition;
                 seen_decl = true;
                 seen_non_hash_decl = true;
@@ -1075,10 +1115,16 @@ impl<'src> Parser<'src> {
             // keyword through — so it surfaces here as a real filtered
             // `Token::Exception`, detected like `open`.
             if let Ok(FilteredToken::Raw(Token::Exception)) = &res {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                if self
+                    .start_definition(boundary, depth, &span, &mut unchecked_follower)
+                    .is_none()
+                {
                     continue;
                 }
+                let start = span.start;
                 self.parse_exception_defn();
+                unchecked_follower =
+                    self.reading == Reading::Accepting && self.raw_since(start, TokenKind::With);
                 boundary = Boundary::AfterDefinition;
                 seen_decl = true;
                 seen_non_hash_decl = true;
@@ -1089,7 +1135,10 @@ impl<'src> Parser<'src> {
             // so it surfaces here as a real filtered `Token::Extern`, detected like
             // `exception`.
             if let Ok(FilteredToken::Raw(Token::Extern)) = &res {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                if self
+                    .start_definition(boundary, depth, &span, &mut unchecked_follower)
+                    .is_none()
+                {
                     continue;
                 }
                 self.parse_extern_decl_at(None);
@@ -1102,7 +1151,10 @@ impl<'src> Parser<'src> {
             // `SynModuleDecl.HashDirective`. `#` reaches the filtered stream as a
             // plain raw `Token::Hash` (LexFilter opens no context for it).
             if let Ok(FilteredToken::Raw(Token::Hash)) = &res {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                if self
+                    .start_definition(boundary, depth, &span, &mut unchecked_follower)
+                    .is_none()
+                {
                     continue;
                 }
                 self.parse_hash_directive();
@@ -1123,9 +1175,11 @@ impl<'src> Parser<'src> {
             // `[<` *not* followed by a `let`/`use` is flagged rather than
             // silently mis-parsed.
             if let Ok(FilteredToken::Raw(Token::LBrackLess)) = &res {
-                if self.refuse_unseparated(boundary.admits(), &span) {
+                let Some(unseparated) =
+                    self.start_definition(boundary, depth, &span, &mut unchecked_follower)
+                else {
                     continue;
-                }
+                };
                 // Keep leading trivia a sibling of the eventual `LET_DECL`.
                 self.drain_raw_up_to(span.start);
                 let cp = self.builder.checkpoint();
@@ -1160,6 +1214,7 @@ impl<'src> Parser<'src> {
                         // `EXPR_DECL`. `Boundary::Separated` lets the `let` begin its
                         // own decl even on the same line. (Mirrors the no-valid-
                         // carrier attribute path below.)
+                        self.refuse_unseparated_attributes(unseparated, &span);
                         self.builder.start_node_at(cp, SyntaxKind::ATTRIBUTES_DECL);
                         self.builder.finish_node();
                         boundary = Boundary::Separated;
@@ -1172,6 +1227,7 @@ impl<'src> Parser<'src> {
                     // checkpoint, so the attrs are leading children of the binding.
                     self.parse_let_decl_at(Some(cp), SyntaxKind::LET_DECL);
                     boundary = Boundary::AfterDefinition;
+                    unchecked_follower = true;
                     seen_decl = true;
                     seen_non_hash_decl = true;
                 } else if self.raw_leading_type_defn() {
@@ -1202,6 +1258,9 @@ impl<'src> Parser<'src> {
                         self.bump_layout_virtual();
                     }
                     self.parse_type_defn_at(Some(cp));
+                    unchecked_follower = self.reading == Reading::Accepting
+                        && (self.raw_since(span.start, TokenKind::With)
+                            || !self.raw_since(span.start, TokenKind::Equals));
                     boundary = Boundary::AfterDefinition;
                     seen_decl = true;
                     seen_non_hash_decl = true;
@@ -1233,6 +1292,8 @@ impl<'src> Parser<'src> {
                         self.bump_into(SyntaxKind::ERROR);
                     }
                     self.parse_exception_defn_at(Some(cp));
+                    unchecked_follower = self.reading == Reading::Accepting
+                        && self.raw_since(span.start, TokenKind::With);
                     boundary = Boundary::AfterDefinition;
                     seen_decl = true;
                     seen_non_hash_decl = true;
@@ -1397,6 +1458,7 @@ impl<'src> Parser<'src> {
                             span,
                         });
                     }
+                    self.refuse_unseparated_attributes(unseparated, &span);
                     self.builder.start_node_at(cp, SyntaxKind::ATTRIBUTES_DECL);
                     self.builder.finish_node();
                     boundary = Boundary::Separated;
@@ -1490,7 +1552,7 @@ impl<'src> Parser<'src> {
                 // dangling raws on this row also error rather than starting
                 // fresh decls. (A negative depth, after a block end this body
                 // did not open, refuses nothing.)
-                if self.refuse_unseparated(boundary.admits() && depth <= 0, &span) {
+                if self.refuse_unseparated(self.admits_expression(boundary) && depth <= 0, &span) {
                     continue;
                 }
                 self.parse_module_decl();
@@ -1565,6 +1627,77 @@ impl<'src> Parser<'src> {
             seen_non_hash_decl = true;
         }
         (seen_decl, seen_non_hash_decl, header_parsed)
+    }
+
+    /// Whether a definition or a `#` directive may start at the cursor
+    /// after `boundary`, at block depth `depth`; refused, it is reported and
+    /// bumped as [`Self::refuse_unseparated`] does, and `None` returned.
+    /// Otherwise returns whether it starts with no separator before it,
+    /// which only the accepting reading allows: at the body's top level,
+    /// after a definition or a directive, as FCS's `moduleDefns` does.
+    ///
+    /// `unchecked_follower` says the last declaration is one after which the
+    /// accepting reading takes nothing without a separator; it is cleared
+    /// here.
+    fn start_definition(
+        &mut self,
+        boundary: Boundary,
+        depth: i32,
+        span: &crate::lexer::Span,
+        unchecked_follower: &mut bool,
+    ) -> Option<bool> {
+        let unchecked_follower = std::mem::take(unchecked_follower);
+        match self.reading {
+            Reading::Recovering if boundary.admits() => return Some(false),
+            Reading::Recovering => self.refused_unseparated_definition = true,
+            Reading::Accepting if boundary == Boundary::Separated => return Some(false),
+            Reading::Accepting
+                if depth == 0
+                    && !unchecked_follower
+                    && matches!(
+                        boundary,
+                        Boundary::AfterDefinition | Boundary::AfterDirective
+                    ) =>
+            {
+                return Some(true);
+            }
+            Reading::Accepting => {}
+        }
+        self.refuse_unseparated(false, span);
+        None
+    }
+
+    /// Whether a raw token of kind `kind` lies between byte `from` and the
+    /// raw cursor: a walk back over the declaration just read, no further.
+    fn raw_since(&self, from: usize, kind: TokenKind) -> bool {
+        (0..self.raw_pos.min(self.raw_tokens.len()))
+            .rev()
+            .take_while(|&i| self.raw_tokens.span(i).start >= from)
+            .any(|i| self.raw_tokens.kind(i) == crate::tokens::RawKind::Lexed(kind))
+    }
+
+    /// Whether an expression may start after `boundary`: as
+    /// [`Boundary::admits`] says in the recovering reading, and only after a
+    /// separator in the accepting one (FCS takes no expression straight after
+    /// a directive).
+    fn admits_expression(&self, boundary: Boundary) -> bool {
+        match self.reading {
+            Reading::Recovering => boundary.admits(),
+            Reading::Accepting => boundary == Boundary::Separated,
+        }
+    }
+
+    /// An error at `span` when attribute lists that started with no
+    /// separator before them (`unseparated`) lead no definition: FCS reads
+    /// them as part of an expression declaration (`opt_attributes declExpr`),
+    /// which needs a separator before it.
+    fn refuse_unseparated_attributes(&mut self, unseparated: bool, span: &crate::lexer::Span) {
+        if unseparated {
+            self.errors.push(ParseError {
+                message: "an expression needs a separator before it".to_string(),
+                span: span.clone(),
+            });
+        }
     }
 
     /// Refuse the declaration at the cursor, at `span`, unless `admitted`:
@@ -2361,10 +2494,23 @@ impl<'src> Parser<'src> {
         // begins with *another* nested module (`module A =\n module B = …`),
         // the `OBLOCKBEGIN`'s drain doesn't eat the swallowed `module` keyword
         // that shares its byte span.
+        // The recovering reading reports a missing body through the missing
+        // separator after it; the accepting one needs no separator there, so
+        // reports the body itself.
         if !matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::BlockBegin)), _))
         ) {
+            if self.reading == Reading::Accepting {
+                let span = self
+                    .peek()
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                self.errors.push(ParseError {
+                    message: "expected a nested module's body after `=`".to_string(),
+                    span,
+                });
+            }
             return false;
         }
         self.bump_layout_virtual();
