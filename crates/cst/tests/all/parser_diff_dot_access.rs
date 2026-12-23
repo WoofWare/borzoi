@@ -326,3 +326,36 @@ fn diff_cons_field_get_high_bit_field() {
     assert_asts_match_with_diagnostic("let f cons = cons.( :: ).0xFFFFFFFF\n", 42);
     assert_asts_match_with_diagnostic("let f cons = cons.( :: ).2147483648\n", 42);
 }
+
+/// A field number with a folded sign, in the get and the set form: FCS's lex
+/// filter negates the lexer's 32-bit value with wrapping under `-` (#1489).
+/// The space keeps `.-` from lexing as one operator. `+2147483648` is
+/// `i32::MIN` too: FCS's lexer marks it bad, but the cons-field rule reads only
+/// the value.
+#[test]
+fn diff_cons_field_signed_number() {
+    const NUMBERS: &[&str] = &[
+        "1",
+        "0",
+        "1_0",
+        "1l",
+        "0x1",
+        "0x1l",
+        "0o17",
+        "0b10",
+        "0xFFFFFFFF",
+        "0x80000000",
+        "2147483647",
+    ];
+    let signed = NUMBERS
+        .iter()
+        .flat_map(|n| [format!("-{n}"), format!("+{n}")])
+        .chain(["-2147483648".to_string(), "+2147483648".to_string()]);
+    for number in signed {
+        assert_asts_match_with_diagnostic(&format!("let f cons = cons.( :: ). {number}\n"), 42);
+        assert_asts_match_with_diagnostic(
+            &format!("let f cons tail = cons.( :: ). {number} <- tail\n"),
+            42,
+        );
+    }
+}
