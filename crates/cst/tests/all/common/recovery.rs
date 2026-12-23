@@ -14,7 +14,10 @@
 //!
 //! Every unit is keyed by where it sits ([`UnitKey`]): the chain of enclosing
 //! modules, its start offset, and its kind. Both sides key by the FCS-faithful
-//! ranges the range audit already proves on clean files.
+//! ranges the range audit already proves on clean files, but for a declaration
+//! that opens with an unclosed `begin`: FCS ranges it from its body, and
+//! [`grade`] keys it at the `begin`, as ours is
+//! ([`key_unclosed_begins_at_the_begin`]).
 //!
 //! **Damage** ([`Damage`]) is the union of both sides' error spans, each one
 //! widened back to the end of the last significant token before it. The widening
@@ -59,11 +62,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use borzoi_cst::directives::{Directive, recognise_directive};
-use borzoi_cst::lexfilter::{ContextPush, Opener, PushedContext};
+use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::lexfilter::{ContextPush, Opener, PushedContext, filter_collect};
 use borzoi_cst::parser::Parse;
 use borzoi_cst::syntax::{
     AstNode, ImplFile, ModuleDecl, ModuleOrNamespace, SigDecl, SigFile, SyntaxKind, SyntaxNode,
 };
+use borzoi_cst::tokens::lex_full_trivia_at;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -76,8 +81,8 @@ use super::normalised_ast::{
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
-    impl_decl_ast_range, impl_decl_kind, impl_decl_unclosed_begin, is_light_hash_directive,
-    node_source_range, sig_decl_ast_range, sig_decl_kind,
+    impl_decl_ast_range, impl_decl_kind, is_light_hash_directive, node_source_range,
+    sig_decl_ast_range, sig_decl_kind,
 };
 
 /// One step of a unit's enclosing-module chain.
@@ -125,22 +130,7 @@ pub enum UnitShape {
 pub struct Unit {
     pub key: UnitKey,
     pub range: Range<usize>,
-    /// Where the unclosed `begin` starts, for one of our declarations that
-    /// opens with one and whose key starts at the body, as FCS ranges `BEGIN
-    /// typedSequentialExpr recover` (see `range_audit`'s
-    /// `unclosed_begin_body_start`). The `begin` is still the unit's first
-    /// token, for [`Layout::is_aligned`]. `None` for every other unit, FCS's
-    /// included.
-    pub unclosed_begin: Option<usize>,
     pub shape: Result<UnitShape, String>,
-}
-
-impl Unit {
-    /// Where the unit's own first significant token is searched from: its
-    /// key's start, or its unclosed `begin` ([`Self::unclosed_begin`]).
-    pub fn first_token_from(&self) -> usize {
-        self.unclosed_begin.unwrap_or(self.key.start)
-    }
 }
 
 fn project<T>(f: impl FnOnce() -> T) -> Result<T, String> {
@@ -154,10 +144,91 @@ fn project<T>(f: impl FnOnce() -> T) -> Result<T, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
+
+/// FsYacc's engine's module-level declarations for the implementation file
+/// `source` (`borzoi_cst::parser::fsyacc::units`), over the terminal stream
+/// `terminals` rebuilds from ours under `symbols` at `lang`, and those
+/// terminals.
+pub fn engine_units(
+    source: &str,
+    symbols: &HashSet<String>,
+    lang: LanguageVersion,
+) -> (
+    Vec<borzoi_cst::parser::fsyacc::units::Unit>,
+    Vec<borzoi_cst::parser::fsyacc::terminals::Terminal>,
+) {
+    use borzoi_cst::parser::fsyacc::{engine, tables, terminals, units};
+    let raw = lex_full_trivia_at(source, symbols, lang).tokens;
+    let terminals = terminals::terminals_of(&raw, &filter_collect(&raw, lang), lang);
+    let names: Vec<&str> = terminals.iter().map(|t| t.name).collect();
+    let input: Vec<u16> = names
+        .iter()
+        .map(|n| engine::tag(n).expect("a terminal"))
+        .collect();
+    let run = engine::run(&input, tables::IMPLEMENTATION_FILE_START_STATE);
+    (units::units(&run, &names), terminals)
+}
+
+/// Whether a terminal is layout whose span is another token's: a block's
+/// begin, end or separator, a declaration end, a swallowed token's copies,
+/// an application marker, the end of the file.
+fn is_layout(name: &str) -> bool {
+    name.starts_with("OBLOCK")
+        || name.starts_with("HIGH_PRECEDENCE")
+        || name.ends_with("_COMING_SOON")
+        || name.ends_with("_IS_HERE")
+        || matches!(name, "ODECLEND" | "OEND" | "ORIGHT_BLOCK_END" | "EOF")
+}
+
+/// Key FCS's `Expr` that opens with an unclosed `begin` at the `begin`, where
+/// ours is keyed. FCS recovers one with `BEGIN typedSequentialExpr recover`
+/// (pars.fsy), whose range is the body's alone, so FCS starts the declaration
+/// at the body.
+///
+/// Which of FCS's `Expr`s that is comes from FsYacc's engine over our terminal
+/// stream for `source` under `symbols` at `lang` ([`engine_units`];
+/// `fsyacc_units` grades it against FCS's own starts): the one that starts
+/// inside an `Expr` the engine keeps whose first terminal is a `begin`. Where
+/// more than one does, FCS and the engine disagree about where declarations
+/// are, and none moves. The engine's `Expr` runs to the end of its last token
+/// that is not layout ([`is_layout`]): a block's end or a separator may carry
+/// the next declaration's span. No other unit moves, and none of ours, so a
+/// declaration only one side has stays one the relation reports. A signature
+/// file has no `Expr`, so nothing in one moves.
+pub fn key_unclosed_begins_at_the_begin(
+    fcs: &mut [Unit],
+    source: &str,
+    symbols: &HashSet<String>,
+    lang: LanguageVersion,
+) {
+    let (engine, terminals) = engine_units(source, symbols, lang);
+    for unit in engine {
+        if !unit.kept || unit.kind != "Expr" || terminals[unit.first].name != "BEGIN" {
+            continue;
+        }
+        let begin = terminals[unit.first].span.start;
+        let end = terminals[unit.first..=unit.last]
+            .iter()
+            .filter(|t| !is_layout(t.name))
+            .map(|t| t.span.end)
+            .max()
+            .expect("the `begin` is not layout");
+        let mut inside = fcs
+            .iter_mut()
+            .filter(|u| u.key.kind == "Expr" && begin <= u.key.start && u.key.start < end);
+        if let (Some(theirs), None) = (inside.next(), inside.next()) {
+            theirs.key.start = begin;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Our side
 // ---------------------------------------------------------------------------
 
-/// Every unit of our tree, in source order.
+/// Every unit of our tree, in source order, keyed where its range starts.
 pub fn our_units(parse: &Parse) -> Vec<Unit> {
     let mut out = Vec::new();
     match parse.root.kind() {
@@ -176,7 +247,6 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
                         kind: "Module".to_string(),
                     },
                     range: header_range(&module, first),
-                    unclosed_begin: None,
                     shape: project(|| impl_module_header(&module)).map(UnitShape::ImplModule),
                 });
                 our_impl_decls(&decls, vec![Scope::Module(i)], &mut out);
@@ -197,7 +267,6 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
                         kind: "Module".to_string(),
                     },
                     range: header_range(&module, first),
-                    unclosed_begin: None,
                     shape: project(|| sig_module_header(&module)).map(UnitShape::SigModule),
                 });
                 our_sig_decls(&decls, vec![Scope::Module(i)], &mut out);
@@ -236,7 +305,6 @@ fn our_impl_decls(decls: &[ModuleDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) 
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
-                unclosed_begin: impl_decl_unclosed_begin(decl),
                 shape,
             });
             let mut inner = scope.clone();
@@ -249,7 +317,6 @@ fn our_impl_decls(decls: &[ModuleDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) 
                     start: range.start,
                     kind,
                 },
-                unclosed_begin: impl_decl_unclosed_begin(decl),
                 range,
                 shape,
             });
@@ -275,7 +342,6 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
-                unclosed_begin: None,
                 shape,
             });
             let mut inner = scope.clone();
@@ -288,7 +354,6 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
                     start: range.start,
                     kind,
                 },
-                unclosed_begin: None,
                 range,
                 shape,
             });
@@ -300,7 +365,8 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
 // FCS side
 // ---------------------------------------------------------------------------
 
-/// Every unit of FCS's tree, in source order.
+/// Every unit of FCS's tree, in source order, keyed where FCS's range
+/// starts it.
 pub fn fcs_units(json: &str, source: &str) -> Vec<Unit> {
     let dump = crate::common::fcs_record::read_fcs_record(json);
     let tree = dump
@@ -334,7 +400,6 @@ pub fn fcs_units(json: &str, source: &str) -> Vec<Unit> {
                 Some(first) => whole.start.min(first)..first,
                 None => whole,
             },
-            unclosed_begin: None,
             shape: if sig {
                 project(|| fcs_sig_module_header(module)).map(UnitShape::SigModule)
             } else {
@@ -386,7 +451,6 @@ fn fcs_decls(
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
-                unclosed_begin: None,
                 shape,
             });
             let mut inner = scope.clone();
@@ -399,7 +463,6 @@ fn fcs_decls(
                     start: range.start,
                     kind,
                 },
-                unclosed_begin: None,
                 range,
                 shape,
             });
@@ -664,8 +727,9 @@ impl Verdict {
 
 /// Grade our recovered `parse` of `source` against FCS's `json` record.
 pub fn grade(parse: &Parse, symbols: &HashSet<String>, json: &str, source: &str) -> Verdict {
-    let fcs = fcs_units(json, source);
+    let mut fcs = fcs_units(json, source);
     let ours = our_units(parse);
+    key_unclosed_begins_at_the_begin(&mut fcs, source, symbols, parse.lang);
     let damage = Damage::new(
         parse,
         parse
@@ -734,15 +798,7 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
             }
         }
     }
-    let first_tokens: BTreeMap<&UnitKey, usize> = ours
-        .iter()
-        .map(|u| (&u.key, u.first_token_from()))
-        .collect();
-    let aligned = |key: &UnitKey| {
-        first_tokens
-            .get(key)
-            .is_some_and(|&from| layout.is_aligned(&key.scope, from))
-    };
+    let aligned = |key: &UnitKey| layout.is_aligned(&key.scope, key.start);
     for key in o.keys() {
         if f.contains_key(key) {
             continue;
@@ -857,14 +913,14 @@ impl<'a> Layout<'a> {
     /// anything there.
     ///
     /// A unit's column is its first significant token's, the first at or
-    /// after `first_token_from` ([`Unit::first_token_from`]) in a unit of
-    /// `scope`. Its key starts at its XML doc comment when it has one, and a
-    /// comment is trivia to the offside rule, on whatever column it sits.
-    fn is_aligned(&self, scope: &[Scope], first_token_from: usize) -> bool {
+    /// after `start`, its key's start. Its key starts at its XML doc comment
+    /// when it has one, and a comment is trivia to the offside rule, on
+    /// whatever column it sits.
+    fn is_aligned(&self, scope: &[Scope], start: usize) -> bool {
         let Some(&body) = self.columns.get(scope) else {
             return false;
         };
-        first_significant_token_from(&self.root, first_token_from)
+        first_significant_token_from(&self.root, start)
             .is_some_and(|t| column(self.source, usize::from(t.text_range().start())) == body)
     }
 }
@@ -1305,7 +1361,7 @@ fn body_columns_and_alignment_follow_the_generated_layout() {
             let Some(&want) = case.aligned.get(&unit.key.start) else {
                 continue;
             };
-            let got = layout.is_aligned(&unit.key.scope, unit.first_token_from());
+            let got = layout.is_aligned(&unit.key.scope, unit.key.start);
             if got != want {
                 failures.push(format!(
                     "{source:?}: {} is {}aligned, laid out {}",
@@ -1354,4 +1410,78 @@ pub fn crlf_units_differ(source: &str) -> Option<String> {
         };
         format!("LF: [{}]\nCRLF: [{}]", show(&want), show(&got))
     })
+}
+
+/// Grade our recovered tree of the implementation file `source` under the
+/// symbols FCS parses a compiled `.fs` file with.
+fn compiled_verdict(source: &str) -> Verdict {
+    let symbols: HashSet<String> = ["COMPILED", "EDITING"].map(String::from).into();
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+    let json = super::fcs_ast_batch(tmp.path());
+    let parse = borzoi_cst::parser::parse_with_symbols(source, &symbols);
+    grade(&parse, &symbols, &json, source)
+}
+
+/// An unclosed `begin` read under `#if COMPILED` is keyed alike on both
+/// sides, as one outside a directive is.
+#[test]
+fn an_unclosed_begin_is_keyed_under_the_files_own_symbols() {
+    for source in ["begin x\n", "#if COMPILED\nbegin x\n#endif\n"] {
+        let verdict = compiled_verdict(source);
+        assert_eq!(
+            verdict.relation,
+            Relation::Exact,
+            "{source:?}: {verdict:#?}"
+        );
+    }
+}
+
+/// Only an `Expr` that opens with a `begin` is keyed at another start than its
+/// tree's. Each source here has a declaration both sides hold, keyed at two
+/// starts, or one that only ours holds, and each stays reported:
+///
+/// * FCS reads one expression, the whole `let … in …`; we read a `let`, and
+///   the tail of its body as a declaration of its own, which starts inside
+///   FCS's expression but is not it.
+/// * FCS starts an unfinished `match` at its operand.
+#[test]
+fn a_declaration_with_no_begin_keeps_its_start() {
+    let offenders = |source: &str| -> Vec<String> {
+        let verdict = compiled_verdict(source);
+        verdict.offenders.iter().map(UnitKey::to_string).collect()
+    };
+    let spilled = "module B\n    let  = 3 in a + 1 |> ignore\n    a > 4\n";
+    let at = |text: &str| spilled.find(text).unwrap();
+    assert_eq!(
+        offenders(spilled),
+        [
+            format!("module[0]/Expr@{}", at("let")),
+            format!("module[0]/Let@{}", at("let")),
+            format!("module[0]/Expr@{}", at("a > 4")),
+        ],
+    );
+    assert_eq!(offenders("match 3"), ["module[0]/Expr@6"]);
+}
+
+/// Two `Expr`s of FCS's inside one the engine reads from a `begin` both keep
+/// their starts, so that neither is lost behind the other's key.
+#[test]
+fn two_declarations_in_one_begin_keep_their_starts() {
+    let source = "begin x\n";
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+    let units = fcs_units(&super::fcs_ast_batch(tmp.path()), source);
+    let keyed = |mut units: Vec<Unit>| -> Vec<String> {
+        key_unclosed_begins_at_the_begin(
+            &mut units,
+            source,
+            &HashSet::new(),
+            LanguageVersion::DEFAULT,
+        );
+        units.iter().map(|u| u.key.to_string()).collect()
+    };
+    assert_eq!(keyed(units.clone()), ["Module@0", "module[0]/Expr@0"]);
+    let two = vec![units[1].clone(), units[1].clone()];
+    assert_eq!(keyed(two), ["module[0]/Expr@6", "module[0]/Expr@6"]);
 }

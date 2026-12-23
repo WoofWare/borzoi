@@ -19,7 +19,10 @@ grading has not yet closed.
 
 A unit is keyed by where it sits: the chain of enclosing modules, its start
 offset, and its FCS case name. Both sides use the FCS-faithful ranges that the
-range audit already proves on clean files.
+range audit already proves on clean files, with one exception. FCS ranges a
+declaration that opens with an unclosed `begin` from the `begin`'s body, and
+the comparison keys it at the `begin`, where ours starts. Which declaration that
+is comes from FsYacc's engine ("FCS's own engine as a grader", below).
 
 **Damage** is the union of both parsers' error spans. Each span is widened back
 to the end of the last significant token before it, and spans are closed
