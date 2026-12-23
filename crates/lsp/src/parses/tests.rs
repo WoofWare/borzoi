@@ -337,6 +337,7 @@ fn a_panicked_parse_reports_what_the_parse_records() {
                         symbols: symbols.clone(),
                         lang,
                         parse,
+                        outlines: Mutex::default(),
                     };
                     let panicked = with_parse(None);
                     if *panicked.preprocessed() != parse.preprocessor {

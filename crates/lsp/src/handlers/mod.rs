@@ -43,8 +43,8 @@ pub fn indexed_range_to_lsp(index: &LineIndex, range: TextRange) -> Range {
     }
 }
 
-/// The top-level exported symbols of one parsed file as `(name, kind, range)`
-/// triples, in source order. Shared by `textDocument/documentSymbol` and
+/// The top-level exported symbols of one parsed file ([`OutlineEntry`]), in
+/// source order. Shared by `textDocument/documentSymbol` and
 /// `workspace/symbol` so both surface exactly the same set: every export sema
 /// records whose [`DefKind`] maps to a listable [`SymbolKind`] (parameters and
 /// pattern-locals are dropped via [`symbol_kind_for`]).
@@ -57,7 +57,9 @@ pub fn file_export_symbols(
     text: &str,
     file: &ImplFile,
     recovery: &SyntaxRecovery,
-) -> Vec<(String, SymbolKind, Range)> {
+) -> Vec<OutlineEntry> {
+    #[cfg(any(test, feature = "test-support"))]
+    outline_counts::raise();
     let env = AssemblyEnv::default();
     let resolved = resolve_file(file, &ProjectItems::default(), &env, recovery);
     let lines = LineIndex::new(text);
@@ -78,13 +80,54 @@ pub fn file_export_symbols(
                 return None;
             }
             let kind = symbol_kind_for(def.kind)?;
-            Some((
-                def.spelling(&env).into_owned(),
+            let name = def.spelling(&env).into_owned();
+            Some(OutlineEntry {
+                search_key: name.to_lowercase(),
+                name,
                 kind,
-                indexed_range_to_lsp(&lines, def.range),
-            ))
+                range: indexed_range_to_lsp(&lines, def.range),
+            })
         })
         .collect()
+}
+
+/// One listed export of a file's outline ([`file_export_symbols`]): a pure
+/// function of the parse and the recovery reading, so a parse keeps its
+/// outline ([`crate::parses::SourceParse::outline`]). The URI it is reported
+/// under is not part of it: which spelling of a path a client holds open
+/// moves with the buffers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineEntry {
+    /// The name as declared.
+    pub name: String,
+    /// [`Self::name`] lowercased (Unicode), what `workspace/symbol` matches a
+    /// query against.
+    pub search_key: String,
+    /// The listed kind ([`symbol_kind_for`]).
+    pub kind: SymbolKind,
+    /// The binder's range in the parsed text.
+    pub range: Range,
+}
+
+/// The outlines [`file_export_symbols`] computed on the calling thread, for a
+/// test that counts the work a request does.
+#[cfg(any(test, feature = "test-support"))]
+pub mod outline_counts {
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static COMPUTED: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// How many outlines this thread has computed.
+    pub fn computed() -> u64 {
+        COMPUTED.get()
+    }
+
+    /// Count one outline computed on this thread.
+    pub(super) fn raise() {
+        COMPUTED.set(COMPUTED.get() + 1);
+    }
 }
 
 /// Map a sema [`DefKind`] to an LSP [`SymbolKind`]. Returns `None` for kinds
