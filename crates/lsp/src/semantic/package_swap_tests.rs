@@ -39,9 +39,6 @@ use crate::workspace::Workspace;
 
 const TFM: &str = "net10.0";
 
-/// How many reads an undisturbed env of [`Kind::Packages`] trusts.
-const TRUSTED: usize = 11;
-
 /// Which references the project has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -525,16 +522,27 @@ impl Server {
     }
 
     /// The reads the one env cached trusts.
-    fn exempt(&self) -> Vec<PathBuf> {
+    fn trusted(&self) -> Trusted {
         let entry = self.state.assembly_envs.values().next().expect("one env");
-        let mut exempt: Vec<PathBuf> = entry
-            .contents
-            .exempt_paths()
-            .chain(entry.resolution.exempt_paths())
-            .collect();
-        exempt.sort();
-        exempt
+        let sorted = |checks: &crate::workspace::EnvChecks| {
+            let mut paths: Vec<PathBuf> = checks.exempt_paths().collect();
+            paths.sort();
+            paths
+        };
+        Trusted {
+            contents: sorted(&entry.contents),
+            resolution: sorted(&entry.resolution),
+        }
     }
+}
+
+/// The paths of the reads an env trusts without confirming them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Trusted {
+    /// Of the reads of its DLLs.
+    contents: Vec<PathBuf>,
+    /// Of the reads that found them, some at a DLL's own path.
+    resolution: Vec<PathBuf>,
 }
 
 fn twin(fixture: &Fixture) -> Contents {
@@ -560,8 +568,8 @@ struct Outcome {
     returned_stood: bool,
     /// The DLLs of the env returned.
     dlls: Vec<PathBuf>,
-    /// The reads the env trusts, once built.
-    exempt: Vec<PathBuf>,
+    /// What the env served in each generation trusts.
+    trusted: Vec<Trusted>,
     /// Envs built over the three generations.
     built: u64,
     reached: Vec<Point>,
@@ -621,12 +629,13 @@ fn run_with(
         dlls == stood.iter().map(|(dll, _)| dll.clone()).collect::<Vec<_>>()
             && tags == stood.iter().map(|(_, tag)| tag.clone()).collect::<Vec<_>>()
     };
-    let exempt = server.exempt();
+    let mut trusted = vec![server.trusted()];
     let later = [2, 3].map(|generation| {
         at(Point::BeforeGeneration(generation));
         let twin = twin(&fixture);
         let (_, served, again) = server.generation(&fixture, || {}, |_| {}, pooled);
         built += again;
+        trusted.push(server.trusted());
         if served == twin {
             Verdict::Right
         } else if served.0 == twin.0 {
@@ -640,7 +649,7 @@ fn run_with(
         later,
         returned_stood,
         dlls,
-        exempt,
+        trusted,
         built,
         reached,
     }
@@ -681,7 +690,9 @@ fn on_threads<T: Sync, U: Send>(items: &[T], each: impl Fn(usize, &T) -> U + Syn
 fn lay_all(root: &Path, cells: &[Cell]) -> Vec<Fixture> {
     let template = template();
     let fixtures = on_threads(cells, |i, cell| {
-        Fixture::lay(&root.join(i.to_string()), cell, &template)
+        // Under a directory of its own, so that the four above a version
+        // are no other fixture's.
+        Fixture::lay(&root.join(i.to_string()).join("in"), cell, &template)
     });
     std::thread::sleep(
         borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
@@ -777,7 +788,7 @@ fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
     let fixtures = lay_all(&root, &cells);
     on_threads(&cells, |i, cell| {
         let [alone, pooled] = [false, true].map(|pooled| run(&fixtures[i], cell, pooled));
-        assert_eq!(alone.exempt, pooled.exempt, "{cell}");
+        assert_eq!(alone.trusted, pooled.trusted, "{cell}");
         for outcome in [&alone, &pooled] {
             assert_eq!(outcome.built, 1, "{cell}");
             assert_eq!(outcome.later, [Verdict::Right; 2], "{cell}");
@@ -785,12 +796,15 @@ fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
         let mut dlls = alone.dlls.clone();
         dlls.retain(|dll| dll.starts_with(&fixtures[i].folder));
         assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {cell}");
-        for dll in dlls {
-            assert!(
-                alone.exempt.contains(&dll),
-                "{} is not trusted; {cell}",
-                dll.display()
-            );
+        for (i, trusted) in alone.trusted.iter().enumerate() {
+            for dll in &dlls {
+                assert!(
+                    trusted.contents.contains(dll),
+                    "the contents of {} are not trusted in generation {}; {cell}",
+                    dll.display(),
+                    i + 1
+                );
+            }
         }
     });
 }
@@ -824,27 +838,33 @@ const CHURN: [Churn; 9] = [
     Churn::FileInVersion,
 ];
 
+/// Make a file where there is none, and the directories above it.
+fn new_file(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::File::create_new(path).unwrap();
+}
+
 impl Churn {
     fn make(self, fixture: &Fixture) {
         let id = fixture.folder.join(target(Kind::Packages));
         let version = id.join("1.0.0");
         let above = |levels: usize| version.ancestors().nth(levels).unwrap().to_path_buf();
         match self {
-            Churn::FileAbove(levels) => write(&above(levels).join("a-new-file"), b""),
-            Churn::NewId => write(&fixture.folder.join("new/1.0.0/.nupkg.metadata"), b"{}"),
-            Churn::NewVersion => write(&id.join("2.0.0/.nupkg.metadata"), b"{}"),
+            Churn::FileAbove(levels) => new_file(&above(levels).join("a-new-file")),
+            Churn::NewId => new_file(&fixture.folder.join("new/1.0.0/.nupkg.metadata")),
+            Churn::NewVersion => new_file(&id.join("2.0.0/.nupkg.metadata")),
             Churn::AwayAndBack(levels) => {
                 let (here, away) = (above(levels), fixture.root.join("moved-away"));
                 std::fs::rename(&here, &away).unwrap();
                 std::fs::rename(&away, &here).unwrap();
             }
-            Churn::FileInVersion => write(&version.join(".DS_Store"), b""),
+            Churn::FileInVersion => new_file(&version.join(".DS_Store")),
         }
     }
 }
 
-/// Such churn, at any point, costs no trust: as much is trusted as with none,
-/// and the env is built once. Held where the package folder is a directory
+/// Such churn, at any point, costs no trust: in each generation the env trusts
+/// the reads it does with none, and it is built once. Held where the package folder is a directory
 /// and where it is a link.
 #[test]
 fn churn_around_a_package_costs_no_trust() {
@@ -867,6 +887,7 @@ fn churn_around_a_package_costs_no_trust() {
     let fixtures = lay_all(&root, &cells);
     on_threads(&rows, |i, (cell, churn, point)| {
         let churn = *churn;
+        let undisturbed = run_with(&fixtures[i], cell, false, |_, _| {});
         let outcome = run_with(&fixtures[i], cell, false, move |fixture, _| {
             churn.make(fixture);
         });
@@ -874,7 +895,6 @@ fn churn_around_a_package_costs_no_trust() {
         assert_eq!(outcome.reached, cell.kind.points(), "{context}");
         assert_eq!(outcome.built, 1, "{context}");
         assert_eq!(outcome.later, [Verdict::Right; 2], "{context}");
-        // The four DLLs and all else a build with no churn trusts.
-        assert_eq!(outcome.exempt.len(), TRUSTED, "{context}");
+        assert_eq!(outcome.trusted, undisturbed.trusted, "{context}");
     });
 }
