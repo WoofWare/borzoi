@@ -624,7 +624,7 @@ pub struct InferredFile {
     module_values: HashMap<DefId, ModuleValue>,
     /// The types this file declares that an annotation may name as a
     /// [`TyKind::Project`], with their path and arity, so a later file's
-    /// annotation naming one ([`Resolution::EarlierFileType`]) bridges exactly
+    /// annotation naming one ([`Resolution::EarlierFileDecl`]) bridges exactly
     /// as this file's would.
     project_types: HashMap<DefId, (TyPath, usize)>,
     /// The cases of this file's unions inference types, by the case's item,

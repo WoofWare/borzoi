@@ -73,7 +73,7 @@ pub const DIRECTED: &[DirectedScript] = &[
             ],
         ],
     },
-    // Making a record generic moves only its file's `PlacedTypes`: the
+    // Making a record generic moves only its file's `PlacedDecls`: the
     // record's path, and so every export index, stay as they were, and its
     // arity is carried only by the placed type. The reader's `R0`, written
     // with no type arguments, resolves against the placed type, arity
@@ -81,7 +81,7 @@ pub const DIRECTED: &[DirectedScript] = &[
     // the reader.
     DirectedScript {
         name: "record_made_generic_under_a_bare_type_use",
-        field: FoldField::PlacedTypes,
+        field: FoldField::PlacedDecls,
         paths: &["/p/M0.fs", "/p/M1.fs"],
         snapshots: &[
             &[

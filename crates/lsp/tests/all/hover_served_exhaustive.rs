@@ -120,7 +120,7 @@ fn described_kind(resolved: &ResolvedProject, res: Resolution) -> Option<&'stati
     match res {
         Resolution::Local(_) => Some("local"),
         Resolution::Item(_) => resolved.item_def(res).map(|_| "item"),
-        Resolution::EarlierFileType { .. } => resolved.item_def(res).map(|_| "type"),
+        Resolution::EarlierFileDecl { .. } => resolved.item_def(res).map(|_| "type"),
         Resolution::Entity(_) => Some("entity"),
         Resolution::Member { .. } => Some("member"),
         Resolution::UnionCase { .. } => Some("assembly union case"),
@@ -177,7 +177,7 @@ fn names(
             return head.starts_with(&assembly_union_case_hover_label(env, union, case));
         }
         Resolution::Local(def) => resolved.file(file).def(def),
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             let Some((_, def)) = resolved.item_def(res) else {
                 return false;
             };

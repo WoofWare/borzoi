@@ -983,7 +983,7 @@ pub fn our_target(env: &AssemblyEnv, src: &str, plant: &Plant) -> Ours {
         Some(
             res @ (Resolution::Local(_)
             | Resolution::Item(_)
-            | Resolution::EarlierFileType { .. }
+            | Resolution::EarlierFileDecl { .. }
             | Resolution::Member { .. }
             | Resolution::UnionCase { .. }),
         ) => {

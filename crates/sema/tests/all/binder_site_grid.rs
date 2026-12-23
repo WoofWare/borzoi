@@ -1177,13 +1177,13 @@ fn binders_declined_in_one_file_stay_declined_in_the_next() {
                     let Some(
                         res @ (Resolution::Local(_)
                         | Resolution::Item(_)
-                        | Resolution::EarlierFileType { .. }),
+                        | Resolution::EarlierFileDecl { .. }),
                     ) = proj.file(i).resolution_at(range)
                     else {
                         continue;
                     };
                     let ours = match res {
-                        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+                        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
                             proj.item_def(res).map(|(f, d)| {
                                 (written[f].0.file_name().map(ToOwned::to_owned), d.range)
                             })

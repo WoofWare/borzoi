@@ -285,7 +285,7 @@ fn definition_stray(
             uri: uri.clone(),
             range: range_to_lsp(folds.text, folds.resolved.file(folds.file).def(id).range),
         })),
-        Some(res @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => folds
+        Some(res @ (Resolution::Item(_) | Resolution::EarlierFileDecl { .. })) => folds
             .resolved
             .item_def(res)
             .map(|(other, def)| Err((&paths[other], range_to_lsp(&texts[other], def.range)))),
@@ -453,7 +453,7 @@ fn references_strays(
     };
     let declaration = match target {
         Resolution::Local(id) => Some((folds.file, folds.resolved.file(folds.file).def(id).range)),
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => folds
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => folds
             .resolved
             .item_def(target)
             .map(|(file, def)| (file, def.range)),
@@ -461,7 +461,7 @@ fn references_strays(
     };
     let binder = matches!(
         target,
-        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. }
     );
     locations
         .iter()

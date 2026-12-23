@@ -201,7 +201,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
 
 /// A cursor's target under the project-wide identity find-references
 /// compares: a type is [`Resolution::Local`] in the file declaring it and
-/// [`Resolution::EarlierFileType`] in every later one, and a local is its
+/// [`Resolution::EarlierFileDecl`] in every later one, and a local is its
 /// file's alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
@@ -228,8 +228,8 @@ impl Ord for KeyRes {
 
 fn key(resolved: &ResolvedProject, file: usize, res: Resolution) -> Key {
     match res {
-        Resolution::Local(def) => match resolved.file(file).placed_type_index(def) {
-            Some(index) => Key::Project(KeyRes(Resolution::EarlierFileType {
+        Resolution::Local(def) => match resolved.file(file).placed_decl_index(def) {
+            Some(index) => Key::Project(KeyRes(Resolution::EarlierFileDecl {
                 file: u32::try_from(file).unwrap(),
                 index,
             })),
@@ -245,7 +245,7 @@ fn kind(key: Key) -> &'static str {
         Key::InFile(..) => "local",
         Key::Project(KeyRes(res)) => match res {
             Resolution::Item(_) => "item",
-            Resolution::EarlierFileType { .. } => "type",
+            Resolution::EarlierFileDecl { .. } => "type",
             Resolution::Entity(_) => "entity",
             Resolution::Member { .. } => "member",
             Resolution::UnionCase { .. } => "assembly union case",
@@ -262,7 +262,7 @@ fn kind(key: Key) -> &'static str {
 fn declaration(resolved: &ResolvedProject, file: usize, res: Resolution) -> Option<Occurrence> {
     let (file, range) = match res {
         Resolution::Local(def) => (file, resolved.file(file).def(def).range),
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             let (file, def) = resolved.item_def(res)?;
             (file, def.range)
         }

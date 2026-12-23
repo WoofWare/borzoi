@@ -104,9 +104,9 @@ pub(crate) enum ModuleValue {
 pub struct PrecedingTypes {
     items: HashMap<ItemId, ModuleValue>,
     /// The types each earlier file's annotations bridge, keyed by the file's
-    /// Compile index and the type's position among those it declares — the
+    /// Compile index and the type's position among the declarations it places — the
     /// identity a later file's
-    /// [`Resolution::EarlierFileType`](crate::Resolution::EarlierFileType)
+    /// [`Resolution::EarlierFileDecl`](crate::Resolution::EarlierFileDecl)
     /// carries — with the path and arity of the [`TyKind::Project`](crate::TyKind::Project) it denotes.
     types: HashMap<(usize, u32), (TyPath, usize)>,
     /// The cases of each earlier file's unions its inference types, by the
@@ -311,14 +311,8 @@ impl<'a> FileContribution<'a> {
         let types = declared
             .map(|inferred| {
                 resolved
-                    .placed_type_defs()
-                    .enumerate()
-                    .filter_map(|(index, def)| {
-                        let ty = inferred.project_types().get(&def)?;
-                        let index =
-                            u32::try_from(index).expect("more than u32::MAX types in a file");
-                        Some((index, ty))
-                    })
+                    .placed_type_entries()
+                    .filter_map(|(index, def)| Some((index, inferred.project_types().get(&def)?)))
                     .collect()
             })
             .unwrap_or_default();

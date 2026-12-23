@@ -140,7 +140,7 @@ fn resolution_kind(resolution: Resolution) -> &'static str {
     match resolution {
         Resolution::Local(_) => "local",
         Resolution::Item(_) => "item",
-        Resolution::EarlierFileType { .. } => "earlier-file-type",
+        Resolution::EarlierFileDecl { .. } => "earlier-file-type",
         Resolution::Entity(_) => "entity",
         Resolution::Member { .. } => "member",
         Resolution::UnionCase { .. } => "union-case",
@@ -329,7 +329,7 @@ fn declaration_anchor(
             let range = resolved.file(cursor_file_idx).def(id).range;
             Some((cursor_file_idx, range))
         }
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             let (file_idx, def) = resolved.item_def(target_res)?;
             Some((file_idx, def.range))
         }
@@ -360,7 +360,7 @@ fn collect_locations(
     });
     let file_range = match target_key {
         // A type is used by its own file and every later one.
-        Resolution::EarlierFileType { file, .. } => file as usize..resolved.len(),
+        Resolution::EarlierFileDecl { file, .. } => file as usize..resolved.len(),
         Resolution::Local(_) => {
             // Only the cursor's file can have references to a local. Find
             // it via the same path-lookup we used in `project_references`;
@@ -472,14 +472,14 @@ fn same_path(path: &std::path::Path, request_uri: &Uri) -> bool {
 
 /// The project-wide identity of `res`, an occurrence in Compile-order file
 /// `file_idx` (`file`): a type is [`Resolution::Local`] in the file declaring
-/// it and [`Resolution::EarlierFileType`] in every later one, so a `Local`
+/// it and [`Resolution::EarlierFileDecl`] in every later one, so a `Local`
 /// naming a type the file places for later files is keyed the second way.
 /// Every other resolution is its own key; a `Local` stays file-scoped because
 /// nothing outside its file names it.
 fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Resolution {
     match res {
-        Resolution::Local(def) => match file.placed_type_index(def) {
-            Some(index) => Resolution::EarlierFileType {
+        Resolution::Local(def) => match file.placed_decl_index(def) {
+            Some(index) => Resolution::EarlierFileDecl {
                 file: u32::try_from(file_idx).expect("more than u32::MAX files"),
                 index,
             },
@@ -502,7 +502,7 @@ fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Reso
 ///
 /// Each use is listed once, by one range: `is_target` holds of one
 /// resolution in a file (a type the file declares is keyed as
-/// [`Resolution::EarlierFileType`] of this file, which no record of the file
+/// [`Resolution::EarlierFileDecl`] of this file, which no record of the file
 /// itself names), and [`served_records`] serves no range as two answers and no
 /// range of one answer inside another.
 ///

@@ -70,7 +70,7 @@ pub(super) enum TypePathResolution {
     /// A single segment names a type an earlier Compile-order file declares
     /// in the enclosing namespace
     /// ([`Resolver::earlier_file_type`]).
-    EarlierFileType { file: u32, index: u32 },
+    EarlierFileDecl { file: u32, index: u32 },
     /// The path resolved through the assembly precedence tiers — the
     /// per-segment records to apply, keyed by segment index (a
     /// namespace-qualifier or unresolvable-tail segment is
@@ -1989,10 +1989,10 @@ impl<'a> Resolver<'a> {
             TypePathResolution::InFileType(id) => {
                 self.record(segs[0].fcs_range(), Resolution::Local(id));
             }
-            TypePathResolution::EarlierFileType { file, index } => {
+            TypePathResolution::EarlierFileDecl { file, index } => {
                 self.record(
                     segs[0].fcs_range(),
-                    Resolution::EarlierFileType { file, index },
+                    Resolution::EarlierFileDecl { file, index },
                 );
             }
             // The assembly tiers resolved — map each index-keyed record back to
@@ -2662,7 +2662,7 @@ impl<'a> Resolver<'a> {
             // An attribute naming an earlier file's type is not modelled: the
             // suffixed candidate and the extension gate read only in-file and
             // assembly types.
-            TypePathResolution::EarlierFileType { .. } => {
+            TypePathResolution::EarlierFileDecl { .. } => {
                 Lookup::Unknown(DeclineSite::pre_walk(DeclineCause::ProjectTypeShadow))
             }
             _ if names
@@ -3259,7 +3259,7 @@ impl<'a> Resolver<'a> {
         {
             return decline(DeclineCause::EarlierTypeNamespaceShared);
         }
-        Some(TypePathResolution::EarlierFileType {
+        Some(TypePathResolution::EarlierFileDecl {
             file: u32::try_from(candidate.file).expect("more than u32::MAX files"),
             index: candidate.index,
         })

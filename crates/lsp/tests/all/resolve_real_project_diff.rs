@@ -474,10 +474,10 @@ fn project_resolution_matches_fcs() {
                     Some(
                         r @ (Resolution::Local(_)
                         | Resolution::Item(_)
-                        | Resolution::EarlierFileType { .. }),
+                        | Resolution::EarlierFileDecl { .. }),
                     ) => {
                         let (def_idx, def) = match r {
-                            Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+                            Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
                                 proj.item_def(r).expect("item def for Item")
                             }
                             Resolution::Local(_) => (i, rf.resolved_def(r).expect("local def")),

@@ -77,7 +77,7 @@ pub(super) fn assert_surface_fold_agrees(
 fn differing_fields(full: &FileSurface, surface: &FileSurface) -> Vec<String> {
     let FileSurface {
         defs,
-        placed_types,
+        placed_decls,
         unplaced_types,
         unplaced_type_places,
         own_module_simple_names,
@@ -106,7 +106,7 @@ fn differing_fields(full: &FileSurface, surface: &FileSurface) -> Vec<String> {
     }
     compare!(
         defs,
-        placed_types,
+        placed_decls,
         unplaced_types,
         unplaced_type_places,
         own_module_simple_names,

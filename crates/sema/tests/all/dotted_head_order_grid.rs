@@ -174,7 +174,7 @@ fn provider_of_ours(
     res: Resolution,
 ) -> Result<Provider, String> {
     let project_site = match res {
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => proj.item_def(res),
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => proj.item_def(res),
         Resolution::Local(_) => proj
             .file(probe_idx)
             .resolved_def(res)
@@ -394,7 +394,7 @@ fn core_origin_of_fcs(u: &NormalisedProjectUse) -> String {
 
 fn core_origin_of_ours(env: &AssemblyEnv, res: Resolution) -> String {
     match res {
-        Resolution::Item(_) | Resolution::Local(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Item(_) | Resolution::Local(_) | Resolution::EarlierFileDecl { .. } => {
             "project".to_string()
         }
         Resolution::Member { parent: h, .. }

@@ -493,7 +493,7 @@ fn our_target(env: &AssemblyEnv, proj: &borzoi_sema::ResolvedProject, res: Resol
             env.entity_full_name(union),
             env.union_case_name(union, case)
         ),
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } | Resolution::Local(_) => {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } | Resolution::Local(_) => {
             match proj.file(0).resolved_def(res) {
                 Some(d) => format!("file:{}", usize::from(d.range.start())),
                 None => format!("{res:?}"),

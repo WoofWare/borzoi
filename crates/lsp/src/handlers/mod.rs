@@ -678,7 +678,7 @@ mod tests {
                     let res = if deferred {
                         Resolution::Deferred(DeferredReason::QualifiedAccess)
                     } else {
-                        Resolution::EarlierFileType {
+                        Resolution::EarlierFileDecl {
                             file: level,
                             index: u32::try_from(index).expect("few records"),
                         }
@@ -744,7 +744,7 @@ mod tests {
                     let range = TextRange::new(start.into(), (start + len).into());
                     let res = match which {
                         0 => Resolution::Deferred(DeferredReason::QualifiedAccess),
-                        index => Resolution::EarlierFileType { file: 0, index },
+                        index => Resolution::EarlierFileDecl { file: 0, index },
                     };
                     (range, res)
                 })

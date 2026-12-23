@@ -4045,7 +4045,7 @@ fn served_answer(
             range,
             res @ (Resolution::Local(_)
             | Resolution::Item(_)
-            | Resolution::EarlierFileType { .. }
+            | Resolution::EarlierFileDecl { .. }
             | Resolution::Entity(_)
             | Resolution::Member { .. }
             | Resolution::UnionCase { .. }),
@@ -4404,7 +4404,7 @@ fn grade_use(
             name: u.name.clone(),
             expected: expected.clone(),
             actual: match res {
-                Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+                Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
                     match resolution_def(loaded, file_idx, res) {
                         Some((actual_file_idx, def)) => format!(
                             "binder {:?} at {}:{}..{}",
@@ -4452,7 +4452,7 @@ fn served_answer_agrees(
 ) -> bool {
     match (res, expected) {
         (
-            Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. },
+            Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. },
             Ok(expected),
         ) => resolution_def(loaded, file_idx, res).is_some_and(|(actual_file_idx, def)| {
             path_key(&loaded.parses.paths()[actual_file_idx]) == path_key(&expected.file)
@@ -4465,7 +4465,7 @@ fn served_answer_agrees(
         (
             Resolution::Local(_)
             | Resolution::Item(_)
-            | Resolution::EarlierFileType { .. }
+            | Resolution::EarlierFileDecl { .. }
             | Resolution::Entity(_)
             | Resolution::Member { .. }
             | Resolution::UnionCase { .. }
@@ -4773,7 +4773,7 @@ fn is_defining_occurrence(
 ) -> bool {
     matches!(
         res,
-        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. }
     ) && resolution_def(loaded, file_idx, res).is_some_and(|(def_file_idx, def)| {
         def_file_idx == file_idx && range_pair(def.range) == (start, end)
     })
@@ -4784,7 +4784,7 @@ fn is_concrete_resolution(res: Resolution) -> bool {
         res,
         Resolution::Local(_)
             | Resolution::Item(_)
-            | Resolution::EarlierFileType { .. }
+            | Resolution::EarlierFileDecl { .. }
             | Resolution::Entity(_)
             | Resolution::Member { .. }
             | Resolution::UnionCase { .. }
@@ -4803,7 +4803,7 @@ fn fcs_use_confirms_resolution(
         return false;
     }
     match res {
-        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             let UseDecl::InProject(expected) = &use_.decl else {
                 return false;
             };
@@ -4868,7 +4868,7 @@ fn assembly_resolution_confirms_decl(
         | Resolution::UnionCase { .. }
         | Resolution::Local(_)
         | Resolution::Item(_)
-        | Resolution::EarlierFileType { .. }
+        | Resolution::EarlierFileDecl { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => false,
     };
@@ -4909,7 +4909,7 @@ fn fcs_oracle_summary(use_: &ProjectUse) -> String {
 
 fn resolution_summary(loaded: &LoadedProject, file_idx: usize, res: Resolution) -> String {
     match res {
-        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             match resolution_def(loaded, file_idx, res) {
                 Some((actual_file_idx, def)) => format!(
                     "project {:?} at {}:{}..{}",

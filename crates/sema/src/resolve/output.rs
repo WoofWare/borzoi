@@ -10,8 +10,8 @@ use borzoi_cst::syntax::TextRange;
 use super::contributors::{FileContributions, OpenContributions};
 use super::extension_names::ExtensionNames;
 use super::model::{
-    DeclaredType, DeclineSite, ExportDecl, ExportedItem, ExportedItems, FieldLabelEntry,
-    FileSurface, OpenTrace, Resolution, ResolutionTrace, ResolvedFile,
+    DeclineSite, ExportDecl, ExportedItem, ExportedItems, FieldLabelEntry, FileSurface, OpenTrace,
+    PlacedDecl, Resolution, ResolutionTrace, ResolvedFile,
 };
 use super::prescan::Prescan;
 use super::state::ActivePatternShape;
@@ -64,12 +64,13 @@ pub(super) struct Output {
     pub(super) attribute_resolutions: HashMap<TextRange, Resolution>,
     /// See [`ResolvedFile::field_label_on_unknown_receiver`](super::model::ResolvedFile::field_label_on_unknown_receiver).
     pub(super) field_labels: HashMap<TextRange, FieldLabelEntry>,
-    /// The type definitions the walk placed, in walk order, for
-    /// [`FileSurface::placed_types`](super::model::FileSurface). Only a
+    /// The declarations the walk placed (each type definition), in walk
+    /// order, for
+    /// [`FileSurface::placed_decls`](super::model::FileSurface). Only a
     /// definition with a real path — not under an anonymous (headerless)
     /// root — is placed; [`Prescan::own_type_decl_counts`](crate::resolve::prescan::Prescan::own_type_decl_counts) says how many
     /// declarations of the name there are in all.
-    pub(super) placed_types: Vec<DeclaredType>,
+    pub(super) placed_decls: Vec<PlacedDecl>,
     /// What this file's declarations contribute to later files through routes
     /// the walk does not model, as far as the walk records it
     /// ([`OpenContributions`]).
@@ -135,7 +136,7 @@ impl Output {
             open_extension_namespaces,
             attribute_resolutions,
             field_labels,
-            placed_types,
+            placed_decls,
             contributions,
             active_pattern_shape,
             diagnostics,
@@ -143,10 +144,10 @@ impl Output {
             decline_sites,
             export_decls,
         } = self;
-        let unplaced_types = unplaced_types(&prescan, &placed_types);
+        let unplaced_types = unplaced_types(&prescan, &placed_decls);
         debug_assert_eq!(
             prescan.own_type_simple_names,
-            super::model::own_type_simple_names(&placed_types, &unplaced_types),
+            super::model::own_type_simple_names(&placed_decls, &unplaced_types),
             "a file's own type names are its placed and unplaced types' names"
         );
         let OpenContributions {
@@ -157,18 +158,18 @@ impl Output {
         let (declaration_defs, local_defs) = defs.into_spaces();
         // A surface walk's file lends only its surface, so no request looks
         // a type up in it.
-        let placed_type_of_def = (walk == super::Walk::Full).then(|| {
-            placed_types
+        let placed_decl_of_def = (walk == super::Walk::Full).then(|| {
+            placed_decls
                 .iter()
                 .enumerate()
-                .map(|(index, t)| (t.def, index))
+                .map(|(index, decl)| (decl.def(), index))
                 .collect()
         });
         ResolvedFile {
             local_defs,
             surface: FileSurface {
                 defs: declaration_defs,
-                placed_types,
+                placed_decls,
                 unplaced_types,
                 unplaced_type_places: HashMap::default(),
                 own_module_simple_names: prescan.own_module_simple_names,
@@ -200,7 +201,7 @@ impl Output {
             attribute_resolutions,
             field_labels,
             own_abbrev_type_simple_names: prescan.own_abbrev_type_simple_names,
-            placed_type_of_def,
+            placed_decl_of_def,
             unknowables,
             // Stamped by the Compile-order fold; a single file has no
             // preceding files.
@@ -221,13 +222,14 @@ impl Output {
 /// augmentation head — that the walk did not place. An augmentation head
 /// alone declares nothing, but counts as one: it may name a type of another
 /// file, and nothing here says which.
-fn unplaced_types(prescan: &Prescan, placed_types: &[DeclaredType]) -> HashMap<String, usize> {
+fn unplaced_types(prescan: &Prescan, placed_decls: &[PlacedDecl]) -> HashMap<String, usize> {
     prescan
         .own_type_simple_names
         .iter()
         .filter_map(|name| {
-            let placed = placed_types
+            let placed = placed_decls
                 .iter()
+                .filter_map(PlacedDecl::as_type)
                 .filter(|t| t.path.last() == Some(name))
                 .count();
             let declared = prescan

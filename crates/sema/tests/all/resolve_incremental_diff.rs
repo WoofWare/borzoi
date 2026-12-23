@@ -75,7 +75,7 @@ pub(crate) struct Tally {
     /// Total files reused across all steps.
     files_reused: usize,
     /// Files reused after a recomputed one that name an earlier file's type
-    /// (`Resolution::EarlierFileType`): the identity a stale reuse would
+    /// (`Resolution::EarlierFileDecl`): the identity a stale reuse would
     /// leave pointing at the wrong type.
     suffix_reused_earlier_types: usize,
 }
@@ -195,7 +195,7 @@ pub(crate) fn check(
                     incr.file(i)
                         .resolutions()
                         .values()
-                        .any(|r| matches!(r, Resolution::EarlierFileType { .. }))
+                        .any(|r| matches!(r, Resolution::EarlierFileDecl { .. }))
                 })
                 .count();
         }
@@ -791,8 +791,42 @@ fn a_signature_slot_contributes_its_types_in_the_incremental_fold() {
     assert!(
         !matches!(
             cold.file(2).resolution_at(at),
-            Some(Resolution::EarlierFileType { .. })
+            Some(Resolution::EarlierFileDecl { .. })
         ),
         "a signature declaring `T` contests the earlier file's `Lib.T`"
+    );
+}
+
+/// An annotation naming an earlier file's type names it by the file's
+/// Compile index and the type's position among the declarations it places
+/// (`Resolution::EarlierFileDecl`), and an edit elsewhere in that file that
+/// adds no declaration keeps both: the reused later file still names the
+/// same type.
+#[test]
+fn an_annotation_keeps_the_earlier_files_declaration_across_an_edit() {
+    let env = AssemblyEnv::default();
+    let a0 = impl_file("namespace N\ntype Kind = Const | Var\n");
+    let b = impl_file("namespace N\nmodule Use =\n    let f (k : Kind) = k\n");
+    let prev_files = vec![a0, b.clone()];
+    let prev = resolve_project(&prev_files, &env);
+    let src_b = "namespace N\nmodule Use =\n    let f (k : Kind) = k\n";
+    let at = src_b.find("Kind)").expect("the annotation");
+    let range = borzoi_cst::syntax::TextRange::new(
+        u32::try_from(at).unwrap().into(),
+        u32::try_from(at + "Kind".len()).unwrap().into(),
+    );
+    let expected = Some(Resolution::EarlierFileDecl { file: 0, index: 0 });
+    assert_eq!(prev.file(1).resolution_at(range), expected);
+
+    let a1 = impl_file("namespace N\n// a comment\ntype Kind = Const | Var\n");
+    let new_files = vec![a1, b];
+    let (incr, reused) =
+        resolve_project_incremental_with_reuse(&prev_files, &prev, &new_files, &env);
+    assert_eq!(reused, vec![false, true], "the later file is reused");
+    assert_eq!(incr.file(1).resolution_at(range), expected);
+    assert_eq!(
+        incr,
+        resolve_project(&new_files, &env),
+        "and equals a cold fold"
     );
 }

@@ -235,7 +235,7 @@ fn answer(env: &AssemblyEnv, proj: &ResolvedProject, probe: &Probe) -> Answer {
             Some(def) => project(probe.file, def.range),
             None => Answer::Commit("local?".to_string()),
         },
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => match proj.item_def(res) {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => match proj.item_def(res) {
             Some((file, def)) => project(file, def.range),
             None => Answer::Commit("item?".to_string()),
         },

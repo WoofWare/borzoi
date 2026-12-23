@@ -310,15 +310,15 @@ pub(super) struct DeclaredType {
 
 /// The simple names of the types an implementation file declares, as the
 /// fold adds them to [`ProjectItems::project_type_simple_names`]: the last
-/// segment of each of its placed types and each name it declares unplaced.
-/// Every entry of `placed_types` is read as a type, so a list that also
-/// held other declarations would have to be filtered here first.
+/// segment of each of its placed declarations that is a type, and each name
+/// it declares unplaced.
 pub(super) fn own_type_simple_names(
-    placed_types: &[DeclaredType],
+    placed_decls: &[PlacedDecl],
     unplaced_types: &HashMap<String, usize>,
 ) -> HashSet<String> {
-    placed_types
+    placed_decls
         .iter()
+        .filter_map(PlacedDecl::as_type)
         .map(|t| t.path.last().expect("a placed type has a name").clone())
         .chain(unplaced_types.keys().cloned())
         .collect()
@@ -336,11 +336,36 @@ impl DeclaredType {
     }
 }
 
+/// A declaration a file places for later files, by its kind: what a later
+/// file's [`Resolution::EarlierFileDecl`] names by its position in
+/// [`FileSurface::placed_decls`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PlacedDecl {
+    /// A type definition.
+    Type(DeclaredType),
+}
+
+impl PlacedDecl {
+    /// The declaration's def in its file's arena.
+    pub(super) fn def(&self) -> DefId {
+        match self {
+            PlacedDecl::Type(t) => t.def,
+        }
+    }
+
+    /// The type this declaration is, when it is one.
+    pub(super) fn as_type(&self) -> Option<&DeclaredType> {
+        match self {
+            PlacedDecl::Type(t) => Some(t),
+        }
+    }
+}
+
 /// What [`ProjectItems::extend_with`] copies of a placed [`DeclaredType`]
 /// into [`ProjectItems::earlier_types`] and
 /// [`ProjectItems::earlier_type_arities`]: its path, arity and access root.
 /// Not its def, which a later file reaches through the declaring file's
-/// position ([`Resolution::EarlierFileType`]), and which an edit elsewhere in
+/// position ([`Resolution::EarlierFileDecl`]), and which an edit elsewhere in
 /// the file renumbers.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct LaterFileType<'a> {
@@ -349,40 +374,48 @@ pub(super) struct LaterFileType<'a> {
     access_root: Option<usize>,
 }
 
-/// A file's placed types ([`FileSurface::placed_types`]) seen only as their
-/// [`LaterFileType`]s, in walk order: [`Self::iter`] is the one way to read
-/// them, and equality is equality of what it yields, so a type's def is
-/// neither read nor compared through this.
+/// A file's placed declarations ([`FileSurface::placed_decls`]) seen only
+/// as what later files read of them ([`LaterFileType`] for a type), in walk
+/// order: [`Self::iter`] is the one way to read them, and equality is
+/// equality of what it yields, so a declaration's def is neither read nor
+/// compared through this.
 #[derive(Clone, Copy)]
-pub(super) struct LaterFileTypes<'a>(&'a [DeclaredType]);
+pub(super) struct LaterFileDecls<'a>(&'a [PlacedDecl]);
 
-impl<'a> LaterFileTypes<'a> {
-    /// Each placed type's [`LaterFileType`], in walk order.
-    fn iter(self) -> impl Iterator<Item = LaterFileType<'a>> {
-        self.0.iter().map(DeclaredType::for_later_files)
+impl<'a> LaterFileDecls<'a> {
+    /// What later files read of each placed declaration, in walk order,
+    /// with its position among them: the `index` a later file's
+    /// [`Resolution::EarlierFileDecl`] names it by.
+    fn iter(self) -> impl Iterator<Item = (u32, LaterFileType<'a>)> {
+        self.0.iter().enumerate().map(|(index, decl)| {
+            let index = u32::try_from(index).expect("more than u32::MAX declarations in a file");
+            match decl {
+                PlacedDecl::Type(t) => (index, t.for_later_files()),
+            }
+        })
     }
 }
 
-impl PartialEq for LaterFileTypes<'_> {
+impl PartialEq for LaterFileDecls<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.iter().eq(other.iter())
     }
 }
 
-impl Eq for LaterFileTypes<'_> {}
+impl Eq for LaterFileDecls<'_> {}
 
-impl std::fmt::Debug for LaterFileTypes<'_> {
+impl std::fmt::Debug for LaterFileDecls<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
 }
 
 /// A [`DeclaredType`] of an earlier Compile-order file, with that file's
-/// index: the identity a later file's [`Resolution::EarlierFileType`] carries.
+/// index: the identity a later file's [`Resolution::EarlierFileDecl`] carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct EarlierType {
     pub(super) file: usize,
-    /// Its position in the file's [`FileSurface::placed_types`].
+    /// Its position in the file's [`FileSurface::placed_decls`].
     pub(super) index: u32,
     pub(super) path: Vec<String>,
     pub(super) arity: usize,
@@ -499,7 +532,7 @@ pub struct ProjectItems {
     /// spurious name match only defers).
     pub(super) project_type_simple_names: HashSet<String>,
     /// Every earlier file's type declarations, by simple name
-    /// ([`FileSurface::placed_types`], [`FileSurface::unplaced_types`]): the
+    /// ([`FileSurface::placed_decls`], [`FileSurface::unplaced_types`]): the
     /// placed ones with their file and position, and a
     /// `None` for each the declaring file could not place or whose
     /// implementation a signature screens. What lets a later file prove that
@@ -1862,7 +1895,7 @@ impl ProjectItems {
     ) {
         let DirectContribution {
             item_count,
-            placed_types,
+            placed_decls,
             unplaced_types,
             unplaced_type_places,
             own_module_simple_names,
@@ -1897,16 +1930,16 @@ impl ProjectItems {
         // as unplaced entries, and its implementation's own names follow.
         if sig_screen.is_none() {
             self.project_type_simple_names
-                .extend(own_type_simple_names(placed_types.0, unplaced_types));
+                .extend(own_type_simple_names(placed_decls.0, unplaced_types));
         }
         // A signature screens its implementation: what a later file sees is
         // the signature's declaration, which may differ, so the
         // implementation's placements are withheld.
-        for (index, t) in placed_types.iter().enumerate() {
+        for (index, t) in placed_decls.iter() {
             let name = t.path.last().expect("a placed type has a name");
             let entry = paired_screen.is_none().then(|| EarlierType {
                 file: file_idx,
-                index: u32::try_from(index).expect("more than u32::MAX types in a file"),
+                index,
                 path: t.path.to_vec(),
                 arity: t.arity,
                 access_root: t.access_root,
@@ -3134,13 +3167,13 @@ pub enum Resolution {
     Local(DefId),
     /// A top-level module binding (this file, or an earlier Compile-order one).
     Item(ItemId),
-    /// A type an **earlier** Compile-order file declares, by that file's
-    /// Compile index and the type's position among the types the file
-    /// declares (`FileSurface::placed_types`), which an edit elsewhere in
-    /// the file does not move. A use of the file's own type is
-    /// [`Self::Local`]; [`ResolvedProject::item_def`] maps this one to its
-    /// definition.
-    EarlierFileType { file: u32, index: u32 },
+    /// A declaration an **earlier** Compile-order file places (a type, the
+    /// one kind so far), by that file's Compile index and the declaration's
+    /// position among those the file places (`FileSurface::placed_decls`),
+    /// which an edit elsewhere in the file does not move. A use of the
+    /// file's own declaration is [`Self::Local`];
+    /// [`ResolvedProject::item_def`] maps this one to its definition.
+    EarlierFileDecl { file: u32, index: u32 },
     /// A type/module in a referenced assembly (the type a qualified path roots
     /// at, e.g. `Console` in `System.Console.WriteLine`).
     Entity(EntityHandle),
@@ -4164,14 +4197,15 @@ pub struct FileSurface {
     /// ([`DefSpace::Declaration`]), which every
     /// export and placed type names.
     pub(super) defs: SpaceDefs,
-    /// Every type definition the walk placed — a real path, a def, an arity,
-    /// an access root — in walk order, for [`ProjectItems::earlier_types`].
+    /// Every declaration the walk placed, by its kind: each type definition
+    /// with a real path — its def, path, arity and access root — in walk
+    /// order, for [`ProjectItems::earlier_types`].
     /// A later file names one by its position here
-    /// ([`Resolution::EarlierFileType`]), as it names an export by its
+    /// ([`Resolution::EarlierFileDecl`]), as it names an export by its
     /// [`ItemId`]: an edit elsewhere in this file renumbers its defs but not
     /// this order, so a later file reused across the edit still names the
     /// same type.
-    pub(super) placed_types: Vec<DeclaredType>,
+    pub(super) placed_decls: Vec<PlacedDecl>,
     /// How many declarations of each name the file makes that the walk did
     /// not place (a headerless file's, an exception, an augmentation head, a
     /// signature's, one the walk never reached), so a later file can never
@@ -4304,7 +4338,7 @@ impl FileSurface {
             // earlier declaration by its `ItemId` or by its position among
             // the placed types.
             defs: _,
-            placed_types,
+            placed_decls,
             unplaced_types,
             unplaced_type_places,
             own_module_simple_names,
@@ -4329,7 +4363,7 @@ impl FileSurface {
         } = self;
         DirectContribution {
             item_count: exports.items.len(),
-            placed_types: LaterFileTypes(placed_types),
+            placed_decls: LaterFileDecls(placed_decls),
             unplaced_types,
             unplaced_type_places,
             own_module_simple_names,
@@ -4434,7 +4468,7 @@ impl FileSurface {
 /// or the projection of it that the transition reads. The relation is
 /// [`Self::agrees`]: every [`FoldField`] agrees, each by its field's own
 /// equality (the placed types compare as their [`LaterFileType`]s,
-/// [`LaterFileTypes`]).
+/// [`LaterFileDecls`]).
 ///
 /// [`ProjectItems::extend_with`] folds [`Self::direct`] itself, so for those
 /// parts what is compared and what is folded are one value. For the rest,
@@ -4511,7 +4545,7 @@ pub(super) struct DirectContribution<'a> {
     /// copies them, with their positions, into
     /// [`ProjectItems::earlier_types`] and
     /// [`ProjectItems::earlier_type_arities`].
-    placed_types: LaterFileTypes<'a>,
+    placed_decls: LaterFileDecls<'a>,
     /// `fold_direct` adds an unplaced entry per declaration to
     /// [`ProjectItems::earlier_types`] and
     /// [`ProjectItems::earlier_type_arities`].
@@ -4613,8 +4647,8 @@ macro_rules! fold_field_enum {
 fold_field_enum! {
     /// [`DirectContribution::item_count`].
     ItemCount,
-    /// [`DirectContribution::placed_types`].
-    PlacedTypes,
+    /// [`DirectContribution::placed_decls`].
+    PlacedDecls,
     /// [`DirectContribution::unplaced_types`].
     UnplacedTypes,
     /// [`DirectContribution::unplaced_type_places`].
@@ -4648,7 +4682,7 @@ impl FoldField {
             direct:
                 DirectContribution {
                     item_count,
-                    placed_types,
+                    placed_decls,
                     unplaced_types,
                     unplaced_type_places,
                     own_module_simple_names,
@@ -4663,7 +4697,7 @@ impl FoldField {
         let direct = &b.direct;
         match self {
             FoldField::ItemCount => *item_count == direct.item_count,
-            FoldField::PlacedTypes => *placed_types == direct.placed_types,
+            FoldField::PlacedDecls => *placed_decls == direct.placed_decls,
             FoldField::UnplacedTypes => *unplaced_types == direct.unplaced_types,
             FoldField::UnplacedTypePlaces => *unplaced_type_places == direct.unplaced_type_places,
             FoldField::OwnModuleSimpleNames => {
@@ -4743,11 +4777,11 @@ pub struct ResolvedFile {
     /// may alias `ExtensionAttribute`, so [`Self::attribute_may_be`] treats it
     /// as possibly any attribute.
     pub(super) own_abbrev_type_simple_names: HashSet<String>,
-    /// Each placed type's position in [`FileSurface::placed_types`], by its
-    /// def: how [`Self::placed_type_index`] finds a type without a scan per
+    /// Each placed declaration's position in [`FileSurface::placed_decls`], by its
+    /// def: how [`Self::placed_decl_index`] finds a type without a scan per
     /// use. `None` for the file of a surface walk
     /// ([`surface_file`](super::surface_file)), which lends only its surface.
-    pub(super) placed_type_of_def: Option<HashMap<DefId, usize>>,
+    pub(super) placed_decl_of_def: Option<HashMap<DefId, usize>>,
     /// The file-wide unknowables the walk raised ([`Unknowables`]), read
     /// through [`Self::opens_unenumerated`].
     pub(super) unknowables: Unknowables,
@@ -4941,7 +4975,7 @@ impl ResolvedFile {
             local_defs,
             surface: FileSurface {
                 defs: declaration_defs,
-                placed_types: Vec::new(),
+                placed_decls: Vec::new(),
                 // Filled by the fold from the signature's own declarations.
                 unplaced_types: HashMap::default(),
                 unplaced_type_places: HashMap::default(),
@@ -4966,7 +5000,7 @@ impl ResolvedFile {
             attribute_resolutions: HashMap::default(),
             field_labels: HashMap::default(),
             own_abbrev_type_simple_names: HashSet::default(),
-            placed_type_of_def: Some(HashMap::default()),
+            placed_decl_of_def: Some(HashMap::default()),
             unknowables: Unknowables::default(),
             preceding_extension_names: ExtensionNames::default(),
             namespace_paths: Vec::new(),
@@ -5349,7 +5383,7 @@ impl ResolvedFile {
             }
             // An earlier file's type lives in that file's arena; reach it
             // through [`ResolvedProject::item_def`].
-            Resolution::EarlierFileType { .. } => None,
+            Resolution::EarlierFileDecl { .. } => None,
             // `Entity` / `Member` resolve into referenced assemblies, not this
             // file's def arena; reach them through the [`AssemblyEnv`](crate::AssemblyEnv) the
             // resolution was produced against.
@@ -5455,24 +5489,40 @@ impl ResolvedFile {
             .is_some_and(|local| local < self.surface.exports.items.len())
     }
 
-    /// The position of the type definition `def` among the types this file
-    /// declares for later files — the `index` a later file's
-    /// [`Resolution::EarlierFileType`] names it by — or `None` when `def` is
-    /// not a type the walk placed.
-    pub fn placed_type_index(&self, def: DefId) -> Option<u32> {
+    /// The position of the declaration `def` among those this file places
+    /// for later files — the `index` a later file's
+    /// [`Resolution::EarlierFileDecl`] names it by — or `None` when `def` is
+    /// not a declaration the walk placed.
+    pub fn placed_decl_index(&self, def: DefId) -> Option<u32> {
         let index = *self
-            .placed_type_of_def
+            .placed_decl_of_def
             .as_ref()
-            .expect("a surface walk's file indexes no placed type")
+            .expect("a surface walk's file indexes no placed declaration")
             .get(&def)?;
-        debug_assert_eq!(self.surface.placed_types[index].def, def);
+        debug_assert_eq!(self.surface.placed_decls[index].def(), def);
         Some(u32::try_from(index).expect("more than u32::MAX types in a file"))
     }
 
-    /// Each placed type's def, by its position: what a later file's
-    /// [`Resolution::EarlierFileType`] `index` denotes.
-    pub(crate) fn placed_type_defs(&self) -> impl Iterator<Item = DefId> + '_ {
-        self.surface.placed_types.iter().map(|t| t.def)
+    /// Each placed declaration's def, by its position: what a later file's
+    /// [`Resolution::EarlierFileDecl`] `index` denotes.
+    #[cfg(test)]
+    pub(crate) fn placed_decl_defs(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.surface.placed_decls.iter().map(PlacedDecl::def)
+    }
+
+    /// Each placed type's position among the placed declarations, and its
+    /// def.
+    pub(crate) fn placed_type_entries(&self) -> impl Iterator<Item = (u32, DefId)> + '_ {
+        self.surface
+            .placed_decls
+            .iter()
+            .enumerate()
+            .filter_map(|(index, decl)| {
+                let t = decl.as_type()?;
+                let index =
+                    u32::try_from(index).expect("more than u32::MAX declarations in a file");
+                Some((index, t.def))
+            })
     }
 
     pub fn resolved_def_id(&self, res: Resolution) -> Option<DefId> {
@@ -5484,7 +5534,7 @@ impl ResolvedFile {
                 item.def()
             }
             // Another file's arena.
-            Resolution::EarlierFileType { .. }
+            Resolution::EarlierFileDecl { .. }
             | Resolution::Entity(_)
             | Resolution::Member { .. }
             | Resolution::UnionCase { .. }
@@ -5588,7 +5638,7 @@ impl ResolvedProject {
     /// file whose range contains the handle; a signature-derived export
     /// (`docs/fsi-signature-restriction-plan.md` Stage 2) redirects from the
     /// range-owning implementation to the paired `.fsi`'s def — provenance =
-    /// impl, def = sig. An [`Resolution::EarlierFileType`] names its file and
+    /// impl, def = sig. An [`Resolution::EarlierFileDecl`] names its file and
     /// def directly. Returns `None` for any other resolution or an
     /// out-of-range handle.
     pub fn item_def(&self, res: Resolution) -> Option<(usize, &Def)> {
@@ -5640,10 +5690,10 @@ pub(super) fn item_def_in<T: super::FoldOutput>(
 ) -> Option<(usize, &Def)> {
     let id = match res {
         Resolution::Item(id) => id,
-        Resolution::EarlierFileType { file, index } => {
+        Resolution::EarlierFileDecl { file, index } => {
             let idx = file as usize;
             let surface = files.get(idx)?.surface();
-            let def = surface.placed_types.get(index as usize)?.def;
+            let def = surface.placed_decls.get(index as usize)?.def();
             return Some((idx, surface.def(def)?));
         }
         _ => return None,

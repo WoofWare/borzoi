@@ -308,7 +308,7 @@ fn check_item_defs(
         for res in full.file(i).resolutions().values() {
             if matches!(
                 res,
-                Resolution::Item(_) | Resolution::EarlierFileType { .. }
+                Resolution::Item(_) | Resolution::EarlierFileDecl { .. }
             ) {
                 prop_assert_eq!(surfaces.item_def(*res), full.item_def(*res));
             }

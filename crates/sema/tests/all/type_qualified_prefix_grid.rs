@@ -682,7 +682,7 @@ fn a_same_file_qualifier_of_any_depth_agrees_with_fcs() {
                     wrong.push(format!("{}: Unresolved at {range:?}\n{src}", program.label));
                     continue;
                 }
-                Resolution::EarlierFileType { .. } => {
+                Resolution::EarlierFileDecl { .. } => {
                     wrong.push(format!(
                         "{}: an earlier file's type at {range:?}\n{src}",
                         program.label

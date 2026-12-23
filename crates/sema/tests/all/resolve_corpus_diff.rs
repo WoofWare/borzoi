@@ -629,7 +629,7 @@ fn compare_file(root: &Path, file: &FileCensus, references: &OracleReferences, t
             },
             Resolution::Unresolved => "unresolved".to_string(),
             // Single-file: no earlier file to name.
-            Resolution::EarlierFileType { .. } => "earlier-file".to_string(),
+            Resolution::EarlierFileDecl { .. } => "earlier-file".to_string(),
             Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. } => {
                 let decl = assembly_resolution_decl(&references.env, res);
                 format!("assembly {} {}", decl.assembly, decl.full_name)

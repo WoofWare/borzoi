@@ -328,7 +328,7 @@ pub fn grade_project_with_refs(
             };
             let res = proj.file(site.file).resolution_at(site.range);
             let ours = match res {
-                Some(r @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => {
+                Some(r @ (Resolution::Item(_) | Resolution::EarlierFileDecl { .. })) => {
                     proj.item_def(r).map_or(OurVerdict::Declined, |(f, def)| {
                         OurVerdict::Committed(f, def.range)
                     })
