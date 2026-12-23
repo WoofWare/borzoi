@@ -8939,8 +8939,14 @@ let private dumpOverloads (absolute: string) =
 /// reports `{ Path, Exprs, Binders, Errors, Unconverted }`, where `Errors` is
 /// every error-severity diagnostic of the file's parse and check. A signature
 /// file has no implementation file, so it reports no nodes and no binders, only
-/// its errors.
-let private typesProjectFiles (checker: FSharpChecker) (paths: string[]) (refArgs: string[]) =
+/// its errors. `refuse` is asked of each implementation file before it is
+/// walked, and fails the request for one it refuses (`refuseUnconvertible`).
+let private typesProjectFiles
+    (refuse: FSharpImplementationFileContents -> unit)
+    (checker: FSharpChecker)
+    (paths: string[])
+    (refArgs: string[])
+    =
     let scriptOpts, scriptDiags =
         projectScriptOptions checker paths.[0] (readSourceText paths.[0]) [||]
     let blocking =
@@ -8983,6 +8989,7 @@ let private typesProjectFiles (checker: FSharpChecker) (paths: string[]) (refArg
         let exprs, binders, unconverted =
             match checkResults.ImplementationFile with
             | Some impl ->
+                refuse impl
                 let exprs, u1 = collectExprTypes true impl
                 let binders, u2 = collectBinderTypes impl
                 let u = Array.append u1 (u2 |> Array.filter (fun x -> not (Array.contains x u1)))
@@ -9520,6 +9527,24 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
     | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, _, _) ->
         if compilesStaticWithAGroupOfTwo v then [ v.XmlDocSig ] else []
     | FSharpImplementationFileDeclaration.InitAction _ -> []
+
+/// Fails the `kind` request, naming the members, when the implementation
+/// file `impl` declares a member of the class FCS cannot convert a use of
+/// (`membersCompiledStaticWithAGroupOfTwo`), so that a kind that walks every
+/// body of the typed tree refuses the text before it reads one, where the
+/// walk would not return. Like `checkCurrencies`' refusal it reads what the
+/// text declares and not what it uses: it refuses a text that declares such
+/// a member and never uses it (#1702), and does not refuse a text that uses
+/// one declared elsewhere (#1703) or a static member stated to compile as an
+/// instance method (#1713).
+let private refuseUnconvertible (kind: string) (impl: FSharpImplementationFileContents) : unit =
+    match List.collect membersCompiledStaticWithAGroupOfTwo impl.Declarations with
+    | [] -> ()
+    | members ->
+        failwithf
+            "%s: the text declares a member FCS cannot convert a use of (an instance member that compiles as a static method and has two or more parameters in one group), so its typed tree is not read: %s"
+            kind
+            (String.concat ", " members)
 
 /// Part of what one check said of a text, in currencies that hold no source
 /// position, for a reader that compares two texts' answers as multisets:
@@ -10476,7 +10501,12 @@ let private fileBatchCore () =
             let refs = requestReferences request.Refs
             match request.Target with
             | Project paths ->
-                let files = typesProjectFiles checker (paths |> Array.map Path.GetFullPath) (requestRefArgs refs)
+                let files =
+                    typesProjectFiles
+                        (refuseUnconvertible kind)
+                        checker
+                        (paths |> Array.map Path.GetFullPath)
+                        (requestRefArgs refs)
                 JsonSerializer.Serialize({| Files = files |}, compact)
             | OneFile path ->
                 let absolute = Path.GetFullPath path
@@ -10544,7 +10574,9 @@ let private fileBatchCore () =
                     let attrs = collectAttrRecords parseResults.ParseTree checkResults
                     JsonSerializer.Serialize({| Attrs = attrs; Errors = errorLines () |}, compact)
                 | "types" ->
-                    let exprs, unconverted = collectExprTypes true (implFile ())
+                    let impl = implFile ()
+                    refuseUnconvertible kind impl
+                    let exprs, unconverted = collectExprTypes true impl
                     JsonSerializer.Serialize(
                         {| File = absolute
                            Exprs = exprs
@@ -10552,12 +10584,24 @@ let private fileBatchCore () =
                            Warnings = warningRecords checkResults.Diagnostics
                            Unconverted = unconverted |}, compact)
                 | "binder-types" ->
-                    let binders, unconverted = collectBinderTypes (implFile ())
+                    let impl = implFile ()
+                    refuseUnconvertible kind impl
+                    let binders, unconverted = collectBinderTypes impl
                     JsonSerializer.Serialize(
                         {| File = absolute
                            Binders = binders
                            Errors = errorLines ()
                            Unconverted = unconverted |}, compact)
+                | "walk-typed-tree" ->
+                    // Test-only: `types`' walk of every body without its
+                    // refusal, answering only how it ended: the errors, the
+                    // declarations it could not convert and how many nodes it
+                    // read. For a test that shows a text the refusal takes
+                    // converts whole; for a text whose conversion does not
+                    // finish it gives no answer.
+                    let exprs, unconverted = collectExprTypes true (implFile ())
+                    JsonSerializer.Serialize(
+                        {| Errors = errorLines (); Unconverted = unconverted; Nodes = exprs.Length |}, compact)
                 | "parse-errors" ->
                     // The parse's own errors, which `checkResults.Diagnostics` (every
                     // other kind's `Errors`) need not carry: a language-version
@@ -10572,7 +10616,9 @@ let private fileBatchCore () =
                     // See `checkCurrencies`. Batch-only.
                     checkCurrencies compact checkResults
                 | "overloads" ->
-                    let calls = collectOverloads (implFile ())
+                    let impl = implFile ()
+                    refuseUnconvertible kind impl
+                    let calls = collectOverloads impl
                     JsonSerializer.Serialize({| File = absolute; Calls = calls; Errors = errorLines () |}, compact)
                 | "assembly-entities" ->
                     // Every entity each of `refs` declares, at every

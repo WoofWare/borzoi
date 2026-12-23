@@ -18,10 +18,26 @@
 //! as an abbreviation whose `AbbreviatedType` is itself, so a renderer that
 //! chases abbreviations to a fixpoint never returns on one. A file that holds a
 //! `float<sqrm>` must still be answered.
+//!
+//! # Members FCS cannot convert a use of
+//!
+//! FCS's conversion of a typed tree does not return for a use of an instance
+//! member, not an extension, that compiles as a static method and has two or
+//! more parameters in one group (#1589), and a union with a null case whose
+//! equality the compiler makes declares and uses one. The kinds that walk a
+//! typed tree (`types`, `binder-types`, `overloads`, `types-project`) refuse
+//! a text that declares such a member at once, naming the members, and answer
+//! the same text without the null case.
+
+use std::path::Path;
+use std::time::Duration;
+
+use borzoi_oracle_harness::{BatchChild, BatchFailure, default_timeout};
+use serde_json::Value;
 
 use crate::common::{
     FcsTypedDump, FcsUnconverted, fixture_file, invoke_fcs_dump, parse_fcs_binder_types_dump,
-    parse_fcs_types_dump,
+    parse_fcs_types_dump, with_bounded_file_batch_child,
 };
 
 /// Each case's source, in which `bad` violates a constraint and `ok` is clean.
@@ -140,4 +156,100 @@ fn a_measure_abbreviation_is_rendered() {
         types.types.get(&(ok + 5, ok + 6)).map(String::as_str),
         Some("System.Int32")
     );
+}
+
+/// A union with a null case whose equality the compiler makes, which declares
+/// `Equals(DU, IEqualityComparer)`, an instance member compiled static with
+/// two parameters in one group, and uses it.
+const NULL_CASE_UNION: &str = "\
+module M
+[<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue)>]
+type DU =
+    | A
+    | B of string
+";
+
+/// The same union without its null case.
+const PLAIN_UNION: &str = "\
+module M
+type DU =
+    | A
+    | B of string
+";
+
+/// How long a request of the tests below may take: a quarter of the harness's
+/// bound. A text is a few lines, and the first request also starts the child
+/// and FCS.
+fn bound() -> Duration {
+    default_timeout() / 4
+}
+
+/// The kinds that walk a typed tree, each with its request for the file at
+/// `path`.
+fn walking_requests(path: &Path) -> [(&'static str, String); 4] {
+    let file = |kind: &str| {
+        serde_json::json!({ "kind": kind, "path": path.display().to_string(), "refs": [] })
+            .to_string()
+    };
+    [
+        ("types", file("types")),
+        ("binder-types", file("binder-types")),
+        ("overloads", file("overloads")),
+        (
+            "types-project",
+            serde_json::json!({
+                "kind": "types-project",
+                "paths": [path.display().to_string()],
+                "refs": [],
+            })
+            .to_string(),
+        ),
+    ]
+}
+
+/// `child`'s answer to `request`, read as JSON.
+///
+/// # Panics
+///
+/// Panics, naming `kind`, if no answer comes within the child's bound.
+fn answer(child: &mut BatchChild, kind: &str, request: &str) -> Value {
+    match child.try_request(request) {
+        Ok(line) => serde_json::from_str(&line)
+            .unwrap_or_else(|e| panic!("`{kind}` answered no JSON ({e}): {line}")),
+        Err(BatchFailure::Wedged { after }) => panic!(
+            "`{kind}` gave no answer within {after:?}: FCS's conversion of a use of a member the \
+             text declares does not finish (#1589)"
+        ),
+        Err(why) => panic!("`{kind}` failed: {why}"),
+    }
+}
+
+/// Each kind that walks a typed tree refuses the union with a null case at
+/// once, naming the member, and answers the union without one.
+#[test]
+fn a_walking_kind_refuses_a_declared_member_fcs_cannot_convert_a_use_of() {
+    let refused = fixture_file("null_case_union", NULL_CASE_UNION);
+    let answered = fixture_file("plain_union", PLAIN_UNION);
+    let wrong: Vec<String> = with_bounded_file_batch_child(bound(), |child| {
+        let mut wrong = Vec::new();
+        for (kind, request) in walking_requests(&refused) {
+            let got = answer(child, kind, &request);
+            let named = got["BatchError"].as_str().is_some_and(|error| {
+                error.contains("M.DU.Equals(M.DU,System.Collections.IEqualityComparer)")
+            });
+            if !named {
+                wrong.push(format!(
+                    "`{kind}` of the null-case union: no refusal naming `Equals(DU, IEqualityComparer)`: {got}"
+                ));
+            }
+        }
+        for (kind, request) in walking_requests(&answered) {
+            let got = answer(child, kind, &request);
+            if got.get("BatchError").is_some() {
+                wrong.push(format!("`{kind}` of the plain union: {got}"));
+            }
+        }
+        wrong
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
