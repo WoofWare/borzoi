@@ -1279,3 +1279,40 @@ fn a_using_task_child_a_parse_configuration_may_skip_is_not_entered() {
         assert_not_entered(&parse_file(&project_path), &["Before", "After"]);
     }
 }
+
+/// A file MSBuild's loader refuses (`<I Include=""/>`, MSB4035), imported as
+/// itself and again through a link to it: each `<Import>` loads it, and the
+/// walk reports the refusal at each. Both are true; MSBuild refuses the
+/// project at the first.
+#[cfg(unix)]
+#[test]
+fn a_refused_file_imported_under_two_spellings_is_reported_at_each_import() {
+    let tmp = TempDir::new().unwrap();
+    let project_path = project(
+        &tmp,
+        "  <Import Project=\"bad.props\" />\n  <Import Project=\"link.props\" />",
+        &[(
+            "proj/bad.props",
+            "<Project><ItemGroup><I Include=\"\" /></ItemGroup></Project>",
+        )],
+    );
+    std::os::unix::fs::symlink("bad.props", tmp.path().join("proj/link.props")).unwrap();
+    let parsed = parse_file(&project_path);
+    assert_rejected(&parsed, &["Before", "After"]);
+    let source = host_fs::read_to_string(&project_path).unwrap();
+    let at: Vec<&str> = parsed
+        .diagnostics
+        .iter()
+        .filter(|d| matches!(d.kind, DiagnosticKind::Rejected { .. }))
+        .map(|d| &source[d.span.clone()])
+        .collect();
+    assert_eq!(
+        at,
+        [
+            "<Import Project=\"bad.props\" />",
+            "<Import Project=\"link.props\" />"
+        ],
+        "{:#?}",
+        parsed.diagnostics
+    );
+}

@@ -209,9 +209,6 @@ pub(super) struct DeferredItemGroup {
     /// from: the writes there that reach it, whose value the walk does not
     /// hold.
     written: Option<super::PathOf>,
-    /// The group's file, as a site's construct names it
-    /// ([`State::site_file`]).
-    site_file: Option<std::rc::Rc<Path>>,
 }
 
 /// What the item pass does with a [`DeferredItemGroup`].
@@ -334,7 +331,6 @@ impl<'r> State<'r> {
             reach_certain,
             role,
             written,
-            site_file: self.site_file.clone(),
         });
     }
 }
@@ -358,7 +354,6 @@ pub(super) fn replay_deferred_item_groups(entry_doc: &Document<'_>, state: &mut 
         .iter()
         .filter(|group| group.kind == DeferredGroupKind::UsingTask);
     for group in definition_groups.chain(item_groups).chain(using_tasks) {
-        state.site_file = group.site_file.clone();
         state.item_pass = Some(group.kind);
         // Reinstate the positional context the group was recorded under, so
         // diagnostics/origins/SDK tolerance match inline evaluation.

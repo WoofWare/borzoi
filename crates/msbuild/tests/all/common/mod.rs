@@ -209,16 +209,14 @@ pub fn parse_fsproj_with_imports_costed(
     borzoi_msbuild::test_support::WalkCosts,
 ) {
     // The reference evaluation checks the reused one; only the reused one's
-    // sites and costs are the evaluation's.
-    let reference = borzoi_msbuild::test_support::outside_second_walk_sites(|| {
-        borzoi_msbuild::parse_fsproj_with_imports_asking_every_time(
-            project,
-            extra_properties,
-            environment,
-            sdk_resolver,
-            glob_resolver,
-        )
-    });
+    // costs are the evaluation's.
+    let reference = borzoi_msbuild::parse_fsproj_with_imports_asking_every_time(
+        project,
+        extra_properties,
+        environment,
+        sdk_resolver,
+        glob_resolver,
+    );
     let (reused, costs) = borzoi_msbuild::test_support::count_walk_costs(|| {
         DOCUMENTS.with(|documents| {
             borzoi_msbuild::parse_fsproj_with_imports_reusing(
