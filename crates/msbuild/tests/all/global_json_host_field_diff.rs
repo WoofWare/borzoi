@@ -453,6 +453,44 @@ fn version_cases(pin: &str) -> Vec<(String, BTreeSet<Dimension>)> {
     out
 }
 
+/// Each `sdk` block of `blocks` as the whole document `{"sdk":{...}}`.
+fn in_sdk_object(blocks: &[(String, BTreeSet<Dimension>)]) -> Vec<(String, BTreeSet<Dimension>)> {
+    blocks
+        .iter()
+        .map(|(block, hostile)| (format!(r#"{{"sdk":{{{block}}}}}"#), hostile.clone()))
+        .collect()
+}
+
+/// Whole documents, each pinning `pin` beside a number or a character that
+/// takes it out of the documents `parse_global_json` models (#1311): a
+/// number whose integer digits and positive exponent add up to more than
+/// 300, a form feed, or a NUL, which rapidjson, the host's reader, refuses
+/// or may refuse. The second list holds controls just inside that domain,
+/// which we must commit.
+fn document_cases(pin: &str) -> (Vec<String>, Vec<String>) {
+    let beside = |extra: &str| {
+        format!(r#"{{"sdk":{{"version":"{pin}","rollForward":"disable"}},"x":{extra}}}"#)
+    };
+    let block = format!(r#"{{"sdk":{{"version":"{pin}","rollForward":"disable"}}}}"#);
+    let mut outside: Vec<String> = ["1e400", "0e400", "-1E+400", "10e299", &"1".repeat(400)]
+        .iter()
+        .map(|number| beside(number))
+        .collect();
+    outside.extend([
+        format!("\u{c}{block}"),
+        block.replacen(',', ",\u{c}", 1),
+        format!("{block}\u{c}"),
+        format!("{block}// \u{c}"),
+        format!("{block}\0"),
+        format!("{block}/* \0 */"),
+    ]);
+    let within = ["1e299", "-9E+299", &"1".repeat(300), "1e-400"]
+        .iter()
+        .map(|number| beside(number))
+        .collect();
+    (outside, within)
+}
+
 /// Whether a case may decline a file the host honours.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Declines {
@@ -468,14 +506,11 @@ enum Declines {
 /// which a relative `paths` entry is joined to. Every case is graded: we
 /// select (an SDK or none) where the host took the file's settings, and,
 /// when declines are [`Declines::Forbidden`], only there; what we select is
-/// what it picked. Returns how many the host took and we committed, with the
+/// what it picked. Each case is a whole `global.json`. Returns how many the host took and we committed, with the
 /// outcome of each case.
 fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Declines) -> Graded {
     const WORKERS: usize = 8;
-    let texts: Vec<String> = cases
-        .iter()
-        .map(|(block, _)| format!(r#"{{"sdk":{{{block}}}}}"#))
-        .collect();
+    let texts: Vec<&String> = cases.iter().map(|(text, _)| text).collect();
     let answers: Vec<(HostAnswer, Ours)> = std::thread::scope(|scope| {
         let workers: Vec<_> = texts
             .chunks(texts.len().div_ceil(WORKERS))
@@ -487,7 +522,7 @@ fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Decline
                     chunk
                         .iter()
                         .map(|text| {
-                            std::fs::write(dir.path().join("global.json"), text).unwrap();
+                            std::fs::write(dir.path().join("global.json"), text.as_str()).unwrap();
                             (
                                 host_runs(root, dir.path(), &trace),
                                 we_select(root, dir.path(), text),
@@ -518,7 +553,7 @@ fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Decline
         honoured += usize::from(theirs.accepted);
         let selected = matches!(ours, Ours::Selected(_));
         if theirs.accepted && !selected {
-            declined_honoured.push(text.clone());
+            declined_honoured.push((*text).clone());
         }
         let wrong = match declines {
             Declines::Forbidden => theirs.accepted != selected,
@@ -526,7 +561,7 @@ fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Decline
         };
         if wrong {
             violations.push(format!(
-                "{text}: the host {} the file's settings (and runs {:?}), we make {ours:?}",
+                "{text:?}: the host {} the file's settings (and runs {:?}), we make {ours:?}",
                 if theirs.accepted { "takes" } else { "discards" },
                 theirs.pick
             ));
@@ -535,7 +570,7 @@ fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Decline
             committed += 1;
             if *selected != theirs.pick {
                 violations.push(format!(
-                    "{text}: we select {selected:?}, the host runs {:?}",
+                    "{text:?}: we select {selected:?}, the host runs {:?}",
                     theirs.pick
                 ));
             }
@@ -581,7 +616,7 @@ fn each_sdk_field_is_honoured_exactly_when_the_host_honours_it() {
     let (root, _, pin) = setup();
     grade(
         &root,
-        &cases(&pin, false, false, false),
+        &in_sdk_object(&cases(&pin, false, false, false)),
         Declines::Forbidden,
     );
 }
@@ -607,7 +642,7 @@ fn each_version_spelling_is_honoured_only_where_the_host_honours_it() {
         committed,
         outcomes,
         declined_honoured,
-    } = grade(&root, &cases, Declines::Allowed);
+    } = grade(&root, &in_sdk_object(&cases), Declines::Allowed);
     let own = json_string(&pin);
     let own_spelling: Vec<&str> = cases
         .iter()
@@ -635,6 +670,27 @@ fn each_version_spelling_is_honoured_only_where_the_host_honours_it() {
          and decline these {} it honours:\n  {}",
         declined_honoured.len(),
         declined_honoured.join("\n  ")
+    );
+}
+
+/// A document whose numbers, whitespace or NUL bytes take it out of the
+/// domain `parse_global_json` models is never selected where the host
+/// discards it (#1311: beside `1e400` the host runs its default SDK, not the
+/// pin), and the controls just inside that domain commit to the host's pick.
+#[test]
+fn a_document_outside_the_modelled_json_is_never_selected_where_the_host_discards_it() {
+    let (root, _, pin) = setup();
+    let (outside, within) = document_cases(&pin);
+    let cases: Vec<(String, BTreeSet<Dimension>)> = outside
+        .iter()
+        .chain(&within)
+        .map(|text| (text.clone(), BTreeSet::new()))
+        .collect();
+    let outcomes = grade(&root, &cases, Declines::Allowed).outcomes;
+    assert_eq!(
+        outcomes[outside.len()..],
+        vec!["commit"; within.len()],
+        "the controls inside the domain commit"
     );
 }
 
@@ -674,7 +730,7 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         "global_json_fields",
         EXCLUDED,
     );
-    let outcomes = grade(&root, &cases, Declines::Forbidden).outcomes;
+    let outcomes = grade(&root, &in_sdk_object(&cases), Declines::Forbidden).outcomes;
     for ((_, hostile), outcome) in cases.iter().zip(outcomes) {
         census.reached(hostile, outcome);
     }

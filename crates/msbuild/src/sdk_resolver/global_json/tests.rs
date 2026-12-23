@@ -1767,3 +1767,81 @@ fn a_pin_is_accepted_exactly_when_its_spelling_is_modelled() {
     );
     assert!(refused.get() >= 20, "few pins refused: {}", refused.get());
 }
+
+// ============================================================
+// Documents rapidjson refuses (#1311)
+// ============================================================
+
+/// `extra` as one more member of a document that pins `10.0.112`.
+fn pinned_beside(extra: &str) -> String {
+    format!(r#"{{"sdk":{{"version":"10.0.112","rollForward":"disable"}},"x":{extra}}}"#)
+}
+
+#[test]
+fn a_number_rapidjson_refuses_is_a_syntax_error() {
+    // The host discards the whole file where rapidjson refuses a number in
+    // it (measured for `1e400`: `dotnet msbuild` runs its default SDK), so
+    // the pin beside it is no pin.
+    let past_bound = [
+        "1e400".to_owned(),
+        "0e400".to_owned(),
+        "1E+400".to_owned(),
+        "-1e400".to_owned(),
+        "1".repeat(400),
+        "1".repeat(301),
+        "10e299".to_owned(),
+        "1.5e300".to_owned(),
+        "1e99999999999999999999999".to_owned(),
+    ];
+    for number in &past_bound {
+        let text = pinned_beside(number);
+        assert!(
+            matches!(
+                parse_global_json(&text),
+                Err(GlobalJsonError::Syntax { .. })
+            ),
+            "{text} parses"
+        );
+    }
+    let within = [
+        "1e299".to_owned(),
+        "9E+299".to_owned(),
+        "-1e299".to_owned(),
+        "1".repeat(300),
+        "1e-400".to_owned(),
+        "0.5e-99999999999999999999".to_owned(),
+        format!("0.{}", "1".repeat(400)),
+    ];
+    for number in &within {
+        let text = pinned_beside(number);
+        let pin = parse_global_json(&text)
+            .unwrap_or_else(|err| panic!("{text} is refused: {err}"))
+            .sdk
+            .and_then(|sdk| sdk.version);
+        assert_eq!(pin, SdkVersion::parse("10.0.112"), "{text}");
+    }
+}
+
+#[test]
+fn a_form_feed_or_a_nul_anywhere_is_a_syntax_error() {
+    // rapidjson skips only space, tab, line feed and carriage return.
+    for text in [
+        "{\u{c}\"sdk\":{\"version\":\"10.0.112\"}}".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}}\u{c}".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}} // \u{c}".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}}\0".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}} /* \0 */".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"},\"x\":\"\0\"}".to_owned(),
+    ] {
+        assert!(
+            matches!(
+                parse_global_json(&text),
+                Err(GlobalJsonError::Syntax { .. })
+            ),
+            "{text:?} parses"
+        );
+    }
+    // The escapes are text the parser decodes, not the raw characters.
+    let escaped = r#"{"sdk":{"version":"10.0.112"},"x":"\f\u0000"}"#;
+    assert!(parse_global_json(escaped).is_ok());
+}
