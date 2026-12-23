@@ -86,7 +86,7 @@ src/Compiler/AbstractIL/ilascii.fs (as checked)	kept=30 dropped=0
 src/Compiler/AbstractIL/ilascii.fsi	signature file
 src/Compiler/AbstractIL/ilbinary.fs	kept=492 dropped=14
 src/Compiler/AbstractIL/ilbinary.fsi	signature file
-src/Compiler/AbstractIL/ilmorph.fs	kept=54 dropped=2
+src/Compiler/AbstractIL/ilmorph.fs	kept=51 dropped=5
 src/Compiler/AbstractIL/ilmorph.fsi	signature file
 src/Compiler/AbstractIL/ilnativeres.fs	kept=18 dropped=15
 src/Compiler/AbstractIL/ilnativeres.fsi	signature file
@@ -3431,7 +3431,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/Events02.fs	kept=3 drop
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/Extensions01.fs	kept=3 dropped=4
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/Extensions02.fs	kept=3 dropped=3
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/FloatsAndDoubles.fs	kept=5 dropped=3
-tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/FunctionArity01.fs	kept=11 dropped=0
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/FunctionArity01.fs	kept=10 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/LocalTypeFunctionInIf.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/ModuleArity01.fs	kept=10 dropped=1
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/NativePtr01.fs	kept=4 dropped=4

@@ -15,8 +15,9 @@
 //! that is a function, `fun x -> (fun y -> y)`, for the same reason
 //! ([`lambda`]), and a binding's body that is a lambda, `let x = (fun _ -> 1)`,
 //! whose parameter F# can give a name that a bare lambda's lacks
-//! ([`binding_value`]). The fifth is a unit parameter: `let f () = …` has no
-//! parameter and `let f (()) = …` has one ([`param`]).
+//! ([`binding_value`]). The fifth is a unit or a tuple parameter: `let f () =
+//! …` has no parameter and `let f (()) = …` has one, and `let f (x, y) = …`
+//! has two and `let f ((x, y)) = …` one ([`param`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
@@ -85,9 +86,18 @@ fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
 /// F# reads as no parameter.
 pub const UNIT_PARAMETER_IN_PARENTHESES: Decline = Decline("pat: a unit parameter in parentheses");
 
+/// What the tree has no form for: a tuple in a second pair of parentheses of
+/// its own as a parameter, `let f ((x, y)) = …` or `fun ((x, y)) -> …`. F#
+/// reads the elements of a tuple in one pair as the function's parameters,
+/// and one in two pairs as one parameter it generates and matches against
+/// the tuple; the tree's tuple parameter is printed in one pair.
+pub const TUPLE_PARAMETER_IN_PARENTHESES: Decline =
+    Decline("pat: a tuple parameter in a second pair of parentheses");
+
 /// A parameter of a function or of a lambda: its pattern, but that a unit in
-/// parentheses of its own, `(())` or deeper, is declined. The pattern `()`
-/// is itself the unit constant in one pair.
+/// parentheses of its own, `(())` or deeper, and a reference tuple in two or
+/// more pairs, `((x, y))`, are declined. The pattern `()` is itself the unit
+/// constant in one pair.
 fn param<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
     let mut inner = p;
     let mut pairs = 0usize;
@@ -97,6 +107,17 @@ fn param<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
     }
     if pairs > 1 && matches!(inner, NormalisedPat::Const(NormalisedConst::Unit)) {
         return Err(UNIT_PARAMETER_IN_PARENTHESES);
+    }
+    if pairs > 1
+        && matches!(
+            inner,
+            NormalisedPat::Tuple {
+                is_struct: false,
+                ..
+            }
+        )
+    {
+        return Err(TUPLE_PARAMETER_IN_PARENTHESES);
     }
     pat(p)
 }
@@ -1818,6 +1839,17 @@ mod tests {
         ] {
             assert_eq!(lowered::<V11_0>(src), declined, "{src}");
         }
+        // A tuple too, in a second pair: F# reads one parameter, matched
+        // against the tuple, where the tree's tuple parameter is several.
+        let declined = Err(super::TUPLE_PARAMETER_IN_PARENTHESES);
+        for src in [
+            "let j ((x, y, z)) = ()\n",
+            "let j (((x, y))) = ()\n",
+            "let g = fun ((x, y)) -> x\n",
+            "let g = fun ((x: int, y: int)) -> x + y\n",
+        ] {
+            assert_eq!(lowered::<V11_0>(src), declined, "{src}");
+        }
         for src in [
             "let f () = 1\n",
             "let g = fun () -> 1\n",
@@ -1826,7 +1858,11 @@ mod tests {
             "let f (() : unit) = 1\n",
             "let f ((()) : unit) = 1\n",
             "let f ((x: int)) = x\n",
-            "let g = fun ((x: int, y: int)) -> x + y\n",
+            "let j (x, y, z) = ()\n",
+            "let g = fun (x, y) -> x\n",
+            "let h (x, (y, z)) = ()\n",
+            "let i ((x, y), z) = ()\n",
+            "let k (((x, y) : int * int)) = ()\n",
             "let f x = match x with (()) -> 1\n",
             "let (()) = ()\n",
         ] {
