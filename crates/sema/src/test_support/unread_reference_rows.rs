@@ -303,7 +303,9 @@ impl Program {
 }
 
 /// Rows beyond the grid: applied pattern heads whose arguments may or may
-/// not be binders, and names an `open` of the file's own module brings in.
+/// not be binders, a nullary pattern head that may or may not be one,
+/// attributes (before an `open`, and after a `namespace global` block's),
+/// and names an `open` of the file's own module brings in.
 fn extra_rows() -> Vec<Program> {
     let applied =
         "let probe v =\n    match v with\n    | «head:Foo» ‹binder:x› -> «body:x»\n    | _ -> 0";
@@ -323,6 +325,21 @@ fn extra_rows() -> Vec<Program> {
         (
             "applied_undeclared_head_no_open",
             format!("module P\n{applied}\n"),
+        ),
+        (
+            "nullary_case_before_open",
+            "module P\ntype Shape =\n    | Foo of int\n    | Bar\nopen Ns\nlet probe v =\n    match v with\n    | ‹head:Bar› -> 0\n    | _ -> 1\n"
+                .to_string(),
+        ),
+        (
+            "attribute_before_open",
+            "module P\ntype MyAttribute() =\n    inherit System.Attribute()\nopen Ns\n[<«use:My»>]\nlet probe = 1\n"
+                .to_string(),
+        ),
+        (
+            "attribute_after_global_block_open",
+            "namespace global\ntype MyAttribute() =\n    inherit System.Attribute()\nopen Ns\nnamespace global\n[<«use:My»>]\ntype T() =\n    member _.F() = 1\n"
+                .to_string(),
         ),
         (
             "own_module_opened",

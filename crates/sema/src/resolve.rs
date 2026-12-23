@@ -2727,24 +2727,85 @@ impl<'a> Resolver<'a> {
     /// ([`Self::case_usable_here`]). Every route that reaches such a case —
     /// an `open`, `U.X`, `M.X`, a pattern — declines here, with the cause.
     ///
-    /// Nor may a use commit to a name behind an entity that may carry an
-    /// error-level attribute ([`Self::behind_attributed_entity`]).
+    /// Nor may a use commit to a name [`Self::withheld`] withholds.
     fn record(&mut self, range: TextRange, res: Resolution) {
         let declined = if !self.case_usable_here(res) {
-            Some(DeclineCause::CaseRepresentationInaccessible)
-        } else if self.behind_attributed_entity(res) {
-            Some(DeclineCause::EntityAttributed)
+            Some((
+                DeclineCause::CaseRepresentationInaccessible,
+                DeferredReason::UnboundName,
+            ))
         } else {
-            None
+            self.withheld(res)
         };
         let res = match declined {
             None => res,
-            Some(cause) => {
+            Some((cause, reason)) => {
                 self.record_decline(range, model::DeclineSite::pre_walk(cause));
-                Resolution::Deferred(DeferredReason::UnboundName)
+                Resolution::Deferred(reason)
             }
         };
         self.out.resolutions.insert(range, res);
+    }
+
+    /// Why a use at the current walk position may not commit to `res`, with
+    /// the reason its deferral gives, or `None` where it may.
+    ///
+    /// - [`DeclineCause::EntityAttributed`]: `res` is behind an entity that
+    ///   may carry an error-level attribute
+    ///   ([`Self::behind_attributed_entity`]).
+    /// - [`DeclineCause::IncompleteAssemblies`]: some reference went unread
+    ///   ([`AssemblyEnv::identities_incomplete`]), and `res` is a declaration
+    ///   of this file that an `open` in scope here follows
+    ///   ([`Self::opened_over`]). FCS adds an `open`'s contents over what
+    ///   came before it, so the unread assembly may declare a namesake the
+    ///   `open` brings in and FCS binds instead. A name an `open` of the
+    ///   file's own module brought in declines too: that `open` may name an
+    ///   unread assembly's module of the same path.
+    ///
+    /// Every route that commits a use, or reads the arguments under a
+    /// pattern head by what the head commits to, asks this.
+    pub(super) fn withheld(&self, res: Resolution) -> Option<(DeclineCause, DeferredReason)> {
+        if self.behind_attributed_entity(res) {
+            return Some((DeclineCause::EntityAttributed, DeferredReason::UnboundName));
+        }
+        if self.assemblies.identities_incomplete()
+            && self.own_def(res).is_some_and(|def| self.opened_over(def))
+        {
+            return Some((
+                DeclineCause::IncompleteAssemblies,
+                DeferredReason::IncompleteAssemblies,
+            ));
+        }
+        None
+    }
+
+    /// Whether an `open` in scope at the current walk position follows the
+    /// declaration `def` of this file: one written after it
+    /// ([`Self::opened_after`]), or, once an earlier `namespace global`
+    /// block of the file held an `open` ([`Unknowable::GlobalBlockOpen`]),
+    /// whose contents FCS carries into the blocks after it, an `open` at the
+    /// start of the current block, which follows every declaration of the
+    /// blocks before it.
+    fn opened_over(&self, def: DefId) -> bool {
+        self.opened_after(def)
+            || (self.out.unknowables.contains(Unknowable::GlobalBlockOpen)
+                && self
+                    .index
+                    .block_starts
+                    .last()
+                    .is_some_and(|&start| u32::from(self.out.defs[def].range.start()) < start))
+    }
+
+    /// The declaration of this file `res` names, if it names one.
+    fn own_def(&self, res: Resolution) -> Option<DefId> {
+        match res {
+            Resolution::Local(def) => Some(def),
+            Resolution::Item(id) => {
+                let local = id.index().checked_sub(self.item_base as usize)?;
+                self.out.items.get(local).and_then(ExportedItem::def)
+            }
+            _ => None,
+        }
     }
 
     /// Whether `res` names something FCS may leave unresolved at this site
