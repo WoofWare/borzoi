@@ -459,6 +459,11 @@ fn rows() -> Vec<Row> {
             "let res =\n    builder {\n        let k = a\n        k = b\n    }\n",
         ),
         row_after(
+            "StmtExpr: e : t bare after a let in a list",
+            PRELUDE,
+            "let l : int list =\n    [ let k = 0\n      k : int ]\n",
+        ),
+        row_after(
             "StmtExpr: e : t bare after a let in a builder",
             PRELUDE,
             "let res =\n    builder {\n        let k = e\n        k : obj\n    }\n",
@@ -899,6 +904,13 @@ fn rows() -> Vec<Row> {
             PRELUDE,
             &format!(
                 "let res =\n    builder {{\n        ({in_builder})\n        return e\n    }}\n"
+            ),
+        ));
+        rows.push(row_after(
+            &format!("needs_parentheses: {form} between a let! and a return in a builder"),
+            PRELUDE,
+            &format!(
+                "let res =\n    builder {{\n        let! k = e\n        ({in_builder})\n        return e\n    }}\n"
             ),
         ));
         rows.push(row_after(

@@ -3876,7 +3876,9 @@ fn defn_admitted(typars: &[borzoi_print::names::TyparName], repr: &TypeRepr) -> 
 /// Whether F# reads `e` as an expression statement in a body of context `K`
 /// at `V` as the printer writes it: one that needs parentheses there
 /// ([`borzoi_print::tree::needs_parentheses`]) only where the context takes
-/// them (FS0792 in a builder, FS0793 in a list before F# 4.7).
+/// them (FS0792 in a builder, FS0793 in a list before F# 4.7). A builder
+/// takes them between a `let!` and a last `return` from F# 5.0, which the
+/// rule leaves out too.
 fn statement_fits<V: Version, K: Context>(e: &Expr<V>) -> bool {
     !borzoi_print::tree::needs_parentheses::<V, K>(e) || K::ParenExpr::<V>::WITNESS.is_some()
 }

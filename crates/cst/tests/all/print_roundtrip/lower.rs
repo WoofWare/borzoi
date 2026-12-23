@@ -1036,9 +1036,9 @@ fn list_body<V: Version>(e: &NormalisedExpr) -> L<ListBody<V>> {
             Vec1::from_vec(elements).ok_or(Decline("list: no elements"))?,
         ));
     }
-    Ok(ListBody::Comp(ListComp::new(comp(e)?).map_err(|_| {
-        Decline("list: a literal with an `if` before implicit yields")
-    })?))
+    Ok(ListBody::Comp(
+        ListComp::new(comp(e)?).map_err(|_| Decline("list: a literal's elements"))?,
+    ))
 }
 
 /// Whether F# reads `e`, a list body's statement, as a literal's element
@@ -1251,7 +1251,7 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
         other if K::BRACED && binds_into(other) => return decline("comp: into"),
         other => Stmt::Expr(
             StmtExpr::new(expr(other)?)
-                .map_err(|_| Decline("comp: statement-shaped expression in parentheses"))?,
+                .map_err(|_| Decline("comp: `a = b` or `e : t` in parentheses"))?,
         ),
     })
 }

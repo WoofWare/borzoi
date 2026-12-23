@@ -27,7 +27,7 @@ use borzoi_print::tree::{
     AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr, Float64,
     ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody,
     ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleDecl, Pat, Range, Stmt, StmtExpr,
-    Type, UseBang, UseBinding, UseName,
+    Type, UseBang, UseBinding, UseName, needs_parentheses,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -179,9 +179,11 @@ fn simple<V: Version, K: Context>() -> Vec<Stmt<V, K>> {
         },
         Expr::OpValue(Operator::new("*").expect("an operator")),
     ];
+    // Printed in parentheses, which a builder refuses (FS0792) and a list
+    // before F# 4.7 (FS0793): the table leaves them out there.
     for e in parenthesised {
-        if let Ok(paren) = StmtExpr::new(e) {
-            out.push(Stmt::Expr(paren));
+        if !needs_parentheses::<V, K>(&e) || K::ParenExpr::<V>::WITNESS.is_some() {
+            out.push(Stmt::Expr(StmtExpr::new(e).expect("an `if` and `( * )`")));
         }
     }
     if let Some(gate) = K::Bang::WITNESS {
@@ -372,6 +374,7 @@ fn table<V: Version>() -> Vec<ImplFile<V>> {
     }
     let mut lists: Vec<ListBody<V>> = nestings::<V, InCollection>()
         .into_iter()
+        .filter(|c| !refused_before_implicit_yields(c))
         .filter_map(|c| ListComp::new(c).ok())
         .map(ListBody::Comp)
         .collect();
@@ -422,6 +425,7 @@ fn collections_before_a_sign<V: Version>() -> Vec<ImplFile<V>> {
     let mut files = Vec::new();
     let lists = nestings_before_a_sign::<V, InCollection>()
         .into_iter()
+        .filter(|c| !refused_before_implicit_yields(c))
         .filter_map(|c| ListComp::new(c).ok())
         .map(ListBody::Comp);
     for body in lists {
@@ -439,34 +443,82 @@ fn table_before_a_sign<V: Version>() -> Vec<ImplFile<V>> {
     files
 }
 
-/// Whether F# reads `comp` as a literal's elements whatever the version:
-/// every statement an expression other than a bare `do`, and no binding.
-fn is_elements<V: Version>(comp: &Comp<V, InCollection>) -> bool {
-    let element =
-        |s: &Stmt<V, InCollection>| matches!(s, Stmt::Expr(e) if !matches!(e.expr(), Expr::Do(_)));
+/// Whether F# at `V`, before implicit yields (F# 4.7), reads `comp` as a
+/// literal's elements and refuses it (FS0035): no binding, and every
+/// statement an expression other than a bare `do`, or an `if` that yields
+/// nothing, one statement at least an `if` (FCS's
+/// `IsSimpleSemicolonSequenceElement` and `YieldFree` of that era). The
+/// table leaves such bodies out of the lists it requires F# to accept.
+fn refused_before_implicit_yields<V: Version>(comp: &Comp<V, InCollection>) -> bool {
+    if V::ImplicitYield::WITNESS.is_some() {
+        return false;
+    }
+    let simple = |s: &Stmt<V, InCollection>| match s {
+        Stmt::Expr(e) => !matches!(e.expr(), Expr::Do(_)),
+        Stmt::IfThenElse { .. } => yield_free_stmt(s),
+        _ => false,
+    };
+    let is_if = |s: &Stmt<V, InCollection>| matches!(s, Stmt::IfThenElse { .. });
     comp.init
         .iter()
-        .all(|item| matches!(item, CompItem::Stmt(s) if element(s)))
-        && element(&comp.last)
+        .all(|item| matches!(item, CompItem::Stmt(s) if simple(s)))
+        && simple(&comp.last)
+        && (is_if(&comp.last)
+            || comp
+                .init
+                .iter()
+                .any(|item| matches!(item, CompItem::Stmt(s) if is_if(s))))
 }
 
-/// The table's comprehensions that [`ListComp::new`] refuses at `V` for any
-/// reason but being a literal's elements, printed unchecked: F#'s checker
-/// must reject each.
+/// Whether `comp` has no `yield`, as F# before implicit yields reckoned it,
+/// which counts `yield!` and a bare `do` as yielding.
+fn yield_free<V: Version, K: Context>(comp: &Comp<V, K>) -> bool {
+    comp.init.iter().all(|item| match item {
+        CompItem::Stmt(s) => yield_free_stmt(s),
+        _ => true,
+    }) && yield_free_stmt(&comp.last)
+}
+
+fn yield_free_stmt<V: Version, K: Context>(s: &Stmt<V, K>) -> bool {
+    let clauses = |cs: &Vec1<CompClause<V, K>>| cs.as_slice().iter().all(|c| yield_free(&c.body));
+    match s {
+        Stmt::Yield(_) | Stmt::YieldFrom(_) => false,
+        Stmt::Expr(e) => !matches!(e.expr(), Expr::Do(_)),
+        Stmt::DoBang { .. } | Stmt::Return { .. } | Stmt::ReturnFrom { .. } => true,
+        Stmt::IfThenElse {
+            then_branch,
+            else_branch,
+            ..
+        } => yield_free(then_branch) && else_branch.as_deref().is_none_or(yield_free),
+        Stmt::Match { clauses: cs, .. } | Stmt::MatchBang { clauses: cs, .. } => clauses(cs),
+        Stmt::While { body, .. }
+        | Stmt::WhileBang { body, .. }
+        | Stmt::For { body, .. }
+        | Stmt::ForEach { body, .. }
+        | Stmt::TryFinally { body, .. } => yield_free(body),
+        Stmt::TryWith {
+            body, clauses: cs, ..
+        } => yield_free(body) && clauses(cs),
+    }
+}
+
+/// The table's comprehensions it leaves out at `V`
+/// ([`refused_before_implicit_yields`]), printed: F#'s checker must reject
+/// each.
 fn refused_lists<V: Version>() -> Vec<ImplFile<V>> {
     nestings::<V, InCollection>()
         .into_iter()
-        .filter(|c| ListComp::new(c.clone()).is_err() && !is_elements(c))
+        .filter(refused_before_implicit_yields)
         .map(|c| {
             file(Expr::List(Some(Box::new(ListBody::Comp(
-                ListComp::unchecked(c),
+                ListComp::new(c).expect("a comprehension"),
             )))))
         })
         .collect()
 }
 
 /// What FCS's checker at `V` rejects in the table, and what it accepts of
-/// what the table's types refuse, if anything.
+/// what the table leaves out, if anything.
 fn statement_check_failures<V: Version>() -> Option<String> {
     let files = table::<V>();
     let failures = check_failures(&files, V::LANGUAGE);
@@ -490,7 +542,7 @@ fn statement_check_failures<V: Version>() -> Option<String> {
             .map(print_impl_file)
             .collect();
         report.push(format!(
-            "FCS's checker at {} accepts {} of the {} list bodies the types refuse, such as:\n{}",
+            "FCS's checker at {} accepts {} of the {} list bodies the table leaves out, such as:\n{}",
             V::LANGUAGE,
             refused.len() - rejected,
             refused.len(),
@@ -503,7 +555,7 @@ fn statement_check_failures<V: Version>() -> Option<String> {
 #[test]
 fn every_statement_checks_at_every_version() {
     // F# 4.6 refuses a list body of expressions and yield-free `if`s, so the
-    // check that F# refuses what the types refuse has cases there.
+    // check that F# refuses what the table leaves out has cases there.
     assert!(!refused_lists::<V4_6>().is_empty());
     let failures: Vec<String> = [
         statement_check_failures::<V4_6>(),
@@ -786,8 +838,9 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
     out
 }
 
-/// Each expression form as an expression statement, where `K` at `V` takes
-/// it, before another statement and last.
+/// Each expression form as an expression statement, where the tree takes it
+/// in `K` at `V`, before another statement and last. Those printed in
+/// parentheses the checker may refuse; this reads only the parse.
 fn expression_statements<V: Version, K: Context>() -> Vec<Comp<V, K>> {
     expression_forms::<V>()
         .into_iter()
@@ -834,7 +887,7 @@ fn every_expression_is_a_statement<V: Version>() -> Vec<String> {
 }
 
 #[test]
-fn every_expression_form_is_a_statement_where_the_types_allow() {
+fn every_expression_form_is_a_statement_where_the_tree_takes_it() {
     let mut failures = every_expression_is_a_statement::<V4_6>();
     failures.extend(every_expression_is_a_statement::<V4_7>());
     failures.extend(every_expression_is_a_statement::<Preview>());
