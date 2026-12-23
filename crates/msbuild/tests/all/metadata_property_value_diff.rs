@@ -1,8 +1,8 @@
 //! Hostile property values read by item metadata, held to the compile-order
 //! oracle.
 //!
-//! The no-throw grammar of metadata text (`rejection::metadata_cannot_throw`)
-//! reads a property only where the walk is certain of a value holding no `@`:
+//! The no-throw grammar of metadata text reads a property only where the walk
+//! is certain of a value holding no `@`:
 //! MSBuild expands a metadatum's item lists after its properties, in the text
 //! they expanded to, so a value may form an item list alone or with the text
 //! around its read. This sweep draws every hostile property value

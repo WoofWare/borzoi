@@ -112,8 +112,6 @@ use roxmltree::Node;
 
 use crate::document::attribute;
 
-use crate::RejectionCause;
-
 use super::condition;
 use super::dotnet_io;
 use super::observed;
@@ -122,7 +120,6 @@ use super::properties::trust::{
     OpacityCause, PropertyProvenance, RefusedOutcome, StaleOutcome, TaintOutcome, UnpinnedOutcome,
     UnpinnedRoot,
 };
-use super::rejection;
 use super::{
     CurrentFile, State, StructuralCompileItemUncertainty, canonicalise_or_normalise,
     condition_exists, condition_has_exists_for_property, import_dedup_key, import_open_path,
@@ -449,31 +446,6 @@ pub(super) fn visit_point(
     let named = named_file(state, kind.path_name(), current_file_dir);
     let condition = attribute(node, "Condition").unwrap_or_default();
     let guarded = condition::requires_exists(&condition, &|arg| is_the_path(arg, kind));
-    // MSBuild may make the import, and fails the evaluation if what the path
-    // names does not load (#820). What the walk's opacity alone leaves in
-    // doubt is the doubt of the content it could not see (`rejection`).
-    let path_name = kind.path_name();
-    // A `\` in the path that MSBuild's Unix path adjustment may keep names a
-    // file `point_path` need not, which `Exists` (reading every `\` as `/`)
-    // does not guard.
-    let settles = point_path_settles(state, path_name);
-    let certain = rejection::certain_but_for_opacity(state, path_name)
-        && names_one_file(state, path_name)
-        && settles;
-    let path = point_path(state, path_name, current_file_dir);
-    if !rejection::ruled_out_but_for_opacity(node, current_file_dir, state)
-        && let Some(why) =
-            rejection::may_load_nothing_at(state, path.as_deref(), certain, guarded && settles)
-    {
-        state.note_possible_rejection(
-            RejectionCause::Import {
-                project: kind.project(),
-                gate_undecided: true,
-                why,
-            },
-            node.range(),
-        );
-    }
     fallback(kind, named, guarded, state);
     Visit::Settled
 }
@@ -824,26 +796,6 @@ fn names_one_file(state: &State<'_>, path_name: &str) -> bool {
         .is_none_or(|value| !value.as_escaped().contains(';') && !value.is_filespec_wildcard())
 }
 
-/// Whether [`point_path`], which reads every `\` as `/`, names the file an
-/// import of the path property opens ([`super::adjustment_settles`]).
-fn point_path_settles(state: &State<'_>, path_name: &str) -> bool {
-    // Only the value's shape is read here; its trust is the caller's.
-    state
-        .lookup
-        .get_ignoring_trust(path_name)
-        .is_none_or(|value| {
-            let mut rewrites = None;
-            value.split_list().all(|segment| {
-                super::adjustment_settles(
-                    value.as_escaped(),
-                    &segment,
-                    &mut rewrites,
-                    state.observer,
-                )
-            })
-        })
-}
-
 /// [`point_path`], if `Exists()` of it is true: what a point guarded by that
 /// `Exists` imports.
 fn named_file(state: &State<'_>, path_name: &str, dir: &Path) -> Option<PathBuf> {
@@ -857,7 +809,6 @@ fn named_file(state: &State<'_>, path_name: &str, dir: &Path) -> Option<PathBuf>
 pub(super) fn is_certain(state: &State<'_>, name: &str) -> bool {
     state.trust_of(name).is_certain()
         && (state.lookup.is_bound(name) || state.undefined_read_is_exact(name))
-        && !state.speculatively_unheld(name)
 }
 
 /// Whether `condition` decides the same way whatever the names the walk is

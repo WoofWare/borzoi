@@ -230,7 +230,7 @@ impl Reject {
         Judgement::of(None, throws, true)
     }
 
-    /// What the walk's rejection judgement ([`may_throw_on_held`]) makes of a
+    /// What the judgement makes of a
     /// leaf that fails on a value the walk holds and MSBuild need not hold
     /// (`""` for a write the walk refused to compute, or a reserved name it
     /// does not seed). A leaf of a type that rejects that value (a relational
@@ -543,10 +543,8 @@ impl Judgement {
 /// Leaves are judged one at a time, so a contradiction spread across leaves
 /// (`'$(U)' == 'a' And '$(U)' != 'a'`) is unknown. That only ever declines.
 ///
-/// The walk calls [`decide_without`], [`throws_whatever`] and
-/// [`may_throw_on_held`], which answer one question each and walk no further
-/// than it needs; this, the whole judgement the first two and `may_throw`
-/// are held to, is for tests.
+/// The walk calls [`decide_without`], which answers one question and walks
+/// no further than it needs; this, the whole judgement, is for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub fn judge(
     source: &str,
@@ -569,7 +567,7 @@ pub fn judge(
 
 /// How far [`judge_expr`] walks a condition.
 #[derive(Clone, Copy)]
-enum Walk<'a> {
+enum Walk {
     /// To the operand that ends each chain, judging whether MSBuild throws.
     #[cfg(any(test, feature = "test-support"))]
     Judge,
@@ -577,150 +575,6 @@ enum Walk<'a> {
     /// decided ([`Judgement::unevaluated`]): a caller that only decides need
     /// not evaluate, nor probe the file system for, the operands after it.
     Decide,
-    /// To the first operand of unknown value: a caller that only asks whether
-    /// MSBuild throws whatever the uncertain values hold
-    /// ([`throws_whatever`]) settles for no further.
-    Certainty,
-    /// To the first operand MSBuild may throw on: a caller that only asks
-    /// whether it may throw (`may_throw`, [`may_throw_on_held`]) need go no
-    /// further. Nor need it evaluate an operand that cannot throw and gates no
-    /// later one that can (`later` says whether any operand after this
-    /// subtree, in the chains around it, can throw). `on_held`, the names
-    /// whose value held MSBuild need not hold at all: a leaf that reads a name
-    /// the caller is not certain of is evaluated on the values held, its
-    /// failure judged as [`Reject::judged_on_doubted_values`] says where it
-    /// rests on such a name, rather than by its kind, and its boolean is none
-    /// of MSBuild's. `speculating`: the condition stands in content the walk
-    /// does not take ([`may_throw_on_held`]).
-    Possibility {
-        later: bool,
-        on_held: Option<&'a dyn Fn(&str) -> bool>,
-        speculating: bool,
-    },
-}
-
-/// Whether MSBuild throws evaluating `source` whatever the properties
-/// `uncertain` names hold: a [`Throws::Certainly`] of `judge`'s, found
-/// without evaluating (or probing the file system for) any operand past the
-/// first of unknown value. It may miss one `judge` finds past such an
-/// operand whose chain a later operand decides anyway; it never claims one
-/// `judge` does not.
-pub fn throws_whatever(
-    source: &str,
-    props: &PropertyMap,
-    probes: Option<Probes<'_>>,
-    site: Site,
-    uncertain: &dyn Fn(&str) -> bool,
-) -> bool {
-    let fs = Ctx {
-        probes,
-        site,
-        relative: Relative::MissForProjectText,
-    };
-    match parse_condition(source) {
-        Ok(Some(expr)) => {
-            judge_expr(&expr, props, fs, uncertain, Walk::Certainty).throws == Throws::Certainly
-        }
-        Ok(None) | Err(Reject::Unmodelled | Reject::Undecided) => false,
-        Err(Reject::Throws | Reject::Illegal) => true,
-    }
-}
-
-/// Whether MSBuild may throw evaluating `source`, the properties `uncertain`
-/// names unknown: `judge`'s throw verdict other than [`Throws::Never`],
-/// found without evaluating (or probing the file system for) any operand past
-/// the first that may throw.
-#[cfg(test)]
-pub fn may_throw(
-    source: &str,
-    props: &PropertyMap,
-    probes: Option<Probes<'_>>,
-    site: Site,
-    uncertain: &dyn Fn(&str) -> bool,
-) -> bool {
-    let fs = Ctx {
-        probes,
-        site,
-        relative: Relative::MissForProjectText,
-    };
-    may_throw_walked(source, props, fs, uncertain, None, false)
-}
-
-/// Whether MSBuild may throw evaluating `source` on the values `props`
-/// holds, where `doubted` names the names whose value held MSBuild need not
-/// hold at all: the rejection judgement's Possible site. MSBuild may hold
-/// every other value held, so a leaf that throws on those may throw. So may
-/// one that calls what we do not model, whatever it reads: we know nothing of
-/// what such a function does on any value (`'$(B.Contains(null))'` throws on
-/// every `B`, #1352). A leaf whose failing operand reads a doubted name
-/// otherwise throws on what it holds only by type
-/// ([`Reject::judged_on_doubted_values`], `failing_operand_is_doubted`):
-/// whether a function we model throws on MSBuild's value is the judgement
-/// over the values a name may hold (#1009's second stage, #1201). A
-/// condition wholly outside the grammar we parse claims nothing (#1095).
-///
-/// `speculating`: the condition stands in content the walk does not take,
-/// where a name that content writes holds a value from before it, which may
-/// not be MSBuild's on that path. There the caller doubts no name, and a leaf
-/// whose boolean is unknown on the values held, beside a name it is not
-/// certain of, may throw: what a value tried for one name does beside another
-/// that sits at a value the path may have replaced proves nothing, and trying
-/// values there is not monotone in which names such content leaves unknown
-/// (#1164). Where no operand of such a leaf can throw, this declines (#1208).
-pub fn may_throw_on_held(
-    source: &str,
-    props: &PropertyMap,
-    probes: Option<Probes<'_>>,
-    site: Site,
-    unsure: &dyn Fn(&str) -> bool,
-    doubted: &dyn Fn(&str) -> bool,
-    speculating: bool,
-) -> bool {
-    let fs = Ctx {
-        probes,
-        site,
-        relative: Relative::MissForProjectText,
-    };
-    may_throw_walked(source, props, fs, unsure, Some(doubted), speculating)
-}
-
-/// `may_throw` or [`may_throw_on_held`], as `on_held` says.
-fn may_throw_walked(
-    source: &str,
-    props: &PropertyMap,
-    fs: Ctx<'_>,
-    uncertain: &dyn Fn(&str) -> bool,
-    on_held: Option<&dyn Fn(&str) -> bool>,
-    speculating: bool,
-) -> bool {
-    match parse_condition(source) {
-        Ok(Some(expr)) => {
-            judge_expr(
-                &expr,
-                props,
-                fs,
-                uncertain,
-                Walk::Possibility {
-                    later: false,
-                    on_held,
-                    speculating,
-                },
-            )
-            .throws
-                != Throws::Never
-        }
-        Ok(None) | Err(Reject::Undecided) => false,
-        // A condition outside the grammar we parse, whole: an item list or
-        // metadata reference, an item function, syntax MSBuild takes that we
-        // do not. The rejection judgement claims nothing of it, as of a
-        // condition legal on the values held: the SDK's own item-pass
-        // conditions are of it (`Regex::IsMatch(%(Identity), …)` on a
-        // metadatum, `'@(…)' == ''` on a group), MSBuild evaluates them
-        // without throwing, and a model of what they expand to is what tells
-        // the two apart (#1095).
-        Err(Reject::Unmodelled) => on_held.is_none(),
-        Err(Reject::Throws | Reject::Illegal) => true,
-    }
 }
 
 /// `judge` of a parsed condition, walked as `walk` says.
@@ -729,7 +583,7 @@ fn judge_expr(
     props: &PropertyMap,
     fs: Ctx<'_>,
     uncertain: &dyn Fn(&str) -> bool,
-    walk: Walk<'_>,
+    walk: Walk,
 ) -> Judgement {
     match expr {
         BoolExpr::Not(inner) => {
@@ -754,21 +608,7 @@ fn judge_expr(
             leaf_implicit_references(expr, &mut implicit);
             let explicit_doubt = references.iter().any(|name| uncertain(name));
             let implicit_doubt = implicit.iter().any(|name| uncertain(name));
-            let doubted = match walk {
-                Walk::Possibility {
-                    on_held: Some(doubted),
-                    ..
-                } => Some(doubted),
-                _ => None,
-            };
-            let speculating = matches!(
-                walk,
-                Walk::Possibility {
-                    speculating: true,
-                    ..
-                }
-            );
-            if doubted.is_none() {
+            {
                 if explicit_doubt {
                     // A certain value that may complete an item or metadata
                     // expression beside an uncertain one (`$(U)$(V)` with
@@ -798,9 +638,7 @@ fn judge_expr(
             // The undefined names are the caller's to report from its own
             // `evaluate`; this evaluation only judges.
             let mut undefined = Vec::new();
-            // On held values, the names whose value held MSBuild need not
-            // hold at all; a failure resting on one is judged apart.
-            let doubted: &dyn Fn(&str) -> bool = doubted.unwrap_or(uncertain);
+            let doubted = uncertain;
             let reads_doubted = references.iter().chain(&implicit).any(|name| doubted(name));
             match eval_bool(expr, props, fs, &mut undefined) {
                 // On a value held of a name the caller is not certain of, the
@@ -821,12 +659,6 @@ fn judge_expr(
                     Judgement::of(None, throws, false)
                 }
                 Ok(value) => Judgement::of(Some(value), Throws::Never, false),
-                // In content the walk does not take, a boolean unknown on the
-                // values held beside a name the caller is not certain of may
-                // be a throw on MSBuild's value ([`may_throw_on_held`]).
-                Err(Reject::Undecided) if speculating && (explicit_doubt || implicit_doubt) => {
-                    Judgement::of(None, Throws::Maybe, true)
-                }
                 Err(reject) if reads_doubted => match doubted_failures(expr, props, fs, doubted) {
                     None => reject.judged(),
                     Some(_) if throws_whatever_they_return(expr, props, fs, doubted) => {
@@ -1089,34 +921,6 @@ fn strike(text: &str, spans: &[Range<usize>], value: &str) -> String {
     out
 }
 
-/// Whether MSBuild throws evaluating `expression`, one `$(…)` of a text that
-/// throws on the values `props` holds, whatever the expressions in it that
-/// read a name `unheld` names return: with each of them in turn returning each
-/// value of [`RETURNED`], it still throws, on what it read of the other names
-/// (`VersionLessThan($(A), $(X))` with `A` holding `true`, whatever `X` is).
-/// The text's counterpart of [`throws_whatever_they_return`].
-pub(crate) fn expression_throws_whatever_they_return(
-    expression: &str,
-    props: &PropertyMap,
-    observer: Option<&Observer>,
-    unheld: &dyn Fn(&str) -> bool,
-) -> bool {
-    let inner = uncertain_spans(expression, unheld);
-    if inner.is_empty() {
-        return false;
-    }
-    RETURNED.iter().all(|value| {
-        let struck = strike(expression, &inner, value);
-        let (_, issues) = match observer {
-            Some(observer) => substitute_with_fs(&struck, props, observer),
-            None => substitute(&struck, props),
-        };
-        issues.iter().any(|issue| {
-            matches!(issue, Issue::Throws { reads, .. } if !reads.iter().any(|name| unheld(name)))
-        })
-    })
-}
-
 /// Whether MSBuild throws evaluating the leaf `expr`, or may, whatever the
 /// expressions in it that read a name `uncertain` names return: with each of
 /// them in turn returning each value of [`RETURNED`], the leaf has no boolean
@@ -1185,39 +989,13 @@ fn judge_chain(
     props: &PropertyMap,
     fs: Ctx<'_>,
     uncertain: &dyn Fn(&str) -> bool,
-    walk: Walk<'_>,
+    walk: Walk,
 ) -> Judgement {
     let mut throws = Throws::Never;
     let mut reached_for_certain = true;
     let mut unknown = false;
     let mut unevaluated = false;
-    // For the possible-throw walk: the last operand of this chain that can
-    // throw, found once.
-    let last_throwing = match walk {
-        Walk::Possibility { .. } => operands.iter().rposition(may_throw_somewhere),
-        _ => None,
-    };
-    for (index, operand) in operands.iter().enumerate() {
-        let walk = match walk {
-            Walk::Possibility {
-                later,
-                on_held,
-                speculating,
-            } => {
-                let later = later || last_throwing.is_some_and(|last| last > index);
-                if !later && last_throwing != Some(index) {
-                    // Nothing from here on can throw, nor be reached by
-                    // anything that can.
-                    return Judgement::of(None, throws, unevaluated);
-                }
-                Walk::Possibility {
-                    later,
-                    on_held,
-                    speculating,
-                }
-            }
-            other => other,
-        };
+    for operand in operands {
         let judged = judge_expr(operand, props, fs, uncertain, walk);
         unevaluated |= judged.unevaluated;
         if matches!(walk, Walk::Decide) && unevaluated {
@@ -1231,17 +1009,11 @@ fn judge_chain(
             };
         }
         throws = throws.max(judged.throws);
-        if matches!(walk, Walk::Possibility { .. }) && throws != Throws::Never {
-            return Judgement::of(None, throws, unevaluated);
-        }
         match judged.value {
             Some(value) if value == absorbing => {
                 return Judgement::of(Some(absorbing), throws, unevaluated);
             }
             Some(_) => {}
-            None if matches!(walk, Walk::Certainty) => {
-                return Judgement::of(None, throws.max(Throws::Maybe), unevaluated);
-            }
             None => {
                 unknown = true;
                 reached_for_certain = false;
@@ -1249,56 +1021,6 @@ fn judge_chain(
         }
     }
     Judgement::of((!unknown).then_some(!absorbing), throws, unevaluated)
-}
-
-/// Whether the leaf `expr` may throw on some value of a property it mentions:
-/// a relational comparison (on an operand that is neither a number nor a
-/// version), a scalar standing as a boolean (outside the boolean vocabulary),
-/// `HasTrailingSlash` (on more than one item), a version function (on a value
-/// that is no version), and any operand that calls a property function, which
-/// may throw on its receiver or arguments. A string comparison of plain
-/// references, and `Exists` of them, throw on no value whose substitution
-/// forms no item or metadata expression (`@(`, `%(`). In an item's condition
-/// MSBuild expands one the substituted text forms, from one value or across
-/// adjacent references (`$(U)$(V)` with `@` and `(I)x`), and may throw on it,
-/// so there the claim holds only of values that form none.
-/// Whether any leaf of `expr` may throw on certain values: one of a kind that
-/// can throw on some value ([`leaf_may_throw_on_some_value`]), or one that
-/// substitutes a property, whose text may form an item or metadata
-/// expression MSBuild expands in an item's condition, and which we do not
-/// model ([`Reject::Unmodelled`]).
-fn may_throw_somewhere(expr: &BoolExpr) -> bool {
-    match expr {
-        BoolExpr::Not(inner) => may_throw_somewhere(inner),
-        BoolExpr::And(operands) | BoolExpr::Or(operands) => {
-            operands.iter().any(may_throw_somewhere)
-        }
-        // By its kind alone: a relational comparison of literals is counted as
-        // one that can throw, though it may not, since some (a path the Unix
-        // adjustment rewrites) need the file system to tell. That only costs
-        // a probe the verdict might not need.
-        leaf => leaf_may_throw_on_some_value(leaf) || leaf_substitutes(leaf),
-    }
-}
-
-/// Whether an operand of the leaf `expr` substitutes a property (`$(`).
-fn leaf_substitutes(expr: &BoolExpr) -> bool {
-    let raw = |raw: &str| raw.contains("$(");
-    let scalar = |scalar: &ScalarExpr| match scalar {
-        ScalarExpr::Bare(_) => false,
-        ScalarExpr::String(text)
-        | ScalarExpr::Property(text)
-        | ScalarExpr::SystemVersionPart { arg: text, .. } => raw(text),
-    };
-    match expr {
-        BoolExpr::True | BoolExpr::False => false,
-        BoolExpr::Exists(text)
-        | BoolExpr::HasTrailingSlash(text)
-        | BoolExpr::MsbuildVersionFunction(text) => raw(text),
-        BoolExpr::CoerceBool(value) => scalar(value),
-        BoolExpr::Compare { lhs, rhs, .. } => scalar(lhs) || scalar(rhs),
-        BoolExpr::Not(_) | BoolExpr::And(_) | BoolExpr::Or(_) => true,
-    }
 }
 
 fn leaf_may_throw_on_some_value(expr: &BoolExpr) -> bool {
@@ -5529,21 +5251,6 @@ mod decide_without_props {
                 is
             });
             JUDGED.fetch_add(1, Ordering::Relaxed);
-            // The possibility-only walk agrees with the full judgement, and
-            // the certainty-only walk claims a certain throw only where the
-            // full judgement does.
-            prop_assert_eq!(
-                may_throw(&source, &base, None, crate::condition::Site::ItemPass, &is_untrusted),
-                judged.throws != Throws::Never,
-                "{}",
-                source
-            );
-            prop_assert!(
-                !throws_whatever(&source, &base, None, crate::condition::Site::ItemPass, &is_untrusted)
-                    || judged.throws == Throws::Certainly,
-                "{}",
-                source
-            );
             let (mut threw, mut held) = (false, false);
             for u in std::iter::once(None).chain(VALUES.iter().copied().map(Some)) {
                 for v in std::iter::once(None).chain(VALUES.iter().copied().map(Some)) {

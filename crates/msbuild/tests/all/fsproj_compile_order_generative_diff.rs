@@ -1035,9 +1035,9 @@ const CORNERS: &[(&str, Commits)] = &[
 ];
 
 /// A metadatum's text in [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]:
-/// its spelling, whether it lies in the no-throw grammar
-/// (`rejection::metadata_cannot_throw`) as the walk reads it (a text it does
-/// not read as MSBuild does is outside), and whether MSBuild throws
+/// its spelling, whether it lies in the no-throw grammar of metadata text
+/// (a text the walk does not read as MSBuild does is outside), and whether
+/// MSBuild throws
 /// evaluating it on the grid's items, whose identities are four characters
 /// long, and properties ([`METADATA_PROPERTIES`]).
 struct MetadataText {
