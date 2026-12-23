@@ -41,8 +41,8 @@ use borzoi_sema::test_support::inference_demand::{
 };
 use borzoi_sema::test_support::{
     AssemblyDecl, assembly_answer_agrees, assembly_full_name_agrees, assembly_names_agree,
-    assembly_resolution_decl, certified_expected as certified_structural, kind_admits,
-    logical_full_name,
+    assembly_names_type, assembly_resolution_decl, canonical_assembly,
+    certified_expected as certified_structural, kind_admits, logical_full_name,
 };
 use borzoi_sema::{
     AssemblyEnv, DeclineCause, DeclineTier, Def, DeferredReason, InferredFile, InferredProject,
@@ -1940,13 +1940,13 @@ pub struct Comparison {
     /// deferral, which is to say it makes no claim about a go-to-definition
     /// target it serves, and stays green however wrong that target is.
     ///
-    /// It reads **1** on the pinned corpus (2026-10-07), and that is a
-    /// measurement rather than a defect: nearly every member answer inference
-    /// commits there is one the resolver committed too
-    /// (`Object.ReferenceEquals`, graded already), so almost nothing is
-    /// answered by inference alone. The fixtures in
-    /// `project_resolution.rs` are what exercise the grading meanwhile.
+    /// It counts a property read and an overloaded call alike;
+    /// [`overloaded_calls`](Self::overloaded_calls) says how many of the
+    /// assembly-graded uses name an overloaded method.
     pub member_commits_compared: usize,
+    /// The assembly-graded uses that name an overloaded method, by how each
+    /// was answered. See [`OverloadedCalls`].
+    pub overloaded_calls: OverloadedCalls,
     pub skipped_uses: SkippedUses,
     /// Our *defining* occurrences at ranges FCS reports nothing about. The
     /// forward direction does not grade FCS's definitions either, and silence
@@ -2005,6 +2005,244 @@ pub struct ComparedFile {
     pub records: usize,
     /// Of those, the defining occurrences ([`SetAside::Definition`]).
     pub definitions: usize,
+}
+
+/// How the oracle uses graded against an assembly that name an **overloaded
+/// method** were answered.
+///
+/// A use names an overloaded method when FCS reports it as a member (not a
+/// constructor) of a declaring entity the served env holds (in the use's
+/// assembly or, when the outermost type of its path is not generic, one that
+/// forwards it), and that entity declares two or more methods of the used
+/// name with the use's staticness: its own methods, by IL name or
+/// `[<CompiledName>]`'s F# one, not those it inherits. The oracle does not say which staticness the
+/// use has, so a name with methods of both staticnesses counts as overloaded
+/// only when each has two or more; a property, field or event of the name
+/// with no method of it is not overloaded. When one has two or more and the
+/// other one, when the entity declares no member of the name, a method of it
+/// that is not public, or an extension member (an F# one the projection marks
+/// as, or possibly as, one, or a method marked `[Extension]`), or when the projection dropped a member of the name, the
+/// use is counted as [`undetermined`](Self::undetermined).
+///
+/// [`matched`](Self::matched) is not "the right overload":
+/// [`assembly_answer_agrees`] compares assembly, full name and declaring
+/// path, with no parameter signature, so a wrong overload of the right name
+/// is graded as a match.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct OverloadedCalls {
+    pub matched: usize,
+    pub declined: usize,
+    pub diverged: usize,
+    /// Member uses whose declaring entity the served env does not hold as one
+    /// entity of the use's assembly, counted neither as overloaded nor as
+    /// not. A generic type FCS names through a facade that forwards it (a
+    /// `ResizeArray` FSharp.Core names through `netstandard`) lands here:
+    /// a forwarder is asked only of a non-generic outermost type.
+    pub declaring_not_found: usize,
+    /// Member uses whose method group is not known: see the type's
+    /// documentation.
+    pub undetermined: usize,
+}
+
+impl OverloadedCalls {
+    /// The uses that name an overloaded method.
+    pub fn overloaded(&self) -> usize {
+        self.matched + self.declined + self.diverged
+    }
+
+    fn add_assign(&mut self, other: &OverloadedCalls) {
+        self.matched += other.matched;
+        self.declined += other.declined;
+        self.diverged += other.diverged;
+        self.declaring_not_found += other.declaring_not_found;
+        self.undetermined += other.undetermined;
+    }
+
+    /// Count `u`, graded with `outcome`, if it is an assembly-graded member
+    /// use.
+    fn observe(&mut self, groups: &MethodGroups<'_>, u: &ProjectUse, outcome: &ItemOutcome) {
+        let answered = match outcome {
+            ItemOutcome::Match(Graded::Assembly, _) => &mut self.matched,
+            ItemOutcome::Deferral {
+                graded: Graded::Assembly,
+                ..
+            } => &mut self.declined,
+            ItemOutcome::Divergence(Graded::Assembly) => &mut self.diverged,
+            _ => return,
+        };
+        match groups.of(u) {
+            Some(MethodGroup::Overloaded) => *answered += 1,
+            Some(MethodGroup::DeclaringNotFound) => self.declaring_not_found += 1,
+            Some(MethodGroup::Undetermined) => self.undetermined += 1,
+            Some(MethodGroup::NotOverloaded) | None => {}
+        }
+    }
+}
+
+/// What the served env says of the methods a member use's name could bind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MethodGroup {
+    /// Two or more methods of the name with each staticness that has any.
+    Overloaded,
+    /// At most one method of the name with each staticness.
+    NotOverloaded,
+    /// Two or more with one staticness and one with the other; no member of
+    /// the name, a method of it that is not public, or an extension member
+    /// of it; or a member of the name the projection dropped.
+    Undetermined,
+    /// The served env holds no single entity of the use's assembly at its
+    /// declaring path.
+    DeclaringNotFound,
+}
+
+/// The served env's entities, found by FCS's structural path.
+///
+/// The path is in the compiled-name domain: each segment's IL name (with the
+/// `` `n `` suffix ECMA-335 adds for the type parameters the segment
+/// introduces) and its generic-parameter count, in the namespace the
+/// outermost sits in. So an entity is matched by its IL name
+/// ([`borzoi_assembly::Entity::name`]) and arity, as `assembly_answer_agrees`
+/// matches it, not by the F# source name the env's own lookups prefer
+/// (`List`, where the path says `ListModule`).
+struct MethodGroups<'e> {
+    env: &'e AssemblyEnv,
+    /// Top-level entities by namespace, IL name and generic arity.
+    top_level: HashMap<(Vec<String>, String, usize), Vec<borzoi_sema::EntityHandle>>,
+}
+
+impl<'e> MethodGroups<'e> {
+    fn new(env: &'e AssemblyEnv) -> Self {
+        let mut top_level: HashMap<_, Vec<_>> = HashMap::new();
+        for &handle in env.top_level_handles() {
+            let entity = env.entity(handle);
+            top_level
+                .entry((
+                    entity.namespace.clone(),
+                    entity.name.clone(),
+                    entity.generic_parameters.len(),
+                ))
+                .or_default()
+                .push(handle);
+        }
+        MethodGroups { env, top_level }
+    }
+
+    /// The [`MethodGroup`] of `u`, a use FCS reports as a member, not a
+    /// constructor, of a declaring entity; `None` for any other use.
+    fn of(&self, u: &ProjectUse) -> Option<MethodGroup> {
+        if u.symbol_kind.as_deref() != Some("member") || u.is_constructor {
+            return None;
+        }
+        let declaring = u.declaring.as_ref()?;
+        let name = u.logical_name.as_deref().unwrap_or(&u.name);
+        let Some(entity) = self.declaring_entity(declaring, u.assembly.as_deref()) else {
+            return Some(MethodGroup::DeclaringNotFound);
+        };
+        let entity = self.env.entity(entity);
+        if entity.skipped_members.iter().any(|m| m.name == name) {
+            return Some(MethodGroup::Undetermined);
+        }
+        // A method is named by its IL name or, where `[<CompiledName>]`
+        // renamed it, its F# one (FCS's logical name).
+        let methods: Vec<&borzoi_assembly::MethodLike> = entity
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                borzoi_assembly::Member::Method(m)
+                    if !m.is_constructor
+                        && (m.name == name || m.source_name.as_deref() == Some(name)) =>
+                {
+                    Some(m.as_ref())
+                }
+                _ => None,
+            })
+            .collect();
+        // A property, field or event of the name, and no method, is no
+        // method group.
+        let other_of_the_name = entity.members.iter().any(|member| match member {
+            borzoi_assembly::Member::Property(p) => p.name == name,
+            borzoi_assembly::Member::Field(f) => f.name == name,
+            borzoi_assembly::Member::Event(e) => e.name == name,
+            borzoi_assembly::Member::Method(_) => false,
+        });
+        if methods.is_empty() && other_of_the_name {
+            return Some(MethodGroup::NotOverloaded);
+        }
+        // Nothing of the name, a method the use's site may not see, or an
+        // extension member (an F# one the projection knows or suspects is
+        // one, or a method marked `[Extension]`), and the group is not known:
+        // FCS names an extension member by the module or class declaring it,
+        // which may extend several types with methods of one name, while the
+        // group FCS chose from is the extended type's.
+        if methods.is_empty()
+            || methods.iter().any(|m| {
+                m.access != borzoi_assembly::Access::Public
+                    || m.augmentation != borzoi_assembly::Augmentation::No
+                    || m.is_extension_method
+            })
+        {
+            return Some(MethodGroup::Undetermined);
+        }
+        let static_ = methods.iter().filter(|m| m.is_static).count();
+        let instance = methods.len() - static_;
+        let overloaded_or_none = |n: usize| n == 0 || n >= 2;
+        Some(match (instance, static_) {
+            (i, s) if i <= 1 && s <= 1 => MethodGroup::NotOverloaded,
+            (i, s) if overloaded_or_none(i) && overloaded_or_none(s) => MethodGroup::Overloaded,
+            _ => MethodGroup::Undetermined,
+        })
+    }
+
+    /// The one entity of `assembly` at `declaring`'s path, if there is one.
+    fn declaring_entity(
+        &self,
+        declaring: &DeclaringEntity,
+        assembly: Option<&str>,
+    ) -> Option<borzoi_sema::EntityHandle> {
+        let ((first, first_arity), rest) = declaring.path.split_first()?;
+        // The projection keeps an entity's IL name without the suffix that
+        // counts the type parameters it introduces.
+        let unmangled = |name: &str, delta: usize| -> String {
+            match name.rsplit_once('`') {
+                Some((head, suffix)) if suffix == delta.to_string() => head.to_string(),
+                Some(_) | None => name.to_string(),
+            }
+        };
+        // FCS names an entity by the assembly it reached it through, which
+        // may be a facade that forwards it (`netstandard` for a `string`
+        // FSharp.Core introduces), as the comparator allows. A forwarder is
+        // asked only of a non-generic outermost type
+        // (`assembly_names_type`), so a generic one FCS names through a
+        // facade is not found.
+        let assembly = assembly?;
+        let ours = |h: &&borzoi_sema::EntityHandle| {
+            canonical_assembly(&self.env.entity(**h).assembly.name) == canonical_assembly(assembly)
+                || assembly_names_type(self.env, assembly, **h)
+        };
+        let key = (
+            declaring.namespace.clone(),
+            unmangled(first, *first_arity),
+            *first_arity,
+        );
+        let mut found = self.top_level.get(&key)?.iter().filter(ours);
+        let (mut handle, None) = (*found.next()?, found.next()) else {
+            return None;
+        };
+        let mut enclosing = *first_arity;
+        for (name, arity) in rest {
+            let name = unmangled(name, arity.checked_sub(enclosing)?);
+            let mut found = self.env.children(handle).iter().filter(|&&child| {
+                let entity = self.env.entity(child);
+                entity.name == name && entity.generic_parameters.len() == *arity
+            });
+            let (next, None) = (*found.next()?, found.next()) else {
+                return None;
+            };
+            handle = next;
+            enclosing = *arity;
+        }
+        Some(handle)
+    }
 }
 
 impl Comparison {
@@ -2268,6 +2506,8 @@ pub struct CorpusSummary {
     pub attribute_commits_compared: usize,
     /// Aggregate of [`Comparison::member_commits_compared`].
     pub member_commits_compared: usize,
+    /// Aggregate of [`Comparison::overloaded_calls`].
+    pub overloaded_calls: OverloadedCalls,
     pub skipped_uses: SkippedUses,
     /// Aggregate of [`Comparison::unoracled_definitions`].
     pub unoracled_definitions: usize,
@@ -2380,6 +2620,8 @@ impl CorpusSummary {
             .add_assign(&comparison.assembly_decline_census);
         self.attribute_commits_compared += comparison.attribute_commits_compared;
         self.member_commits_compared += comparison.member_commits_compared;
+        self.overloaded_calls
+            .add_assign(&comparison.overloaded_calls);
         self.skipped_uses.add_assign(&comparison.skipped_uses);
         self.project_divergences += comparison.divergences.len();
         self.assembly_divergences += comparison.assembly_divergences.len();
@@ -2485,6 +2727,19 @@ impl CorpusSummary {
             "project-corpus-diff commits compared off the resolver's main map: {} attribute | {} \
              member",
             self.attribute_commits_compared, self.member_commits_compared
+        )
+        .expect("write String");
+        let calls = &self.overloaded_calls;
+        writeln!(
+            out,
+            "project-corpus-diff overloaded calls (assembly-graded): {} | {} matched | {} \
+             declined | {} diverged | {} declaring entity not found | {} undetermined",
+            calls.overloaded(),
+            calls.matched,
+            calls.declined,
+            calls.diverged,
+            calls.declaring_not_found,
+            calls.undetermined
         )
         .expect("write String");
         writeln!(
@@ -2613,6 +2868,7 @@ impl CorpusSummary {
                 total_considered: self.total_uses_considered(),
                 attribute_commits_compared: self.attribute_commits_compared,
                 member_commits_compared: self.member_commits_compared,
+                overloaded_calls: (&self.overloaded_calls).into(),
             },
             matches: CorpusProjectAssemblyCount {
                 project: self.project_matches,
@@ -3432,6 +3688,32 @@ struct CorpusUsesReport {
     /// See [`Comparison::member_commits_compared`] — the same, for the answers
     /// inference supplied where the resolver deferred.
     member_commits_compared: usize,
+    /// See [`Comparison::overloaded_calls`].
+    overloaded_calls: OverloadedCallsReport,
+}
+
+/// [`OverloadedCalls`] as the report and the generator summary render it.
+#[derive(Debug, Serialize)]
+struct OverloadedCallsReport {
+    overloaded: usize,
+    matched: usize,
+    declined: usize,
+    diverged: usize,
+    declaring_not_found: usize,
+    undetermined: usize,
+}
+
+impl From<&OverloadedCalls> for OverloadedCallsReport {
+    fn from(calls: &OverloadedCalls) -> Self {
+        OverloadedCallsReport {
+            overloaded: calls.overloaded(),
+            matched: calls.matched,
+            declined: calls.declined,
+            diverged: calls.diverged,
+            declaring_not_found: calls.declaring_not_found,
+            undetermined: calls.undetermined,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -3693,6 +3975,7 @@ pub fn render_generator_summary(
                 total_considered: summary.total_uses_considered(),
                 attribute_commits_compared: summary.attribute_commits_compared,
                 member_commits_compared: summary.member_commits_compared,
+                overloaded_calls: (&summary.overloaded_calls).into(),
             },
             matches: CorpusProjectAssemblyCount {
                 project: summary.project_matches,
@@ -4196,6 +4479,7 @@ pub fn summarise_inference_demand_census(path: &Path) -> Result<String, String> 
 
 pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Comparison {
     let mut comparison = Comparison::default();
+    let method_groups = MethodGroups::new(&loaded.assembly_env);
     let index_by_path: HashMap<PathBuf, usize> = loaded
         .parses
         .paths()
@@ -4302,6 +4586,9 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
                 u,
                 &mut comparison,
             );
+            comparison
+                .overloaded_calls
+                .observe(&method_groups, u, &outcome);
             comparison.record(LedgerItem {
                 file: loaded.parses.paths()[file_idx].clone(),
                 range: (u.start, u.end),
@@ -7119,6 +7406,13 @@ mod tests {
             assembly_decline_census: DeclineCensus::default(),
             attribute_commits_compared: 1,
             member_commits_compared: 2,
+            overloaded_calls: OverloadedCalls {
+                matched: 1,
+                declined: 2,
+                diverged: 0,
+                declaring_not_found: 1,
+                undetermined: 3,
+            },
             skipped_uses: SkippedUses {
                 definitions: 2,
                 zero_width: 1,
@@ -7207,6 +7501,10 @@ mod tests {
         assert!(
             report.contains("commits compared off the resolver's main map: 1 attribute | 2 member")
         );
+        assert!(report.contains(
+            "overloaded calls (assembly-graded): 3 | 1 matched | 2 declined | 0 diverged | 1 \
+             declaring entity not found | 3 undetermined"
+        ));
         assert!(report.contains("1 project | 1 assembly | 1 reverse | 3 total"));
         assert!(report.contains("project-corpus-diff discovery errors by operation:"));
         assert!(report.contains("1: read_dir"));
@@ -7240,6 +7538,17 @@ mod tests {
         assert_eq!(report["uses"]["total_considered"], 6);
         assert_eq!(report["uses"]["attribute_commits_compared"], 1);
         assert_eq!(report["uses"]["member_commits_compared"], 2);
+        assert_eq!(
+            report["uses"]["overloaded_calls"],
+            serde_json::json!({
+                "overloaded": 3,
+                "matched": 1,
+                "declined": 2,
+                "diverged": 0,
+                "declaring_not_found": 1,
+                "undetermined": 3,
+            })
+        );
         assert_eq!(report["matches"]["total"], 4);
         assert!(report["matches"].get("reverse").is_none());
         assert_eq!(report["deferrals"]["total"], 2);

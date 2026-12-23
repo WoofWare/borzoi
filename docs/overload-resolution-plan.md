@@ -390,9 +390,12 @@ justifies the work relative to the extension-gate refinement below.
   real-corpus coverage (every project references FSharp.Core), so moving it from
   *presence* to *by name* recovers more than OV-8 would; OV-9's differential is
   the instrument that makes it safe.
-- **Real-corpus sweep** — blocked on a per-file `AssemblyEnv` story (sema tests
-  run with an empty env); worth doing only after the extension gate is refined,
-  since today the real-corpus number is structurally 0 %.
+- **Real-corpus sweep** — the whole-project gate runs inference with the
+  served assembly environment and grades member answers, and its report counts
+  the assembly-graded uses that name an overloaded method, and how many of those
+  were matched, declined or diverged (`uses.overloaded_calls`,
+  `docs/continuous-measurements.md`). A match there is graded by name, not by
+  parameter signature.
 - **3.3d fold** — once OV-6 is stable and the differential is green both ways, the
   single-candidate `instance_method` wake is the degenerate case of the group
   engine; folding removes the separate path (a refactor, not a feature).
