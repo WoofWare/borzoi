@@ -88,10 +88,14 @@ pub const PUMP_STACK_BYTES: usize = 2 << 20;
 /// result, or re-raising its panic on the caller's thread.
 ///
 /// A stack overflow in `f` aborts the whole test binary: that is the failure
-/// the pumps exist to show, and it is loud, if blunt. Each case prints its path
-/// to stderr before it runs, so the last line before the abort names it.
+/// the pumps exist to show, and it is loud, if blunt. The thread is named
+/// `pump <label>`, and on macOS and Linux Rust's overflow handler writes
+/// `thread 'pump <label>' (<id>) has overflowed its stack` to the process's
+/// own stderr, which libtest does not capture, before it aborts: so the
+/// abort names its case under the default capture. An abort that is not a
+/// stack overflow (`std::process::abort()`, a failed allocation) names no
+/// case.
 pub fn on_pump_stack<T: Send + 'static>(label: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
-    eprintln!("pump: {label}");
     let handle = std::thread::Builder::new()
         .name(format!("pump {label}"))
         .stack_size(PUMP_STACK_BYTES)
@@ -653,18 +657,21 @@ mod tests {
 
     const CHILD_VAR: &str = "BORZOI_XML_PUMP_CHILD";
 
-    /// Child entry for the cases that need a process of their own: `label`
-    /// prints from a callback, and `pump` and `default` write `stack <n>`,
+    /// Child entry for the cases that need a process of their own:
+    /// `overflow` recurses without end on a pump thread, and `pump` and
+    /// `default` write `stack <n>`,
     /// the stack a pump thread or a default thread gets. Each stack is
     /// measured in a process of its own, so neither thread can be handed the
     /// other's stack once it has exited (glibc keeps the stacks of joined
     /// threads for reuse).
     #[test]
-    #[ignore = "child-process entry for the pump label and stack tests"]
+    #[ignore = "child-process entry for the pump overflow and stack tests"]
     fn child() {
         match crate::stack_probe::requested_case(CHILD_VAR).as_deref() {
             None => {}
-            Some("label") => on_pump_stack("the label", || eprintln!("the callback ran")),
+            Some("overflow") => {
+                on_pump_stack("the overflow", || recurse(0));
+            }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Some("pump") => {
                 let stack = on_pump_stack("stack", this_threads_stack_bytes);
@@ -681,23 +688,46 @@ mod tests {
         }
     }
 
-    /// What [`child`] wrote to stderr for case `case`, run in a child copy of
-    /// this test binary with `env` added to its environment and no
-    /// `RUST_MIN_STACK` inherited from this one.
-    fn run_child(case: &str, env: &[(&str, &str)]) -> String {
+    /// Recurse without end: each frame keeps a buffer the optimiser cannot
+    /// drop, and the branch it cannot see past keeps the call from becoming a
+    /// loop.
+    fn recurse(depth: u64) -> u64 {
+        let frame = std::hint::black_box([depth; 64]);
+        if std::hint::black_box(true) {
+            recurse(frame[0] + 1) + frame[63]
+        } else {
+            frame[1]
+        }
+    }
+
+    /// A child copy of this test binary running [`child`]'s case `case`, with
+    /// `env` added to its environment and no `RUST_MIN_STACK` inherited from
+    /// this one; libtest's capture is on unless `nocapture` (an inherited
+    /// `RUST_TEST_NOCAPTURE` is removed).
+    fn child_command(case: &str, env: &[(&str, &str)], nocapture: bool) -> std::process::Command {
         let mut cmd =
             std::process::Command::new(std::env::current_exe().expect("this test binary"));
         cmd.args([
             "--exact",
             "xml_pump::tests::child",
             "--ignored",
-            "--nocapture",
             "--test-threads=1",
         ])
         .env(CHILD_VAR, case)
         .env_remove("RUST_MIN_STACK")
         .envs(env.iter().copied());
-        let out = borzoi_spawn::BoundedCommand::new(cmd)
+        if nocapture {
+            cmd.arg("--nocapture");
+        } else {
+            cmd.env_remove("RUST_TEST_NOCAPTURE");
+        }
+        cmd
+    }
+
+    /// What [`child`] wrote to stderr for case `case`, run with capture off
+    /// and required to succeed.
+    fn run_child(case: &str, env: &[(&str, &str)]) -> String {
+        let out = borzoi_spawn::BoundedCommand::new(child_command(case, env, true))
             .timeout(std::time::Duration::from_secs(900))
             .run_ok(format!("the pump child {case}"));
         String::from_utf8_lossy(&out.stderr).into_owned()
@@ -739,19 +769,26 @@ mod tests {
         );
     }
 
-    /// The case's label reaches stderr, as a line of its own, before the
-    /// callback runs. The child runs with libtest's capture off: under
-    /// capture the label is held back until the test ends, so an abort in
-    /// the callback loses it, which is not checked here (#1674).
+    /// A callback that overflows its pump thread's stack kills the process,
+    /// and its stderr names the case under libtest's default capture: the
+    /// overflow handler writes the thread's name, `pump <label>`, past the
+    /// capture.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
-    fn the_label_is_printed_before_the_callback_runs() {
-        let stderr = run_child("label", &[]);
-        let lines: Vec<&str> = stderr.lines().collect();
-        let label = lines.iter().position(|l| *l == "pump: the label");
-        let ran = lines.iter().position(|l| *l == "the callback ran");
+    fn an_overflow_names_its_case_under_capture() {
+        let out = borzoi_spawn::BoundedCommand::new(child_command("overflow", &[], false))
+            .timeout(std::time::Duration::from_secs(900))
+            .run()
+            .unwrap_or_else(|e| panic!("the pump child overflow: {e}"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            matches!((label, ran), (Some(label), Some(ran)) if label < ran),
-            "the label must precede the callback's output:\n{stderr}"
+            !out.status.success(),
+            "the overflow child succeeded:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("thread 'pump the overflow'")
+                && stderr.contains("has overflowed its stack"),
+            "the abort does not name its case:\n{stderr}"
         );
     }
 }

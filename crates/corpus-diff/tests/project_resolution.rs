@@ -36,6 +36,8 @@ use tempfile::TempDir;
 // targets of their own.
 #[path = "project_resolution/fcs_dump_boundary.rs"]
 mod fcs_dump_boundary;
+#[path = "project_resolution/served_compilation_diff.rs"]
+mod served_compilation_diff;
 #[path = "project_resolution/source_reference_gen.rs"]
 mod source_reference_gen;
 #[path = "project_resolution/source_references.rs"]
@@ -430,6 +432,7 @@ fn a_sig_exposed_val_matches_an_oracle_declaring_it_in_the_fsi() {
             uses: vec![ProjectUse {
                 name: "x".to_string(),
                 logical_name: None,
+                xml_doc_sig: None,
                 value: None,
                 start: use_start,
                 end: use_end,
@@ -475,6 +478,7 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
     let compared = ProjectUse {
         name: "x".to_string(),
         logical_name: None,
+        xml_doc_sig: None,
         value: None,
         start: 13,
         end: 14,
@@ -491,6 +495,7 @@ fn a_compiler_generated_value_is_skipped_rather_than_compared() {
     let generated = ProjectUse {
         name: "_arg1".to_string(),
         logical_name: None,
+        xml_doc_sig: None,
         value: None,
         is_compiler_generated: true,
         symbol_kind: None,
@@ -889,6 +894,7 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
                 ProjectUse {
                     name: "_n".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: first,
                     end: first + 2,
@@ -909,6 +915,7 @@ fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
                 ProjectUse {
                     name: "_n".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: body,
                     end: body + 2,
@@ -989,6 +996,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                 ProjectUse {
                     name: "_arg1".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: pattern_start,
                     end: pattern_end,
@@ -1009,6 +1017,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                 ProjectUse {
                     name: "_n".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: first,
                     end: first + 2,
@@ -1029,6 +1038,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
                 ProjectUse {
                     name: "_n".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: body,
                     end: body + 2,
@@ -1077,6 +1087,7 @@ fn comparison_reports_skipped_oracle_categories() {
                 ProjectUse {
                     name: "x".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: 0,
                     end: 1,
@@ -1097,6 +1108,7 @@ fn comparison_reports_skipped_oracle_categories() {
                 ProjectUse {
                     name: "x".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: 4,
                     end: 4,
@@ -1117,6 +1129,7 @@ fn comparison_reports_skipped_oracle_categories() {
                 ProjectUse {
                     name: "printfn".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: 0,
                     end: 7,
@@ -1133,6 +1146,7 @@ fn comparison_reports_skipped_oracle_categories() {
                 ProjectUse {
                     name: "intrinsic".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: 0,
                     end: 9,
@@ -1188,6 +1202,7 @@ fn comparison_matches_assembly_oracle_declarations() {
             uses: vec![ProjectUse {
                 name: "Value".to_string(),
                 logical_name: None,
+                xml_doc_sig: None,
                 value: None,
                 start,
                 end,
@@ -1252,6 +1267,7 @@ let value = 1
                 // FCS names the suffixed type, as it resolves it.
                 name: "MarkAttribute".to_string(),
                 logical_name: None,
+                xml_doc_sig: None,
                 value: None,
                 start: use_start,
                 end: use_end,
@@ -1301,6 +1317,7 @@ fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
     let named = ProjectUse {
         name: "x".to_string(),
         logical_name: None,
+        xml_doc_sig: None,
         value: None,
         start: use_start,
         end: use_end,
@@ -1366,6 +1383,7 @@ fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
     let gradable = ProjectUse {
         name: "x".to_string(),
         logical_name: None,
+        xml_doc_sig: None,
         value: None,
         start: use_start,
         end: use_end,
@@ -1388,6 +1406,7 @@ fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
     let ungradable = ProjectUse {
         name: "x".to_string(),
         logical_name: None,
+        xml_doc_sig: None,
         value: None,
         decl: UseDecl::Unlocated,
         ..gradable.clone()
@@ -1431,6 +1450,7 @@ fn string_length_use(span: (usize, usize)) -> ProjectUse {
     ProjectUse {
         name: "Length".to_string(),
         logical_name: None,
+        xml_doc_sig: None,
         value: None,
         start: span.0,
         end: span.1,
@@ -1624,6 +1644,7 @@ fn comparison_reports_wrong_assembly_resolution() {
             uses: vec![ProjectUse {
                 name: "Value".to_string(),
                 logical_name: None,
+                xml_doc_sig: None,
                 value: None,
                 start,
                 end,
@@ -1656,6 +1677,7 @@ fn project_use(name: &str, at: (usize, usize), decl: DeclSite) -> ProjectUse {
     ProjectUse {
         name: name.to_string(),
         logical_name: None,
+        xml_doc_sig: None,
         value: None,
         start: at.0,
         end: at.1,
@@ -2189,6 +2211,7 @@ fn comparison_reports_reverse_only_project_resolution() {
                 ProjectUse {
                     name: "B".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: module_start,
                     end: module_end,
@@ -2209,6 +2232,7 @@ fn comparison_reports_reverse_only_project_resolution() {
                 ProjectUse {
                     name: "x".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: x_def_start,
                     end: x_def_end,
@@ -2229,6 +2253,7 @@ fn comparison_reports_reverse_only_project_resolution() {
                 ProjectUse {
                     name: "y".to_string(),
                     logical_name: None,
+                    xml_doc_sig: None,
                     value: None,
                     start: y_def_start,
                     end: y_def_end,
@@ -2725,6 +2750,45 @@ fn fcs_reports_a_member_access_over_a_span_our_key_ends() {
     assert_eq!(
         comparison.member_commits_compared, 1,
         "the answer inference commits at that span's tail must be put to the oracle"
+    );
+}
+
+/// FCS names the overload each use of a referenced method bound by its
+/// documentation signature, which the handler differential's symbol identity
+/// reads to tell apart two overloads of one name that differ in parameter
+/// types.
+#[test]
+#[ignore = "builds/runs FCS; use --ignored for oracle smoke"]
+fn fcs_names_the_overload_a_referenced_member_use_bound() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let path = tmp.path().join("B.fs");
+    let src = "module B\nlet s = \"hi\"\nlet t = s.Substring(1)\nlet u = s.Substring(1, 1)\n";
+    write(&path, src);
+    let mut loaded = bcl_loaded_project(src);
+    loaded.project = tmp.path().join("Synthetic.fsproj");
+    loaded.parses = ProjectParses::new(vec![ParsedItem {
+        file: loaded.parses.files()[0].clone(),
+        path: path.clone(),
+        text: loaded.parses.texts()[0].clone(),
+    }]);
+
+    let json = UsesProjectOracle::default()
+        .uses_project(&loaded)
+        .expect("fcs-dump uses-project-batch");
+    let sources = vec![(path.clone(), loaded.parses.texts()[0].clone())];
+    let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
+    let signatures: Vec<Option<&str>> = fcs
+        .iter()
+        .flat_map(|f| f.uses.iter())
+        .filter(|u| u.name == "Substring")
+        .map(|u| u.xml_doc_sig.as_deref())
+        .collect();
+    assert_eq!(
+        signatures,
+        vec![
+            Some("M:System.String.Substring(System.Int32)"),
+            Some("M:System.String.Substring(System.Int32,System.Int32)"),
+        ]
     );
 }
 

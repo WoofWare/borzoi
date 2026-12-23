@@ -5,6 +5,8 @@
 //! displaces `VisualStudioVersion`, so its seed must defer to all of them, and
 //! to content the walk could not see before the SDK resolved.
 //! `MSBuildAssemblyVersion` is reserved, so nothing displaces it.
+//!
+//! The toolset's version also decides whether its F# targets read `CompileOrder`.
 
 use super::*;
 use tempfile::TempDir;
@@ -32,6 +34,112 @@ fn canonical_sdk(
             }))
         } else {
             Err(SdkResolveError::NotFound)
+        }
+    }
+}
+
+/// The F# targets of an SDK older than 8.0.400 do not read `CompileOrder`, and
+/// leave each Compile item where the documents put it; a later SDK's sort by it.
+/// A project can import another SDK's targets than its own (`FSharpTargetsShim`),
+/// so on the older one a bucket, written on the item, on an `Update` or as an
+/// element, declines, one no target knows too. The list still holds every file,
+/// where the documents put it, for a reader that asks no order of it. Without a
+/// bucket the order is the same under either.
+///
+/// The toolset decides, so a project that only imports an SDK's files is read as
+/// one that names it. And an SDK directory that is a link is the SDK of the name it
+/// was selected by, whatever its real directory is called.
+#[test]
+fn the_toolset_decides_whether_compile_order_is_read() {
+    let plain = r#"<Compile Include="A.fs;B.fs" CompileOrder="" />
+    <CompileAfter Include="After.fs" CompileOrder="CompileFirst" />
+    <CompileBefore Include="Before.fs" />"#;
+    let in_place: &[&str] = &["Before.fs", "A.fs", "B.fs", "After.fs"];
+    let c_in_place: &[&str] = &["Before.fs", "A.fs", "B.fs", "C.fs", "After.fs"];
+    // Each write, the order a target that reads it gives, and the documents'.
+    let writes: &[(&str, &[&str], &[&str])] = &[
+        (
+            r#"<Compile Include="C.fs" CompileOrder="CompileFirst" />"#,
+            &["C.fs", "Before.fs", "A.fs", "B.fs", "After.fs"],
+            c_in_place,
+        ),
+        (
+            r#"<Compile Include="C.fs" CompileOrder="NoSuchBucket" />"#,
+            in_place,
+            c_in_place,
+        ),
+        (
+            r#"<Compile Include="C.fs"><CompileOrder>CompileLast</CompileOrder></Compile>"#,
+            &["Before.fs", "A.fs", "B.fs", "After.fs", "C.fs"],
+            c_in_place,
+        ),
+        (
+            r#"<Compile Update="A.fs" CompileOrder="CompileLast" />"#,
+            &["Before.fs", "B.fs", "After.fs", "A.fs"],
+            in_place,
+        ),
+    ];
+    let (first, none) = (writes[0], ("", in_place, in_place));
+    for (version, reads) in [
+        ("8.0.134", false),
+        ("8.0.319", false),
+        ("8.0.400", true),
+        ("10.0.401", true),
+    ] {
+        // `1` is a version, and an older one; `current` is none.
+        for ((write, sorted, as_written), imported, linked_to) in
+            writes.iter().map(|write| (*write, false, None)).chain([
+                (none, false, None),
+                (none, true, None),
+                (first, true, None),
+                (first, false, Some("1")),
+                (first, false, Some("current")),
+            ])
+        {
+            if linked_to.is_some() && !cfg!(unix) {
+                continue;
+            }
+            let items = format!("<ItemGroup>{plain}{write}</ItemGroup>");
+            let project = if imported {
+                format!(
+                    r#"<Project><Import Project="Sdk.props" Sdk="MySdk" />{items}<Import Project="Sdk.targets" Sdk="MySdk" /></Project>"#
+                )
+            } else {
+                format!(r#"<Project Sdk="MySdk">{items}</Project>"#)
+            };
+            let tmp = TempDir::new().unwrap();
+            let project_path = write_at(tmp.path(), "Demo.fsproj", &project);
+            let resolver = canonical_sdk(tmp.path(), version);
+            #[cfg(unix)]
+            if let Some(real) = linked_to {
+                let selected = tmp.path().join("dotnet/sdk").join(version);
+                let real = tmp.path().join("dotnet").join(real);
+                std::fs::rename(&selected, &real).unwrap();
+                std::os::unix::fs::symlink(&real, &selected).unwrap();
+            }
+            let result =
+                parse_file_with_sdk_env(&project_path, resolver, HashMap::new(), HashMap::new());
+            let case = format!("{version}, linked to {linked_to:?}: {project}");
+            let named = result.diagnostics.iter().any(|d| {
+                matches!(
+                    &d.kind,
+                    DiagnosticKind::UnsupportedItemOperation { operation }
+                        if operation.contains("F# targets do not read")
+                )
+            });
+            let declines = !reads && !write.is_empty();
+            assert_eq!(
+                (result.items_uncertain, named),
+                (declines, declines),
+                "{case}: {:#?}",
+                result.diagnostics
+            );
+            let files: Vec<_> = result
+                .items
+                .iter()
+                .map(|item| item.include.file_name().unwrap().to_str().unwrap())
+                .collect();
+            assert_eq!(files, if reads { sorted } else { as_written }, "{case}");
         }
     }
 }

@@ -51,6 +51,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use budget::{Collection, Run, RunEvent, RunStep};
+
+mod budget;
 pub mod frame;
 mod resident;
 mod timeout;
@@ -61,11 +64,6 @@ pub use timeout::default_timeout;
 /// The process-global spawn critical section. See the module docs: it must be the
 /// only one in the process, or it is not an exclusion at all.
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-/// How often a bounded run polls the child for exit. Coarse enough to stay
-/// invisible in profiles, fine enough that a normal sub-second child adds no
-/// perceptible latency.
-const EXIT_POLL: Duration = Duration::from_millis(20);
 
 /// [`Command::spawn`] with the process-global spawn lock held across the
 /// pipe-creation + spawn window.
@@ -297,13 +295,13 @@ impl BoundedCommand {
             });
         let mut child = spawn_serialised(&mut self.cmd).map_err(ChildFailure::Spawn)?;
 
-        // One deadline for the whole run. Three threads, so no pipe can
-        // back-pressure into a deadlock: one feeding stdin, one draining stdout,
-        // one draining stderr. Each owns its pipe and drops it (closing that end)
-        // when done, and each reports over a channel so it can be collected under
-        // the deadline rather than joined unconditionally.
-        let deadline = Instant::now() + timeout;
-        let wedged = || ChildFailure::Wedged { after: timeout };
+        // One deadline for the whole run, kept by `clock`. Three threads, so no
+        // pipe can back-pressure into a deadlock: one feeding stdin, one
+        // draining stdout, one draining stderr. Each owns its pipe and drops it
+        // (closing that end) when done, and each reports over a channel so it
+        // can be collected under the deadline rather than joined
+        // unconditionally.
+        let mut clock = Run::new(Instant::now(), timeout, self.stderr == Stderr::Capture);
 
         let mut stdin = child.stdin.take().expect("stdin piped");
         let bytes = std::mem::take(&mut self.stdin);
@@ -318,22 +316,53 @@ impl BoundedCommand {
             .eq(&Stderr::Capture)
             .then(|| in_thread_drain(child.stderr.take().expect("stderr piped")));
 
-        let Some(status) = wait_bounded(&mut child, deadline) else {
-            // Killing closes the pipes, so the drain threads finish and the
-            // writer's next write fails: nothing is left dangling.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(wedged());
-        };
-
-        // The child is gone and reaped. Its pipes are at EOF *unless* a surviving
-        // descendant still holds them, so these collections stay on the clock.
-        let stdout = recv_bounded(&out_rx, deadline).ok_or_else(wedged)?;
-        let stderr = match err_rx {
-            Some(rx) => recv_bounded(&rx, deadline).ok_or_else(wedged)?,
-            None => Vec::new(),
-        };
-        let unwritten = recv_bounded(&writer, deadline).ok_or_else(wedged)?;
+        let mut status = None;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut unwritten = None;
+        let mut event = RunEvent::Started;
+        loop {
+            match clock.now(event) {
+                RunStep::Poll(pause) => {
+                    if !pause.is_zero() {
+                        thread::sleep(pause);
+                    }
+                    event = match child.try_wait() {
+                        Ok(Some(exited)) => {
+                            status = Some(exited);
+                            RunEvent::Exited
+                        }
+                        Ok(None) => RunEvent::Running,
+                        Err(_) => RunEvent::WaitFailed,
+                    };
+                }
+                // The child is gone and reaped. Its pipes are at EOF *unless* a
+                // surviving descendant still holds them, so these collections
+                // stay on the clock.
+                RunStep::Collect(Collection::Stdout, wait) => {
+                    event = collected(out_rx.recv_timeout(wait).ok(), &mut stdout);
+                }
+                RunStep::Collect(Collection::Stderr, wait) => {
+                    let rx = err_rx
+                        .as_ref()
+                        .expect("stderr is collected only when captured");
+                    event = collected(rx.recv_timeout(wait).ok(), &mut stderr);
+                }
+                RunStep::Collect(Collection::Stdin, wait) => {
+                    event = collected(writer.recv_timeout(wait).ok(), &mut unwritten);
+                }
+                RunStep::KillWedged(after) => {
+                    // Killing closes the pipes, so the drain threads finish and
+                    // the writer's next write fails: nothing is left dangling.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(ChildFailure::Wedged { after });
+                }
+                RunStep::Wedged(after) => return Err(ChildFailure::Wedged { after }),
+                RunStep::Done => break,
+            }
+        }
+        let status = status.expect("the run is done only once the child has exited");
 
         // Input we could not deliver means the child answered about a *prefix* of
         // what it was asked — a truncated result the caller cannot detect. Report
@@ -400,26 +429,16 @@ fn in_thread_drain<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
 
 /// Take a thread's result, or `None` if the deadline passes first.
 pub fn recv_bounded<T>(rx: &Receiver<T>, deadline: Instant) -> Option<T> {
-    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .ok()
+    rx.recv_timeout(budget::left(deadline, Instant::now())).ok()
 }
 
-/// Wait for `child` until `deadline`, returning `None` if it outlives it.
-///
-/// [`Child`] has no timed wait, so poll [`Child::try_wait`].
-fn wait_bounded(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            // A wait error means we can't reap it; treat as wedged and let the
-            // caller kill it.
-            Err(_) => return None,
-            Ok(None) => {}
+/// Store a collection that arrived in `into`, and report whether it did.
+fn collected<T>(arrived: Option<T>, into: &mut T) -> RunEvent {
+    match arrived {
+        Some(value) => {
+            *into = value;
+            RunEvent::Collected
         }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return None;
-        }
-        thread::sleep(left.min(EXIT_POLL));
+        None => RunEvent::Missed,
     }
 }

@@ -725,6 +725,57 @@ mod tests {
         }
     }
 
+    /// The report counts each status's rows, pending ones by level.
+    #[test]
+    fn a_passing_check_counts_its_rows() {
+        let ws = workspace_of(&[
+            ("tests/a_sweep.rs", "proptest! {}"),
+            ("tests/b_sweep.rs", "proptest! {}"),
+            ("tests/c_sweep.rs", "proptest! {}"),
+            ("tests/d_sweep.rs", "proptest! {}"),
+            ("tests/e_sweep.rs", "proptest! {}"),
+        ]);
+        let table = "crates/demo/tests/a_sweep.rs\tnot-applicable\tits values are model terms\n\
+                     crates/demo/tests/b_sweep.rs\tnot-applicable\tits values are model terms\n\
+                     crates/demo/tests/c_sweep.rs\tpending\t2\n\
+                     crates/demo/tests/d_sweep.rs\tpending\t3\n\
+                     crates/demo/tests/e_sweep.rs\tpending\t3\n";
+        assert_eq!(
+            check(ws.path(), table),
+            Ok(Coverage {
+                generators: 5,
+                drawing: 0,
+                not_applicable: 2,
+                pending: BTreeMap::from([(2, 1), (3, 2)]),
+            })
+        );
+    }
+
+    /// The walk passes over a crate with no `tests/`, and over nothing
+    /// else it cannot list.
+    #[test]
+    fn the_walk_refuses_a_directory_it_cannot_list() {
+        let ws = workspace_of(&[("src/lib.rs", "")]);
+        let walk = |dir: &Path, optional: bool| {
+            std::panic::catch_unwind(|| {
+                let _guard = crate::panic_silence::silence_panics_here();
+                let mut out = Vec::new();
+                rust_files(dir, optional, &mut out);
+                out
+            })
+        };
+        let absent = ws.path().join("crates/demo/tests");
+        assert_eq!(walk(&absent, true).ok(), Some(Vec::new()));
+        assert!(
+            walk(&absent, false).is_err(),
+            "a required directory is absent"
+        );
+        // A file where the directory should be fails to list, though the
+        // directory is optional.
+        let file = ws.path().join("crates/demo/src/lib.rs");
+        assert!(walk(&file, true).is_err(), "a file listed as a directory");
+    }
+
     #[test]
     fn a_row_for_a_missing_file_fails() {
         let ws = workspace_of(&[("src/lib.rs", "")]);
@@ -800,6 +851,7 @@ mod tests {
             ("a.rs\tpending\n", "tab-separated"),
             ("a.rs\tpending\tsoon\n", "its level"),
             ("a.rs\tnot-applicable\tno\n", "says why"),
+            ("a.rs\tnot-applicable\t   123456789  \n", "says why"),
             ("a.rs\tdraws\tx=nonsense\n", "no hostile kind"),
             ("a.rs\tdraws\tX=fs\n", "lower-case"),
             ("a.rs\tdraws\tx=fs+fs\n", "a kind twice"),
@@ -811,6 +863,8 @@ mod tests {
             let error = parse(table).unwrap_err();
             assert!(error.contains(why), "{table:?}: {error}");
         }
+        // Ten characters are reason enough.
+        assert!(parse("a.rs\tnot-applicable\t1234567890\n").is_ok());
         let rows = parse("# comment\n\na.rs\tdraws\tone=fs+name;two=wire\n").unwrap();
         let Status::Draws(censuses) = &rows[0].status else {
             panic!("{rows:?}")

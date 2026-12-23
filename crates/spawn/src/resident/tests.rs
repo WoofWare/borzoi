@@ -77,11 +77,8 @@ fn a_response_is_what_the_child_wrote() {
 }
 
 /// A child that reads its request and answers nothing is killed once the
-/// deadline passes, and not before.
-///
-/// Whether the deadline is stretched by a constant factor, or renewed
-/// between the write and the response, is not checked here: either needs a
-/// wall-clock window that a loaded machine can miss both ways (#1576).
+/// deadline passes, and not before. That each wait is what is left of the
+/// one deadline when it begins is `budget`'s tests'.
 #[test]
 fn a_wedged_child_is_killed_at_the_deadline() {
     let child = ResidentChild::spawn(sh("cat >/dev/null")).unwrap();

@@ -18,6 +18,7 @@ use borzoi::handlers::definition_availability::{
     Analysis, UnavailableReason, classify, explanation_range,
 };
 use borzoi_cst::syntax::{AstNode, ImplFile, SyntaxNode};
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
     AssemblyEnv, InferredFile, ProjectItems, ResolvedFile, SyntaxRecovery, infer_file, resolve_file,
 };
@@ -40,8 +41,7 @@ fn complete_and_incomplete() -> (AssemblyEnv, AssemblyEnv) {
         borzoi_assembly::Ecma335Assembly::parse(&sysrt).expect("parse System.Runtime.dll"),
     ];
     let complete = AssemblyEnv::from_views(&views).expect("build AssemblyEnv");
-    let mut incomplete = complete.clone();
-    incomplete.mark_referenced_assemblies_incomplete();
+    let incomplete = lacking(&complete, &[Gap::UnreadReference]);
     (complete, incomplete)
 }
 

@@ -6,6 +6,7 @@
 //! cannot be decoded at all, a coarse per-namespace fallback defers every bare
 //! name under the assembly's namespaces instead.
 
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -1442,19 +1443,22 @@ fn a_retained_surface_walk_declines_on_projection_uncertainty() {
 
     // A dropped type in the winning prefix (`Cases.Union`) — the surviving
     // `Target` may have a same-named dropped sibling FCS binds instead.
-    let mut env = case_pattern_autoopen_env();
-    env.mark_namespace_dropped_type(vec!["Cases".into(), "Retained".into()]);
-    env.mark_namespace_dropped_type(vec!["Cases".into(), "Union".into()]);
+    let env = lacking(
+        &case_pattern_autoopen_env(),
+        &[
+            Gap::DroppedType(vec!["Cases".into(), "Retained".into()]),
+            Gap::DroppedType(vec!["Cases".into(), "Union".into()]),
+        ],
+    );
     assert_eq!(resolve(src, &env).resolution_at(head), None);
 
     // The global arm: nowhere is safe, so decline outright.
-    let mut env = case_pattern_autoopen_env();
-    env.mark_extension_surface_unknowable();
+    let env = lacking(&case_pattern_autoopen_env(), &[Gap::UnreadAutoOpens]);
     assert_eq!(resolve(src, &env).resolution_at(head), None);
 }
 
 /// A union imported through an `open` of an assembly **module** (not a
-/// namespace) is a documented completeness gap: `assembly_prefixes_by_priority`
+/// namespace) is a documented completeness gap: `contributors_in_order`
 /// carries only namespace readings, and the module open sets
 /// `opaque_value_open`, so `record_qualified_case_pattern` returns before the
 /// assembly branch runs. The point of this test is that the gap is a **sound
@@ -1631,8 +1635,10 @@ fn a_dropped_type_in_the_enclosing_namespace_defers_a_type_annotation() {
         "control: a clean `Demo.CasePat` commits the annotation"
     );
 
-    let mut dropped = fixture_env();
-    dropped.mark_namespace_dropped_type(vec!["Demo".into(), "CasePat".into()]);
+    let dropped = lacking(
+        &fixture_env(),
+        &[Gap::DroppedType(vec!["Demo".into(), "CasePat".into()])],
+    );
     assert!(
         !matches!(
             resolve(src, &dropped).resolution_at(at(src, "Shape")),
@@ -1668,8 +1674,10 @@ fn a_dropped_type_in_an_opened_namespace_defers_a_type_annotation() {
         "control: a clean opened namespace commits the annotation"
     );
 
-    let mut dropped = fixture_env();
-    dropped.mark_namespace_dropped_type(vec!["Demo".into(), "CasePat".into()]);
+    let dropped = lacking(
+        &fixture_env(),
+        &[Gap::DroppedType(vec!["Demo".into(), "CasePat".into()])],
+    );
     assert!(
         !matches!(
             resolve(src, &dropped).resolution_at(at(src, "Shape")),
@@ -1703,8 +1711,10 @@ fn a_dropped_type_in_the_enclosing_namespace_defers_a_qualified_case_pattern() {
         "control: a clean `Demo.CasePat` commits the case pattern"
     );
 
-    let mut dropped = fixture_env();
-    dropped.mark_namespace_dropped_type(vec!["Demo".into(), "CasePat".into()]);
+    let dropped = lacking(
+        &fixture_env(),
+        &[Gap::DroppedType(vec!["Demo".into(), "CasePat".into()])],
+    );
     let rf = resolve(src, &dropped);
     assert_eq!(
         rf.resolution_at(at(src, "Shape")),
@@ -1738,8 +1748,10 @@ fn a_dropped_type_at_a_qualified_paths_split_defers_the_annotation() {
 
     // The drop is in the namespace the *leaf* is looked up in — which no tier
     // prefix of this walk equals.
-    let mut dropped = fixture_env();
-    dropped.mark_namespace_dropped_type(vec!["Demo".into(), "CasePat".into()]);
+    let dropped = lacking(
+        &fixture_env(),
+        &[Gap::DroppedType(vec!["Demo".into(), "CasePat".into()])],
+    );
     assert!(
         !matches!(
             resolve(src, &dropped).resolution_at(at(src, "Shape")),
@@ -1752,8 +1764,7 @@ fn a_dropped_type_at_a_qualified_paths_split_defers_the_annotation() {
 
     // And at an intermediate split: a drop in `Demo` may be a module `CasePat`
     // whose own `Shape` FCS merges in at the same path.
-    let mut mid = fixture_env();
-    mid.mark_namespace_dropped_type(vec!["Demo".into()]);
+    let mid = lacking(&fixture_env(), &[Gap::DroppedType(vec!["Demo".into()])]);
     assert!(
         !matches!(
             resolve(src, &mid).resolution_at(at(src, "Shape")),

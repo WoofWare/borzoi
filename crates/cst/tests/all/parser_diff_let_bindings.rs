@@ -2,8 +2,14 @@
 //! function form, `rec`/`and` chains, `inline`/`mutable`, and binding-position
 //! patterns. Split out of the former monolithic `parser_diff.rs`.
 
+use std::io::Write;
+
+use borzoi_cst::parser::parse;
+use tempfile::NamedTempFile;
+
 use crate::common::{
-    assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting,
+    assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting, fcs_ast_batch,
+    fcs_parse_had_errors, normalised_ast, par_map,
 };
 
 /// Phase 4.1 — top-level `let x = 1`. FCS produces
@@ -2263,4 +2269,78 @@ fn diff_ast_module_attributed_let_in_expr_offside() {
 #[test]
 fn diff_ast_module_attributed_let_flat_not_detached() {
     assert_asts_match("[<System.Obsolete>] let a = 0\n");
+}
+
+/// Where an expression `let` with no `in` may stand: the text up to the end
+/// of its binding, and what closes the whole after its body. The `let` is an
+/// operand (of a comma, an infix operator, a prefix keyword), the first token
+/// of brackets, or on a line of its own.
+const LET_WITHOUT_IN: &[(&str, &str)] = &[
+    ("let a = e, let x = 1", ""),
+    ("let a =\n    e, let x = 1", ""),
+    ("let a = (e, let x = 1", ")"),
+    ("let a = f (e, let x = 1", ") y"),
+    ("let a = e && let x = 1", ""),
+    ("let a =\n    e &&\n    let x = 1", ""),
+    ("let a = lazy let x = 1", ""),
+    ("let a = assert let x = 1", ""),
+    ("let a = (let x = 1", ")"),
+    ("let a = (f (e) (let x = 1", "))"),
+    ("let a = [ let x = 1", " ]"),
+    ("let a = b { let x = 1", " }"),
+    ("let a =\n    let x = 1", ""),
+    ("let a =\n    e\n    let x = 1", ""),
+];
+
+/// The body of an expression `let` with no `in`, at every column from the
+/// file's edge to three past the `let`: we accept exactly where FCS does, and
+/// with its tree (#951).
+#[test]
+fn diff_let_body_without_in_at_every_column() {
+    let mut cells = Vec::new();
+    for &(head, close) in LET_WITHOUT_IN {
+        let line = head.lines().last().expect("a line");
+        let at = line.rfind("let x").expect("the `let`");
+        for column in 0..=at + 3 {
+            cells.push(format!("{head}\n{}x{close}\n", " ".repeat(column)));
+        }
+    }
+    let graded = par_map(cells.len(), |i| {
+        let source = &cells[i];
+        let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = fcs_ast_batch(tmp.path());
+        let fcs_accepts = !fcs_parse_had_errors(&json);
+        let ours = parse(source);
+        let failure = if ours.errors.is_empty() != fcs_accepts {
+            Some(format!(
+                "FCS accepts: {fcs_accepts}; our errors: {:?}",
+                ours.errors
+            ))
+        } else if fcs_accepts
+            && normalised_ast::normalise_parse(&ours) != normalised_ast::normalise_fcs_dump(&json)
+        {
+            Some("both accept, with different trees".to_string())
+        } else {
+            None
+        };
+        (fcs_accepts, failure)
+    });
+    let failures: Vec<String> = cells
+        .iter()
+        .zip(&graded)
+        .filter_map(|(source, (_, failure))| Some(format!("{source}{}", failure.as_ref()?)))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cells differ from FCS:\n\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n\n"),
+    );
+    let accepted = graded.iter().filter(|(accepts, _)| *accepts).count();
+    assert!(
+        accepted > 0 && accepted < cells.len(),
+        "FCS gives every cell one verdict, so the columns grade nothing"
+    );
 }

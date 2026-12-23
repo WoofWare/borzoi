@@ -34,6 +34,7 @@
 use crate::common::{
     AttrsOracle, ensure_fsharp_core_dll, fixture_file, invoke_fcs_dump, parse_fcs_attrs,
 };
+use borzoi_sema::test_support::missing::{Gap, lacking};
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_cst::parser::parse;
@@ -802,8 +803,7 @@ fn internal_suffix_occupant_defers_the_fallthrough() {
 /// attribute candidate must defer (codex round 5).
 #[test]
 fn unknowable_auto_open_surface_defers_every_candidate() {
-    let mut env = fsharp_core_env();
-    env.mark_extension_surface_unknowable();
+    let env = lacking(&fsharp_core_env(), &[Gap::UnreadAutoOpens]);
     let verdict = verdict_at(&env, "module Test\n\n[<Literal>]\nlet X = 5\n", "Literal");
     assert!(
         matches!(verdict, Some(Resolution::Deferred(_))),
@@ -1329,20 +1329,20 @@ enum Recorded {
 #[test]
 fn attribute_candidates_compose_suffixed_then_written() {
     use CandidateState::{Absent, Found, Unknown};
-    use borzoi_sema::{DeclineCause, DeclineSite, DeclineTier};
+    use borzoi_sema::{ContributorKind, DeclineCause, DeclineSite};
 
     // An exception occupies the type namespace, and the in-file type table
     // does not index it: the walk's project-type shadow guard declines at the
     // root tier.
     let suffixed_unknown = DeclineSite {
         cause: DeclineCause::ProjectTypePathShadow,
-        tier: DeclineTier::Root,
+        tier: ContributorKind::Root,
     };
     // A generic in-file type at arity 0: FCS's attribute lookup is arity-0 and
     // would look past it, which the walk declines to model.
     let written_unknown = DeclineSite {
         cause: DeclineCause::InFileArityMismatch,
-        tier: DeclineTier::PreWalk,
+        tier: ContributorKind::PreWalk,
     };
 
     let suffixed_fragment = |s: CandidateState| match s {

@@ -46,7 +46,7 @@
 //! A self-qualifier reached under a **prefix** is something today's ladder never
 //! gets to: the opens are walked first and supply the name before the enclosing
 //! namespace is tried. Move the enclosing namespace above the opens in
-//! `assembly_prefixes_by_priority` and this sweep goes red *vacuously* — no
+//! `contributors_in_order` and this sweep goes red *vacuously* — no
 //! self-qualified head reaches FSharp.Core at all.
 //!
 //! Two rules are needed to make it green there, and only the first is in place:

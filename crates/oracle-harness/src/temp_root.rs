@@ -1,5 +1,6 @@
-//! Whether the temporary directory test trees are made in has a file in or
-//! above it that a tool's upward search would read.
+//! Whether a directory test trees are made in (the temporary directory, or
+//! cargo's `CARGO_TARGET_TMPDIR`) has a file in or above it that a tool's
+//! upward search would read.
 //!
 //! .NET's SDK selection, MSBuild's `Directory.Build.*` imports and response
 //! files, and NuGet's central package management and settings each search
@@ -22,21 +23,44 @@
 //! beside it, each with its own symptom; the sentinel is the one that names
 //! the cause.
 //!
+//! Integration tests make trees under `CARGO_TARGET_TMPDIR` too, which sits in
+//! the target directory and so moves with `CARGO_TARGET_DIR` (to
+//! `/private/tmp/...`, say). The `tests/all` binaries of the four packages
+//! whose tests build trees there and use this crate (`borzoi`,
+//! `borzoi-msbuild`, `borzoi-assembly` and `borzoi-sema`) have a test
+//! `target_tmpdir_holds_no_searched_file` calling
+//! [`assert_target_tmpdir_clean`], which fails naming the file, the directory
+//! and `CARGO_TARGET_DIR`. It does not run first: the binary's other tests may
+//! fail beside it, and it is the one that names the cause. `borzoi-cst`'s and
+//! `borzoi-nuget`'s tests make nothing there. `borzoi-verdict`'s do, but that
+//! crate does not depend on this one, and its tree is a copy of a Rust crate,
+//! which no .NET tool reads.
+//!
 //! Not claimed:
 //!
 //! - That a library's unit tests run first is cargo's observed order, stated
 //!   and not checked.
 //! - A run that selects targets (`--test all`, `--bin`) or filters tests is
-//!   a filtered run, and may run no sentinel.
+//!   a filtered run, and may run no sentinel; likewise a run that leaves out
+//!   `tests/all` runs no check of `CARGO_TARGET_TMPDIR`.
 //! - A package that comes to depend on the harness has no sentinel until one
 //!   is added to its library (#1456).
 //! - Nothing guards a sentinel against being deleted or disabled; doing so
 //!   is deleting a test.
 //! - The check runs once, when the sentinel runs: a file that appears
 //!   partway through a run is not seen.
-//! - The names in [`SEARCHED_NAMES`], no more (#1441), and the temporary
-//!   directory only: a root built under another directory
-//!   (`CARGO_TARGET_TMPDIR`, a literal path) is not checked (#1442).
+//! - The names in [`SEARCHED_NAMES`], no more (#1441).
+//! - A root at a literal path (`/tmp/...`, or `<repository>/target`, where
+//!   `borzoi`'s C# sidecar tests build their fixtures whatever
+//!   `CARGO_TARGET_DIR` says), or in a directory a selector variable chooses
+//!   (`BORZOI_PATH_SPELLING_ROOT`, `BORZOI_IMPORT_GRAPH_ROOT`), is not
+//!   checked.
+//! - The working directory a test starts `dotnet` in (some of
+//!   `borzoi-msbuild`'s start it in the crate's own directory), which the
+//!   .NET host searches upward for `global.json`, is not checked.
+//! - `.git` is not a searched name, though a tool can look for a repository
+//!   above a project: the target directory, and so `CARGO_TARGET_TMPDIR`,
+//!   sits inside this repository, whose own `.git` would always be found.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -91,10 +115,40 @@ pub fn searched_entry_at_or_above(root: &Path) -> io::Result<Option<(PathBuf, &'
     walk(&resolved)
 }
 
-/// `Ok` if `root` has no [`SEARCHED_NAMES`] entry in or above it, else the
-/// failure to report, naming the entry and the search that reads it, or the
+/// A directory test trees are rooted in, which a run checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Root {
+    /// The process's temporary directory, which `TMPDIR` moves.
+    TempDir,
+    /// The directory cargo gives an integration test binary for its files,
+    /// `CARGO_TARGET_TMPDIR`, under the target directory, which
+    /// `CARGO_TARGET_DIR` moves.
+    TargetTmpdir,
+}
+
+impl Root {
+    /// The directory, as a failure message names it.
+    fn name(self) -> &'static str {
+        match self {
+            Root::TempDir => "the temporary directory",
+            Root::TargetTmpdir => "cargo's test-tree directory CARGO_TARGET_TMPDIR",
+        }
+    }
+
+    /// The variable that moves the directory.
+    fn variable(self) -> &'static str {
+        match self {
+            Root::TempDir => "TMPDIR",
+            Root::TargetTmpdir => "CARGO_TARGET_DIR (or cargo's --target-dir)",
+        }
+    }
+}
+
+/// `Ok` if `root`, the directory `kind` names, has no [`SEARCHED_NAMES`]
+/// entry in or above it, else the failure to report, naming the entry, the
+/// search that reads it and the variable that moves the directory, or the
 /// path that could not be checked.
-pub fn check(root: &Path) -> Result<(), String> {
+pub fn check(root: &Path, kind: Root) -> Result<(), String> {
     let names = || {
         SEARCHED_NAMES
             .iter()
@@ -105,16 +159,19 @@ pub fn check(root: &Path) -> Result<(), String> {
     match searched_entry_at_or_above(root) {
         Ok(None) => Ok(()),
         Ok(Some((entry, reader))) => Err(format!(
-            "the temporary directory {} has {} in or above it, and {reader} reads such an \
-             entry above a project, so the answers of tests that make trees there depend on \
-             it. Set TMPDIR to a directory with none of {} in or above it (#1193).",
+            "{} {} has {} in or above it, and {reader} reads such an entry above a project, \
+             so the answers of tests that make trees there depend on it. Set {} to a \
+             directory with none of {} in or above it (#1193).",
+            kind.name(),
             root.display(),
             entry.display(),
+            kind.variable(),
             names(),
         )),
         Err(unchecked) => Err(format!(
-            "whether the temporary directory {} has any of {} in or above it could not be \
-             checked: {unchecked} (#1193).",
+            "whether {} {} has any of {} in or above it could not be checked: {unchecked} \
+             (#1193).",
+            kind.name(),
             root.display(),
             names(),
         )),
@@ -129,7 +186,17 @@ pub fn assert_clean() {
         reason = "the directory the run's test trees are made in is the subject"
     )]
     let root = std::env::temp_dir();
-    if let Err(message) = check(&root) {
+    if let Err(message) = check(&root, Root::TempDir) {
+        panic!("{message}");
+    }
+}
+
+/// Panics with [`check`]'s message if `root`, an integration test binary's
+/// `CARGO_TARGET_TMPDIR`, has a [`SEARCHED_NAMES`] entry in or above it.
+/// The variable exists only while cargo compiles an integration test, so the
+/// binary passes `env!("CARGO_TARGET_TMPDIR")` in.
+pub fn assert_target_tmpdir_clean(root: &Path) {
+    if let Err(message) = check(root, Root::TargetTmpdir) {
         panic!("{message}");
     }
 }
@@ -251,7 +318,7 @@ mod tests {
                                 && found_reader == reader,
                             "{case}: found {found_entry:?} ({found_reader})"
                         );
-                        let message = check(&root).expect_err(&case);
+                        let message = check(&root, Root::TempDir).expect_err(&case);
                         assert!(
                             message.contains(&format!(
                                 "{} in or above it, and {reader} reads",
@@ -282,7 +349,7 @@ mod tests {
             fs::write(sibling.join(name), "{}").unwrap();
         }
         assert_eq!(searched_entry_at_or_above(&root).unwrap(), None);
-        assert_eq!(check(&root), Ok(()));
+        assert_eq!(check(&root, Root::TempDir), Ok(()));
     }
 
     /// A root whose entries cannot be looked up is not taken for one that
@@ -299,7 +366,7 @@ mod tests {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o000)).unwrap();
         let searchable = fs::read_dir(&root).is_ok();
         let found = searched_entry_at_or_above(&root);
-        let checked = check(&root);
+        let checked = check(&root, Root::TempDir);
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         if searchable {
             eprintln!("this process searches a mode-000 directory, so the state is unmakeable");
@@ -316,6 +383,34 @@ mod tests {
         );
     }
 
+    /// The check of the directory cargo gives integration tests their trees
+    /// in names the entry, the directory and the variable that moves it.
+    #[test]
+    fn a_target_tmpdir_with_an_entry_above_it_panics_naming_it() {
+        let fixture = fixture_root();
+        let root = fixture.path().join("target/tmp");
+        fs::create_dir_all(&root).unwrap();
+        let planted = fixture.path().join("target/global.json");
+        fs::write(&planted, "{}").unwrap();
+        let caught =
+            crate::panic_silence::catch_unwind_silent(|| assert_target_tmpdir_clean(&root));
+        let payload = caught.expect_err("a target directory with global.json above passed");
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .expect("a formatted panic message");
+        for part in [
+            planted.display().to_string(),
+            root.display().to_string(),
+            "CARGO_TARGET_DIR".to_owned(),
+        ] {
+            assert!(message.contains(&part), "{part:?} is not in: {message}");
+        }
+        let clean = fixture.path().join("clean/tmp");
+        fs::create_dir_all(&clean).unwrap();
+        assert_target_tmpdir_clean(&clean);
+    }
+
     /// A root that does not resolve is an error, not an empty directory.
     #[test]
     fn an_absent_root_is_an_error() {
@@ -326,6 +421,6 @@ mod tests {
             error.to_string().contains(&root.display().to_string()),
             "{error}"
         );
-        assert!(check(&root).is_err_and(|m| m.contains("could not be checked")));
+        assert!(check(&root, Root::TempDir).is_err_and(|m| m.contains("could not be checked")));
     }
 }

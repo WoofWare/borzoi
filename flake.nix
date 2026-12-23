@@ -256,6 +256,15 @@
           pkgs.dotnetCorePackages.sdk_8_0
         ];
 
+        # A fourth dotnet root, never the default: SDK 8.0.1xx alone, which is
+        # how a Linux distribution that packages .NET itself installs SDK 8.
+        # Exported as `BORZOI_DOTNET_ROOT_SDK8_1XX` for the compile-order
+        # differentials too, since its F# targets, older than SDK 8.0.4xx's,
+        # order the files another way. It is unwrapped because the wrapper
+        # reaches it through a link, which its own host spells another way than
+        # later ones do (#1447).
+        dotnet-sdk-sdk8-1xx = pkgs.dotnetCorePackages.sdk_8_0_1xx.unwrapped;
+
         # The hostfxr builds the resident server's verified list is graded
         # against, exported as `BORZOI_HOSTFXR_GRADING`: the devshell's own and
         # those `nix/hostfxr-grading.nix` pins. Null on a system the gate does
@@ -501,6 +510,8 @@
             # Likewise only for the compile-order differentials' oracles (see
             # `dotnet-sdk-sdk8` above).
             export BORZOI_DOTNET_ROOT_SDK8=${dotnet-sdk-sdk8}/share/dotnet
+            # Likewise (see `dotnet-sdk-sdk8-1xx` above).
+            export BORZOI_DOTNET_ROOT_SDK8_1XX=${dotnet-sdk-sdk8-1xx}/share/dotnet
             ${lib.optionalString (hostfxrGrading != null) ''
               # See `hostfxrGrading` above.
               export BORZOI_HOSTFXR_GRADING=${hostfxrGrading}

@@ -1190,15 +1190,24 @@ pub fn write_boundary_global_json(dir: &Path) {
 /// An env over `dlls`, each carrying its source path and its
 /// [`borzoi_assembly::doc_id::DocIdDialect`] read from the DLL itself — what
 /// hover's doc lookup needs, and what [`borzoi_sema::AssemblyEnv::from_assemblies`]
-/// does not record. A DLL that does not read is left out.
+/// does not record. A file that is not a managed assembly is left out, as
+/// every reader leaves it out; any other DLL that does not read panics, since
+/// the env claims to have read every reference.
 pub fn doc_key_env(dlls: &[PathBuf]) -> borzoi_sema::AssemblyEnv {
-    use borzoi_assembly::{Ecma335Assembly, EcmaView};
+    use borzoi_assembly::{Ecma335Assembly, EcmaView, ImportError};
     doc_key_env_of(
         dlls.iter()
             .filter_map(|dll| {
-                let bytes = crate::common::host_fs::read(dll).ok()?;
-                let view = Ecma335Assembly::parse(&bytes).ok()?;
-                let roots = view.enumerate_type_defs().ok()?;
+                let bytes = crate::common::host_fs::read(dll)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", dll.display()));
+                let view = match Ecma335Assembly::parse(&bytes) {
+                    Ok(view) => view,
+                    Err(ImportError::NotAManagedAssembly) => return None,
+                    Err(e) => panic!("parse {}: {e:?}", dll.display()),
+                };
+                let roots = view
+                    .enumerate_type_defs()
+                    .unwrap_or_else(|e| panic!("enumerate {}: {e:?}", dll.display()));
                 let dialect = view.doc_id_dialect().expect("doc-ID dialect");
                 Some((dll.clone(), roots, dialect))
             })

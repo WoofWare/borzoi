@@ -10,8 +10,9 @@
 //! without this file naming it. The inputs between them hold every element of
 //! the MSBuild project schema.
 //!
-//! A failure aborts the test binary, every group's run with it; the last
-//! `pump:` line on stderr names the path that overflowed.
+//! A failure aborts the test binary, every group's run with it; the overflow
+//! line on stderr, `thread 'pump <path>' ... has overflowed its stack`, names
+//! the path that overflowed (`borzoi_oracle_harness::xml_pump::on_pump_stack`).
 
 use borzoi_msbuild::observed::host_fs::HostPath;
 use std::collections::HashMap;

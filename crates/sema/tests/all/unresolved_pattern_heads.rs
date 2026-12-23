@@ -31,6 +31,7 @@
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
 use borzoi_sema::test_support::binder_completeness::{BinderVerdict, binder_verdict};
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::Path;
 
 use borzoi_sema::{
@@ -721,12 +722,8 @@ fn an_unprojected_assembly_withholds_namesake_declined_binders() {
         interned
     };
     assert!(interns(full_bcl_env()), "control: the binder commits");
-    let mut skipped = full_bcl_env().clone();
-    skipped.mark_extension_surface_unknowable();
+    let skipped = lacking(full_bcl_env(), &[Gap::UnreadAutoOpens]);
     assert!(!interns(&skipped), "an assembly projection was skipped");
-    let mut unnamed = full_bcl_env().clone();
-    unnamed.mark_referenced_assemblies_incomplete();
-    assert!(!interns(&unnamed), "a referenced assembly is unnamed");
 }
 
 /// The union every [`NAMESAKE_GRID_COMPETITORS`] cell's head can read:

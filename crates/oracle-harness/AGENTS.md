@@ -110,10 +110,15 @@ a test starts, which no bound in our code reaches: decoys in `TMPDIR` changed
 package that depends on it have a sentinel test,
 `temp_root_holds_no_searched_file`, and an unfiltered `cargo test -p` runs
 those first, so a run in such a directory fails the sentinel, naming the
-file. `temp_root`'s module documentation lists what is not claimed: a run
-that selects targets or filters tests, a package that comes to depend on the
-harness and has no sentinel yet (#1456), names beyond the list (#1441) and
-roots outside the temporary directory (#1442).
+file. The `tests/all` binaries of `borzoi`, `borzoi-msbuild`,
+`borzoi-assembly` and `borzoi-sema`, which make trees under
+`CARGO_TARGET_TMPDIR`, check that directory the same way, in a test
+`target_tmpdir_holds_no_searched_file` whose failure names the file and
+`CARGO_TARGET_DIR`. `temp_root`'s module documentation lists what is not
+claimed: a run that selects targets or filters tests, a package that comes
+to depend on the harness and has no sentinel yet (#1456), names beyond the
+list (#1441), roots at a literal path or chosen by a selector variable, and
+`.git`, which the target directory always has above it.
 
 ## A test binary's unwind tables
 
@@ -169,7 +174,10 @@ have no such marker and are added by hand. `hostile::coverage`'s test fails on
 a scanned generator with no row (CI runs it ungated, in the lint job). A row
 marked `pending` is a harness that predates the library and that a retrofit
 has yet to reach; `coverage::PENDING_BACKLOG` caps their number, so a new
-generator cannot take the status.
+generator cannot take the status. A pull request that changes the table only
+by its rows runs the jobs of those rows' paths rather than every job
+(`tools/ci/detect-changes.sh`), so the lint job's ungated `hostile::` run is
+what holds the table as a whole.
 
 `src/hostile/seed.tsv` maps the 200 review findings the library was built from
 to the dimension that generates each, or the reason none does, and to what

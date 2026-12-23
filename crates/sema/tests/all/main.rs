@@ -165,6 +165,7 @@ mod root_marker_reads;
 mod sig_namespace_fold_diff;
 mod silent_region_sweep;
 mod tier_order_diff;
+mod tier_order_replay;
 mod type_arity_route_grid;
 mod type_name_env_grid;
 mod type_qualified_prefix_grid;
@@ -201,4 +202,17 @@ fn all_case_groups_are_declared() {
 #[test]
 fn this_binary_unwinds() {
     borzoi_oracle_harness::unwind_table::assert_this_binary_unwinds();
+}
+
+/// Fails, naming the file, if the directory cargo gives this binary's test
+/// trees (`CARGO_TARGET_TMPDIR`, which `CARGO_TARGET_DIR` moves) has a
+/// `temp_root::SEARCHED_NAMES` entry in or above it: a .NET tool run on a
+/// tree there would read it. It does not run first, so other tests may fail
+/// beside it; this is the one that names the cause. See
+/// `borzoi_oracle_harness::temp_root`.
+#[test]
+fn target_tmpdir_holds_no_searched_file() {
+    borzoi_oracle_harness::temp_root::assert_target_tmpdir_clean(std::path::Path::new(env!(
+        "CARGO_TARGET_TMPDIR"
+    )));
 }

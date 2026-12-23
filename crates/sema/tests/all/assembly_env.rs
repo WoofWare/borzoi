@@ -9,6 +9,7 @@
 //! evolving test data, and — since it only *reads* `Entity`/`Member` fields —
 //! robust to the assembly crate adding model fields.
 
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{
@@ -1386,7 +1387,7 @@ fn a_nested_module_reads_dropped_types_from_its_owning_namespace() {
     inner.namespace = vec![]; // a nested TypeDef declares no namespace of its own
     outer.nested_types = vec![inner];
 
-    let mut env = AssemblyEnv::from_entities(vec![outer]);
+    let env = AssemblyEnv::from_entities(vec![outer]);
     let outer_h = env
         .lookup_type(&ns(&["Demo"]), "Outer", 0)
         .expect("Demo.Outer");
@@ -1398,7 +1399,7 @@ fn a_nested_module_reads_dropped_types_from_its_owning_namespace() {
 
     // A type dropped from the *top-level* namespace must make BOTH conservative — the
     // nested one included, which is the bug: its own `namespace` is empty.
-    env.mark_namespace_dropped_type(ns(&["Demo"]));
+    let env = lacking(&env, &[Gap::DroppedType(ns(&["Demo"]))]);
     assert!(
         env.module_may_hide_nested_modules(outer_h),
         "the top-level module sees the drop"

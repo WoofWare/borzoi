@@ -3604,18 +3604,19 @@ impl DeclineCause {
     }
 }
 
-/// **Where in the referenced-assembly precedence ladder** a decline fired — the
-/// tier of the reading being considered when the guard spoke, in strict
-/// precedence order.
+/// **Which kind of name contributor** a decline spoke from — the kind of the
+/// reading being considered when the guard spoke, in the order the walk over
+/// the resolver's list of name contributors meets them — or, for the two
+/// ends, that no single contributor was in play.
 ///
-/// A cause without its tier cannot say what a change to the ladder would do to
-/// it, which is the whole question a reorder asks. The ordering is the walk's
-/// own: [`Self::PreWalk`] guards run before any reading is tried, then explicit
-/// source `open`s, the implicit ones (`FSharp.Core`'s seed and namespace-shaped
-/// manifest auto-opens), the enclosing namespace, and finally the root /
-/// as-written reading.
+/// A cause without its contributor cannot say what a change to the order
+/// would do to it, which is the whole question a reorder asks. The ordering
+/// is the walk's own: [`Self::PreWalk`] guards run before any reading is
+/// tried, then explicit source `open`s, the implicit ones (`FSharp.Core`'s
+/// seed and namespace-shaped manifest auto-opens), the enclosing namespace,
+/// and finally the root / as-written reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum DeclineTier {
+pub enum ContributorKind {
     /// The guard runs before the precedence walk starts, so no reading is in
     /// play and no reordering of the ladder can move it.
     PreWalk,
@@ -3633,28 +3634,28 @@ pub enum DeclineTier {
     WholeWalk,
 }
 
-impl DeclineTier {
+impl ContributorKind {
     /// Every variant — see [`DeclineCause::ALL`] for why a census needs this
     /// rather than the tiers it happened to observe.
-    pub const ALL: &'static [DeclineTier] = &[
-        DeclineTier::PreWalk,
-        DeclineTier::ExplicitOpen,
-        DeclineTier::ImplicitOpen,
-        DeclineTier::EnclosingNamespace,
-        DeclineTier::Root,
-        DeclineTier::WholeWalk,
+    pub const ALL: &'static [ContributorKind] = &[
+        ContributorKind::PreWalk,
+        ContributorKind::ExplicitOpen,
+        ContributorKind::ImplicitOpen,
+        ContributorKind::EnclosingNamespace,
+        ContributorKind::Root,
+        ContributorKind::WholeWalk,
     ];
 
     /// A stable snake-case label, for a census key that must mean the same
     /// thing in every run of a series.
     pub fn label(self) -> &'static str {
         match self {
-            DeclineTier::PreWalk => "pre_walk",
-            DeclineTier::ExplicitOpen => "explicit_open",
-            DeclineTier::ImplicitOpen => "implicit_open",
-            DeclineTier::EnclosingNamespace => "enclosing_namespace",
-            DeclineTier::Root => "root",
-            DeclineTier::WholeWalk => "whole_walk",
+            ContributorKind::PreWalk => "pre_walk",
+            ContributorKind::ExplicitOpen => "explicit_open",
+            ContributorKind::ImplicitOpen => "implicit_open",
+            ContributorKind::EnclosingNamespace => "enclosing_namespace",
+            ContributorKind::Root => "root",
+            ContributorKind::WholeWalk => "whole_walk",
         }
     }
 }
@@ -3666,7 +3667,7 @@ pub struct DeclineSite {
     /// Which guard declined.
     pub cause: DeclineCause,
     /// Where in the precedence ladder it spoke from.
-    pub tier: DeclineTier,
+    pub tier: ContributorKind,
 }
 
 impl DeclineSite {
@@ -3675,7 +3676,7 @@ impl DeclineSite {
     pub(super) const fn pre_walk(cause: DeclineCause) -> DeclineSite {
         DeclineSite {
             cause,
-            tier: DeclineTier::PreWalk,
+            tier: ContributorKind::PreWalk,
         }
     }
 }

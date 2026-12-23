@@ -8,7 +8,9 @@ descriptors between concurrent spawns, which hangs the reader of an *exited*
 child — see the crate docs), and `BoundedCommand`, which runs a child under a
 deadline with its stdin streamed and both output pipes drained. `frame` is a
 length-prefixed codec, and `ResidentChild` keeps a child that answers many
-requests in frames, killing it on any failure. Everything that
+requests in frames, killing it on any failure. `budget` decides how long
+each of their waits lasts from instants they report, so its tests choose the
+instants. Everything that
 shells out goes through it — the LSP library, every test harness, the oracle
 drivers — because a per-crate lock is not an exclusion. `clippy.toml` bans
 direct `Command::{spawn,status,output}` to enforce that. No dependencies.

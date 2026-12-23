@@ -54,8 +54,8 @@ fn a_nonzero_exit_is_an_answer_not_a_failure() {
 
 /// The wedge — the failure this crate exists for. A child that never exits must
 /// be reported as wedged after its own budget: no sooner than that budget, and
-/// not waited on forever. (That it is killed and reaped first is not checked
-/// here: #1606.)
+/// not waited on forever. That it is killed and reaped first is
+/// [`a_wedged_child_is_killed_and_reaped_before_run_returns`]'s.
 #[test]
 fn a_wedged_child_is_reported_no_sooner_than_its_budget() {
     let mut c = Command::new("sh");
@@ -238,8 +238,8 @@ fn a_failing_child_reports_its_exit_status_not_the_broken_pipe() {
     assert_eq!(String::from_utf8_lossy(&out.stderr), "boom\n");
 }
 
-/// Names the case [`run_alone_under_an_unreadable_bound`] runs in a child copy
-/// of this binary; a case runs its body only in that copy.
+/// Names the case that a [`copy_for`] runs in a child copy of this binary; a
+/// case runs its body only in that copy.
 const CASE: &str = "BORZOI_SPAWN_TEST_CASE";
 
 /// The unreadable value of `BORZOI_CHILD_TIMEOUT_SECS` the copy runs under.
@@ -250,12 +250,24 @@ const UNREADABLE: &str = "30s";
 /// a case that sets it in this process would set it for every case beside it.
 /// Returns whether the copy succeeded, and its stdout and stderr together.
 fn run_alone_under_an_unreadable_bound(name: &str) -> (bool, String) {
+    let mut cmd = copy_for(name);
+    cmd.env("BORZOI_CHILD_TIMEOUT_SECS", UNREADABLE);
+    run_copy(name, cmd, Duration::from_secs(60))
+}
+
+/// A copy of this test binary that runs the case `name` alone.
+fn copy_for(name: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().expect("this test binary's path"));
     cmd.args([name, "--exact", "--nocapture", "--test-threads=1"])
-        .env("BORZOI_CHILD_TIMEOUT_SECS", UNREADABLE)
         .env(CASE, name);
+    cmd
+}
+
+/// Run `cmd`, the copy [`copy_for`] gave for `name`, within `bound`.
+/// Returns whether the copy succeeded, and its stdout and stderr together.
+fn run_copy(name: &str, cmd: Command, bound: Duration) -> (bool, String) {
     let out = BoundedCommand::new(cmd)
-        .timeout(Duration::from_secs(60))
+        .timeout(bound)
         .run()
         .expect("the copy of this test binary ran");
     let text = format!(
@@ -270,8 +282,7 @@ fn run_alone_under_an_unreadable_bound(name: &str) -> (bool, String) {
     (out.status.success(), text)
 }
 
-/// Whether this process is the copy [`run_alone_under_an_unreadable_bound`]
-/// started for the case `name`.
+/// Whether this process is the copy [`copy_for`] gave for the case `name`.
 fn is_the_copy_for(name: &str) -> bool {
     std::env::var_os(CASE).is_some_and(|case| case == name)
 }
@@ -308,4 +319,35 @@ fn the_default_bound_refuses_an_unreadable_variable() {
         text.contains(&format!("BORZOI_CHILD_TIMEOUT_SECS is \"{UNREADABLE}\"")),
         "{text}"
     );
+}
+
+/// A run that reports a child wedged has killed and reaped it: the process
+/// that ran it has no child left, running or unreaped. Run alone in a copy of
+/// this binary, so that no other case's children are in the process, where
+/// `waitpid(-1, …, WNOHANG)` answers `ECHILD` only once every child has been
+/// reaped (POSIX): `0` while one runs, its id while it is a zombie.
+#[test]
+fn a_wedged_child_is_killed_and_reaped_before_run_returns() {
+    const NAME: &str = "a_wedged_child_is_killed_and_reaped_before_run_returns";
+    if is_the_copy_for(NAME) {
+        let err = BoundedCommand::new(sh("exec sleep 600"))
+            .timeout(Duration::from_millis(300))
+            .run()
+            .expect_err("a child that never exits must not be waited on");
+        assert!(
+            matches!(err, ChildFailure::Wedged { .. }),
+            "expected a wedge, got {err:?}"
+        );
+        // SAFETY: `waitpid` with a null status pointer writes nothing.
+        let reaped = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
+        let errno = std::io::Error::last_os_error().raw_os_error();
+        assert_eq!(
+            (reaped, errno),
+            (-1, Some(libc::ECHILD)),
+            "the wedged child was left running (0) or unreaped (its id)"
+        );
+        return;
+    }
+    let (succeeded, text) = run_copy(NAME, copy_for(NAME), Duration::from_secs(300));
+    assert!(succeeded, "{text}");
 }
