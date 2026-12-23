@@ -56,6 +56,10 @@ mod commit_marker_tests;
 mod file_folds;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
+/// One referenced DLL's projection, as the on-disk assembly cache keeps it.
+/// No field has a default: the cache is postcard, which names no field, so
+/// an entry that holds too little fails to decode rather than reading a
+/// missing fact as known.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ReferencedAssemblyProjection {
     entities: Vec<Entity>,
@@ -75,35 +79,27 @@ struct ReferencedAssemblyProjection {
     /// its F#-native extension-member index could not be built (absent/undecodable
     /// pickle). Folded into the env's per-assembly extension-knowability so a broken
     /// FSharp.Core pickle (abbreviation-exempt but extension-blind) still defers the
-    /// name-keyed gate. `#[serde(default)]` for old cache entries.
-    #[serde(default)]
+    /// name-keyed gate.
     fsharp_extension_index_unknowable: bool,
     /// [`AssemblyProjectionSkips::fsharp_signature_non_authoritative`](borzoi_assembly::AssemblyProjectionSkips::fsharp_signature_non_authoritative) for this DLL —
     /// its host F# pickle was not authoritative (absent/undecodable, or a
     /// `--standalone` image with foreign CCUs), so its `EntityKind::Module` markers
     /// are IL heuristics FCS does not share. Folded into the env so semantic-token
-    /// classification declines module kinds for such an assembly. `#[serde(default)]`
-    /// for old cache entries.
-    #[serde(default)]
+    /// classification declines module kinds for such an assembly.
     fsharp_signature_non_authoritative: bool,
     /// The enclosing namespaces of the types this DLL **dropped** (undecodable —
     /// possibly a C#-style `[<Extension>]` class the entity tree no longer shows).
     /// Handed to `AssemblyEnv::from_projections` so the OV-6 gate treats each
     /// as possibly-extension-bearing — *namespace-scoped*, so a file whose in-scope
-    /// namespaces had no drop still commits. `#[serde(default)]` for old cache entries.
-    #[serde(default)]
+    /// namespaces had no drop still commits.
     dropped_type_namespaces: Vec<Vec<String>>,
     /// [`AssemblyProjectionSkips::unreadable_attribute_namespaces`](borzoi_assembly::AssemblyProjectionSkips::unreadable_attribute_namespaces)
     /// for this DLL: where a C#-style extension is unread, not absent. Handed
-    /// to `AssemblyEnv::from_projections`. No `serde(default)`:
-    /// an entry from a binary that did not compute it is a different tag, and
-    /// a default would claim every attribute read.
+    /// to `AssemblyEnv::from_projections`.
     unreadable_attribute_namespaces: Vec<Vec<String>>,
     /// Everything the DLL declares at every accessibility, read from its raw
     /// metadata (`EcmaView::existence_index`), or `None` when that read
-    /// failed: what the extension gate's existence questions read. No
-    /// `serde(default)`, for the reason above: a default would claim the DLL
-    /// declares nothing.
+    /// failed: what the extension gate's existence questions read.
     existence: Option<borzoi_assembly::ExistenceIndex>,
     /// The DLL's manifest identity (`EcmaView::identity`), carried so the env can
     /// register a **rootless** projection's DLL name for referenced-CCU
@@ -115,13 +111,10 @@ struct ReferencedAssemblyProjection {
     manifest_identity: AssemblyIdentity,
     /// The DLL's forwarder `ExportedType` rows (`EcmaView::type_forwarders`) —
     /// how an abbreviation-target chase continues out of a facade
-    /// (`netstandard`). `#[serde(default)]` for old cache entries.
-    #[serde(default)]
+    /// (`netstandard`).
     type_forwarders: Vec<borzoi_assembly::TypeForwarder>,
     /// The DLL's [`DocIdDialect`] (`EcmaView::doc_id_dialect`), or `None` when it
     /// could not be read — which declines every member's documentation key.
-    /// Deliberately not `#[serde(default)]`: an entry that predates the field
-    /// must miss rather than read as unknown-but-cached.
     doc_id_dialect: Option<DocIdDialect>,
     /// Whether the manifest references other assemblies
     /// (`EcmaView::assembly_refs`), which decides the core library Roslyn's
@@ -5490,6 +5483,46 @@ mod tests {
         );
         let read = projection(Some(vec!["N".to_string()])).into_input(PathBuf::from("Lib.dll"));
         assert_eq!(read.auto_opens, Verdict::Certain(vec!["N".to_string()]));
+    }
+
+    /// A cached projection is postcard, which names no field: an entry cut
+    /// short does not decode, so no field of a short entry reads as a
+    /// default. Every field is set, so each one's bytes are cut through.
+    #[test]
+    fn no_cut_of_a_cached_projection_decodes() {
+        let projection = ReferencedAssemblyProjection {
+            entities: vec![minimal_entity(&["Demo"], "Thing")],
+            fsharp_abbreviations_unknowable: true,
+            assembly_auto_opens: Some(vec!["Demo".to_string()]),
+            fsharp_extension_index_unknowable: true,
+            fsharp_signature_non_authoritative: true,
+            dropped_type_namespaces: vec![vec!["Dropped".to_string()]],
+            unreadable_attribute_namespaces: vec![vec!["Unreadable".to_string()]],
+            existence: Some(borzoi_assembly::ExistenceIndex {
+                il: vec![],
+                pickle: borzoi_assembly::PickleLayer::Unreadable("cut".to_string()),
+                extensions: vec![],
+            }),
+            manifest_identity: ident_vp("Lib", 1, PKT_A),
+            type_forwarders: vec![borzoi_assembly::TypeForwarder {
+                namespace: "System".to_string(),
+                name: "String".to_string(),
+                assembly: ident_vp("System.Runtime", 8, None),
+            }],
+            doc_id_dialect: Some(DocIdDialect::FSharp),
+            has_assembly_references: Some(true),
+            qualified_names: Some(vec!["lib".to_string()]),
+        };
+        let bytes = postcard::to_allocvec(&projection).expect("encode");
+        let whole: ReferencedAssemblyProjection = postcard::from_bytes(&bytes).expect("decode");
+        assert_eq!(format!("{whole:?}"), format!("{projection:?}"));
+        for len in 0..bytes.len() {
+            assert!(
+                postcard::from_bytes::<ReferencedAssemblyProjection>(&bytes[..len]).is_err(),
+                "a cut to {len} of {} bytes decoded",
+                bytes.len()
+            );
+        }
     }
 
     fn ident_vp(name: &str, major: u16, pkt: Option<[u8; 8]>) -> AssemblyIdentity {
