@@ -38,9 +38,12 @@
 //! `SIGALRM`, before it loads the library, so its forks are its own to wait
 //! for and the timer it arms around each call, in a fork or in its own
 //! process, ends that call. Ending the server, and the fresh helper, is this
-//! process's: each is killed and waited for by its process id, which rests
-//! on `borzoi_spawn`'s reaping precondition, that this process does not
-//! ignore `SIGCHLD` (#1462).
+//! process's: each leads its own process group, and where it is killed,
+//! the whole group is (the server's forks with it) before the leader is
+//! waited for. That rests on
+//! `borzoi_spawn`'s reaping preconditions: it starts no child where this
+//! process ignores `SIGCHLD`, and the server's `main` puts `SIGCHLD` at its
+//! default.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
