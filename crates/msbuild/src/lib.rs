@@ -58,7 +58,7 @@ pub use imports::detect_implicit_imports;
 /// derives a computed property (e.g. `MSBuildUserExtensionsPath`) and hands it
 /// to [`parse_fsproj_with_imports`] through the `environment` map must escape it
 /// this way, or a `%`/`;`/`(` in the path would be mis-decoded.
-pub use project_file::{ProjectFile, ProjectFileError};
+pub use project_file::{ProjectFile, ProjectFileError, full_path};
 pub use properties::escaping::escape;
 pub use properties::trust::UntrustedCause;
 pub use sdk_resolver::global_json::{
