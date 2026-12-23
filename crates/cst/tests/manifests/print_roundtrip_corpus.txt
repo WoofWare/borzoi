@@ -4926,10 +4926,10 @@ tests/fsharp/core/anon/test.fsx	kept=17 dropped=11
 tests/fsharp/core/anon/test.fsx (as checked)	kept=17 dropped=11
 tests/fsharp/core/apporder/test.fsx	kept=167 dropped=48
 tests/fsharp/core/apporder/test.fsx (as checked)	kept=167 dropped=48
-tests/fsharp/core/array-no-dot-warnings/test-langversion-8.0.fsx	kept=9 dropped=4
-tests/fsharp/core/array-no-dot-warnings/test-langversion-default.fsx	kept=9 dropped=4
-tests/fsharp/core/array-no-dot/test.fsx	kept=24 dropped=100
-tests/fsharp/core/array-no-dot/test.fsx (as checked)	kept=24 dropped=100
+tests/fsharp/core/array-no-dot-warnings/test-langversion-8.0.fsx	kept=7 dropped=6
+tests/fsharp/core/array-no-dot-warnings/test-langversion-default.fsx	kept=7 dropped=6
+tests/fsharp/core/array-no-dot/test.fsx	kept=21 dropped=103
+tests/fsharp/core/array-no-dot/test.fsx (as checked)	kept=21 dropped=103
 tests/fsharp/core/array/test.fsx	kept=227 dropped=69
 tests/fsharp/core/array/test.fsx (as checked)	kept=227 dropped=69
 tests/fsharp/core/asyncStackTraces/test.fsx	kept=19 dropped=6

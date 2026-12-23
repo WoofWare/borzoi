@@ -3604,13 +3604,41 @@ fn normalise_app(a: &AppExpr, counter: &mut u32) -> NormalisedExpr {
     }
     // Struct fields evaluate in source order, so `func` consumes the shared
     // lambda counter before `arg` — matching FCS's left-to-right reduction.
-    NormalisedExpr::App {
+    let app = NormalisedExpr::App {
         is_atomic,
         is_infix,
         bracket_indexer: a.is_bracket_indexer(),
         func: Box::new(normalise_expr(&func, counter)),
-        arg: Box::new(arg.map_or(NormalisedExpr::Error, |arg| normalise_expr(&arg, counter))),
+        arg: Box::new(
+            arg.as_ref()
+                .map_or(NormalisedExpr::Error, |arg| normalise_expr(arg, counter)),
+        ),
+    };
+    let adjacent = arg.is_some_and(|arg| {
+        let end = last_non_trivia(func.syntax()).map(|t| t.text_range().end());
+        let start = first_non_trivia(arg.syntax()).map(|t| t.text_range().start());
+        end.is_some() && end == start
+    });
+    if adjacent && adjacent_list_shape(&app) {
+        NormalisedExpr::AdjacentListApp(Box::new(app))
+    } else {
+        app
     }
+}
+
+/// The first token under `node` that is not trivia nor empty.
+fn first_non_trivia(node: &borzoi_cst::syntax::SyntaxNode) -> Option<SyntaxToken> {
+    node.descendants_with_tokens()
+        .filter_map(|el| el.into_token())
+        .find(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
+}
+
+/// The last token under `node` that is not trivia nor empty.
+fn last_non_trivia(node: &borzoi_cst::syntax::SyntaxNode) -> Option<SyntaxToken> {
+    node.descendants_with_tokens()
+        .filter_map(|el| el.into_token())
+        .filter(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
+        .last()
 }
 
 /// The characters of an F# operator: `op_char` in FCS's `lex.fsl`.

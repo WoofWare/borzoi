@@ -1398,6 +1398,7 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::Typar(_) => "expr: typar",
         N::Tuple { .. } => "expr: struct tuple",
         N::App { .. } => "expr: indexer application",
+        N::AdjacentListApp(_) => "expr: application to an adjacent list",
         N::Dynamic { .. } => "expr: dynamic",
         N::DotIndexedGet { .. } => "expr: dot indexed get",
         N::IndexRange { .. } => "expr: index range",
