@@ -1935,10 +1935,10 @@ fn read_compile_order_metadata_write(
         if expansion.had_issue() {
             return None;
         }
-        // Taken whole: MSBuild keeps a metadatum's padding, and the target
-        // compares the bucket's name with it, so a padded name is no bucket's.
+        // Taken whole and escaped, as the target compares it with a bucket's
+        // name (`WithMetadataValue`): neither a padded name nor one spelt with
+        // an escape (`%43ompileFirst`) is a bucket's.
         let escaped = expansion.value.ignoring_trust().as_escaped();
-        let value = escaping::unescape(escaped);
         if contains_item_reference(escaped) {
             state.push(
                 DiagnosticKind::UnresolvedItemReference {
@@ -1967,7 +1967,7 @@ fn read_compile_order_metadata_write(
             );
             return None;
         }
-        Some(value)
+        Some(escaped.to_owned())
     }
 
     let mut chosen = match node
@@ -5006,10 +5006,6 @@ fn resolve_string_metadata(
             resolved = ItemMetadataValue::Unknown;
             continue;
         };
-        if raw.trim().is_empty() {
-            resolved = ItemMetadataValue::Known(None);
-            continue;
-        }
         let expansion = expand_metadata(state, &raw, child.range());
         if expansion.had_issue()
             || expansion.unpinned_root.is_some()

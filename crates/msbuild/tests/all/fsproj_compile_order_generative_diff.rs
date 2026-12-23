@@ -800,6 +800,12 @@ const CORNERS: &[(&str, Commits)] = &[
     <Compile Include="B.fs" CompileOrder="%20CompileFirst" />"#,
         Commits::EVERY_SDK,
     ),
+    // A name spelt with an escape is none either: the target compares it escaped.
+    (
+        r#"    <Compile Include="A.fs" />
+    <Compile Include="B.fs" CompileOrder="%43ompileFirst" />"#,
+        Commits::EVERY_SDK,
+    ),
     // Whitespace alone: MSBuild keeps an attribute's and empties an element's.
     (
         r#"    <Compile Include="A.fs" />

@@ -25,6 +25,7 @@ static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
 mod common;
 
 mod all_projects_property_diff;
+mod computed_metadata_diff;
 mod condition_diff;
 mod condition_properties;
 mod deep_nesting;
