@@ -24,6 +24,10 @@
 //! state's own `manifests` apply too, unless the set came from `global.json`
 //! or the default selection.
 //!
+//! The three ways are SDK 10.0.100's and later. An older provider selects
+//! otherwise, so on an older host we answer only where nothing can be
+//! selected ([`nothing_to_select`]).
+//!
 //! What is certified is a strict subset of what loads: set and manifest
 //! versions in plain spellings, ids that are plain path components, JSON
 //! the strict reader takes. Anything else declines, whether or not the
@@ -31,10 +35,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::global_json::{JsonValue, parse_json_string_map, parse_strict_json};
+use super::super::global_json::{Comments, JsonValue, parse_json_string_map, parse_strict_json};
 use super::{
     FeatureBand, GlobalJsonWorkloads, ManifestVersion, ProcessArchitecture, WorkloadRoots,
-    is_plain_release_version, is_plain_workload_set_version, is_safe_manifest_id,
+    is_plain_release_version, is_plain_workload_set_version, is_safe_manifest_id, predates_sdk_10,
     read_dir_or_degrade, unsupported,
 };
 use crate::SdkResolveError;
@@ -94,10 +98,11 @@ pub(super) fn select(
     architecture: Option<ProcessArchitecture>,
     observer: &Observer,
 ) -> Result<Selection, SdkResolveError> {
+    if predates_sdk_10(band) {
+        return nothing_to_select(band, roots, global_json, observer);
+    }
     let host_sets = load_sets(band, roots, observer)?;
-    let baseline_band =
-        FeatureBand::parse(BASELINE_WORKLOAD_SET_BAND).expect("the baseline band parses");
-    let baseline_sets = load_sets(&baseline_band, roots, observer)?;
+    let baseline_sets = load_sets(&baseline_band(), roots, observer)?;
     let find = |version: &str| -> Result<Vec<SetEntry>, SdkResolveError> {
         find_set(version, band, &host_sets, &baseline_sets, roots, observer)
     };
@@ -151,6 +156,63 @@ pub(super) fn select(
         set,
         install_state: install_state_manifests.filter(|_| use_install_state),
     })
+}
+
+fn baseline_band() -> FeatureBand {
+    FeatureBand::parse(BASELINE_WORKLOAD_SET_BAND).expect("the baseline band parses")
+}
+
+/// The selection on a host older than SDK 10.0.100: none, where nothing could
+/// be selected, and a decline elsewhere.
+///
+/// SDK 8.0.4xx and 9.0 use the host band's sets only where the install state's
+/// `useWorkloadSets` is `true` (from SDK 10 they are used unless it is
+/// `false`), and ignore `global.json`'s `workloads-update-mode`. Before 9.0 a
+/// set in the host band's directory counts whatever band its version spells.
+/// So this declines on any set directory in the host band and on a
+/// `global.json` that pins a version; `super::workload_roots` has declined on
+/// any install state. The baseline sets are then loaded and never used, but
+/// each must load.
+fn nothing_to_select(
+    band: &FeatureBand,
+    roots: &WorkloadRoots,
+    global_json: &GlobalJsonWorkloads,
+    observer: &Observer,
+) -> Result<Selection, SdkResolveError> {
+    for root in roots.manifest_roots() {
+        let sets_root = root
+            .join("sdk-manifests")
+            .join(band.to_string())
+            .join("workloadsets");
+        if observed::is_dir(observer, &sets_root)
+            && !read_dir_or_degrade(&sets_root, observer)?.is_empty()
+        {
+            return Err(unsupported(format!(
+                "a workload set in the band of a host SDK older than 10.0.100, which selects \
+                 one by rules we do not model: {}",
+                sets_root.display()
+            )));
+        }
+    }
+    load_sets(&baseline_band(), roots, observer)?;
+    match global_json {
+        GlobalJsonWorkloads::Silent
+        | GlobalJsonWorkloads::Reads {
+            workload_version: None,
+            ..
+        } => Ok(Selection {
+            set: None,
+            install_state: None,
+        }),
+        GlobalJsonWorkloads::Reads {
+            workload_version: Some(_),
+            ..
+        }
+        | GlobalJsonWorkloads::Unmodelled => Err(unsupported(
+            "global.json says something to the workload reader of a host SDK older than \
+             10.0.100 that we do not model",
+        )),
+    }
 }
 
 /// `TryGetWorkloadSet`: the set of `version` among the host band's sets, the
@@ -438,7 +500,7 @@ fn read_install_state(
     let Ok(text) = observed::read_to_string(observer, &path) else {
         return decline("unreadable or not UTF-8");
     };
-    let Some(JsonValue::Object(members)) = parse_strict_json(&text, true) else {
+    let Some(JsonValue::Object(members)) = parse_strict_json(&text, Comments::Refused) else {
         return decline("not a JSON object");
     };
     let mut state = InstallState::default();

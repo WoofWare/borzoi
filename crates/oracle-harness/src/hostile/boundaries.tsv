@@ -294,7 +294,7 @@ crates/msbuild/tests/all/using_task_registration_diff.rs	draws	using_task_regist
 crates/msbuild/tests/all/value_or_default_diff.rs	draws	value_or_default=value
 crates/msbuild/tests/all/version_compare_to_diff.rs	draws	version_compare_to=value
 crates/msbuild/tests/all/version_to_string_diff.rs	draws	version_to_string=value
-crates/msbuild/tests/all/workload_locator_diff.rs	pending	2
+crates/msbuild/tests/all/workload_locator_diff.rs	draws	workload_document_strings=name+value
 crates/msbuild/tests/all/xml_nesting_pump.rs	pending	2
 crates/nuget/src/dgspec/xml_nesting_pump.rs	not-applicable	it pumps the nesting depth of fixed documents, which no spelling of their text changes; nuspec_diff and settings_diff draw the XML spellings
 crates/nuget/tests/all/common/mod.rs	not-applicable	the shared generators of version, range and framework strings, which are grammar inputs no hostile kind describes; each harness that uses them has its own row

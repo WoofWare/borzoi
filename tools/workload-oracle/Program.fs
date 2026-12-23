@@ -14,7 +14,8 @@
 /// package. The `Resolving` handler serves every assembly the default context
 /// cannot place from `<sdk-dir>`, and the `identity` op reports where each was
 /// loaded from. An SDK's resolver targets that SDK's runtime, so the caller
-/// runs this tool on it (an SDK 11 resolver needs runtime 11: roll forward).
+/// runs this tool on it: `dotnet exec --runtimeconfig
+/// <sdk-dir>/dotnet.runtimeconfig.json`.
 ///
 /// Protocol: JSONL request/response over stdin/stdout, one response line per
 /// request line, in order. Ops:
@@ -23,7 +24,7 @@
 ///     -> {"manifestReader":path,"resolver":path,"runtime":version,
 ///         "processArchitecture":RuntimeInformation.ProcessArchitecture}
 ///   {"op":"band","version":s}   (new SdkFeatureBand(s))
-///     -> {"ok":true,"band":ToString(),"withoutPrerelease":..,"isPrerelease":..}
+///     -> {"ok":true,"band":ToString()}
 ///      | {"ok":false,"thrown":..}
 ///   {"op":"compareBands","a":s,"b":s}   (SdkFeatureBand(a).CompareTo(SdkFeatureBand(b)))
 ///     -> {"ok":true,"cmp":-1|0|1} | {"ok":false,"thrown":..}
@@ -74,11 +75,7 @@ let private respondBand (root: JsonElement) : string =
     try
         let band = featureBand version
 
-        JsonSerializer.Serialize
-            {| ok = true
-               band = string (call band "ToString" [||])
-               withoutPrerelease = string (call band "ToStringWithoutPrerelease" [||])
-               isPrerelease = band.GetType().GetProperty("IsPrerelease").GetValue(band) :?> bool |}
+        JsonSerializer.Serialize {| ok = true; band = string (call band "ToString" [||]) |}
     with ex ->
         JsonSerializer.Serialize {| ok = false; thrown = describe ex |}
 

@@ -355,6 +355,188 @@ fn baseline_workload_set_does_not_change_the_answer() {
     );
 }
 
+/// A workload set may end in a trailing comma (`WorkloadSet.FromJson` sets
+/// `AllowTrailingCommas`), as the baseline set SDK 8.0.425 ships does (#1134):
+/// it loads, and one that is selected is applied.
+#[test]
+fn a_workload_set_with_a_trailing_comma_loads() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("sdk8");
+    let version_dir = host_sdk(&root, "8.0.428", &["w.workload"]);
+    let w = manifest(&root, "8.0.100", "w.workload", "2.0.0");
+    manifest(&root, "8.0.100", "w.workload", "1.0.0");
+    write_set(
+        &root,
+        "8.0.100",
+        "8.0.428-baseline.26528.2",
+        &[(
+            "baseline.workloadset.json",
+            "{\n\"W.Workload\": \"1.0.0/8.0.100\",\n\"X\": \"8.0.0-preview.1.23557.2/8.0.100\",\n}\n",
+        )],
+    );
+    assert_eq!(
+        resolve_targets(&root, &version_dir, &no_user_env()).unwrap(),
+        SdkResolution::Roots(vec![w])
+    );
+
+    let root = tmp.path().join("sdk10");
+    let version_dir = host_sdk(&root, "10.0.300", &["w.workload"]);
+    let old = manifest(&root, "10.0.300", "w.workload", "1.0.0");
+    manifest(&root, "10.0.300", "w.workload", "2.0.0");
+    write_set(
+        &root,
+        "10.0.300",
+        "10.0.300",
+        &[("x.workloadset.json", "{\"W.Workload\": \"1.0.0\" , }")],
+    );
+    assert_eq!(
+        resolve_targets(&root, &version_dir, &no_user_env()).unwrap(),
+        SdkResolution::Roots(vec![old])
+    );
+}
+
+/// SDK 8.0.4xx's is the oldest resolver `workload_locator_diff` grades, so on
+/// an older host both locators decline, whatever the layout holds.
+#[test]
+fn a_host_older_than_sdk_8_0_400_declines() {
+    for (host, band, answered) in [
+        ("6.0.428", "6.0.400", false),
+        ("7.0.410", "7.0.400", false),
+        ("8.0.131", "8.0.100", false),
+        ("8.0.319", "8.0.300", false),
+        ("8.0.400", "8.0.400", true),
+        ("9.0.121", "9.0.100", true),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload"]);
+        let w = manifest(root, band, "w.workload", "1.0.0");
+        let expected = answered.then(|| SdkResolution::Roots(vec![w]));
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            expected,
+            "{host}"
+        );
+        let auto_import = resolve_workload_locator(
+            WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
+            root,
+            &version_dir,
+            &no_user_env(),
+            &Observer::new(),
+        );
+        assert_eq!(auto_import.is_ok(), answered, "{host}: {auto_import:?}");
+    }
+}
+
+/// An SDK older than 10.0.100 selects a workload set by rules of its own
+/// (#1015): SDK 8.0.4xx leaves the host band's unused unless the install state
+/// asks for them, where SDK 10 uses them. So on such a host whatever could
+/// select one declines, and what cannot changes nothing.
+#[test]
+fn a_host_older_than_sdk_10_declines_where_a_set_could_be_selected() {
+    let state = "InstallState/default.json";
+    // What each host adds to a bare layout, and whether it is still answered.
+    type Add = fn(&Path) -> GlobalJsonWorkloads;
+    let adds: &[(&str, bool, Add)] = &[
+        ("nothing", true, |_| GlobalJsonWorkloads::Silent),
+        ("a set of the host's band", false, |root| {
+            write_set(root, "8.0.400", "8.0.400", &[("x.workloadset.json", "{}")]);
+            GlobalJsonWorkloads::Silent
+        }),
+        ("a set of another band in the host's", false, |root| {
+            write_set(root, "8.0.400", "8.0.300", &[("x.workloadset.json", "{}")]);
+            GlobalJsonWorkloads::Silent
+        }),
+        ("a baseline set", true, |root| {
+            write_set(root, "8.0.100", "8.0.400", &[("x.workloadset.json", "{}")]);
+            GlobalJsonWorkloads::Silent
+        }),
+        ("a baseline set that does not load", false, |root| {
+            write_set(root, "8.0.100", "8.0.400", &[("x.workloadset.json", "{")]);
+            GlobalJsonWorkloads::Silent
+        }),
+        ("a pinned version", false, |_| GlobalJsonWorkloads::Reads {
+            workload_version: Some("8.0.400".to_owned()),
+            use_workload_sets: None,
+        }),
+        ("an update mode, which it does not read", true, |_| {
+            GlobalJsonWorkloads::Reads {
+                workload_version: None,
+                use_workload_sets: Some(true),
+            }
+        }),
+    ];
+    let host = |root: &Path| {
+        let version_dir = host_sdk(root, "8.0.428", &["w.workload"]);
+        let w = manifest(root, "8.0.400", "w.workload", "1.0.0");
+        (version_dir, w)
+    };
+    let env = |global_json| WorkloadEnvironment {
+        process_architecture: Some(ProcessArchitecture::X64),
+        global_json,
+        ..no_user_env()
+    };
+    for (what, answered, add) in adds {
+        let tmp = TempDir::new().unwrap();
+        let (version_dir, w) = host(tmp.path());
+        let global_json = add(tmp.path());
+        let result = resolve_targets(tmp.path(), &version_dir, &env(global_json));
+        match result {
+            Ok(roots) if *answered => assert_eq!(roots, SdkResolution::Roots(vec![w]), "{what}"),
+            Err(SdkResolveError::UnsupportedLayout { .. }) if !answered => {}
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+    // An install state, wherever some older SDK looks for one.
+    for place in ["X64/8.0.400", "Arm64/8.0.400", "8.0.400"] {
+        let tmp = TempDir::new().unwrap();
+        let (version_dir, _) = host(tmp.path());
+        let metadata = tmp.path().join("metadata/workloads");
+        write(&metadata.join(place).join(state), "{}");
+        let err = resolve_targets(tmp.path(), &version_dir, &env(GlobalJsonWorkloads::Silent))
+            .unwrap_err();
+        assert!(
+            matches!(err, SdkResolveError::UnsupportedLayout { .. }),
+            "{place}: {err:?}"
+        );
+    }
+}
+
+/// SDK 8 reads the first identifier of a manifest version's prerelease without
+/// its `-`, so it orders all-digit ones as numbers and throws on an empty one,
+/// where SDK 10 does neither. On a host that may do either, a version that
+/// begins so declines beside another.
+#[test]
+fn a_host_older_than_sdk_10_declines_versions_it_may_order_otherwise() {
+    for (host, versions, picked) in [
+        ("10.0.300", ["1.0.0-9", "1.0.0-10"], Some("1.0.0-9")),
+        ("8.0.400", ["1.0.0-9", "1.0.0-10"], None),
+        ("9.0.300", ["1.0.0-9", "1.0.0-10"], None),
+        (
+            "8.0.400",
+            ["1.0.0-rc.9", "1.0.0-rc.10"],
+            Some("1.0.0-rc.10"),
+        ),
+        ("8.0.400", ["1.0.0", "1.0.0-"], None),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload"]);
+        for version in versions {
+            manifest(root, host, "w.workload", version);
+        }
+        let expected = picked.map(|version| {
+            let dir = root.join("sdk-manifests").join(host).join("w.workload");
+            SdkResolution::Roots(vec![dir.join(version)])
+        });
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            expected,
+            "{host}: {versions:?}"
+        );
+    }
+}
+
 /// Sets in a band that is neither the host's nor the baseline's are never
 /// read without a pin, however malformed.
 #[test]
@@ -397,7 +579,19 @@ fn baseline_workload_set_that_may_not_load_degrades() {
             "10.0.400",
             &[("s.workloadset.json", "{\"w\": \"1.0.0+build\"}")],
         ),
-        ("10.0.400", &[("s.workloadset.json", "{\"w\": \"1.0.0\",}")]),
+        // One comma may follow the last entry, and only there.
+        (
+            "10.0.400",
+            &[("s.workloadset.json", "{\"w\": \"1.0.0\",,}")],
+        ),
+        ("10.0.400", &[("s.workloadset.json", "{,}")]),
+        // An id a later resolver refuses: no plain path component.
+        ("10.0.400", &[("s.workloadset.json", "{\".\": \"1.0.0\"}")]),
+        ("10.0.400", &[("s.workloadset.json", "{\"..\": \"1.0.0\"}")]),
+        (
+            "10.0.400",
+            &[("s.workloadset.json", "{\"\\u002e.\": \"1.0.0\",}")],
+        ),
         // Comments are refused outright: System.Text.Json ends a `//`
         // comment at a lone `\r`, so this one throws on `not-json` there.
         ("10.0.400", &[("s.workloadset.json", "{}//c\rnot-json")]),

@@ -290,11 +290,11 @@ pub fn compare_workload_feature_bands(a: &str, b: &str) -> Option<std::cmp::Orde
 }
 
 /// Whether the workload locators pick among manifest version directories
-/// named `names` (more than one) rather than decline: each a name whose
-/// comparison they certify, and no two tied at the top. Exposed for the same
-/// differential.
-pub fn workload_manifest_versions_are_told_apart(names: &[&str]) -> bool {
-    crate::sdk_resolver::workloads::manifest_versions_are_told_apart(names)
+/// named `names` (more than one) on a host SDK of version `host` rather than
+/// decline: each a name whose comparison they certify there, and no two tied
+/// at the top. Exposed for the same differential.
+pub fn workload_manifest_versions_are_told_apart(names: &[&str], host: &str) -> bool {
+    crate::sdk_resolver::workloads::manifest_versions_are_told_apart(names, host)
 }
 
 /// Evaluate `condition` with `Exists('…')` answered from the file system,

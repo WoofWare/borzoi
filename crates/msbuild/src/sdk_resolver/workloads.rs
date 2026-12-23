@@ -69,20 +69,27 @@
 //!   of the host band and of the 8.0.100 baseline band must load, whether
 //!   or not it is selected.
 //!
+//! These are the rules of every provider from SDK 10.0.100 on. An older one
+//! selects workload sets and orders manifest versions by rules of its own
+//! (`predates_sdk_10`), so on an older host this answers only where neither
+//! difference can matter. One older than SDK 8.0.400 differs in more than
+//! that, and on such a host this declines.
+//!
 //! What still degrades with [`SdkResolveError::UnsupportedLayout`]
 //! rather than resolving: a workload set, install state or `global.json`
 //! outside what `workload_sets.rs` certifies (or one that selects a set
-//! that is not installed, or names a manifest that is not), an install-state
+//! that is not installed, or names a manifest that is not; on a host older
+//! than SDK 10.0.100, any that could select anything), an install-state
 //! file when the caller cannot say the build process's architecture, a
 //! `userlocal` marker when the caller supplied no
 //! user-local root (we cannot see what a real build would), a host
 //! SDK version or band directory name outside the spellings
 //! `SdkFeatureBand` (`feature_band.rs`) certifies, a host SDK version with
-//! build metadata, workload environment overrides, manifest version
-//! directories beside each other whose names `ManifestVersion` does not
-//! certify or cannot tell apart (the reference may throw comparing them, or
-//! pick by an order we cannot see), and any directory or
-//! known-list file that exists but cannot be enumerated/read (the
+//! build metadata or older than 8.0.400, workload environment overrides,
+//! manifest version directories beside each other whose names
+//! `ManifestVersion` does not certify or cannot tell apart (the reference may
+//! throw comparing them, or pick by an order we cannot see), and any directory
+//! or known-list file that exists but cannot be enumerated/read (the
 //! real provider throws there; an empty answer would be wrongly
 //! certified as exact), and any file the resolver reads (a known list,
 //! the runtime identifier chain, a flat manifest, or for the auto-import
@@ -424,12 +431,27 @@ fn runtime_identifier_chain(
         .collect())
 }
 
+/// Whether the host of `band` is older than SDK 10.0.100, whose provider is
+/// the first to follow the rules this module models in full. An older one
+/// selects workload sets otherwise (`workload_sets::select`) and orders some
+/// prerelease manifest versions otherwise
+/// ([`ManifestVersion::orders_alike_before_sdk_10`]).
+fn predates_sdk_10(band: &FeatureBand) -> bool {
+    *band < FeatureBand::parse("10.0.100").expect("a release band parses")
+}
+
 /// The feature band of the host SDK (`10.0.301` → `10.0.300`,
 /// `11.0.100-rc.1.26425.128` → `11.0.100-rc.1`): `SdkFeatureBand` of the
 /// version directory's name. A name [`FeatureBand`] does not certify
 /// degrades, and so does one with build metadata: `WorkloadResolver.Create`
 /// hands the raw version to `WorkloadFileBasedInstall.IsUserLocal`, whose
 /// `System.Version` parse of `10.0.100+abc` throws.
+///
+/// So does a host older than SDK 8.0.400, whose resolver is the oldest
+/// `workload_locator_diff` grades. An older one loads every manifest for
+/// either locator, keeps more prerelease bands apart, and passes over a
+/// version directory whose name is no release version, none of which this
+/// module does.
 fn host_feature_band(sdk_version_dir: &Path) -> Result<FeatureBand, SdkResolveError> {
     let name = sdk_version_dir
         .file_name()
@@ -440,11 +462,17 @@ fn host_feature_band(sdk_version_dir: &Path) -> Result<FeatureBand, SdkResolveEr
             "host SDK version with build metadata: {name}"
         )));
     }
-    FeatureBand::parse(name).ok_or_else(|| {
+    let band = FeatureBand::parse(name).ok_or_else(|| {
         unsupported(format!(
             "host SDK directory is not a version whose feature band we certify: {name}"
         ))
-    })
+    })?;
+    if band < FeatureBand::parse("8.0.400").expect("a release band parses") {
+        return Err(unsupported(format!(
+            "SDK {name} is older than 8.0.400, the oldest SDK whose workload resolution we model"
+        )));
+    }
+    Ok(band)
 }
 
 /// The feature band [`resolve_workload_locator`] takes a host SDK version
@@ -462,12 +490,16 @@ pub(crate) fn accepts_host_version(version: &str) -> bool {
 }
 
 /// Whether [`resolve_manifest_directory`] picks among version directories
-/// named `names` rather than decline. Exposed for the differential.
+/// named `names` on a host of version `host` rather than decline. Exposed for
+/// the differential.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn manifest_versions_are_told_apart(names: &[&str]) -> bool {
+pub(crate) fn manifest_versions_are_told_apart(names: &[&str], host: &str) -> bool {
+    let older = predates_sdk_10(&FeatureBand::parse(host).expect("a host version we certify"));
     let Some(versions) = names
         .iter()
-        .map(|name| ManifestVersion::parse(name))
+        .map(|name| {
+            ManifestVersion::parse(name).filter(|v| !older || v.orders_alike_before_sdk_10())
+        })
         .collect::<Option<Vec<_>>>()
     else {
         return false;
@@ -622,8 +654,11 @@ fn workload_roots(
         // `WorkloadInstallType.GetInstallStateFolder`), and
         // `workload_sets::select` reads it there. A caller that cannot say
         // which architecture that is declines on an install-state file
-        // under any, and under the older arch-less location too.
-        if env.process_architecture.is_some() {
+        // under any, and under the older arch-less location too. So does
+        // every host older than SDK 10.0.100, whose provider applies what it
+        // says by other rules, and before 9.0 looks for it under the dotnet
+        // root alone.
+        if env.process_architecture.is_some() && !predates_sdk_10(band) {
             continue;
         }
         let mut candidates = vec![
@@ -798,7 +833,7 @@ fn enumerate_manifest_roots(
         if is_skipped_manifest_id(&id) {
             continue;
         }
-        if let Some(directory) = resolve_manifest_directory(&dir, observer)? {
+        if let Some(directory) = resolve_manifest_directory(&dir, band, observer)? {
             found.insert(key, ResolvedManifest { id, directory });
         }
     }
@@ -901,7 +936,7 @@ fn enumerate_manifest_roots(
                 // over in favour of an older band that resolves, and one
                 // whose resolution throws fails the resolution even below
                 // the band that wins.
-                let resolved = resolve_manifest_directory(&id_dir, observer)?;
+                let resolved = resolve_manifest_directory(&id_dir, band, observer)?;
                 if let Some(directory) = resolved
                     && !found.contains_key(&key)
                 {
@@ -1003,9 +1038,11 @@ fn is_plain_prerelease(s: &str) -> bool {
 /// [`ManifestVersion::parse`] certifies, since a comparison the reference
 /// cannot make throws, and which comparisons it makes hangs on an order
 /// we cannot see. For the same reason two distinct names it cannot tell
-/// apart, at the top, decline: the later one listed wins.
+/// apart, at the top, decline: the later one listed wins. `band` is the
+/// host's, on which the order of some versions depends.
 fn resolve_manifest_directory(
     id_dir: &Path,
+    band: &FeatureBand,
     observer: &Observer,
 ) -> Result<Option<PathBuf>, SdkResolveError> {
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
@@ -1030,7 +1067,9 @@ fn resolve_manifest_directory(
     if !candidates.is_empty() {
         let mut versions = Vec::new();
         for (name, path) in &candidates {
-            let Some(version) = ManifestVersion::parse(name) else {
+            let Some(version) = ManifestVersion::parse(name)
+                .filter(|v| !predates_sdk_10(band) || v.orders_alike_before_sdk_10())
+            else {
                 return Err(unsupported(format!(
                     "a workload manifest version directory whose comparison we do not \
                      certify, beside others: {}",
@@ -1107,9 +1146,11 @@ fn is_skipped_manifest_id(id: &str) -> bool {
 }
 
 /// Manifest ids come from a file we read off disk and are spliced into
-/// paths; hold them to the same containment rules as SDK names.
+/// paths; hold them to the same containment rules as SDK names. A later
+/// resolver (SDK 8.0.428's, say) throws on an id in a workload set that is no
+/// plain path component: an empty one, `.`, `..`, or one with a separator.
 fn is_safe_manifest_id(id: &str) -> bool {
-    !id.is_empty()
+    !matches!(id, "" | "." | "..")
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
