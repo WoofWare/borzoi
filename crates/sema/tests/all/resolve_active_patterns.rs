@@ -973,3 +973,130 @@ fn value_use_inside_quote_pattern_resolves_to_enclosing_binder() {
     let def = nth(src, "q", 0);
     assert_resolves_to(src, "q", 1, def, DefKind::Value { is_function: false });
 }
+
+// ---- Stage 3c: an applied head whose arguments cannot be split --------------
+//
+// A partial single-case recognizer with no visible parameter count (point-free)
+// gives no way to tell its parameters from its result, so FCS may read a name
+// argument as a use of an outer value. The walk declines every name under such
+// a head: each becomes an opaque binder, and its uses in the arm decline.
+
+/// Assert that no occurrence of `needle` from `from_idx` on resolves to an
+/// in-file def, and that occurrence `binder_idx` is an opaque binder.
+fn assert_declined_argument(src: &str, needle: &str, binder_idx: usize, uses: &[usize]) {
+    let rf = resolve(src);
+    let binder = nth(src, needle, binder_idx);
+    assert!(
+        rf.opaque_binders().contains(&binder),
+        "the argument {needle:?} ({binder_idx}) must be an opaque binder in {src:?}"
+    );
+    for &i in std::iter::once(&binder_idx).chain(uses) {
+        let at = nth(src, needle, i);
+        let def = rf.resolution_at(at).and_then(|res| rf.resolved_def(res));
+        assert!(
+            def.is_none(),
+            "{needle:?} ({i}) must not commit to an in-file def in {src:?}, got {def:?}"
+        );
+    }
+}
+
+#[test]
+fn point_free_partial_recognizer_argument_declines() {
+    // FCS: the recognizer's type `int -> int -> unit option` has two domains, so
+    // paramCount is 1 = the argument count, and `divisor` is a parameter naming
+    // `let divisor` — in the pattern and in the arm. The walk cannot see the
+    // count, so both decline. "divisor": `let` (0), argument (1), arm (2).
+    let src = "let mk (d: int) (n: int) = if n % d = 0 then Some () else None\n\
+               let (|DivBy|_|) = mk\n\
+               let divisor = 3\n\
+               let h n = match n with DivBy divisor -> divisor | _ -> 0\n";
+    assert_declined_argument(src, "divisor", 1, &[2]);
+}
+
+#[test]
+fn point_free_partial_recognizer_named_field_group_declines() {
+    // FCS reports `tcNamedActivePattern` and recovers by taking the pairs'
+    // patterns as the arguments: with paramCount 1 = one argument, `divisor`
+    // is a parameter naming `let divisor`. The walk declines it.
+    let src = "let mk (d: int) (n: int) = if n % d = 0 then Some () else None\n\
+               let (|DivBy|_|) = mk\n\
+               let divisor = 3\n\
+               let h n = match n with DivBy (d = divisor) -> divisor | _ -> 0\n";
+    assert_declined_argument(src, "divisor", 1, &[2]);
+}
+
+#[test]
+fn local_point_free_partial_recognizer_argument_declines() {
+    let src = "let mk (d: int) (n: int) = if n % d = 0 then Some () else None\n\
+               let divisor = 3\n\
+               let h n =\n    \
+               let (|DivBy|_|) = mk\n    \
+               match n with DivBy divisor -> divisor | _ -> 0\n";
+    assert_declined_argument(src, "divisor", 1, &[2]);
+}
+
+#[test]
+fn union_case_and_function_form_recognizer_arguments_still_bind() {
+    // Controls: a union case and a function-form partial recognizer with a
+    // known count of 0 still bind their argument.
+    let src = "let (|Parse|_|) s = if s = 0 then None else Some s\n\
+               let x = 1\n\
+               let v = 2\n\
+               let h n = match Some n with Some x -> x | _ -> 0\n\
+               let g n = match n with Parse v -> v | _ -> 0\n";
+    for needle in ["x", "v"] {
+        let rf = resolve(src);
+        let at = nth(src, needle, 2);
+        let res = rf.resolution_at(at).expect("arm use resolves");
+        let def = rf.resolved_def(res).expect("names a def");
+        assert_eq!(
+            def.range,
+            nth(src, needle, 1),
+            "{needle:?} binds in the pattern"
+        );
+        assert_eq!(def.kind, DefKind::PatternLocal);
+    }
+}
+
+#[test]
+fn point_free_multi_case_recognizer_argument_still_binds() {
+    // A multi-case recognizer takes no parameters in an applied use (FS0722
+    // otherwise), so its argument is the result and binds: nothing to split.
+    let src = "let f x = if x > 0 then Choice1Of2 x else Choice2Of2 ()\n\
+               let (|Pos|NonPos|) = f\n\
+               let y = 5\n\
+               let h n = match n with Pos y -> y | NonPos -> 0\n";
+    let rf = resolve(src);
+    let res = rf
+        .resolution_at(nth(src, "y", 2))
+        .expect("arm use resolves");
+    let def = rf.resolved_def(res).expect("names a def");
+    assert_eq!(def.range, nth(src, "y", 1));
+    assert_eq!(def.kind, DefKind::PatternLocal);
+}
+
+/// A quotation among the arguments of a head whose split is unknown has
+/// patterns of its own, and they are read as they are anywhere else: the
+/// names under a parameterised qualified recogniser decline, as they do
+/// outside the quotation.
+#[test]
+fn a_quotation_under_an_unsplittable_recogniser_keeps_its_own_patterns() {
+    let inner = "match 6 with Q.DivBy divisor -> divisor | _ -> 0";
+    let prelude = "module M\n\
+        module Q =\n    let (|DivBy|_|) d n = if n % d = 0 then Some () else None\n\
+        let divisor = 2\n\
+        let mk (e: Microsoft.FSharp.Quotations.Expr<int>) (n: int) = Some ()\n\
+        let (|Quoted|_|) = mk\n";
+    for src in [
+        format!("{prelude}let f () = {inner}\n"),
+        format!("{prelude}let f n = match n with Quoted <@ {inner} @> -> 1 | _ -> 0\n"),
+    ] {
+        let rf = resolve(&src);
+        let from = src.find(inner).expect("the inner match");
+        for (i, name) in src[from..].match_indices("divisor") {
+            let at = TextRange::at(TextSize::of(&src[..from + i]), TextSize::of(name));
+            let def = rf.resolution_at(at).and_then(|r| rf.resolved_def(r));
+            assert!(def.is_none(), "`divisor` at {i} binds {def:?} in\n{src}");
+        }
+    }
+}
