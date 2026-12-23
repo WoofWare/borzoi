@@ -2371,3 +2371,140 @@ fn unclosed_paren_diagnostic_quotes_the_source_token() {
         );
     }
 }
+
+/// The tree's node kinds and non-trivia token texts, nested, without offsets
+/// and without zero-width tokens (the consumed adjacency markers), so a
+/// glued `f[b]` and a spaced `f [b]` compare equal exactly when they parse
+/// to the same shape.
+fn shape_without_layout(node: &SyntaxNode) -> String {
+    fn go(node: &SyntaxNode, indent: usize, out: &mut String) {
+        out.push_str(&format!("{}{:?}\n", "  ".repeat(indent), node.kind()));
+        for child in node.children_with_tokens() {
+            match child {
+                crate::syntax::NodeOrToken::Node(n) => go(&n, indent + 1, out),
+                crate::syntax::NodeOrToken::Token(t) => {
+                    if t.kind().is_trivia() || t.text().is_empty() {
+                        continue;
+                    }
+                    out.push_str(&format!(
+                        "{}{:?} {:?}\n",
+                        "  ".repeat(indent + 1),
+                        t.kind(),
+                        t.text()
+                    ));
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    go(node, 0, &mut out);
+    out
+}
+
+/// A `[` glued to a binding's head name is FCS's
+/// `atomicPatternLongIdent HIGH_PRECEDENCE_BRACK_APP atomicPatsOrNamePatPairs`
+/// (pars.fsy:3792): silent, and the same `SynPat.LongIdent` with one list
+/// argument as the spaced `let f [b] = 1`.
+#[test]
+fn glued_list_arg_after_head_name_parses_as_spaced() {
+    let glued = parse("let f[b] = 1\n");
+    assert_lossless("let f[b] = 1\n", &glued);
+    assert!(glued.errors.is_empty(), "errors: {:?}", glued.errors);
+    let crate::syntax::Pat::LongIdent(head) = first_binding_head_pat(&glued.root) else {
+        panic!("expected LONG_IDENT_PAT head");
+    };
+    use crate::syntax::AstNode;
+    let args: Vec<_> = head
+        .syntax()
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::ARRAY_OR_LIST_PAT)
+        .collect();
+    assert_eq!(args.len(), 1, "{}", debug_tree(&glued.root));
+    let spaced = parse("let f [b] = 1\n");
+    assert!(spaced.errors.is_empty(), "errors: {:?}", spaced.errors);
+    assert_eq!(
+        shape_without_layout(&glued.root),
+        shape_without_layout(&spaced.root)
+    );
+}
+
+/// Every binding head FCS reduces through `atomicPatternLongIdent` takes a
+/// glued list argument silently, and each parses to the spaced form's shape:
+/// plain, `rec`, `inline`, access-modified, dotted, a member, and a union
+/// case in a match pattern. A glued `[` after an identifier *argument* is
+/// FCS's `atomicPattern HIGH_PRECEDENCE_BRACK_APP atomicPatterns`: the same
+/// tree, with the "Successive patterns" error.
+#[test]
+fn glued_list_arg_grid_matches_spaced_form() {
+    let silent = [
+        "let f[b] = 1\n",
+        "let rec f[b] = 1\n",
+        "let inline f[b] = 1\n",
+        "let private f[b] = 1\n",
+        "let A.f[b] = 1\n",
+        "type T() =\n    member this.M[b] = 1\n",
+        "match x with\n| Some[b] -> 1\n| _ -> 0\n",
+        "let ``f``[b] = 1\n",
+        "let f[b] x = 1\n",
+    ];
+    for glued in silent {
+        let spaced = glued.replacen("[b]", " [b]", 1);
+        let g = parse(glued);
+        let s = parse(&spaced);
+        assert_lossless(glued, &g);
+        assert_eq!(
+            g.errors.iter().map(|e| &e.message).collect::<Vec<_>>(),
+            s.errors.iter().map(|e| &e.message).collect::<Vec<_>>(),
+            "{glued:?}"
+        );
+        assert_eq!(
+            shape_without_layout(&g.root),
+            shape_without_layout(&s.root),
+            "{glued:?}"
+        );
+    }
+
+    let glued = "let f x[b] = 1\n";
+    let g = parse(glued);
+    let s = parse("let f x [b] = 1\n");
+    assert!(s.errors.is_empty(), "errors: {:?}", s.errors);
+    assert_eq!(
+        g.errors
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect::<Vec<_>>(),
+        ["Successive patterns should be separated by spaces or tupled"],
+    );
+    assert_eq!(shape_without_layout(&g.root), shape_without_layout(&s.root));
+}
+
+/// A property name before an accessor clause takes no argument or typar:
+/// FCS's `mkSynMemberDefnGetSet` (ParseHelpers.fs) raises
+/// parsInvalidDeclarationSyntax for any other head, so each of these is
+/// rejected, glued, spaced or parenthesised, and no `GET_SET_MEMBER` is built.
+#[test]
+fn property_name_with_argument_before_accessor_is_rejected() {
+    for src in [
+        "type T() =\n    member this.Item[i] with get() = 1\n",
+        "type T() =\n    member this.Item [i] with get() = 1\n",
+        "type T() =\n    member this.Item(i) with get() = 1\n",
+        "type T() =\n    static member P[i] with set v = ()\n",
+        "type T() =\n    member this.P<'a> with get() = 1\n",
+        "type T() =\n    member this.Item (i) with get() = 1\n",
+        "type T() =\n    member x.(+) a with get() = 1\n",
+        "type T() =\n    member x.(|A|_|) y with get() = None\n",
+    ] {
+        let p = parse(src);
+        assert_lossless(src, &p);
+        assert!(!p.errors.is_empty(), "{src:?} parsed clean");
+        assert!(
+            !p.root
+                .descendants()
+                .any(|n| n.kind() == SyntaxKind::GET_SET_MEMBER),
+            "{src:?}: {}",
+            debug_tree(&p.root)
+        );
+    }
+    let ok = parse("type T() =\n    member this.Item with get(i) = 1\n");
+    assert!(ok.errors.is_empty(), "errors: {:?}", ok.errors);
+}

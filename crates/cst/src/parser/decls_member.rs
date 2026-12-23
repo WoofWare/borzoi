@@ -1218,15 +1218,20 @@ impl<'src> Parser<'src> {
         } else {
             false
         };
-        let paren_value_head = self.parse_member_head_pat(access_consumed);
+        let not_property_name = self.parse_member_head_pat(access_consumed);
         // A `with` after the head (OWITH, the `WithAsLet` context) is the explicit
         // get/set property form `member this.P with get() = … [and set …]` (9.14)
         // — distinct from a regular member's `=`. The head `LONG_IDENT_PAT` stays
-        // a bare child of the `GET_SET_MEMBER` (no `BINDING` wrapper). A
-        // paren-pattern value head (`member (y)`) is *not* a property name, so a
-        // `with` after it is an FCS parse error, not a get/set clause: decline here
-        // so the `with` falls into `parse_let_equals_rhs`'s "expected `=`" recovery.
-        if !paren_value_head
+        // a bare child of the `GET_SET_MEMBER` (no `BINDING` wrapper). FCS's
+        // `mkSynMemberDefnGetSet` (ParseHelpers.fs) takes only a property name
+        // with no explicit typars and no arguments, raising
+        // parsInvalidDeclarationSyntax otherwise. A head that is not such a name
+        // (a paren-pattern value head `member (y)`, or one that took typars or
+        // argument patterns, `member this.Item[i]`, `member this.Item(i)`) makes
+        // a following `with` an FCS parse error, not a get/set clause: decline
+        // here so the `with` falls into `parse_let_equals_rhs`'s "expected `=`"
+        // recovery.
+        if !not_property_name
             && matches!(
                 self.peek(),
                 Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
@@ -1501,9 +1506,12 @@ impl<'src> Parser<'src> {
     /// `access_consumed` reports whether the caller already bumped a name-position
     /// access modifier (`member private …`); it gates the paren-pattern value-head
     /// route, which FCS's `opt_access nameop` grammar does *not* reach (`member
-    /// private (y)` is a parse error). Returns `true` iff a paren-pattern value
-    /// head was emitted — the caller uses that to reject a following property
-    /// `with get,set` clause (`member (y) with get` is likewise an FCS error).
+    /// private (y)` is a parse error). Returns `true` iff the head cannot name a
+    /// property: a paren-pattern value head, or a dotted or plain
+    /// `LONG_IDENT_PAT` head that took explicit typars or argument patterns. The
+    /// caller uses that to reject a following property `with get,set` clause
+    /// (`member (y) with get`, `member this.Item[i] with get` are FCS errors).
+    /// The operator and active-pattern heads return `false` whatever they took.
     fn parse_member_head_pat(&mut self, access_consumed: bool) -> bool {
         // A property-style value member whose name is a *lowercase* single
         // identifier with no self-id and no curried arguments is a `SynPat.Named`,
@@ -1566,12 +1574,13 @@ impl<'src> Parser<'src> {
             self.open_dotted_opname_pat_head(kind);
             // The same tails as the plain member head: explicit value-typar decls
             // (`member x.(+)<'T> …`), then the curried argument patterns.
-            if self.at_pat_typar_decls() {
+            let has_typars = self.at_pat_typar_decls();
+            if has_typars {
                 self.parse_typar_decls_postfix(true);
             }
-            self.sweep_curried_arg_pats();
+            let has_args = self.sweep_curried_arg_pats();
             self.builder.finish_node(); // LONG_IDENT_PAT
-            return false;
+            return has_typars || has_args;
         }
         // A parenthesised-*pattern* member head — `static member (y) = 0`,
         // `static member (y: int) = 0`, `member (Some x) = 0` (the `neg133.fs`
@@ -1623,14 +1632,15 @@ impl<'src> Parser<'src> {
         // active-pattern head accept. The adjacent form is preceded by
         // LexFilter's `HighPrecedenceTyApp` virtual, the spaced one by a bare
         // `Less`; either at the post-name cursor opens the typar list.
-        if matches!(
+        let has_typars = matches!(
             self.peek(),
             Some((
                 Ok(FilteredToken::Virtual(Virtual::HighPrecedenceTyApp)
                     | FilteredToken::Raw(Token::Less(_))),
                 _,
             ))
-        ) {
+        );
+        if has_typars {
             // `permit_empty = true`: a value binding's `explicitValTyparDeclsCore`
             // accepts an empty `< >`.
             self.parse_typar_decls_postfix(true);
@@ -1639,9 +1649,9 @@ impl<'src> Parser<'src> {
         // handles an adjacent paren arg `member this.M(x)` via the
         // `HighPrecedenceParenApp` virtual). The raw lookahead stops at `=` (not
         // an atomic-pat start) for an arg-less member.
-        self.sweep_curried_arg_pats();
+        let has_args = self.sweep_curried_arg_pats();
         self.builder.finish_node(); // LONG_IDENT_PAT
-        false
+        has_typars || has_args
     }
 
     /// `true` iff the member head at the cursor is a self-id — `_` or a

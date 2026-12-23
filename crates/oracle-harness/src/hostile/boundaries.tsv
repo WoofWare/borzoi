@@ -83,6 +83,7 @@ crates/cst/tests/all/parser_diff_brace_body_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_decl_sequence_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_dot_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_index_spacing.rs	pending	3
+crates/cst/tests/all/parser_diff_glued_brack_pat_grid.rs	not-applicable	a table of binding heads that reach the pattern parser's function-form promotion and argument sweep, crossed with the atomic patterns that start with a bracket, glued and spaced, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_leading_sign_grid.rs	not-applicable	a closed table of the signs FCS's lex-filter rewrites, the forms a sign is written in before its operand, the columns of a block and of the line after it, and the constructs that open the block, each cell held to FCS at every language version; the token sequences and columns are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_module_recover_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_offside_utf16_grid.rs	pending	3
