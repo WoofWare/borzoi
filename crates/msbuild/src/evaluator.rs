@@ -1847,7 +1847,10 @@ impl<'r> State<'r> {
                 spellings_disagree(&lower)
                 // MSBuild promotes it, then the toolset overwrites it with a
                 // host fact this crate cannot know.
-                || is_env_ignored_toolset_name(&lower);
+                || is_env_ignored_toolset_name(&lower)
+                // The build process rewrites the variable before MSBuild
+                // reads it, so the inherited value is not the build's.
+                || is_build_process_environment_name(&lower);
 
             if unmodellable {
                 lookup.unbind(key);
@@ -2067,6 +2070,7 @@ impl<'r> State<'r> {
         !self.env_property_names.contains(&lower)
             && self.trust_of(name).is_certain()
             && !is_toolset_initial_property_name(&lower)
+            && !is_build_process_environment_name(&lower)
     }
 
     /// Is `name` reading as undefined because it *is* undefined in the real
@@ -2102,6 +2106,9 @@ impl<'r> State<'r> {
     ///   has not seeded it (no canonical SDK resolved, the seed was withheld,
     ///   or the toolset is one whose value we do not know), and the real build
     ///   holds its own value all the same.
+    /// * [`is_build_process_environment_name`] — a name the build process
+    ///   writes into its own environment, which the caller's snapshot does not
+    ///   show.
     ///
     /// The value channels of [`Trust`] (taint, unpinned, stale) are
     /// deliberately *not* consulted: each describes a value we hold and may
@@ -2114,6 +2121,7 @@ impl<'r> State<'r> {
             && !self.trust_of(name).refused()
             && !self.env_property_names.contains(&lower)
             && !is_toolset_predefined_name(&lower)
+            && !is_build_process_environment_name(&lower)
     }
 
     /// Record the [`SdkPaths::root`] of the entry project's own SDK.
@@ -5615,6 +5623,37 @@ pub(crate) fn is_toolset_initial_property_name(lower: &str) -> bool {
                 | "dotnet_host_path"
                 | "localappdata"
         )
+}
+
+/// Environment variables the build process sets in its own environment before
+/// MSBuild evaluates, lowercased: MSBuild's command line writes
+/// `_MSBUILDTLENABLED` (always `0` or `1`, probed on dotnet 10.0.401: an
+/// empty environment reads `0`), and the `dotnet` CLI writes the others (read
+/// from an October 2025 dotnet/sdk checkout, not probed). So the caller's
+/// snapshot says nothing of them: an inherited value is not the build's, and
+/// an absent one may be set. A name here that the build in fact leaves alone
+/// only costs a decline.
+///
+/// Apart from [`TOOLSET_PREDEFINED_NAMES`] and
+/// [`is_toolset_initial_property_name`], which hold what MSBuild's toolset
+/// defines and are held to MSBuild by their own tests; some names (those with
+/// the `msbuild` prefix, `DOTNET_HOST_PATH`) are in both.
+const BUILD_PROCESS_ENVIRONMENT_NAMES: &[&str] = &[
+    "_msbuildtlenabled",
+    "msbuildloadmicrosofttargetsreadonly",
+    "msbuildloadallfilesaswriteable",
+    "msbuilduseserver",
+    "msbuildfailondriveenumeratingwildcard",
+    "dotnet_host_path",
+    "dotnet_cli_telemetry_sessionid",
+    "dotnet_nuget_signature_verification",
+    "dotnet_perflog_dir",
+];
+
+/// Whether `lower`, a lowercased name, is one the build process writes into
+/// its own environment ([`BUILD_PROCESS_ENVIRONMENT_NAMES`]).
+pub(crate) fn is_build_process_environment_name(lower: &str) -> bool {
+    BUILD_PROCESS_ENVIRONMENT_NAMES.contains(&lower)
 }
 
 /// What the caller's environment snapshot said about `MSBuildExtensionsPath`
