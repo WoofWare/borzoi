@@ -180,27 +180,6 @@ pub(crate) fn is_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
 }
 
-/// Whether `name` may be promoted from the environment and read back through
-/// `$(Name)`: ASCII alphanumerics, `_`, or `-`, starting with a letter or `_`.
-///
-/// Two constraints meet here. The body must fit this module's `$(…)` reference
-/// grammar, or nothing could read the property anyway (`LC_ALL=C zsh` exports
-/// like `%exit_code`, or names with dots, which our grammar reads as member
-/// access). The *first* character must additionally be a letter or `_` because
-/// MSBuild only promotes an environment variable whose name is a valid XML
-/// element name (`Utilities.GetEnvironmentProperties`:
-/// `XmlUtilities.IsValidElementName(name)`), and XML names may not start with a
-/// digit or `-`. Unix happily exports `1FOO=bar`; MSBuild leaves `$(1FOO)`
-/// empty (probed against dotnet msbuild 10.0.301), so seeding it would commit a
-/// value the real build never has.
-pub(crate) fn is_referenceable_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == b'_') && bytes.all(is_name_byte)
-}
-
 /// Every property name `raw` references through a `$(…)` span.
 ///
 /// This is the input to every trust/uncertainty scan in the crate: a write's
