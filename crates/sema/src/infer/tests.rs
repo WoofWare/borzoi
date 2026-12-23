@@ -184,7 +184,7 @@ fn expr_type_renders(src: &str) -> Vec<String> {
 fn monomorphic_function_types_via_condition() {
     // `c` is grounded to bool by the condition; the body returns int; so the
     // function is `bool -> int`, published on `f`, and `c` publishes its
-    // slot in that type.
+    // variable, a domain of that type.
     let types = def_types("module M\nlet f c = if c then 1 else 2\n");
     assert_eq!(
         types.get("f").map(String::as_str),
@@ -193,7 +193,7 @@ fn monomorphic_function_types_via_condition() {
     assert_eq!(
         types.get("c").map(String::as_str),
         Some("System.Boolean"),
-        "a parameter publishes its slot in the published function type"
+        "a parameter publishes its variable in the published function type"
     );
 }
 
@@ -234,8 +234,8 @@ fn unused_parameter_generalises_to_ground_return() {
 
 #[test]
 fn annotated_parameter_types_the_function() {
-    // Stage R2-b: a table-annotated parameter `(c: bool)` grounds its slot
-    // *and* binder from the annotation (a parameter annotation is exact in
+    // Stage R2-b: a table-annotated parameter `(c: bool)` grounds its
+    // variable from the annotation (a parameter annotation is exact in
     // F# — subsumption applies at call sites, not the binder), so the
     // function types `bool -> int`, and the parameter publishes its
     // annotation.
@@ -272,8 +272,8 @@ fn non_table_annotated_parameter_still_defers() {
 fn ill_typed_condition_keeps_the_parameter_annotation() {
     // `let f (c: int) = if c then 1 else 2` is ill-typed at the condition;
     // FCS keeps `c : int` (the annotation is exact) and `f : int -> int`.
-    // The annotation's `Eq(slot, int)` lands first in generation order; the
-    // condition's later `Eq(slot, bool)` fails and rolls back whole.
+    // The annotation's `Eq(c, int)` lands first in generation order; the
+    // condition's later `Eq(c, bool)` fails and rolls back whole.
     let src = "module M\nlet f (c: int) = if c then 1 else 2\n";
     let types = def_types(src);
     assert_eq!(
@@ -335,7 +335,7 @@ fn return_annotation_grounds_parameter_through_body() {
     assert_eq!(
         types.get("x").map(String::as_str),
         Some("System.Int32"),
-        "the parameter publishes its slot"
+        "the parameter publishes its variable"
     );
 }
 
@@ -524,11 +524,11 @@ fn annotation_defer_shapes_stay_silent() {
 fn param_with_unmodelled_ascription_used_as_condition_is_not_bool() {
     // The parameter `c` carries an unmodelled ascription `(c : int)` in the
     // body, is *used as a value* (the first tuple element), *and* is used as a
-    // condition. Condition typing grounds only `c`'s private function-type slot
-    // (not its binder var), so:
+    // condition. The ascription ends the prefix before the condition, which
+    // then decides nothing, so:
     //   - the standalone parameter type is never published (`def_type`);
-    //   - the value use `c` reads its binder var, which stays un-ground, so no
-    //     `bool` leaks into the expression `types()` map either;
+    //   - the value use `c` stays un-ground, so no `bool` leaks into the
+    //     expression `types()` map either;
     //   - the ascription element leaves the tuple un-ground, so the function
     //     defers.
     // FCS keeps `c : int` and reports the condition error, so publishing `bool`
@@ -613,12 +613,11 @@ fn mixed_ground_and_param_generalises() {
 }
 
 #[test]
-fn slot_binder_reunification_lets_a_param_use_ground() {
+fn a_condition_grounds_every_use_of_the_parameter() {
     // `let f x = if x then (1, x) else (2, x)` ⇒ `bool -> int * bool`: the
-    // condition grounds `x`'s slot to bool, the slot=binder reunification (a
-    // *complete* binding) flows that to `x`'s binder var, so the tuple's `x`
-    // element is `bool` and the function is fully ground. This is the payoff
-    // 2b had to defer.
+    // condition grounds `x`'s one variable to bool, which is both the
+    // function's domain and the tuple's `x` element, so the function is
+    // fully ground.
     let types = def_types("module M\nlet f x = if x then (1, x) else (2, x)\n");
     assert_eq!(
         types.get("f").map(String::as_str),
@@ -1597,4 +1596,20 @@ fn a_field_read_on_a_generic_record_generalises() {
     );
     // A declined access ends the prefix, so its function publishes nothing.
     assert_eq!(types.get("k"), None);
+}
+
+/// A parameter has one variable, which the function's type is built from:
+/// what a faithful prefix decided of it reaches the function's type even
+/// where an unmodelled construct ends the prefix later. FCS gives `f` the
+/// type `bool -> int` and `p` the type `bool`.
+#[test]
+fn a_parameter_decided_before_the_prefix_ends_types_its_function() {
+    let types = def_types(
+        "module M\nlet mono (b: bool) = 1\nlet f p =\n    let n = mono p\n    let l = [n]\n    2\n",
+    );
+    assert_eq!(
+        types.get("f").map(String::as_str),
+        Some("System.Boolean -> System.Int32")
+    );
+    assert_eq!(types.get("p").map(String::as_str), Some("System.Boolean"));
 }

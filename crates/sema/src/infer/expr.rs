@@ -435,18 +435,6 @@ impl<'a> Gen<'a> {
                             self.decline_expected(scope, Incomplete::InheritedOpen),
                         );
                     }
-                    // FCS checks in source order, so an argument check still
-                    // pending here was applied before this pattern: a pattern
-                    // that contradicts one (`(fs x, match x with 1 -> …)` with
-                    // `fs : string -> _`) is the one FCS rejects, and relating
-                    // it now would fix the scrutinee in the check's place.
-                    if !matches!(self.solver.tys.kind(pt), TyKind::Var(_))
-                        && self.pattern_preempts_earlier_relation(scope, sv, pt)
-                    {
-                        return Inferred::untyped(
-                            self.decline_expected(scope, Incomplete::PatternAfterCheck),
-                        );
-                    }
                     // Once the prefix has ended, the equality binds only the
                     // pattern's own variables ([`Self::eq`]): an unmodelled
                     // construct before it may have fixed what the scrutinee's
@@ -885,19 +873,18 @@ impl<'a> Gen<'a> {
     /// as a condition (`let f c = if c then …` ⇒ `c : bool`), feeding that
     /// binder's function type (3.2c-2b).
     ///
-    /// While the prefix is faithful it is a decision on the parameter's binder
-    /// variable, and grounds the parameter's **private function-type slot**
-    /// ([`BinderEnv::param_slot`]) with it; once the prefix has ended it binds
-    /// nothing. A name a `match` pattern or a lambda parameter binds
-    /// ([`Scope::pattern_locals`]) has no slot: it is one variable, which the
-    /// condition decides in the same way. Any other in-file value already
+    /// While the prefix is faithful it is a decision on the parameter's one
+    /// variable, which its uses read and its function's type is built from;
+    /// once the prefix has ended it binds nothing. A name a `match` pattern or
+    /// a lambda parameter binds ([`Scope::pattern_locals`]) is decided in the
+    /// same way. Any other in-file value already
     /// `bool` needs nothing, and a condition on any other binder (an annotated /
     /// `rec` / value binder whose type this stage defers) is left untouched —
     /// grounding it would risk `bool` where FCS, on ill-typed input, keeps that
     /// binder's own type. The condition itself records no expression node.
     ///
     /// **Completeness (Stage 3.2c-2c).** A condition shape this method *fully*
-    /// models — a paren-peeled ident that resolves to a slot-owning parameter or
+    /// models — a paren-peeled ident that resolves to a parameter or
     /// a pattern local of this binding, or to a value already `bool`, or a
     /// `bool` literal — leaves the binding complete. Anything else (a compound
     /// `x && y`, a member `p.HasValue`, any other ident) drops FCS constraints
@@ -912,63 +899,34 @@ impl<'a> Gen<'a> {
         };
         match cond {
             Expr::Ident(ident) => {
-                let slot = ident
+                let def = ident
                     .ident()
-                    .and_then(|tok| self.facts.def_at(tok.fcs_range()))
-                    .and_then(|def| self.binders.param_slot(def));
+                    .and_then(|tok| self.facts.def_at(tok.fcs_range()));
                 // A parameter whose annotation mentions an implicitly scoped
                 // type variable is reachable through every other mention of
                 // it too (`(y: 'a) (x: 'a)`), so no occurrence of its own is
                 // provably the first constraint on it. Read off the head, not
                 // the table, which says so only once the body has met another
                 // mention.
-                let shares_typar = ident
-                    .ident()
-                    .and_then(|tok| self.facts.def_at(tok.fcs_range()))
-                    .is_some_and(|def| scope.typar_params.contains(&def));
-                let def = ident
-                    .ident()
-                    .and_then(|tok| self.facts.def_at(tok.fcs_range()));
-                match slot {
+                let shares_typar = def.is_some_and(|def| scope.typar_params.contains(&def));
+                // A parameter of the binding, or a name a `match` pattern or
+                // a lambda parameter binds ([`Scope::pattern_locals`]): each
+                // is the binding's own one variable.
+                let own =
+                    def.filter(|&def| scope.is_param(def) || scope.pattern_locals.contains(&def));
+                match own {
                     Some(_) if shares_typar => {
                         scope.mark_incomplete(Incomplete::ConditionUndecided);
                     }
                     // While the prefix is faithful, the condition is FCS's
                     // equality at this point in its checking order, on the
-                    // parameter's one variable: a decision on the binder's
-                    // variable, which its uses read, and on the slot with it.
-                    // A tainted binder declines it, and the slot-only rule
-                    // below applies.
-                    Some(slot)
-                        if scope.complete
-                            && def.is_some_and(|def| {
-                                let dv = self.def_var(def);
-                                !self.solver.table.touches_taint(self.solver.tys.var(dv))
-                            }) =>
-                    {
-                        let dv = self.def_var(def.expect("checked above"));
-                        let bool_ty = self
-                            .solver
-                            .tys
-                            .named(self.facts.env.names(), "System.Boolean");
-                        let b = self.fresh_equal(scope, bool_ty);
-                        if self.decide(scope, dv, b) == Decision::Taken {
-                            self.eq(scope, self.solver.tys.var(slot), bool_ty, Own::var(slot));
-                        }
-                    }
-                    // Once the prefix has ended, or on a tainted binder,
-                    // something inference did not model may have fixed the
-                    // parameter: FCS then reports the condition, it does not
+                    // variable its uses read and the function's type is built
+                    // from. Once the prefix has ended, or on a tainted
+                    // variable, something inference did not model may have
+                    // fixed it: FCS then reports the condition, it does not
                     // retype.
-                    Some(_) => scope.mark_incomplete(Incomplete::ConditionUndecided),
-                    // A name a `match` pattern or a lambda parameter binds is
-                    // the binding's own monomorphic variable, used as a
-                    // parameter is ([`Scope::pattern_locals`]): the condition
-                    // is FCS's equality on it here, decided as a parameter's
-                    // is, while the prefix is faithful and the variable
-                    // untainted.
-                    None if def.is_some_and(|def| scope.pattern_locals.contains(&def)) => {
-                        let dv = self.def_var(def.expect("checked above"));
+                    Some(def) => {
+                        let dv = self.def_var(def);
                         if scope.complete
                             && !self.solver.table.touches_taint(self.solver.tys.var(dv))
                         {
@@ -986,7 +944,7 @@ impl<'a> Gen<'a> {
                     // needs nothing more, as a `bool` literal does: the
                     // condition's equality holds, and binds nothing.
                     None if def.is_some_and(|def| self.is_bool_value(def)) => {}
-                    // A condition ident that is not a slot-owning parameter of this
+                    // A condition ident that is not a parameter or pattern local of this
                     // binding (a value / annotated / `rec` binder, a cross-file
                     // name) is unmodelled here — its `bool`-ness is an FCS
                     // constraint we drop.
