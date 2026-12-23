@@ -171,9 +171,8 @@ fn check_answer(
             include_declaration,
         ),
     );
-    // The server refuses the request where the handler's reason is one it
-    // refuses with, and sends `[]` for every other reason (the buffer is open,
-    // so the reason is never that its text is missing).
+    // The server refuses the request wherever the handler has no list (the
+    // buffer is open, so the reason is never that its text is missing).
     let locations = match locations {
         Ok(locations) => locations,
         Err(why) => {
@@ -182,10 +181,7 @@ fn check_answer(
                 references::UsesUnknown::NoText,
                 "the queried buffer is open"
             );
-            if let Some(message) = why.refusal() {
-                return Err(message);
-            }
-            Vec::new()
+            return Err(why.refusal());
         }
     };
 

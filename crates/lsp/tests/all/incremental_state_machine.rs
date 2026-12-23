@@ -2518,7 +2518,8 @@ fn queries(world: &World) -> Vec<Query> {
         });
     }
     // Every handler but diagnostics answers only for an open buffer (a closed
-    // file is `null` in any session), so only open sources are worth asking.
+    // file is `null`, or a refusal, in any session), so only open sources are
+    // worth asking.
     // Closed files still feed the open ones through the project fold.
     for (file, text) in &world.open {
         let FileId::Src(_) = file else {
