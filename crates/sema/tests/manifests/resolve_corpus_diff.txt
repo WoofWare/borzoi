@@ -1217,10 +1217,24 @@ src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1961:63 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1966:41 "TTarget(vs, e, flags)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1989:42 "&&"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1994:11 "LinearMatchExpr"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1995:63 "dtree"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:1996:55 "tg1"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2003:17 "expr2"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2005:60 "spBind"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2005:68 "mExpr"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2005:97 "m2"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2007:11 "LinearOpExpr"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2008:37 "op"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2010:60 "argsFront"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2016:17 "argLast"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2020:26 "op"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2021:26 "&&"	assembly-gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2021:29 "tyargs"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2022:26 "&&"	assembly-gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2022:29 "argsFront"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2023:26 "&&"	assembly-gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2023:29 "argLast"	gap
+src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2027:82 "m"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:206:61 "::"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:2108:35 "TCase(test, subTree)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:213:28 "&&"	assembly-gap
@@ -1509,6 +1523,7 @@ src/Compiler/Utilities/illib.fs:117:15 "r.Value"	assembly-gap
 src/Compiler/Utilities/illib.fs:1195:13 "Monitor.Enter"	assembly-gap
 src/Compiler/Utilities/illib.fs:1221:18 "RecoverableException"	gap x2
 src/Compiler/Utilities/illib.fs:1222:43 "LazyWithContextFailure"	gap
+src/Compiler/Utilities/illib.fs:1222:66 "exn"	gap
 src/Compiler/Utilities/illib.fs:1230:13 "ConcurrentDictionary"	assembly-gap
 src/Compiler/Utilities/illib.fs:1233:19 "t.TryGetValue"	assembly-gap
 src/Compiler/Utilities/illib.fs:1237:17 "t[x]"	assembly-gap

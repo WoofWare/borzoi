@@ -18,6 +18,8 @@ use borzoi_sema::{
     AssemblyEnv, DefKind, ProjectItems, Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
 };
 
+use crate::common::use_grade::{FcsVerdict, FileBuilder, OurVerdict, Site, grade_project};
+
 /// Parse `src` (asserting it is in the parser subset) and resolve it as a lone
 /// single file.
 fn resolve(src: &str) -> ResolvedFile {
@@ -172,8 +174,15 @@ fn abbreviation_target_is_shadowed_by_a_later_value() {
     // resolves to the value, and FS0921 only fires because a value (not a type)
     // was found. Verified directly against the F# compiler. "E": exception def
     // (0), value def (1), abbreviation target (2).
-    let src = "exception E of string\nlet E = 0\nexception Other = E\n";
+    let src = "exception E of string\nlet E = 0\nexception Other = E\nlet o = Other\n";
     let rf = resolve(src);
+    // A value is no exception, so `Other` is a declining binder, and so is
+    // its later use.
+    assert!(rf.opaque_binders().contains(&nth(src, "Other", 0)));
+    assert!(matches!(
+        rf.resolution_at(nth(src, "Other", 1)),
+        None | Some(Resolution::Deferred(_))
+    ));
     let res = rf
         .resolution_at(nth(src, "E", 2))
         .expect("abbreviation target resolves");
@@ -186,6 +195,43 @@ fn abbreviation_target_is_shadowed_by_a_later_value() {
     assert!(
         matches!(def.kind, DefKind::Value { .. }),
         "target resolves to the value that shadows the exception"
+    );
+}
+
+/// An abbreviation of something that is not an exception defines nothing:
+/// FCS abandons the definition (`tcNotAnException`, or FS0039 for an unbound
+/// target) before recording its binder, so a later `E` is unbound there. Ours
+/// must not commit it to the abbreviation's name.
+#[test]
+fn abbreviation_of_an_unbound_name_defines_nothing() {
+    let src = "exception E = Undefined\nlet v = E\n";
+    let rf = resolve(src);
+    let res = rf.resolution_at(nth(src, "E", 1));
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))),
+        "the later E must not commit, got {res:?}"
+    );
+    assert!(
+        rf.opaque_binders().contains(&nth(src, "E", 0)),
+        "the abbreviation's name is a declining binder"
+    );
+}
+
+/// In a file with no module header a union case is a [`Resolution::Local`]:
+/// it is no exception, so an abbreviation of it is a declining binder too.
+#[test]
+fn abbreviation_of_a_local_union_case_defines_nothing() {
+    let src = "type U = | C\nexception Other = C\nlet o = Other\n";
+    let rf = resolve(src);
+    assert!(matches!(
+        rf.resolution_at(nth(src, "C", 1)),
+        Some(Resolution::Local(_))
+    ));
+    assert!(rf.opaque_binders().contains(&nth(src, "Other", 0)));
+    let res = rf.resolution_at(nth(src, "Other", 1));
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))),
+        "the later Other must not commit, got {res:?}"
     );
 }
 
@@ -242,4 +288,239 @@ fn nested_module_sees_enclosing_namespace_exception() {
     // (1).
     let src = "namespace N\nexception Bang\nmodule M =\n    let e = Bang\n";
     assert_exception_use(src, "Bang", 1, 0);
+}
+
+/// What an exception abbreviation's target names, one row of
+/// [`abbreviation_targets_agree_with_fcs`].
+#[derive(Clone, Copy, Debug)]
+enum Target {
+    /// A name nothing declares.
+    Unresolved,
+    /// A `let` value.
+    Value,
+    /// A union case.
+    UnionCase,
+    /// A record type, which names no value.
+    Type,
+    /// The bare `global` marker.
+    Global,
+    /// An exception of the same file: the must-commit control.
+    Exception,
+    /// An exception of an earlier file, reached through an `open`: the
+    /// cross-file must-commit control.
+    EarlierException,
+    /// A `let` value of an earlier file, reached through an `open`.
+    EarlierValue,
+    /// A union case of an earlier file, reached through an `open`.
+    EarlierUnionCase,
+    /// A .NET type, written dotted, which is no F# exception.
+    DotNetType,
+}
+
+impl Target {
+    const ALL: [Target; 10] = [
+        Target::Unresolved,
+        Target::Value,
+        Target::UnionCase,
+        Target::Type,
+        Target::Global,
+        Target::Exception,
+        Target::EarlierException,
+        Target::EarlierValue,
+        Target::EarlierUnionCase,
+        Target::DotNetType,
+    ];
+
+    /// The declarations before the abbreviation, and the target's text.
+    fn setup(self) -> (&'static str, &'static str) {
+        match self {
+            Target::Unresolved => ("", "Undefined"),
+            Target::Value => ("let v = 1\n", "v"),
+            Target::UnionCase => ("type U = | Case\n", "Case"),
+            Target::Type => ("type R = { X : int }\n", "R"),
+            Target::Global => ("", "global"),
+            Target::Exception => ("exception Mine of string\n", "Mine"),
+            Target::EarlierException => ("", "Theirs"),
+            Target::EarlierValue => ("", "theirValue"),
+            Target::EarlierUnionCase => ("", "TheirCase"),
+            Target::DotNetType => ("", "System.Object"),
+        }
+    }
+
+    fn commits(self) -> bool {
+        matches!(self, Target::Exception | Target::EarlierException)
+    }
+}
+
+/// `exception E = X` for each kind of target `X`, with an outer `E` in scope
+/// from an earlier file, probed by a bare `E`, a pattern `E`, and a bare `E`
+/// in a later file that opens the module; and the same abbreviation in a
+/// nested module named like the earlier file's root module `Outer`, in a file
+/// that does not open it, probed by a qualified `Outer.E`, which FCS reads in
+/// the latest module of that name first. FCS defines `E` only when `X` is an
+/// exception (`TcExnDefnCore_Phase1G_EstablishRepresentation`); otherwise it
+/// reports an error at the target and every later `E` is the outer one or
+/// none. Each use is held to certain-implies-exact, the abbreviation's own
+/// name must be interned or declined, and the exception rows must commit.
+#[test]
+fn abbreviation_targets_agree_with_fcs() {
+    let mut files: Vec<(String, String)> = vec![(
+        "Outer.fs".to_string(),
+        "module Outer\nexception E of string\nexception Theirs of string\nlet theirValue = 1\ntype TheirU = | TheirCase\n"
+            .to_string(),
+    )];
+    let mut sites: Vec<Site> = Vec::new();
+    let mut binders: Vec<Site> = Vec::new();
+    let mut must_commit: Vec<String> = Vec::new();
+    for (i, target) in Target::ALL.into_iter().enumerate() {
+        let (setup, text) = target.setup();
+        let module = format!("M{i}");
+        let tag = format!("{target:?}");
+        let mut f = FileBuilder::new(files.len());
+        f.line(&format!("module {module}"));
+        f.line("open Outer");
+        f.text.push_str(setup);
+        binders.push(f.site_in_next(&format!("exception E = {text}"), "E", format!("{tag} name")));
+        f.line(&format!("exception E = {text}"));
+        f.probe("let bare = E", "E", format!("{tag} bare"), &mut sites);
+        f.line("let pat (x : exn) =");
+        f.line("    match x with");
+        f.probe("    | E _ -> 1", "E", format!("{tag} pattern"), &mut sites);
+        f.line("    | _ -> 0");
+        files.push((format!("{module}.fs"), f.text));
+        // No `open Outer` here: an earlier file's target is written through
+        // its module.
+        let written = match target {
+            Target::EarlierException | Target::EarlierValue | Target::EarlierUnionCase => {
+                format!("Outer.{text}")
+            }
+            _ => text.to_string(),
+        };
+        let mut nested = FileBuilder::new(files.len());
+        nested.line(&format!("module Q{i}"));
+        nested.text.push_str(setup);
+        nested.line("module Outer =");
+        binders.push(nested.site_in_next(
+            &format!("    exception E = {written}"),
+            "E",
+            format!("{tag} nested name"),
+        ));
+        nested.line(&format!("    exception E = {written}"));
+        nested.probe(
+            "let qualified = Outer.E",
+            "Outer.E",
+            format!("{tag} qualified"),
+            &mut sites,
+        );
+        files.push((format!("Q{i}.fs"), nested.text));
+        let mut later = FileBuilder::new(files.len());
+        later.line(&format!("module L{i}"));
+        later.line("open Outer");
+        later.line(&format!("open {module}"));
+        later.probe("let opened = E", "E", format!("{tag} opened"), &mut sites);
+        files.push((format!("L{i}.fs"), later.text));
+        if target.commits() {
+            for probe in ["bare", "pattern", "opened"] {
+                must_commit.push(format!("{tag} {probe}"));
+            }
+        }
+    }
+    let files: Vec<(&str, String)> = files.iter().map(|(n, s)| (n.as_str(), s.clone())).collect();
+    let graded = grade_project(
+        "exn_abbrev_targets",
+        &files,
+        &sites,
+        &binders,
+        &AssemblyEnv::default(),
+    );
+    let mut failures = Vec::new();
+    for g in &graded.sites {
+        let wrong = match (&g.ours, &g.fcs) {
+            (OurVerdict::Declined, _) => false,
+            (OurVerdict::Committed(file, range), FcsVerdict::Resolved(f, r)) => {
+                (file, range) != (f, r)
+            }
+            (OurVerdict::Committed(file, range), FcsVerdict::FreshBinder(f, r)) => {
+                (file, range) != (f, r)
+            }
+            (OurVerdict::Committed(..), _) => true,
+        };
+        if wrong {
+            failures.push(format!("{}: ours {:?}, FCS {:?}", g.label, g.ours, g.fcs));
+        }
+        if must_commit.contains(&g.label) && !matches!(g.ours, OurVerdict::Committed(..)) {
+            failures.push(format!("{}: must commit, FCS {:?}", g.label, g.fcs));
+        }
+    }
+    for b in &graded.binders {
+        if b.fcs_binds && !b.walk_interns && !b.walk_opaque {
+            failures.push(format!(
+                "{}: FCS binds it, the walk neither interns nor declines it",
+                b.label
+            ));
+        }
+        if b.walk_interns && !b.fcs_binds {
+            failures.push(format!(
+                "{}: the walk interns what FCS does not bind",
+                b.label
+            ));
+        }
+    }
+    failures.extend(graded.completeness_failures.iter().cloned());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A declined exception abbreviation carrying an error-level attribute, at
+/// the head of an applied pattern, in its own file and through a later
+/// file's `open`. FCS defines `E` and raises at the head on `E`'s own
+/// attribute before it checks the arguments, so `x` is never bound; the walk
+/// declines `E`, and must leave the arguments undecided rather than intern
+/// `x` and commit its use.
+#[test]
+fn an_attributed_declined_abbreviation_leaves_its_pattern_undecided() {
+    let mut sites: Vec<Site> = Vec::new();
+    let mut f = FileBuilder::new(0);
+    f.line("module M");
+    f.line("module Inner =");
+    f.line("    exception X of string");
+    f.line("[<System.Obsolete(\"no\", true)>]");
+    f.line("exception E = Inner.X");
+    f.probe(
+        "let f (e : exn) = match e with E x -> x | _ -> \"\"",
+        "x",
+        "own file".to_string(),
+        &mut sites,
+    );
+    let mut later = FileBuilder::new(1);
+    later.line("module L");
+    later.line("open M");
+    later.probe(
+        "let g (e : exn) = match e with E y -> y | _ -> \"\"",
+        "y",
+        "opened".to_string(),
+        &mut sites,
+    );
+    let files = vec![("M.fs", f.text), ("L.fs", later.text)];
+    let graded = grade_project(
+        "exn_abbrev_attributed_head",
+        &files,
+        &sites,
+        &[],
+        &AssemblyEnv::default(),
+    );
+    let mut failures = Vec::new();
+    for g in &graded.sites {
+        let wrong = match (&g.ours, &g.fcs) {
+            (OurVerdict::Declined, _) => false,
+            (OurVerdict::Committed(file, range), FcsVerdict::Resolved(f, r)) => {
+                (file, range) != (f, r)
+            }
+            (OurVerdict::Committed(..), _) => true,
+        };
+        if wrong {
+            failures.push(format!("{}: ours {:?}, FCS {:?}", g.label, g.ours, g.fcs));
+        }
+    }
+    failures.extend(graded.completeness_failures.iter().cloned());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

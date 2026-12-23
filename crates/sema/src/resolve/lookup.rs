@@ -3247,7 +3247,22 @@ impl<'a> Resolver<'a> {
                     &self.lexical.container_path,
                 )
             })
-            .map_or(QualifiedMember::Absent, QualifiedMember::Bound)
+            .map_or_else(
+                // A declaration we count but that is no value item (an
+                // exception abbreviation or `extern` the walk declines) may be
+                // what FCS finds in this module, so no reading of the path
+                // through a module of the same name elsewhere may commit in its
+                // place. Inaccessible values alone are skipped, as FCS skips
+                // them.
+                || {
+                    if self.member_declarations(&full).count > self.value_items_at(&full) {
+                        QualifiedMember::Declined
+                    } else {
+                        QualifiedMember::Absent
+                    }
+                },
+                QualifiedMember::Bound,
+            )
     }
 
     /// The expression-position reading of `path` as an **earlier file's**
@@ -3267,6 +3282,21 @@ impl<'a> Resolver<'a> {
                 .lookup_qualified_path(self.assemblies.names(), path, &self.lexical.container_path)
                 .map_or(QualifiedMember::Absent, QualifiedMember::Bound),
         }
+    }
+
+    /// How many value items, accessible or not, this file and earlier ones
+    /// export at `full`: the declarations [`Self::member_declarations`]
+    /// counts that are ordinary values.
+    fn value_items_at(&self, full: &[String]) -> usize {
+        let names = self.assemblies.names();
+        let key = PathKey::of(names, full);
+        let own = self
+            .out
+            .items
+            .iter()
+            .filter(|i| !i.is_case() && i.qualified.as_ref().is_some_and(|q| q.is(key)))
+            .count();
+        own + self.preceding.ordinary_values_at(names, full).count()
     }
 
     /// Every declaration of a member at `path` (container + name) the walk
@@ -3508,6 +3538,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether a pattern-position `name` stops at a case the walk declines:
+    /// this file's contributor mark (an exception abbreviation or a possible
+    /// case it does not intern), or an opened project module's declined case
+    /// (an [`ScopeEntry::opened_declined`] entry for one of its opaque cases). Its
+    /// attributes were never read, so whether FCS rejects a use of it is not
+    /// known.
+    pub(super) fn case_head_is_declined(&self, name: &str) -> bool {
+        match self.case_reference_scan(name, false) {
+            Err(cause) => cause == Some(DeclineCause::UnmodelledContributor),
+            Ok(entry) => entry.opened_case && entry.decline == Some(DeclineCause::OpaqueBinder),
+        }
+    }
+
     /// The scan behind [`Self::case_reference_entry`]: the entry it resolves
     /// to, or why it found none — the guard that stopped it, or `None` where
     /// nothing in scope binds the name (or nothing classifies it).
@@ -3691,6 +3734,20 @@ impl<'a> Resolver<'a> {
         match id.index().checked_sub(self.item_base as usize) {
             Some(local) => self.out.items.get(local).is_some_and(|it| it.is_case()),
             None => self.preceding.is_case_item(id),
+        }
+    }
+
+    /// Whether the export behind `id` is an **exception** constructor:
+    /// same-file via this file's export arena, cross-file via
+    /// [`ProjectItems::is_exception_item`](super::model::ProjectItems::is_exception_item).
+    pub(super) fn item_is_exception(&self, id: ItemId) -> bool {
+        match id.index().checked_sub(self.item_base as usize) {
+            Some(local) => self
+                .out
+                .items
+                .get(local)
+                .is_some_and(|it| it.case == Some(CaseKind::Exception)),
+            None => self.preceding.is_exception_item(id),
         }
     }
 
