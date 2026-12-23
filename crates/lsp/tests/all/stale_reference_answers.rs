@@ -24,10 +24,17 @@
 //! the reference state's answer at the same byte: the edited build's for the
 //! states whose sources hold the edit, the original build's for the others.
 //! A row is `WRONG` where a state commits to an answer the reference does not
-//! give. [`KNOWN_WRONG`] lists exactly those rows: today the consumer is
-//! served the edited libraries' last DLLs as they are. Every other state
-//! still answers where the reference does, so a fix that declines everything
-//! fails here.
+//! give, and no row is: a library whose sources have changed since its build
+//! is left out of the consumer's env, so what its last DLL said is declined,
+//! and the hover over a name it declines says the library's sources have
+//! changed and to rebuild it. Every other state still answers where the
+//! reference does, so a fix that declines everything fails here.
+//!
+//! The edited states edit the three libraries together, so they do not tell
+//! them apart: once `Lib` alone is left out the env is incomplete, and every
+//! name read from any assembly is declined, `Deep`'s and `Screened`'s
+//! included. That `Deep`, reached only through `Mid`, and `Screened` are
+//! each noticed on their own is not checked here.
 //!
 //! `tests/manifests/stale_reference_answers.txt` pins every row.
 //!
@@ -38,6 +45,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use borzoi::handlers::definition_availability::{
+    Analysis, DefinitionUnavailable, UnavailableReason,
+};
 use borzoi::server::State;
 use borzoi::uri::UriExt as _;
 use borzoi_oracle_harness::manifest::{Manifest, check};
@@ -139,6 +149,7 @@ let c = DeepAnswers.answer
 let d = DeepAnswers.getAnswer ()
 let e = ScreenedAnswers.answer
 let f = ScreenedAnswers.getAnswer ()
+let g = System.String.Empty
 ",
     references: &["Lib", "Mid", "Screened"],
 };
@@ -214,75 +225,6 @@ const STATES: [StateName; 7] = [
     StateName::SavedEditNewServer,
     StateName::Undone,
     StateName::Rebuilt,
-];
-
-/// The rows where a state commits to an answer its reference does not give,
-/// by key: today a library edited since its build is still served from its
-/// last DLL.
-const KNOWN_WRONG: &[&str] = &[
-    "App saved edit definition at 2:17-3:1 \"answer\\n\"",
-    "App saved edit definition at 2:9-2:17 \"Answers.\"",
-    "App saved edit definition at 3:9-3:27 \"Answers.getAnswer \"",
-    "App saved edit definition at 4:21-5:1 \"answer\\n\"",
-    "App saved edit definition at 4:9-4:21 \"DeepAnswers.\"",
-    "App saved edit definition at 5:9-5:31 \"DeepAnswers.getAnswer \"",
-    "App saved edit definition at 6:25-7:1 \"answer\\n\"",
-    "App saved edit definition at 6:9-6:25 \"ScreenedAnswers.\"",
-    "App saved edit definition at 7:9-7:35 \"ScreenedAnswers.getAnswer \"",
-    "App saved edit hover at 2:17-3:1 \"answer\\n\"",
-    "App saved edit hover at 2:5-2:7 \"a \"",
-    "App saved edit hover at 3:17-3:27 \"getAnswer \"",
-    "App saved edit hover at 3:5-3:7 \"b \"",
-    "App saved edit hover at 4:21-5:1 \"answer\\n\"",
-    "App saved edit hover at 4:5-4:7 \"c \"",
-    "App saved edit hover at 5:21-5:31 \"getAnswer \"",
-    "App saved edit hover at 5:5-5:7 \"d \"",
-    "App saved edit hover at 6:25-7:1 \"answer\\n\"",
-    "App saved edit hover at 6:5-6:7 \"e \"",
-    "App saved edit hover at 7:25-7:35 \"getAnswer \"",
-    "App saved edit hover at 7:5-7:7 \"f \"",
-    "App saved edit, new server definition at 2:17-3:1 \"answer\\n\"",
-    "App saved edit, new server definition at 2:9-2:17 \"Answers.\"",
-    "App saved edit, new server definition at 3:9-3:27 \"Answers.getAnswer \"",
-    "App saved edit, new server definition at 4:21-5:1 \"answer\\n\"",
-    "App saved edit, new server definition at 4:9-4:21 \"DeepAnswers.\"",
-    "App saved edit, new server definition at 5:9-5:31 \"DeepAnswers.getAnswer \"",
-    "App saved edit, new server definition at 6:25-7:1 \"answer\\n\"",
-    "App saved edit, new server definition at 6:9-6:25 \"ScreenedAnswers.\"",
-    "App saved edit, new server definition at 7:9-7:35 \"ScreenedAnswers.getAnswer \"",
-    "App saved edit, new server hover at 2:17-3:1 \"answer\\n\"",
-    "App saved edit, new server hover at 2:5-2:7 \"a \"",
-    "App saved edit, new server hover at 3:17-3:27 \"getAnswer \"",
-    "App saved edit, new server hover at 3:5-3:7 \"b \"",
-    "App saved edit, new server hover at 4:21-5:1 \"answer\\n\"",
-    "App saved edit, new server hover at 4:5-4:7 \"c \"",
-    "App saved edit, new server hover at 5:21-5:31 \"getAnswer \"",
-    "App saved edit, new server hover at 5:5-5:7 \"d \"",
-    "App saved edit, new server hover at 6:25-7:1 \"answer\\n\"",
-    "App saved edit, new server hover at 6:5-6:7 \"e \"",
-    "App saved edit, new server hover at 7:25-7:35 \"getAnswer \"",
-    "App saved edit, new server hover at 7:5-7:7 \"f \"",
-    "App unsaved edit definition at 2:17-3:1 \"answer\\n\"",
-    "App unsaved edit definition at 2:9-2:17 \"Answers.\"",
-    "App unsaved edit definition at 3:9-3:27 \"Answers.getAnswer \"",
-    "App unsaved edit definition at 4:21-5:1 \"answer\\n\"",
-    "App unsaved edit definition at 4:9-4:21 \"DeepAnswers.\"",
-    "App unsaved edit definition at 5:9-5:31 \"DeepAnswers.getAnswer \"",
-    "App unsaved edit definition at 6:25-7:1 \"answer\\n\"",
-    "App unsaved edit definition at 6:9-6:25 \"ScreenedAnswers.\"",
-    "App unsaved edit definition at 7:9-7:35 \"ScreenedAnswers.getAnswer \"",
-    "App unsaved edit hover at 2:17-3:1 \"answer\\n\"",
-    "App unsaved edit hover at 2:5-2:7 \"a \"",
-    "App unsaved edit hover at 3:17-3:27 \"getAnswer \"",
-    "App unsaved edit hover at 3:5-3:7 \"b \"",
-    "App unsaved edit hover at 4:21-5:1 \"answer\\n\"",
-    "App unsaved edit hover at 4:5-4:7 \"c \"",
-    "App unsaved edit hover at 5:21-5:31 \"getAnswer \"",
-    "App unsaved edit hover at 5:5-5:7 \"d \"",
-    "App unsaved edit hover at 6:25-7:1 \"answer\\n\"",
-    "App unsaved edit hover at 6:5-6:7 \"e \"",
-    "App unsaved edit hover at 7:25-7:35 \"getAnswer \"",
-    "App unsaved edit hover at 7:5-7:7 \"f \"",
 ];
 
 /// Write the workspace under `root`, its libraries' sources as first built.
@@ -642,7 +584,7 @@ fn rows(
 }
 
 #[test]
-fn a_consumer_is_answered_from_an_edited_librarys_last_build() {
+fn an_edited_librarys_last_build_answers_nothing() {
     for consumer in CONSUMERS {
         assert!(
             consumer.source.is_ascii(),
@@ -753,9 +695,38 @@ fn a_consumer_is_answered_from_an_edited_librarys_last_build() {
         "states that should answer as their reference decline:\n{}",
         unanswered.join("\n")
     );
-    let known: BTreeSet<String> = KNOWN_WRONG.iter().map(|k| k.to_string()).collect();
-    assert_eq!(
-        wrong, known,
-        "the wrong rows are not KNOWN_WRONG (left: wrong now, right: listed)"
+    assert!(
+        wrong.is_empty(),
+        "states commit to answers their reference does not give:\n{}",
+        wrong.iter().cloned().collect::<Vec<_>>().join("\n")
     );
+    // Where an edited state declines a name read from a referenced assembly,
+    // the hover says why.
+    let out_of_date = DefinitionUnavailable {
+        reason: UnavailableReason::ReferencesOutOfDate,
+        analysis: Analysis::Project,
+    }
+    .explain();
+    // `String`, a framework type: no edited library declares it, and an
+    // env short of one declines it all the same.
+    let head = APP
+        .source
+        .find("String.Empty")
+        .expect("App names `System.String`");
+    for (state, reading) in &readings {
+        let hover = &reading[0][head].hover;
+        if state.edited() && *state != StateName::Rebuilt {
+            assert!(
+                matches!(hover, HoverAnswer::Explains(_, text) if *text == out_of_date),
+                "{} declines `String` as an env short of an out-of-date library: {hover:?}",
+                state.label()
+            );
+        } else {
+            assert!(
+                matches!(hover, HoverAnswer::Describes(..)),
+                "{} answers `String`: {hover:?}",
+                state.label()
+            );
+        }
+    }
 }
