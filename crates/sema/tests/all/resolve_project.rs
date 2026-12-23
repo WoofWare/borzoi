@@ -961,3 +961,37 @@ fn what_a_newer_assembly_half_may_supply() {
     module_head.nested_types = vec![class];
     assert!(the_enclosing_half_declines(module_head));
 }
+
+/// Ticket 12's shape: this file's `module Sub` is written before the
+/// `open A` inside `M`, so the `open` is newer and FCS binds `A.Sub.f` (the
+/// head grid's HEOm1Mb1). This file's `N.Sub.f` is never the answer.
+#[test]
+fn an_open_written_after_this_files_module_outranks_it() {
+    let env = fsharp_core_module_env(&["A"], "Sub", "f");
+    let src = "namespace N\nmodule Sub =\n    let f () = 1\nmodule M =\n    open A\n    let v = Sub.f ()\n";
+    let proj = resolve_project(&[impl_file(src)], &env);
+    let (s, len) = at(src, "Sub.f ()");
+    let res = proj.file(0).resolution_at(span(s, len - 3));
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))) || is_the_module_value(&env, res),
+        "got {res:?}",
+    );
+    // Written after the `open`, the module is the newer and keeps the path
+    // (HEOm1Ma1).
+    let src = "namespace N\nmodule M =\n    open A\n    module Sub =\n        let f () = 1\n    let v = Sub.f ()\n";
+    let proj = resolve_project(&[impl_file(src)], &env);
+    let (s, len) = at(src, "Sub.f ()");
+    assert!(matches!(
+        proj.file(0).resolution_at(span(s, len - 3)),
+        Some(Resolution::Item(_))
+    ));
+    // In a `rec` block the module after the use is asked too.
+    let src = "namespace rec N\nmodule M =\n    open A\n    let v = Sub.f ()\nmodule Sub =\n    let f () = 1\n";
+    let proj = resolve_project(&[impl_file(src)], &env);
+    let (s, len) = at(src, "Sub.f ()");
+    let res = proj.file(0).resolution_at(span(s, len - 3));
+    assert!(
+        matches!(res, None | Some(Resolution::Deferred(_))) || is_the_module_value(&env, res),
+        "got {res:?}",
+    );
+}

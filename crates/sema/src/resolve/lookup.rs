@@ -2306,7 +2306,7 @@ impl<'a> Resolver<'a> {
             .nested_module_exports
             .contains(names, self.path_key(module_path))
         {
-            return false;
+            return self.later_open_may_supply_this_files_module(module_path, prefix, value);
         }
         let reading = &module_path[..module_path.len() - prefix.len()];
         let opens = &self.scope.open_shortening_prefixes;
@@ -2319,6 +2319,50 @@ impl<'a> Resolver<'a> {
             || (reading.is_empty()
                 && !enclosing.is_empty()
                 && self.assembly_may_supply_below(enclosing, prefix, value))
+    }
+
+    /// [`Self::newer_assembly_half_may_hold`] for a module this file
+    /// declares, `module_path`, found by [`Self::resolved_project_module`]
+    /// as `prefix` under a reading prefix: whether an `open` written
+    /// after the module's declaration ([`DeclKinds::module_pos`]) may supply
+    /// `prefix.value` from a referenced assembly. FCS's head environment is
+    /// one source-ordered list over this file's module declarations and its
+    /// opens, so a later `open` that supplies the path outranks the module
+    /// (#1778, dotted_head_order_grid's HEOm1Mb1). Which open is the later
+    /// one is not recorded for every kind of `open`, so when any open is
+    /// written after the module, every explicit open is asked, an
+    /// over-count that can only decline. The enclosing namespace's own
+    /// entry on that list is older than the module and is not asked, nor so
+    /// is an explicit `open` of the enclosing namespace. A reading whose
+    /// head has no recorded module position at its container (one written
+    /// in full from the root, or one through an `open`) asks every open.
+    ///
+    /// [`DeclKinds::module_pos`]: super::state::DeclKinds::module_pos
+    fn later_open_may_supply_this_files_module(
+        &self,
+        module_path: &[String],
+        prefix: &[String],
+        value: &str,
+    ) -> bool {
+        let reading = module_path.len() - prefix.len();
+        let declared_at = (self.lexical.container_path.get(..reading)
+            == Some(&module_path[..reading]))
+        .then(|| {
+            self.index
+                .container_decls
+                .get(&self.lexical.container_path.prefix_id(reading))
+                .and_then(|decls| decls.get(&prefix[0]))
+                .and_then(|kinds| kinds.module_pos)
+        })
+        .flatten();
+        let enclosing = self.enclosing_namespace();
+        declared_at.is_none_or(|pos| self.scope.latest_open_pos > pos)
+            && self
+                .scope
+                .open_shortening_prefixes
+                .iter()
+                .filter(|open| !open.implicit && open.path != enclosing)
+                .any(|open| self.assembly_may_supply_below(&open.path, prefix, value))
     }
 
     /// Whether a referenced assembly may supply `prefix.value` read under the

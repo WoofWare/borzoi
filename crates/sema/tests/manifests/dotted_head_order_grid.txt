@@ -663,8 +663,8 @@ HEOm1Ma1/contributor-first	fcs=Ma ours=Ma
 HEOm1Ma1/decoy-first	fcs=Ma ours=Ma
 HEOm1Mb0/contributor-first	fcs=Om ours=deferred:project_path_shadow@root
 HEOm1Mb0/decoy-first	fcs=Om ours=deferred:project_path_shadow@root
-HEOm1Mb1/contributor-first	fcs=Om ours=Mb wrong=#1778
-HEOm1Mb1/decoy-first	fcs=Om ours=Mb wrong=#1778
+HEOm1Mb1/contributor-first	fcs=Om ours=deferred:newer_assembly_half@pre_walk
+HEOm1Mb1/decoy-first	fcs=Om ours=deferred:newer_assembly_half@pre_walk
 HEOm1Oc0/contributor-first	fcs=Om ours=Om
 HEOm1Oc0/decoy-first	fcs=Om ours=Om
 HEOm1Oc1/contributor-first	fcs=Om ours=Om
