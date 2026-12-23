@@ -46,20 +46,28 @@ pub enum ProjectFileError {
     /// so that rooted-but-not-drive-qualified paths (`/foo` on Windows) are
     /// accepted.
     Relative(PathBuf),
-    /// On a Unix host, the path holds a `\`. MSBuild loads a project from
-    /// its path with every backslash read as a separator, so it evaluates the
-    /// file the rewritten path names, or refuses the project (MSB4025) where
-    /// that path names no file. Where a `..` follows the backslash, which file
+    /// On a Unix host, the path holds a `\`, whatever its encoding. MSBuild
+    /// loads a project from its path with every backslash read as a
+    /// separator, so it evaluates the file the rewritten path names, or
+    /// refuses the project (MSB4025) where that path names no file. Where a `..` follows the backslash, which file
     /// even depends on the host: `dotnet msbuild` rewrites the backslash
     /// before it resolves the `..` (`a\b/../p.proj` is `a/p.proj`), the
     /// in-process API after (`p.proj`).
     Backslash(PathBuf),
     /// The path names no file: it holds a NUL, which .NET refuses before it
-    /// resolves any `..`, or is not UTF-8, which .NET decodes into another
-    /// name, or (on a Unix host) its full path is the file-system root
-    /// (`/work/..`) or it ends in a separator. MSBuild loads no project from
-    /// any of them, or none the bytes name.
+    /// resolves any `..`, or (on a Unix host) its full path is the
+    /// file-system root (`/work/..`) or it ends in a separator. MSBuild loads
+    /// no project from any of them.
     NamesNoFile(PathBuf),
+    /// The path holds no NUL, is not UTF-8, and is not one that names no file
+    /// whatever its encoding ([`ProjectFileError::NamesNoFile`]). On a Unix
+    /// host .NET decodes it with U+FFFD in place of each byte sequence that is
+    /// not UTF-8, so MSBuild loads the file of that other spelling where there
+    /// is one, and no project where there is none. On Unix, checked after
+    /// [`ProjectFileError::Backslash`]. On Windows such a path holds an
+    /// unpaired surrogate, which .NET keeps; it is refused there too, and the
+    /// U+FFFD respelling is no claim.
+    NotUtf8(PathBuf),
     /// [`ProjectFile::buffer`] was handed a path not spelt as its own full
     /// path, which text may have been read through to name another file.
     NotFullPath { spelt: PathBuf, full: PathBuf },
@@ -82,6 +90,12 @@ impl fmt::Display for ProjectFileError {
                 f,
                 "project path {} holds a backslash, which MSBuild reads as a separator on \
                  this host, so it would load another file, or none (MSB4025)",
+                p.display()
+            ),
+            ProjectFileError::NotUtf8(p) => write!(
+                f,
+                "project path {} is not UTF-8: MSBuild decodes it with U+FFFD in place of \
+                 each invalid sequence, so it would load the file of that spelling, or none",
                 p.display()
             ),
             ProjectFileError::NamesNoFile(p) => write!(
@@ -171,19 +185,26 @@ pub fn full_path(path: &Path) -> Result<PathBuf, ProjectFileError> {
         return Err(ProjectFileError::Relative(path.to_path_buf()));
     }
     let spelt = path.as_os_str().as_encoded_bytes();
-    // .NET decodes a path that is not UTF-8 with replacement characters, so it
-    // names another file than the bytes do.
-    if spelt.contains(&0) || path.to_str().is_none() {
+    if spelt.contains(&0) {
         return Err(ProjectFileError::NamesNoFile(path.to_path_buf()));
     }
+    // .NET decodes a path that is not UTF-8 with replacement characters, so it
+    // names another file than the bytes do. The decoding moves no separator
+    // and no `..`, so it is checked after whatever names no file either way.
+    let not_utf8 = || ProjectFileError::NotUtf8(path.to_path_buf());
     // Checked on the path as spelt: `dotnet msbuild` rewrites each `\` before
     // it resolves a `..`, the in-process API after, so a `..` that takes a
     // backslash-bearing segment away still leaves the file host-dependent.
+    // MSBuild reads the backslash as a separator whatever the encoding, so a
+    // path holding one is refused as such before the encoding is looked at.
     if cfg!(unix) && spelt.contains(&b'\\') {
         return Err(ProjectFileError::Backslash(path.to_path_buf()));
     }
     if !cfg!(unix) {
-        return Ok(path.to_path_buf());
+        return path
+            .to_str()
+            .map(|_| path.to_path_buf())
+            .ok_or_else(not_utf8);
     }
     // After the backslash, which may make a spelling that collapses to the
     // root name a file to `dotnet msbuild`.
@@ -191,7 +212,7 @@ pub fn full_path(path: &Path) -> Result<PathBuf, ProjectFileError> {
     if full.file_name().is_none() || spelt.last() == Some(&b'/') {
         return Err(ProjectFileError::NamesNoFile(path.to_path_buf()));
     }
-    Ok(full)
+    path.to_str().map(|_| full).ok_or_else(not_utf8)
 }
 
 #[cfg(test)]
@@ -221,16 +242,39 @@ mod tests {
     }
 
     /// .NET decodes a path that is not UTF-8 with replacement characters, so
-    /// it names another file than the bytes do.
+    /// it names another file than the bytes do. A NUL is refused first,
+    /// whatever else the path holds, and a backslash before the encoding,
+    /// since MSBuild reads it as a separator whatever the path's encoding
+    /// (and so a trailing separator after one does not name no file). The
+    /// decoding moves no separator, so a path that is not UTF-8 and whose
+    /// full path is the root, or that ends in a separator, names no file.
     #[cfg(unix)]
     #[test]
-    fn a_path_that_is_not_utf8_names_no_file() {
+    fn a_path_that_is_not_utf8_is_refused_as_such() {
         use std::os::unix::ffi::OsStrExt;
-        let path = Path::new(std::ffi::OsStr::from_bytes(b"/w/\xff.fsproj"));
-        let refused = ProjectFile::buffer(path, "<Project />");
-        assert!(
-            matches!(refused, Err(ProjectFileError::NamesNoFile(_))),
-            "{refused:?}"
-        );
+        let refused = |bytes: &[u8]| {
+            ProjectFile::buffer(Path::new(std::ffi::OsStr::from_bytes(bytes)), "<Project />")
+        };
+        let got = refused(b"/w/\xff.fsproj");
+        assert!(matches!(got, Err(ProjectFileError::NotUtf8(_))), "{got:?}");
+        for bytes in [&b"/w/a\\\xff.fsproj"[..], b"/w/a\\\xff/"] {
+            let got = refused(bytes);
+            assert!(
+                matches!(got, Err(ProjectFileError::Backslash(_))),
+                "{bytes:?}: {got:?}"
+            );
+        }
+        for bytes in [
+            &b"/w/\xff\0.fsproj"[..],
+            b"/w/a\\\0.fsproj",
+            b"/w/\xff/",
+            b"/\xff/..",
+        ] {
+            let got = refused(bytes);
+            assert!(
+                matches!(got, Err(ProjectFileError::NamesNoFile(_))),
+                "{bytes:?}: {got:?}"
+            );
+        }
     }
 }
