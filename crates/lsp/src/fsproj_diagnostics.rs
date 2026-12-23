@@ -146,7 +146,7 @@ fn buffer_diagnostics_observed(
                 //
                 // Meta-import diagnostics (`ImportFailed`, `SdkNotFound`,
                 // `SdkVersionNotSatisfied`, `SdkResolverAbsent`,
-                // `UnresolvedImport`, `MayBeRejected`, `Rejected`) describe
+                // `UnresolvedImport`, `Rejected`) describe
                 // the *integrity of the import chain*. Top-level ones are
                 // already `Buffer`-origin because the walker pushes them
                 // before descending. But a *nested* import that itself
@@ -165,7 +165,6 @@ fn buffer_diagnostics_observed(
                                 | DiagnosticKind::SdkResolutionUnsupported { .. }
                                 | DiagnosticKind::SdkResolverAbsent { .. }
                                 | DiagnosticKind::UnresolvedImport { .. }
-                                | DiagnosticKind::MayBeRejected { .. }
                                 | DiagnosticKind::Rejected { .. }
                         )
                 })
@@ -949,8 +948,7 @@ fn message(kind: &DiagnosticKind, discovery_failure: Option<&DiscoveryError>) ->
                 path.display()
             )
         }
-        DiagnosticKind::MayBeRejected { cause } => rejection_message(cause, false),
-        DiagnosticKind::Rejected { cause } => rejection_message(cause, true),
+        DiagnosticKind::Rejected { cause } => rejection_message(cause),
     }
 }
 
@@ -987,104 +985,24 @@ pub(crate) fn load_time_error_text(error: &LoadTimeError) -> String {
     }
 }
 
-/// The message for a construct that makes MSBuild reject the project
-/// (`certain`), or that may.
-fn rejection_message(cause: &RejectionCause, certain: bool) -> String {
+/// The message for a construct that makes MSBuild reject the project.
+fn rejection_message(cause: &RejectionCause) -> String {
     match cause {
-        RejectionCause::Import {
-            project,
-            gate_undecided,
-            why,
-        } => {
-            let gate = if *gate_undecided {
-                ", under a condition I can't evaluate,"
-            } else {
-                ""
-            };
+        RejectionCause::Import { project, why } => {
             let why = match why {
-                UnloadableImport::PathUndecided => "a path I can't compute".to_string(),
                 UnloadableImport::NoPath => "no path".to_string(),
                 UnloadableImport::Failed(reason) => import_fail_message(reason),
             };
-            if certain {
-                format!(
-                    "MSBuild rejects this project: it imports `{project}`, which loads nothing \
-                     ({why}) — no evaluated value is trusted"
-                )
-            } else {
-                format!(
-                    "MSBuild may reject this project: it may import `{project}`{gate} which \
-                     loads nothing ({why}) — no evaluated value is trusted"
-                )
-            }
-        }
-        RejectionCause::IllegalCondition { condition } if certain => format!(
-            "MSBuild rejects this project: it cannot evaluate the condition `{condition}` — \
-             no evaluated value is trusted"
-        ),
-        RejectionCause::IllegalCondition { condition } => format!(
-            "MSBuild may reject this project: it may be unable to evaluate the condition \
-             `{condition}` — no evaluated value is trusted"
-        ),
-        RejectionCause::LoadTime(error) => {
-            let rejects = if certain { "rejects" } else { "may reject" };
             format!(
-                "MSBuild {rejects} this project: a file it loads holds {}, which it refuses \
-                 before evaluating anything — no evaluated value is trusted",
-                load_time_error_text(error)
+                "MSBuild rejects this project: it imports `{project}`, which loads nothing \
+                 ({why}) — no evaluated value is trusted"
             )
         }
-        RejectionCause::IllegalItemOperation { item } => {
-            let rejects = if certain { "rejects" } else { "may reject" };
-            format!(
-                "MSBuild {rejects} this project: a `<{item}>` item removes with \
-                 `MatchOnMetadata` by more than item types — no evaluated value is trusted"
-            )
-        }
-        RejectionCause::ThrowingExpression { expression } if certain => format!(
-            "MSBuild rejects this project: it cannot evaluate the property function \
-             `{expression}` — no evaluated value is trusted"
+        RejectionCause::LoadTime(error) => format!(
+            "MSBuild rejects this project: a file it loads holds {}, which it refuses before \
+             evaluating anything — no evaluated value is trusted",
+            load_time_error_text(error)
         ),
-        RejectionCause::ThrowingExpression { expression } => format!(
-            "MSBuild may reject this project: it may be unable to evaluate the property \
-             function `{expression}` — no evaluated value is trusted"
-        ),
-        RejectionCause::UnjudgedMetadata { text } => format!(
-            "MSBuild may reject this project: it may be unable to evaluate the item \
-             metadatum `{text}` — no evaluated value is trusted"
-        ),
-        RejectionCause::UsingTaskRegistration {
-            task,
-            attribute,
-            value,
-        } => {
-            // A possible refusal is one Borzoi cannot rule out: on a value
-            // MSBuild may not read, or by a rule it does not know.
-            if certain {
-                format!(
-                    "MSBuild rejects this project: a `<UsingTask>` of `{task}` has `{attribute}` \
-                     `{value}`, which it refuses to register — no evaluated value is trusted"
-                )
-            } else {
-                format!(
-                    "MSBuild may reject this project: Borzoi cannot confirm it registers a \
-                     `<UsingTask>` of `{task}` with `{attribute}` `{value}` (as Borzoi reads it) \
-                     — no evaluated value is trusted"
-                )
-            }
-        }
-        RejectionCause::UsingTaskParameterCollision {
-            task,
-            first,
-            second,
-        } => {
-            let rejects = if certain { "rejects" } else { "may reject" };
-            format!(
-                "MSBuild {rejects} this project: a `<UsingTask>` of `{task}` declares parameters \
-                 `{first}` and `{second}`, one name to MSBuild, which ignores case — rename \
-                 one; no evaluated value is trusted"
-            )
-        }
     }
 }
 
@@ -1130,31 +1048,6 @@ mod tests {
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
-
-    /// A registration the walk only doubts claims nothing: the message says
-    /// Borzoi cannot confirm MSBuild registers it, not that the attribute has
-    /// the value, nor that MSBuild refuses it.
-    #[test]
-    fn a_possible_registration_refusal_claims_nothing_of_the_value() {
-        let cause = RejectionCause::UsingTaskRegistration {
-            task: "X".into(),
-            attribute: "ParameterType".to_owned(),
-            value: "System.TimeSpan".into(),
-        };
-        let possible = rejection_message(&cause, false);
-        assert!(
-            possible.contains("cannot confirm it registers"),
-            "{possible}"
-        );
-        assert!(!possible.contains("has `ParameterType`"), "{possible}");
-        assert!(!possible.contains("refuse"), "{possible}");
-        let certain = rejection_message(&cause, true);
-        assert!(
-            certain.contains("has `ParameterType` `System.TimeSpan`"),
-            "{certain}"
-        );
-        assert!(certain.contains("refuses to register"), "{certain}");
-    }
 
     /// A `get_env` closure supplying `%LOCALAPPDATA%` (used only on Windows;
     /// the Unix branches read the home directory, not the environment).

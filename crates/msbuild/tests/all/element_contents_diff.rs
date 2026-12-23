@@ -4,13 +4,10 @@
 //! `ProjectUsingTaskBodyElement.TaskBody`) through
 //! `tools/msbuild-condition-oracle`'s `elementContents` op.
 //!
-//! The rejection judgement expands a property's body, a metadatum's and an
-//! inline task's as MSBuild does, so it must first read each as MSBuild
-//! does: the element's text, its inner text where a CDATA section leads, or
-//! its inner XML as `XmlDocument` serializes it, which writes back namespace
-//! declarations, quotes and escapes attribute values its own way, and drops
-//! whitespace nodes. The walk reproduces that reading where it can and
-//! declines elsewhere ([`borzoi_msbuild::test_support::element_contents`]).
+//! The walk expands a property's body and a metadatum's as MSBuild does, so it
+//! must first read each as MSBuild does. It reads text, CDATA sections and
+//! comments, and declines an element or a processing instruction
+//! ([`borzoi_msbuild::test_support::element_contents`]).
 //!
 //! The generator writes contents over the shapes that reading turns on:
 //! default and prefixed namespaces, inherited from the project or
@@ -424,12 +421,8 @@ struct Tally {
     declined: usize,
     /// MSBuild refused to load the document, so it reads no body.
     msbuild_refused: usize,
-    /// Committed bodies that MSBuild serialized from elements.
-    committed_with_elements: usize,
-    /// Committed bodies whose serialization declares a namespace.
-    committed_with_namespace: usize,
-    /// Committed bodies serialized from elements, by site ([`SITES`]).
-    committed_with_elements_by_site: [usize; 4],
+    /// Committed bodies, by site ([`SITES`]).
+    committed_by_site: [usize; 4],
     /// Each body the walk reads otherwise than MSBuild: the project, ours,
     /// MSBuild's.
     wrong: Vec<(String, String, Option<String>)>,
@@ -461,14 +454,8 @@ fn grade(
         return "wrong";
     }
     tally.committed += 1;
-    if ours.contains('<') {
-        tally.committed_with_elements += 1;
-        let at = SITES.iter().position(|s| *s == site).expect("a site");
-        tally.committed_with_elements_by_site[at] += 1;
-    }
-    if ours.contains("xmlns=") {
-        tally.committed_with_namespace += 1;
-    }
+    let at = SITES.iter().position(|s| *s == site).expect("a site");
+    tally.committed_by_site[at] += 1;
     "commit"
 }
 
@@ -517,26 +504,16 @@ fn sweep(rng: &mut SplitMix64, cases: usize) -> Tally {
 }
 
 /// The generated contents at a fixed seed. The floors say the sweep reaches
-/// what it is for: contents the walk reads, serialized from elements at
-/// every site, with a namespace written back.
+/// what it is for: contents the walk reads, at every site.
 #[test]
 fn sweep_fixed_seed() {
     let mut rng = SplitMix64(0x1009_b0d1);
     let tally = sweep(&mut rng, 2_000);
-    for (site, committed) in SITES.iter().zip(tally.committed_with_elements_by_site) {
-        assert!(committed >= tally.cases / 50, "{site:?}: {tally:?}");
-    }
     assert_read_as_msbuild_reads(&tally);
     eprintln!("element contents sweep: {tally:?}");
-    assert!(tally.committed >= tally.cases / 4, "{tally:?}");
-    assert!(
-        tally.committed_with_elements >= tally.cases / 10,
-        "{tally:?}"
-    );
-    assert!(
-        tally.committed_with_namespace >= tally.cases / 50,
-        "{tally:?}"
-    );
+    for (site, committed) in SITES.iter().zip(tally.committed_by_site) {
+        assert!(committed >= tally.cases / 100, "{site:?}: {tally:?}");
+    }
     assert!(tally.msbuild_refused <= tally.cases / 2, "{tally:?}");
 }
 
@@ -562,44 +539,20 @@ fn corner_source(project: &str, body: &str) -> String {
 /// The project's attributes declaring MSBuild's namespace.
 const IN_MSBUILD_NS: &str = " xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\"";
 
-/// Bodies the walk must read, each MSBuild's: the shapes of real inline
-/// tasks, which a sweep could commit to none of without failing a floor.
+/// Bodies the walk must read, each MSBuild's, which a sweep could commit to
+/// none of without failing a floor.
 #[test]
 fn corner_bodies_are_read_as_msbuild_reads_them() {
     let corners: &[(&str, &str)] = &[
-        // An element in the project's namespace, which it inherits.
-        (IN_MSBUILD_NS, "<Reference Include=\"$(Lib)\" />"),
-        // Its child, which inherits it from the element too.
-        (IN_MSBUILD_NS, "<Code><Using Namespace=\"N\"/></Code>"),
-        // No namespace at all.
-        ("", "<Reference Include=\"$(Lib)\" />"),
-        // Whitespace nodes between, around and inside elements.
-        (IN_MSBUILD_NS, "\n  <a>x</a>\n  <b> </b>\n"),
-        ("", "\n\t<a/>  <a/>\n"),
-        // The same with Windows line ends.
-        (
-            IN_MSBUILD_NS,
-            "\r\n  <Reference Include=\"$(Lib)\" />\r\n  <Code Type=\"Fragment\"><![CDATA[x]]></Code>\r\n",
-        ),
-        // Code as text, over several lines, which the writer writes as read.
-        (
-            IN_MSBUILD_NS,
-            "<Code Type=\"Fragment\" Language=\"cs\">\n    Log.LogMessage(\"$(P)\");\n  </Code>",
-        ),
-        // A leading CDATA section, read as the inner text.
-        ("", "<![CDATA[$(P)]]><a>y</a>"),
-        // Text, references and quotes, escaped as the serializer escapes them.
-        ("", "<a b='x\"y' c=\"1 &lt; 2\">p &amp; q &apos;r&apos;</a>"),
-        // A line end in an attribute, which the writer writes as a reference.
-        ("", "<a b=\"x&#10;y&#13;z&#9;w\"/>"),
-        // A comment and processing instructions beside an element, an
-        // instruction with no data written with a space all the same.
-        ("", "<!-- c --><a/><?pi d?><?pi?><?pi   e?>"),
-        // A CDATA section within an element of text.
-        (
-            IN_MSBUILD_NS,
-            "<Code Type=\"Fragment\"><![CDATA[ $(P) ]]></Code>",
-        ),
+        // Code as text, over several lines.
+        (IN_MSBUILD_NS, "\n    Log.LogMessage(\"$(P)\");\n  "),
+        // A CDATA section alone, and one a comment splits from text.
+        ("", "<![CDATA[$(P)]]>"),
+        ("", "a<!-- c -->b"),
+        // References, decoded.
+        ("", "p &amp; q &apos;r&apos; &#36;(P)"),
+        // Nothing, which MSBuild reads as the empty text.
+        ("", ""),
     ];
     let mut oracle = Oracle::spawn();
     let tmp = TempDir::new().unwrap();

@@ -106,10 +106,7 @@ fn import_sdk_with_zero_roots_and_an_empty_project_claims_no_rejection() {
     );
     let result =
         parse_file_with_sdk_resolution(&project_path, roots_resolver("My.Locator", Vec::new()));
-    assert_ne!(
-        result.rejection.map(|r| r.certainty),
-        Some(crate::RejectionCertainty::Certain)
-    );
+    assert_eq!(result.rejection, None);
 }
 
 /// Dependency items inside locator-resolved files are captured through

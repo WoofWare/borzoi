@@ -44,7 +44,7 @@ pub use diagnostic::{
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, Diagnostic, DiagnosticKind, DiagnosticOrigin,
     ImplicitImportKind, ImportFailReason, LoadTimeError, PackageReferenceUncertaintyCause,
-    PackageReferenceUncertaintyCauseKind, Rejection, RejectionCause, RejectionCertainty,
+    PackageReferenceUncertaintyCauseKind, Rejection, RejectionCause,
     StructuralCompileItemUncertainty, StructuralPackageReferenceUncertainty, UnloadableImport,
 };
 pub use evaluator::property_reads::{InexactUnset, PropertyRead, PropertyReads};
@@ -1467,7 +1467,7 @@ impl ParsedProject {
     /// leaves it undefined. An uncertain write inside the SDK's own files is
     /// tolerated on the same grounds. `Unknown` covers a user-authored write
     /// (or its gate) leaning on a value the walk cannot pin, content the walk
-    /// did not enter, and a project MSBuild may reject.
+    /// did not enter, and a project MSBuild rejects.
     pub fn define_constants(&self) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
         if self.define_constants_uncertain {
             Verdict::Unknown(&self.define_constants_uncertainties)
@@ -1487,7 +1487,7 @@ impl ParsedProject {
     /// the walk may have wrong: an `Update`/`Remove` that may run, a kept
     /// `Include` behind a doubted gate or reading a doubted name, an
     /// `<ItemDefinitionGroup>` default, content the walk did not enter, and a
-    /// project MSBuild may reject; it wins over `Incomplete`. Target-time
+    /// project MSBuild rejects; it wins over `Incomplete`. Target-time
     /// mutation is out of contract.
     pub fn project_references(&self) -> Verdict<&[ResolvedItem], ProjectReferencesUnknown<'_>> {
         if self.project_references_uncertain {
