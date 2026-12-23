@@ -393,3 +393,31 @@ fn active_pattern_declaring_module_still_hidden_by_another_trigger_declines() {
         other => panic!("hidden-module AP case must decline, got {other:?}"),
     }
 }
+
+#[test]
+fn cross_file_point_free_partial_case_declines_its_argument() {
+    // A point-free partial recognizer carries no parameter count across the
+    // file boundary either, so `DivBy divisor` cannot be split: FCS reads
+    // `divisor` as a parameter here (two domains, one argument), the walk
+    // cannot tell, and both the argument and the arm's use decline.
+    let src0 = "module A\n\
+                let mk (d: int) (n: int) = if n % d = 0 then Some () else None\n\
+                let (|DivBy|_|) = mk\n";
+    let src1 = "module B\nopen A\nlet divisor = 3\n\
+                let f n = match n with DivBy divisor -> divisor | _ -> 0\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let rf = proj.file(1);
+    assert!(
+        rf.opaque_binders().contains(&nth(src1, "divisor", 1)),
+        "the argument is an opaque binder"
+    );
+    for i in [1, 2] {
+        let def = rf
+            .resolution_at(nth(src1, "divisor", i))
+            .and_then(|res| rf.resolved_def(res));
+        assert!(
+            def.is_none(),
+            "`divisor` ({i}) commits to nothing, got {def:?}"
+        );
+    }
+}
