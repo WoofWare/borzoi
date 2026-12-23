@@ -449,6 +449,16 @@ impl Fixture {
         out
     }
 
+    /// Whether it writes a `CompileOrder`, as an attribute or an element.
+    pub fn writes_compile_order(&self) -> bool {
+        let documents = [
+            self.sdk_props_xml(),
+            self.project_xml("Sdk"),
+            self.sdk_targets_xml(""),
+        ];
+        documents.iter().any(|xml| xml.contains("CompileOrder"))
+    }
+
     pub fn describe(&self) -> String {
         format!(
             "--- Sdk.props ---\n{}--- project ---\n{}--- Sdk.targets (order target elided) ---\n{}",
@@ -488,8 +498,7 @@ pub struct SdkOracle {
     pub order_target: String,
     /// Whether that order reads the items' `CompileOrder`: whether the SDK's own
     /// F# targets define `FSharpSourceCodeCompileOrder`. Where they do not, the
-    /// walk declines a fixture that writes one, as nearly every fixture does, so
-    /// no commit is owed there ([`Graded::failures`]).
+    /// walk declines a fixture that writes one ([`Graded::failures`]).
     pub sorts: bool,
 }
 
@@ -717,7 +726,12 @@ pub enum Verdict {
 /// What grading a fixture found under every SDK ([`grade`]): each SDK's
 /// version and [`Verdict`], in version order.
 #[derive(Debug)]
-pub struct Graded(pub Vec<(String, u32, Verdict)>);
+pub struct Graded {
+    pub sdks: Vec<(String, u32, Verdict)>,
+    /// Whether the fixture writes a `CompileOrder`
+    /// ([`Fixture::writes_compile_order`]).
+    writes_compile_order: bool,
+}
 
 impl Graded {
     /// Whether it holds a verdict of every SDK the harness provides, each
@@ -725,7 +739,7 @@ impl Graded {
     /// SDK left ungraded must not pass for one that agreed.
     pub fn missing_sdks(&self) -> Option<String> {
         let graded: Vec<&str> = self
-            .0
+            .sdks
             .iter()
             .map(|(version, ..)| version.as_str())
             .collect();
@@ -745,18 +759,20 @@ impl Graded {
         if let Some(missing) = self.missing_sdks() {
             return vec![missing];
         }
-        let sorts = |version: &str| {
+        // A `CompileOrder` declines where the SDK's targets do not read it, so
+        // there a fixture that writes one owes no commit.
+        let excused = |version: &str| {
             let mut sdks = shared().sdks.iter();
-            sdks.any(|sdk| sdk.version == version && sdk.sorts)
+            self.writes_compile_order && sdks.any(|sdk| sdk.version == version && !sdk.sorts)
         };
         let failures: Vec<String> = self
-            .0
+            .sdks
             .iter()
             .filter_map(|(version, major, verdict)| match (verdict, expect) {
                 (Verdict::Wrong(how), _) => Some(format!("SDK {version}: {how}")),
                 // There is no order to have owed or withheld.
                 (Verdict::Rejected, Expect::Commits(commits)) if !commits.under(*major) => None,
-                (Verdict::Declined, Expect::Commits(_)) if !sorts(version) => None,
+                (Verdict::Declined, Expect::Commits(_)) if excused(version) => None,
                 (_, Expect::Commits(commits)) => {
                     let expected = if commits.under(*major) {
                         Verdict::Exact
@@ -785,9 +801,9 @@ pub enum Expect {
     Commits(Commits),
 }
 
-/// Which SDKs a fixture's order commits under, of those whose targets sort
-/// ([`SdkOracle::sorts`]), named by major version: every SDK of `from_major` or
-/// later, or none.
+/// Which SDKs a fixture's order commits under, named by major version: every
+/// SDK of `from_major` or later, or none. (Not one whose targets do not sort,
+/// where the fixture writes a `CompileOrder`: [`Graded::failures`].)
 #[derive(Debug, Clone, Copy)]
 pub struct Commits {
     pub from_major: Option<u32>,
@@ -858,7 +874,10 @@ pub fn grade(fixture: &Fixture) -> Graded {
         };
         graded.push((sdk.version.clone(), sdk.major, verdict));
     }
-    Graded(graded)
+    Graded {
+        sdks: graded,
+        writes_compile_order: fixture.writes_compile_order(),
+    }
 }
 
 /// Our captured identity as MSBuild's `FullPath` spells it: a captured

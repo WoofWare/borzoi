@@ -1920,9 +1920,10 @@ fn compile_order_effect_from_value(order: &str) -> CompileOrderEffect {
 ///
 /// The F# targets of some SDKs have no such target, and hand the compiler every
 /// item where the documents put it (`State::toolset_sorts_compile_items`). A
-/// project on one may still import another SDK's (`FSharpTargetsShim`), so there
-/// a written bucket declines: only without one is an item's place the same under
-/// both.
+/// project on one may still import another SDK's (`FSharpTargetsShim`), and an
+/// item's place is the same under both only where it writes no bucket. So there a
+/// written one declines the order, and is then read as no write: the item stays
+/// in the list, where the documents put it.
 ///
 /// The outer `Option` is the unsupported/unresolved case. The inner `Option`
 /// distinguishes no effective metadata write from a write of the empty string,
@@ -2034,7 +2035,7 @@ fn read_compile_order_metadata_write(
             DiagnosticKind::UnsupportedItemOperation { operation },
             node.range(),
         );
-        return None;
+        return Some(None);
     }
     Some(chosen)
 }
