@@ -3513,3 +3513,65 @@ fn try_with_is_not_try_finally() {
     assert!(t.finally_expr().is_none(), "try/with has no finally body");
     assert_eq!(t.with_clauses().count(), 1, "one handler clause");
 }
+
+/// A same-line `assert` before an operator that is both an infix operator and
+/// an expression start is FCS's bare `ASSERT %prec expr_assert` production
+/// (`pars.fsy:4431`): `expr_assert` outranks every infix operator
+/// (`pars.fsy:370`), so the bare `assert` reduces, FCS reports FS0590 at the
+/// keyword, and the operator is read as infix. A token LexFilter rewrites to
+/// `ADJACENT_PREFIX_OP` (`-y`), and an operator with no infix production
+/// (`&`, `!`, `~~~`), is shifted into `ASSERT declExpr`. Measured with
+/// `fcs-dump ast` (issue 1500).
+#[test]
+fn assert_before_spaced_infix_operator_is_bare() {
+    let bare = [
+        "- y", "-  y", "- - y", "+ y", "+. y", "-. y", "?+ y", "?- y", "% y", "%% y", "&& y", "^ y",
+    ];
+    for op in bare {
+        let source = format!("let x = assert {op}\nlet after = 2\n");
+        let parse = parse(&source);
+        assert_lossless(&source, &parse);
+        let spans: Vec<_> = parse.errors.iter().map(|e| e.span.clone()).collect();
+        assert_eq!(spans, vec![8..14], "{source:?}: errors {:?}", parse.errors);
+        assert!(
+            parse.errors[0].message.contains("first class value"),
+            "{source:?}: {:?}",
+            parse.errors
+        );
+        // The operator is infix over the bare `assert`.
+        let assert_expr = parse
+            .root
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::ASSERT_EXPR)
+            .expect("ASSERT_EXPR");
+        assert_eq!(assert_expr.text().to_string(), "assert", "{source:?}");
+        // The following declaration survives.
+        assert!(
+            parse.root.text().to_string().contains("let after = 2")
+                && parse
+                    .root
+                    .descendants()
+                    .filter(|n| n.kind() == SyntaxKind::LET_DECL)
+                    .count()
+                    == 2,
+            "{source:?}: the following `let` must stay a declaration:\n{}",
+            debug_tree(&parse.root)
+        );
+    }
+    let operand = ["-y", "+y", "& y", "! y", "~~~ y", "upcast y", "downcast y"];
+    for op in operand {
+        let source = format!("let x = assert {op}\n");
+        let parse = parse(&source);
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+        let assert_expr = parse
+            .root
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::ASSERT_EXPR)
+            .expect("ASSERT_EXPR");
+        assert_eq!(
+            assert_expr.text().to_string(),
+            format!("assert {op}"),
+            "{source:?}"
+        );
+    }
+}
