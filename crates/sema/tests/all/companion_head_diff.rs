@@ -101,47 +101,12 @@ impl Site {
 const PATTERN_DECOY: &str = "the case-pattern walk declines at a prefix holding a same-named non-union type instead of \
      reading past it";
 
-/// A **qualified** head (`Companion.Enclosing.C.Tail`) where the type and its
-/// companion module both hold the leaf. Through a written namespace FCS searches
-/// the type first and binds its member; the walk binds a module over its
-/// companion type only at an unqualified head, where FCS searches modules first,
-/// and defers here rather than choose between two owners.
-const QUALIFIED_BOTH: &str = "a written namespace qualifier makes FCS search the type before the module, and the walk \
-     defers between the two owners rather than pick the type";
-
-/// Below the head — under a module, or in type position — a segment naming a
-/// non-generic type (a record or a class) and its companion module. The
-/// descent takes the type without asking which of the two supplies the rest
-/// of the path, and FCS, searching types first, binds the module when the
-/// type does not supply it (#1336). In type position FCS reports the module
-/// at the head even where neither holds the leaf and the path is rejected.
-const MODULE_BELOW_HEAD: &str = "below the head the descent takes the companion type without asking whether it supplies \
-     the rest; FCS binds the module (#1336)";
-
-/// Under a module, a segment naming a generic type and its companion module.
-/// The descent looks the segment up at arity 0, which finds only the module,
-/// and FCS binds the type, which supplies the rest: the head names the module
-/// and, where both hold the leaf, the leaf is the module's member, which the
-/// leaf comparison tells from the type's by the entity it is declared in.
-/// The mirror of #1336 (the type taken for the module), filed under it as the
-/// same question: which of a pair below the head the segment names.
-const GENERIC_BELOW_HEAD: &str = "below the head the descent looks the segment up at arity 0 and finds the companion \
-     module, never the generic type FCS binds (the mirror of #1336)";
-
-/// The leaf below a segment [`MODULE_BELOW_HEAD`] committed to the type: the
-/// type lacks it, so the path declines where FCS binds the module's leaf.
-const MODULE_LEAF_BELOW_TYPE: &str = "the segment above committed the companion type, which lacks the leaf the module holds \
-     (#1336)";
-
-/// The leaf below a segment [`GENERIC_BELOW_HEAD`] committed to the module:
-/// the module lacks it, so the path declines where FCS binds the type's.
-const TYPE_LEAF_BELOW_MODULE: &str = "the segment above committed the companion module, which lacks the leaf the generic type \
-     holds (#1336)";
-
-/// Under a module, a segment naming a generic type with no module beside it:
-/// the descent's arity-0 lookup finds nothing, and the path declines.
-const GENERIC_ALONE_BELOW_HEAD: &str =
-    "below the head the descent looks the segment up at arity 0, which never finds a generic type";
+/// Below a module, a type that lacks the leaf beside a module that holds it:
+/// FCS binds the module (#1336) unless a static extension of the name on the
+/// type is in scope (`ResolveLongIdentInTypePrim` reads them), and the walk
+/// does not read extension scope, so the segment and the leaf decline.
+const EXTENSION_UNREAD: &str = "a module beside a type lacking the leaf is FCS's reading only if no static extension of \
+     the name on the type is in scope, which the walk does not read";
 
 /// The cells where FCS resolves and we decline to name a target, each with the
 /// modelling reason. Keyed `"<plant>/<site>"`.
@@ -150,32 +115,26 @@ const GENERIC_ALONE_BELOW_HEAD: &str =
 /// losses, not wrong answers. The ratchet is two-sided so that fixing one fails
 /// this test until its row goes.
 const KNOWN_GAPS: &[(&str, &str)] = &[
-    ("CT1TFMX/head", GENERIC_ALONE_BELOW_HEAD),
-    ("CT1TFMX/leaf", GENERIC_ALONE_BELOW_HEAD),
-    ("CT1TRMX/head", GENERIC_ALONE_BELOW_HEAD),
-    ("CT1TRMX/leaf", GENERIC_ALONE_BELOW_HEAD),
-    ("CT1TSMX/head", GENERIC_ALONE_BELOW_HEAD),
-    ("CT1TSMX/leaf", GENERIC_ALONE_BELOW_HEAD),
-    ("CT1TUMX/head", GENERIC_ALONE_BELOW_HEAD),
-    ("CT1TUMX/leaf", GENERIC_ALONE_BELOW_HEAD),
-    ("CB0MCMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MCYX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MCZX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MFMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MRMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MSMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MSYX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MSZX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0MUMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMCMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMCYX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMCZX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMFMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMRMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMSMX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMSYX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMSZX/leaf", MODULE_LEAF_BELOW_TYPE),
-    ("CB0iMUMX/leaf", MODULE_LEAF_BELOW_TYPE),
+    ("CB0MCMX/head", EXTENSION_UNREAD),
+    ("CB0MCMX/leaf", EXTENSION_UNREAD),
+    ("CB0MFMX/head", EXTENSION_UNREAD),
+    ("CB0MFMX/leaf", EXTENSION_UNREAD),
+    ("CB0MRMX/head", EXTENSION_UNREAD),
+    ("CB0MRMX/leaf", EXTENSION_UNREAD),
+    ("CB0MSMX/head", EXTENSION_UNREAD),
+    ("CB0MSMX/leaf", EXTENSION_UNREAD),
+    ("CB0MUMX/head", EXTENSION_UNREAD),
+    ("CB0MUMX/leaf", EXTENSION_UNREAD),
+    ("CB0iMCMX/head", EXTENSION_UNREAD),
+    ("CB0iMCMX/leaf", EXTENSION_UNREAD),
+    ("CB0iMFMX/head", EXTENSION_UNREAD),
+    ("CB0iMFMX/leaf", EXTENSION_UNREAD),
+    ("CB0iMRMX/head", EXTENSION_UNREAD),
+    ("CB0iMRMX/leaf", EXTENSION_UNREAD),
+    ("CB0iMSMX/head", EXTENSION_UNREAD),
+    ("CB0iMSMX/leaf", EXTENSION_UNREAD),
+    ("CB0iMUMX/head", EXTENSION_UNREAD),
+    ("CB0iMUMX/leaf", EXTENSION_UNREAD),
     ("CB0BFPD/head", PATTERN_DECOY),
     ("CB0BFPD/leaf", PATTERN_DECOY),
     ("CB0BUPD/head", PATTERN_DECOY),
@@ -216,136 +175,13 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("CT1TFPD/leaf", PATTERN_DECOY),
     ("CT1TUPD/head", PATTERN_DECOY),
     ("CT1TUPD/leaf", PATTERN_DECOY),
-    ("CB0BFQD/head", QUALIFIED_BOTH),
-    ("CB0BFQD/leaf", QUALIFIED_BOTH),
-    ("CB0BFQX/head", QUALIFIED_BOTH),
-    ("CB0BFQX/leaf", QUALIFIED_BOTH),
-    ("CB0BRQD/head", QUALIFIED_BOTH),
-    ("CB0BRQD/leaf", QUALIFIED_BOTH),
-    ("CB0BRQX/head", QUALIFIED_BOTH),
-    ("CB0BRQX/leaf", QUALIFIED_BOTH),
-    ("CB0BSQD/head", QUALIFIED_BOTH),
-    ("CB0BSQD/leaf", QUALIFIED_BOTH),
-    ("CB0BSQX/head", QUALIFIED_BOTH),
-    ("CB0BSQX/leaf", QUALIFIED_BOTH),
-    ("CB0BUQD/head", QUALIFIED_BOTH),
-    ("CB0BUQD/leaf", QUALIFIED_BOTH),
-    ("CB0BUQX/head", QUALIFIED_BOTH),
-    ("CB0BUQX/leaf", QUALIFIED_BOTH),
-    ("CB0iBFQD/head", QUALIFIED_BOTH),
-    ("CB0iBFQD/leaf", QUALIFIED_BOTH),
-    ("CB0iBFQX/head", QUALIFIED_BOTH),
-    ("CB0iBFQX/leaf", QUALIFIED_BOTH),
-    ("CB0iBRQD/head", QUALIFIED_BOTH),
-    ("CB0iBRQD/leaf", QUALIFIED_BOTH),
-    ("CB0iBRQX/head", QUALIFIED_BOTH),
-    ("CB0iBRQX/leaf", QUALIFIED_BOTH),
-    ("CB0iBSQD/head", QUALIFIED_BOTH),
-    ("CB0iBSQD/leaf", QUALIFIED_BOTH),
-    ("CB0iBSQX/head", QUALIFIED_BOTH),
-    ("CB0iBSQX/leaf", QUALIFIED_BOTH),
-    ("CB0iBUQD/head", QUALIFIED_BOTH),
-    ("CB0iBUQD/leaf", QUALIFIED_BOTH),
-    ("CB0iBUQX/head", QUALIFIED_BOTH),
-    ("CB0iBUQX/leaf", QUALIFIED_BOTH),
-    ("CB1BFQD/head", QUALIFIED_BOTH),
-    ("CB1BFQD/leaf", QUALIFIED_BOTH),
-    ("CB1BFQX/head", QUALIFIED_BOTH),
-    ("CB1BFQX/leaf", QUALIFIED_BOTH),
-    ("CB1BRQD/head", QUALIFIED_BOTH),
-    ("CB1BRQD/leaf", QUALIFIED_BOTH),
-    ("CB1BRQX/head", QUALIFIED_BOTH),
-    ("CB1BRQX/leaf", QUALIFIED_BOTH),
-    ("CB1BSQD/head", QUALIFIED_BOTH),
-    ("CB1BSQD/leaf", QUALIFIED_BOTH),
-    ("CB1BSQX/head", QUALIFIED_BOTH),
-    ("CB1BSQX/leaf", QUALIFIED_BOTH),
-    ("CB1BUQD/head", QUALIFIED_BOTH),
-    ("CB1BUQD/leaf", QUALIFIED_BOTH),
-    ("CB1BUQX/head", QUALIFIED_BOTH),
-    ("CB1BUQX/leaf", QUALIFIED_BOTH),
-    ("CB1eBFQD/head", QUALIFIED_BOTH),
-    ("CB1eBFQD/leaf", QUALIFIED_BOTH),
-    ("CB1eBFQX/head", QUALIFIED_BOTH),
-    ("CB1eBFQX/leaf", QUALIFIED_BOTH),
-    ("CB1eBRQD/head", QUALIFIED_BOTH),
-    ("CB1eBRQD/leaf", QUALIFIED_BOTH),
-    ("CB1eBRQX/head", QUALIFIED_BOTH),
-    ("CB1eBRQX/leaf", QUALIFIED_BOTH),
-    ("CB1eBSQD/head", QUALIFIED_BOTH),
-    ("CB1eBSQD/leaf", QUALIFIED_BOTH),
-    ("CB1eBSQX/head", QUALIFIED_BOTH),
-    ("CB1eBSQX/leaf", QUALIFIED_BOTH),
-    ("CB1eBUQD/head", QUALIFIED_BOTH),
-    ("CB1eBUQD/leaf", QUALIFIED_BOTH),
-    ("CB1eBUQX/head", QUALIFIED_BOTH),
-    ("CB1eBUQX/leaf", QUALIFIED_BOTH),
-    ("CB1TFMX/leaf", TYPE_LEAF_BELOW_MODULE),
-    ("CB1TRMX/leaf", TYPE_LEAF_BELOW_MODULE),
-    ("CB1TSMX/leaf", TYPE_LEAF_BELOW_MODULE),
-    ("CB1TUMX/leaf", TYPE_LEAF_BELOW_MODULE),
-    ("CB1eTFMX/leaf", TYPE_LEAF_BELOW_MODULE),
-    ("CB1eTRMX/leaf", TYPE_LEAF_BELOW_MODULE),
-    ("CB1eTSMX/leaf", TYPE_LEAF_BELOW_MODULE),
-    ("CB1eTUMX/leaf", TYPE_LEAF_BELOW_MODULE),
 ];
 
 /// The cells where we name the **wrong** target, each with the defect it is a
 /// symptom of. Same two-sided ratchet as [`KNOWN_GAPS`], and deliberately a
 /// separate table: a wrong answer is a different kind of debt from a deferral,
 /// and it must be impossible to add one by relaxing a gap row.
-const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[
-    ("CB1BFMX/head", GENERIC_BELOW_HEAD),
-    ("CB1BFMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1BRMX/head", GENERIC_BELOW_HEAD),
-    ("CB1BRMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1BSMX/head", GENERIC_BELOW_HEAD),
-    ("CB1BSMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1BUMX/head", GENERIC_BELOW_HEAD),
-    ("CB1BUMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1TFMX/head", GENERIC_BELOW_HEAD),
-    ("CB1TRMX/head", GENERIC_BELOW_HEAD),
-    ("CB1TSMX/head", GENERIC_BELOW_HEAD),
-    ("CB1TUMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eBFMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eBFMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1eBRMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eBRMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1eBSMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eBSMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1eBUMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eBUMX/leaf", GENERIC_BELOW_HEAD),
-    ("CB1eTFMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eTRMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eTSMX/head", GENERIC_BELOW_HEAD),
-    ("CB1eTUMX/head", GENERIC_BELOW_HEAD),
-    ("CB0MCMX/head", MODULE_BELOW_HEAD),
-    ("CB0MCYX/head", MODULE_BELOW_HEAD),
-    ("CB0MCZX/head", MODULE_BELOW_HEAD),
-    ("CB0MFMX/head", MODULE_BELOW_HEAD),
-    ("CB0MRMX/head", MODULE_BELOW_HEAD),
-    ("CB0MSMX/head", MODULE_BELOW_HEAD),
-    ("CB0MSYX/head", MODULE_BELOW_HEAD),
-    ("CB0MSZX/head", MODULE_BELOW_HEAD),
-    ("CB0MUMX/head", MODULE_BELOW_HEAD),
-    ("CB0NCYX/head", MODULE_BELOW_HEAD),
-    ("CB0NCZX/head", MODULE_BELOW_HEAD),
-    ("CB0NSYX/head", MODULE_BELOW_HEAD),
-    ("CB0NSZX/head", MODULE_BELOW_HEAD),
-    ("CB0iMCMX/head", MODULE_BELOW_HEAD),
-    ("CB0iMCYX/head", MODULE_BELOW_HEAD),
-    ("CB0iMCZX/head", MODULE_BELOW_HEAD),
-    ("CB0iMFMX/head", MODULE_BELOW_HEAD),
-    ("CB0iMRMX/head", MODULE_BELOW_HEAD),
-    ("CB0iMSMX/head", MODULE_BELOW_HEAD),
-    ("CB0iMSYX/head", MODULE_BELOW_HEAD),
-    ("CB0iMSZX/head", MODULE_BELOW_HEAD),
-    ("CB0iMUMX/head", MODULE_BELOW_HEAD),
-    ("CB0iNCYX/head", MODULE_BELOW_HEAD),
-    ("CB0iNCZX/head", MODULE_BELOW_HEAD),
-    ("CB0iNSYX/head", MODULE_BELOW_HEAD),
-    ("CB0iNSZX/head", MODULE_BELOW_HEAD),
-];
+const KNOWN_WRONG_TARGETS: &[(&str, &str)] = &[];
 
 /// The currency both oracles report in: the declaring assembly, the symbol's
 /// full name, and — at the **head** — *which* same-named entity it is.

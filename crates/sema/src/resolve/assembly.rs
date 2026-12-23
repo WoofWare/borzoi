@@ -1,7 +1,7 @@
 //! Resolution of dotted paths into referenced assemblies.
 
 use crate::FcsRange as _;
-use borzoi_assembly::EntityKind;
+use borzoi_assembly::{EntityKind, UnionCases};
 use borzoi_cst::syntax::SyntaxToken;
 use borzoi_cst::syntax::TextRange;
 
@@ -12,6 +12,53 @@ use super::open_scope::PrefixRef;
 use super::path_set::PathPrefixes;
 use super::state::{AssemblyPath, Resolver, ShadowVeto, TieredResolution, TypePathReading};
 use crate::names::{NameKey, PathKey, Segments};
+
+/// Where a value path's walk below its rooting stands
+/// ([`Resolver::descend_value_path`]): the next segment to read, the entity
+/// it is read in, and what the walk has recorded and learned on the way.
+struct ValueDescent {
+    /// The index into the full path of the next segment to read.
+    next: usize,
+    /// The entity that segment is looked up in.
+    parent: EntityHandle,
+    /// Whether the walk passed through a resolved abbreviation.
+    via_alias: bool,
+    /// Whether a `[<RequireQualifiedAccess>]` case of a name the walk read
+    /// past is FCS's reading if this one supplies nothing.
+    rqa_case_fallback: bool,
+    /// The records so far, one per segment before `next`.
+    recs: Vec<(TextRange, Resolution)>,
+}
+
+/// Where a type path's walk below its rooting stands
+/// ([`Resolver::descend_type_path`]).
+struct TypeDescent {
+    /// The index into the full path of the next segment to read.
+    next: usize,
+    /// The entity that segment is looked up in: the last named entity, or
+    /// its target when that is an abbreviation.
+    parent: EntityHandle,
+    /// The entity the last segment read names.
+    named: EntityHandle,
+    /// Whether the walk passed through a resolved abbreviation.
+    via_alias: bool,
+    /// The records so far, by source segment index.
+    idx_recs: Vec<(usize, Resolution)>,
+}
+
+/// Whether one candidate of a type-and-module pair supplies the rest of the
+/// path ([`Resolver::companion_pair_reading`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PairSupply {
+    /// Every segment after the pair is read, to a member, a case or an
+    /// entity that is a value where the path ends.
+    Supplies,
+    /// A segment after the pair names nothing on what precedes it.
+    Absent,
+    /// Anything else: an occupied segment the walk cannot name, a declined
+    /// reading, a path ending on a non-value.
+    Unknown,
+}
 
 /// One candidate that **owns** a path at one rooting position — the unit
 /// [`Resolver::unopposed_owner`] decides between.
@@ -168,7 +215,7 @@ impl<'a> Resolver<'a> {
         if !any_rooting {
             return AssemblyPath::NoMatch;
         }
-        if let Some(owner) = self.unopposed_owner(&owners, base) {
+        if let Some(owner) = self.unopposed_owner(segments, &owners, base) {
             return AssemblyPath::Resolved {
                 payload: owner,
                 owns_path: true,
@@ -208,17 +255,19 @@ impl<'a> Resolver<'a> {
     /// Anything else — two arities of one type family, two DLLs, two positions —
     /// is a choice we cannot make the way FCS makes it, so it defers.
     ///
-    /// The tie-break holds only where the module roots at the path's **written
-    /// head** (`base`, the first source segment): FCS resolves that head in the
+    /// The module wins only where it roots at the path's **written head**
+    /// (`base`, the first source segment): FCS resolves that head in the
     /// environment (`ResolveExprLongIdentPrim`, `moduleSearch` first). A head
     /// the source reaches through a namespace qualifier it writes
     /// (`N.Holder.Tail`) FCS resolves in the namespace
     /// (`ResolveExprLongIdentInModuleOrNamespace`), which searches **types
     /// first** — FSharp.Core's
     /// `Microsoft.FSharp.Core.CompilerServices.ResumableCode.Combine` binds the
-    /// delegate type's inherited `Delegate.Combine`, not the module's `Combine`.
+    /// delegate type's inherited `Delegate.Combine`, not the module's `Combine`
+    /// — so there the module's single companion type that owns the path wins.
     fn unopposed_owner(
         &self,
+        segments: &[SyntaxToken],
         owners: &[PositionOwner],
         base: usize,
     ) -> Option<Vec<(TextRange, Resolution)>> {
@@ -226,13 +275,31 @@ impl<'a> Resolver<'a> {
         if rest.is_empty() {
             return Some(first.payload.clone());
         }
-        let companions = first.position == base
-            && self.assemblies.is_authoritative_module(first.handle)
+        let companions = self.assemblies.is_authoritative_module(first.handle)
             && rest.iter().all(|o| {
                 o.position == first.position
                     && self.assemblies.distinct_dlls(&[first.handle, o.handle]) == 1
             });
-        companions.then(|| first.payload.clone())
+        if !companions {
+            return None;
+        }
+        if first.position == base {
+            return Some(first.payload.clone());
+        }
+        // Through a written namespace qualifier the types go first, so the
+        // module's one companion type that owns the path is the reading; two
+        // arities of it are a choice the walk does not make.
+        // A type that owns the path only through a member the walk cannot
+        // name may hold nothing FCS reads, which then goes on to the module.
+        match rest {
+            [only]
+                if !self.assemblies.is_authoritative_module(only.handle)
+                    && self.payload_supplies(segments, only.position + 1 - base, &only.payload) =>
+            {
+                Some(only.payload.clone())
+            }
+            _ => None,
+        }
     }
 
     /// The reading at one rooting **position**: every candidate that owns the
@@ -580,7 +647,7 @@ impl<'a> Resolver<'a> {
         // target surface — a union case (`union_cases`) or a type
         // augmentation — that we do not walk, so absence from `members` does not
         // prove absence (codex review 4 on Stage 4).
-        let mut via_alias = walk_root != type_handle;
+        let via_alias = walk_root != type_handle;
 
         let mut recs: Vec<(TextRange, Resolution)> = Vec::new();
         let deferred = Resolution::Deferred(DeferredReason::QualifiedAccess);
@@ -615,8 +682,40 @@ impl<'a> Resolver<'a> {
         // whole path). `owns_path` records whether the reading captures the whole
         // path — see [`AssemblyPath::Resolved`]; it stays `true` unless a segment
         // names nothing on its parent (a genuinely-absent tail).
-        let mut parent = walk_root;
-        let mut i = k + 1;
+        self.descend_value_path(
+            names,
+            segments,
+            base,
+            ValueDescent {
+                next: k + 1,
+                parent: walk_root,
+                via_alias,
+                rqa_case_fallback,
+                recs,
+            },
+        )
+    }
+
+    /// The value walk below an entity the path has reached, from segment
+    /// `at.next` on: the body of [`Self::assembly_path_records_from_root`]
+    /// past its rooting, and of each candidate [`Self::companion_pair_reading`]
+    /// tries.
+    fn descend_value_path(
+        &self,
+        names: &[String],
+        segments: &[SyntaxToken],
+        base: usize,
+        at: ValueDescent,
+    ) -> AssemblyPath<Vec<(TextRange, Resolution)>> {
+        let n = names.len();
+        let deferred = Resolution::Deferred(DeferredReason::QualifiedAccess);
+        let ValueDescent {
+            next: mut i,
+            mut parent,
+            mut via_alias,
+            mut rqa_case_fallback,
+            mut recs,
+        } = at;
         let mut owns_path = true;
         while i < n {
             let src = &segments[i - base];
@@ -648,6 +747,25 @@ impl<'a> Resolver<'a> {
                     recs.push((whole, Resolution::Member { parent, idx }));
                     i += 1;
                     break;
+                }
+                // Below the rooting and before the last segment, a type and a
+                // module of the name are both read.
+                if i + 1 < n
+                    && let Some(pair) = self.companion_pair(parent, &names[i])
+                {
+                    return self.companion_pair_reading(
+                        names,
+                        segments,
+                        base,
+                        &pair,
+                        ValueDescent {
+                            next: i,
+                            parent,
+                            via_alias,
+                            rqa_case_fallback,
+                            recs,
+                        },
+                    );
                 }
                 if let Some(child) = self
                     .assemblies
@@ -822,6 +940,368 @@ impl<'a> Resolver<'a> {
             payload: recs,
             owns_path,
         }
+    }
+
+    /// The candidates a segment below the module `parent` names, when a
+    /// type of the name is not the only thing there or is not found at arity
+    /// 0: a type beside a module of the name, or a generic type. `None`
+    /// leaves the segment to the arity-0 descent. Types come first, then
+    /// modules: FCS's search in a module (`ResolveLongIdentInModuleOrNamespace`)
+    /// reads its types before its nested modules.
+    fn companion_pair(&self, parent: EntityHandle, name: &str) -> Option<Vec<EntityHandle>> {
+        let mut named = self.assemblies.public_nested_named(parent, name);
+        let module = |h: EntityHandle| self.assemblies.is_authoritative_module(h);
+        let has_module = named.iter().any(|&h| module(h));
+        let types = named.iter().filter(|&&h| !module(h));
+        let has_type = types.clone().next().is_some();
+        let generic_only = has_type
+            && types
+                .clone()
+                .all(|&h| !self.assemblies.entity(h).generic_parameters.is_empty());
+        if !(has_type && (has_module || generic_only)) {
+            return None;
+        }
+        named.sort_by_key(|&h| module(h));
+        Some(named)
+    }
+
+    /// The reading of a path whose segment `at.next`, below a module and
+    /// before the last, names each of `pair` ([`Self::companion_pair`]): the
+    /// type's reading when it supplies the rest of the path, as FCS's search
+    /// in a module reads its types before its modules.
+    ///
+    /// The module is not read in the type's place. FCS's search of the type
+    /// falls back to the static extensions of the name in scope
+    /// (`ResolveLongIdentInTypePrim`), which the walk does not read, so a type
+    /// the walk finds lacking the tail is not proof that FCS goes on to the
+    /// module: beside a non-generic type the segment declines, owning the
+    /// path and naming nothing. Beside a generic type it keeps the reading
+    /// the arity-0 lookup gives, which never sees the type: the module's,
+    /// with that lookup's blindness to an extension on the type, unless the
+    /// type is a union that may hold a case of the next segment's name
+    /// ([`Self::type_may_hold_case`]), where it declines. A generic
+    /// type alone whose reading lacks the tail is a partial reading, as an
+    /// absent tail is elsewhere in the walk.
+    ///
+    /// The segment also declines when the choice is not provable: two types
+    /// or two modules of the name (which arity or which one FCS takes is not
+    /// modelled), a candidate whose kind is a heuristic, an abbreviation or an
+    /// exception, a sibling FCS reads ahead of them, or a type whose reading
+    /// is [`PairSupply::Unknown`].
+    fn companion_pair_reading(
+        &self,
+        names: &[String],
+        segments: &[SyntaxToken],
+        base: usize,
+        pair: &[EntityHandle],
+        at: ValueDescent,
+    ) -> AssemblyPath<Vec<(TextRange, Resolution)>> {
+        let i = at.next;
+        if !self.pair_is_choosable(pair) {
+            return Self::owned_deferral(segments);
+        }
+        let mut rqa_case_fallback = at.rqa_case_fallback;
+        for &candidate in pair {
+            match self
+                .assemblies
+                .module_reads_ahead_of_type(at.parent, &names[i], candidate)
+            {
+                AheadOfType::Nothing => {}
+                AheadOfType::RqaCaseFallback => rqa_case_fallback = true,
+                AheadOfType::SiblingException | AheadOfType::Possible => {
+                    return Self::owned_deferral(segments);
+                }
+            }
+        }
+        let module = |h: EntityHandle| self.assemblies.is_authoritative_module(h);
+        let Some(&ty) = pair.iter().find(|&&h| !module(h)) else {
+            return Self::owned_deferral(segments);
+        };
+        let mut recs = at.recs.clone();
+        recs.push((segments[i - base].fcs_range(), Resolution::Entity(ty)));
+        let reading = self.descend_value_path(
+            names,
+            segments,
+            base,
+            ValueDescent {
+                next: i + 1,
+                parent: ty,
+                via_alias: at.via_alias,
+                rqa_case_fallback,
+                recs,
+            },
+        );
+        let module_beside = pair.iter().copied().find(|&h| module(h));
+        match self.pair_supply(segments, i + 1 - base, &reading) {
+            PairSupply::Supplies => reading,
+            // A generic type is invisible to the arity-0 lookup, whose
+            // reading of the segment is the module's: that answer stands.
+            PairSupply::Absent
+                if !self.assemblies.entity(ty).generic_parameters.is_empty()
+                    && !self.type_may_hold_case(ty, &names[i + 1])
+                    && let Some(m) = module_beside =>
+            {
+                let mut recs = at.recs;
+                recs.push((segments[i - base].fcs_range(), Resolution::Entity(m)));
+                self.descend_value_path(
+                    names,
+                    segments,
+                    base,
+                    ValueDescent {
+                        next: i + 1,
+                        parent: m,
+                        via_alias: at.via_alias,
+                        rqa_case_fallback,
+                        recs,
+                    },
+                )
+            }
+            PairSupply::Absent if module_beside.is_none() => {
+                let mut recs = at.recs;
+                for seg in &segments[(i - base)..] {
+                    recs.push((
+                        seg.fcs_range(),
+                        Resolution::Deferred(DeferredReason::QualifiedAccess),
+                    ));
+                }
+                AssemblyPath::Resolved {
+                    payload: recs,
+                    owns_path: false,
+                }
+            }
+            PairSupply::Absent | PairSupply::Unknown => Self::owned_deferral(segments),
+        }
+    }
+
+    /// Whether FCS's search of `ty` may read a union case `name` of it, which
+    /// it reads ahead of anything else in a type (`ResolveLongIdentInTypePrim`)
+    /// at any depth of a path, where the walk reads a case only at its end:
+    /// `ty` is a union whose cases are not known to lack `name`.
+    fn type_may_hold_case(&self, ty: EntityHandle, name: &str) -> bool {
+        let e = self.assemblies.entity(ty);
+        e.kind == EntityKind::Union
+            && !matches!(&e.union_cases, UnionCases::Known(cases)
+                if !self.assemblies.fsharp_signature_unreliable(ty)
+                    && cases.iter().all(|c| c.name != name))
+    }
+
+    /// [`Self::companion_pair_reading`] for a type path: the segment
+    /// `at.next`, below a module and before the last, names each of `pair`,
+    /// and the module's reading is taken when the type provably lacks the
+    /// rest and the module supplies it.
+    ///
+    /// FCS's search in a module for a type name
+    /// (`ResolveTypeLongIdentInModuleOrNamespace`) adds its types' results
+    /// ahead of its nested module's, but an F# type declares no nested type in
+    /// FCS's view of it: what the walk finds nested in one is a class the
+    /// compiler emitted (a union case's), which FCS does not see. So the type
+    /// is never the reading here: where the walk finds it supplying the rest,
+    /// or cannot tell, the segment declines. Where the type and the module
+    /// both lack the rest, the reading is partial, with the module at the
+    /// segment: FCS reports the module there as soon as it finds it, before
+    /// it searches the rest. The segment declines for
+    /// [`Self::companion_pair_reading`]'s other reasons too.
+    fn companion_pair_type_reading(
+        &self,
+        names: &[String],
+        segment_count: usize,
+        base: usize,
+        arity: usize,
+        pair: &[EntityHandle],
+        at: TypeDescent,
+    ) -> AssemblyPath<TypePathReading> {
+        let i = at.next;
+        if !self.pair_is_choosable(pair) {
+            return Self::owned_type_deferral(segment_count);
+        }
+        let read = |candidate: EntityHandle| {
+            let mut idx_recs = at.idx_recs.clone();
+            idx_recs.push((i - base, Resolution::Entity(candidate)));
+            self.descend_type_path(
+                names,
+                segment_count,
+                base,
+                arity,
+                TypeDescent {
+                    next: i + 1,
+                    parent: candidate,
+                    named: candidate,
+                    via_alias: at.via_alias,
+                    idx_recs,
+                },
+            )
+        };
+        self.module_over_its_type(pair, i + 1 - base, segment_count, read)
+            .unwrap_or_else(|| {
+                let mut idx_recs = at.idx_recs.clone();
+                let module = pair
+                    .iter()
+                    .copied()
+                    .find(|&h| self.assemblies.is_authoritative_module(h));
+                idx_recs.extend(module.map(|m| (i - base, Resolution::Entity(m))));
+                let next = if module.is_some() { i + 1 } else { i };
+                Self::type_partial_from(idx_recs, next - base, segment_count)
+            })
+    }
+
+    /// The type-path choice within a type-and-module `pair` read at one
+    /// segment, each candidate's reading from `read`, the segments after it
+    /// starting at source index `from`: the module's reading where every type
+    /// of the pair provably lacks the rest and the module supplies it, a
+    /// declining reading that owns the path where that is not provable, and
+    /// `None` where every candidate lacks the rest (a partial reading, the
+    /// caller's to build).
+    fn module_over_its_type(
+        &self,
+        pair: &[EntityHandle],
+        from: usize,
+        segment_count: usize,
+        read: impl Fn(EntityHandle) -> AssemblyPath<TypePathReading>,
+    ) -> Option<AssemblyPath<TypePathReading>> {
+        let module = |h: EntityHandle| self.assemblies.is_authoritative_module(h);
+        if pair
+            .iter()
+            .filter(|&&h| !module(h))
+            .any(|&ty| self.type_pair_supply(from, &read(ty)) != PairSupply::Absent)
+        {
+            return Some(Self::owned_type_deferral(segment_count));
+        }
+        let &m = pair.iter().find(|&&h| module(h))?;
+        let reading = read(m);
+        match self.type_pair_supply(from, &reading) {
+            PairSupply::Supplies => Some(reading),
+            PairSupply::Absent => None,
+            PairSupply::Unknown => Some(Self::owned_type_deferral(segment_count)),
+        }
+    }
+
+    /// Whether the walk may choose among `pair` by which supplies the rest:
+    /// one type and one module at most, none of a kind the walk reads by
+    /// heuristic, and no abbreviation or exception among them.
+    fn pair_is_choosable(&self, pair: &[EntityHandle]) -> bool {
+        let module = |h: EntityHandle| self.assemblies.is_authoritative_module(h);
+        let types = pair.iter().filter(|&&h| !module(h)).count();
+        types <= 1
+            && pair.len() - types <= 1
+            && !pair.iter().any(|&h| {
+                self.assemblies.has_heuristic_fsharp_kind(h)
+                    || self.assemblies.is_abbreviation(h)
+                    || self.assemblies.is_authoritative_exception(h)
+            })
+    }
+
+    /// A type reading that owns the path and names nothing in it.
+    fn owned_type_deferral(segment_count: usize) -> AssemblyPath<TypePathReading> {
+        AssemblyPath::Resolved {
+            payload: TypePathReading {
+                idx_recs: (0..segment_count)
+                    .map(|idx| (idx, Resolution::Deferred(DeferredReason::QualifiedAccess)))
+                    .collect(),
+                leaf: None,
+            },
+            owns_path: true,
+        }
+    }
+
+    /// A partial type reading: `idx_recs` for the segments before `from`,
+    /// and every segment from `from` on deferred.
+    fn type_partial_from(
+        mut idx_recs: Vec<(usize, Resolution)>,
+        from: usize,
+        segment_count: usize,
+    ) -> AssemblyPath<TypePathReading> {
+        idx_recs.extend(
+            (from..segment_count)
+                .map(|idx| (idx, Resolution::Deferred(DeferredReason::QualifiedAccess))),
+        );
+        AssemblyPath::Resolved {
+            payload: TypePathReading {
+                idx_recs,
+                leaf: None,
+            },
+            owns_path: false,
+        }
+    }
+
+    /// [`Self::pair_supply`] for a type reading: every segment from `from`
+    /// names an entity and the path ends on a type that is not a module.
+    fn type_pair_supply(&self, from: usize, reading: &AssemblyPath<TypePathReading>) -> PairSupply {
+        match reading {
+            AssemblyPath::Resolved {
+                owns_path: false, ..
+            } => PairSupply::Absent,
+            AssemblyPath::Resolved {
+                payload,
+                owns_path: true,
+            } if payload
+                .leaf
+                .is_some_and(|leaf| !self.assemblies.is_authoritative_module(leaf))
+                && payload
+                    .idx_recs
+                    .iter()
+                    .filter(|&&(idx, _)| idx >= from)
+                    .all(|&(_, res)| matches!(res, Resolution::Entity(_))) =>
+            {
+                PairSupply::Supplies
+            }
+            _ => PairSupply::Unknown,
+        }
+    }
+
+    /// Whether `reading`, one candidate's walk from source segment `from` on
+    /// ([`Self::companion_pair_reading`]), supplies the rest of the path:
+    /// every segment from `from` names an entity until one names a member or
+    /// a case over the path so far, or the path ends on an entity that is a
+    /// value. A deferred segment in between is [`PairSupply::Unknown`], as
+    /// is any reading other than a partial one ([`PairSupply::Absent`]).
+    fn pair_supply(
+        &self,
+        segments: &[SyntaxToken],
+        from: usize,
+        reading: &AssemblyPath<Vec<(TextRange, Resolution)>>,
+    ) -> PairSupply {
+        match reading {
+            AssemblyPath::Resolved {
+                owns_path: false, ..
+            } => PairSupply::Absent,
+            AssemblyPath::Resolved {
+                payload,
+                owns_path: true,
+            } if self.payload_supplies(segments, from, payload) => PairSupply::Supplies,
+            _ => PairSupply::Unknown,
+        }
+    }
+
+    /// Whether a reading's records `payload` supply the path from source
+    /// segment `from` on: each segment names an entity until one names a
+    /// member or a case over the path so far, or the path ends on an entity
+    /// that is a value.
+    fn payload_supplies(
+        &self,
+        segments: &[SyntaxToken],
+        from: usize,
+        payload: &[(TextRange, Resolution)],
+    ) -> bool {
+        let at = |range: TextRange| {
+            payload
+                .iter()
+                .find(|&&(r, _)| r == range)
+                .map(|&(_, res)| res)
+        };
+        let start = segments[0].fcs_range().start();
+        for seg in &segments[from..] {
+            let whole = TextRange::new(start, seg.fcs_range().end());
+            if matches!(
+                at(whole),
+                Some(Resolution::Member { .. } | Resolution::UnionCase { .. })
+            ) {
+                return true;
+            }
+            if !matches!(at(seg.fcs_range()), Some(Resolution::Entity(_))) {
+                return false;
+            }
+        }
+        !self.reading_stops_on_a_non_value(segments, payload)
     }
 
     /// The reading of an exception FCS's in-container search takes at
@@ -1421,6 +1901,38 @@ impl<'a> Resolver<'a> {
             };
         }
 
+        // A top-level type and module of one name, reached through a
+        // namespace qualifier the source writes and not ending the path: the
+        // module's reading where the type provably lacks the rest, as below
+        // the rooting ([`Self::companion_pair_type_reading`]).
+        if k > base && k + 1 < n {
+            let module = |h: EntityHandle| self.assemblies.is_authoritative_module(h);
+            if candidates.iter().any(|&h| module(h)) && candidates.iter().any(|&h| !module(h)) {
+                if !self.pair_is_choosable(&candidates) {
+                    return Self::owned_type_deferral(segments.len());
+                }
+                return self
+                    .module_over_its_type(&candidates, k + 1 - base, segments.len(), |candidate| {
+                        self.assembly_type_path_from_root(
+                            &names,
+                            segments.len(),
+                            base,
+                            k,
+                            arity,
+                            candidate,
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        let mut idx_recs: Vec<(usize, Resolution)> = (0..(k - base))
+                            .map(|idx| (idx, Resolution::Deferred(DeferredReason::QualifiedAccess)))
+                            .collect();
+                        let m = candidates.iter().copied().find(|&h| module(h));
+                        idx_recs.extend(m.map(|m| (k - base, Resolution::Entity(m))));
+                        Self::type_partial_from(idx_recs, k + 1 - base, segments.len())
+                    });
+            }
+        }
+
         self.assembly_type_path_from_root(&names, segments.len(), base, k, arity, type_handle)
     }
 
@@ -1446,7 +1958,6 @@ impl<'a> Resolver<'a> {
         type_handle: EntityHandle,
     ) -> AssemblyPath<TypePathReading> {
         let n = names.len();
-        let arity_at = |k: usize| if k == n - 1 { arity } else { 0 };
 
         // A type-abbreviation *marker* (a metadata-invisible F# abbreviation
         // surfaced name-only from the signature pickle): the name is really
@@ -1500,12 +2011,66 @@ impl<'a> Resolver<'a> {
         // the child may exist on a surface the projection dropped, so absence
         // from the tree does not prove absence (codex round 5; the type-path
         // mirror of the value walk's `via_alias` rule).
-        let mut via_alias = walk_root != type_handle;
-        let mut named = type_handle;
-        let mut parent = walk_root;
-        let mut i = k + 1;
+        self.descend_type_path(
+            names,
+            segment_count,
+            base,
+            arity,
+            TypeDescent {
+                next: k + 1,
+                parent: walk_root,
+                named: type_handle,
+                via_alias: walk_root != type_handle,
+                idx_recs,
+            },
+        )
+    }
+
+    /// The type walk below an entity the path has reached, from segment
+    /// `at.next` on: the body of [`Self::assembly_type_path_from_root`] past
+    /// its rooting, and of each candidate
+    /// [`Self::companion_pair_type_reading`] tries.
+    fn descend_type_path(
+        &self,
+        names: &[String],
+        segment_count: usize,
+        base: usize,
+        arity: usize,
+        at: TypeDescent,
+    ) -> AssemblyPath<TypePathReading> {
+        let n = names.len();
+        let arity_at = |k: usize| if k == n - 1 { arity } else { 0 };
+        let deferred = Resolution::Deferred(DeferredReason::QualifiedAccess);
+        let TypeDescent {
+            next: mut i,
+            mut parent,
+            mut named,
+            mut via_alias,
+            mut idx_recs,
+        } = at;
         let mut owns_path = true;
         while i < n {
+            // Below the rooting and before the last segment, a type and a
+            // module of the name are both read.
+            if i + 1 < n
+                && self.assemblies.is_authoritative_module(parent)
+                && let Some(pair) = self.companion_pair(parent, &names[i])
+            {
+                return self.companion_pair_type_reading(
+                    names,
+                    segment_count,
+                    base,
+                    arity,
+                    &pair,
+                    TypeDescent {
+                        next: i,
+                        parent,
+                        named,
+                        via_alias,
+                        idx_recs,
+                    },
+                );
+            }
             if let Some(child) = self
                 .assemblies
                 .nested(parent, &names[i], arity_at(i))
