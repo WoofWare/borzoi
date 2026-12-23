@@ -196,6 +196,7 @@ const PATTERN_FRAGMENTS: &[(&str, &[(Place, &str)])] = {
         // The lex filter's zero-width virtual before an adjacent argument,
         // and debris with text.
         ("Token(Error)", &[(Adjacent, "(a)"), (Arg, ")")]),
+        ("Token(Access)", &[(Arg, "private a")]),
     ]
 };
 

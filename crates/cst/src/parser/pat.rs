@@ -100,6 +100,80 @@ impl<'src> Parser<'src> {
         true
     }
 
+    /// Whether the filtered cursor is at `private`, `internal` or `public`.
+    fn at_access_modifier(&self) -> bool {
+        matches!(
+            self.peek(),
+            Some((
+                Ok(FilteredToken::Raw(
+                    Token::Internal | Token::Private | Token::Public
+                )),
+                _
+            ))
+        )
+    }
+
+    /// Consume the access modifier at the cursor as an `ACCESS_TOK`, a sibling
+    /// before the node of the pattern it is part of, if a `pathOp` follows it:
+    /// FCS's `atomicPatternLongIdent: access pathOp`. `false`, consuming
+    /// nothing, if none does: the grammar permits one only there, so `private _`
+    /// / `private (x)` (a paren *pattern*, not a `pathOp`) / `private 1` are
+    /// clean errors, and there is no `access GLOBAL DOT pathOp`, so `private
+    /// global.N` is not consumed either.
+    ///
+    /// A `pathOp` is an identifier path, a parenthesised operator name (`(+)`,
+    /// the glued `(*)`) or an active-pattern name (`(|Foo|Bar|)`), and `access
+    /// underscoreLongIdentPat` adds a `_`-rooted path
+    /// ([`Self::underscore_rooted_path_at`]).
+    ///
+    /// The gate consults *both* streams, like the function-form promotion: the
+    /// **raw** lookahead (past the keyword span) rejects a LexFilter-swallowed
+    /// `)`: in `let f (private) x = …` the inner `private`'s raw-after is the
+    /// `)`, not the *outer* `x` the filtered stream skips to, so without it we
+    /// would consume `private` and steal `x` into the parens. The **filtered**
+    /// lookahead rejects an offside-separated name (a `Virtual::BlockSep`
+    /// between keyword and ident).
+    fn bump_access_before_path_op(&mut self) -> bool {
+        let Some((_, span)) = self.peek().cloned() else {
+            return false;
+        };
+        let raw_after = self.next_non_trivia_raw_after(span.end);
+        let before_ident = matches!(
+            self.next_non_trivia_filtered_after_pos(),
+            Some(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_)))
+        ) && matches!(raw_after, Some(Token::Ident(_) | Token::QuotedIdent(_)));
+        // Active-pattern name head after the modifier (`let private
+        // (|Foo|Bar|) …`) — keyed on a following `( |` opener.
+        let before_active_pat = matches!(
+            self.next_non_trivia_filtered_after_pos(),
+            Some(FilteredToken::Raw(Token::LParen))
+        ) && self.raw_active_pat_name_starts_after(span.end);
+        // Operator-name head after the modifier — the raw lookahead must be
+        // the head's own `(`/`(*)` opener (rejecting the swallowed-`)`
+        // hazard), and the filtered position must form an operator value.
+        let op_target = matches!(raw_after, Some(Token::LParen | Token::LParenStarRParen))
+            && self
+                .next_non_trivia_filtered_index_after(self.filtered.pos())
+                .is_some_and(|j| {
+                    (self.filtered.tokens().kind_at(j)
+                        == Some(FilteredKind::Token(TokenKind::LParenStarRParen)))
+                        || self.at_paren_op_value_pat(j)
+                });
+        // A `_`-rooted path after the modifier (`let private _.M = …`) — the
+        // raw lookahead must be the `_` itself (rejecting the swallowed-`)`
+        // hazard); the path check runs on the filtered stream from there.
+        let before_underscore_path = matches!(raw_after, Some(Token::Underscore))
+            && self
+                .next_non_trivia_filtered_index_after(self.filtered.pos())
+                .is_some_and(|j| self.underscore_rooted_path_at(j));
+        let before_path_op =
+            before_ident || before_active_pat || op_target || before_underscore_path;
+        if before_path_op {
+            self.bump_into(SyntaxKind::ACCESS_TOK);
+        }
+        before_path_op
+    }
+
     /// Emit one element of a tuple-pattern head (or the whole head when
     /// no comma follows): function-form `Ctor arg1 arg2` if the cursor
     /// is at an ident with an atomic-pat start following, otherwise a
@@ -148,77 +222,12 @@ impl<'src> Parser<'src> {
             return true;
         }
 
-        // Accessibility on the head pattern (FCS's `atomicPatternLongIdent:
-        // access pathOp`, `pars.fsy:2279`): a leading `private`/`internal`/
-        // `public` before a `pathOp` — an identifier-path (`let private x = …`,
-        // `let internal f a = …`) *or* a parenthesised operator name
-        // (`let private (+) x = …`; `opName` is a `pathOp` alternative). FCS
-        // attaches the modifier to the resulting `SynPat.Named` (field 2) /
-        // `SynPat.LongIdent` (field 4) accessibility slot; we consume it as a
-        // sibling `ACCESS_TOK` before the pattern's node (mirroring the
-        // exception / union-case / record-field access sites). The grammar
-        // permits access only before a `pathOp`, so `private _` / `private (x)`
-        // (a paren *pattern*, not a `pathOp`) / `private 1` have no access
-        // production and stay clean errors. FCS's `access underscoreLongIdentPat`
-        // admits a `_`-rooted path after the modifier too (`let private _.M = …`,
-        // [`Self::underscore_rooted_path_at`]), but there is no `access GLOBAL DOT
-        // pathOp`, so `private global.N` is not consumed here. The gate consults
-        // *both* streams, like the
-        // function-form promotion below: the **raw** lookahead (past the keyword
-        // span) rejects a LexFilter-swallowed `)` — in `let f (private) x = …`
-        // the inner `private`'s raw-after is the `)`, not the *outer* `x` the
-        // filtered stream skips to, so without it we would consume `private` and
-        // steal `x` into the parens; the **filtered** lookahead rejects an
-        // offside-separated name (a `Virtual::BlockSep` between keyword and
-        // ident). The consumed access leaves the cursor at the head, so the
-        // active-pattern / operator-head dispatch and the `is_atomic_pat_start`
-        // check / function-form promotion below proceed exactly as for an
-        // unqualified head.
-        //
-        // `pathOp` also covers active-pattern operator names (`let private
-        // (|Foo|Bar|) …`, keyed on a following `( |`) and parenthesised operator
-        // names (`let private (+) x = …` / the glued `(*)`, keyed on the head's
-        // own `(`/`(*)` opener — *not* a swallowed enclosing `)`). The
-        // active-pattern head is parsed by the second `try_emit_active_pat_head`
-        // call below; the operator head by the dispatch after it.
-        if let Some((
-            Ok(FilteredToken::Raw(Token::Internal | Token::Private | Token::Public)),
-            span,
-        )) = self.peek().cloned()
-        {
-            let raw_after = self.next_non_trivia_raw_after(span.end);
-            let before_ident =
-                matches!(
-                    self.next_non_trivia_filtered_after_pos(),
-                    Some(FilteredToken::Raw(Token::Ident(_) | Token::QuotedIdent(_)))
-                ) && matches!(raw_after, Some(Token::Ident(_) | Token::QuotedIdent(_)));
-            // Active-pattern name head after the modifier (`let private
-            // (|Foo|Bar|) …`) — keyed on a following `( |` opener.
-            let before_active_pat = matches!(
-                self.next_non_trivia_filtered_after_pos(),
-                Some(FilteredToken::Raw(Token::LParen))
-            ) && self.raw_active_pat_name_starts_after(span.end);
-            // Operator-name head after the modifier — the raw lookahead must be
-            // the head's own `(`/`(*)` opener (rejecting the swallowed-`)`
-            // hazard), and the filtered position must form an operator value.
-            let op_target = matches!(raw_after, Some(Token::LParen | Token::LParenStarRParen))
-                && self
-                    .next_non_trivia_filtered_index_after(self.filtered.pos())
-                    .is_some_and(|j| {
-                        (self.filtered.tokens().kind_at(j)
-                            == Some(FilteredKind::Token(TokenKind::LParenStarRParen)))
-                            || self.at_paren_op_value_pat(j)
-                    });
-            // A `_`-rooted path after the modifier (`let private _.M = …`) — the
-            // raw lookahead must be the `_` itself (rejecting the swallowed-`)`
-            // hazard); the path check runs on the filtered stream from there.
-            let before_underscore_path = matches!(raw_after, Some(Token::Underscore))
-                && self
-                    .next_non_trivia_filtered_index_after(self.filtered.pos())
-                    .is_some_and(|j| self.underscore_rooted_path_at(j));
-            if before_ident || before_active_pat || op_target || before_underscore_path {
-                self.bump_into(SyntaxKind::ACCESS_TOK);
-            }
+        // An access modifier (`let private x`, `Some private y`), which leaves
+        // the cursor at the name it stands before, so that the active-pattern /
+        // operator-head dispatch and the function-form promotion below proceed
+        // exactly as for an unqualified head.
+        if self.at_access_modifier() && !self.bump_access_before_path_op() {
+            return false;
         }
 
         // Access-modified active-pattern name (`let private (|Foo|Bar|) …`): the
@@ -1252,14 +1261,6 @@ impl<'src> Parser<'src> {
     /// that a swallowed `)` closes its paren.
     fn raw_at_pat_element(&self) -> bool {
         match self.next_non_trivia_raw_at_pos() {
-            // An access modifier (`a, private b`, `a as internal b`, `[<A>]
-            // public a`): FCS's `access pathOp`, before any element and not just
-            // the head. It is not a pattern *start* (so it is absent from
-            // `raw_starts_pat_element`), but the element emitter consumes it
-            // before an ident / active-pattern / operator `pathOp`. A modifier
-            // before a non-`pathOp` (`private _`, `private 1`) is not consumed
-            // there and the element still bails, an FCS error on both sides.
-            Some(Token::Private | Token::Internal | Token::Public) => true,
             Some(raw) if raw_starts_pat_element(&raw) => true,
             // A sign-folded literal (`1, -1` / `1 :: -1`) is the parser's next
             // filtered token but shows a bare `Op("-")` in the raw lookahead, so
@@ -1319,6 +1320,7 @@ impl<'src> Parser<'src> {
     /// - `Token::Underscore` → [`SyntaxKind::WILDCARD_PAT`].
     /// - `Token::Null` → [`SyntaxKind::NULL_PAT`].
     /// - `Token::QMark` (`?ident`) → [`SyntaxKind::OPTIONAL_VAL_PAT`].
+    /// - `Token::Private`/`Token::Internal`/`Token::Public`, before a name.
     /// - `Token::LParen` → [`SyntaxKind::PAREN_PAT`] (or the unit-literal
     ///   form of [`SyntaxKind::CONST_PAT`] when the parens are empty).
     /// - The const-literal token set accepted by
@@ -1880,6 +1882,11 @@ impl<'src> Parser<'src> {
     }
 
     fn try_emit_atomic_pat_inner(&mut self) -> bool {
+        // An access modifier is part of the atomic pattern of the name after it
+        // (`let f private a b = …`), which the arms below emit.
+        if self.at_access_modifier() && !self.bump_access_before_path_op() {
+            return false;
+        }
         // Active-pattern name in atomic position — a curried arg
         // (`let f (|Foo|Bar|) = …`), a list/array element, etc. The whole
         // `(|…|)` is the name (FCS yields `Named("|Foo|Bar|")` with *no* `Paren`

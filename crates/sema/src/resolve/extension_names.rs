@@ -615,6 +615,9 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
                     return MemberHead::Unnamed;
                 }
             }
+            // The modifier of the argument after it, `M private a`: the
+            // member's own is no child of its head.
+            LongIdentPatChild::Token(LongIdentPatToken::Access, _) => {}
             LongIdentPatChild::ActivePatName(_) | LongIdentPatChild::NamePatPairs(_) => {
                 return MemberHead::Unnamed;
             }

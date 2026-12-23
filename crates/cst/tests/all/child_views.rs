@@ -44,6 +44,9 @@ fn spell_pat(children: &[LongIdentPatChild]) -> Vec<String> {
             LongIdentPatChild::Token(LongIdentPatToken::Error, t) => {
                 format!("Error {:?}", t.text())
             }
+            LongIdentPatChild::Token(LongIdentPatToken::Access, t) => {
+                format!("Access {:?}", t.text())
+            }
         })
         .collect()
 }
@@ -103,6 +106,19 @@ fn a_zero_width_layout_token_is_a_child() {
     assert_eq!(
         spell_pat(&head.view().unwrap()),
         ["LongIdent", "Error \"\"", "Arg"]
+    );
+}
+
+/// An argument's access modifier is a token child before the argument, and the
+/// member's own is no child of its head.
+#[test]
+fn an_arguments_access_modifier_is_a_child() {
+    let (head, clean) =
+        first::<LongIdentPat>("type T() =\n    member private x.M internal y = 1\n");
+    assert!(clean);
+    assert_eq!(
+        spell_pat(&head.view().unwrap()),
+        ["LongIdent", "Access \"internal\"", "Arg"]
     );
 }
 

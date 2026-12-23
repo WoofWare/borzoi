@@ -57,6 +57,8 @@ pub enum LongIdentPatChild {
 pub enum LongIdentPatToken {
     /// [`SyntaxKind::ERROR`].
     Error,
+    /// [`SyntaxKind::ACCESS_TOK`].
+    Access,
 }
 
 impl LongIdentPatChild {
@@ -100,6 +102,7 @@ impl LongIdentPatChild {
         "QuotePat",
         "OptionalValPat",
         "Token(Error)",
+        "Token(Access)",
     ];
 
     /// The variant holding the child: its name, or `Token(<token variant>)`.
@@ -121,6 +124,7 @@ impl LongIdentPatChild {
             LongIdentPatChild::QuotePat(_) => "QuotePat",
             LongIdentPatChild::OptionalValPat(_) => "OptionalValPat",
             LongIdentPatChild::Token(LongIdentPatToken::Error, _) => "Token(Error)",
+            LongIdentPatChild::Token(LongIdentPatToken::Access, _) => "Token(Access)",
         }
     }
 
@@ -183,6 +187,9 @@ impl LongIdentPatChild {
             }
             NodeOrToken::Token(t) => match t.kind() {
                 SyntaxKind::ERROR => Ok(LongIdentPatChild::Token(LongIdentPatToken::Error, t)),
+                SyntaxKind::ACCESS_TOK => {
+                    Ok(LongIdentPatChild::Token(LongIdentPatToken::Access, t))
+                }
                 _ => Err(unexpected),
             },
         }
@@ -345,6 +352,7 @@ pub(crate) const VIEWED: &[(SyntaxKind, &[(SyntaxKind, bool, &str)])] = &[
             (SyntaxKind::QUOTE_PAT, false, "QuotePat"),
             (SyntaxKind::OPTIONAL_VAL_PAT, false, "OptionalValPat"),
             (SyntaxKind::ERROR, true, "Token(Error)"),
+            (SyntaxKind::ACCESS_TOK, true, "Token(Access)"),
         ],
     ),
     (

@@ -50,6 +50,17 @@ fn cst_access(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess>
         .map(|t| cst_access_from_token(&t))
 }
 
+/// A property accessor's *own* access (`with private get () = …`): the
+/// `ACCESS_TOK` before its `get` or `set`. One after it is an argument's
+/// ([`NormalisedPat::Access`]).
+fn cst_accessor_access(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .take_while(|t| !matches!(t.kind(), SyntaxKind::GET_TOK | SyntaxKind::SET_TOK))
+        .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
+        .map(|t| cst_access_from_token(&t))
+}
+
 /// The type definition's *own* before-name access (`type internal Foo`): the
 /// `ACCESS_TOK` that precedes the name's `LONG_IDENT`. A `TYPE_DEFN` can also
 /// carry an after-name `ACCESS_TOK` (`type C private = …`, which FCS *discards*
@@ -1440,7 +1451,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 let body = annotated_body(body, return_type.as_ref());
                 NormalisedAccessor {
                     attributes,
-                    access: cst_access(a.syntax()).or(member_access),
+                    access: cst_accessor_access(a.syntax()).or(member_access),
                     args,
                     return_type,
                     body,
