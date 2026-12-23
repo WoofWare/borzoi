@@ -1350,10 +1350,10 @@ mod tests {
     /// of its line fails every case that prints through here.
     fn let_x(body: Expr) -> String {
         let decl = || {
-            ModuleDecl::Let(
-                ModuleBindings::new(LetBindings::NonRec(Box::new(value("x", body.clone()))))
-                    .unwrap(),
-            )
+            ModuleDecl::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(value(
+                "x",
+                body.clone(),
+            )))))
         };
         let alone = file(vec![decl()]);
         let after_a_line = file(vec![ModuleDecl::Expr(Expr::Const(Const::Unit)), decl()]);
@@ -1412,13 +1412,9 @@ mod tests {
                 let refused = w == "_" || w.chars().all(|c| matches!(c, '/' | ':'));
                 assert_eq!(Ident::new(w).is_err(), refused, "{w:?}");
                 let Ok(ident) = Ident::new(w) else { continue };
-                let printed = file(vec![ModuleDecl::Let(
-                    ModuleBindings::new(LetBindings::NonRec(Box::new(value(
-                        "x",
-                        Expr::Name(LongIdent::single(ident)),
-                    ))))
-                    .unwrap(),
-                )]);
+                let printed = file(vec![ModuleDecl::Let(ModuleBindings::new(
+                    LetBindings::NonRec(Box::new(value("x", Expr::Name(LongIdent::single(ident))))),
+                ))]);
                 assert_eq!(printed, expected(w), "{w:?}");
                 if plain_shape(w) {
                     bare += 1;
@@ -1650,13 +1646,10 @@ mod tests {
             exprs: Vec::new(),
             last: Box::new(Pat::Name(LongIdent::single(id("x")))),
         };
-        let decl = ModuleDecl::Let(
-            ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
-                BindingHead::Pattern(LinearPat::new(some_x)),
-                name("y"),
-            ))))
-            .unwrap(),
-        );
+        let decl = ModuleDecl::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
+            BindingHead::Pattern(LinearPat::new(some_x)),
+            name("y"),
+        )))));
         assert_eq!(file(vec![decl]), "let (Some (x)) = (y)\n");
     }
 
@@ -1715,7 +1708,7 @@ mod tests {
         let e = Expr::App {
             func: Box::new(name("é")),
             arg: Box::new(Expr::LetIn {
-                bindings: crate::tree::LocalBindings::new(group).unwrap(),
+                bindings: crate::tree::LocalBindings::new(group),
                 body: Box::new(name("f")),
             }),
         };
@@ -1739,7 +1732,7 @@ mod tests {
             let e = Expr::App {
                 func: Box::new(name(head)),
                 arg: Box::new(Expr::LetIn {
-                    bindings: crate::tree::LocalBindings::new(group).unwrap(),
+                    bindings: crate::tree::LocalBindings::new(group),
                     body: Box::new(name("f")),
                 }),
             };
@@ -1764,7 +1757,7 @@ mod tests {
             vec![value("g", Expr::Const(Const::Int32(2)))],
         ));
         let e = Expr::LetIn {
-            bindings: crate::tree::LocalBindings::new(group).unwrap(),
+            bindings: crate::tree::LocalBindings::new(group),
             body: Box::new(name("f")),
         };
         let col = " ".repeat("let x = (".len());
@@ -2086,9 +2079,7 @@ mod tests {
         let let_y = LetBindings::NonRec(Box::new(value("y", Expr::Const(Const::Int32(1)))));
         assert_eq!(
             with_else(Comp {
-                init: vec![CompItem::Let(
-                    crate::tree::LocalBindings::new(let_y).unwrap()
-                )],
+                init: vec![CompItem::Let(crate::tree::LocalBindings::new(let_y))],
                 last: inner_if(),
             }),
             format!("{head} let y = (1)\n{col}     if (d) then return (a) }})\n")
@@ -2204,13 +2195,9 @@ mod tests {
     /// One item of each kind that binds rather than states.
     fn one_of_each_binding() -> Vec<CompItem> {
         let items = vec![
-            CompItem::Let(
-                crate::tree::LocalBindings::new(LetBindings::NonRec(Box::new(value(
-                    "y",
-                    name("e"),
-                ))))
-                .unwrap(),
-            ),
+            CompItem::Let(crate::tree::LocalBindings::new(LetBindings::NonRec(
+                Box::new(value("y", name("e"))),
+            ))),
             CompItem::Use(crate::tree::UseBinding {
                 name: crate::tree::UseName::Named(ValueName::Ident(id("y"))),
                 value: name("e"),
@@ -2657,17 +2644,15 @@ mod tests {
         };
         assert_eq!(let_x(lambda), "let x = (fun () ((()), (x)) () -> (x))\n");
 
-        let function = ModuleDecl::Let(
-            ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
+        let function =
+            ModuleDecl::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
                 BindingHead::Function {
                     access: None,
                     name: ValueName::Ident(id("f")),
                     params: params(),
                 },
                 name("x"),
-            ))))
-            .unwrap(),
-        );
+            )))));
         assert_eq!(file(vec![function]), "let f () ((()), (x)) () = (x)\n");
     }
 

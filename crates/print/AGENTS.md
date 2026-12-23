@@ -153,7 +153,16 @@ compiler's assembly writer may refuse some of them later (a duplicate type,
 FS2014); no test here writes an assembly. A type definition, a union case
 and an exception (`TypeDefn`, `UnionCase`, `ExceptionDefn`) hold any type
 parameters, fields, cases and types: FS0023, FS0035, FS0037, FS0039,
-FS0438, FS0715, FS1219 and FS3176 are the compiler's to report. A
+FS0438, FS0715, FS1219 and FS3176 are the compiler's to report. A `let`
+group, a recursive group and a namespace section (`ModuleBindings`,
+`LocalBindings`, `RecDecls`, `Namespace`) hold any bindings or
+declarations: FS0037, FS0201, FS0646, FS0824, FS0829, FS0832, FS0873,
+FS0874, FS3200, FS3201 and FS3521 are the compiler's to report. A local
+group takes attributes too: a `let` with attributes inside an attribute's
+argument reads back at each place an attribute list prints, at every
+version (`print_roundtrip::statements`' attribute table), the printer
+writing a module's attributes on a line of their own, where FCS's offside
+rule misreads it after the `module` keyword. A
 statement
 (`StmtExpr`) takes any expression but two where the context refuses the
 parentheses the printer writes around them, `a = b` in a builder and

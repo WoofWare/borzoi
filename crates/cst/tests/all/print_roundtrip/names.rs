@@ -29,7 +29,7 @@ type ModuleBindings = borzoi_print::tree::ModuleBindings<DefaultVersion>;
 
 /// `group` as a module's `let`.
 fn module_let(group: LetBindings) -> ModuleDecl {
-    ModuleDecl::Let(ModuleBindings::new(group).expect("a module's group"))
+    ModuleDecl::Let(ModuleBindings::new(group))
 }
 
 use super::{linear_pat, parameters, round_trips};

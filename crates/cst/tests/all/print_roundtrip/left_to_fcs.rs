@@ -42,9 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_oracle_harness::manifest::{KEY_SEPARATOR, Manifest, update_requested};
-use borzoi_print::names::Ident;
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::DeclRefusal;
 use borzoi_print::version::{
     LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
@@ -213,6 +211,7 @@ fn rows() -> Vec<Row> {
         row("ValueInNamespace: do ()", "namespace N\ndo ()\n"),
         row("ValueInNamespace: (())", "namespace N\n(())\n"),
         row("ValueInNamespace: do (())", "namespace N\ndo (())\n"),
+        row("ValueInNamespace: (do ())", "namespace N\n(do ())\n"),
         row("UndeclaredTypar in a union", "type U = | A of 'a\n"),
         row("UndeclaredTypar in an exception", "exception E of 'a\n"),
         row("DuplicateTester", "type U = | ([]) | Empty\n"),
@@ -300,7 +299,7 @@ fn rows() -> Vec<Row> {
             PRELUDE,
             "let res =\n    builder {\n        let! x = e\n        and! x = e\n        return e\n    }\n",
         ),
-        // LetBindings::admitted_anywhere, each arm, in a module.
+        // What F# refuses of a `let` group in a module.
         row("admitted_anywhere: an inline value", "let inline x = 1\n"),
         row(
             "admitted_anywhere: an inline mutable",
@@ -358,7 +357,7 @@ fn rows() -> Vec<Row> {
             "local: an attribute",
             "let g () = (let [<System.Obsolete>] x = 1 in x)\n",
         ),
-        // rec_group_admits, each arm.
+        // What F# refuses of a recursive module's declarations.
         row(
             "rec_group_admits: an open after a declaration",
             "module rec M =\n    let x = 1\n    open System\n",
@@ -869,6 +868,33 @@ fn rows() -> Vec<Row> {
             "issue 1675: a CompiledName type after a namespace of its name",
             "namespace X\ntype Y = | A\nnamespace global\n[<CompiledName \"X\">]\ntype Z = | A\n",
         ),
+        // One declaration of each kind in a namespace, a recursive one and
+        // the global one (a value is FS0201 there, but `()` and `do ()`).
+    ];
+    for (kind, decl) in [
+        ("let", "let x = 1"),
+        ("expression", "ignore 1"),
+        ("unit", "()"),
+        ("do ()", "do ()"),
+        ("do (u)", "do (ignore 1)"),
+        ("open", "open System"),
+        ("abbreviation", "module A = List"),
+        ("type", "type T = int"),
+        ("exception", "exception E"),
+        ("module", "module M =\n    let x = 1"),
+    ] {
+        for (section, header) in [
+            ("a namespace", "namespace N"),
+            ("a recursive namespace", "namespace rec N"),
+            ("the global namespace", "namespace global"),
+        ] {
+            rows.push(row(
+                &format!("in {section}: {kind}"),
+                &format!("{header}\n{decl}\n"),
+            ));
+        }
+    }
+    rows.extend([
         // The shapes the typed generator's rule of distinct names keeps out.
         row(
             "distinct names: a type beside a module of its name",
@@ -895,7 +921,7 @@ fn rows() -> Vec<Row> {
             "recursive: two modules of one name",
             "module rec M =\n    module X =\n        let a = 1\n    module X =\n        let b = 1\n",
         ),
-    ];
+    ]);
     // From F# 9 each union case has a tester property, `IsA` for `A` and
     // `IsEmpty`/`IsCons` for `[]`/`::`, which may share a name with neither
     // another case (FS0023) nor another tester (FS0438): every union of two
@@ -954,28 +980,6 @@ fn rows() -> Vec<Row> {
         ));
     }
     rows
-}
-
-/// The row that shows each refusal of a declaration, and the decline it
-/// shows. A new variant must name its row here, and be added to
-/// [`every_decl_refusal`], which nothing checks.
-fn decl_refusal_row(r: &DeclRefusal) -> (&'static str, Decline) {
-    let refused = lower::refused(r.clone());
-    match r {
-        // The lowering drops a namespace's value before the section is
-        // built, so the constructor's refusal is not what it reports.
-        DeclRefusal::ValueInNamespace => ("ValueInNamespace: a let", Decline("namespace: a value")),
-        DeclRefusal::UnmodelledName(_) => ("UnmodelledName: op_", refused),
-    }
-}
-
-/// One refusal of each variant, for [`decl_refusal_row`].
-fn every_decl_refusal() -> Vec<DeclRefusal> {
-    let ident = || Ident::new("x").expect("an identifier");
-    vec![
-        DeclRefusal::ValueInNamespace,
-        DeclRefusal::UnmodelledName(ident()),
-    ]
 }
 
 /// What our lowering makes of a text at a version.
@@ -1226,10 +1230,7 @@ fn ours_match_the_manifest() {
             "{name} is not {field} at any version"
         );
     };
-    for r in every_decl_refusal() {
-        let (name, decline) = decl_refusal_row(&r);
-        shows(name, decline);
-    }
+    shows("UnmodelledName: op_", lower::OP_PREFIXED_VALUE);
     shows("issue 1463: _arg1 alone", lower::GENERATED_PARAMETER_NAME);
     shows("silent alias: captured", lower::ALIAS_SPELLED_ELSEWHERE);
     shows(
