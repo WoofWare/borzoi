@@ -175,7 +175,8 @@ pub struct BatchChild {
     make_command: Box<dyn FnMut() -> Command + Send>,
     /// What the child is, for panic messages.
     what: String,
-    /// Per-attempt budget for one response.
+    /// Per-attempt budget for one response, unless the request names its own
+    /// ([`BatchChild::request_within`]).
     timeout: Duration,
     /// How many times to (re)spawn-and-try before giving up.
     attempts: u32,
@@ -312,14 +313,21 @@ impl BatchChild {
     /// A wedged or crashed oracle is killed, reaped, and respawned, and the request
     /// retried on the fresh child, up to `attempts` times; only then does it panic.
     pub fn request(&mut self, request: &str) -> String {
-        self.try_request(request).unwrap_or_else(|why| match why {
+        self.try_request(request)
+            .unwrap_or_else(|why| self.give_up(request, why))
+    }
+
+    /// The panic of [`request`](Self::request) and
+    /// [`request_within`](Self::request_within) on a failed request.
+    fn give_up(&self, request: &str, why: BatchFailure) -> ! {
+        match why {
             // Refused here, before any child saw it: no attempt, no stderr.
             BatchFailure::NotOneLine => panic!("{} was not sent {request:?}: {why}", self.what),
             _ => panic!(
                 "{} failed {} time(s) answering {request:?}: {why} (see the child's stderr above)",
                 self.what, self.attempts,
             ),
-        })
+        }
     }
 
     /// [`request`](Self::request), with the failure of the last attempt
@@ -333,6 +341,27 @@ impl BatchChild {
     /// the whole budget) or several, and every later request would get
     /// another's.
     pub fn try_request(&mut self, request: &str) -> Result<String, BatchFailure> {
+        self.try_request_within(request, self.timeout)
+    }
+
+    /// [`request`](Self::request), with each attempt bounded by `timeout`
+    /// rather than the child's own bound: for a request known to take longer
+    /// than the ones the child was made for, such as a whole project's check
+    /// put to a child that otherwise checks snippets. Later requests keep the
+    /// child's own bound.
+    pub fn request_within(&mut self, request: &str, timeout: Duration) -> String {
+        self.try_request_within(request, timeout)
+            .unwrap_or_else(|why| self.give_up(request, why))
+    }
+
+    /// [`try_request`](Self::try_request), with each attempt bounded by
+    /// `timeout` rather than the child's own bound, as in
+    /// [`request_within`](Self::request_within).
+    pub fn try_request_within(
+        &mut self,
+        request: &str,
+        timeout: Duration,
+    ) -> Result<String, BatchFailure> {
         if request.trim().is_empty() || request.contains(['\n', '\r']) {
             return Err(BatchFailure::NotOneLine);
         }
@@ -348,7 +377,7 @@ impl BatchChild {
                 }
             }
             let io = self.io.as_mut().expect("spawned above");
-            match io.round_trip(request, self.timeout) {
+            match io.round_trip(request, timeout) {
                 Ok(line) => return Ok(line),
                 Err(why) => {
                     last = Some(why);
