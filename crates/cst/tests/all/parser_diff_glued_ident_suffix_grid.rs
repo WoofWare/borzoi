@@ -468,11 +468,6 @@ fn sweep_from(what: &str, cells: Vec<(String, usize)>) {
     );
 }
 
-/// The line-start directives left out of [`diff_glued_suffix_after_glued_token`]:
-/// with an operator glued after them, our directive recogniser takes the rest
-/// of the line where FCS lexes on after the keyword, suffix or not (#1335).
-const LINE_START_DIRECTIVES: &[&str] = &["#else", "#endif"];
-
 /// Every glued predecessor before every drawn identifier with each glued
 /// suffix, in an expression and at a line's start. After a `#` the identifier
 /// is part of a directive or `HASH_IDENT` that lexes differently on its own
@@ -491,10 +486,6 @@ fn diff_glued_suffix_after_glued_token() {
             for suffix in GLUED_SUFFIXES {
                 for following in ["", " b"] {
                     for prefix in ["let x = ", ""] {
-                        let glued = format!("{before}{ident}");
-                        if prefix.is_empty() && LINE_START_DIRECTIVES.contains(&glued.as_str()) {
-                            continue;
-                        }
                         let from = if *before == "#" {
                             prefix.len() + before.len() + ident.len()
                         } else {
