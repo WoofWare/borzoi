@@ -58,7 +58,7 @@ steps=(
   "sema infer-corpus-dump"           # ~40 s
   "sema infer-incremental"           # ~9 min
   "sema infer-extension-damage"      # ~4 min
-  "lsp lsp-parser-corpus"            # ~50 s
+  "lsp lsp-parser-corpus"            # ~2 min
   "lsp xml-doc-shipped"              # ~10 s
   "lsp xml-doc-source"               # ~20 s
   "lsp inheritdoc"                   # ~4 min
@@ -136,7 +136,10 @@ run_step() { # name
       # real F#, and every document request on two path-equal buffers under
       # every hostile source mutation (`path_equal_buffers`' `deep_` twin; the
       # normal suite draws one mutation of each kind).
-      ignored_filters parser_corpus_sweep:: path_equal_buffers::deep_
+      # With them, the library's own deep sweep: every three swaps of a
+      # package's directory around an env build.
+      nix develop --command cargo test -p "$pkg" --lib --test all -- --ignored --nocapture \
+        parser_corpus_sweep:: path_equal_buffers::deep_ package_swap_tests::deep_
       ;;
     xml-doc-shipped) ignored --test all xml_doc_shipped_sweep:: ;;
     xml-doc-source) ignored --test all xml_doc_source_diff::corpus:: ;;

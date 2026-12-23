@@ -1,0 +1,880 @@
+//! Whether an env outlives the package directories it was read from, where
+//! another directory stands at a package's path for part of the time.
+//!
+//! A project's packages are laid down twice, as A, which NuGet committed, and
+//! B, whose DLLs are other assemblies. A cell swaps the two at some of the
+//! points of an env's life: before its references are resolved, between that
+//! and its DLLs' reads, before each read, after the last and before the
+//! checks made of them ([`build_points`]), and before each of the next two
+//! generations. The cells cross every set of such points up to a size with
+//! what is swapped and how ([`Op`]), whether B has a commit marker, and how
+//! the DLLs are found ([`Kind`]). No watch event is delivered.
+//!
+//! In each later generation, the env served must be the one a fresh server
+//! gives ([`twin`]). The env the build itself returns is held to less: a read
+//! answers what stands on disk when it is made, so each of its DLLs must be
+//! the one that stood at its path at its read.
+//!
+//! An env is served wrongly in some cells: a package's commit marker is
+//! looked at once, after the reads it speaks for, and a later generation
+//! confirms only that some directory is at the version's path. Each such cell
+//! is named in a manifest with an issue, by what it swaps: packages (#1811),
+//! packages in a folder whose spelling names another directory than it opens
+//! (#1798), and a framework package, whose DLLs the resolution lists (#1800).
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use borzoi_oracle_harness::manifest::{self, Manifest};
+use borzoi_sema::AssemblyEnv;
+use tempfile::TempDir;
+
+use super::SemanticState;
+use super::build_points::{self, BuildPoint};
+use crate::sdk_discovery::SdkDiscoveryEnv;
+use crate::vfs::Nanos;
+use crate::workspace::Workspace;
+
+const TFM: &str = "net10.0";
+
+/// How many reads an undisturbed env of [`Kind::Packages`] trusts.
+const TRUSTED: usize = 11;
+
+/// Which references the project has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    /// Two packages of two DLLs each, named by the assets file.
+    Packages,
+    /// A framework package, whose DLLs the resolution lists.
+    Framework,
+}
+
+/// What changes hands at a swap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Level {
+    Version,
+    Id,
+    Folder,
+}
+
+/// How.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Op {
+    /// The directory itself is moved away and the other moved in.
+    Rename(Level),
+    /// The directory is a link, led to the other.
+    Relink(Level),
+    /// The package folder is spelt `link/../nuget`, and `link` led elsewhere.
+    /// By name it is a third directory, which holds a committed copy of A.
+    DotDot,
+}
+
+const OPS: [Op; 7] = [
+    Op::Rename(Level::Version),
+    Op::Rename(Level::Id),
+    Op::Rename(Level::Folder),
+    Op::Relink(Level::Version),
+    Op::Relink(Level::Id),
+    Op::Relink(Level::Folder),
+    Op::DotDot,
+];
+
+/// When a swap is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Point {
+    BeforeResolution,
+    Resolved,
+    BeforeRead(usize),
+    ContentsRead,
+    /// Before the second, or the third, generation.
+    BeforeGeneration(usize),
+}
+
+impl Kind {
+    fn reads(self) -> usize {
+        match self {
+            Kind::Packages => 4,
+            Kind::Framework => 2,
+        }
+    }
+
+    fn points(self) -> Vec<Point> {
+        let mut points = vec![Point::BeforeResolution, Point::Resolved];
+        points.extend((0..self.reads()).map(Point::BeforeRead));
+        points.extend([
+            Point::ContentsRead,
+            Point::BeforeGeneration(2),
+            Point::BeforeGeneration(3),
+        ]);
+        points
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Cell {
+    kind: Kind,
+    op: Op,
+    /// Whether B has a commit marker.
+    b_committed: bool,
+    swaps: Vec<Point>,
+}
+
+impl std::fmt::Display for Point {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Point::BeforeResolution => write!(f, "before-resolution"),
+            Point::Resolved => write!(f, "resolved"),
+            Point::BeforeRead(i) => write!(f, "read-{i}"),
+            Point::ContentsRead => write!(f, "contents-read"),
+            Point::BeforeGeneration(n) => write!(f, "generation-{n}"),
+        }
+    }
+}
+
+impl std::fmt::Display for Op {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let level = |level: &Level| match level {
+            Level::Version => "version",
+            Level::Id => "id",
+            Level::Folder => "folder",
+        };
+        match self {
+            Op::Rename(at) => write!(f, "rename-{}", level(at)),
+            Op::Relink(at) => write!(f, "relink-{}", level(at)),
+            Op::DotDot => write!(f, "link-dotdot"),
+        }
+    }
+}
+
+impl std::fmt::Display for Cell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match self.kind {
+            Kind::Packages => "packages",
+            Kind::Framework => "framework",
+        };
+        let marked = if self.b_committed { "marked" } else { "bare" };
+        write!(f, "{kind} {} b-{marked}", self.op)?;
+        for (i, point) in self.swaps.iter().enumerate() {
+            write!(f, "{}{point}", if i == 0 { " " } else { "," })?;
+        }
+        Ok(())
+    }
+}
+
+/// Every set of at most `most` of `points`, in order.
+fn schedules(points: &[Point], most: usize) -> Vec<Vec<Point>> {
+    let mut all = vec![Vec::new()];
+    for &point in points {
+        let longer: Vec<Vec<Point>> = all
+            .iter()
+            .filter(|schedule| schedule.len() < most)
+            .map(|schedule| {
+                let mut schedule = schedule.clone();
+                schedule.push(point);
+                schedule
+            })
+            .collect();
+        all.extend(longer);
+    }
+    all
+}
+
+fn cells(most: usize) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for kind in [Kind::Packages, Kind::Framework] {
+        let schedules = schedules(&kind.points(), most);
+        for op in OPS {
+            for b_committed in [true, false] {
+                cells.extend(schedules.iter().map(|swaps| Cell {
+                    kind,
+                    op,
+                    b_committed,
+                    swaps: swaps.clone(),
+                }));
+            }
+        }
+    }
+    cells
+}
+
+/// A real assembly of one type, whose assembly's and type's names end in
+/// `tag`.
+fn assembly(template: &[u8], tag: &str) -> Vec<u8> {
+    assert_eq!(tag.len(), 4);
+    let name = b"FileVersionInfo";
+    let mut bytes = template.to_vec();
+    let mut renamed = 0;
+    for at in 0..bytes.len() - name.len() {
+        if bytes[at..].starts_with(name) {
+            bytes[at + 11..at + 15].copy_from_slice(tag.as_bytes());
+            renamed += 1;
+        }
+    }
+    assert!(renamed > 0, "precondition: the assembly names its type");
+    bytes
+}
+
+fn template() -> Vec<u8> {
+    use crate::observed::host_fs::HostPath as _;
+    let root = std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset: run under `nix develop`");
+    let packs = PathBuf::from(root).join("packs/Microsoft.NETCore.App.Ref");
+    let dll = crate::observed::host_fs::read_dir(&packs)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| {
+            entry
+                .path()
+                .join("ref/net10.0/System.Diagnostics.FileVersionInfo.dll")
+        })
+        .find(|dll| dll.host_exists())
+        .expect("a net10.0 System.Diagnostics.FileVersionInfo.dll in an installed ref pack");
+    crate::observed::host_fs::read(dll).unwrap()
+}
+
+/// The tag of the assembly at `path` now, or `None` where there is none.
+fn tag_at(path: &Path) -> Option<String> {
+    let bytes = crate::observed::host_fs::read(path).ok()?;
+    let name = b"System.Diagnostics.FileVersion";
+    let at = bytes
+        .windows(name.len())
+        .position(|window| window == name)
+        .expect("one of the fixture's assemblies");
+    Some(String::from_utf8(bytes[at + name.len()..at + name.len() + 4].to_vec()).unwrap())
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// The packages of a folder, on side `side` (`A` or `B`).
+fn lay_folder(folder: &Path, kind: Kind, side: char, committed: bool, template: &[u8]) {
+    let dll = |path: PathBuf, tag: &str| write(&folder.join(path), &assembly(template, tag));
+    let version = |id: &str| PathBuf::from(id).join("1.0.0");
+    let ids: &[&str] = match kind {
+        Kind::Packages => {
+            for (p, id) in ["bar", "foo"].into_iter().enumerate() {
+                for i in 0..2 {
+                    dll(
+                        version(id).join(format!("lib/{TFM}/{id}{i}.dll")),
+                        &format!("{side}{p}{i}x"),
+                    );
+                }
+            }
+            &["bar", "foo"]
+        }
+        Kind::Framework => {
+            let names = if side == 'A' {
+                ["R0", "R1"]
+            } else {
+                ["R1", "R2"]
+            };
+            for name in names {
+                dll(
+                    version("microsoft.netcore.app.ref").join(format!("ref/{TFM}/{name}.dll")),
+                    &format!("{side}{name}x"),
+                );
+            }
+            &["microsoft.netcore.app.ref"]
+        }
+    };
+    if committed {
+        for id in ids {
+            write(&folder.join(version(id)).join(".nupkg.metadata"), b"{}");
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Fixture {
+    root: PathBuf,
+    /// The package folder as the assets file spells it.
+    folder: PathBuf,
+    /// What a swap exchanges: the path that leads to a side, and where the
+    /// other side waits. For a link, the sides it leads to.
+    live: PathBuf,
+    sides: [PathBuf; 2],
+}
+
+/// The package a swap below the folder is of: the last the build reads.
+fn target(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Packages => "foo",
+        Kind::Framework => "microsoft.netcore.app.ref",
+    }
+}
+
+fn link(to: &Path, at: &Path) {
+    let new = at.with_extension("new-link");
+    std::os::unix::fs::symlink(to, &new).unwrap();
+    std::fs::rename(&new, at).unwrap();
+}
+
+impl Fixture {
+    fn lay(root: &Path, cell: &Cell, template: &[u8]) -> Fixture {
+        let (a, b) = (root.join("a/nuget"), root.join("b/nuget"));
+        lay_folder(&a, cell.kind, 'A', true, template);
+        lay_folder(&b, cell.kind, 'B', cell.b_committed, template);
+        let below = |level: Level| match level {
+            Level::Version => PathBuf::from(target(cell.kind)).join("1.0.0"),
+            Level::Id => PathBuf::from(target(cell.kind)),
+            Level::Folder => PathBuf::new(),
+        };
+        let (folder, live, sides) = match cell.op {
+            Op::Rename(level) => {
+                let at = |side: &Path| match level {
+                    Level::Folder => side.to_path_buf(),
+                    Level::Version | Level::Id => side.join(below(level)),
+                };
+                (a.clone(), at(&a), [root.join("aside"), at(&b)])
+            }
+            Op::Relink(level) => {
+                let folder = root.join("folder");
+                let live = match level {
+                    Level::Folder => folder.clone(),
+                    Level::Version | Level::Id => {
+                        // Everything but the target stays A's.
+                        std::fs::rename(&a, &folder).unwrap();
+                        std::fs::create_dir_all(&a).unwrap();
+                        let live = folder.join(below(level));
+                        std::fs::create_dir_all(a.join(below(level)).parent().unwrap()).unwrap();
+                        std::fs::rename(&live, a.join(below(level))).unwrap();
+                        live
+                    }
+                };
+                let at = |side: &Path| match level {
+                    Level::Folder => side.to_path_buf(),
+                    Level::Version | Level::Id => side.join(below(level)),
+                };
+                link(&at(&a), &live);
+                (folder, live, [at(&a), at(&b)])
+            }
+            Op::DotDot => {
+                lay_folder(&root.join("named/nuget"), cell.kind, 'A', true, template);
+                for side in ["a", "b"] {
+                    std::fs::create_dir(root.join(side).join("sub")).unwrap();
+                }
+                let live = root.join("named/link");
+                link(&root.join("a/sub"), &live);
+                (
+                    live.join("../nuget"),
+                    live,
+                    [root.join("a/sub"), root.join("b/sub")],
+                )
+            }
+        };
+        let fixture = Fixture {
+            root: root.to_path_buf(),
+            folder,
+            live,
+            sides,
+        };
+        fixture.lay_project(cell.kind, template);
+        fixture
+    }
+
+    fn app(&self) -> PathBuf {
+        self.root.join("App/App.fsproj")
+    }
+
+    fn lay_project(&self, kind: Kind, template: &[u8]) {
+        std::fs::create_dir_all(self.root.join("home")).unwrap();
+        if kind == Kind::Packages {
+            write(
+                &self.root.join(format!(
+                    "dotnet/packs/Microsoft.NETCore.App.Ref/10.0.0/ref/{TFM}/Fwk.dll"
+                )),
+                &assembly(template, "FwkP"),
+            );
+        } else {
+            std::fs::create_dir_all(self.root.join("dotnet")).unwrap();
+        }
+        write(
+            &self.app(),
+            format!("<Project><PropertyGroup><TargetFramework>{TFM}</TargetFramework></PropertyGroup></Project>\n")
+                .as_bytes(),
+        );
+        let (mut targets, mut libraries) = (serde_json::Map::new(), serde_json::Map::new());
+        if kind == Kind::Packages {
+            for id in ["bar", "foo"] {
+                targets.insert(
+                    format!("{id}/1.0.0"),
+                    serde_json::json!({ "type": "package", "compile": {
+                        format!("lib/{TFM}/{id}0.dll"): {},
+                        format!("lib/{TFM}/{id}1.dll"): {},
+                    } }),
+                );
+                libraries.insert(
+                    format!("{id}/1.0.0"),
+                    serde_json::json!({ "type": "package", "path": format!("{id}/1.0.0") }),
+                );
+            }
+        }
+        write(
+            &self.root.join("App/obj/project.assets.json"),
+            serde_json::json!({
+                "version": 3,
+                "targets": { TFM: targets },
+                "libraries": libraries,
+                "packageFolders": { self.folder.to_str().unwrap(): {} },
+                "project": { "frameworks": { TFM: {
+                    "frameworkReferences": { "Microsoft.NETCore.App": {} }
+                } } },
+            })
+            .to_string()
+            .as_bytes(),
+        );
+    }
+
+    /// Put the other side at the package's path. `to_b`: which side that is.
+    fn swap(&self, op: Op, to_b: bool) {
+        let [a, b] = &self.sides;
+        let (from, to) = if to_b { (a, b) } else { (b, a) };
+        match op {
+            Op::Rename(_) => {
+                std::fs::rename(&self.live, from).unwrap();
+                std::fs::rename(to, &self.live).unwrap();
+            }
+            Op::Relink(_) | Op::DotDot => link(to, &self.live),
+        }
+    }
+
+    fn workspace(&self) -> Workspace {
+        Workspace::with_env(crate::sdk_host::hosted::checked(SdkDiscoveryEnv {
+            dotnet_root: Some(self.root.join("dotnet")),
+            nuget_packages_dir: Some(self.root.join("global-packages")),
+            home_dir: Some(self.root.join("home")),
+            ..SdkDiscoveryEnv::default()
+        }))
+    }
+}
+
+fn now() -> Nanos {
+    Nanos::of(std::time::SystemTime::now())
+}
+
+/// What an env is compared by: the DLLs it kept, and the assembly each was.
+type Contents = (Vec<PathBuf>, Vec<String>);
+
+/// One server's state over a fixture.
+struct Server {
+    workspace: Workspace,
+    state: SemanticState,
+}
+
+impl Server {
+    fn new(fixture: &Fixture) -> Server {
+        Server {
+            workspace: fixture.workspace(),
+            state: SemanticState::new(),
+        }
+    }
+
+    /// The env served in one generation, `first` run before it is asked for,
+    /// and the points of a build of it told to `hook`.
+    fn generation(
+        &mut self,
+        fixture: &Fixture,
+        first: impl FnOnce(),
+        hook: impl FnMut(BuildPoint<'_>) + 'static,
+        pooled: bool,
+    ) -> (Arc<AssemblyEnv>, Contents, u64) {
+        self.workspace.begin_generation(now());
+        self.state.begin_generation();
+        let root = self.workspace.dotnet_root_for_project(&fixture.app());
+        let tfm = self.workspace.served_tfm_for_project(&fixture.app());
+        first();
+        let mut serve = || {
+            self.state.assembly_env_for_project(
+                &fixture.app(),
+                root.as_deref(),
+                &tfm,
+                &self.workspace,
+            )
+        };
+        let env = if pooled {
+            serve()
+        } else {
+            build_points::with(hook, serve)
+        };
+        let dlls = self
+            .state
+            .assembly_envs
+            .values()
+            .find(|entry| Arc::ptr_eq(&entry.cached.env, &env))
+            .expect("the env served is cached")
+            .cached
+            .dlls
+            .to_vec();
+        let built = self.state.end_generation().envs_built;
+        self.workspace.end_generation();
+        let mut tags: Vec<String> = env
+            .all_handles()
+            .map(|handle| {
+                let name = &env.entity(handle).assembly.name;
+                name.strip_prefix("System.Diagnostics.FileVersion")
+                    .unwrap_or_else(|| panic!("{name} is none of the fixture's"))
+                    .to_string()
+            })
+            .collect();
+        // An assembly's entities are together.
+        tags.dedup();
+        (env, (dlls, tags), built)
+    }
+
+    /// The reads the one env cached trusts.
+    fn exempt(&self) -> Vec<PathBuf> {
+        let entry = self.state.assembly_envs.values().next().expect("one env");
+        let mut exempt: Vec<PathBuf> = entry
+            .contents
+            .exempt_paths()
+            .chain(entry.resolution.exempt_paths())
+            .collect();
+        exempt.sort();
+        exempt
+    }
+}
+
+fn twin(fixture: &Fixture) -> Contents {
+    Server::new(fixture)
+        .generation(fixture, || {}, |_| {}, false)
+        .1
+}
+
+/// How a generation's env compares with its twin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Right,
+    /// The DLLs are the twin's, and an assembly is not.
+    Contents,
+    /// The DLLs are not the twin's.
+    Dlls,
+}
+
+#[derive(Debug)]
+struct Outcome {
+    later: [Verdict; 2],
+    /// Whether each DLL of the env returned stood at its path at its read.
+    returned_stood: bool,
+    /// The DLLs of the env returned.
+    dlls: Vec<PathBuf>,
+    /// The reads the env trusts, once built.
+    exempt: Vec<PathBuf>,
+    /// Envs built over the three generations.
+    built: u64,
+    reached: Vec<Point>,
+}
+
+fn run(fixture: &Fixture, cell: &Cell, pooled: bool) -> Outcome {
+    let op = cell.op;
+    run_with(fixture, cell, pooled, move |fixture, to_b| {
+        fixture.swap(op, to_b);
+    })
+}
+
+/// A server's three generations over `fixture`, `act` run at each of `cell`'s
+/// points, and told whether it is an odd one.
+fn run_with(
+    fixture: &Fixture,
+    cell: &Cell,
+    pooled: bool,
+    act: impl Fn(&Fixture, bool) + 'static,
+) -> Outcome {
+    let fixture = Rc::new(fixture.clone());
+    let reached = Rc::new(RefCell::new(Vec::new()));
+    let on_b = Rc::new(RefCell::new(false));
+    let at = {
+        let (fixture, swaps, reached) =
+            (Rc::clone(&fixture), cell.swaps.clone(), Rc::clone(&reached));
+        Rc::new(move |point: Point| {
+            reached.borrow_mut().push(point);
+            if swaps.contains(&point) {
+                let mut on_b = on_b.borrow_mut();
+                *on_b = !*on_b;
+                act(&fixture, *on_b);
+            }
+        })
+    };
+    let stood: Rc<RefCell<Vec<(PathBuf, String)>>> = Rc::default();
+    let mut server = Server::new(&fixture);
+    let hook = {
+        let (at, stood, reads) = (Rc::clone(&at), Rc::clone(&stood), cell.kind.reads());
+        move |point: BuildPoint<'_>| match point {
+            BuildPoint::Resolved => at(Point::Resolved),
+            BuildPoint::BeforeRead(i, path) => {
+                if i < reads {
+                    at(Point::BeforeRead(i));
+                }
+                if let Some(tag) = tag_at(path) {
+                    stood.borrow_mut().push((path.to_path_buf(), tag));
+                }
+            }
+            BuildPoint::ContentsRead => at(Point::ContentsRead),
+        }
+    };
+    let (_, (dlls, tags), mut built) =
+        server.generation(&fixture, || at(Point::BeforeResolution), hook, pooled);
+    let returned_stood = {
+        let stood = stood.borrow();
+        dlls == stood.iter().map(|(dll, _)| dll.clone()).collect::<Vec<_>>()
+            && tags == stood.iter().map(|(_, tag)| tag.clone()).collect::<Vec<_>>()
+    };
+    let exempt = server.exempt();
+    let later = [2, 3].map(|generation| {
+        at(Point::BeforeGeneration(generation));
+        let twin = twin(&fixture);
+        let (_, served, again) = server.generation(&fixture, || {}, |_| {}, pooled);
+        built += again;
+        if served == twin {
+            Verdict::Right
+        } else if served.0 == twin.0 {
+            Verdict::Contents
+        } else {
+            Verdict::Dlls
+        }
+    });
+    let reached = reached.borrow().clone();
+    Outcome {
+        later,
+        returned_stood,
+        dlls,
+        exempt,
+        built,
+        reached,
+    }
+}
+
+/// `each` of `items` on worker threads, in order.
+fn on_threads<T: Sync, U: Send>(items: &[T], each: impl Fn(usize, &T) -> U + Sync) -> Vec<U> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut done: Vec<(usize, U)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break };
+                        mine.push((i, each(i, item)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| match handle.join() {
+                Ok(mine) => mine,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, out)| out).collect()
+}
+
+/// A fixture for each of `cells`, every file of it settled, so that a marker
+/// shows its version committed before the build began.
+fn lay_all(root: &Path, cells: &[Cell]) -> Vec<Fixture> {
+    let template = template();
+    let fixtures = on_threads(cells, |i, cell| {
+        Fixture::lay(&root.join(i.to_string()), cell, &template)
+    });
+    std::thread::sleep(
+        borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+    );
+    fixtures
+}
+
+fn temporary() -> (TempDir, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    (tmp, root)
+}
+
+/// Run `cells`, and hold those served wrongly to the manifest `name`.
+fn assert_wrong_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
+    let (_tmp, root) = temporary();
+    let fixtures = lay_all(&root, cells);
+    let outcomes = on_threads(cells, |i, cell| run(&fixtures[i], cell, false));
+    for (cell, outcome) in cells.iter().zip(&outcomes) {
+        assert_eq!(
+            outcome.reached,
+            cell.kind.points(),
+            "points reached; {cell}"
+        );
+        assert!(
+            outcome.returned_stood,
+            "the env returned holds a DLL that did not stand at its path at its read; {cell}"
+        );
+    }
+    let wrong = cells.iter().zip(&outcomes).filter_map(|(cell, outcome)| {
+        let served = |verdict| match verdict {
+            Verdict::Right => "right",
+            Verdict::Contents => "wrong contents",
+            Verdict::Dlls => "wrong DLLs",
+        };
+        let issue = match (cell.kind, cell.op) {
+            (Kind::Framework, _) => "#1800",
+            (Kind::Packages, Op::DotDot) => "#1798",
+            (Kind::Packages, Op::Rename(_) | Op::Relink(_)) => "#1811",
+        };
+        let [second, third] = outcome.later;
+        (outcome.later != [Verdict::Right; 2]).then(|| {
+            (
+                cell.to_string(),
+                format!("{}, then {} ({issue})", served(second), served(third)),
+            )
+        })
+    });
+    manifest::check(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/manifests")
+            .join(name),
+        &Manifest::from_keyed(wrong).unwrap(),
+        &format!(
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
+             package_swap_tests::{test} -- --include-ignored"
+        ),
+    );
+}
+
+/// Every cell of at most two swaps.
+#[test]
+fn an_env_served_later_is_the_one_a_fresh_server_gives() {
+    assert_wrong_cells_are_pinned(
+        &cells(2),
+        "package_swaps.txt",
+        "an_env_served_later_is_the_one_a_fresh_server_gives",
+    );
+}
+
+/// Every cell of three swaps.
+#[test]
+#[ignore = "2,000 env builds and more; run by tools/ci/corpus-sweeps.sh"]
+fn deep_an_env_served_later_is_the_one_a_fresh_server_gives() {
+    let cells: Vec<Cell> = cells(3)
+        .into_iter()
+        .filter(|cell| cell.swaps.len() == 3)
+        .collect();
+    assert_wrong_cells_are_pinned(
+        &cells,
+        "package_swaps_deep.txt",
+        "deep_an_env_served_later_is_the_one_a_fresh_server_gives",
+    );
+}
+
+/// With nothing swapped, the DLLs are trusted, so the env is built once; and
+/// building on one thread, as a build whose points are acted at is, trusts
+/// what building on several does.
+#[test]
+fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
+    let cells = cells(0);
+    let (_tmp, root) = temporary();
+    let fixtures = lay_all(&root, &cells);
+    on_threads(&cells, |i, cell| {
+        let [alone, pooled] = [false, true].map(|pooled| run(&fixtures[i], cell, pooled));
+        assert_eq!(alone.exempt, pooled.exempt, "{cell}");
+        for outcome in [&alone, &pooled] {
+            assert_eq!(outcome.built, 1, "{cell}");
+            assert_eq!(outcome.later, [Verdict::Right; 2], "{cell}");
+        }
+        let mut dlls = alone.dlls.clone();
+        dlls.retain(|dll| dll.starts_with(&fixtures[i].folder));
+        assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {cell}");
+        for dll in dlls {
+            assert!(
+                alone.exempt.contains(&dll),
+                "{} is not trusted; {cell}",
+                dll.display()
+            );
+        }
+    });
+}
+
+/// What else happens around a package's directory, none of it a change of
+/// which directory that is.
+#[derive(Clone, Copy, Debug)]
+enum Churn {
+    /// A file made in the directory this many levels above the version's.
+    FileAbove(usize),
+    /// Another package's directory made.
+    NewId,
+    /// Another version of the package made.
+    NewVersion,
+    /// The directory this many levels above the version's, moved away and
+    /// back.
+    AwayAndBack(usize),
+    /// A file made in the version's directory itself.
+    FileInVersion,
+}
+
+const CHURN: [Churn; 9] = [
+    Churn::FileAbove(1),
+    Churn::FileAbove(2),
+    Churn::FileAbove(3),
+    Churn::FileAbove(4),
+    Churn::NewId,
+    Churn::NewVersion,
+    Churn::AwayAndBack(1),
+    Churn::AwayAndBack(2),
+    Churn::FileInVersion,
+];
+
+impl Churn {
+    fn make(self, fixture: &Fixture) {
+        let id = fixture.folder.join(target(Kind::Packages));
+        let version = id.join("1.0.0");
+        let above = |levels: usize| version.ancestors().nth(levels).unwrap().to_path_buf();
+        match self {
+            Churn::FileAbove(levels) => write(&above(levels).join("a-new-file"), b""),
+            Churn::NewId => write(&fixture.folder.join("new/1.0.0/.nupkg.metadata"), b"{}"),
+            Churn::NewVersion => write(&id.join("2.0.0/.nupkg.metadata"), b"{}"),
+            Churn::AwayAndBack(levels) => {
+                let (here, away) = (above(levels), fixture.root.join("moved-away"));
+                std::fs::rename(&here, &away).unwrap();
+                std::fs::rename(&away, &here).unwrap();
+            }
+            Churn::FileInVersion => write(&version.join(".DS_Store"), b""),
+        }
+    }
+}
+
+/// Such churn, at any point, costs no trust: as much is trusted as with none,
+/// and the env is built once. Held where the package folder is a directory
+/// and where it is a link.
+#[test]
+fn churn_around_a_package_costs_no_trust() {
+    let mut rows: Vec<(Cell, Churn, Point)> = Vec::new();
+    for op in [Op::Rename(Level::Version), Op::Relink(Level::Folder)] {
+        for churn in CHURN {
+            for point in Kind::Packages.points() {
+                let cell = Cell {
+                    kind: Kind::Packages,
+                    op,
+                    b_committed: true,
+                    swaps: vec![point],
+                };
+                rows.push((cell, churn, point));
+            }
+        }
+    }
+    let cells: Vec<Cell> = rows.iter().map(|(cell, ..)| cell.clone()).collect();
+    let (_tmp, root) = temporary();
+    let fixtures = lay_all(&root, &cells);
+    on_threads(&rows, |i, (cell, churn, point)| {
+        let churn = *churn;
+        let outcome = run_with(&fixtures[i], cell, false, move |fixture, _| {
+            churn.make(fixture);
+        });
+        let context = format!("{churn:?} at {point}, {}", cell.op);
+        assert_eq!(outcome.reached, cell.kind.points(), "{context}");
+        assert_eq!(outcome.built, 1, "{context}");
+        assert_eq!(outcome.later, [Verdict::Right; 2], "{context}");
+        // The four DLLs and all else a build with no churn trusts.
+        assert_eq!(outcome.exempt.len(), TRUSTED, "{context}");
+    });
+}
