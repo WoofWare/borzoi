@@ -53,15 +53,23 @@
 //!    and extensions leave the label's name provably unextended — the
 //!    resolver must answer.
 //!
-//! The probes run in four files of one project: the earlier file holding the
+//! The probes run in five files of one project: the earlier file holding the
 //! opened modules and namespace fragments, then a file with none of the
-//! below, a file with extensions, and a file with opens and `rec` modules.
-//! The extension gate is file-wide (`ExtensionScope`), and declines every
-//! label in a file with an open of a project module or with an attribute
-//! the resolver does not pin (as in a `rec` module), and in every file after
-//! the latter; so the files keep each kind of item from silencing the
-//! others' probes. Floors on every dimension the generator mixes keep the
-//! sweep from going vacuous.
+//! below, a file with opens (of the earlier file's modules, of sibling
+//! modules by a relative path, and of FSharp.Core's namespaces), a file with
+//! extensions, and a file with attributes in `rec` modules. The extension
+//! gate (`ExtensionScope`) answers by name: it declines a label some file up
+//! to the probe's declares an extension of, whatever is opened, and every
+//! label in a file with an attribute the resolver does not pin (as in a `rec`
+//! module) and in every file after it; an open of a project module declines
+//! nothing more. So the opens come before the extensions, and the `rec`
+//! attributes last. The clean file and the file with opens carry the
+//! must-commit probes: the file with extensions extends every label in some
+//! block, and its gate is file-wide.
+//! The extension family ([`append_extension_family`]) opens an earlier file's
+//! module that extends `obj` with a member of one label: that label declines
+//! and another commits. Floors on every dimension the generator mixes keep
+//! the sweep from going vacuous.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -154,21 +162,30 @@ enum FileKind {
     Lib,
     /// Probe blocks with no extension and no open of a project module.
     Clean,
+    /// Probe blocks with opens of project modules (absolute and relative)
+    /// and of FSharp.Core namespaces, ahead of the extensions: the gate
+    /// reads every extension name an earlier file declares.
+    Opens,
     /// Probe blocks with extensions.
     Ext,
-    /// Probe blocks with opens of project modules, and attributes in `rec`
-    /// modules, last: such an attribute is one the resolver does not pin,
-    /// which the extension gate reads as a possible extension in this file
-    /// and every later one.
-    Opens,
+    /// Probe blocks with attributes in `rec` modules, last: such an
+    /// attribute is one the resolver does not pin, which the extension gate
+    /// reads as a possible extension in this file and every later one.
+    RecAttributes,
 }
 
-const FILES: [FileKind; 4] = [
+const FILES: [FileKind; 5] = [
     FileKind::Lib,
     FileKind::Clean,
-    FileKind::Ext,
     FileKind::Opens,
+    FileKind::Ext,
+    FileKind::RecAttributes,
 ];
+
+/// The label only the extension family uses
+/// ([`append_extension_family`]): an earlier file's module extends `obj`
+/// with a member of it, which declines the label in every later file.
+const EXTENDED_LABEL: &str = "E";
 
 /// One field of one generated record.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -270,6 +287,9 @@ enum OpenTarget {
     Core,
     /// `Microsoft.FSharp.Collections`, which adds no label.
     Collections,
+    /// The earlier file's module extending `obj` with a member named
+    /// [`EXTENDED_LABEL`] ([`append_extension_family`]).
+    Extending,
 }
 
 #[derive(Clone, Debug)]
@@ -370,7 +390,7 @@ fn gen_items(
             // An attribute in a `rec` module is one the resolver does not
             // pin, which shuts the extension gate on the whole file.
             0..=4 => {
-                let mut item = gen_records(rng, names, !in_rec || kind == FileKind::Opens);
+                let mut item = gen_records(rng, names, !in_rec || kind == FileKind::RecAttributes);
                 if let Item::Records(specs) = &mut item {
                     for r in specs.iter_mut() {
                         if !spread_sources.is_empty() && rng.chance(1, 4) {
@@ -403,7 +423,7 @@ fn gen_items(
                     // A `rec` module's records are in scope from its start: a
                     // probe ahead of them is where that shows.
                     body.insert(0, gen_probe(rng));
-                    body.push(gen_records(rng, names, kind == FileKind::Opens));
+                    body.push(gen_records(rng, names, kind == FileKind::RecAttributes));
                 }
                 let opens_ok =
                     depth == 0 && !rec && !body.iter().any(|i| matches!(i, Item::Module { .. }));
@@ -418,7 +438,9 @@ fn gen_items(
                     items: body,
                 }
             }
-            11..=12 if kind == FileKind::Opens && !in_rec => {
+            // The `rec` attributes' file has them too, graded for agreement:
+            // an opened module's record beside an attributed one.
+            11..=12 if matches!(kind, FileKind::Opens | FileKind::RecAttributes) && !in_rec => {
                 if !siblings.is_empty() && rng.chance(1, 2) {
                     let s = siblings[rng.below(siblings.len())].clone();
                     Item::Open(OpenTarget::Sibling(s))
@@ -493,6 +515,13 @@ struct Frame {
     /// records and the non-record types, by position.
     skipped: Vec<(&'static str, usize)>,
     opens: Vec<usize>,
+    /// Whether an open of an earlier file's module (absolute) is in scope
+    /// here.
+    lib_open: bool,
+    /// Whether an open of a sibling module (relative) is in scope here.
+    sibling_open: bool,
+    /// Whether the open of the extending module is in scope here.
+    extending_open: bool,
     extensions: Vec<&'static str>,
     rec: bool,
     /// The outermost frame a record declared here is accessible in, whatever
@@ -541,6 +570,30 @@ struct Probe {
     chain: Option<(TextRange, &'static str, Prediction, bool)>,
     /// A probe in a record's member body.
     in_member: bool,
+    /// Which opens of project modules are in scope at the probe.
+    opens_in_scope: OpensInScope,
+}
+
+/// The opens of project modules in scope at a probe.
+#[derive(Clone, Copy, Debug, Default)]
+struct OpensInScope {
+    lib: bool,
+    sibling: bool,
+    extending: bool,
+}
+
+impl OpensInScope {
+    fn of(stack: &[Frame]) -> Self {
+        OpensInScope {
+            lib: stack.iter().any(|f| f.lib_open),
+            sibling: stack.iter().any(|f| f.sibling_open),
+            extending: stack.iter().any(|f| f.extending_open),
+        }
+    }
+
+    fn any(self) -> bool {
+        self.lib || self.sibling || self.extending
+    }
 }
 
 /// A record's non-`[<RequireQualifiedAccess>]` labels, as the events an
@@ -858,6 +911,7 @@ impl Emitter {
                 passed_skipped,
                 chain: None,
                 in_member: true,
+                opens_in_scope: OpensInScope::of(stack),
             });
         }
     }
@@ -1024,6 +1078,10 @@ impl Emitter {
                         OpenTarget::Collections => {
                             ("Microsoft.FSharp.Collections".to_string(), Vec::new())
                         }
+                        OpenTarget::Extending => {
+                            stack.last_mut().unwrap().extensions.push(EXTENDED_LABEL);
+                            (EXTENDING_MODULE.to_string(), Vec::new())
+                        }
                         OpenTarget::Sibling(m) => {
                             let specs = self
                                 .module_records
@@ -1042,6 +1100,12 @@ impl Emitter {
                     self.line(indent, &format!("open {path}"));
                     let frame = stack.last_mut().unwrap();
                     frame.opens.push(pos);
+                    match target {
+                        OpenTarget::Lib => frame.lib_open = true,
+                        OpenTarget::Sibling(_) => frame.sibling_open = true,
+                        OpenTarget::Extending => frame.extending_open = true,
+                        OpenTarget::Core | OpenTarget::Collections => {}
+                    }
                     frame.events.extend(events);
                 }
                 Item::NonRecord(kind, label) => {
@@ -1150,7 +1214,10 @@ impl Emitter {
                                 .iter()
                                 .flat_map(|f| f.opens.iter())
                                 .any(|&o| o > w.pos)
-                    }) && matches!(self.kind, FileKind::Clean | FileKind::Ext);
+                    }) && matches!(
+                        self.kind,
+                        FileKind::Clean | FileKind::Opens | FileKind::Ext
+                    );
                     self.probes.push(Probe {
                         file: self.file,
                         binder: f.clone(),
@@ -1162,6 +1229,7 @@ impl Emitter {
                         passed_skipped,
                         chain,
                         in_member: false,
+                        opens_in_scope: OpensInScope::of(stack),
                     });
                 }
             }
@@ -1176,6 +1244,57 @@ struct Lib {
     fragment: Vec<RecordSpec>,
 }
 
+/// The module of the earlier file that extends `obj` with a member named
+/// [`EXTENDED_LABEL`].
+const EXTENDING_MODULE: &str = "LX.ExtM";
+
+/// The extension family, a block of the probe file `e`: it opens
+/// [`EXTENDING_MODULE`] and declares a record carrying [`EXTENDED_LABEL`]
+/// and another label. FCS's member lookup finds the extension for the one,
+/// and the record's field for the other, which the resolver must answer:
+/// the open declines the extension's name alone.
+fn append_extension_family(e: &mut Emitter, names: &mut Names, lib: &Lib) {
+    let record = RecordSpec {
+        name: names.next("R"),
+        generic: false,
+        rqa: false,
+        is_struct: false,
+        access: Access::Public,
+        labels: vec![EXTENDED_LABEL, "A"],
+        linked: false,
+        member_probe: None,
+        spread: None,
+    };
+    let probe = |label| Item::Probe {
+        label,
+        dot_get: false,
+        chain: None,
+    };
+    let items = [
+        Item::Open(OpenTarget::Extending),
+        Item::Records(vec![record]),
+        probe(EXTENDED_LABEL),
+        probe("A"),
+    ];
+    e.line(0, "namespace PX");
+    e.module_records.clear();
+    e.abbreviable.clear();
+    let mut stack = vec![Frame {
+        events: vec![core_event(Origin::Assembly, 0)],
+        ..Frame::default()
+    }];
+    e.emit_items(0, &items, &mut stack, lib);
+    let family = &e.probes[e.probes.len() - 2..];
+    assert!(
+        family[0].prediction == Prediction::NotAField && family[1].must_commit,
+        "the extension family's probes: {:?}",
+        family
+            .iter()
+            .map(|p| (&p.prediction, p.must_commit))
+            .collect::<Vec<_>>()
+    );
+}
+
 struct Project {
     sources: Vec<String>,
     fields: Vec<(FieldId, Range<usize>)>,
@@ -1185,7 +1304,12 @@ struct Project {
 fn build_project(seed: u64, blocks_per_file: usize) -> Project {
     let mut rng = Rng(seed);
     let mut names = Names::default();
-    let probe_kinds = [FileKind::Clean, FileKind::Ext, FileKind::Opens];
+    let probe_kinds = [
+        FileKind::Clean,
+        FileKind::Opens,
+        FileKind::Ext,
+        FileKind::RecAttributes,
+    ];
     let scenarios = blocks_per_file * probe_kinds.len();
 
     // The earlier file.
@@ -1241,6 +1365,10 @@ fn build_project(seed: u64, blocks_per_file: usize) -> Project {
         });
     }
 
+    lib.line(0, "namespace LX");
+    lib.line(0, "module ExtM =");
+    lib.line(1, "type System.Object with");
+    lib.line(2, &format!("member _.{EXTENDED_LABEL} = 0"));
     // The earlier file's member probes are not graded: nothing types them.
     lib.pending_members.clear();
     let mut sources = vec![lib.src];
@@ -1248,6 +1376,9 @@ fn build_project(seed: u64, blocks_per_file: usize) -> Project {
     let field_types = lib.field_types;
     let record_labels = lib.record_labels;
     let mut probes = Vec::new();
+    // The extension names the files so far declare: the gate reads an
+    // earlier file's whatever this one opens.
+    let mut preceding_extensions: Vec<&'static str> = vec![EXTENDED_LABEL];
     for (k, &kind) in probe_kinds.iter().enumerate() {
         let file = k + 1;
         let mut e = Emitter {
@@ -1292,11 +1423,16 @@ fn build_project(seed: u64, blocks_per_file: usize) -> Project {
             }];
             e.emit_items(0, &items, &mut stack, l);
         }
-        // The extension gate reads every extension the file declares,
-        // before the probe or after it.
-        for p in &mut e.probes {
-            p.must_commit &= !e.file_extensions.contains(&p.label);
+        if kind == FileKind::Opens {
+            append_extension_family(&mut e, &mut names, &libs[0]);
         }
+        // The extension gate reads every extension the file and the earlier
+        // ones declare, before the probe or after it.
+        for p in &mut e.probes {
+            p.must_commit &=
+                !e.file_extensions.contains(&p.label) && !preceding_extensions.contains(&p.label);
+        }
+        preceding_extensions.extend(e.file_extensions.iter().copied());
         sources.push(e.src);
         fields.extend(e.fields);
         probes.extend(e.probes);
@@ -1380,6 +1516,12 @@ struct Tally {
     restricted_winners: usize,
     /// Winners whose record carries a spread.
     spread_winners: usize,
+    /// Must-commit probes in each file ([`FILES`] order).
+    must_commit_by_file: [usize; 5],
+    /// Must-commit probes with an open of an earlier file's module in scope.
+    must_commit_after_lib_open: usize,
+    /// Must-commit probes with an open of a sibling module in scope.
+    must_commit_after_sibling_open: usize,
 }
 
 fn origin_index(o: Origin) -> usize {
@@ -1574,6 +1716,11 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
             }
         }
         t.must_commit += usize::from(probe.must_commit);
+        if probe.must_commit {
+            t.must_commit_by_file[probe.file] += 1;
+            t.must_commit_after_lib_open += usize::from(probe.opens_in_scope.lib);
+            t.must_commit_after_sibling_open += usize::from(probe.opens_in_scope.sibling);
+        }
     }
     t
 }
@@ -1587,7 +1734,28 @@ fn assert_floors(t: &Tally, blocks: usize) {
     let [in_file, copied, rec, opened, implicit, assembly] = t.by_origin;
     for (what, n, floor) in [
         ("probes FCS resolves to a field", t.fcs_fields, 450),
-        ("must-commit probes", t.must_commit, 40),
+        ("must-commit probes", t.must_commit, 69),
+        (
+            "must-commit probes in the clean file",
+            t.must_commit_by_file[1],
+            36,
+        ),
+        (
+            "must-commit probes in the file with opens",
+            t.must_commit_by_file[2],
+            32,
+        ),
+        (
+            "must-commit probes behind an open of an earlier file's module",
+            t.must_commit_after_lib_open,
+            6,
+        ),
+        // One or two a sweep: a sibling's open must precede the winner.
+        (
+            "must-commit probes behind an open of a sibling module",
+            t.must_commit_after_sibling_open,
+            1,
+        ),
         ("probes FCS resolves and we decline", t.declined_fields, 400),
         ("probes no label answers (FS0072)", t.nothing, 150),
         ("probes a member answers", t.not_a_field, 60),
@@ -1684,8 +1852,11 @@ fn record_labels_type_receivers_as_fcs_does() {
                 // Inference reads a field off a record only where it bridges
                 // the field's type and may read the representation, which a
                 // chain's first field and a `private` representation do not
-                // always allow: those are graded for agreement alone.
+                // always allow, and it reads no in-file record where an open
+                // of a project module is in scope (one could bring a type of
+                // the same name): those are graded for agreement alone.
                 let must = p.must_commit
+                    && !p.opens_in_scope.any()
                     && p.chain.is_none()
                     && p.winner
                         .as_ref()
