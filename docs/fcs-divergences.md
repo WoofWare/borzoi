@@ -55,9 +55,6 @@ exists.
   `LineComment`, folded in with `//`; FCS distinguishes XML doc. (`4c10d1d`)
 - **Operator taxonomy collapsed** — `lex.fsl`'s `INFIX_STAR_STAR_OP`,
   `INFIX_AT_HAT_OP`, … are all emitted as a single opaque `Op(&str)`. (`4c10d1d`)
-- **Shebang `#!` accepted anywhere** — FCS restricts it to line 1; we accept it
-  as a comment at any position (Logos can't express the positional anchor, and
-  accepting it is harmless). (`4c10d1d`)
 - **Every `__token_*` word is an error** — FCS lexes each of its nine
   `__token_*` words as the token it names, and its grammar accepts a few uses
   (`() __token_OBLOCKSEP 1` is `(); 1`, by `seps: OBLOCKSEP`; read from

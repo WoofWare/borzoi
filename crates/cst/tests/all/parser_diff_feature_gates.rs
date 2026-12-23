@@ -945,6 +945,9 @@ fn nowarn_scopes_hide_warnings_as_fcs_does() {
     const RECOVERING: &[&str] = &[
         "module M\nlet x = 1\n#nowarn \"58\"\nlet f = function\n",
         "module M\nlet break = 10 #nowarn \"46\"\nlet sealed = 10\n",
+        // A misplaced shebang, unlike an ordinary comment, leaves a doc
+        // comment's block whole, so the directive is inside the module.
+        "module M\n/// doc\n#!\n#nowarn \"46\"\n/// more\nmodule N =\n    let x = 1\nlet break = 2\n",
     ];
     let warnings_only = |diags: BTreeSet<Diagnostic>| -> BTreeSet<Diagnostic> {
         diags.into_iter().filter(|d| d.3 == "Warning").collect()
