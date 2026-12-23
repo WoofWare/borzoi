@@ -336,6 +336,14 @@ pub struct ResolvedItem {
     /// to this project's own consumers. (MSBuild's default,
     /// `contentfiles;analyzers;build`, does not cover `compile`.)
     pub private_assets: ItemMetadataValue,
+    /// `OutputItemType` metadata, same shape and population rules as
+    /// [`ResolvedItem::exclude_assets`]: the item type the common targets
+    /// *also* emit the referenced project's output into, whatever
+    /// `ReferenceOutputAssembly` says. A type that feeds
+    /// `ResolveAssemblyReference` (`Reference`, say) puts the output on
+    /// `ReferencePath` even under `ReferenceOutputAssembly="false"` (probed,
+    /// SDK 10.0.401).
+    pub output_item_type: ItemMetadataValue,
     /// `true` when a [`ItemKind::ProjectReference`] element carries P2P
     /// metadata this evaluator recognises as *significant but unmodelled* —
     /// `BuildReference`, `Targets`, `SetConfiguration`/`SetPlatform`/
