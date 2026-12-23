@@ -77,6 +77,11 @@ leaf*; see `docs/completed/msbuild-escaped-value-plan.md`), and
 `fsproj_global_perturbation_diff.rs`. All assert
 *certain-implies-exact*: when we commit a value, MSBuild must agree exactly;
 a decline makes no claim.
+Which MSBuild matters too: what it reads moves between releases, and most of
+the walk does not know which one a build runs. So `fsproj_property_table_diff`
+asks the MSBuild of every SDK of the devshell but SDK 11
+(`Oracle::spawn_for_each_sdk`) about each body, `element_contents_diff` about
+each element's contents, and a value we commit must be every one's.
 The last one exists because the other four are structurally blind to one
 defect class. They evaluate both sides under the *same* globals, so a value
 whose evaluation depends on a global the caller supplied — through a route we

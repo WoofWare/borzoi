@@ -292,6 +292,20 @@ impl Oracle {
         )
     }
 
+    /// An oracle for each SDK in [`compile_order::sdk_dirs`], by its version,
+    /// running that SDK's own MSBuild. What MSBuild reads moves between
+    /// releases, and most of the walk does not know which one a build runs, so a
+    /// value it commits must be every one's.
+    pub fn spawn_for_each_sdk() -> Vec<(String, Oracle)> {
+        compile_order::sdk_dirs()
+            .into_iter()
+            .map(|(version, dir)| {
+                let oracle = Oracle::spawn_with(vec!["--msbuild-sdk".into(), dir.into_os_string()]);
+                (version, oracle)
+            })
+            .collect()
+    }
+
     /// An oracle running the MSBuild `dotnet` resolves, with `working_dir` as
     /// its working directory (which MSBuild reports as
     /// `MSBuildStartupDirectory`).

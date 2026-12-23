@@ -3177,8 +3177,17 @@ fn whitespace_only_text_child_drops_per_node_not_per_value() {
 fn unmodellable_element_bodies_degrade() {
     // A body holding an element or a processing instruction, which MSBuild
     // reads as inner XML, re-spelling the markup, is a shape we do not derive
-    // a value for, so we must not commit one.
-    for body in ["a<x/>b", "a<?p q?>b", "&#32;<x/>", "<![CDATA[x]]><x/>"] {
+    // a value for, so we must not commit one. Nor one with whitespace that is
+    // content before a CDATA section, which MSBuild reads as inner XML before
+    // 17.14, and as text after.
+    for body in [
+        "a<x/>b",
+        "a<?p q?>b",
+        "&#32;<x/>",
+        "<![CDATA[x]]><x/>",
+        "&#32;<![CDATA[x]]>",
+        "\u{a0}<![CDATA[a]]>x",
+    ] {
         let src = format!(
             "<Project>\n  <PropertyGroup>\n    <P>{body}</P>\n  </PropertyGroup>\n</Project>"
         );
@@ -3218,7 +3227,6 @@ fn whitespace_references_read_as_msbuild_reads_them() {
         ("x<!--c-->&#x20;", "x"),
         ("x<!--c-->&#32;", "x "),
         ("&#x20;<![CDATA[x]]>", "x"),
-        ("&#32;<![CDATA[x]]>", " x"),
         ("y<![CDATA[a]]>&#x20;", "y<![CDATA[a]]>"),
         ("y<![CDATA[a]]>&#32;", "y<![CDATA[a]]> "),
         ("y&#x20;<![CDATA[a]]>", "y <![CDATA[a]]>"),
@@ -3247,7 +3255,6 @@ fn cdata_bodies_read_as_msbuild_reads_them() {
         ("<![CDATA[]]>", ""),
         ("<![CDATA[a\r\nb]]>", "a\r\nb"),
         ("<![CDATA[a]]>x<!-- c -->", "ax"),
-        ("\u{a0}<![CDATA[a]]>x", "\u{a0}ax"),
         ("x<![CDATA[y]]>", "x<![CDATA[y]]>"),
         ("<!-- c --> <![CDATA[y]]>", "<!-- c --><![CDATA[y]]>"),
         ("x>y&amp;<![CDATA[<z/>]]>", "x&gt;y&amp;<![CDATA[<z/>]]>"),
