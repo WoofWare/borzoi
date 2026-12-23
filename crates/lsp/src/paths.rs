@@ -74,6 +74,13 @@ impl PathKey {
     pub fn as_path(&self) -> &Path {
         Path::new(&self.0)
     }
+
+    /// A key holding `path`'s bytes unfolded, for a spelling that must not
+    /// share a key with any other: a trailing separator, a `//` or a `.`
+    /// survive, where [`path_dedup_key`]'s component fold drops them.
+    pub fn spelt(path: &Path) -> Self {
+        PathKey(path.as_os_str().to_owned())
+    }
 }
 
 /// A hashable key that agrees with [`paths_equal`]: for every two paths, they
