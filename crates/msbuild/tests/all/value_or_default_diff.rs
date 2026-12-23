@@ -19,7 +19,7 @@ use crate::common;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use borzoi_msbuild::{ParsedProject, ProjectFile, PropertyRead, RejectionCertainty};
+use borzoi_msbuild::{ParsedProject, ProjectFile, PropertyRead, Rejection};
 use borzoi_oracle_harness::hostile::value::{self, Write};
 use borzoi_oracle_harness::hostile::{Dimension, coverage};
 use common::Oracle;
@@ -126,7 +126,7 @@ const PLAIN: &[(Option<&str>, &str)] = &[
 /// property writes.
 struct Graded {
     ours: PropertyRead,
-    rejection: Option<RejectionCertainty>,
+    rejection: Option<Rejection>,
     /// `None` where MSBuild rejects the project.
     theirs: Option<String>,
 }
@@ -144,7 +144,7 @@ fn grade(oracle: &mut Oracle, writes: &str, name: &str) -> Graded {
     .unwrap();
     Graded {
         ours: parsed.property(name),
-        rejection: parsed.rejection.as_ref().map(|r| r.certainty),
+        rejection: parsed.rejection.clone(),
         theirs: oracle
             .project(&xml, &[name.to_owned()], None, &[])
             .map(|values| values[name].clone()),
@@ -167,7 +167,7 @@ impl Graded {
             PropertyRead::Unset => true,
             PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => false,
         };
-        let rejected = self.rejection == Some(RejectionCertainty::Certain) && self.theirs.is_some();
+        let rejected = self.rejection.is_some() && self.theirs.is_some();
         (wrong || rejected).then(|| {
             format!(
                 "we hold {:?} and claim the rejection {:?}, MSBuild gives {:?}",

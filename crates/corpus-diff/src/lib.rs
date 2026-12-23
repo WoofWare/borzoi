@@ -528,7 +528,6 @@ fn item_uncertainty_diagnostic(kind: &DiagnosticKind) -> bool {
             | DiagnosticKind::SdkVersionNotSatisfied { .. }
             | DiagnosticKind::SdkResolutionUnsupported { .. }
             | DiagnosticKind::ImplicitImportPresent { .. }
-            | DiagnosticKind::MayBeRejected { .. }
             | DiagnosticKind::Rejected { .. }
     )
 }
@@ -542,7 +541,6 @@ fn define_constants_uncertainty_diagnostic(kind: &DiagnosticKind) -> bool {
             | DiagnosticKind::UnresolvedItemReference { .. }
             | DiagnosticKind::UnresolvedMetadataReference { .. }
             | DiagnosticKind::UnsupportedCondition { .. }
-            | DiagnosticKind::MayBeRejected { .. }
             | DiagnosticKind::Rejected { .. }
     )
 }
@@ -695,9 +693,6 @@ fn msbuild_diagnostic_message(kind: &DiagnosticKind) -> String {
         }
         DiagnosticKind::ImplicitImportPresent { path, kind } => {
             format!("implicit import discovered: {kind:?} at {}", path.display())
-        }
-        DiagnosticKind::MayBeRejected { cause } => {
-            format!("MSBuild may reject the project: {cause:?}")
         }
         DiagnosticKind::Rejected { cause } => format!("MSBuild rejects the project: {cause:?}"),
     }

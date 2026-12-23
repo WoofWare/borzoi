@@ -129,8 +129,7 @@ again), so a value whose worlds agree is *committed determinate*, not degraded.
   `FixFilePath` turns each `\` written in an import's `Project`, SDK or plain,
   and in the argument of a condition's `Exists` or `HasTrailingSlash`, into
   `/` on Unix (`path_fixup::fix_file_path`), for every reader of the text: the
-  walk following the import, the rejection judgement, and the condition
-  evaluator and its judges. An SDK import written rooted that keeps a `\` a
+  walk following the import and the condition evaluator. An SDK import written rooted that keeps a `\` a
   property or an escape supplied declines, since MSBuild's `..` there pops
   the segment the `\` joins. Targets run in the project's
   directory, so the executor declines every relative probe
