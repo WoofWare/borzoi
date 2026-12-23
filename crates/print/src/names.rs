@@ -120,6 +120,19 @@ pub(crate) const QUOTED_WORDS: &[&str] = &[
 /// The characters an operator name is built from, `:` aside (only `:=` uses it).
 const OPERATOR_CHARS: &str = "!$%&*+-./<=>@^|~";
 
+/// The operators F# spells with a character that is in no other operator.
+const IRREGULAR_OPERATORS: &[&str] = &[".[]", ".()", ".()<-", ".. .."];
+
+/// Whether `text` is made only of the characters of operators, or is one of
+/// [`IRREGULAR_OPERATORS`]. Every operator F#'s parser takes is, `?` and `.[]`
+/// among them, though [`Operator`] names neither. So is some text that is no
+/// operator (`//`, `->`, `??`): telling it apart takes F#'s own lexer rules.
+fn is_operator_spelling(text: &str) -> bool {
+    text.chars()
+        .all(|c| OPERATOR_CHARS.contains(c) || matches!(c, ':' | '?'))
+        || IRREGULAR_OPERATORS.contains(&text)
+}
+
 /// An identifier: a value, type, module, field or case name.
 ///
 /// Any text F# can spell between double backticks, except:
@@ -127,9 +140,11 @@ const OPERATOR_CHARS: &str = "!$%&*+-./<=>@^|~";
 /// * empty text, and `_`, which is a wildcard rather than a name;
 /// * a backtick, tab or line break, which double backticks cannot hold;
 /// * an `@`, which F# reserves for the names it generates (warning FS1104);
-/// * text made only of operator characters (`+`, `>>=`), which F# also spells
-///   as an operator name, so a reader could not tell ``` ``+`` ``` from
-///   `( + )` where both bind a pattern. Name an operator with [`Operator`].
+/// * text made only of operator characters (`+`, `>>=`, `?`), and `.[]`, `.()`,
+///   `.()<-` and `.. ..`: F# spells operators so, and a reader could not tell
+///   ``` ``+`` ``` from `( + )` where both bind a pattern. Text that only looks
+///   like an operator (`//`, `??`) is refused with them. Name an operator with
+///   [`Operator`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ident(String);
 
@@ -144,7 +159,7 @@ pub enum IdentError {
     Unspellable(char),
     /// The text holds an `@`, which marks a compiler-generated name.
     CompilerGenerated,
-    /// The text is made only of operator characters.
+    /// The text is spelled as an operator is.
     OperatorLike,
 }
 
@@ -163,7 +178,7 @@ impl Ident {
         if text.contains('@') {
             return Err(IdentError::CompilerGenerated);
         }
-        if text.chars().all(|c| OPERATOR_CHARS.contains(c) || c == ':') {
+        if is_operator_spelling(text) {
             return Err(IdentError::OperatorLike);
         }
         Ok(Ident(text.to_owned()))
