@@ -9685,10 +9685,66 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
 // Assembly entity census (`assembly-entities` batch kind)
 // ============================================================================
 
+/// The namespace segments of `e`, as FCS holds them: the names of its
+/// compilation path (`CompilationPath.AccessPath`, read by reflection from the
+/// internal `FSharpEntity.Entity`) when every one is a namespace, and none
+/// otherwise or with no path, as `FSharpEntity.Namespace` decides. A segment
+/// is one name as FCS holds it, so a quoted segment holding a `.` stays one;
+/// `Namespace` joins them with dots, so it cannot tell that segment from two.
+/// Fails if FCS's internals are not shaped so.
+let private namespaceSegments (e: FSharpEntity) : string[] =
+    let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
+    let property (o: obj) (name: string) : objnull =
+        match o.GetType().GetProperty(name, flags) with
+        | null -> failwithf "%s has no property %s" (o.GetType().FullName) name
+        | p ->
+            try
+                p.GetValue o
+            with :? TargetInvocationException as ex ->
+                match ex.InnerException with
+                | null -> reraise ()
+                | inner -> raise inner
+    let entity =
+        match property e "Entity" with
+        | null -> failwith "FSharpEntity.Entity is null"
+        | v -> v
+    match property entity "CompilationPathOpt" with
+    | null -> [||]
+    | some ->
+        let path =
+            match property some "Value" with
+            | null -> failwith "CompilationPathOpt holds null"
+            | v -> v
+        let entries =
+            match property path "AccessPath" with
+            | :? System.Collections.IEnumerable as l -> l |> Seq.cast<obj> |> Seq.toArray
+            | _ -> failwith "CompilationPath.AccessPath is not a list"
+        let read (entry: obj) : string * string =
+            let t = entry.GetType()
+            let kindType =
+                match t.GetGenericArguments() with
+                | [| _; k |] -> k
+                | _ -> failwithf "an AccessPath entry is %s, not a pair" t.FullName
+            let name =
+                match property entry "Item1" with
+                | :? string as n -> n
+                | _ -> failwith "an AccessPath entry's name is not a string"
+            let kind =
+                match property entry "Item2" with
+                | null -> failwith "an AccessPath entry's kind is null"
+                | k -> k
+            let case, _ = FSharpValue.GetUnionFields(kind, kindType, true)
+            name, case.Name
+        let entries = Array.map read entries
+        if entries |> Array.forall (fun (_, kind) -> kind = "Namespace") then
+            Array.map fst entries
+        else
+            [||]
+
 /// One FCS entity row of the `assembly-entities` census: every non-namespace
 /// entity of a referenced assembly, at every accessibility.
 type private AssemblyEntityRow =
-    { Namespace: string
+    { Namespace: string[]
       Enclosing: string[]
       LogicalName: string
       CompiledName: string
@@ -9732,7 +9788,7 @@ let private entityHasAttribute (logicalPath: string) (e: FSharpEntity) : bool =
 /// One FCS row of the `assembly-entities` extension universe: a member that
 /// might be an extension, whatever its container and its accessibility.
 type private ExtensionMemberRow =
-    { Namespace: string
+    { Namespace: string[]
       Enclosing: string[]
       LogicalName: string
       CompiledName: string
@@ -9750,7 +9806,7 @@ let private memberHasExtensionAttribute (m: FSharpMemberOrFunctionOrValue) : boo
 /// Append `m`'s extension-universe row, of `style`, to `out`; a read that
 /// throws is recorded in `readErrors` instead.
 let private addExtensionMemberRow
-    (namespc: string)
+    (namespc: string[])
     (enclosing: string[])
     (style: string)
     (out: System.Collections.Generic.List<ExtensionMemberRow>)
@@ -9770,7 +9826,7 @@ let private addExtensionMemberRow
               Style = style }
     with ex ->
         readErrors.Add(
-            sprintf "%s.%s (namespace %s): %s extension row: %s" (String.Join("/", enclosing)) name namespc style ex.Message)
+            sprintf "%s.%s (namespace %s): %s extension row: %s" (String.Join("/", enclosing)) name (String.Join("/", namespc)) style ex.Message)
 
 /// The accessors of `m`, a property or an event carrying `[<Extension>]`:
 /// getter and setter, or add and remove. A read that throws is recorded.
@@ -9804,14 +9860,14 @@ let private extensionAccessors
 /// `MembersFunctionsAndValues` with its target's properties and events, so
 /// the caller does not ask for one.
 let private collectEntityExtensionMembers
-    (namespc: string)
+    (namespc: string[])
     (enclosing: string[])
     (e: FSharpEntity)
     (out: System.Collections.Generic.List<ExtensionMemberRow>)
     (readErrors: System.Collections.Generic.List<string>)
     : unit =
     let where (name: string) =
-        sprintf "%s.%s (namespace %s)" (String.Join("/", enclosing)) name namespc
+        sprintf "%s.%s (namespace %s)" (String.Join("/", enclosing)) name (String.Join("/", namespc))
     let add style = addExtensionMemberRow namespc enclosing style out readErrors
     let members =
         try Ok e.MembersFunctionsAndValues
@@ -9858,7 +9914,7 @@ let private collectEntityExtensionMembers
 /// a deeply nested closure there trips a JSON recursion limit in a bridge
 /// test that reads this file.
 let rec private collectAssemblyEntityRows
-    (ns: string option)
+    (ns: string[] option)
     (enclosing: string list)
     (entities: System.Collections.Generic.IList<FSharpEntity>)
     (rows: System.Collections.Generic.List<AssemblyEntityRow>)
@@ -9866,7 +9922,7 @@ let rec private collectAssemblyEntityRows
     (readErrors: System.Collections.Generic.List<string>)
     : unit =
     let where (name: string) =
-        sprintf "%s/%s (namespace %s)" (String.Join("/", List.rev enclosing)) name (Option.defaultValue "?" ns)
+        sprintf "%s/%s (namespace %s)" (String.Join("/", List.rev enclosing)) name (ns |> Option.map (fun s -> String.Join("/", s)) |> Option.defaultValue "?")
     for e in entities do
         let name =
             try Some e.LogicalName
@@ -9889,7 +9945,7 @@ let rec private collectAssemblyEntityRows
                 match ns with
                 | Some inherited -> Some inherited
                 | None when isNs -> None
-                | None -> read "Namespace" (fun () -> Option.defaultValue "" e.Namespace)
+                | None -> read "Namespace" (fun () -> namespaceSegments e)
             if not isNs then
                 let compiledName = read "CompiledName" (fun () -> e.CompiledName)
                 let kind = read "Kind" (fun () -> assemblyEntityKind e)

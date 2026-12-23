@@ -68,7 +68,7 @@ fn fsharp_core_reports_every_accessibility_from_both_readers() {
         fcs.extension_members
             .iter()
             .any(|m| m.style == ExtensionStyle::Fsharp
-                && m.namespace == "Microsoft.FSharp.Control"
+                && m.namespace == ["Microsoft", "FSharp", "Control"]
                 && m.enclosing == ["CommonExtensions"]
                 && m.logical_name == "AsyncRead"),
         "FCS reported no F# extension member `CommonExtensions.AsyncRead`"
