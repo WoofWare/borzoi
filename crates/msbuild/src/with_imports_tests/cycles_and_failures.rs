@@ -277,20 +277,16 @@ fn a_file_the_walk_reads_that_is_a_fifo_declines() {
                             } if path == read
                         )
                     }),
-                    result.rejection.map(|rejection| rejection.certainty),
+                    result.hidden_content.is_some(),
                     result.is_partial,
                 )
             });
-            let (diagnostics, failed, certainty, partial) = result;
+            let (diagnostics, failed, hidden, partial) = result;
             assert!(
                 failed,
                 "{case}: no unreadable import of the FIFO: {diagnostics}"
             );
-            assert_eq!(
-                certainty,
-                Some(RejectionCertainty::Possible),
-                "{case}: {diagnostics}"
-            );
+            assert!(hidden, "{case}: {diagnostics}");
             assert!(partial, "{case}");
         }
     }
