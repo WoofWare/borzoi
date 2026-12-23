@@ -1726,9 +1726,12 @@ impl<'src> Parser<'src> {
             // `is_bare_new`) would steal the outer member block. The raw stream's
             // next significant token there is the inner `}`, so the guard fails and
             // the `with` is left to this outer brace.
+            // Whether the item before the next interface had a `with` block.
+            let mut after_with_block = false;
             if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::With))
                 && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::With)), _)))
             {
+                after_with_block = true;
                 self.bump_into(SyntaxKind::WITH_TOK);
                 // An object expression's member block closes with the brace `}`
                 // (a synthetic `OEND` with no raw `end`), never an explicit `end`
@@ -1748,6 +1751,7 @@ impl<'src> Parser<'src> {
                 // from the `MEMBER_DEFN` members and the `INTERFACE_IMPL`
                 // extra-impls). Guarded by the same raw-stream nesting check as the
                 // member form so a nested brace's swallowed `with` is not stolen.
+                after_with_block = true;
                 self.parse_obj_expr_value_bindings();
             }
             // Extra interface implementations (`opt_objExprInterfaces`, FCS's
@@ -1765,9 +1769,25 @@ impl<'src> Parser<'src> {
             // they are this brace's close (left for `bump_swallowed_closer` and the
             // enclosing loop), so draining them would steal an enclosing scope's
             // closers (the Stage A sibling-decl discipline).
+            //
+            // An interface after a `with` block needs that block closed first:
+            // FCS's `objExprInterfaces` follow the block's `OEND`/`ODECLEND`,
+            // which the lex filter emits only at a layout boundary or an `end`.
+            // On one line (`{ new T() with X = 1 interface I }`) it emits none,
+            // and FCS rejects the `interface`. Reported in place: the interface
+            // is still parsed.
             while self.peek_obj_expr_interface_follows() {
+                if after_with_block && !self.with_block_closed_before_interface() {
+                    let span = self
+                        .next_non_trivia_raw_at_pos_with_span()
+                        .map_or_else(|| self.source.len()..self.source.len(), |(_, s)| s);
+                    self.push_in_place_recovery_error(ParseError {
+                        message: INTERFACE_AFTER_OPEN_WITH_BLOCK.to_string(),
+                        span,
+                    });
+                }
                 self.drain_close_virtuals_before_interface();
-                self.parse_interface_member(false);
+                after_with_block = self.parse_interface_member(false);
             }
             // `parse_with_augmentation_members` drains the member block's own
             // close virtuals (its `OBLOCKEND` + the `with`'s `ODECLEND`), leaving
@@ -1840,6 +1860,52 @@ impl<'src> Parser<'src> {
                 _ => return false,
             }
         }
+    }
+
+    /// Whether the lex filter closed a layout context at the object-expression
+    /// interface that [`Self::peek_obj_expr_interface_follows`] found: a
+    /// `BlockEnd`, `DeclEnd` or `End` among the virtuals right before the
+    /// `Virtual::InterfaceMember`, placed at the `interface` keyword itself, or
+    /// the `OEND` of an explicit `end`. A block that a layout boundary closes
+    /// is closed at the offside token; a close placed earlier is an inner
+    /// construct's, popped at a swallowed closer inside the item
+    /// (`X = (fun () -> 1)`, `X = { new U() … }`).
+    fn with_block_closed_before_interface(&self) -> bool {
+        let tokens = self.filtered.tokens();
+        let mut i = self.filtered.pos();
+        while !matches!(
+            tokens.get(i),
+            Some((Ok(FilteredToken::Virtual(Virtual::InterfaceMember)), _)) | None
+        ) {
+            i += 1;
+        }
+        let Some((_, keyword)) = tokens.get(i) else {
+            return false;
+        };
+        while let Some(prev) = i.checked_sub(1) {
+            match tokens.get(prev) {
+                Some((
+                    Ok(FilteredToken::Virtual(Virtual::BlockEnd | Virtual::DeclEnd | Virtual::End)),
+                    span,
+                )) if span.start >= keyword.start => return true,
+                // An explicit `end` closer: the lex filter's `OEND` on the
+                // keyword itself (a `begin … end`'s `end` stays a raw token),
+                // directly before the `interface`. With a swallowed closer
+                // between them the `end` is an inner construct's
+                // (`X = { new U() interface J with … end } interface I`).
+                Some((Ok(FilteredToken::Virtual(Virtual::End)), span))
+                    if self.source.get(span.clone()) == Some("end")
+                        && self
+                            .next_significant_raw_span_after(span.end)
+                            .is_some_and(|(_, next)| next.start == keyword.start) =>
+                {
+                    return true;
+                }
+                Some((Ok(FilteredToken::Virtual(_)), _)) => i = prev,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Whether the base call is *directly* followed by an object-expression

@@ -1475,9 +1475,9 @@ impl<'src> Parser<'src> {
     /// `global` (no dotted tail) is an error (FCS FS0010), never a pattern name;
     /// a bare `_` is the wildcard.
     ///
-    /// The `_.`-rooted form is accepted at every language version; the pinned
-    /// FCS rejects it below F# 4.7, a recorded leniency (`docs/parser-plan.md`,
-    /// "Known leniencies").
+    /// The `_.`-rooted form keeps the 4.7 tree at every language version;
+    /// below F# 4.7 FCS rejects it, and the version gate reports the same
+    /// error (`docs/fcs-divergences.md`).
     pub(super) fn pat_head_has_dotted_tail(&self) -> bool {
         matches!(
             self.next_non_trivia_filtered_after_pos(),

@@ -2120,7 +2120,9 @@ impl<'src> Parser<'src> {
     /// left unconsumed (the caller's trailing-body handling skips it) rather than
     /// parsed as impl-style `with member … = …` definitions. The impl form
     /// (`sig = false`, `SynMemberDefn.Interface`) keeps the optional `with`.
-    pub(super) fn parse_interface_member(&mut self, sig: bool) {
+    ///
+    /// Returns whether the interface had a `with` block.
+    pub(super) fn parse_interface_member(&mut self, sig: bool) -> bool {
         self.builder.start_node(SyntaxKind::INTERFACE_IMPL);
         // The relabelled `interface` keyword (the `OWITH`/`OffsideLet` pattern):
         // the virtual carries the keyword's span, and the raw `Token::Interface`
@@ -2185,8 +2187,11 @@ impl<'src> Parser<'src> {
             // valid-looking empty implementation. (Type/exception augmentations
             // pass `true`, since an empty augmentation *is* FCS-valid.)
             self.parse_with_augmentation_members(false, false);
+            self.builder.finish_node(); // INTERFACE_IMPL
+            return true;
         }
         self.builder.finish_node(); // INTERFACE_IMPL
+        false
     }
 
     /// Attempt to parse one top-level declaration. Returns `false` if the

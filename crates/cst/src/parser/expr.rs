@@ -1436,10 +1436,9 @@ impl<'src> Parser<'src> {
             // emits the wildcard node. *Not* in `raw_starts_atomic_expr` /
             // `peek_starts_app_arg`, so `f * x` stays infix multiplication (the
             // wildcard only fires at a fresh range-expression head, never after
-            // an operand). FCS rejects a bare top-level `let r = *` on a layout
-            // offside rule we don't replicate — we accept it as a lossless
-            // `IndexRange(None, None)` (a lenient, no-wrong-tree divergence; see
-            // the parser-plan Known leniencies).
+            // an operand). A bare head `let r = *` is offside for FCS, and we
+            // report the same offside error
+            // (`bare_head_wildcard_flags_offside_at_eof`).
             Some((Ok(FilteredToken::Raw(Token::Op("*"))), _)) => true,
             // `^expr` — the from-end index/slice prefix (FCS's `minusExpr:
             // INFIX_AT_HAT_OP minusExpr`, `SynExpr.IndexFromEnd`). A
