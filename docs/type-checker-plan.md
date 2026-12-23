@@ -8,7 +8,7 @@
 > and of the hard piles the census singled out, **overload resolution** has
 > landed through OV-7 + OV-9 — OV-8 (betterness) is the only outstanding overload
 > slice. Remaining Phase 3 work is the rest of the hard pile: extension members,
-> generics/static/indexer/unit-return coverage, inherited dot-completion, SRTP,
+> generics/static/indexer/unit-return coverage, SRTP,
 > computation expressions, units of measure, and the interface walk's optional
 > IW-3 tail (re-declaration hiding, qualified-path precision).
 > Phase 4 type-error diagnostics have not started, except for the separate
@@ -444,7 +444,8 @@ in [`sema-phase3-impl-plan.md`](sema-phase3-impl-plan.md)):
   annotation types as that type's `Ty::Project`.
 - **3.x-inh** (#735) — member inheritance: a base-chain walk lets inherited fields,
   properties, and single-candidate methods type and resolve to their declaring base
-  entity. Dot-completion remains exact-entity-only (no inherited members).
+  entity. Dot-completion offers inherited members too (#25), from the nearest
+  level declaring each name, where the chain is wholly known.
 
 **Outstanding — the F# inference hard piles**, each optional and
 `Deferred`-on-failure, in the priority the census dictates.
@@ -468,11 +469,10 @@ in [`sema-phase3-impl-plan.md`](sema-phase3-impl-plan.md)):
   gap the complete method group needed for an interface receiver. Class/struct
   receivers are unchanged — FCS does not walk their interfaces
   (`followInterfaces=false`). The optional **IW-3** tail (re-declaration hiding,
-  `qualified_path_occupied` precision, inherited dot-completion for interfaces)
-  stays deferred, data-gated.
+  `qualified_path_occupied` precision) stays deferred, data-gated; inherited
+  dot-completion for interfaces has landed (#25).
 - **Still deferred:** **extension members** (out of scope for all of 3.3),
-  generics / indexers / statics on the member wakes, **inherited dot-completion**,
-  and **SRTP** (`^T` member
+  generics / indexers / statics on the member wakes, and **SRTP** (`^T` member
   constraints) / **computation-expression desugaring** / **units of measure** —
   SRTP and units until the oracle shows a corpus that needs them; CE desugaring
   has been pulled forward (issue #30) and now has its own sub-plan,
