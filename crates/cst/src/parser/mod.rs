@@ -43,8 +43,11 @@ use std::ops::{Range, RangeInclusive};
 use crate::directives::{PreprocError, Preprocessed, TriviaToken};
 use crate::language_version::{FcsEffect, LanguageFeature, LanguageVersion};
 use crate::lexer::{LexError, Token, TokenKind};
+#[cfg(test)]
+use crate::lexfilter::filter_collect;
 use crate::lexfilter::{
-    ContextPush, FilteredToken, OffsideDiagnostic, OffsideSeverity, Virtual, filter_collect,
+    ContextPush, FilteredToken, Layout, OffsideDiagnostic, OffsideSeverity, Virtual,
+    filter_collect_as,
 };
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
@@ -505,6 +508,99 @@ pub fn parse_with_options(source: &str, opts: ParseOptions<'_>) -> Parse {
     parse_inner(source, opts.symbols, opts.file_kind, opts.lang)
 }
 
+/// The two readings of an implementation file or script, from
+/// [`readings`].
+#[doc(hidden)]
+pub struct Readings {
+    /// Today's parse, which [`parse_with_options`] returns.
+    pub recovering: Parse,
+    /// The accepting reading's parse, when it is clean: it read the whole
+    /// file with no production error, no lexer or directive error, no FS0058
+    /// error, nothing FCS's nested-declaration check objects to at any
+    /// version, and within the depth and height limits.
+    pub accepting: Option<Parse>,
+    /// Whether the accepting reading is wanted: the recovering one has a
+    /// production error, and either refused a definition for want of a
+    /// separator or reached a decision the lex filter's two layouts take
+    /// differently.
+    pub wanted: bool,
+}
+
+impl Readings {
+    /// The accepting reading's parse when it wins: it is clean, and it was
+    /// wanted. A file today's reading parses cleanly never wants it.
+    pub fn win(&self) -> Option<&Parse> {
+        self.accepting.as_ref().filter(|_| self.wanted)
+    }
+}
+
+/// Both readings of the implementation file or script `source` at `lang`,
+/// with no preprocessor symbols: today's ([`Reading::Recovering`]) and the
+/// accepting one ([`Reading::Accepting`]), which reads by FCS's rules for a
+/// definition after a definition (#557) and is graded against FCS. Nothing in
+/// the product calls it.
+#[doc(hidden)]
+pub fn readings(source: &str, lang: LanguageVersion) -> Readings {
+    #[cfg(feature = "accessor-trace")]
+    return crate::syntax::accessor_trace::outside_audit(|| readings_of(source, lang));
+    #[cfg(not(feature = "accessor-trace"))]
+    readings_of(source, lang)
+}
+
+/// [`readings`]' work.
+fn readings_of(source: &str, lang: LanguageVersion) -> Readings {
+    let symbols = HashSet::new();
+    let read = |reading| {
+        let Lexed { raw_tokens, found } = lex_source(source, &symbols, lang);
+        let outcome = read_tokens(
+            source,
+            raw_tokens,
+            FileKind::Impl,
+            lang,
+            TREE_HEIGHT_STOP,
+            reading,
+        );
+        (found, outcome)
+    };
+    let (found, recovering) = read(Reading::Recovering);
+    let wanted = !recovering.parser.errors.is_empty()
+        && (recovering.parser.refused_unseparated_definition || recovering.layouts_differ);
+    let recovering = assemble(source, lang, found, recovering);
+    let (found, accepting) = read(Reading::Accepting);
+    let clean = found.directive_errors.is_empty()
+        && found.tab_errors.is_empty()
+        && found.operator_char_errors.is_empty()
+        && found.colon_directive_errors.is_empty()
+        && found.malformed_numeric_errors.is_empty()
+        && accepting.parser.errors.is_empty()
+        && !accepting.parser.depth_limit_hit
+        && !accepting.invalid_decl_in_type_defn
+        && accepting
+            .offside_diagnostics
+            .iter()
+            .all(|d| d.severity != OffsideSeverity::Error);
+    Readings {
+        recovering,
+        accepting: clean.then(|| assemble(source, lang, found, accepting)),
+        wanted,
+    }
+}
+
+/// Which rules a parse reads a file by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Today's, which every parse uses: the lex filter's
+    /// [`Layout::Recovering`], and a declaration loop that refuses a
+    /// declaration not after a separator or a directive.
+    Recovering,
+    /// FCS's for a definition after a definition (#557): the lex filter's
+    /// [`Layout::Fcs`], and a declaration loop that lets a definition or a
+    /// directive follow a definition or a directive at its body's top level
+    /// with no separator (see [`decls::Boundary`]). Only [`readings`] uses it,
+    /// and its tree counts only if it read the file without an error.
+    Accepting,
+}
+
 /// Whether `source`'s tree and its [`DiagnosticClass::Recovery`] diagnostics
 /// are the same at every [`LanguageVersion`], [`LanguageVersion::MIN`] to
 /// [`LanguageVersion::MAX`]: [`diagnostics_are_invariant_over`] the whole
@@ -681,7 +777,14 @@ fn parse_tree(
     initial_stop: usize,
 ) -> Parse {
     let Lexed { raw_tokens, found } = lex_source(source, symbols, lang);
-    let reading = read_tokens(source, raw_tokens, file_kind, lang, initial_stop);
+    let reading = read_tokens(
+        source,
+        raw_tokens,
+        file_kind,
+        lang,
+        initial_stop,
+        Reading::Recovering,
+    );
     assemble(source, lang, found, reading)
 }
 
@@ -821,22 +924,31 @@ struct ReadOutcome<'src> {
     filter_gates: Vec<ParseDiagnostic>,
     /// [`crate::lexfilter::FilterRun::shape_depends_on_language_version`].
     shape_depends_on_language_version: bool,
+    /// [`crate::lexfilter::FilterRun::layouts_differ`].
+    layouts_differ: bool,
+    /// [`crate::lexfilter::FilterRun::invalid_decl_in_type_defn`].
+    invalid_decl_in_type_defn: bool,
 }
 
 /// The second step of [`parse_tree`]: read `raw_tokens` through the lex
-/// filter, the sign fold and the parser.
+/// filter, the sign fold and the parser, by the rules of `reading`.
 fn read_tokens<'src>(
     source: &'src str,
     raw_tokens: RawTokens<'src>,
     file_kind: FileKind,
     lang: LanguageVersion,
     initial_stop: usize,
+    reading: Reading,
 ) -> ReadOutcome<'src> {
     // The active-branch real tokens are the substream LexFilter and the
     // productions consume. Directive / inactive-code trivia are not active
     // code, so they are dropped here; the parser still emits them from
     // `raw_tokens` for losslessness.
-    let filter_run = filter_collect(&raw_tokens, lang);
+    let layout = match reading {
+        Reading::Recovering => Layout::Recovering,
+        Reading::Accepting => Layout::Fcs,
+    };
+    let filter_run = filter_collect_as(&raw_tokens, lang, layout);
     let mut filtered_tokens = filter_run.tokens;
     let offside_diagnostics: Vec<OffsideDiagnostic> = filter_run.diagnostics;
     // Fold an adjacent `+`/`-` into the following numeric literal, mirroring
@@ -864,6 +976,7 @@ fn read_tokens<'src>(
 
     let mut parser = Parser::new(source, raw_tokens, filtered_tokens);
     parser.tree_height_stop = initial_stop;
+    parser.reading = reading;
     // The parse stops once the tree would reach `tree_height_stop`, but that
     // measure can only count the ancestors already open, and only at a safe
     // point: a production that wraps finished children under a node it opens
@@ -899,6 +1012,8 @@ fn read_tokens<'src>(
         offside_diagnostics,
         filter_gates,
         shape_depends_on_language_version: filter_run.shape_depends_on_language_version,
+        layouts_differ: filter_run.layouts_differ,
+        invalid_decl_in_type_defn: filter_run.invalid_decl_in_type_defn,
     }
 }
 
@@ -930,6 +1045,8 @@ fn assemble(
         offside_diagnostics,
         filter_gates,
         shape_depends_on_language_version,
+        layouts_differ: _,
+        invalid_decl_in_type_defn: _,
     } = reading;
     let shape_depends_on_language_version =
         shape_depends_on_language_version || extended_openers_present;
@@ -1629,6 +1746,11 @@ struct Parser<'src> {
     /// on a parse [`parse_inner`] redoes because its tree came out taller than
     /// [`MAX_TREE_HEIGHT`].
     tree_height_stop: usize,
+    /// The rules this parse reads by.
+    reading: Reading,
+    /// Whether the declaration loop refused a definition or a directive for
+    /// want of a separator before it.
+    refused_unseparated_definition: bool,
 }
 
 /// Maximum nesting depth of the recursive-descent productions (expression /

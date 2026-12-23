@@ -50,6 +50,7 @@ fn check_cells(cells: impl IntoIterator<Item = (String, Want)>, diverging: &[&st
             std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
             crate::common::fcs_ast_batch(tmp.path())
         };
+        crate::common::assert_accepting_reading_agrees(&src, &json);
         let parse = borzoi_cst::parser::parse(&src);
         let verdict = grade(&parse, &Default::default(), &json, &src);
         if let Some(i) = unused.iter().position(|a| *a == src) {
@@ -238,6 +239,7 @@ fn check_members_survive(sources: &[String]) -> Vec<String> {
             std::io::Write::write_all(&mut tmp, src.as_bytes()).expect("write source");
             crate::common::fcs_ast_batch(tmp.path())
         };
+        crate::common::assert_accepting_reading_agrees(src, &json);
         let parse = borzoi_cst::parser::parse(src);
         let count = |f: &dyn Fn() -> NormalisedRoot| {
             crate::common::catch_unwind_silent(std::panic::AssertUnwindSafe(f))

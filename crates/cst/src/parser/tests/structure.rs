@@ -8835,3 +8835,105 @@ fn an_expression_below_the_body_s_block_depth_is_a_declaration() {
     );
     assert_lossless(src, &parse);
 }
+
+/// The accepting reading of `src` at the default version, which must win.
+fn accepting_win(src: &str) -> Parse {
+    let readings = readings(src, LanguageVersion::DEFAULT);
+    assert!(
+        !readings.recovering.errors.is_empty(),
+        "{src:?} parses today: {}",
+        debug_tree(&readings.recovering.root)
+    );
+    assert!(
+        readings.wanted,
+        "{src:?}: the accepting reading is not wanted"
+    );
+    assert!(
+        readings.win().is_some(),
+        "{src:?}: the accepting reading does not win"
+    );
+    let accepting = readings.accepting.expect("a win");
+    assert!(accepting.errors.is_empty(), "{:?}", accepting.errors);
+    assert_lossless(src, &accepting);
+    accepting
+}
+
+/// A definition after a definition with no separator, where the lex filter
+/// gives none (the `type` is deeper than the `open`): FCS's `moduleDefns`
+/// takes it, and so does the accepting reading, with an `open` and a type
+/// definition in the namespace. Today's reading reports "unexpected token".
+#[test]
+fn the_accepting_reading_takes_a_type_after_an_open_with_no_separator() {
+    let src = "namespace N\nopen System\n    type T = int\n";
+    assert!(
+        parse(src)
+            .errors
+            .iter()
+            .any(|e| e.message == "unexpected token")
+    );
+    let accepting = accepting_win(src);
+    use crate::syntax::{AstNode, ImplFile, ModuleDecl};
+    let file = ImplFile::cast(accepting.root.clone()).expect("an IMPL_FILE");
+    let namespaces: Vec<_> = file.modules().collect();
+    let [n] = namespaces.as_slice() else {
+        panic!("{}", debug_tree(&accepting.root));
+    };
+    let decls: Vec<ModuleDecl> = n.decls().collect();
+    assert!(
+        matches!(
+            decls.as_slice(),
+            [ModuleDecl::Open(_), ModuleDecl::Types(_)]
+        ),
+        "{}",
+        debug_tree(&accepting.root)
+    );
+}
+
+/// #556's and #558's sources, which FCS accepts.
+#[test]
+fn the_accepting_reading_takes_the_issues_layouts() {
+    for src in [
+        "namespace N\nopen System\n [<AutoOpen>]\nmodule M =\n    let x = 1\n",
+        "module M\ntype A = int\n let f = 1\n",
+        "module M\nmodule N =\n     let a = 1\n    let b = 2\n",
+    ] {
+        accepting_win(src);
+    }
+}
+
+/// Files FCS rejects, which the accepting reading must not take: a `let`
+/// offside of an open non-block `let` (FS0058); an expression straight after
+/// a directive; a `let … in` expression after a definition with no
+/// separator; and a nested `open` inside a type, which FCS rejects from
+/// F# 10 and the accepting reading declines at every version.
+#[test]
+fn the_accepting_reading_declines_what_fcs_rejects() {
+    for src in [
+        "module M\ntype T = int\n let x = 1\nlet z = 0\n",
+        "module M\nopen System\n    type T = int\n#I \"/tmp\" ()\n",
+        "open System\n let x = 1 in ()\n",
+        "module M\nopen System [<Literal>] let L = 1 in\n",
+        "type m [<A>] type T = int\n",
+        "type m\n [<A>] let x = 1\n",
+    ] {
+        let readings = readings(src, LanguageVersion::DEFAULT);
+        assert!(readings.win().is_none(), "{src:?}");
+    }
+    let src = "module M\ntype T = int\n open System\n";
+    for lang in LanguageVersion::NUMBERED
+        .into_iter()
+        .chain([LanguageVersion::Preview])
+    {
+        let readings = readings(src, lang);
+        assert!(readings.win().is_none(), "{src:?} at {lang}");
+    }
+}
+
+/// A clean file, and one whose error has nothing to do with a separator, do
+/// not want the accepting reading.
+#[test]
+fn the_accepting_reading_is_wanted_only_after_a_refusal() {
+    for src in ["let x = 1\nlet y = 2\n", "let x = )\n"] {
+        assert!(!readings(src, LanguageVersion::DEFAULT).wanted, "{src:?}");
+    }
+}

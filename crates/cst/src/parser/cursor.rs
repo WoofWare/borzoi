@@ -41,6 +41,8 @@ impl<'src> Parser<'src> {
             depth_limit_hit: false,
             depth_limit_span: None,
             tree_height_stop: TREE_HEIGHT_STOP,
+            reading: Reading::Recovering,
+            refused_unseparated_definition: false,
         }
     }
 
@@ -53,6 +55,7 @@ impl<'src> Parser<'src> {
         self.builder.discard();
         Self {
             tree_height_stop: stop,
+            reading: self.reading,
             ..Self::new(self.source, self.raw_tokens, self.filtered.into_tokens())
         }
     }

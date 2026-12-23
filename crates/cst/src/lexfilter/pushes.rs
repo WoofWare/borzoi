@@ -210,17 +210,20 @@ impl<'a> Filter<'a> {
     /// `type`/`module`/`exception`/`open`: when the keyword is inappropriately nested
     /// inside a type definition, record the FS0058 error (`errorR` in FCS —
     /// recoverable, so the token/context flow is unchanged; only the diagnostic
-    /// is added). Gated on the F# 10 `ErrorOnInvalidDeclsInTypeDefinitions`
-    /// feature.
+    /// is added). The diagnostic is gated on the F# 10
+    /// `ErrorOnInvalidDeclsInTypeDefinitions` feature; that the check would
+    /// fire is recorded at every version
+    /// ([`super::FilterRun::invalid_decl_in_type_defn`]).
     pub(super) fn check_invalid_decl_in_type_defn(
         &mut self,
         keyword: NestedDeclKeyword,
         tok: &TokenTup,
     ) {
-        if !self.reports_invalid_decls_in_type {
-            return;
-        }
         if is_invalid_decl_in_type_defn(&self.offside_stack, &self.nesting_marks, tok.start) {
+            self.invalid_decl_in_type_defn = true;
+            if !self.reports_invalid_decls_in_type {
+                return;
+            }
             self.diagnostics.push(OffsideDiagnostic {
                 message: keyword.message().to_string(),
                 span: tok.span.range(),
