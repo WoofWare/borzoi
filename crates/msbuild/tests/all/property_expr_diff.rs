@@ -1223,6 +1223,8 @@ fn tfm_intrinsic_sweep() {
         "48000",
         "10",
         "100",
+        "50000",
+        "81234",
         "2147483647.0",
         "2147483648.0",
         "99999999999.0",
@@ -1315,6 +1317,114 @@ fn tfm_intrinsic_sweep() {
         );
     }
     assert!(exact >= 200, "too few committed cases: {exact}");
+}
+
+/// Arguments at the edges of what the path, version and string functions read:
+/// empty, blank and padded, separators of both kinds at each end and doubled,
+/// `.` and `..`, a drive, an extension, escapes, a list, outside ASCII, a number.
+const EDGE_ARGUMENTS: &[&str] = &[
+    "", "a", "/a", "\\a", "/", "\\", "a/", "a\\", "a/b", "a\\b", "//a", "\\\\a", "/a//b", "..",
+    "../a", "..\\a", ".", "./a", "a/..", "a/../..", "/..", " a", "a ", " ", "C:\\a", "C:/a", "~",
+    "a.b.c", ".a", "a.", "%2fa", "%5ca", "a%3bb", "a;b", "é", "-1", "1.2", "true",
+];
+
+/// Every modelled function of one or two strings over every argument, and every
+/// member of a string over every receiver, from [`EDGE_ARGUMENTS`]: what we
+/// commit is MSBuild's. The functions that look for files are
+/// `fsproj_file_above_diff`'s, and `Exists`'s `condition_diff`'s.
+#[test]
+fn functions_over_edge_arguments_are_msbuilds() {
+    const ONE: &[&str] = &[
+        "[MSBuild]::EnsureTrailingSlash",
+        "[MSBuild]::NormalizePath",
+        "[MSBuild]::NormalizeDirectory",
+        "[System.IO.Path]::GetFileName",
+        "[System.IO.Path]::GetDirectoryName",
+        "[System.IO.Path]::IsPathRooted",
+        "[System.IO.Path]::GetFileNameWithoutExtension",
+        "[System.String]::IsNullOrEmpty",
+        "[System.String]::IsNullOrWhiteSpace",
+        "[System.Version]::Parse",
+        "[MSBuild]::IsOSPlatform",
+        "[MSBuild]::AreFeaturesEnabled",
+    ];
+    const TWO: &[&str] = &[
+        "[MSBuild]::NormalizePath",
+        "[MSBuild]::NormalizeDirectory",
+        "[System.IO.Path]::Combine",
+        "[MSBuild]::ValueOrDefault",
+        "[MSBuild]::VersionEquals",
+        "[MSBuild]::VersionLessThan",
+    ];
+    const MEMBERS: &[&str] = &[
+        ".Trim()",
+        ".TrimEnd('/')",
+        ".TrimEnd('\\')",
+        ".TrimStart('a')",
+        ".TrimStart('/')",
+        ".Length",
+        ".Substring(1)",
+        ".Substring(0,1)",
+        ".Split('/')[0]",
+        ".Split('/')[1]",
+        ".Split('\\')[0]",
+        ".StartsWith('a')",
+        ".StartsWith('/')",
+        ".StartsWith('')",
+        ".EndsWith('/')",
+        ".EndsWith('b')",
+        ".Contains('/')",
+        ".Contains('\\')",
+        ".Contains('')",
+        ".Replace('/','x')",
+        ".Replace('a','')",
+        ".ToUpper()",
+        ".ToLowerInvariant()",
+        ".IndexOf('/')",
+        "[0]",
+        "[1]",
+        ".ToString()",
+    ];
+    let one = ONE.iter().flat_map(|function| {
+        EDGE_ARGUMENTS
+            .iter()
+            .map(move |a| format!("$({function}('{a}'))"))
+    });
+    let two = TWO.iter().flat_map(|function| {
+        EDGE_ARGUMENTS.iter().flat_map(move |a| {
+            EDGE_ARGUMENTS
+                .iter()
+                .map(move |b| format!("$({function}('{a}', '{b}'))"))
+        })
+    });
+    let members = MEMBERS.iter().flat_map(|member| {
+        EDGE_ARGUMENTS
+            .iter()
+            .map(move |a| format!("$([MSBuild]::ValueOrDefault('{a}', ''){member})"))
+    });
+    let mut oracle = Oracle::spawn();
+    let mut exact = 0usize;
+    let mut violations = Vec::new();
+    for call in one.chain(two).chain(members) {
+        let Some(committed) = ours(&call, &[]) else {
+            continue;
+        };
+        exact += 1;
+        let theirs = oracle.expand(&format!("|{call}|"), &[]);
+        if theirs.as_deref() != Some(format!("|{committed}|").as_str()) {
+            violations.push(format!(
+                "{call}: we commit {committed:?}, MSBuild gives {theirs:?}"
+            ));
+        }
+    }
+    eprintln!("functions over edge arguments: {exact} exact");
+    assert!(
+        violations.is_empty(),
+        "{} of {exact} wrong:\n{}",
+        violations.len(),
+        violations[..violations.len().min(40)].join("\n")
+    );
+    assert!(exact >= 3000, "{exact}");
 }
 
 /// `[System.IO.Path]::GetFileNameWithoutExtension` over every string of up to

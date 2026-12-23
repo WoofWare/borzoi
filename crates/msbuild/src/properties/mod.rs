@@ -1179,6 +1179,11 @@ fn get_path_of_file_above(observer: &Observer, file: &str, start: &str) -> Optio
 /// relative (GetFullPath would resolve it against the MSBuild process
 /// working directory) or names a Windows drive on a unix host.
 fn normalize_path(parts: &[String]) -> Option<String> {
+    // Nor does a backslash root a part on Unix (`\a` joins what comes before
+    // it, a separator between them), where [`combine_path`] reads it as one.
+    if !cfg!(windows) && parts.iter().any(|part| part.starts_with('\\')) {
+        return None;
+    }
     let combined = combine_path(parts)?;
     // A backslash is a name character to `Path.GetFullPath` on Unix, which
     // resolves `.` and `..` and collapses separators with `a\b` still one
@@ -1370,10 +1375,12 @@ fn infer_target_framework_identifier(tfm: &str) -> Option<&'static str> {
             parse_dotted_version(suffix).map(|_| ".NETCoreApp")
         } else if parse_compact_netcoreapp_version(suffix).is_some() {
             Some(".NETCoreApp")
-        } else if suffix.bytes().all(|b| b.is_ascii_digit()) {
+        } else if parse_compact_version(suffix).is_some() {
             // A compact .NET Framework version, as `GetTargetFrameworkVersion`
             // reads it. NuGet gives any other suffix (`net47\n2`) up as
-            // `Unsupported`.
+            // `Unsupported`, but for one of more digits than a version has
+            // components, which it reads (`net50000` is .NETCoreApp) and we
+            // do not.
             Some(".NETFramework")
         } else {
             None
