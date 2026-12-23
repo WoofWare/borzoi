@@ -6,6 +6,7 @@ src/Compiler/Utilities/RidHelpers.fs	same
 src/Compiler/Utilities/XmlAdapters.fs	same
 src/Compiler/Utilities/ildiag.fs	same
 src/Compiler/Utilities/rational.fs	same
+src/FSharp.Compiler.LanguageServer/FSharpLanguageServerConfig.fs	same
 src/Microsoft.FSharp.Compiler/Program.fs	same
 tests/EndToEndBuildTests/BasicProvider/BasicProvider.Tests/Program.fs	same
 tests/EndToEndBuildTests/ComboProvider/ComboProvider.Tests/Program.fs	same
@@ -86,6 +87,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBinding
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/RecursiveBindingGroup.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/staticMembers-DU.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/staticMembers-Records.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/MethodOverloadUnambiguous.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/AutoOpen01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/AutoOpen03.fs	same
@@ -213,8 +216,10 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/Generalizat
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/AutoOpen/Module01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/AutoOpen/type_abbreviation01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/Misc/RecordInference01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/Misc/recordlabels.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnDiscriminatedUnion.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecord.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecordVsUnion2.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnUnionWithCaseOfSameName.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveValueDeclarations01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/CheckWarningsWhenVariablesInstantiatedToInt.fs	same

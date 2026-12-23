@@ -271,7 +271,7 @@ fn every_generated_tree_round_trips() {
 /// constructs share a reason.
 #[test]
 fn a_dropped_type_definition_is_counted_under_its_construct() {
-    let table: [(&str, &[&str]); 23] = [
+    let table: [(&str, &[&str]); 27] = [
         (
             "type extension",
             &[
@@ -283,8 +283,6 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
         (
             "type member: static",
             &[
-                "type T =\n    { X : int }\n    static member A = 1\n",
-                "type T =\n    | X\n    static member A () = 1\n    member _.B = 1\n",
                 "type T =\n    static member A = 1\n",
                 "type T =\n    abstract A : int\n    static member B = 1\n",
             ],
@@ -294,7 +292,24 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
             &[
                 "type T =\n    { X : int }\n    member _.A = 1\n",
                 "type T =\n    | X\n    member _.A = 1\n    static member B () = 1\n",
+                "type T =\n    | X\n    static member A () = 1\n    member _.B = 1\n",
             ],
+        ),
+        (
+            "static member: inline",
+            &["type T =\n    { X : int }\n    static member inline A () = 1\n"],
+        ),
+        (
+            "static member: access",
+            &["type T =\n    | X\n    static member private A = 1\n"],
+        ),
+        (
+            "static member: type parameters",
+            &["type T =\n    { X : int }\n    static member A<'a> (x : 'a) = x\n"],
+        ),
+        (
+            "static member: named by an operator",
+            &["type T =\n    { X : int }\n    static member (+) (a : T, b : T) = a\n"],
         ),
         (
             "type member: override",

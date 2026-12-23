@@ -34,8 +34,8 @@ use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, Typar
 use crate::tree::{
     Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings, ListBody,
-    MatchClause, ModuleDecl, NamespaceName, NestedModule, Pat, Range, Stmt, Type, TypeDefn,
-    TypeRepr, UnionField, UseName, needs_parentheses,
+    MatchClause, Member, ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range, Stmt,
+    Type, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -151,7 +151,7 @@ impl Printer {
                     } else {
                         self.out.push_str("type");
                     }
-                    self.type_defn(defn);
+                    self.type_defn(defn, depth);
                 }
             }
             ModuleDecl::Exception(exn) => {
@@ -276,7 +276,11 @@ impl Printer {
         }
     }
 
-    fn type_defn<V: Version>(&mut self, d: &TypeDefn<V>) {
+    /// A definition after its `type`/`and` keyword. Its members, if it has
+    /// any, are on lines of their own between `with` and `end`: without them,
+    /// F# places a member by the column of the definition's first field or
+    /// case (FS0010).
+    fn type_defn<V: Version>(&mut self, d: &TypeDefn<V>, depth: usize) {
         self.attributes(d.attributes());
         self.access(d.access());
         self.out.push(' ');
@@ -294,7 +298,7 @@ impl Printer {
         self.out.push_str(" = ");
         match d.repr() {
             TypeRepr::Abbrev(ty) => self.ty(ty),
-            TypeRepr::Record(fields) => {
+            TypeRepr::Record { fields, .. } => {
                 self.out.push_str("{ ");
                 for (i, f) in fields.as_slice().iter().enumerate() {
                     if i > 0 {
@@ -309,7 +313,7 @@ impl Printer {
                 }
                 self.out.push_str(" }");
             }
-            TypeRepr::Union(cases) => {
+            TypeRepr::Union { cases, .. } => {
                 for (i, case) in cases.as_slice().iter().enumerate() {
                     if i > 0 {
                         self.out.push(' ');
@@ -317,6 +321,52 @@ impl Printer {
                     self.out.push_str("| ");
                     self.case(case.name().ident(), case.fields());
                 }
+            }
+        }
+        if !d.repr().members().is_empty() {
+            self.out.push('\n');
+            self.indent(depth + 1);
+            self.out.push_str("with\n");
+            for member in d.repr().members() {
+                self.indent(depth + 2);
+                self.member(member);
+                self.out.push('\n');
+            }
+            self.indent(depth + 1);
+            self.out.push_str("end");
+        }
+    }
+
+    fn member<V: Version>(&mut self, member: &Member<V>) {
+        let Member::Static(m) = member;
+        if !m.attributes.is_empty() {
+            self.attribute_list(&m.attributes);
+            self.out.push(' ');
+        }
+        self.out.push_str("static member ");
+        self.ident(&m.name);
+        for group in m.params.groups() {
+            self.out.push(' ');
+            self.param_group(group);
+        }
+        if let Some(ty) = &m.return_type {
+            self.out.push_str(" : ");
+            self.ty(ty);
+        }
+        self.out.push_str(" = ");
+        self.expr(&m.body);
+    }
+
+    /// A group of a member's parameters. The outermost parentheses are the
+    /// argument list's and each argument has its own, so that a tuple alone,
+    /// `((a, b))`, is one argument, and `(())` one of type `unit`.
+    fn param_group<V: Version>(&mut self, group: &ParamGroup<V>) {
+        match group {
+            ParamGroup::Unit => self.out.push_str("()"),
+            ParamGroup::Args(args) => {
+                self.out.push('(');
+                self.separated(args.as_slice(), ", ", Self::pat);
+                self.out.push(')');
             }
         }
     }

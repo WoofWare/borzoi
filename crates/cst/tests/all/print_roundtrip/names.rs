@@ -8,8 +8,8 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Const, ExceptionDefn, ForDirection, ModuleBody, RecordField, Type, TypeRepr, UnionCase,
-    UnionField,
+    Const, ExceptionDefn, ForDirection, Member, MemberParams, ModuleBody, ParamGroup, RecordField,
+    StaticMember, Type, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -223,14 +223,17 @@ fn name_positions(id: &Ident) -> ImplFile {
                 None,
                 entity.clone(),
                 Vec::new(),
-                TypeRepr::Record(Vec1::new(
-                    RecordField {
-                        is_mutable: false,
-                        name: id.clone(),
-                        ty: ty.clone(),
-                    },
-                    Vec::new(),
-                )),
+                TypeRepr::Record {
+                    fields: Vec1::new(
+                        RecordField {
+                            is_mutable: false,
+                            name: id.clone(),
+                            ty: ty.clone(),
+                        },
+                        Vec::new(),
+                    ),
+                    members: Vec::new(),
+                },
             )
             .expect("a definition"),
             Vec::new(),
@@ -241,17 +244,20 @@ fn name_positions(id: &Ident) -> ImplFile {
                 None,
                 entity.clone(),
                 Vec::new(),
-                TypeRepr::Union(Vec1::new(
-                    UnionCase::new(
-                        case.clone(),
-                        vec![UnionField {
-                            name: Some(id.clone()),
-                            ty: ty.clone(),
-                        }],
-                    )
-                    .expect("a case"),
-                    Vec::new(),
-                )),
+                TypeRepr::Union {
+                    cases: Vec1::new(
+                        UnionCase::new(
+                            case.clone(),
+                            vec![UnionField {
+                                name: Some(id.clone()),
+                                ty: ty.clone(),
+                            }],
+                        )
+                        .expect("a case"),
+                        Vec::new(),
+                    ),
+                    members: Vec::new(),
+                },
             )
             .expect("a definition"),
             Vec::new(),
@@ -295,6 +301,53 @@ fn name_positions(id: &Ident) -> ImplFile {
             },
         )])),
     })
+}
+
+/// A file using `id` as a member's name, and as its parameter's and in its
+/// return type and body: a method of a record and a property of a union.
+fn member_positions(id: &Ident) -> ImplFile {
+    let own = Ident::new("Own of T").expect("an identifier");
+    let members = |params| {
+        vec![Member::Static(StaticMember {
+            attributes: Vec::new(),
+            name: id.clone(),
+            params,
+            return_type: Some(Type::Name(single(id))),
+            body: name(id),
+        })]
+    };
+    let one = ParamGroup::Args(Vec1::new(Pat::Name(single(id)), Vec::new()));
+    let method = MemberParams::new(vec![one]).expect("one parameter");
+    let record = TypeRepr::Record {
+        fields: Vec1::new(
+            RecordField {
+                is_mutable: false,
+                name: own,
+                ty: Type::Name(single(id)),
+            },
+            Vec::new(),
+        ),
+        members: members(method),
+    };
+    let case = UnionCaseName::new(Ident::new("Own").expect("an identifier")).expect("a case");
+    let union = TypeRepr::Union {
+        cases: Vec1::new(
+            UnionCase::new(case, Vec::new()).expect("a case"),
+            Vec::new(),
+        ),
+        members: members(MemberParams::none()),
+    };
+    let decls = [("T", record), ("U", union)]
+        .into_iter()
+        .map(|(name, repr)| {
+            let name = EntityName::new(Ident::new(name).expect("an identifier"))
+                .expect("an entity's name");
+            let defn =
+                TypeDefn::new(Vec::new(), None, name, Vec::new(), repr).expect("a definition");
+            ModuleDecl::Types(Vec1::new(defn, Vec::new()))
+        })
+        .collect();
+    ImplFile::AnonModule(super::one_list(decls))
 }
 
 /// A file using `t` as a type parameter and a type variable.
@@ -348,6 +401,11 @@ fn every_keyword_round_trips_in_every_name_position() {
             && let Err(e) = round_trips(&name_positions(&id))
         {
             why.push(format!("{w:?} as a name: {e}"));
+        }
+        if let Ok(id) = Ident::new(w)
+            && let Err(e) = round_trips(&member_positions(&id))
+        {
+            why.push(format!("{w:?} as a member's name: {e}"));
         }
         if let Ok(t) = TyparName::new(w)
             && let Err(e) = round_trips(&typar_positions(&t))

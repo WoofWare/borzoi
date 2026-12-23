@@ -56,7 +56,10 @@ fn section(name: &str) -> Namespace<DefaultVersion> {
         None,
         entity(name),
         Vec::new(),
-        TypeRepr::Union(cases),
+        TypeRepr::Union {
+            cases,
+            members: Vec::new(),
+        },
     )
     .expect("a definition");
     let decls = vec![ModuleDecl::Types(Vec1::new(defn, Vec::new()))];

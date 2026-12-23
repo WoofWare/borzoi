@@ -1304,14 +1304,16 @@ pub enum BindingHead<V: Version> {
 /// twice (FS0037), a `_` in a type (FS0715), a type parameter it does not
 /// declare (FS0039), and from F# 9 a union case named as a case's tester
 /// property (FS0023) or two cases with one tester (FS0438), so
-/// [`TypeDefn::new`] refuses them.
+/// [`TypeDefn::new`] refuses them. It does not check a name a member takes: F#
+/// reports one it refuses, and overloads a method by types the tree does not
+/// know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDefn<V: Version> {
     attributes: Vec<Attribute<V>>,
     access: Option<Access>,
     name: EntityName,
     typars: Vec<TyparName>,
-    repr: TypeRepr,
+    repr: TypeRepr<V>,
 }
 
 /// Why F#'s checker refuses a declaration a constructor was handed.
@@ -1401,7 +1403,7 @@ impl<V: Version> TypeDefn<V> {
         access: Option<Access>,
         name: EntityName,
         typars: Vec<TyparName>,
-        repr: TypeRepr,
+        repr: TypeRepr<V>,
     ) -> Result<Self, DeclRefusal> {
         if let Some(t) = first_duplicate(typars.iter()) {
             return Err(DeclRefusal::DuplicateTypar(t.clone()));
@@ -1420,7 +1422,7 @@ impl<V: Version> TypeDefn<V> {
                     return Err(DeclRefusal::UnusedTypar(t.clone()));
                 }
             }
-            TypeRepr::Record(fields) => {
+            TypeRepr::Record { fields, .. } => {
                 if fields.as_slice().iter().any(|f| f.ty.has_anon()) {
                     return Err(DeclRefusal::AnonymousType);
                 }
@@ -1428,7 +1430,7 @@ impl<V: Version> TypeDefn<V> {
                     return Err(DeclRefusal::DuplicateField(f.clone()));
                 }
             }
-            TypeRepr::Union(cases) => {
+            TypeRepr::Union { cases, .. } => {
                 let cases = cases.as_slice();
                 if let Some(c) = first_duplicate(cases.iter().map(|c| c.name.ident())) {
                     return Err(DeclRefusal::DuplicateCase(c.clone()));
@@ -1475,7 +1477,7 @@ impl<V: Version> TypeDefn<V> {
         &self.typars
     }
 
-    pub fn repr(&self) -> &TypeRepr {
+    pub fn repr(&self) -> &TypeRepr<V> {
         &self.repr
     }
 }
@@ -1486,34 +1488,129 @@ fn first_duplicate<'a, T: Eq + Hash + 'a>(items: impl Iterator<Item = &'a T>) ->
     items.into_iter().find(|item| !seen.insert(item))
 }
 
-/// What a type definition defines.
+/// What a type definition defines, with its members if F# takes any: an
+/// abbreviation has none.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TypeRepr {
+pub enum TypeRepr<V: Version> {
     /// `type T = int list`
     Abbrev(Type),
     /// `type T = { A : int }`
-    Record(Vec1<RecordField>),
+    Record {
+        fields: Vec1<RecordField>,
+        members: Vec<Member<V>>,
+    },
     /// `type T = | A of int | B`
-    Union(Vec1<UnionCase>),
+    Union {
+        cases: Vec1<UnionCase>,
+        members: Vec<Member<V>>,
+    },
 }
 
-impl TypeRepr {
-    /// The type variables the representation's types use.
+impl<V: Version> TypeRepr<V> {
+    /// The definition's members.
+    pub fn members(&self) -> &[Member<V>] {
+        match self {
+            TypeRepr::Abbrev(_) => &[],
+            TypeRepr::Record { members, .. } | TypeRepr::Union { members, .. } => members,
+        }
+    }
+
+    /// The type variables the definition must declare: those the fields',
+    /// cases' or abbreviated types use. F# makes one that only a member uses
+    /// the member's own.
     fn typars(&self) -> Vec<TyparName> {
         let mut used = Vec::new();
         match self {
             TypeRepr::Abbrev(ty) => ty.typars(&mut used),
-            TypeRepr::Record(fields) => fields
+            TypeRepr::Record { fields, .. } => fields
                 .as_slice()
                 .iter()
                 .for_each(|f| f.ty.typars(&mut used)),
-            TypeRepr::Union(cases) => cases
+            TypeRepr::Union { cases, .. } => cases
                 .as_slice()
                 .iter()
                 .flat_map(|c| &c.fields)
                 .for_each(|f| f.ty.typars(&mut used)),
         }
         used
+    }
+}
+
+/// A member of a type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Member<V: Version> {
+    /// `static member M … = e`
+    Static(StaticMember<V>),
+}
+
+/// `static member M (a, b) (c) : t = e`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticMember<V: Version> {
+    pub attributes: Vec<Attribute<V>>,
+    pub name: Ident,
+    pub params: MemberParams<V>,
+    /// The type written on the member. It is not [`Expr::Typed`] of the
+    /// body: the members of a type are checked together, and a use of this
+    /// one before F# has checked its body is checked against this type.
+    pub return_type: Option<Type>,
+    pub body: Expr<V>,
+}
+
+/// A member's parameters: curried groups, each a list of arguments. With none
+/// the member is a property, and with any a method.
+///
+/// How the arguments are grouped is part of what a member compiles to, so
+/// `M (a, b)`, `M ((a, b))` and `M (a) (b)` are three values here, where a
+/// function's parameters ([`Params`]) are only patterns.
+///
+/// They share one set of names, as a function's do ([`Params`]), and the tree
+/// refuses the same ones: a group is read as the tuple of its arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberParams<V: Version>(Vec<ParamGroup<V>>);
+
+/// One group of a member's parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParamGroup<V: Version> {
+    /// `()`. Alone it is no argument, and among others an argument of type
+    /// `unit`.
+    Unit,
+    /// `(a, b)`. An argument `()` is one of type `unit`, `(())`, and a tuple
+    /// alone is one argument, `((a, b))`.
+    Args(Vec1<Pat<V>>),
+}
+
+impl<V: Version> ParamGroup<V> {
+    /// The group's arguments.
+    pub fn args(&self) -> &[Pat<V>] {
+        match self {
+            ParamGroup::Unit => &[],
+            ParamGroup::Args(args) => args.as_slice(),
+        }
+    }
+}
+
+impl<V: Version> MemberParams<V> {
+    /// `groups`, or why not and `groups` back if FCS might refuse them
+    /// (`params_refusal`).
+    pub fn new(groups: Vec<ParamGroup<V>>) -> Result<Self, (PatRefusal, Vec<ParamGroup<V>>)> {
+        let args: Vec<&[Pat<V>]> = groups.iter().map(ParamGroup::args).collect();
+        match params_refusal(&args) {
+            Ok(()) => Ok(MemberParams(groups)),
+            Err(why) => Err((why, groups)),
+        }
+    }
+
+    /// No parameters: a property's.
+    pub fn none() -> Self {
+        MemberParams(Vec::new())
+    }
+
+    pub fn groups(&self) -> &[ParamGroup<V>] {
+        &self.0
+    }
+
+    pub fn into_groups(self) -> Vec<ParamGroup<V>> {
+        self.0
     }
 }
 
@@ -2835,8 +2932,10 @@ impl<V: Version> LinearPat<V> {
     }
 }
 
-/// Why FCS's checker may refuse a function's or a lambda's parameters `pats`,
-/// if it may: a name bound twice among them (FS0038), or an or-pattern whose
+/// Why FCS's checker may refuse the parameters `groups` of a function, a
+/// lambda or a member, if it may. A member's group of several arguments is one
+/// parameter, their tuple; every other group is one pattern, or none for `()`.
+/// FCS refuses a name bound twice among them (FS0038), or an or-pattern whose
 /// sides bind different names (FS0018). FCS's `TcSimplePats` binds the
 /// parameters' names into one set, as [`bound`] counts them, and reserves
 /// two more kinds of name:
@@ -2860,26 +2959,26 @@ impl<V: Version> LinearPat<V> {
 /// (#1445). Every or-pattern in a parameter is in such a match, where FCS
 /// reports FS0018 as [`bound`] says; so where the tree finds no name bound
 /// twice, it refuses as FCS does.
-fn params_refusal<V: Version>(pats: &[Pat<V>]) -> Result<(), PatRefusal> {
+fn params_refusal<V: Version>(groups: &[&[Pat<V>]]) -> Result<(), PatRefusal> {
     let mut spelled = Vec::new();
-    for p in pats {
+    for p in groups.iter().copied().flatten() {
         p.names(&mut spelled);
     }
     if spelled.iter().any(|n| is_generated_param_name(n.as_str())) {
         return Err(PatRefusal::BoundTwice);
     }
-    let Some((first, rest)) = pats.split_first() else {
+    let Some((first, rest)) = groups.split_first() else {
         return Ok(());
     };
-    let first = bound(first, Counted::Bound).map_err(|_| PatRefusal::BoundTwice)?;
     let mut spelled = Vec::new();
-    pats[0].names(&mut spelled);
+    first.iter().for_each(|p| p.names(&mut spelled));
+    let first = bound_apart(*first, Counted::Bound).map_err(|_| PatRefusal::BoundTwice)?;
     let reserved = Bound {
         names: spelled.into_iter().collect(),
         sides_differ: first.sides_differ,
     };
-    Bound::refusal(rest.iter().try_fold(reserved, |names, p| {
-        disjoint_union(names, bound(p, Counted::Bound)?)
+    Bound::refusal(rest.iter().try_fold(reserved, |names, group| {
+        disjoint_union(names, bound_apart(*group, Counted::Bound)?)
     }))
 }
 
@@ -2907,7 +3006,8 @@ impl<V: Version> Params<V> {
     /// `pats`, or why not and `pats` back if FCS might refuse them
     /// (`params_refusal`).
     pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, (PatRefusal, Vec1<Pat<V>>)> {
-        match params_refusal(pats.as_slice()) {
+        let each: Vec<&[Pat<V>]> = pats.as_slice().iter().map(std::slice::from_ref).collect();
+        match params_refusal(&each) {
             Ok(()) => Ok(Params(pats)),
             Err(why) => Err((why, pats)),
         }

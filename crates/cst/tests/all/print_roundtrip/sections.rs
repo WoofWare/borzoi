@@ -1049,7 +1049,8 @@ fn entities<V: Version>(
                         compiled,
                         is_exception: false,
                     });
-                    if let (TypeRepr::Union(cases), true) = (t.repr(), rules.a_union_case_is_a_type)
+                    if let (TypeRepr::Union { cases, .. }, true) =
+                        (t.repr(), rules.a_union_case_is_a_type)
                     {
                         out.extend(cases.as_slice().iter().map(|c| Entity::Type {
                             logical: c.name().as_str().to_owned(),
