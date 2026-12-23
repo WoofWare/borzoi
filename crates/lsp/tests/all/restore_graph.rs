@@ -128,9 +128,8 @@ enum Graphs {
 /// Obtain `project`'s spec down both routes, restoring under `env`, and
 /// require them to agree.
 fn both_routes(project: &Path, env: &SdkDiscoveryEnv) -> Result<Graphs, String> {
-    let root = dotnet_root();
-    let generated = restore_graph(project, &root, env, RestoreGraphSource::Generated);
-    let restored = restore_graph(project, &root, env, RestoreGraphSource::Restored);
+    let generated = restore_graph(project, env, RestoreGraphSource::Generated);
+    let restored = restore_graph(project, env, RestoreGraphSource::Restored);
     match (generated, restored) {
         (
             RestoreGraph::Written {

@@ -859,18 +859,11 @@ fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
     launcher_resolves(tree, &tree.root().join("dotnet"))
 }
 
-/// The launcher the LSP's own builds for a pick of the SDK directory `picked`
-/// start, on-demand restore's and the C# sidecar's: `dotnet` in the install
-/// root the pick lies in where that is a file, and otherwise the `dotnet` on
-/// `PATH` (`restore.rs`'s `offline_restore_command`, `semantic.rs`'s
-/// `dotnet_exe_for`).
-fn the_builds_launcher(picked: &Path) -> PathBuf {
-    let launcher = picked.ancestors().nth(2).unwrap().join("dotnet");
-    if host_fs::metadata(&launcher).is_ok_and(|meta| meta.is_file()) {
-        launcher
-    } else {
-        PathBuf::from("dotnet")
-    }
+/// The launcher the LSP's own builds start, on-demand restore's and the C#
+/// sidecar's, whatever the pick: the host root's, `install/dotnet`
+/// (`sdk_discovery::HostLauncher`).
+fn the_builds_launcher(tree: &Tree) -> PathBuf {
+    tree.root().join("dotnet")
 }
 
 /// [`the_launcher_resolves`], for the launcher `launcher` (a bare name is
@@ -999,21 +992,23 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             _ => {}
         }
         if *expected == OUTSIDE {
-            // The pick is `alt/sdk/10.0.600`, and a build of it starts
-            // `alt/dotnet`, the other install's launcher, under which
-            // `$host$` names the other install. Listed first, the other
-            // install runs its own SDK, not the pick; listed after `alt`, it
-            // runs the pick, which declines all the same: only the host
-            // root's picks commit (the over-decline is #1664's).
+            // The pick is `alt/sdk/10.0.600`, and a build starts the host
+            // root's launcher, which runs it: listed after an empty host, or
+            // before it. It declines all the same: only the host root's
+            // picks commit (the over-decline is #1664's).
             let alt = tree.alt(0);
-            let runs = match layout.global_json[0] {
-                GlobalJson::Paths => tree.other().join("sdk/11.0.100"),
-                GlobalJson::PathsHostLast => alt.join("sdk/10.0.600"),
-                other => panic!("{layout:?}: no expectation for {other:?}"),
-            };
+            assert!(
+                matches!(
+                    layout.global_json[0],
+                    GlobalJson::Paths | GlobalJson::PathsHostLast
+                ),
+                "{layout:?}: no expectation"
+            );
             assert_eq!(
-                launcher_resolves(&tree, &the_builds_launcher(&alt.join("sdk/10.0.600"))),
-                Ok(Some(host_fs::canonicalize(runs).unwrap())),
+                launcher_resolves(&tree, &the_builds_launcher(&tree)),
+                Ok(Some(
+                    host_fs::canonicalize(alt.join("sdk/10.0.600")).unwrap()
+                )),
                 "{layout:?}: a build of the pick in `alt`"
             );
         }
@@ -1073,7 +1068,7 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             committed.display()
         );
         assert_eq!(
-            launcher_resolves(&tree, &the_builds_launcher(&committed)),
+            launcher_resolves(&tree, &the_builds_launcher(&tree)),
             Ok(Some(host_fs::canonicalize(&committed).unwrap())),
             "{layout:?}: discovery committed to {}, which a build the LSP starts does not run",
             committed.display()
