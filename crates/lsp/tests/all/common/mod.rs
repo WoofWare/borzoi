@@ -1091,6 +1091,72 @@ impl SdkOracle {
         }
     }
 
+    /// The oracle's answer to one request, panicking on an oracle error.
+    fn ask(&mut self, request: &serde_json::Value) -> serde_json::Value {
+        let line = serde_json::to_string(request).expect("serialise request");
+        let response = self.child.request(&line);
+        let value: serde_json::Value =
+            serde_json::from_str(&response).expect("oracle response is JSON");
+        if let Some(err) = value.get("error") {
+            panic!("oracle errored on {line}: {err}");
+        }
+        value
+    }
+
+    /// MSBuild's evaluation of `xml`, written to and loaded as the file at
+    /// `path`, read back as the values of `names` (`""` for an unset one),
+    /// or `None` when MSBuild rejects the project (the `project` op).
+    pub fn project_values(
+        &mut self,
+        xml: &str,
+        path: &str,
+        names: &[&str],
+    ) -> Option<std::collections::BTreeMap<String, String>> {
+        let value = self.ask(&serde_json::json!({
+            "op": "project",
+            "xml": xml,
+            "names": names,
+            "path": path,
+        }));
+        if value["ok"].as_bool() != Some(true) {
+            return None;
+        }
+        Some(
+            names
+                .iter()
+                .map(|&name| {
+                    let read = value["values"][name]
+                        .as_str()
+                        .expect("project op returns each requested property");
+                    (name.to_string(), read.to_string())
+                })
+                .collect(),
+        )
+    }
+
+    /// The `FullPath`s of `xml`'s evaluated items of `item_type`, in
+    /// evaluation order, the document written to and loaded as the file at
+    /// `path`, or `None` when MSBuild rejects the project (the `items` op).
+    pub fn items(&mut self, xml: &str, path: &str, item_type: &str) -> Option<Vec<String>> {
+        let value = self.ask(&serde_json::json!({
+            "op": "items",
+            "xml": xml,
+            "path": path,
+            "itemType": item_type,
+        }));
+        if value["ok"].as_bool() != Some(true) {
+            return None;
+        }
+        Some(
+            value["items"]
+                .as_array()
+                .expect("items op returns an array")
+                .iter()
+                .map(|item| item.as_str().expect("an item is a path").to_string())
+                .collect(),
+        )
+    }
+
     /// Resolve `sdk_ref` (e.g. `"Foo/1.2.3"`) as the SDK of a stub project
     /// written at `project_path`, returning the `Sdk.props` path MSBuild
     /// resolved it to (via the `_ResolvedSdkProps` marker), or `None` when
