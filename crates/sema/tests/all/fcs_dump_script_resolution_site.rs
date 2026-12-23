@@ -2,11 +2,16 @@
 //!
 //! `fcs-dump` and `fcs-dump-legacy` reach FCS's script resolution
 //! (`GetProjectOptionsFromScript`, which picks the script's .NET SDK) only
-//! through one function each (`scriptOptions`). A rule about which
-//! resolutions an oracle may answer from then binds every mode by being
-//! written once, there. This check holds each oracle's source to one mention
+//! through one function each: `scriptResolutionAsReported` in `fcs-dump`
+//! and `scriptOptions` in `fcs-dump-legacy`. In `fcs-dump`,
+//! `scriptOptions` wraps that function with the rule about which
+//! resolutions the oracle may answer from (FS3384), and only
+//! `script-options-batch`, whose answer is the resolution itself, may read
+//! the unwrapped one. This check holds each oracle's source to one mention
 //! of the method outside comments and strings, so a mode that calls FCS
-//! directly fails here instead of escaping the rule unseen.
+//! directly fails here instead of escaping the rule unseen. A mode that
+//! calls `scriptResolutionAsReported` is not caught here;
+//! `fcs_dump_unresolved_sdk` asks every mode with a failing `dotnet`.
 
 use std::path::{Path, PathBuf};
 
@@ -61,7 +66,7 @@ fn each_oracle_resolves_scripts_at_one_site() {
         if lines.len() != 1 {
             failures.push(format!(
                 "{oracle} names {RESOLUTION} at {} sites (lines {lines:?}); \
-                 resolve every script through its one `scriptOptions`",
+                 resolve every script through its one resolution site",
                 lines.len()
             ));
         }

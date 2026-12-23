@@ -47,6 +47,7 @@ mod fcs_dump_refs_absolute;
 mod fcs_dump_script_resolution_site;
 mod fcs_dump_sdk_resolution;
 mod fcs_dump_tolerance;
+mod fcs_dump_unresolved_sdk;
 mod fold_field_census;
 mod fsharp_member_diff;
 mod global_root_grid;
