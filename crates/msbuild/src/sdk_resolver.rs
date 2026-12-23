@@ -430,16 +430,24 @@ fn modelled_version(text: &str) -> Option<SdkVersion> {
     if parts.len() != 3 || !parts.iter().all(|part| modelled_version_number(part)) {
         return None;
     }
-    let numeric_identifiers_modelled = prerelease.is_none_or(|prerelease| {
-        prerelease
-            .split('.')
-            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-            .all(modelled_version_number)
-    });
-    if !numeric_identifiers_modelled || uppercase_prerelease(text) {
+    if !prerelease.is_none_or(prerelease_numbers_modelled) || uppercase_prerelease(text) {
         return None;
     }
     SdkVersion::parse(text)
+}
+
+/// Whether every numeric identifier of `prerelease` (the text after a
+/// version's first `-`; an identifier is numeric when it is non-empty and
+/// all ASCII digits) is [`modelled_version_number`]. The host reads such an
+/// identifier as an `unsigned` number, wrapping it modulo 2³², so one past
+/// `i32::MAX` may sort where [`SdkVersion`] does not put it. Both an SDK
+/// directory's name ([`modelled_version`]) and a `global.json` pin
+/// (`global_json::parse_sdk_block`) are held to it.
+fn prerelease_numbers_modelled(prerelease: &str) -> bool {
+    prerelease
+        .split('.')
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .all(modelled_version_number)
 }
 
 /// Whether `text`, a version, has a prerelease suffix holding an ASCII
