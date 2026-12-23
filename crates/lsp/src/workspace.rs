@@ -936,9 +936,10 @@ fn hostfxr_asker(env: &SdkDiscoveryEnv) -> Option<crate::sdk_host::HostfxrAsker>
 
 /// The counts of the asker `env` names, or none where it names none.
 fn hostfxr_counts(env: &SdkDiscoveryEnv) -> crate::observed::HostfxrCounts {
-    hostfxr_asker(env)
-        .map(|asker| asker.counts())
-        .unwrap_or_default()
+    match &env.hostfxr_helper {
+        crate::sdk_discovery::HostfxrHelper::At(asker) => asker.counts(),
+        crate::sdk_discovery::HostfxrHelper::Unset => crate::observed::HostfxrCounts::default(),
+    }
 }
 
 /// `total` less `part`, field by field.
