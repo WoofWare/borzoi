@@ -991,3 +991,64 @@ fn a_long_run_of_ignored_operator_characters_lexes_in_linear_time() {
         );
     }
 }
+
+/// A byte-order mark is trivia only as the file's first character; anywhere
+/// else, outside an identifier, it is FCS's unexpected character (#1381).
+#[test]
+fn a_byte_order_mark_is_trivia_only_at_the_start_of_the_file() {
+    let all = |src| lex(src).collect::<Vec<_>>();
+    assert_eq!(
+        all("let a = 1\n\u{FEFF}x")[8..],
+        [
+            (Err(LexError::Unknown), 10..13),
+            (Ok(Token::Ident("x")), 13..14),
+        ]
+    );
+    // At the start, the mark and the spaces after it are one whitespace token.
+    assert_eq!(
+        all("\u{FEFF}  x")[..],
+        [(Ok(Token::Whitespace), 0..5), (Ok(Token::Ident("x")), 5..6)]
+    );
+    // A second mark at the start is an error.
+    assert_eq!(
+        all("\u{FEFF}\u{FEFF}x")[..],
+        [
+            (Ok(Token::Whitespace), 0..3),
+            (Err(LexError::Unknown), 3..6),
+            (Ok(Token::Ident("x")), 6..7),
+        ]
+    );
+    // Between tokens on a line, and inside an identifier, where it is `\Cf`.
+    assert_eq!(
+        all("a \u{FEFF}b")[2..],
+        [
+            (Err(LexError::Unknown), 2..5),
+            (Ok(Token::Ident("b")), 5..6)
+        ]
+    );
+    assert_eq!(
+        all("a\u{FEFF}b")[..],
+        [(Ok(Token::Ident("a\u{FEFF}b")), 0..5)]
+    );
+}
+
+/// A driver over a slice that starts later in the file reads a mark at the
+/// slice's start as any other mid-file mark.
+#[test]
+fn a_slice_from_later_in_the_file_has_no_leading_mark() {
+    use interp::{FileStart, InterpDriver};
+    let all = |file_start| {
+        InterpDriver::new_with_frames("\u{FEFF}x", Vec::new(), true, file_start).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        all(FileStart::Earlier),
+        [
+            (Err(LexError::Unknown), 0..3),
+            (Ok(Token::Ident("x")), 3..4)
+        ]
+    );
+    assert_eq!(
+        all(FileStart::Here),
+        [(Ok(Token::Whitespace), 0..3), (Ok(Token::Ident("x")), 3..4)]
+    );
+}

@@ -227,9 +227,9 @@ fn diff_ast_namespace_no_name_then_decl_is_error() {
 
 /// A benign trailing comment after a nameless `namespace` is still clean end of
 /// input — both sides accept the empty `DeclaredNamespace`. (A pathological
-/// trailing mid-file BOM or out-of-first-line `#!` shebang instead reads as clean
-/// *here* while FCS's stricter lexer errors — a we-accept divergence on invalid
-/// input that inherits the lexer's documented BOM/shebang-position leniency; see
+/// trailing out-of-first-line `#!` shebang instead reads as clean *here* while
+/// FCS's stricter lexer errors — a we-accept divergence on invalid input that
+/// inherits the lexer's documented shebang-position leniency; see
 /// `parse_namespace_header`. Not asserted: it never fires on valid source.)
 #[test]
 fn diff_ast_namespace_no_name_trailing_comment_is_ok() {
