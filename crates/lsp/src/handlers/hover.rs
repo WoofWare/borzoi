@@ -892,9 +892,9 @@ pub fn member_hover_label(env: &AssemblyEnv, parent: EntityHandle, idx: MemberIn
     // the member's argument groups are known; elsewhere the head names the
     // member without claiming a type.
     let signature = if env.member_types_keep_their_measures(parent) {
-        format_member(member, entity).map_err(Withheld::Signature)
+        format_member(member, entity).map_err(TypesWithheld::from)
     } else {
-        Err(Withheld::Measures)
+        Err(TypesWithheld::Measures)
     };
     let head = code_span(&match &signature {
         Ok(signature) => signature.clone(),
@@ -906,11 +906,7 @@ pub fn member_hover_label(env: &AssemblyEnv, parent: EntityHandle, idx: MemberIn
     };
     if let Err(why) = signature {
         context.push_str("\n\n");
-        context.push_str(match why {
-            Withheld::Measures => TYPES_WITHHELD,
-            Withheld::Signature(SignatureUnknown::ArgGroupsUnknown) => GROUPS_WITHHELD,
-            Withheld::Signature(SignatureUnknown::TargetTyparsUnknown) => TYPARS_WITHHELD,
-        });
+        context.push_str(why.paragraph());
     }
     assemble_body(
         head,
@@ -921,29 +917,62 @@ pub fn member_hover_label(env: &AssemblyEnv, parent: EntityHandle, idx: MemberIn
     )
 }
 
-/// Why a member hover withholds its types.
-enum Withheld {
-    /// [`AssemblyEnv::member_types_keep_their_measures`] does not hold.
-    Measures,
-    /// [`format_member`] has no faithful rendering.
-    Signature(SignatureUnknown),
+/// The words every paragraph a member hover writes in place of its types
+/// begins with.
+pub const TYPES_WITHHELD_MARKER: &str = "Types not shown: ";
+
+/// [`TypesWithheld`], its [`ALL`](TypesWithheld::ALL) and each reason's
+/// paragraph, from one list, so that no reason can be left out of `ALL` or
+/// lack a paragraph.
+macro_rules! types_withheld {
+    ($($(#[$doc:meta])* $reason:ident => $why:literal,)*) => {
+        /// Why a member hover withholds its types. The hover writes the
+        /// reason's [`paragraph`](Self::paragraph) directly after the context
+        /// line.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum TypesWithheld {
+            $($(#[$doc])* $reason,)*
+        }
+
+        impl TypesWithheld {
+            /// Every reason.
+            pub const ALL: [TypesWithheld; [$(stringify!($reason)),*].len()] =
+                [$(TypesWithheld::$reason),*];
+
+            /// The paragraph the hover writes for this reason, beginning with
+            /// [`TYPES_WITHHELD_MARKER`].
+            pub fn paragraph(self) -> &'static str {
+                match self {
+                    $(TypesWithheld::$reason => concat!("Types not shown: ", $why),)*
+                }
+            }
+        }
+    };
 }
 
-/// The paragraph a member hover carries in place of its types, when
-/// [`AssemblyEnv::member_types_keep_their_measures`] cannot show that the
-/// compiled signature is the F# one.
-const TYPES_WITHHELD: &str = "Types not shown: they are read from the compiled \
-    signature, which drops units of measure, and this member's F# type may carry one.";
+types_withheld! {
+    /// [`AssemblyEnv::member_types_keep_their_measures`] does not hold: the
+    /// compiled signature may have dropped a unit of measure.
+    Measures => "they are read from the compiled signature, which drops units of \
+                 measure, and this member's F# type may carry one.",
+    /// [`SignatureUnknown::ArgGroupsUnknown`]: the member's curried argument
+    /// groups are unknown.
+    ArgGroups => "the compiled signature does not say how this F# member's parameters \
+                  group into curried arguments.",
+    /// [`SignatureUnknown::TargetTyparsUnknown`]: the extension member's type
+    /// parameters cannot be told from its target type's.
+    TargetTypars => "the compiled signature does not say which of this extension member's \
+                     type parameters are its own and which are those of the type it extends.",
+}
 
-/// The paragraph a member hover carries in place of its types, when the
-/// member's curried argument groups are unknown.
-const GROUPS_WITHHELD: &str = "Types not shown: the compiled signature does not \
-    say how this F# member's parameters group into curried arguments.";
-
-/// The paragraph for [`SignatureUnknown::TargetTyparsUnknown`].
-const TYPARS_WITHHELD: &str = "Types not shown: the compiled signature does not \
-    say which of this extension member's type parameters are its own and which \
-    are those of the type it extends.";
+impl From<SignatureUnknown> for TypesWithheld {
+    fn from(why: SignatureUnknown) -> Self {
+        match why {
+            SignatureUnknown::ArgGroupsUnknown => TypesWithheld::ArgGroups,
+            SignatureUnknown::TargetTyparsUnknown => TypesWithheld::TargetTypars,
+        }
+    }
+}
 
 /// Join the head line with an optional context line (`in <declaring type>` for
 /// members), the provenance line, and any obsolete/experimental banners into a
@@ -1498,6 +1527,19 @@ mod tests {
             }),
             r"⚠ Obsolete: path\\to"
         );
+    }
+
+    #[test]
+    fn each_withheld_paragraph_is_its_own_and_begins_with_the_marker() {
+        let paragraphs: std::collections::BTreeSet<&str> =
+            TypesWithheld::ALL.map(TypesWithheld::paragraph).into();
+        assert_eq!(paragraphs.len(), TypesWithheld::ALL.len());
+        for paragraph in paragraphs {
+            let why = paragraph
+                .strip_prefix(TYPES_WITHHELD_MARKER)
+                .expect("begins with the marker");
+            assert!(!why.is_empty() && !why.contains("\n\n"), "{paragraph:?}");
+        }
     }
 
     #[test]

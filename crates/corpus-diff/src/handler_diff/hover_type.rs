@@ -42,6 +42,7 @@
 
 use std::collections::BTreeMap;
 
+use borzoi::handlers::hover::{TYPES_WITHHELD_MARKER, TypesWithheld};
 use borzoi_sema::{AssemblyEnv, Ty, TyPath};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 
@@ -277,6 +278,15 @@ pub enum Withheld {
 }
 
 impl Withheld {
+    /// What a member hover that withholds its types for `reason` is graded.
+    fn of_reason(reason: TypesWithheld) -> Withheld {
+        match reason {
+            TypesWithheld::Measures => Withheld::Measures,
+            TypesWithheld::ArgGroups => Withheld::ArgGroups,
+            TypesWithheld::TargetTypars => Withheld::TargetTypars,
+        }
+    }
+
     fn all() -> Vec<Withheld> {
         let mut all: Vec<Withheld> = ValueLabel::ALL.into_iter().map(Withheld::InFile).collect();
         all.extend([
@@ -499,21 +509,19 @@ impl Serialize for HoverTypeCensus {
 /// the third paragraph (head, context, withheld) and is read from there
 /// alone: the later ones (provenance, an Obsolete or Experimental banner)
 /// carry free text from metadata, which can hold the marker or a reason's
-/// words.
+/// words. It is one of the hover's own paragraphs, compared whole, or a
+/// reason this module does not know.
 pub fn assembly_withheld(body: &str) -> Option<Withheld> {
-    let why = body
-        .split("\n\n")
-        .nth(2)?
-        .strip_prefix("Types not shown: ")?;
-    Some(if why.contains("drops units of measure") {
-        Withheld::Measures
-    } else if why.contains("group into curried arguments") {
-        Withheld::ArgGroups
-    } else if why.contains("type parameters are its own") {
-        Withheld::TargetTypars
-    } else {
-        Withheld::AssemblyOther
-    })
+    let paragraph = body.split("\n\n").nth(2)?;
+    if !paragraph.starts_with(TYPES_WITHHELD_MARKER) {
+        return None;
+    }
+    Some(
+        TypesWithheld::ALL
+            .into_iter()
+            .find(|reason| reason.paragraph() == paragraph)
+            .map_or(Withheld::AssemblyOther, Withheld::of_reason),
+    )
 }
 
 /// FCS's type for a record, as the hover would display it: `None` where FCS
@@ -888,51 +896,35 @@ mod tests {
         assert_eq!(read.render(env()), want);
     }
 
-    /// Copies of the paragraphs `handlers/hover.rs` writes in place of a
-    /// member's types, each with the reason [`assembly_withheld`] must read
-    /// from it. Nothing checks the copies against the hover's constants,
-    /// which are private to `borzoi` (#1645).
-    const WITHHELD_PARAGRAPHS: [(&str, Withheld); 3] = [
-        (
-            "Types not shown: they are read from the compiled signature, which drops units \
-             of measure, and this member's F# type may carry one.",
-            Withheld::Measures,
-        ),
-        (
-            "Types not shown: the compiled signature does not say how this F# member's \
-             parameters group into curried arguments.",
-            Withheld::ArgGroups,
-        ),
-        (
-            "Types not shown: the compiled signature does not say which of this extension \
-             member's type parameters are its own and which are those of the type it extends.",
-            Withheld::TargetTypars,
-        ),
-    ];
-
     #[test]
     fn the_withheld_paragraphs_say_why() {
         // The head and context hold every reason's phrase, so a reason read
         // from anywhere but the paragraph is read wrong.
         let before = "`member D`\n\nin `M drops units of measure group into curried arguments \
                       type parameters are its own`\n\n";
-        for (paragraph, why) in WITHHELD_PARAGRAPHS {
+        for reason in TypesWithheld::ALL {
             assert_eq!(
-                assembly_withheld(&format!("{before}{paragraph}")),
-                Some(why),
-                "{paragraph:?}"
+                assembly_withheld(&format!("{before}{}", reason.paragraph())),
+                Some(Withheld::of_reason(reason)),
+                "{reason:?}"
             );
         }
+        // A paragraph that starts with the marker but is none of the hover's
+        // is a reason this module does not know, however close it reads.
         assert_eq!(
-            assembly_withheld(&format!("{before}Types not shown: for a new reason.")),
+            assembly_withheld(&format!("{before}{TYPES_WITHHELD_MARKER}for a new reason.")),
+            Some(Withheld::AssemblyOther)
+        );
+        let measures = TypesWithheld::Measures.paragraph();
+        assert_eq!(
+            assembly_withheld(&format!("{before}{measures} Or not.")),
             Some(Withheld::AssemblyOther)
         );
         // A later paragraph that repeats the marker does not move where
         // reading starts.
-        let (measures, _) = WITHHELD_PARAGRAPHS[0];
         assert_eq!(
             assembly_withheld(&format!(
-                "{before}{measures}\n\n⚠ Obsolete: Types not shown: see the guide."
+                "{before}{measures}\n\n⚠ Obsolete: {TYPES_WITHHELD_MARKER}see the guide."
             )),
             Some(Withheld::Measures)
         );
@@ -945,29 +937,29 @@ mod tests {
     #[test]
     fn a_later_paragraph_does_not_change_the_reason() {
         let before = "`member D`\n\nin `M`\n\n";
-        let (groups, _) = WITHHELD_PARAGRAPHS[1];
+        let groups = TypesWithheld::ArgGroups.paragraph();
         assert_eq!(
             assembly_withheld(&format!(
                 "{before}{groups}\n\nfrom M v1.0.0.0\n\n\
-                 ⚠ Obsolete: Types not shown: drops units of measure"
+                 ⚠ Obsolete: {TYPES_WITHHELD_MARKER}drops units of measure"
             )),
             Some(Withheld::ArgGroups)
         );
         assert_eq!(
-            assembly_withheld(
+            assembly_withheld(&format!(
                 "`member D: int`\n\nin `M`\n\nfrom M v1.0.0.0\n\n\
-                 ⚠ Obsolete: Types not shown: see the guide"
-            ),
+                 ⚠ Obsolete: {TYPES_WITHHELD_MARKER}see the guide"
+            )),
             None
         );
         // An Obsolete message is free text whose blank lines are kept, so it
         // can begin a paragraph with the marker itself.
         assert_eq!(
-            assembly_withheld(
+            assembly_withheld(&format!(
                 "`member D: int`\n\nin `M`\n\nfrom M v1.0.0.0\n\n\
-                 ⚠ Obsolete: see\n\nTypes not shown: they are read from the compiled \
-                 signature, which drops units of measure"
-            ),
+                 ⚠ Obsolete: see\n\n{}",
+                TypesWithheld::Measures.paragraph()
+            )),
             None
         );
     }
