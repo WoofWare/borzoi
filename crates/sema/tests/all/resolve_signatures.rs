@@ -1642,3 +1642,37 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A signature's own type names do not join the project's type names that
+/// guard a later file's attribute candidates: its types reach later files as
+/// unplaced entries, and the implementation's names follow at its own slot.
+/// So a file between the two, which never opens `A`, still commits its
+/// `[<Obsolete>]` to the BCL's attribute, as FCS does: the signature's
+/// `A.ObsoleteAttribute` is not in scope there.
+#[test]
+fn a_signatures_type_names_do_not_guard_a_files_attributes_before_its_implementation() {
+    let files = [
+        (
+            "/p/A.fsi",
+            "module A\n\ntype ObsoleteAttribute = { X : int }\n",
+        ),
+        (
+            "/p/B.fs",
+            "module B\n\nopen System\n\n[<Obsolete>]\nlet f () = 1\n",
+        ),
+        (
+            "/p/A.fs",
+            "module A\n\ntype ObsoleteAttribute = { X : int }\n",
+        ),
+    ];
+    let proj = resolve_project_files(&project(&files), crate::common::full_bcl_env());
+    let src = files[1].1;
+    let start = src.find("Obsolete").expect("the attribute");
+    let res = proj
+        .file(1)
+        .attribute_resolution_at(span(start, start + "Obsolete".len()));
+    assert!(
+        matches!(res, Some(Resolution::Entity(_))),
+        "the attribute commits to the BCL's, got {res:?}"
+    );
+}
