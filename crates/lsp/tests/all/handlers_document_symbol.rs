@@ -986,3 +986,38 @@ mod panic_safe {
         }
     }
 }
+
+/// A file's outline is computed once per parse (#1477): asking for the same
+/// buffer's document symbols again computes none.
+#[test]
+fn an_outline_is_computed_once_per_parse() {
+    use borzoi::handlers::outline_counts;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let path = tmp.path().join("Loose.fs");
+    let src = "let a = 1\nlet b x = x\n";
+    std::fs::write(&path, src).unwrap();
+    let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&path).unwrap();
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
+    state.docs.insert(uri.clone(), src.to_string());
+    let ask = |state: &mut State| {
+        document_symbol::handle(
+            state,
+            DocumentSymbolParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        )
+    };
+    let before = outline_counts::computed();
+    let first = ask(&mut state);
+    assert_eq!(outline_counts::computed() - before, 1, "the first request");
+    let second = ask(&mut state);
+    assert_eq!(
+        outline_counts::computed() - before,
+        1,
+        "an unchanged request"
+    );
+    assert_eq!(first, second);
+    assert!(first.is_some());
+}
