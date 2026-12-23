@@ -751,7 +751,7 @@ fn single_file_definition(
     let resolved = resolve_file(
         &file,
         &ProjectItems::default(),
-        &AssemblyEnv::default(),
+        &super::single_file_env(),
         &recovery,
     );
     let res = smallest_resolution_at(&resolved, byte)?;
