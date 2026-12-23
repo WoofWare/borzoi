@@ -278,11 +278,16 @@ impl FileResolution {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use borzoi_cst::language_version::LanguageVersion;
+    use borzoi_cst::parser::FileKind;
     use borzoi_cst::syntax::{AstNode as _, ImplFile};
     use borzoi_sema::{ProjectFile, SourceFile, SyntaxRecovery};
+
+    use crate::parses::SourceParse;
 
     use super::LocatedFile;
     use crate::semantic::{ParsedItem, ProjectParses};
@@ -338,11 +343,22 @@ mod tests {
         let texts: Vec<Arc<str>> = (0..paths.len())
             .map(|i| Arc::from(format!("// item {i}\n")))
             .collect();
-        let sources: Vec<SourceFile> = texts
+        let parsed: Vec<Arc<SourceParse>> = texts
             .iter()
             .map(|text| {
-                let parse = borzoi_cst::parser::parse(text);
-                SourceFile::Impl(ImplFile::cast(parse.root).expect("an implementation file"))
+                Arc::new(SourceParse::new(
+                    Arc::clone(text),
+                    FileKind::Impl,
+                    &HashSet::new(),
+                    LanguageVersion::Preview,
+                ))
+            })
+            .collect();
+        let sources: Vec<SourceFile> = parsed
+            .iter()
+            .map(|source| {
+                let root = source.parse().expect("parses").root.clone();
+                SourceFile::Impl(ImplFile::cast(root).expect("an implementation file"))
             })
             .collect();
         let qnofs = borzoi_sema::qualified_names(&sources, paths);
@@ -352,10 +368,12 @@ mod tests {
                 .zip(qnofs)
                 .zip(paths)
                 .zip(texts)
-                .map(|(((file, qnof), path), text)| ParsedItem {
+                .zip(parsed)
+                .map(|((((file, qnof), path), text), source)| ParsedItem {
                     file: ProjectFile::new(file, qnof, SyntaxRecovery::Unretained),
                     path: path.clone(),
                     text,
+                    source,
                 })
                 .collect(),
         )

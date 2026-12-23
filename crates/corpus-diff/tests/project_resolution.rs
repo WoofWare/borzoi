@@ -1,9 +1,10 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use borzoi::parses::SourceParse;
 use borzoi::position::position_to_offset;
 use borzoi::sdk_discovery::HostfxrHelper;
 use borzoi::semantic::{ParsedItem, ProjectParses};
@@ -23,7 +24,8 @@ use borzoi_corpus_diff::{
     project_candidates_from_env, project_corpus_run_options_from_env,
     render_project_corpus_run_report, run_project_corpus_diff_with_options, write_json_report_line,
 };
-use borzoi_cst::parser::{parse, parse_sig};
+use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::parser::FileKind;
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_sema::{
     AssemblyEnv, ProjectFile, Resolution, SourceFile, SyntaxRecovery, qualified_names,
@@ -157,16 +159,30 @@ fn nth_text_range(src: &str, needle: &str, n: usize) -> (usize, usize) {
     (start, start + needle.len())
 }
 
-fn synthetic_loaded_project(src: &str, env: AssemblyEnv) -> LoadedProject {
-    let path = PathBuf::from("/tmp/corpus-diff-synthetic/B.fs");
-    let parsed = parse(src);
+/// `src` parsed under `kind` as the LSP parses it, with no `#if` symbols at
+/// F# preview, failing on any parse error.
+fn source_parse(src: &str, kind: FileKind) -> Arc<SourceParse> {
+    let source = SourceParse::new(
+        Arc::from(src),
+        kind,
+        &HashSet::new(),
+        LanguageVersion::Preview,
+    );
+    let parsed = source.parse().expect("the parser does not panic");
     assert!(
         parsed.errors.is_empty(),
         "parse errors in {src:?}: {:?}",
         parsed.errors
     );
-    let recovery = SyntaxRecovery::of(&parsed);
-    let file = ImplFile::cast(parsed.root).expect("impl file");
+    Arc::new(source)
+}
+
+fn synthetic_loaded_project(src: &str, env: AssemblyEnv) -> LoadedProject {
+    let path = PathBuf::from("/tmp/corpus-diff-synthetic/B.fs");
+    let source = source_parse(src, FileKind::Impl);
+    let parsed = source.parse().expect("parsed");
+    let recovery = SyntaxRecovery::of(parsed);
+    let file = ImplFile::cast(parsed.root.clone()).expect("impl file");
     let srcs = vec![SourceFile::Impl(file)];
     let paths = vec![path];
     let qnofs = qualified_names(&srcs, &paths);
@@ -187,6 +203,7 @@ fn synthetic_loaded_project(src: &str, env: AssemblyEnv) -> LoadedProject {
                     file,
                     path,
                     text: Arc::<str>::from(src),
+                    source: Arc::clone(&source),
                 })
                 .collect(),
         ),
@@ -206,25 +223,24 @@ fn synthetic_loaded_project(src: &str, env: AssemblyEnv) -> LoadedProject {
 fn synthetic_multi_file_project(items: &[(&str, &str)]) -> LoadedProject {
     let root = PathBuf::from("/tmp/corpus-diff-synthetic-multi");
     let paths: Vec<PathBuf> = items.iter().map(|(rel, _)| root.join(rel)).collect();
-    let srcs: Vec<SourceFile> = items
+    let sources: Vec<Arc<SourceParse>> = items
         .iter()
         .map(|(rel, src)| {
-            if rel.ends_with(".fsi") {
-                let parsed = parse_sig(src);
-                assert!(
-                    parsed.errors.is_empty(),
-                    "parse errors in {rel}: {:?}",
-                    parsed.errors
-                );
-                SourceFile::Sig(SigFile::cast(parsed.root).expect("signature file"))
+            let kind = if rel.ends_with(".fsi") {
+                FileKind::Sig
             } else {
-                let parsed = parse(src);
-                assert!(
-                    parsed.errors.is_empty(),
-                    "parse errors in {rel}: {:?}",
-                    parsed.errors
-                );
-                SourceFile::Impl(ImplFile::cast(parsed.root).expect("impl file"))
+                FileKind::Impl
+            };
+            source_parse(src, kind)
+        })
+        .collect();
+    let srcs: Vec<SourceFile> = sources
+        .iter()
+        .map(|source| {
+            let root = source.parse().expect("parsed").root.clone();
+            match source.file_kind() {
+                FileKind::Sig => SourceFile::Sig(SigFile::cast(root).expect("signature file")),
+                FileKind::Impl => SourceFile::Impl(ImplFile::cast(root).expect("impl file")),
             }
         })
         .collect();
@@ -243,10 +259,12 @@ fn synthetic_multi_file_project(items: &[(&str, &str)]) -> LoadedProject {
                 .into_iter()
                 .zip(paths)
                 .zip(items)
-                .map(|((file, path), (_, src))| ParsedItem {
+                .zip(sources)
+                .map(|(((file, path), (_, src)), source)| ParsedItem {
                     file,
                     path,
                     text: Arc::<str>::from(*src),
+                    source,
                 })
                 .collect(),
         ),
@@ -2725,6 +2743,7 @@ fn fcs_reports_a_member_access_over_a_span_our_key_ends() {
         file: loaded.parses.files()[0].clone(),
         path: path.clone(),
         text: loaded.parses.texts()[0].clone(),
+        source: loaded.parses.sources()[0].clone(),
     }]);
 
     let json = UsesProjectOracle::default()
