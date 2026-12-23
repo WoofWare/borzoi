@@ -12,23 +12,11 @@ use std::collections::{BTreeMap, HashSet};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::fsyacc::engine;
 use borzoi_cst::parser::fsyacc::tables::IMPLEMENTATION_FILE_START_STATE;
-use borzoi_cst::parser::fsyacc::terminals::{Terminal, terminals};
-use borzoi_cst::parser::fsyacc::units::{self, Scope, Unit};
+use borzoi_cst::parser::fsyacc::terminals::terminals;
+use borzoi_cst::parser::fsyacc::units::{Scope, Unit};
 use borzoi_cst::tokens::{RawKind, lex_full_trivia_at};
 
-use crate::common::recovery::{self, fcs_units};
-
-/// The engine's units for `source`, and the terminals they index.
-pub fn engine_units(source: &str) -> (Vec<Unit>, Vec<Terminal>) {
-    let terminals = terminals(source, LanguageVersion::DEFAULT);
-    let names: Vec<&str> = terminals.iter().map(|t| t.name).collect();
-    let input: Vec<u16> = names
-        .iter()
-        .map(|n| engine::tag(n).expect("a terminal"))
-        .collect();
-    let run = engine::run(&input, IMPLEMENTATION_FILE_START_STATE);
-    (units::units(&run, &names), terminals)
-}
+use crate::common::recovery::{self, engine_units, fcs_units};
 
 /// A unit's place, comparable across the two sides: its enclosing modules
 /// (a nested one by the start of its first token), its start (the ordinal of

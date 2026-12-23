@@ -227,7 +227,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/du
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/for_in01.fs	both-reject outside-damage 0/0/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/for_in_range01.fs	both-reject outside-damage 0/0/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/if01.fs	both-reject exact 0/0/2
-tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/match01.fs	both-reject divergent 0/0/2 at:module[0]/Expr@223
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/match01.fs	both-reject outside-damage 0/0/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/try01.fs	both-reject exact 0/0/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/type_id_equal01.fsx	both-reject outside-damage 1/1/2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/ParsingAtEOF/type_id_equal02.fs	both-reject outside-damage 1/1/2
@@ -249,7 +249,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/Pip
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/E_productioncoverage01.fs	both-reject exact 3/3/4
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/E_productioncoverage03.fs	both-reject outside-damage 1/1/7
 tests/FSharp.Core.UnitTests/FSharp.Core/ComparersRegression.fs	fcs-error
-tests/FSharp.Core.UnitTests/FSharp.Core/RecordTypes.fs	we-reject-fcs-accepts divergent 27/27/29 at:module[0]/Types@3329
+tests/FSharp.Core.UnitTests/FSharp.Core/RecordTypes.fs	we-reject-fcs-accepts outside-damage 27/27/29
 tests/fsharp/core/attributes/test.fsx	range-divergent
 tests/fsharp/core/large/conditionals/LargeConditionals-maxtested.fs	we-reject-fcs-accepts divergent 2/4/5 at:module[0]/Expr@14619,module[0]/Expr@14670
 tests/fsharp/core/large/lets/LargeLets-500.fs	we-reject-fcs-accepts divergent 2/4/5 at:module[0]/Expr@14094,module[0]/Expr@14145
