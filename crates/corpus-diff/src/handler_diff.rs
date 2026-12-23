@@ -916,6 +916,36 @@ struct SymbolId {
     declaring: Option<DeclaringKey>,
     /// Only where `declaring` is `None`.
     full_name: Option<String>,
+    overload: Overload,
+}
+
+/// Which overload of a referenced member a use bound, for [`SymbolId`].
+///
+/// A member declared outside the project is otherwise named by its name, kind,
+/// arity and declaring entity, which two overloads share; FCS's documentation
+/// signature tells them apart. A project member is told apart by its
+/// declaration site already, and a constructor record is identified as its
+/// type on purpose, so neither is graded by signature.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Overload {
+    /// Not a member declared outside the project, or a constructor.
+    NotGraded,
+    /// FCS's documentation signature of the overload the use bound.
+    Signature(String),
+    /// A referenced member FCS gave no signature for: equal only to another
+    /// such, never to a member whose signature is known.
+    Unsigned,
+}
+
+fn overload(u: &ProjectUse) -> Overload {
+    let referenced_member = u.symbol_kind.as_deref() == Some("member")
+        && !u.is_constructor
+        && !matches!(u.decl, UseDecl::InProject(_));
+    match (referenced_member, &u.xml_doc_sig) {
+        (false, _) => Overload::NotGraded,
+        (true, Some(sig)) => Overload::Signature(sig.clone()),
+        (true, None) => Overload::Unsigned,
+    }
 }
 
 fn symbol_id(u: &ProjectUse) -> SymbolId {
@@ -958,6 +988,7 @@ fn symbol_id(u: &ProjectUse) -> SymbolId {
             u.full_name.as_deref().map(bare_qualified)
         },
         declaring,
+        overload: overload(u),
     }
 }
 
@@ -1880,6 +1911,89 @@ mod tests {
         }
     }
 
+    /// Two overloads of a referenced method share name, kind, arity and
+    /// declaring entity; FCS's documentation signature is what tells them
+    /// apart, so a references answer for one that lists the other is wrong.
+    #[test]
+    fn two_overloads_of_a_referenced_member_are_two_symbols() {
+        let text = "s.Substring(1) + s.Substring(1, 2)";
+        let path = PathBuf::from("/p/A.fs");
+        let record = |start: usize, sig: &str| {
+            json!({
+                "SymbolName": "Substring",
+                "LogicalName": "Substring",
+                "XmlDocSig": sig,
+                "Range": {
+                    "File": "/p/A.fs",
+                    "Start": { "Line": 1, "Col": start },
+                    "End": { "Line": 1, "Col": start + "Substring".len() },
+                },
+                "IsFromDefinition": false,
+                "DeclRange": null,
+                "Assembly": "System.Runtime",
+                "FullName": "System.String.Substring",
+                "SymbolKind": "member",
+                "GenericArity": 0,
+                "DeclaringPath": [{ "Name": "String", "Arity": 0 }],
+                "DeclaringNamespace": "System",
+                "IsConstructor": false,
+                "IsCompilerGenerated": false,
+                "Value": { "Kind": "member", "TypeCanon": null },
+            })
+        };
+        let dump = json!({
+            "Files": [{
+                "Path": "/p/A.fs",
+                "Diagnostics": [],
+                "Uses": [
+                    record(2, "M:System.String.Substring(System.Int32)"),
+                    record(19, "M:System.String.Substring(System.Int32,System.Int32)"),
+                ],
+            }],
+            "Diagnostics": [],
+        });
+        let sources = vec![(path.clone(), Arc::<str>::from(text))];
+        let fcs = crate::parse_project_uses(&dump.to_string(), &sources).expect("parses");
+        let [one, two] = fcs[0].uses.as_slice() else {
+            panic!("{fcs:#?}")
+        };
+        assert_eq!(
+            (&text[one.start..one.end], &text[two.start..two.end]),
+            ("Substring", "Substring")
+        );
+        let paths = [path];
+        let copy = Copy::new(Variant::Plain, &paths, vec![Arc::from(text)], &fcs);
+        let at = |u: &ProjectUse| {
+            json!({
+                "uri": copy.uris[0],
+                "range": {
+                    "start": { "line": 0, "character": u.start },
+                    "end": { "line": 0, "character": u.end },
+                },
+            })
+        };
+
+        let err = grade_references(&copy, two, &json!([at(one)]))
+            .expect_err("the one-argument overload is not a use of the two-argument one");
+        assert!(err.contains("is not a use of FCS's"), "{err}");
+        assert_eq!(
+            grade_references(&copy, two, &json!([at(two)])).map(|(o, _)| o),
+            Ok(Outcome::Referenced)
+        );
+
+        let mut first_answers = HashMap::new();
+        let only = |u: &ProjectUse| {
+            BTreeSet::from([Located::Source {
+                file: 0,
+                start: u.start,
+                end: u.end,
+            }])
+        };
+        assert!(same_as_first_answer(&mut first_answers, one, only(one)));
+        assert!(same_as_first_answer(&mut first_answers, two, only(two)));
+        assert_eq!(first_answers.len(), 2);
+    }
+
     /// Grade `body` as the hover over all of `text`'s one-line source, for a
     /// record of the whole line named `name`, of FCS kind `kind`, declared in
     /// a referenced assembly.
@@ -1888,6 +2002,7 @@ mod tests {
         let u = ProjectUse {
             name: name.to_string(),
             logical_name: None,
+            xml_doc_sig: None,
             value: None,
             start: 0,
             end: text.len(),
