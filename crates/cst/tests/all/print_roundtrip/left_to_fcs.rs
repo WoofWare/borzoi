@@ -15,7 +15,8 @@
 //!   it;
 //! - at F# 11.0, where the text and the printing are both accepted, `level`:
 //!   how FCS's check of the printing compares with its check of the text
-//!   ([`check_level::compare`]).
+//!   ([`check_level::compare`]), or `unanswered` where the oracle gives the
+//!   text no check ([`Check::Unanswered`]).
 //!
 //! A row may need declarations the tree does not model, such as an attribute
 //! class or an active pattern: those are its `prelude`, which FCS checks
@@ -41,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_oracle_harness::manifest::{KEY_SEPARATOR, Manifest, update_requested};
-use borzoi_print::names::{Ident, TyparName, ValueName};
+use borzoi_print::names::{Ident, TyparName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{DeclRefusal, PatRefusal};
 use borzoi_print::version::{
@@ -253,6 +254,11 @@ fn rows() -> Vec<Row> {
         row("UnmodelledName: op_", "let op_Addition a b = a - b\n"),
         row("UnmodelledName: op_ of no operator", "let op_Foo x = x\n"),
         row("UnmodelledName: parenthesised", "let ``(x)`` = 1\n"),
+        row(
+            "UnmodelledName: op_ in an and binding",
+            "let rec f x = x\nand op_Foo y = y\n",
+        ),
+        row("UnmodelledName: op_ as an alias", "let (_ as op_Foo) = 1\n"),
         row(
             "RenamesSeveralValues",
             "let [<CompiledName(\"Q\")>] (x, y) = (1, 2)\n",
@@ -901,12 +907,6 @@ fn decl_refusal_row(r: &DeclRefusal) -> (&'static str, Decline) {
         DeclRefusal::DuplicateTester(_) => ("DuplicateTester", refused),
         DeclRefusal::CaseNamedAsTester(_) => ("CaseNamedAsTester", refused),
         DeclRefusal::FieldNamedAsGenerated(_) => ("FieldNamedAsGenerated in a union case", refused),
-        DeclRefusal::DuplicateValue(_) => ("DuplicateValue", refused),
-        DeclRefusal::MayDuplicateValue(_) => ("MayDuplicateValue", refused),
-        DeclRefusal::WildcardMayClaimValue => ("WildcardMayClaimValue", refused),
-        DeclRefusal::DuplicateEntity(_) => ("DuplicateEntity", refused),
-        DeclRefusal::MayDuplicateEntity(_) => ("MayDuplicateEntity", refused),
-        DeclRefusal::UnreadableName(_) => ("UnreadableName", refused),
         DeclRefusal::UnmodelledName(_) => ("UnmodelledName: op_", refused),
         DeclRefusal::RenamesSeveralValues => ("RenamesSeveralValues", refused),
     }
@@ -916,7 +916,6 @@ fn decl_refusal_row(r: &DeclRefusal) -> (&'static str, Decline) {
 fn every_decl_refusal() -> Vec<DeclRefusal> {
     let ident = || Ident::new("x").expect("an identifier");
     let typar = || TyparName::new("a").expect("a type parameter");
-    let value = || ValueName::Ident(ident());
     vec![
         DeclRefusal::DuplicateTypar(typar()),
         DeclRefusal::UnusedTypar(typar()),
@@ -929,12 +928,6 @@ fn every_decl_refusal() -> Vec<DeclRefusal> {
         DeclRefusal::DuplicateTester("IsX".to_owned()),
         DeclRefusal::CaseNamedAsTester(ident()),
         DeclRefusal::FieldNamedAsGenerated(ident()),
-        DeclRefusal::DuplicateValue(value()),
-        DeclRefusal::MayDuplicateValue(value()),
-        DeclRefusal::WildcardMayClaimValue,
-        DeclRefusal::DuplicateEntity("X".to_owned()),
-        DeclRefusal::MayDuplicateEntity("X".to_owned()),
-        DeclRefusal::UnreadableName("A".to_owned()),
         DeclRefusal::UnmodelledName(ident()),
         DeclRefusal::RenamesSeveralValues,
     ]
@@ -1118,11 +1111,18 @@ fn facts(
         }
     }
     if lang == LanguageVersion::V11_0 && text == "accepted" && printing == "accepted" {
-        let Check::Clean(original) = check_level::check(&source, SourceKind::File) else {
-            panic!(
-                "{}: the checker accepts the text, but not its check",
+        let original = match check_level::check(&source, SourceKind::File) {
+            Check::Clean(original) => original,
+            // The oracle gives no check of a text that declares a member FCS
+            // cannot convert a use of, so there is nothing to compare.
+            Check::Unanswered(_) => {
+                value.push_str("; level=unanswered");
+                return value;
+            }
+            Check::Rejected(codes) => panic!(
+                "{}: the checker accepts the text, but its check reports {codes:?}",
                 row.name
-            );
+            ),
         };
         let verdict = check_level::compare(
             &original,
