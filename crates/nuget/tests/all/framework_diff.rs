@@ -67,6 +67,19 @@ const LONG_FORM_CORNERS: &[&str] = &[
     ",",
     " ",
     "",
+    // The long forms an assets file's `framework` can carry, as the LSP
+    // converts them (#1740).
+    ".NETFramework,Version=v4.10.2",
+    ".NETFramework,Version=v4.7.0",
+    ".NETFramework,Version=v4",
+    ".NETCoreApp,Version=v5",
+    ".NETCoreApp,Version=v+5.0",
+    ".NETStandard,Version=v0.0",
+    ".NETCoreApp,Version=v0.0",
+    ".NETFramework,Version=v0.0",
+    ".NETFramework,Version=v4x5",
+    ".NETStandard,Version=v",
+    ".NETFramework,Version=v4.0,Profile=Client",
 ];
 
 #[test]
