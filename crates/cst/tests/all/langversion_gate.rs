@@ -112,21 +112,22 @@ fn nested_inactive_elif_is_gated() {
 #[test]
 fn bare_elif_is_not_gated() {
     // A bare `#elif` (no separating whitespace + body) does not match FCS's
-    // feature-checked rule — FCS treats it as whitespace and the parser reports
-    // the malformed directive. So it draws a `MissingSeparator` error but *no*
-    // feature diagnostic, at any version.
-    let src = "#if FOO\n1\n#elif\n2\n#endif\n";
-    let p = parse_at(src, LanguageVersion::V10_0);
-    assert_eq!(
-        elif_diagnostics(&p),
-        0,
-        "bare #elif must not be feature-gated"
-    );
-    // ...but the directive is still malformed, independent of the gate.
-    assert!(
-        !non_elif_errors(&p).is_empty(),
-        "expected a directive-syntax error for the bare #elif",
-    );
+    // feature-checked rule, so it draws no feature diagnostic at any version.
+    // In a live branch it is still malformed; in a dead one it is text.
+    for (condition, malformed) in [("!FOO", true), ("FOO", false)] {
+        let src = format!("#if {condition}\n1\n#elif\n2\n#endif\n");
+        let p = parse_at(&src, LanguageVersion::V10_0);
+        assert_eq!(
+            elif_diagnostics(&p),
+            0,
+            "bare #elif must not be feature-gated in {src:?}"
+        );
+        assert_eq!(
+            !non_elif_errors(&p).is_empty(),
+            malformed,
+            "whether the bare #elif in {src:?} is an error"
+        );
+    }
 }
 
 #[test]
