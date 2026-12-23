@@ -2437,29 +2437,37 @@ pub(crate) fn grouped_for_uri_linked(
 /// The one diagnostic a source file gets when its parse diagnostics are
 /// withheld ([`crate::workspace::DecidedSymbols::decides`]): information at
 /// the file's start, naming the `#if` symbols the parse read that its
-/// project's defines verdict leaves undecided.
+/// project's defines verdict leaves undecided, and why: the list is not known
+/// exactly, or the SDK's targets may add or remove those names (#1250).
 fn withheld_notice(
     decided: &crate::workspace::DecidedSymbols,
     queried: Option<&std::collections::BTreeSet<String>>,
 ) -> lsp_types::Diagnostic {
-    let reads = match (decided, queried) {
-        (crate::workspace::DecidedSymbols::Only(names), Some(queried)) => {
+    let reads = match queried {
+        Some(queried) => {
             let undecided: Vec<&str> = queried
                 .iter()
-                .filter(|name| !names.contains(*name))
+                .filter(|name| !decided.decides_name(name))
                 .map(String::as_str)
                 .collect();
             format!("its `#if` directives read {}", undecided.join(", "))
         }
-        _ => "the parser failed, so which `#if` symbols it read is not known".to_string(),
+        None => "the parser failed, so which `#if` symbols it read is not known".to_string(),
+    };
+    let why = match decided {
+        crate::workspace::DecidedSymbols::AllButSdk(_) => {
+            "the SDK's build targets add or remove such names after DefineConstants is evaluated"
+        }
+        crate::workspace::DecidedSymbols::Every | crate::workspace::DecidedSymbols::Only(_) => {
+            "the project's DefineConstants are not known exactly"
+        }
     };
     lsp_types::Diagnostic {
         range: lsp_types::Range::default(),
         severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
         source: Some("borzoi".to_string()),
         message: format!(
-            "syntax diagnostics withheld: {reads}, which the build may define or not, because \
-             the project's DefineConstants are not known exactly"
+            "syntax diagnostics withheld: {reads}, which the build may define or not, because {why}"
         ),
         ..Default::default()
     }

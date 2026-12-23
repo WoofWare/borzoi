@@ -27,6 +27,22 @@ single-file fallback for every SDK project. That trade-off still holds, which
 is why this plan **models** the symbols rather than flagging them. What does not
 hold is the doc comment's claim that the divergence is bounded and harmless.
 
+### What the LSP declines until the symbols are modelled
+
+Under a `Certain` list, the single-file paths (every handler that reads
+`State::parse_buffer`, and the syntactic diagnostics) do not take a name the
+SDK's targets may add or remove as decided, unless the list holds it; `TRACE`
+is never decided, as `_DisableDiagnosticTracing` can remove it
+(`workspace::SdkDefines`, #1250). A file whose `#if` reads such a name gets no
+answer from them, and its syntactic diagnostics are replaced by the withheld
+notice. The names are spelt by the targets' own rule, from the served
+evaluation's `Configuration`, `TargetFrameworkIdentifier` and
+`TargetPlatformIdentifier`; where one of those is not trusted, only the listed
+names are decided. The project fold still parses under the evaluated list: it
+waits for the single-file handlers' env to stop reading as complete (#1600),
+or refusing it would send every file of the project to answers that are wrong
+today. Stages 3 to 6 re-admit the names by modelling them.
+
 ### Why no oracle saw it
 
 - `fsproj_msbuild_corpus_diff` reads MSBuild's **evaluation-time**

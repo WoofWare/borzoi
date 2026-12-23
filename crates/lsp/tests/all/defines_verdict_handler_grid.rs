@@ -71,11 +71,6 @@ impl DefinesState {
         }
     }
 
-    /// Whether the served verdict decides every name.
-    fn decides_every_symbol(self) -> bool {
-        matches!(self, DefinesState::NoProject | DefinesState::Certain)
-    }
-
     fn reached_by(self, evaluation: ProjectEvaluation<'_>) -> bool {
         match (self, evaluation) {
             (DefinesState::Failed, ProjectEvaluation::Failed) => true,
@@ -97,25 +92,69 @@ impl DefinesState {
     }
 }
 
-/// What a file's directives read, each class once: nothing, only the implicit
-/// `COMPILED`, only the undecided `FOO`, and both. `value` is defined on line
-/// 0 and used on the last line, outside every directive.
-const FILES: [(&str, &str, bool); 4] = [
-    ("reads nothing", "let value = 1\nlet usage = value\n", true),
+/// The class of `#if` name a file's directives read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    /// Nothing, or only the implicit `COMPILED`, which the build always
+    /// defines.
+    Implicit,
+    /// `FOO`, which the `Certain` project lists.
+    Listed,
+    /// `BAR`, which nothing lists and nothing in the SDK adds.
+    Unadded,
+    /// `NET8_0_OR_GREATER`, which the SDK's targets add to a net8.0 project
+    /// at build time, outside every evaluated list.
+    SdkMayAdd,
+}
+
+impl Reads {
+    /// Whether a file reading this class is decided under `state`: with no
+    /// project every name is; under a `Certain` list every name but one the
+    /// SDK's targets may add or remove; under any other verdict only the
+    /// implicit symbols.
+    fn decided_under(self, state: DefinesState) -> bool {
+        match state {
+            DefinesState::NoProject => true,
+            DefinesState::Certain => self != Reads::SdkMayAdd,
+            DefinesState::Evaluation | DefinesState::InnerBuildDiscarded | DefinesState::Failed => {
+                self == Reads::Implicit
+            }
+        }
+    }
+}
+
+/// What a file's directives read, each class at least once. `value` is
+/// defined on line 0 and used on the last line, outside every directive.
+const FILES: [(&str, &str, Reads); 6] = [
+    (
+        "reads nothing",
+        "let value = 1\nlet usage = value\n",
+        Reads::Implicit,
+    ),
     (
         "reads only COMPILED",
         "let value = 1\n#if COMPILED\nlet a = 1\n#endif\nlet usage = value\n",
-        true,
+        Reads::Implicit,
     ),
     (
         "reads FOO",
         "let value = 1\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
-        false,
+        Reads::Listed,
     ),
     (
         "reads COMPILED and FOO",
         "let value = 1\n#if COMPILED\nlet a = 1\n#endif\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
-        false,
+        Reads::Listed,
+    ),
+    (
+        "reads BAR",
+        "let value = 1\n#if BAR\nlet b = 1\n#endif\nlet usage = value\n",
+        Reads::Unadded,
+    ),
+    (
+        "reads NET8_0_OR_GREATER",
+        "let value = 1\n#if NET8_0_OR_GREATER\nlet b = 1\n#endif\nlet usage = value\n",
+        Reads::SdkMayAdd,
     ),
 ];
 
@@ -265,14 +304,15 @@ fn token_at(data: &[lsp_types::SemanticToken], position: Position) -> bool {
 }
 
 /// Each handler answers in a file exactly where the defines verdict decides
-/// the file's parse: under a verdict that decides every name (no project,
-/// `Certain`) always, and under any other only for a file whose directives
-/// read the implicit symbols alone.
+/// the file's parse ([`Reads::decided_under`]). The `Certain` project has no
+/// `Sdk`, so nothing really adds `NET8_0_OR_GREATER` to it, and its decline
+/// there is a safe over-decline: on a net8.0 SDK project fsc is passed that
+/// name (#1250).
 #[test]
 fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
     let mut failures = Vec::new();
     for state_kind in STATES {
-        for (label, text, only_implicit) in FILES {
+        for (label, text, reads) in FILES {
             let last = u32::try_from(text.lines().count() - 1).expect("a short file");
             let definition = Position {
                 line: 0,
@@ -300,7 +340,7 @@ fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
                 }
                 let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
                 state.docs.insert(uri.clone(), text.to_string());
-                let expected = state_kind.decides_every_symbol() || only_implicit;
+                let expected = reads.decided_under(state_kind);
                 let answered = match handler.answers(&mut state, &uri, text, definition, usage) {
                     Ok(answered) => answered,
                     Err(why) => {
