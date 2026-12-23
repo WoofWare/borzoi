@@ -249,10 +249,11 @@ pub trait Probe: Disk {
     /// The stamp of the file at `path` now, following symlinks (a `stat`),
     /// as `borzoi_msbuild::observed` would record it.
     fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure>;
-    /// The file at `path`, read whole now: its stamp, taken before the read,
-    /// if its bytes are the ones `digest` names ([`StampedRead::Bytes`]),
-    /// and `None` otherwise. A disk that cannot say confirms nothing.
-    fn racy_content(&self, _path: &Path, _digest: u128) -> Option<FileStamp> {
+    /// The file at `path`, read now, reading at most `len` bytes and one
+    /// more: its stamp, taken before the read, if it holds `len` bytes, the
+    /// ones `digest` names ([`StampedRead::Bytes`]), and `None` otherwise. A
+    /// disk that cannot say confirms nothing.
+    fn racy_content(&self, _path: &Path, _digest: u128, _len: u64) -> Option<FileStamp> {
         None
     }
     /// What a whole-file read of `path` records now
@@ -876,11 +877,18 @@ impl<D: Probe> ReadChecks<D> {
             // again as that read: asked as a `stat`, it would succeed, and
             // never hold again with nothing changing. The read is what it
             // rests on, so whether the stamp was racy then or is now does
-            // not enter into it.
+            // not enter into it. A `stat` first, which opens nothing: a
+            // file whose stamp fields moved is not the one the read could
+            // not read.
             Observation::Stamp(Ok(ReadStamp {
                 stamp: recorded,
                 read: StampedRead::Unreadable,
             })) => {
+                self.count_stat();
+                let still = self.files.disk().file_stamp(&read.path);
+                if !still.is_ok_and(|now| now.same_fields(recorded)) {
+                    return false;
+                }
                 let mut counts = self.counts.get();
                 counts.opens += 1;
                 self.counts.set(counts);
@@ -969,7 +977,9 @@ impl<D: Probe> ReadChecks<D> {
     /// in doubt is confirmed by reading the file (git's
     /// rule for a racy index entry), whose stamp before the read then stands
     /// for the bytes as of now. A stamp not in doubt that has moved fails,
-    /// with no read: its file changed.
+    /// with no read: its file changed. So does one whose length moved, in
+    /// doubt or not: the file holds other bytes. The read that confirms a
+    /// stamp in doubt reads at most the recorded length and one byte more.
     fn stamp_holds(&self, check: &Check, recorded: &FileStamp, digest: u128) -> bool {
         let path = &check.shared.read.path;
         // A stamp this checker knows nothing of (a check another handed
@@ -979,7 +989,7 @@ impl<D: Probe> ReadChecks<D> {
         let Ok(now) = self.files.disk().file_stamp(path) else {
             return false;
         };
-        if now.id() != recorded.id() {
+        if now.id() != recorded.id() || now.len != recorded.len {
             return false;
         }
         let settled = standing.filter(|standing| {
@@ -995,7 +1005,7 @@ impl<D: Probe> ReadChecks<D> {
         let mut counts = self.counts.get();
         counts.opens += 1;
         self.counts.set(counts);
-        match self.files.disk().racy_content(path, digest) {
+        match self.files.disk().racy_content(path, digest, recorded.len) {
             Some(before) if before.id() == recorded.id() => {
                 check.shared.stand(Standing {
                     stamp: before,
