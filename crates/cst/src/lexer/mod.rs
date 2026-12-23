@@ -214,10 +214,11 @@ pub enum Token<'a> {
     /// we beat the generic `Op` regex on lines that start with `//<` etc.
     ///
     /// `#! ...` shebang lines on `.fsx` scripts are also folded in here. See
-    /// `lex.fsl` (`"#!" op_char*` → routes to `singleLineComment`). The F#
-    /// compiler restricts shebangs to the first line of a file; we don't —
-    /// out-of-position `#!` isn't valid F# code anyway, so accepting it as a
-    /// comment is harmless and avoids a positional anchor Logos can't express.
+    /// `lex.fsl` (`"#!" op_char*` → routes to `singleLineComment`). The token
+    /// is a comment at any position, as FCS's is, since Logos has no
+    /// positional anchor; the directive driver reports the error FCS gives a
+    /// shebang that is not at the file's start
+    /// ([`PreprocError::ShebangNotFirst`](crate::directives::PreprocError::ShebangNotFirst)).
     #[regex(r"//[^\n\r]*", allow_greedy = true)]
     #[regex(r"#![^\n\r]*", allow_greedy = true)]
     LineComment,

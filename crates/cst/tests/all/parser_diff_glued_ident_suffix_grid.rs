@@ -37,18 +37,16 @@
 //! * suffixes: `!` and `#` glued, and as controls nothing and ` !`;
 //! * following tokens: nothing, every `op_char` of `lex.fsl` but `~`, `#`, and
 //!   each non-operator token class (identifier glued and spaced, number,
-//!   string, char, parenthesised and bracketed operand);
+//!   string, char, parenthesised and bracketed operand), and a spaced `#!` and
+//!   `# 1`;
 //! * contexts: an expression, an argument, a binding's pattern, after a `.`,
 //!   a computation expression's body, and a type.
 //!
-//! Three neighbours are left out, each for a divergence of its own that holds
+//! Two neighbours are left out, each for a divergence of its own that holds
 //! without a glued suffix:
 //!
 //! * a lone `~`, which FCS lexes as its reserved `~` token and we as an
 //!   operator (#1321);
-//! * a spaced ` #`, whose `#` FCS reads as the head of a directive wherever
-//!   it is (`#!` a misplaced shebang, `# 1` a line directive), and we as a
-//!   comment or a `#` token (#1322);
 //! * a bracketed operand glued to a binding's name (`let f[b] = 1`), which FCS
 //!   accepts and we reject ([`LEFT_OUT`], #1323).
 //!
@@ -115,11 +113,12 @@ const GLUED_SUFFIXES: &[&str] = &["!", "#"];
 const SUFFIXES: &[&str] = &["!", "#", "", " !"];
 
 /// What follows the suffix: nothing, every `op_char` of `lex.fsl` but `~`
-/// (each can extend a `!` into a longer operator), `#`, and one token of each
-/// non-operator class, glued and spaced.
+/// (each can extend a `!` into a longer operator), `#`, one token of each
+/// non-operator class, glued and spaced, and a spaced `#` that heads a
+/// misplaced shebang or a line directive.
 const FOLLOWING: &[&str] = &[
     "", "!", "$", "%", "&", "*", "+", "-", ".", "/", "<", "=", ">", "?", "@", "^", "|", ":", "#",
-    "b", " b", "1", "\"s\"", "'c'", "(b)", "[b]",
+    "b", " b", "1", "\"s\"", "'c'", "(b)", "[b]", " #!", " # 1",
 ];
 
 /// Where the identifier sits. The argument is followed by a parenthesised
