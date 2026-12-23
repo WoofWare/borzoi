@@ -104,8 +104,9 @@ pub enum PreprocError {
     Lex(LexError),
     /// A directive line was malformed (`#if !`, `#endif foo`, …). The
     /// driver still updates state: `#if`/`#elif` with a bad body are
-    /// treated as `false`; `#else`/`#endif` with trailing garbage still
-    /// pop / flip the stack.
+    /// treated as `false`; `#else`/`#endif` with trailing text act on a
+    /// frame they find, and lexing resumes live (FCS's FS1171; see
+    /// `trailing_text_outcome`).
     Directive(DirectiveError),
     /// `#endif` with no matching `#if`.
     UnmatchedEndIf { range: Range<usize> },
@@ -640,6 +641,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
             if self.pos < self.source.len()
                 && self.at_line_start()
                 && let Some(result) = recognise_directive(self.source, self.pos)
+                && (self.currently_active() || dead_code_takes(self.source, self.pos, &result))
             {
                 self.handle_directive_result(result, out);
                 return true;
@@ -795,11 +797,40 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         self.line_scan_line
     }
 
+    /// A line-start `#else` / `#endif` with `trailing` text after its keyword
+    /// and white space, `lexeme`: see [`trailing_text_outcome`]. In
+    /// full-trivia mode the directive is one marker over what it takes.
+    fn handle_trailing_text(
+        &mut self,
+        kind: DirectiveKind,
+        lexeme: Range<usize>,
+        trailing: Range<usize>,
+        out: &mut impl Sink<'a>,
+    ) {
+        let outcome =
+            trailing_text_outcome(&mut self.stack, kind, lexeme.clone(), trailing.clone());
+        if self.trivia_mode {
+            let covered = lexeme.start..outcome.resume_at;
+            self.emit_trivia_marker(cc_directive_marker(kind), covered, out);
+        }
+        let (err, span) = outcome.error;
+        out.push((Err(err), span));
+        self.pos = outcome.resume_at;
+        self.invalidate_lexer();
+    }
+
     fn handle_directive_result(
         &mut self,
         result: Result<Recognised, DirectiveError>,
         out: &mut impl Sink<'a>,
     ) {
+        if let Err(e) = &result
+            && e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective
+        {
+            let lexeme = self.pos..e.range.start;
+            self.handle_trailing_text(e.keyword, lexeme, e.range.clone(), out);
+            return;
+        }
         // Trivia directives (`#nowarn` / `#warnon` / `#line`) never touch the
         // ifdef stack. In swallow mode (FCS `skip=true`) the driver advances
         // past the line without emitting a token; in full-trivia mode
@@ -1006,6 +1037,110 @@ fn is_fcs_ident(text: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '\'' || !c.is_ascii())
 }
 
+/// What a line-start `#else` / `#endif` with trailing text does: its error,
+/// and where lexing goes on.
+struct TrailingTextOutcome {
+    error: (PreprocError, Range<usize>),
+    resume_at: usize,
+}
+
+/// A line-start `#else` / `#endif` with `trailing` text after its keyword
+/// and white space (FCS's lexeme, `lexeme`), by `lex.fsl`'s outcomes, acting
+/// on `stack`. If the directive finds no frame to act on, or is a second
+/// `#else` of a chain whose parent is active, it is that error over the
+/// lexeme (`LEX_FAILURE`), and lexing goes on straight after it. Otherwise it
+/// acts on the stack, the trailing text is FS1171 (`endline`'s
+/// `pplexExpectedSingleLineComment`), and lexing goes on at the line's end.
+/// Either way it goes on live, whatever the branch (FCS's `endline` rule, and
+/// the next call after a `LEX_FAILURE`, are its `token` rule), from FCS's own
+/// stack: the frames it opened while live, the nesting it counted in dead
+/// code forgotten ([`resume_live`]).
+fn trailing_text_outcome(
+    stack: &mut Vec<Frame>,
+    kind: DirectiveKind,
+    lexeme: Range<usize>,
+    trailing: Range<usize>,
+) -> TrailingTextOutcome {
+    let parent_active = parent_active_for(stack, kind);
+    let failure = match (kind, stack.last()) {
+        (DirectiveKind::Else, None) => Some(PreprocError::OrphanElse {
+            range: lexeme.clone(),
+        }),
+        (DirectiveKind::Else, Some(top)) if parent_active => {
+            top.else_span
+                .clone()
+                .map(|prev_else| PreprocError::DoubleElse {
+                    range: lexeme.clone(),
+                    prev_else,
+                })
+        }
+        (DirectiveKind::EndIf, None) => Some(PreprocError::UnmatchedEndIf {
+            range: lexeme.clone(),
+        }),
+        _ => None,
+    };
+    let outcome = match failure {
+        Some(err) => TrailingTextOutcome {
+            error: (err, lexeme.clone()),
+            resume_at: lexeme.end,
+        },
+        None => {
+            // The stack has a frame for the directive, so it reports nothing.
+            let _ = apply_directive(stack, lexeme, kind, None, parent_active);
+            let err = DirectiveError {
+                keyword: kind,
+                kind: DirectiveErrorKind::UnexpectedTokensAfterDirective,
+                range: trailing.clone(),
+            };
+            TrailingTextOutcome {
+                error: (PreprocError::Directive(err), trailing.clone()),
+                resume_at: trailing.end,
+            }
+        }
+    };
+    resume_live(stack);
+    outcome
+}
+
+/// FCS goes on lexing live from its own `#if` stack: the frames opened while
+/// live, which are ours up to the first unlit one. Each is live now, and an
+/// arm of it has been taken, so a later `#elif` or `#else` of the chain is
+/// dead, as FCS's live rules make it.
+fn resume_live(stack: &mut Vec<Frame>) {
+    if let Some(first_unlit) = stack.iter().position(|f| !f.arm_lit) {
+        stack.truncate(first_unlit + 1);
+    }
+    for frame in stack {
+        frame.arm_lit = true;
+        frame.any_arm_lit = true;
+    }
+}
+
+/// Whether `lex.fsl`'s dead-code rule (`ifdefSkip`) reads the line at
+/// `line_start` as the directive `result`, rather than as text. Its
+/// directive rules compete there with `[^ ' ' '\n' '\r']+`, the longest
+/// match winning and a tie going to the directive. Only an `#else` /
+/// `#endif` with trailing text can lose: a glued `#endif!`, or `#endif<TAB>X`,
+/// is one word, unless spaces indent the line, which the word cannot start
+/// with.
+fn dead_code_takes(
+    source: &str,
+    line_start: usize,
+    result: &Result<Recognised, DirectiveError>,
+) -> bool {
+    let Err(e) = result else {
+        return true;
+    };
+    if e.kind != DirectiveErrorKind::UnexpectedTokensAfterDirective {
+        return true;
+    }
+    let word = source.as_bytes()[line_start..]
+        .iter()
+        .position(|b| matches!(b, b' ' | b'\n' | b'\r'))
+        .unwrap_or(source.len() - line_start);
+    e.range.start - line_start >= word
+}
+
 /// Is the *enclosing* context (ignoring the frame this directive will
 /// modify) active? `#if` opens a new frame, so its parent is the full
 /// stack; `#elif`/`#else`/`#endif` act on the top frame, so the parent
@@ -1132,7 +1267,20 @@ mod reference {
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if is_line_start
+                && let Some(d) = recognise_directive(source, i)
+                && (stack.iter().all(|f| f.arm_lit) || dead_code_takes(source, i, &d))
+            {
+                // An `#else` / `#endif` with trailing text: its lexeme and
+                // what it takes are not code, and lexing goes on live.
+                if let Err(e) = &d
+                    && e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective
+                {
+                    let lexeme = i..e.range.start;
+                    i = trailing_text_outcome(&mut stack, e.keyword, lexeme, e.range.clone())
+                        .resume_at;
+                    continue;
+                }
                 // Trivia directives: mark bytes inactive (they aren't real
                 // code) and advance, but don't touch the ifdef stack.
                 if let Ok(r) = &d
@@ -1221,7 +1369,20 @@ mod reference {
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if is_line_start
+                && let Some(d) = recognise_directive(source, i)
+                && (stack.iter().all(|f| f.arm_lit) || dead_code_takes(source, i, &d))
+            {
+                // An `#else` / `#endif` with trailing text: its lexeme and
+                // what it takes are not code, and lexing goes on live.
+                if let Err(e) = &d
+                    && e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective
+                {
+                    let lexeme = i..e.range.start;
+                    i = trailing_text_outcome(&mut stack, e.keyword, lexeme, e.range.clone())
+                        .resume_at;
+                    continue;
+                }
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -1287,7 +1448,30 @@ mod reference {
         let mut i = 0;
         while i < bytes.len() {
             let is_line_start = i == 0 || matches!(bytes[i - 1], b'\n' | b'\r');
-            if is_line_start && let Some(d) = recognise_directive(source, i) {
+            if is_line_start
+                && let Some(d) = recognise_directive(source, i)
+                && (stack.iter().all(|f| f.arm_lit) || dead_code_takes(source, i, &d))
+            {
+                // An `#else` / `#endif` with trailing text: its lexeme and
+                // what it takes are not code, and lexing goes on live.
+                if let Err(e) = &d
+                    && e.kind == DirectiveErrorKind::UnexpectedTokensAfterDirective
+                {
+                    let start = i;
+                    i = trailing_text_outcome(
+                        &mut stack,
+                        e.keyword,
+                        start..e.range.start,
+                        e.range.clone(),
+                    )
+                    .resume_at;
+                    let cc_kind = match e.keyword {
+                        DirectiveKind::Else => SyntaxKind::HASH_ELSE,
+                        _ => SyntaxKind::HASH_ENDIF,
+                    };
+                    out.push((cc_kind, start..i));
+                    continue;
+                }
                 if let Ok(r) = &d
                     && r.directive.is_trivia()
                 {
@@ -1763,6 +1947,45 @@ mod tests {
                 .all(|(k, _)| *k != SyntaxKind::WARN_DIRECTIVE)
         );
         assert!(lex_with_symbols(quiet, &s).all(|(t, _)| t.is_ok()));
+    }
+
+    /// A line-start `#else` / `#endif` with trailing text follows FCS's
+    /// `lex.fsl` outcomes: with no `#if` open the keyword alone is an error
+    /// and lexing goes on after it; with a frame open the rest of the line is
+    /// FS1171 and lexing resumes live; in dead code a glued spelling is text.
+    #[test]
+    fn else_and_endif_with_trailing_text_follow_fcs() {
+        let s = sym(&[]);
+        let errors = |src: &str| -> Vec<(PreprocError, Range<usize>)> {
+            lex_with_symbols(src, &s)
+                .filter_map(|(t, sp)| t.err().map(|e| (e, sp)))
+                .collect()
+        };
+        // In dead code `#endif!` is text, so the inner frame stays open and
+        // the last `#endif` closes the outer one.
+        assert_eq!(
+            errors("#if U\n#if A\n#endif!\n#endif\n#endif\nlet x = 1\n"),
+            vec![]
+        );
+        // `#endif X` in nested dead code is a directive: FS1171 over `X`.
+        let got = errors("#if U\n#if A\n#endif X\n#endif\nlet x = 1\n");
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].1, 19..20);
+        // And lexing resumes live there, the depth counted in dead code
+        // forgotten: `y` is lexed, and the next `#endif` closes the outer
+        // `#if`.
+        let src = "#if U\n#if A\n#endif X\nlet y = 2\n#endif\nlet x = 1\n";
+        assert_eq!(errors(src).len(), 1);
+        assert!(
+            lex_with_symbols(src, &s).any(|(t, _)| t == Ok(Token::Ident("y"))),
+            "lexing resumes live after FS1171"
+        );
+        // With no `#if` open, an error over `#else`, then the operator.
+        let items: Vec<_> = lex_with_symbols("#else!\n", &s).collect();
+        assert!(
+            matches!(&items[..], [(Err(PreprocError::OrphanElse { .. }), r), (Ok(Token::Op("!")), b), ..] if *r == (0..5) && *b == (5..6)),
+            "{items:?}"
+        );
     }
 
     #[test]
