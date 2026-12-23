@@ -1777,8 +1777,7 @@ impl AssemblyEnv {
     /// claims more than its host read: each projection's unread auto-open
     /// list, dropped types and unreadable attributes, and `coverage`, whether
     /// any reference went unread altogether. They are applied after the
-    /// assemblies are indexed, in the order
-    /// `record_projection_gaps` gives.
+    /// assemblies are indexed, in the order `record_gaps` gives.
     pub fn from_projections(
         assemblies: Vec<AssemblyProjectionInput>,
         coverage: ReferenceCoverage,
@@ -1889,9 +1888,11 @@ impl AssemblyEnv {
         env
     }
 
-    /// Record what the host failed to read, once the assemblies are indexed
-    /// and before any question is asked: the one way an env learns what it
-    /// lacks. An unread reference or auto-open list makes the extension
+    /// Record what the host says it failed to read, once the assemblies are
+    /// indexed and before any question is asked. (The constructors also
+    /// record what they find missing themselves: an assembly they cannot
+    /// name, an auto-open they cannot resolve, an existence index they
+    /// cannot read.) An unread reference or auto-open list makes the extension
     /// surface unknowable, and so does the existence set (an unread auto-open
     /// list leaves the containers in every file's scope unknown); an unread
     /// reference makes the identity set incomplete, as an assembly the env
@@ -1899,7 +1900,7 @@ impl AssemblyEnv {
     /// whose paths are interned in input order, and each unreadable
     /// attribute's.
     ///
-    /// Every memo reads these facts, so the env must hold none:
+    /// A memo may read these facts, so the env must hold none:
     /// `test_support::missing::lacking` drops them first.
     pub(crate) fn record_gaps(&mut self, gaps: ProjectionGaps) {
         let ProjectionGaps {
@@ -12433,7 +12434,11 @@ mod extension_view_guard {
 
 #[cfg(test)]
 mod memo_tests {
-    use super::{AssemblyEnv, Memos};
+    use super::{
+        AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, AutoOpensUnread,
+        ExistenceInput, Memos, ReferenceCoverage,
+    };
+    use borzoi_verdict::Verdict;
     use crate::assembly_env::from_views_tests::module_entity;
     use crate::names::PathKey;
     use borzoi_assembly::NamedTypeHead;
@@ -12563,11 +12568,79 @@ mod memo_tests {
         env.open_namespace_fold_surfaces(&["Ns".to_string()]);
     }
 
-    /// A built env holds no memo, and neither does an env [`lacking`]
-    /// derives from one whose memos are all filled, so no gap is recorded
-    /// under a memo that answers for the env without it.
+    /// The env [`AssemblyEnv::from_projections`] builds, under
+    /// [`ReferenceCoverage::Every`], from one assembly `Probe` declaring
+    /// `Ns.M`; with `gaps`, its auto-open list is unread, it dropped a type in
+    /// `Dropped` and it holds an unreadable attribute in `Unreadable`.
+    fn projected(gaps: bool) -> AssemblyEnv {
+        let input = AssemblyProjectionInput {
+            existence: ExistenceInput::Synthetic,
+            path: std::path::PathBuf::from("Probe.dll"),
+            roots: vec![module_entity("Probe", &["Ns"], "M")],
+            abbreviation_visibility: AbbreviationVisibility::Modelled,
+            extension_index_unknowable: false,
+            signature_non_authoritative: false,
+            auto_opens: if gaps {
+                Verdict::Unknown(AutoOpensUnread)
+            } else {
+                Verdict::Certain(Vec::new())
+            },
+            dropped_type_namespaces: if gaps {
+                vec![vec!["Dropped".to_string()]]
+            } else {
+                Vec::new()
+            },
+            unreadable_attribute_namespaces: if gaps {
+                vec![vec!["Unreadable".to_string()]]
+            } else {
+                Vec::new()
+            },
+            manifest_identity: Some(module_entity("Probe", &["Ns"], "M").assembly),
+            type_forwarders: Vec::new(),
+            doc_id_dialect: None,
+            has_assembly_references: None,
+            qualified_names: None,
+        };
+        AssemblyEnv::from_projections(vec![input], ReferenceCoverage::Every)
+    }
+
+    /// `from_projections` records each gap a projection carries: an unread
+    /// auto-open list makes the extension surface and the existence set
+    /// unknowable, and the dropped type's and the unreadable attribute's
+    /// namespaces are recorded. With every reference read, the identity set
+    /// stays complete. The same projection without the gaps records none.
+    #[test]
+    fn from_projections_records_each_gap_of_a_projection() {
+        let dropped = ["Dropped".to_string()];
+        let unreadable = ["Unreadable".to_string()];
+        let nowhere = ["Nowhere".to_string()];
+        for gaps in [false, true] {
+            let env = projected(gaps);
+            assert_eq!(env.extension_surface_unknowable, gaps, "gaps: {gaps}");
+            assert_eq!(!env.existence.holds_nothing_at(&nowhere), gaps, "gaps: {gaps}");
+            assert_eq!(env.namespace_has_dropped_type(&dropped), gaps, "gaps: {gaps}");
+            assert_eq!(
+                env.namespace_has_unreadable_attribute(&unreadable),
+                gaps,
+                "gaps: {gaps}"
+            );
+            assert!(!env.identities_incomplete(), "gaps: {gaps}");
+        }
+    }
+
+    /// A built env holds no memo, whether or not its constructor recorded
+    /// gaps, and neither does an env [`lacking`] derives from one whose memos
+    /// are all filled, so no gap is recorded under a memo that answers for
+    /// the env without it.
     #[test]
     fn an_env_is_told_its_gaps_while_it_holds_no_memo() {
+        for gaps in [false, true] {
+            assert_eq!(
+                filled(&projected(gaps)),
+                Vec::<&str>::new(),
+                "an env from_projections builds, gaps: {gaps}"
+            );
+        }
         let built = AssemblyEnv::from_entities(vec![module_entity("Probe", &["Ns"], "M")]);
         assert_eq!(filled(&built), Vec::<&str>::new(), "a newly built env");
         fill(&built);
