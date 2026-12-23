@@ -6231,11 +6231,11 @@ tests/service/data/SyntaxTree/SynType/Named 01.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/SynType/Named 02.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/SynType/Named 03.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/SynType/Named 04.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/SynType/Named 05.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/SynType/Named 06.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/SynType/Named 07.fs	kept=1 dropped=0
+tests/service/data/SyntaxTree/SynType/Named 05.fs	kept=0 dropped=1
+tests/service/data/SyntaxTree/SynType/Named 06.fs	kept=0 dropped=1
+tests/service/data/SyntaxTree/SynType/Named 07.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/Named 08.fs	parse errors
-tests/service/data/SyntaxTree/SynType/Named 09.fs	kept=1 dropped=0
+tests/service/data/SyntaxTree/SynType/Named 09.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/NestedSynTypeOrInsideSynExprTraitCall.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/SingleSynTypeInsideSynExprTraitCall.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/SynTypeAppNestedMultilineClosingGreaterAligned.fs	kept=0 dropped=1
@@ -6688,7 +6688,7 @@ vsintegration/tests/FSharp.Editor.Tests/CodeFixes/ProposeUppercaseLabelTests.fs	
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RemoveExtraAttributeFromImplementationTests.fs	kept=17 dropped=1
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RemoveReturnOrYieldTests.fs	kept=10 dropped=0
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RemoveSuperfluousCaptureForUnionCaseWithNoDataTests.fs	kept=7 dropped=2
-vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RemoveUnnecessaryParenthesesTests.fs	kept=60 dropped=34
+vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RemoveUnnecessaryParenthesesTests.fs	kept=59 dropped=35
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RemoveUnusedBindingTests.fs	kept=6 dropped=2
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RemoveUnusedOpensTests.fs	kept=6 dropped=0
 vsintegration/tests/FSharp.Editor.Tests/CodeFixes/RenameParamToMatchSignatureTests.fs	kept=5 dropped=0
