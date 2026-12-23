@@ -1249,6 +1249,19 @@ fn a_bang_binders_type_is_kept() {
     assert!(lower("let a = async { use! x = async { return null } in return 1 }\n").is_some());
 }
 
+/// A file holding a `#nowarn` or `#warnon` the parser read is not kept
+/// whole, as the tree has no place for a directive; one in a branch of an
+/// `#if` that is not taken is no directive.
+#[test]
+fn a_warn_directive_is_dropped() {
+    let lower = |text: &str| lower_whole(text, SourceKind::File);
+    assert!(lower("let y = 1\n").is_some());
+    assert!(lower("#nowarn \"44\"\nlet y = 1\n").is_none());
+    assert!(lower("#warnon \"3370\"\nlet y = 1\n").is_none());
+    assert!(lower("let y = 1\n#nowarn \"44\"\n").is_none());
+    assert!(lower("#if UNDEFINED_SYMBOL\n#nowarn \"44\"\n#endif\nlet y = 1\n").is_some());
+}
+
 /// A binding's lambda is bare, so it runs to the binding's end: an `in`, or
 /// an `and` on a line of its own, ends it even where its body ends in a bare
 /// `function`. FCS and our parser read each printing back to its tree.

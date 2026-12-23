@@ -71,7 +71,15 @@ fn lower_source(src: &str) -> Result<(ImplFile<DefaultVersion>, Tally), &'static
     lower_parse(&parse(src))
 }
 
-/// [`lower_source`] of the text `parse` is the parse of.
+/// What the tree has no form for: a `#nowarn` or `#warnon` directive the
+/// parser read. It sits in no declaration, so each is counted dropped on its
+/// own: the printing of a file holding one would report the warnings the
+/// file silences.
+pub const WARN_DIRECTIVE: Decline = Decline("a #nowarn or #warnon directive");
+
+/// [`lower_source`] of the text `parse` is the parse of, with one
+/// [`WARN_DIRECTIVE`] dropped for each warn directive in it. A directive in
+/// a branch of an `#if` that is not taken is inactive code, no such token.
 fn lower_parse(parse: &Parse) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
     if !parse.errors.is_empty() {
         return Err("parse errors");
@@ -79,7 +87,17 @@ fn lower_parse(parse: &Parse) -> Result<(ImplFile<DefaultVersion>, Tally), &'sta
     let Ok(root) = catch_unwind_silent(|| normalise_parse(parse)) else {
         return Err("not normalisable");
     };
-    lower_file_lossy::<DefaultVersion>(&root).map_err(|Decline(why)| why)
+    let (tree, mut tally) =
+        lower_file_lossy::<DefaultVersion>(&root).map_err(|Decline(why)| why)?;
+    let directives = parse
+        .root
+        .descendants_with_tokens()
+        .filter(|element| element.kind() == SyntaxKind::WARN_DIRECTIVE)
+        .count();
+    tally
+        .dropped
+        .extend(std::iter::repeat_n(WARN_DIRECTIVE, directives));
+    Ok((tree, tally))
 }
 
 /// Whether the text `parse` is the parse of holds a conditional-compilation
