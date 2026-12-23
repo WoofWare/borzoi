@@ -216,6 +216,7 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
                 installed: installed.dlls(),
             },
             &observer,
+            borzoi_sema::ReferenceCoverage::Every,
         );
         let (read, counts) = observer.finish();
         assert!(

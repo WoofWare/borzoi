@@ -210,6 +210,7 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
                     installed: &installed,
                 },
                 &observer,
+                borzoi_sema::ReferenceCoverage::Every,
             );
             observer.finish().1.opens == 0
         })
@@ -365,6 +366,7 @@ fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>,
             installed: &installed,
         },
         &observer,
+        borzoi_sema::ReferenceCoverage::Every,
     );
     let (reads, counts) = observer.finish();
     (env, kept, counts.opens, reads)

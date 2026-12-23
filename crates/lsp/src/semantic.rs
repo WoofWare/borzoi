@@ -28,7 +28,7 @@ use borzoi_msbuild::ItemKind;
 use borzoi_msbuild::observed::{self as msbuild_observed, EntryKind, Observer, ReadSet};
 use borzoi_sema::{
     AbbreviationVisibility, AssemblyEnv, InferredFile, InferredProject, ItemId, PrecedingGap,
-    ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
+    ProjectFile, ReferenceCoverage, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
 use crate::assembly_cache::{AssemblyCache, Served};
@@ -65,15 +65,12 @@ struct ReferencedAssemblyProjection {
     fsharp_abbreviations_unknowable: bool,
     /// The DLL's assembly-level `[<assembly: AutoOpen("…")>]` paths
     /// (`EcmaView::assembly_auto_opens`, manifest order), carried through the
-    /// on-disk cache like the flag above. Feeds the env's implicit opens —
-    /// FSharp.Core's list is what makes `printfn` resolve.
-    assembly_auto_opens: Vec<String>,
-    /// Whether reading this DLL's `assembly_auto_opens` **failed** (implicit opens
-    /// unknown) — feeds `AssemblyEnv::mark_extension_surface_unknowable` (global: an
-    /// unknown auto-open could bring an extension into any namespace). `#[serde(default)]`
-    /// so an old cache entry (a successful read) deserialises as `false`.
-    #[serde(default)]
-    auto_opens_unreadable: bool,
+    /// on-disk cache like the flag above, or `None` when reading them failed.
+    /// Feeds the env's implicit opens — FSharp.Core's list is what makes
+    /// `printfn` resolve — and an unread list makes the env's extension
+    /// surface unknowable (an unknown auto-open could bring an extension into
+    /// any namespace).
+    assembly_auto_opens: Option<Vec<String>>,
     /// [`AssemblyProjectionSkips::fsharp_extension_index_unknowable`](borzoi_assembly::AssemblyProjectionSkips::fsharp_extension_index_unknowable) for this DLL —
     /// its F#-native extension-member index could not be built (absent/undecodable
     /// pickle). Folded into the env's per-assembly extension-knowability so a broken
@@ -91,14 +88,14 @@ struct ReferencedAssemblyProjection {
     fsharp_signature_non_authoritative: bool,
     /// The enclosing namespaces of the types this DLL **dropped** (undecodable —
     /// possibly a C#-style `[<Extension>]` class the entity tree no longer shows).
-    /// Fed to `AssemblyEnv::mark_namespace_dropped_type` so the OV-6 gate treats each
+    /// Handed to `AssemblyEnv::from_projections` so the OV-6 gate treats each
     /// as possibly-extension-bearing — *namespace-scoped*, so a file whose in-scope
     /// namespaces had no drop still commits. `#[serde(default)]` for old cache entries.
     #[serde(default)]
     dropped_type_namespaces: Vec<Vec<String>>,
     /// [`AssemblyProjectionSkips::unreadable_attribute_namespaces`](borzoi_assembly::AssemblyProjectionSkips::unreadable_attribute_namespaces)
-    /// for this DLL: where a C#-style extension is unread, not absent. Fed to
-    /// `AssemblyEnv::mark_namespace_unreadable_attribute`. No `serde(default)`:
+    /// for this DLL: where a C#-style extension is unread, not absent. Handed
+    /// to `AssemblyEnv::from_projections`. No `serde(default)`:
     /// an entry from a binary that did not compute it is a different tag, and
     /// a default would claim every attribute read.
     unreadable_attribute_namespaces: Vec<Vec<String>>,
@@ -112,11 +109,10 @@ struct ReferencedAssemblyProjection {
     /// register a **rootless** projection's DLL name for referenced-CCU
     /// uniqueness: with no surviving roots the identity cannot be derived from an
     /// entity, and a same-named sibling would otherwise let an abbreviation target
-    /// bind into the wrong DLL (issue #150 / codex P2). `#[serde(default)]` so an
-    /// old cache entry (predating this field) deserialises as `None` — the env
-    /// then falls back to the first root, i.e. the pre-fix behaviour.
-    #[serde(default)]
-    manifest_identity: Option<AssemblyIdentity>,
+    /// bind into the wrong DLL (issue #150 / codex P2). Every projection has
+    /// one: a DLL whose identity cannot be read is skipped
+    /// ([`SkipCause::UnknownIdentity`]).
+    manifest_identity: AssemblyIdentity,
     /// The DLL's forwarder `ExportedType` rows (`EcmaView::type_forwarders`) —
     /// how an abbreviation-target chase continues out of a facade
     /// (`netstandard`). `#[serde(default)]` for old cache entries.
@@ -163,6 +159,35 @@ impl ReferencedAssemblyProjection {
             AbbreviationVisibility::Unknowable
         } else {
             AbbreviationVisibility::Modelled
+        }
+    }
+
+    /// The projection as [`AssemblyEnv::from_projections`] takes it, the DLL
+    /// it was read from at `path`: everything read, and everything that
+    /// could not be.
+    fn into_input(self, path: PathBuf) -> borzoi_sema::AssemblyProjectionInput {
+        let visibility = self.abbreviation_visibility();
+        borzoi_sema::AssemblyProjectionInput {
+            path,
+            existence: match self.existence {
+                Some(index) => borzoi_sema::ExistenceInput::Read(index),
+                None => borzoi_sema::ExistenceInput::Unread,
+            },
+            roots: self.entities,
+            abbreviation_visibility: visibility,
+            extension_index_unknowable: self.fsharp_extension_index_unknowable,
+            signature_non_authoritative: self.fsharp_signature_non_authoritative,
+            auto_opens: match self.assembly_auto_opens {
+                Some(paths) => Verdict::Certain(paths),
+                None => Verdict::Unknown(borzoi_sema::AutoOpensUnread),
+            },
+            dropped_type_namespaces: self.dropped_type_namespaces,
+            unreadable_attribute_namespaces: self.unreadable_attribute_namespaces,
+            manifest_identity: Some(self.manifest_identity),
+            type_forwarders: self.type_forwarders,
+            doc_id_dialect: self.doc_id_dialect,
+            has_assembly_references: self.has_assembly_references,
+            qualified_names: self.qualified_names,
         }
     }
 }
@@ -3417,51 +3442,44 @@ fn build_env(
     cache: DllCache<'_>,
     observer: &Observer,
 ) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
-    let (mut env, kept) =
-        build_env_from_dll_paths(inputs.dlls().iter().map(PathBuf::as_path), cache, observer);
-    let (shortfall, mark) = match *inputs {
+    let projected = project_dll_paths(inputs.dlls().iter().map(PathBuf::as_path), cache, observer);
+    let shortfall = match *inputs {
         EnvInputs::Resolved {
             incomplete,
             not_built,
             ..
         } => {
-            // A DLL `build_env_from_dll_paths` could not name is unread too.
-            let unread = incomplete || env.identities_incomplete();
-            let shortfall = match (unread, not_built) {
+            // A DLL `project_dll_paths` could not name is unread too.
+            let unread = incomplete || projected.identity_unknown;
+            match (unread, not_built) {
                 (false, false) => None,
                 (true, false) => Some(ReferenceShortfall::Unread),
                 (false, true) => Some(ReferenceShortfall::NotBuilt),
                 (true, true) => Some(ReferenceShortfall::UnreadAndNotBuilt),
-            };
-            (shortfall, incomplete || not_built)
+            }
         }
         // Every reference the build has is missing from the env, and any of
         // them may declare anything.
-        EnvInputs::Declined { why, incomplete } => (
+        EnvInputs::Declined { why, incomplete } => {
             Some(ReferenceShortfall::Declined(DeclinedReferences {
                 why,
                 also_unread: incomplete,
-            })),
-            true,
-        ),
+            }))
+        }
     };
-    if mark {
-        // Both marks, exactly as `build_env_from_dll_paths` applies them to the
-        // equivalent whole-DLL loss. A reference that was not read, or has no
-        // output to read, could carry an assembly-level `[<AutoOpen>]` reaching
-        // any namespace, or a C#-style `[<Extension>]` class, and the OV-6 gate
-        // treats an unmarked surface as complete — so marking only the identity
-        // set would leave the bare-value, attribute and overload gates
-        // committing past it.
-        env.mark_referenced_assemblies_incomplete();
-        env.mark_extension_surface_unknowable();
-    }
+    // A reference that was not read, or has no output to read, is one the env
+    // cannot name.
+    let coverage = match shortfall {
+        None => ReferenceCoverage::Every,
+        Some(_) => ReferenceCoverage::SomeUnread,
+    };
+    let env = AssemblyEnv::from_projections(projected.inputs, coverage);
     assert_eq!(
         shortfall.is_some(),
         env.identities_incomplete(),
         "an env's identity set is incomplete exactly where a shortfall says why"
     );
-    (env, shortfall, kept)
+    (env, shortfall, projected.kept)
 }
 
 /// What one declared `<ProjectReference>` edge contributed to the env.
@@ -4709,11 +4727,47 @@ fn unified_reference_keep_mask(identities: &[Option<AssemblyIdentity>]) -> Vec<b
 /// identities and the version-unification drop included — rather than a
 /// hand-rolled copy that silently drifts (the drift that hid every BCL
 /// abbreviation-target chase from that gate until this was shared).
+///
+/// `coverage` says whether `dlls` are every reference the build has; the env
+/// answers [`ReferenceCoverage::SomeUnread`] all the same if one of them
+/// cannot be read.
 pub fn build_env_from_dll_paths<'a>(
     dlls: impl Iterator<Item = &'a Path>,
     cache: DllCache<'_>,
     observer: &Observer,
+    coverage: ReferenceCoverage,
 ) -> (AssemblyEnv, Vec<PathBuf>) {
+    let projected = project_dll_paths(dlls, cache, observer);
+    let coverage = if projected.identity_unknown {
+        ReferenceCoverage::SomeUnread
+    } else {
+        coverage
+    };
+    (
+        AssemblyEnv::from_projections(projected.inputs, coverage),
+        projected.kept,
+    )
+}
+
+/// What [`project_dll_paths`] read out of a list of DLLs: everything an env
+/// needs of them but whether they are all the build's references.
+struct ProjectedReferences {
+    /// One input per DLL the env is built from, in the caller's order.
+    inputs: Vec<borzoi_sema::AssemblyProjectionInput>,
+    /// The paths of `inputs`, in the same order.
+    kept: Vec<PathBuf>,
+    /// Whether a DLL was given whose identity and types are unknown
+    /// ([`SkipCause::UnknownIdentity`]), so the env cannot name it.
+    identity_unknown: bool,
+}
+
+/// Read and project each of `dlls` for [`build_env_from_dll_paths`], and drop
+/// those a same-named higher version supersedes.
+fn project_dll_paths<'a>(
+    dlls: impl Iterator<Item = &'a Path>,
+    cache: DllCache<'_>,
+    observer: &Observer,
+) -> ProjectedReferences {
     let paths: Vec<&Path> = dlls.collect();
     let _span = tracing::info_span!("build_env_from_dll_paths", count = paths.len()).entered();
     let workers = std::thread::available_parallelism()
@@ -4838,7 +4892,7 @@ pub fn build_env_from_dll_paths<'a>(
     {
         let identities: Vec<Option<AssemblyIdentity>> = indexed
             .iter()
-            .map(|(_, _, p)| p.manifest_identity.clone())
+            .map(|(_, _, p)| Some(p.manifest_identity.clone()))
             .collect();
         let keep = unified_reference_keep_mask(&identities);
         let mut kept = keep.iter();
@@ -4854,22 +4908,6 @@ pub fn build_env_from_dll_paths<'a>(
             keep
         });
     }
-    // The OV-6 gate's extension surface is **globally** unknowable when a DLL's
-    // AutoOpen list could not be read (an unknown auto-open could bring an
-    // extension into any namespace) OR a DLL's contents are unknown entirely:
-    // either forces the gate to defer wholesale. A **dropped type**, by
-    // contrast, is namespace-scoped uncertainty (below).
-    let extension_surface_unknowable =
-        identities_incomplete || indexed.iter().any(|(_, _, p)| p.auto_opens_unreadable);
-    // Collect the namespaces of every dropped type across all DLLs.
-    let dropped_type_namespaces: Vec<Vec<String>> = indexed
-        .iter()
-        .flat_map(|(_, _, p)| p.dropped_type_namespaces.iter().cloned())
-        .collect();
-    let unreadable_attribute_namespaces: Vec<Vec<String>> = indexed
-        .iter()
-        .flat_map(|(_, _, p)| p.unreadable_attribute_namespaces.iter().cloned())
-        .collect();
     // The set the env is actually built from — the caller's list minus the
     // unified-away duplicates. A caller that hands these references on (the
     // differential harnesses hand them to FCS) must pass *this* list: a
@@ -4880,43 +4918,15 @@ pub fn build_env_from_dll_paths<'a>(
     // type-checking `WoofWare.PawPrint`'s main library never terminates
     // (100%+ CPU, RSS past 21 GB in five minutes).
     let kept: Vec<PathBuf> = indexed.iter().map(|(_, path, _)| path.clone()).collect();
-    let assemblies = indexed
+    let assemblies: Vec<borzoi_sema::AssemblyProjectionInput> = indexed
         .into_iter()
-        .map(|(_, path, projection)| {
-            let visibility = projection.abbreviation_visibility();
-            borzoi_sema::AssemblyProjectionInput {
-                path,
-                existence: match projection.existence {
-                    Some(index) => borzoi_sema::ExistenceInput::Read(index),
-                    None => borzoi_sema::ExistenceInput::Unread,
-                },
-                roots: projection.entities,
-                abbreviation_visibility: visibility,
-                extension_index_unknowable: projection.fsharp_extension_index_unknowable,
-                signature_non_authoritative: projection.fsharp_signature_non_authoritative,
-                auto_opens: projection.assembly_auto_opens,
-                manifest_identity: projection.manifest_identity,
-                type_forwarders: projection.type_forwarders,
-                doc_id_dialect: projection.doc_id_dialect,
-                has_assembly_references: projection.has_assembly_references,
-                qualified_names: projection.qualified_names,
-            }
-        })
+        .map(|(_, path, projection)| projection.into_input(path))
         .collect();
-    let mut env = AssemblyEnv::from_assemblies_with_projection_knowability(assemblies);
-    if extension_surface_unknowable {
-        env.mark_extension_surface_unknowable();
+    ProjectedReferences {
+        inputs: assemblies,
+        kept,
+        identity_unknown: identities_incomplete,
     }
-    if identities_incomplete {
-        env.mark_referenced_assemblies_incomplete();
-    }
-    for namespace in dropped_type_namespaces {
-        env.mark_namespace_dropped_type(namespace);
-    }
-    for namespace in unreadable_attribute_namespaces {
-        env.mark_namespace_unreadable_attribute(namespace);
-    }
-    (env, kept)
 }
 
 /// The on-disk assembly cache as one env build may use it
@@ -5101,8 +5111,6 @@ fn enumerate_view_catching<V: EcmaView>(
                     None
                 }
             });
-            let auto_opens_unreadable = read.is_none();
-            let assembly_auto_opens = read.unwrap_or_default();
             // The OV-6 gate cannot see an extension on a **dropped** type (it may be
             // a C#-style `[<Extension>]` class), so record each dropped type's
             // enclosing namespace as possibly-extension-bearing (namespace-scoped,
@@ -5166,8 +5174,7 @@ fn enumerate_view_catching<V: EcmaView>(
             Some(ReferencedAssemblyProjection {
                 entities: types,
                 fsharp_abbreviations_unknowable: skipped.fsharp_abbreviations_unknowable,
-                assembly_auto_opens,
-                auto_opens_unreadable,
+                assembly_auto_opens: read,
                 dropped_type_namespaces,
                 unreadable_attribute_namespaces: skipped.unreadable_attribute_namespaces.clone(),
                 existence,
@@ -5175,7 +5182,7 @@ fn enumerate_view_catching<V: EcmaView>(
                 fsharp_signature_non_authoritative: skipped.fsharp_signature_non_authoritative,
                 // Captured even when `types` is empty (rootless), so the env can
                 // still count this DLL's name for referenced-CCU uniqueness.
-                manifest_identity: Some(view.identity().clone()),
+                manifest_identity: view.identity().clone(),
                 type_forwarders,
                 doc_id_dialect,
                 has_assembly_references,
@@ -5447,6 +5454,44 @@ mod tests {
         fs::write(path, content).unwrap();
     }
 
+    /// Each fact a projection holds about what its DLL could not give reaches
+    /// the env's constructor in its own place: an unread auto-open list as
+    /// unknown, and the dropped and unreadable-attribute namespaces each
+    /// under their own name.
+    #[test]
+    fn a_projection_hands_its_gaps_to_the_constructor() {
+        let projection = |auto_opens: Option<Vec<String>>| ReferencedAssemblyProjection {
+            entities: Vec::new(),
+            fsharp_abbreviations_unknowable: false,
+            assembly_auto_opens: auto_opens,
+            fsharp_extension_index_unknowable: false,
+            fsharp_signature_non_authoritative: false,
+            dropped_type_namespaces: vec![vec!["Dropped".to_string()]],
+            unreadable_attribute_namespaces: vec![vec!["Unreadable".to_string()]],
+            existence: None,
+            manifest_identity: ident_vp("Lib", 1, None),
+            type_forwarders: Vec::new(),
+            doc_id_dialect: None,
+            has_assembly_references: None,
+            qualified_names: None,
+        };
+        let unread = projection(None).into_input(PathBuf::from("Lib.dll"));
+        assert_eq!(
+            unread.auto_opens,
+            Verdict::Unknown(borzoi_sema::AutoOpensUnread)
+        );
+        assert_eq!(
+            unread.dropped_type_namespaces,
+            vec![vec!["Dropped".to_string()]]
+        );
+        assert_eq!(
+            unread.unreadable_attribute_namespaces,
+            vec![vec!["Unreadable".to_string()]]
+        );
+        let read = projection(Some(vec!["N".to_string()])).into_input(PathBuf::from("Lib.dll"));
+        assert_eq!(read.auto_opens, Verdict::Certain(vec!["N".to_string()]));
+    }
+
     fn ident_vp(name: &str, major: u16, pkt: Option<[u8; 8]>) -> AssemblyIdentity {
         AssemblyIdentity {
             name: name.to_string(),
@@ -5484,6 +5529,7 @@ mod tests {
             [unreadable.as_path(), native.as_path()].into_iter(),
             DllCache::Unused,
             &borzoi_msbuild::observed::Observer::new(),
+            borzoi_sema::ReferenceCoverage::Every,
         );
         assert!(
             kept.is_empty(),
@@ -9576,7 +9622,7 @@ mod tests {
                     dll.to_path_buf(),
                     projection.entities,
                     visibility,
-                    projection.assembly_auto_opens,
+                    projection.assembly_auto_opens.unwrap_or_default(),
                 ));
             }
         }
@@ -9671,6 +9717,7 @@ mod tests {
             [native.as_path()].into_iter(),
             DllCache::Unused,
             &borzoi_msbuild::observed::Observer::new(),
+            borzoi_sema::ReferenceCoverage::Every,
         );
         assert!(
             !env.identities_incomplete(),
@@ -9685,6 +9732,7 @@ mod tests {
             [native.as_path(), unreadable.as_path()].into_iter(),
             DllCache::Unused,
             &borzoi_msbuild::observed::Observer::new(),
+            borzoi_sema::ReferenceCoverage::Every,
         );
         assert!(
             env.identities_incomplete(),

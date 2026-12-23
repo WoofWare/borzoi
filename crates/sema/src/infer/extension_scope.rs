@@ -404,22 +404,25 @@ mod tests {
                     })
                 }
             };
-            AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-                AssemblyProjectionInput {
+            AssemblyEnv::from_projections(
+                vec![AssemblyProjectionInput {
                     existence,
                     path: std::path::PathBuf::from("Lib.dll"),
                     roots: Vec::new(),
                     abbreviation_visibility: AbbreviationVisibility::Modelled,
                     extension_index_unknowable: false,
                     signature_non_authoritative: false,
-                    auto_opens: Vec::new(),
+                    auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+                    dropped_type_namespaces: Vec::new(),
+                    unreadable_attribute_namespaces: Vec::new(),
                     manifest_identity: None,
                     type_forwarders: Vec::new(),
                     doc_id_dialect: None,
                     has_assembly_references: None,
                     qualified_names: None,
-                },
-            ])
+                }],
+                crate::assembly_env::ReferenceCoverage::Every,
+            )
         }
 
         /// The `TypeDef` rows that declare the `TypeDef` layer's rows: each

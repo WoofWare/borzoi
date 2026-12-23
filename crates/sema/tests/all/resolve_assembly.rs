@@ -3054,18 +3054,23 @@ fn a_non_authoritative_module_still_contests_a_type_position() {
         abbreviation_visibility: AbbreviationVisibility::Modelled,
         extension_index_unknowable: false,
         signature_non_authoritative: non_authoritative,
-        auto_opens: Vec::new(),
+        auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+        dropped_type_namespaces: Vec::new(),
+        unreadable_attribute_namespaces: Vec::new(),
         manifest_identity: None,
         type_forwarders: Vec::new(),
         doc_id_dialect: None,
         has_assembly_references: None,
         qualified_names: None,
     };
-    let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-        input("class.dll", vec![class_color], false),
-        // The module kind here is an IL guess, so FCS sees a type: a contest.
-        input("module.dll", vec![module_color], true),
-    ]);
+    let env = AssemblyEnv::from_projections(
+        vec![
+            input("class.dll", vec![class_color], false),
+            // The module kind here is an IL guess, so FCS sees a type: a contest.
+            input("module.dll", vec![module_color], true),
+        ],
+        borzoi_sema::ReferenceCoverage::Every,
+    );
     let src = "module M\nlet x : Ns.Color = Unchecked.defaultof<_>\n";
     let rf = resolve(src, &env);
     assert!(
@@ -6005,22 +6010,25 @@ fn non_authoritative_assembly_declines_module_classification() {
     // The runtime constructor tags entities with an `AssemblyId` and records the
     // per-assembly `fsharp_signature_non_authoritative` bit the gate reads.
     let build = |non_authoritative: bool| {
-        AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            borzoi_sema::AssemblyProjectionInput {
+        AssemblyEnv::from_projections(
+            vec![borzoi_sema::AssemblyProjectionInput {
                 existence: borzoi_sema::ExistenceInput::Synthetic,
                 path: std::path::PathBuf::from("Test.dll"),
                 roots: vec![module.clone()],
                 abbreviation_visibility: AbbreviationVisibility::Modelled,
                 extension_index_unknowable: false,
                 signature_non_authoritative: non_authoritative,
-                auto_opens: Vec::new(),
+                auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+                dropped_type_namespaces: Vec::new(),
+                unreadable_attribute_namespaces: Vec::new(),
                 manifest_identity: None,
                 type_forwarders: Vec::new(),
                 doc_id_dialect: None,
                 has_assembly_references: None,
                 qualified_names: None,
-            },
-        ])
+            }],
+            borzoi_sema::ReferenceCoverage::Every,
+        )
     };
     let classes = |env: &AssemblyEnv| {
         let h = env
@@ -6065,22 +6073,25 @@ fn module_leaf_filter_honours_signature_authority() {
     module.nested_types = vec![];
 
     let build = |non_authoritative: bool| {
-        AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            borzoi_sema::AssemblyProjectionInput {
+        AssemblyEnv::from_projections(
+            vec![borzoi_sema::AssemblyProjectionInput {
                 existence: borzoi_sema::ExistenceInput::Synthetic,
                 path: std::path::PathBuf::from("Test.dll"),
                 roots: vec![module.clone()],
                 abbreviation_visibility: AbbreviationVisibility::Modelled,
                 extension_index_unknowable: false,
                 signature_non_authoritative: non_authoritative,
-                auto_opens: Vec::new(),
+                auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+                dropped_type_namespaces: Vec::new(),
+                unreadable_attribute_namespaces: Vec::new(),
                 manifest_identity: None,
                 type_forwarders: Vec::new(),
                 doc_id_dialect: None,
                 has_assembly_references: None,
                 qualified_names: None,
-            },
-        ])
+            }],
+            borzoi_sema::ReferenceCoverage::Every,
+        )
     };
     let src = "module M\nlet f (x: Ns.Mod) = x\n";
 
@@ -6154,22 +6165,25 @@ fn non_authoritative_module_uses_the_type_rule_for_qualified_ownership() {
     module.nested_types = vec![];
 
     let build = |non_authoritative: bool| {
-        AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            borzoi_sema::AssemblyProjectionInput {
+        AssemblyEnv::from_projections(
+            vec![borzoi_sema::AssemblyProjectionInput {
                 existence: borzoi_sema::ExistenceInput::Synthetic,
                 path: std::path::PathBuf::from("Test.dll"),
                 roots: vec![module.clone()],
                 abbreviation_visibility: AbbreviationVisibility::Modelled,
                 extension_index_unknowable: false,
                 signature_non_authoritative: non_authoritative,
-                auto_opens: Vec::new(),
+                auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+                dropped_type_namespaces: Vec::new(),
+                unreadable_attribute_namespaces: Vec::new(),
                 manifest_identity: None,
                 type_forwarders: Vec::new(),
                 doc_id_dialect: None,
                 has_assembly_references: None,
                 qualified_names: None,
-            },
-        ])
+            }],
+            borzoi_sema::ReferenceCoverage::Every,
+        )
     };
     let equals = |env: &AssemblyEnv| {
         let h = env

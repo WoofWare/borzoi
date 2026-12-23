@@ -23,6 +23,7 @@ use borzoi_assembly::{
     AbbreviationTarget, Access, AssemblyIdentity, Augmentation, EcmaView, Entity, EntityKind,
     ImportError, Member, MemberMeasures, MethodLike, NamedTypeHead, TypeRef, UnionCases,
 };
+use borzoi_verdict::Verdict;
 
 use crate::def::SemanticClass;
 use crate::hash::{HashMap, HashSet};
@@ -1302,8 +1303,27 @@ pub fn fsharp_core_intrinsic_tycons() -> &'static HashSet<String> {
 type MeasureHeadCache =
     std::sync::Arc<std::sync::RwLock<HashMap<(EntityHandle, NamedTypeHead), bool>>>;
 
-/// One referenced assembly as
-/// [`AssemblyEnv::from_assemblies_with_projection_knowability`] takes it.
+/// Why an assembly's `[<assembly: AutoOpen("…")>]` list is not known: the
+/// host failed to read it. An unknown list may open any namespace, so it
+/// makes the env's extension surface unknowable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoOpensUnread;
+
+/// Whether the env holds every reference the build has: the fact a host
+/// knows only from outside the projections it hands
+/// [`AssemblyEnv::from_projections`]. No `Default`, so every host says which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceCoverage {
+    /// Every reference was read into one of the projections.
+    Every,
+    /// Some reference was not read, so the env cannot name it: it may declare
+    /// anything, auto-open any namespace and carry any extension. This sets
+    /// both the identity fact ([`AssemblyEnv::identities_incomplete`]) and the
+    /// extension fact (the env's extension surface is unknowable).
+    SomeUnread,
+}
+
+/// One referenced assembly as [`AssemblyEnv::from_projections`] takes it.
 pub struct AssemblyProjectionInput {
     /// What the assembly declares at every accessibility, for the extension
     /// gate's existence questions ([`ExistenceInput`]).
@@ -1317,8 +1337,16 @@ pub struct AssemblyProjectionInput {
     pub extension_index_unknowable: bool,
     /// [`fsharp_signature_non_authoritative`](borzoi_assembly::AssemblyProjectionSkips::fsharp_signature_non_authoritative).
     pub signature_non_authoritative: bool,
-    /// Assembly-level `[<assembly: AutoOpen("…")>]` paths (manifest order).
-    pub auto_opens: Vec<String>,
+    /// Assembly-level `[<assembly: AutoOpen("…")>]` paths (manifest order),
+    /// or why they are unknown.
+    pub auto_opens: Verdict<Vec<String>, AutoOpensUnread>,
+    /// The enclosing namespace of each type the projection dropped (empty for
+    /// the root): a dropped type may be a C#-style `[<Extension>]` class, so
+    /// each is possibly extension-bearing.
+    pub dropped_type_namespaces: Vec<Vec<String>>,
+    /// [`unreadable_attribute_namespaces`](borzoi_assembly::AssemblyProjectionSkips::unreadable_attribute_namespaces):
+    /// where a C#-style extension is unread, not absent.
+    pub unreadable_attribute_namespaces: Vec<Vec<String>>,
     /// The manifest identity — supplied explicitly (the caller's `EcmaView`
     /// knows it) so a **rootless** projection still registers a DLL name in
     /// the env's per-DLL identity registry (`assembly_identities`); `None`
@@ -1338,6 +1366,18 @@ pub struct AssemblyProjectionInput {
     /// [`borzoi_assembly::EcmaView::qualified_names`]; `None` when
     /// not read.
     pub qualified_names: Option<Vec<String>>,
+}
+
+/// What the host failed to read across every projection handed to
+/// [`AssemblyEnv::from_projections`], gathered for
+/// [`AssemblyEnv::record_projection_gaps`].
+struct ProjectionGaps {
+    /// Some projection's auto-open list is unknown.
+    auto_opens_unread: bool,
+    /// Every projection's dropped types' namespaces, in input order.
+    dropped_type_namespaces: Vec<Vec<String>>,
+    /// Every projection's unreadable attributes' namespaces, in input order.
+    unreadable_attribute_namespaces: Vec<Vec<String>>,
 }
 
 /// How [`AssemblyEnv::abbreviation_target_at_path_splits`] finds the top-level
@@ -1641,7 +1681,7 @@ impl AssemblyEnv {
     /// another assembly cannot name), so the extension gate's existence
     /// questions answer "unknown" ([`ExistenceInput::Unread`]):
     /// [`Self::from_views`] and
-    /// [`Self::from_assemblies_with_projection_knowability`] take the index.
+    /// [`Self::from_projections`] take the index.
     pub fn from_assemblies(assemblies: Vec<(PathBuf, Vec<Entity>)>) -> Self {
         Self::from_assemblies_with_abbreviation_visibility(
             assemblies
@@ -1662,7 +1702,7 @@ impl AssemblyEnv {
     ///
     /// Assumes each assembly's F#-native extension index is **known** (its pickle
     /// decoded). The runtime path — where a pickle can be absent or undecodable —
-    /// uses [`Self::from_assemblies_with_projection_knowability`], which also
+    /// uses [`Self::from_projections`], which also
     /// carries the per-assembly
     /// [`fsharp_extension_index_unknowable`](borzoi_assembly::AssemblyProjectionSkips::fsharp_extension_index_unknowable) bit.
     pub fn from_assemblies_with_abbreviation_visibility(
@@ -1686,7 +1726,7 @@ impl AssemblyEnv {
         assemblies: Vec<(PathBuf, Vec<Entity>, AbbreviationVisibility, Vec<String>)>,
         existence: ExistenceInput,
     ) -> Self {
-        Self::from_assemblies_with_projection_knowability(
+        Self::from_projections(
             assemblies
                 .into_iter()
                 .map(|(path, roots, visibility, auto_opens)| {
@@ -1703,7 +1743,9 @@ impl AssemblyEnv {
                         abbreviation_visibility: visibility,
                         extension_index_unknowable: false,
                         signature_non_authoritative: false,
-                        auto_opens,
+                        auto_opens: Verdict::Certain(auto_opens),
+                        dropped_type_namespaces: Vec::new(),
+                        unreadable_attribute_namespaces: Vec::new(),
                         manifest_identity: None,
                         type_forwarders: Vec::new(),
                         doc_id_dialect: None,
@@ -1712,6 +1754,7 @@ impl AssemblyEnv {
                     }
                 })
                 .collect(),
+            super::ReferenceCoverage::Every,
         )
     }
 
@@ -1721,8 +1764,16 @@ impl AssemblyEnv {
     /// pickle (abbreviation-exempt but extension-blind) still defers the name-keyed
     /// gate. The runtime env-build ([`crate`]'s LSP host) uses this; tests that don't
     /// exercise a broken pickle use the shorter constructor above.
-    pub fn from_assemblies_with_projection_knowability(
+    ///
+    /// What the host failed to read is part of the input, so an env never
+    /// claims more than its host read: each projection's unread auto-open
+    /// list, dropped types and unreadable attributes, and `coverage`, whether
+    /// any reference went unread altogether. They are applied after the
+    /// assemblies are indexed, in the order
+    /// `record_projection_gaps` gives.
+    pub fn from_projections(
         assemblies: Vec<AssemblyProjectionInput>,
+        coverage: ReferenceCoverage,
     ) -> Self {
         let mut env = AssemblyEnv::default();
         let mut qualified_read = true;
@@ -1734,6 +1785,11 @@ impl AssemblyEnv {
             Entity,
         )> = Vec::new();
         let mut auto_opens: Vec<(AssemblyId, String, Vec<String>)> = Vec::new();
+        let mut gaps = ProjectionGaps {
+            auto_opens_unread: false,
+            dropped_type_namespaces: Vec::new(),
+            unreadable_attribute_namespaces: Vec::new(),
+        };
         for input in assemblies {
             let AssemblyProjectionInput {
                 path,
@@ -1743,12 +1799,24 @@ impl AssemblyEnv {
                 extension_index_unknowable,
                 signature_non_authoritative,
                 auto_opens: raw_auto_opens,
+                dropped_type_namespaces,
+                unreadable_attribute_namespaces,
                 manifest_identity,
                 type_forwarders,
                 doc_id_dialect,
                 has_assembly_references,
                 qualified_names,
             } = input;
+            let raw_auto_opens = match raw_auto_opens {
+                Verdict::Certain(paths) => paths,
+                Verdict::Unknown(AutoOpensUnread) => {
+                    gaps.auto_opens_unread = true;
+                    Vec::new()
+                }
+            };
+            gaps.dropped_type_namespaces.extend(dropped_type_namespaces);
+            gaps.unreadable_attribute_namespaces
+                .extend(unreadable_attribute_namespaces);
             let id = AssemblyId(
                 u32::try_from(env.assemblies.len()).expect("more than u32::MAX assemblies"),
             );
@@ -1807,7 +1875,38 @@ impl AssemblyEnv {
         env.qualified_names_read = qualified_read;
         env.index_roots(tagged);
         env.record_assembly_auto_opens(auto_opens);
+        env.record_projection_gaps(gaps, coverage);
         env
+    }
+
+    /// Record what the host failed to read, once the assemblies are indexed:
+    /// an unread reference or auto-open list makes the extension surface
+    /// unknowable, an unread reference makes the identity set incomplete,
+    /// then each dropped type's namespace and each unreadable attribute's, in
+    /// input order (the dropped namespaces intern their paths, so the order
+    /// fixes their ids).
+    fn record_projection_gaps(&mut self, gaps: ProjectionGaps, coverage: ReferenceCoverage) {
+        let ProjectionGaps {
+            auto_opens_unread,
+            dropped_type_namespaces,
+            unreadable_attribute_namespaces,
+        } = gaps;
+        let some_unread = match coverage {
+            super::ReferenceCoverage::Every => false,
+            ReferenceCoverage::SomeUnread => true,
+        };
+        if some_unread || auto_opens_unread {
+            self.mark_extension_surface_unknowable();
+        }
+        if some_unread {
+            self.mark_referenced_assemblies_incomplete();
+        }
+        for namespace in dropped_type_namespaces {
+            self.mark_namespace_dropped_type(namespace);
+        }
+        for namespace in unreadable_attribute_namespaces {
+            self.mark_namespace_unreadable_attribute(namespace);
+        }
     }
 
     /// The name-indexing fold shared by [`Self::from_entities`] and
@@ -9794,7 +9893,7 @@ pub(crate) mod from_views_tests {
 
     #[test]
     fn resolve_abbreviation_target_counts_a_rootless_sibling_via_the_runtime_constructor() {
-        // The LSP's runtime constructor (`from_assemblies_with_projection_knowability`):
+        // The LSP's runtime constructor (`from_projections`):
         // a referenced DLL whose projection is ROOTLESS (all types dropped) still
         // carries its manifest identity, supplied explicitly because there is no
         // surviving root to derive it from. Two DLLs named `Lib` — the contributor
@@ -9819,17 +9918,22 @@ pub(crate) mod from_views_tests {
             abbreviation_visibility: super::AbbreviationVisibility::Modelled,
             extension_index_unknowable: false,
             signature_non_authoritative: false,
-            auto_opens: Vec::new(),
+            auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+            dropped_type_namespaces: Vec::new(),
+            unreadable_attribute_namespaces: Vec::new(),
             manifest_identity: Some(ident("Lib")),
             type_forwarders: Vec::new(),
             doc_id_dialect: None,
             has_assembly_references: None,
             qualified_names: None,
         };
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            input("Contributor.dll", vec![widget, marker]),
-            input("Rootless.dll", vec![]),
-        ]);
+        let env = AssemblyEnv::from_projections(
+            vec![
+                input("Contributor.dll", vec![widget, marker]),
+                input("Rootless.dll", vec![]),
+            ],
+            super::ReferenceCoverage::Every,
+        );
 
         assert_eq!(
             env.resolve_abbreviation_target(handle_of(&env, &["Lib"], "RefAlias")),
@@ -9973,7 +10077,9 @@ pub(crate) mod from_views_tests {
             abbreviation_visibility: super::AbbreviationVisibility::Modelled,
             extension_index_unknowable: false,
             signature_non_authoritative: false,
-            auto_opens: Vec::new(),
+            auto_opens: borzoi_verdict::Verdict::Certain(Vec::new()),
+            dropped_type_namespaces: Vec::new(),
+            unreadable_attribute_namespaces: Vec::new(),
             manifest_identity: Some(ident(dll)),
             type_forwarders: forwarders,
             doc_id_dialect: None,
@@ -9995,8 +10101,8 @@ pub(crate) mod from_views_tests {
             extensions: Vec::new(),
         });
         input.manifest_identity = None;
-        input.auto_opens = vec!["N.M".to_string()];
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![input]);
+        input.auto_opens = borzoi_verdict::Verdict::Certain(vec!["N.M".to_string()]);
+        let env = AssemblyEnv::from_projections(vec![input], super::ReferenceCoverage::Every);
         assert!(
             env.extension_view()
                 .extension_named_anywhere("Anything", false)
@@ -10058,20 +10164,23 @@ pub(crate) mod from_views_tests {
             ("qualified names unread", None, false),
         ];
         for (label, cultures, binds) in rows {
-            let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-                manifest_input(
-                    "Core",
-                    vec![object_entity("Core")],
-                    Some(false),
-                    Some(vec![]),
-                ),
-                manifest_input(
-                    "Lib",
-                    vec![module_entity("Lib", &["Lib"], "M")],
-                    Some(true),
-                    cultures,
-                ),
-            ]);
+            let env = AssemblyEnv::from_projections(
+                vec![
+                    manifest_input(
+                        "Core",
+                        vec![object_entity("Core")],
+                        Some(false),
+                        Some(vec![]),
+                    ),
+                    manifest_input(
+                        "Lib",
+                        vec![module_entity("Lib", &["Lib"], "M")],
+                        Some(true),
+                        cultures,
+                    ),
+                ],
+                super::ReferenceCoverage::Every,
+            );
             let from = handle_of(&env, &["Lib"], "M");
             let object = handle_of(&env, &["System"], "Object");
             let expected = if binds {
@@ -10108,12 +10217,15 @@ pub(crate) mod from_views_tests {
             marker_compiled_name: None,
             ..module_entity("Lib", &["N"], "Alias")
         };
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
-            "Lib",
-            vec![compiled, marker, module_entity("Lib", &["N"], "From")],
-            Some(false),
-            Some(vec![]),
-        )]);
+        let env = AssemblyEnv::from_projections(
+            vec![manifest_input(
+                "Lib",
+                vec![compiled, marker, module_entity("Lib", &["N"], "From")],
+                Some(false),
+                Some(vec![]),
+            )],
+            super::ReferenceCoverage::Every,
+        );
         let from = handle_of(&env, &["N"], "From");
         let reference = |name: &str, arity: usize| TypeRef::Named {
             assembly: Some(ident("Lib")),
@@ -10158,12 +10270,15 @@ pub(crate) mod from_views_tests {
             nested_types: vec![suffixless("Inner"), plain("Inner")],
             ..plain("Outer")
         };
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
-            "Lib",
-            vec![plain("Foo"), suffixless("Foo"), outer, plain("From")],
-            Some(false),
-            Some(vec![]),
-        )]);
+        let env = AssemblyEnv::from_projections(
+            vec![manifest_input(
+                "Lib",
+                vec![plain("Foo"), suffixless("Foo"), outer, plain("From")],
+                Some(false),
+                Some(vec![]),
+            )],
+            super::ReferenceCoverage::Every,
+        );
         let from = handle_of(&env, &["N"], "From");
         let reference = |name: &str, arities: Vec<usize>| TypeRef::Named {
             assembly: None,
@@ -10200,20 +10315,26 @@ pub(crate) mod from_views_tests {
             kind: EntityKind::Struct,
             ..module_entity("Core", &["System"], "Int32")
         };
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
-            "Core",
-            vec![object_entity("Core"), suffixed(int32())],
-            Some(false),
-            Some(vec![]),
-        )]);
+        let env = AssemblyEnv::from_projections(
+            vec![manifest_input(
+                "Core",
+                vec![object_entity("Core"), suffixed(int32())],
+                Some(false),
+                Some(vec![]),
+            )],
+            super::ReferenceCoverage::Every,
+        );
         assert!(env.primitive_binds(Primitive::Object));
         assert!(!env.primitive_binds(Primitive::I4), "an Int32`0");
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
-            "Core",
-            vec![suffixed(object_entity("Core")), int32()],
-            Some(false),
-            Some(vec![]),
-        )]);
+        let env = AssemblyEnv::from_projections(
+            vec![manifest_input(
+                "Core",
+                vec![suffixed(object_entity("Core")), int32()],
+                Some(false),
+                Some(vec![]),
+            )],
+            super::ReferenceCoverage::Every,
+        );
         assert!(!env.primitive_binds(Primitive::I4), "an Object`0");
     }
 
@@ -10309,7 +10430,7 @@ pub(crate) mod from_views_tests {
             ),
         ];
         for (label, inputs, binds) in rows {
-            let env = AssemblyEnv::from_assemblies_with_projection_knowability(inputs);
+            let env = AssemblyEnv::from_projections(inputs, super::ReferenceCoverage::Every);
             assert_eq!(env.primitive_binds(Primitive::I4), binds, "{label}: int");
             assert_eq!(
                 env.primitive_binds(Primitive::Object),
@@ -10323,30 +10444,38 @@ pub(crate) mod from_views_tests {
             access: Access::Internal,
             ..e
         };
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
-            "Core",
-            vec![object_entity("Core"), internal(int32())],
-            Some(false),
-            Some(vec![]),
-        )]);
+        let env = AssemblyEnv::from_projections(
+            vec![manifest_input(
+                "Core",
+                vec![object_entity("Core"), internal(int32())],
+                Some(false),
+                Some(vec![]),
+            )],
+            super::ReferenceCoverage::Every,
+        );
         assert!(env.primitive_binds(Primitive::Object));
         assert!(!env.primitive_binds(Primitive::I4), "an internal Int32");
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
-            "Core",
-            vec![internal(object_entity("Core")), int32()],
-            Some(false),
-            Some(vec![]),
-        )]);
+        let env = AssemblyEnv::from_projections(
+            vec![manifest_input(
+                "Core",
+                vec![internal(object_entity("Core")), int32()],
+                Some(false),
+                Some(vec![]),
+            )],
+            super::ReferenceCoverage::Every,
+        );
         assert!(!env.primitive_binds(Primitive::I4), "an internal Object");
         // The verdict follows the env's identity set: marked incomplete after
         // a first answer, it can no longer name the core library.
-        let mut env =
-            AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
+        let mut env = AssemblyEnv::from_projections(
+            vec![manifest_input(
                 "Core",
                 vec![object_entity("Core"), int32()],
                 Some(false),
                 Some(vec![]),
-            )]);
+            )],
+            super::ReferenceCoverage::Every,
+        );
         assert!(env.primitive_binds(Primitive::I4));
         env.mark_referenced_assemblies_incomplete();
         assert!(!env.primitive_binds(Primitive::I4), "after the mark");
@@ -10374,24 +10503,28 @@ pub(crate) mod from_views_tests {
                 },
             ),
         ] {
-            let env =
-                AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
+            let env = AssemblyEnv::from_projections(
+                vec![manifest_input(
                     "Core",
                     vec![object, int32()],
                     Some(false),
                     Some(vec![]),
-                )]);
+                )],
+                super::ReferenceCoverage::Every,
+            );
             assert!(!env.primitive_binds(Primitive::I4), "{label}");
         }
         // A type dropped from `System` may be a competing `System.Object`,
         // learnt after a first answer as well as before.
-        let mut env =
-            AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
+        let mut env = AssemblyEnv::from_projections(
+            vec![manifest_input(
                 "Core",
                 vec![object_entity("Core"), int32()],
                 Some(false),
                 Some(vec![]),
-            )]);
+            )],
+            super::ReferenceCoverage::Every,
+        );
         assert!(env.primitive_binds(Primitive::I4));
         env.mark_namespace_dropped_type(vec!["System".to_string()]);
         assert!(
@@ -10399,12 +10532,15 @@ pub(crate) mod from_views_tests {
             "after a drop in System"
         );
         // A primitive the core library does not define binds to nothing.
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![manifest_input(
-            "Core",
-            vec![object_entity("Core"), int32()],
-            Some(false),
-            Some(vec![]),
-        )]);
+        let env = AssemblyEnv::from_projections(
+            vec![manifest_input(
+                "Core",
+                vec![object_entity("Core"), int32()],
+                Some(false),
+                Some(vec![]),
+            )],
+            super::ReferenceCoverage::Every,
+        );
         assert!(env.primitive_binds(Primitive::I4));
         assert!(!env.primitive_binds(Primitive::String));
     }
@@ -10426,11 +10562,14 @@ pub(crate) mod from_views_tests {
             "IntAlias",
             Some(named_target(Some("Facade"), &["System", "Int32"])),
         );
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            forwarder_input("Lib", vec![marker], Vec::new()),
-            forwarder_input("Facade", vec![], vec![forwarder("System", "Int32", "Real")]),
-            forwarder_input("Real", vec![int32], Vec::new()),
-        ]);
+        let env = AssemblyEnv::from_projections(
+            vec![
+                forwarder_input("Lib", vec![marker], Vec::new()),
+                forwarder_input("Facade", vec![], vec![forwarder("System", "Int32", "Real")]),
+                forwarder_input("Real", vec![int32], Vec::new()),
+            ],
+            super::ReferenceCoverage::Every,
+        );
         let target = env
             .resolve_abbreviation_target(handle_of(&env, &["Lib"], "IntAlias"))
             .expect("the facade forwarder must be followed");
@@ -10465,16 +10604,19 @@ pub(crate) mod from_views_tests {
             "CAlias",
             Some(named_target(Some("Facade"), &["A", "B", "C"])),
         );
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            forwarder_input("Lib", vec![marker], Vec::new()),
-            forwarder_input(
-                "Facade",
-                vec![],
-                vec![forwarder("A", "B", "X"), forwarder("A.B", "C", "Y")],
-            ),
-            forwarder_input("X", vec![b_in_x], Vec::new()),
-            forwarder_input("Y", vec![c_in_y], Vec::new()),
-        ]);
+        let env = AssemblyEnv::from_projections(
+            vec![
+                forwarder_input("Lib", vec![marker], Vec::new()),
+                forwarder_input(
+                    "Facade",
+                    vec![],
+                    vec![forwarder("A", "B", "X"), forwarder("A.B", "C", "Y")],
+                ),
+                forwarder_input("X", vec![b_in_x], Vec::new()),
+                forwarder_input("Y", vec![c_in_y], Vec::new()),
+            ],
+            super::ReferenceCoverage::Every,
+        );
         assert_eq!(
             env.resolve_abbreviation_target(handle_of(&env, &["Lib"], "CAlias")),
             None,
@@ -10504,11 +10646,14 @@ pub(crate) mod from_views_tests {
             "CAlias",
             Some(named_target(Some("Facade"), &["A", "B", "C"])),
         );
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            forwarder_input("Lib", vec![marker], Vec::new()),
-            forwarder_input("Facade", vec![], vec![forwarder("A", "B", "X")]),
-            forwarder_input("X", vec![b_without_c, unrelated_c], Vec::new()),
-        ]);
+        let env = AssemblyEnv::from_projections(
+            vec![
+                forwarder_input("Lib", vec![marker], Vec::new()),
+                forwarder_input("Facade", vec![], vec![forwarder("A", "B", "X")]),
+                forwarder_input("X", vec![b_without_c, unrelated_c], Vec::new()),
+            ],
+            super::ReferenceCoverage::Every,
+        );
         assert_eq!(
             env.resolve_abbreviation_target(handle_of(&env, &["Lib"], "CAlias")),
             None,
@@ -10541,11 +10686,14 @@ pub(crate) mod from_views_tests {
             "CAlias",
             Some(named_target(Some("Facade"), &["A", "B", "C"])),
         );
-        let env = AssemblyEnv::from_assemblies_with_projection_knowability(vec![
-            forwarder_input("Lib", vec![marker], Vec::new()),
-            forwarder_input("Facade", vec![], vec![forwarder("A", "B", "X")]),
-            forwarder_input("X", vec![b_with_c, unrelated_c], Vec::new()),
-        ]);
+        let env = AssemblyEnv::from_projections(
+            vec![
+                forwarder_input("Lib", vec![marker], Vec::new()),
+                forwarder_input("Facade", vec![], vec![forwarder("A", "B", "X")]),
+                forwarder_input("X", vec![b_with_c, unrelated_c], Vec::new()),
+            ],
+            super::ReferenceCoverage::Every,
+        );
         let target = env
             .resolve_abbreviation_target(handle_of(&env, &["Lib"], "CAlias"))
             .expect("the pinned split must disambiguate the destination");
@@ -11727,7 +11875,7 @@ pub(crate) mod from_views_tests {
                     if !facade_rows.is_empty() {
                         inputs.push(forwarder_input("Fwd", Vec::new(), facade_rows));
                     }
-                    AssemblyEnv::from_assemblies_with_projection_knowability(inputs)
+                    AssemblyEnv::from_projections(inputs, super::ReferenceCoverage::Every)
                 } else {
                     AssemblyEnv::from_entities(
                         dlls.into_iter().flat_map(|(_, roots, _)| roots).collect(),
@@ -11989,6 +12137,170 @@ pub(crate) mod from_views_tests {
             .boxed()
     }
 
+    /// One DLL's gaps for [`from_projections_records_the_gaps_the_marks_did`]:
+    /// whether its auto-open list was read, and the namespaces of its dropped
+    /// types and its unreadable attributes.
+    type DllGaps = (bool, Vec<Vec<String>>, Vec<Vec<String>>);
+
+    fn fold_namespace() -> impl Strategy<Value = Vec<String>> {
+        prop::sample::select(&FOLD_NAMESPACES[..])
+            .prop_map(|ns| ns.iter().map(|s| (*s).to_string()).collect())
+    }
+
+    /// The facts [`AssemblyEnv::from_projections`] takes give the env the
+    /// marks gave the same projections without them, applied in the order
+    /// the LSP applied them: the extension mark, the identity mark, each
+    /// dropped type's namespace, then each unreadable attribute's.
+    #[test]
+    fn from_projections_records_the_gaps_the_marks_did() {
+        use crate::names::PathId;
+        use proptest::test_runner::{Config, TestRunner};
+        let dll = (
+            prop::sample::select(&INDEX_DLLS[..]),
+            prop::collection::vec(fold_entity("A", 1), 0..4),
+            prop::bool::weighted(0.3),
+            prop::collection::vec(fold_namespace(), 0..3),
+            prop::collection::vec(fold_namespace(), 0..3),
+        );
+        let case = (prop::collection::vec(dll, 1..4), any::<bool>());
+        let mut runner = TestRunner::new(Config {
+            cases: 256,
+            failure_persistence: None,
+            ..Config::default()
+        });
+        let input =
+            |dll: &'static str, roots: Vec<Entity>, auto_opens| super::AssemblyProjectionInput {
+                auto_opens,
+                ..forwarder_input(dll, roots, Vec::new())
+            };
+        let outcome = runner.run(&case, |(dlls, some_unread)| {
+            let gaps: Vec<DllGaps> = dlls
+                .iter()
+                .map(|(_, _, unread, dropped, unreadable)| {
+                    (*unread, dropped.clone(), unreadable.clone())
+                })
+                .collect();
+            let with_facts = AssemblyEnv::from_projections(
+                dlls.iter()
+                    .map(|(dll, roots, unread, dropped, unreadable)| {
+                        super::AssemblyProjectionInput {
+                            dropped_type_namespaces: dropped.clone(),
+                            unreadable_attribute_namespaces: unreadable.clone(),
+                            ..input(
+                                dll,
+                                roots.clone(),
+                                if *unread {
+                                    borzoi_verdict::Verdict::Unknown(super::AutoOpensUnread)
+                                } else {
+                                    borzoi_verdict::Verdict::Certain(vec!["N".to_string()])
+                                },
+                            )
+                        }
+                    })
+                    .collect(),
+                if some_unread {
+                    super::ReferenceCoverage::SomeUnread
+                } else {
+                    super::ReferenceCoverage::Every
+                },
+            );
+            let mut marked = AssemblyEnv::from_projections(
+                dlls.iter()
+                    .map(|(dll, roots, unread, _, _)| {
+                        input(
+                            dll,
+                            roots.clone(),
+                            borzoi_verdict::Verdict::Certain(if *unread {
+                                Vec::new()
+                            } else {
+                                vec!["N".to_string()]
+                            }),
+                        )
+                    })
+                    .collect(),
+                super::ReferenceCoverage::Every,
+            );
+            if some_unread || gaps.iter().any(|(unread, _, _)| *unread) {
+                marked.mark_extension_surface_unknowable();
+            }
+            if some_unread {
+                marked.mark_referenced_assemblies_incomplete();
+            }
+            for (_, dropped, _) in &gaps {
+                for namespace in dropped {
+                    marked.mark_namespace_dropped_type(namespace.clone());
+                }
+            }
+            for (_, _, unreadable) in &gaps {
+                for namespace in unreadable {
+                    marked.mark_namespace_unreadable_attribute(namespace.clone());
+                }
+            }
+            prop_assert_eq!(
+                with_facts.identities_incomplete(),
+                marked.identities_incomplete()
+            );
+            prop_assert_eq!(
+                with_facts.extension_surface_unknowable,
+                marked.extension_surface_unknowable
+            );
+            prop_assert_eq!(
+                with_facts.retained_auto_open_is_uncertain(),
+                marked.retained_auto_open_is_uncertain()
+            );
+            // Nothing is declared at this path, so only an unknowable set
+            // fails to rule it out.
+            let nowhere = ["NoSuchNamespace".to_string()];
+            prop_assert_eq!(
+                with_facts.existence.holds_nothing_at(&nowhere),
+                marked.existence.holds_nothing_at(&nowhere)
+            );
+            prop_assert_eq!(
+                &with_facts.namespaces_with_unreadable_attributes,
+                &marked.namespaces_with_unreadable_attributes
+            );
+            prop_assert_eq!(
+                &with_facts.implicit_open_namespace_paths,
+                &marked.implicit_open_namespace_paths
+            );
+            // The same names, interned in the same order.
+            prop_assert_eq!(with_facts.entry_count(), marked.entry_count());
+            prop_assert_eq!(with_facts.seeded_entries, marked.seeded_entries);
+            for namespace in FOLD_NAMESPACES {
+                let namespace: Vec<String> = namespace.iter().map(|s| (*s).to_string()).collect();
+                for len in 0..=namespace.len() {
+                    let path = &namespace[..len];
+                    prop_assert_eq!(
+                        with_facts.names().lookup_path(path).map(PathId::position),
+                        marked.names().lookup_path(path).map(PathId::position),
+                        "{:?}",
+                        path
+                    );
+                    prop_assert_eq!(
+                        with_facts.namespace_has_dropped_type(path),
+                        marked.namespace_has_dropped_type(path),
+                        "{:?}",
+                        path
+                    );
+                    prop_assert_eq!(
+                        with_facts
+                            .dropped_type_namespace_prefixes
+                            .contains_path(with_facts.names(), path),
+                        marked
+                            .dropped_type_namespace_prefixes
+                            .contains_path(marked.names(), path),
+                        "{:?}",
+                        path
+                    );
+                }
+            }
+            Ok(())
+        });
+        if let Err(failure) = outcome {
+            panic!("{failure}");
+        }
+    }
+
     /// A mutator applied to a [`fold_surface_env`] after its memo has filled.
     #[derive(Debug, Clone)]
     enum FoldMark {
@@ -12042,7 +12354,7 @@ pub(crate) mod from_views_tests {
                     )
                     .collect();
                 (
-                    AssemblyEnv::from_assemblies_with_projection_knowability(inputs),
+                    AssemblyEnv::from_projections(inputs, super::ReferenceCoverage::Every),
                     marks,
                 )
             })

@@ -1092,6 +1092,7 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 installed: &installed,
             },
             &borzoi_msbuild::observed::Observer::new(),
+            borzoi_sema::ReferenceCoverage::Every,
         );
         // FCS reads exactly what the env was built from, plus what the chain
         // could not read, in reference order.
