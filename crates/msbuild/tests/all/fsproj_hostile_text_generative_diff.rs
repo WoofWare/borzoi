@@ -34,7 +34,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use borzoi_msbuild::PropertyRead;
-use borzoi_oracle_harness::hostile::{self, Dimension, coverage, value};
+use borzoi_oracle_harness::hostile::{self, Dimension, coverage, name, value};
 use borzoi_verdict::Verdict;
 use common::{Oracle, SplitMix64, parse_fsproj_with_imports, soak_parameters};
 use tempfile::TempDir;
@@ -73,30 +73,62 @@ const GRADED: &[&str] = &[
 ];
 
 /// What the census excludes, and why.
-const EXCLUDED: &[(Dimension, &str)] = &[(
-    Dimension::ReadsTheBuild,
-    "a value of the clock or the process is no function of the document, so no one answer is MSBuild's",
-)];
+const EXCLUDED: &[(Dimension, &str)] = &[
+    (
+        Dimension::ReadsTheBuild,
+        "a value of the clock or the process is no function of the document, so no one answer is MSBuild's",
+    ),
+    (
+        Dimension::NonUtf8,
+        "a property value is text: no project spells bytes that are not UTF-8 (`name::as_text`)",
+    ),
+];
 
-/// The hostile values the projects draw from: all but [`EXCLUDED`]'s.
-fn alphabet() -> Vec<hostile::Entry<value::Value>> {
-    value::alphabet().filtered(|entry| {
-        EXCLUDED
-            .iter()
-            .all(|(excluded, _)| entry.dimension != *excluded)
-    })
+/// Which hostile values a write may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Writes {
+    /// All of them, one that a later write is to put back included.
+    Any,
+    /// Those of a property's last write.
+    Last,
+}
+
+/// The hostile values a property is drawn from, but [`EXCLUDED`]'s, each
+/// rendered around `plain`: the library's values, and its file names, as the
+/// items' paths are made of these properties. A name XML cannot hold is left
+/// out.
+fn alphabet(plain: &str, writes: Writes) -> Vec<hostile::Entry<String>> {
+    let values = value::alphabet()
+        .entries()
+        .iter()
+        .filter(|entry| writes == Writes::Any || entry.value.write == value::Write::Final)
+        .map(|entry| hostile::Entry {
+            dimension: entry.dimension,
+            value: entry.value.render(plain),
+            why: entry.why,
+        });
+    let stem = if plain.is_empty() { "a" } else { plain };
+    let in_xml = |c: char| matches!(c, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..);
+    values
+        .chain(name::as_text(stem, ".fs"))
+        .filter(|entry| entry.value.chars().all(in_xml))
+        .filter(|entry| {
+            EXCLUDED
+                .iter()
+                .all(|(excluded, _)| entry.dimension != *excluded)
+        })
+        .collect()
 }
 
 /// A property value: plain, or, half the time in a project that mixes hostile
-/// values in (`mixes`), one of `hostile` with the dimensions it carries.
-fn draw_value(
-    rng: &mut SplitMix64,
-    mixes: bool,
-    hostile: &[hostile::Entry<value::Value>],
-) -> hostile::Drawn<String> {
+/// values in (`mixes`), a hostile one of a property's last write, with the
+/// dimensions it carries.
+fn draw_value(rng: &mut SplitMix64, mixes: bool) -> hostile::Drawn<String> {
     let plain = *rng.pick(PLAIN);
     if mixes && rng.below(2) == 0 {
-        hostile::Drawn::of(rng.pick(hostile)).map(|v| v.render(plain))
+        // A value a later write puts back is a witness's alone: only there is
+        // it sure to be read before its reset.
+        hostile::Drawn::of(rng.pick(&alphabet(plain, Writes::Last)))
     } else {
         hostile::Drawn::plain(plain.to_owned())
     }
@@ -262,6 +294,8 @@ fn xml_text(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        // Written raw, a reader makes a line feed of it.
+        .replace('\r', "&#13;")
 }
 
 fn xml_attribute(s: &str) -> String {
@@ -411,16 +445,12 @@ fn project(before: &str, hidden: &str, site: &str, after: &str) -> String {
 
 /// One project for each entry of the hostile alphabet, and a plain one, so that
 /// what the census owes is reached whatever the random projects draw. `A` holds
-/// the value, `R` reads it in the property pass, and only then is a value that
-/// is to be put back reset.
+/// the value; `R` reads it in the property pass, and only then is a value that
+/// is to be put back reset; and the item lists are made of what it holds last.
 fn witnesses() -> Vec<Drawn> {
-    let entries = alphabet();
+    let entries = alphabet("abc", Writes::Any);
     std::iter::once(hostile::Drawn::plain("abc".to_owned()))
-        .chain(
-            entries
-                .iter()
-                .map(|entry| hostile::Drawn::of(entry).map(|v| v.render("abc"))),
-        )
+        .chain(entries.iter().map(hostile::Drawn::of))
         .map(|drawn| {
             let after = if drawn.hostile.contains(&Dimension::OverwrittenLater) {
                 format!("<A>{RESET}</A>")
@@ -431,7 +461,8 @@ fn witnesses() -> Vec<Drawn> {
                 xml: project(
                     &format!("<A>{}</A>", xml_text(&drawn.value)),
                     "",
-                    "<PropertyGroup><R>$(A)</R></PropertyGroup>",
+                    "<PropertyGroup><R>$(A)</R></PropertyGroup><ItemGroup>\
+                     <Compile Include=\"$(A)\" /><ProjectReference Include=\"$(A)\" /></ItemGroup>",
                     &after,
                 ),
                 hostile: drawn.hostile.into_iter().collect(),
@@ -457,14 +488,10 @@ fn body(rng: &mut SplitMix64) -> String {
 }
 
 fn draw(rng: &mut SplitMix64) -> Drawn {
-    // A value a later write puts back is a witness's alone: only there is it
-    // sure to be read before its reset.
-    let mut last = alphabet();
-    last.retain(|entry| entry.value.write == value::Write::Final);
     let mixes = hostile::mixes(rng.next());
-    let (a, b) = (draw_value(rng, mixes, &last), draw_value(rng, mixes, &last));
-    let (held, real) = (draw_value(rng, mixes, &last), draw_value(rng, mixes, &last));
-    let rewritten = draw_value(rng, mixes, &last);
+    let (a, b) = (draw_value(rng, mixes), draw_value(rng, mixes));
+    let (held, real) = (draw_value(rng, mixes), draw_value(rng, mixes));
+    let rewritten = draw_value(rng, mixes);
     let rewrite = *rng.pick(&[None, None, Some("A"), Some("B")]);
     let (body, gate) = (body(rng), gate(rng));
     // A site that writes `R` writes the define set instead, half the time.
