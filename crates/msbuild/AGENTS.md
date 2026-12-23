@@ -184,7 +184,10 @@ for every SDK of `BORZOI_DOTNET_ROOT_SDK11`, for SDK 8.0.4xx
 than 10.0.100 selects workload sets by other rules, which decline, and on a
 host older than 8.0.400 everything does, but for a release of 8.0.1xx, the band
 Linux distributions package. SDK 9 is graded only by hand, by naming its
-directory in `BORZOI_WORKLOAD_SDKS`.
+directory in `BORZOI_WORKLOAD_SDKS`. The oracle is handed a dotnet root, so
+`sdk_directory_probe_diff` asks a real build which workloads it imports past a
+link: it goes by the real path of its SDK's directory. SDK 8.0.1xx declines
+wherever that is not the path named (later SDKs do not, #1306).
 
 ## What is out of domain
 

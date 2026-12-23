@@ -30,6 +30,15 @@ fn no_user_env() -> WorkloadEnvironment<'static> {
     }
 }
 
+/// A temporary directory, and its real path: the root an SDK 8.0.1xx needs, as it
+/// answers only where no link is on the way to it, and macOS reaches its
+/// temporary directories through one.
+fn real_temp_dir() -> (TempDir, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    let real = host_fs::canonicalize(tmp.path()).unwrap();
+    (tmp, real)
+}
+
 fn write(path: &Path, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
@@ -422,8 +431,8 @@ fn a_host_whose_rules_we_do_not_model_declines() {
         ("10.0.100", "10.0.100", true),
         ("10.0.400-dev", "10.0.400", true),
     ] {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
+        let (_tmp, root) = real_temp_dir();
+        let root = root.as_path();
         let version_dir = host_sdk(root, host, &["w.workload"]);
         let w = manifest(root, band, "w.workload", "1.0.0");
         let expected = answered.then(|| SdkResolution::Roots(vec![w]));
@@ -568,8 +577,8 @@ fn sdk_8_0_1xx_answers_neither_locator_over_a_manifest_that_does_not_load() {
     for (host, band, targets_answered) in
         [("8.0.134", "8.0.100", false), ("8.0.428", "8.0.400", true)]
     {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
+        let (_tmp, root) = real_temp_dir();
+        let root = root.as_path();
         let version_dir = host_sdk(root, host, &["w.workload", "x.workload"]);
         let w = manifest(root, band, "w.workload", "1.0.0");
         let x = manifest(root, band, "x.workload", "1.0.0");
@@ -610,8 +619,8 @@ fn sdk_8_0_1xx_declines_a_version_directory_it_may_pass_over() {
             Some("17.0.8478"),
         ),
     ] {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
+        let (_tmp, root) = real_temp_dir();
+        let root = root.as_path();
         let version_dir = host_sdk(root, host, &["w.workload"]);
         for version in versions {
             manifest(root, band, "w.workload", version);
@@ -635,8 +644,8 @@ fn sdk_8_0_1xx_declines_a_version_directory_it_may_pass_over() {
 fn sdk_8_0_1xx_declines_a_band_directory_it_may_read_otherwise() {
     let odd_band = "8.0.100-rtm.23506.1";
     for (host, band, answered) in [("8.0.134", "8.0.100", false), ("8.0.428", "8.0.400", true)] {
-        let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
+        let (_tmp, root) = real_temp_dir();
+        let root = root.as_path();
         let version_dir = host_sdk(root, host, &["w.workload", "missing.workload"]);
         let w = manifest(root, band, "w.workload", "1.0.0");
         std::fs::create_dir_all(root.join("sdk-manifests").join(odd_band)).unwrap();
@@ -658,13 +667,66 @@ fn sdk_8_0_1xx_declines_a_band_directory_it_may_read_otherwise() {
     }
 }
 
+/// A build knows its SDK by the real path of its directory: that says which
+/// install's workloads it reads, as which SDK, and by what paths
+/// (`sdk_directory_probe_diff` asks a real one). So SDK 8.0.1xx answers only
+/// where that is the path named.
+#[cfg(unix)]
+#[test]
+fn sdk_8_0_1xx_declines_unless_named_by_its_real_path() {
+    use std::os::unix::fs::symlink;
+    let (_tmp, tmp) = real_temp_dir();
+    let install = tmp.join("install");
+    let version_dir = host_sdk(&install, "8.0.134", &["w.workload"]);
+    let w = manifest(&install, "8.0.100", "w.workload", "1.0.0");
+    assert_eq!(
+        resolve_targets(&install, &version_dir, &no_user_env()).unwrap(),
+        SdkResolution::Roots(vec![w])
+    );
+
+    // The whole install, through a link.
+    let linked = tmp.join("linked");
+    symlink(&install, &linked).unwrap();
+    // Its SDK alone, in a root with workloads of its own.
+    let other = tmp.join("other");
+    manifest(&other, "8.0.100", "w.workload", "1.0.0");
+    fs::create_dir_all(other.join("sdk")).unwrap();
+    symlink(&version_dir, other.join("sdk/8.0.134")).unwrap();
+    // An SDK of the root's own, under another version's name.
+    let renamed = tmp.join("renamed");
+    manifest(&renamed, "8.0.100", "w.workload", "1.0.0");
+    let elsewhere = renamed.join("elsewhere/8.0.999");
+    crate::test_support::install_host_sdk_dir(&elsewhere);
+    write(&elsewhere.join("KnownWorkloadManifests.txt"), "w.workload");
+    fs::create_dir_all(renamed.join("sdk")).unwrap();
+    symlink(&elsewhere, renamed.join("sdk/8.0.134")).unwrap();
+    // The whole install, with no link but by a path the build does not spell.
+    let respelt = tmp.join("./install");
+    for root in [&linked, &other, &renamed, &respelt] {
+        for locator in [TARGETS, AUTO] {
+            let answer = resolve_workload_locator(
+                locator,
+                root,
+                &root.join("sdk/8.0.134"),
+                &no_user_env(),
+                &Observer::new(),
+            );
+            assert!(
+                matches!(answer, Err(SdkResolveError::UnsupportedLayout { .. })),
+                "{}, {locator}: {answer:?}",
+                root.display()
+            );
+        }
+    }
+}
+
 /// SDK 8.0.4xx puts its baseline set in the 8.0.100 band, which is SDK
 /// 8.0.1xx's own, and SDK 8.0.1xx applies the highest set there. So beside such
 /// an SDK it declines, where SDK 8.0.4xx answers.
 #[test]
 fn sdk_8_0_1xx_declines_beside_a_baseline_set() {
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path();
+    let (_tmp, root) = real_temp_dir();
+    let root = root.as_path();
     let older = host_sdk(root, "8.0.134", &["w.workload"]);
     let newer = host_sdk(root, "8.0.428", &["w.workload"]);
     let w = manifest(root, "8.0.100", "w.workload", "1.0.0");
