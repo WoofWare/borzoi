@@ -1580,6 +1580,15 @@ impl Workspace {
         build_properties(&self.extra_build_properties)
     }
 
+    /// The parsed import documents every evaluation of the workspace's
+    /// reuses, for an evaluation the workspace does not cache: a `.fsproj`
+    /// buffer's ([`crate::fsproj_diagnostics::buffer_diagnostics`]). Sharing
+    /// it changes no answer, only what is parsed again: an evaluation still
+    /// reads each file and compares its bytes.
+    pub fn import_documents(&self) -> &RefCell<ImportDocuments> {
+        &self.documents
+    }
+
     /// Drop every cached project evaluation and every remembered owner, so
     /// that each is evaluated (or walked) afresh on its next lookup, and end
     /// the [`Self::projects_generation`]: for a caller that evaluates again
@@ -10176,6 +10185,116 @@ mod tests {
             ws.drop_every_evaluation();
             assert!(ws.symbols_for_project(&project).contains("MOVED"));
             assert_eq!(parses(&ws), (first + 1, 7), "only the rewritten import");
+        }
+
+        /// A `.fsproj` buffer's diagnostics reuse the import documents the
+        /// workspace's own evaluations parsed, and change nothing they
+        /// answer or read by it: each is compared with the same buffer
+        /// evaluated over an empty store, before and after the import is
+        /// rewritten. The buffer differs from disk by a comment, so no graph
+        /// walk runs, and the project is single-target, so each diagnosis
+        /// is one evaluation.
+        #[test]
+        fn a_buffer_evaluation_reuses_the_workspace_s_imports() {
+            use crate::uri::UriExt as _;
+            let tmp = TempDir::new().unwrap();
+            let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let (_, env) = world(&root, false);
+            let project = root.join("solo/app/App.fsproj");
+            let common = root.join("solo/common.props");
+            write_file(
+                &common,
+                "<Project><PropertyGroup><Common>1</Common></PropertyGroup></Project>",
+            );
+            let disk = r#"<Project><Import Project="../common.props" /></Project>"#;
+            write_file(&project, disk);
+            let buffer =
+                r#"<Project><!-- unsaved --><Import Project="../common.props" /></Project>"#;
+            let uri = lsp_types::Uri::from_file_path(&project).unwrap();
+            let mut ws = Workspace::with_env(env);
+            let parses = |ws: &Workspace| {
+                let documents = ws.documents.borrow();
+                (documents.parsed(), documents.reused())
+            };
+            let diagnose = |ws: &mut Workspace| {
+                crate::server::grouped_for_uri(
+                    &uri,
+                    &std::sync::Arc::from(buffer),
+                    ws,
+                    &mut crate::parses::ParseMemo::default(),
+                )
+                .expect("an .fsproj is diagnosed")
+                .groups
+            };
+            // The buffer's diagnostics and reads with the workspace's store,
+            // and over an empty one.
+            let compared = |ws: &Workspace| {
+                let shared = crate::fsproj_diagnostics::buffer_diagnostics(
+                    buffer,
+                    &project,
+                    ws.env(),
+                    &ws.build_properties(),
+                    ws.import_documents(),
+                );
+                let fresh = crate::fsproj_diagnostics::buffer_diagnostics(
+                    buffer,
+                    &project,
+                    ws.env(),
+                    &ws.build_properties(),
+                    &RefCell::default(),
+                );
+                assert_eq!(shared.diagnostics, fresh.diagnostics);
+                assert_eq!(shared.reads, fresh.reads);
+            };
+            assert!(ws.project(&project).is_some());
+            assert_eq!(parses(&ws), (1, 0), "`common.props`");
+            let first = diagnose(&mut ws);
+            assert_eq!(diagnose(&mut ws), first);
+            assert_eq!(parses(&ws), (1, 2), "each diagnosis reuses `common.props`");
+            compared(&ws);
+            assert_eq!(parses(&ws), (1, 3));
+            write_file(
+                &common,
+                "<Project><PropertyGroup><Common>2</Common></PropertyGroup></Project>",
+            );
+            compared(&ws);
+            assert_eq!(parses(&ws), (2, 3), "only the rewritten import");
+        }
+
+        /// The seeded second pass of a multi-targeted buffer reuses the
+        /// documents its first pass parsed, and a second diagnosis reuses
+        /// them for both.
+        #[test]
+        fn a_buffer_s_seeded_pass_reuses_its_first_pass_s_imports() {
+            let tmp = TempDir::new().unwrap();
+            let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let (_, env) = world(&root, false);
+            let project = root.join("multi/app/App.fsproj");
+            write_file(
+                &root.join("multi/common.props"),
+                "<Project><PropertyGroup><Common>1</Common></PropertyGroup></Project>",
+            );
+            let text = r#"<Project><Import Project="../common.props" /><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup></Project>"#;
+            write_file(&project, text);
+            let ws = Workspace::with_env(env);
+            let documents = RefCell::default();
+            let diagnose = || {
+                crate::fsproj_diagnostics::buffer_diagnostics(
+                    text,
+                    &project,
+                    ws.env(),
+                    &ws.build_properties(),
+                    &documents,
+                )
+            };
+            let parses = |documents: &RefCell<ImportDocuments>| {
+                let documents = documents.borrow();
+                (documents.parsed(), documents.reused())
+            };
+            let first = diagnose();
+            assert_eq!(parses(&documents), (1, 1), "pass 2 reuses pass 1's");
+            assert_eq!(diagnose().diagnostics, first.diagnostics);
+            assert_eq!(parses(&documents), (1, 3));
         }
 
         /// [`ImmutableRoots::version_of`] as it was first written: `path`
