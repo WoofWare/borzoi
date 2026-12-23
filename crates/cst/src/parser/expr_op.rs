@@ -5,6 +5,15 @@
 use super::cursor::is_layout_virtual;
 use super::*;
 
+/// FS1208's message for an operator used before an operand
+/// (`parsInvalidPrefixOperator`).
+pub(super) const INVALID_PREFIX_OPERATOR_MESSAGE: &str = "Invalid prefix operator";
+
+/// FS1208's message for a parenthesised operator name that defines no prefix
+/// operator (`parsInvalidPrefixOperatorDefinition`).
+pub(super) const INVALID_PREFIX_OPERATOR_DEFINITION_MESSAGE: &str = "Invalid operator definition. \
+     Prefix operator definitions must use a valid prefix operator name.";
+
 /// Whether an infix operator the Pratt climber takes has its right operand
 /// ([`Parser::peek_infix_continuation`], [`Parser::peek_cons_continuation`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,14 +312,14 @@ impl<'src> Parser<'src> {
                     return;
                 }
                 // `^expr` — the from-end index/slice prefix (FCS's `minusExpr:
-                // INFIX_AT_HAT_OP minusExpr` with the op exactly `^`,
+                // INFIX_AT_HAT_OP minusExpr`,
                 // `pars.fsy:5143`, → `SynExpr.IndexFromEnd`). A `minusExpr`-level
                 // prefix, so it is valid wherever a `minusExpr` is (an index bound
                 // `arr.[^1]`, but also a plain `let i = ^1` or `[ ^1 ]`); the
                 // prefix-operand recursion re-enters here. Only a leading `^` (no
                 // left operand) is from-end — `a ^ b` is the infix `^` the Pratt
                 // loop handles, never reaching this head dispatch.
-                Token::Op("^") => {
+                Token::Op(text) if op_text_is_at_hat(text) => {
                     self.parse_from_end_expr();
                     return;
                 }
@@ -386,11 +395,12 @@ impl<'src> Parser<'src> {
             }
         }
         // MINUS | PLUS_MINUS_OP | PERCENT_OP — emit `APP_EXPR > [op-as-long-ident, operand]`
-        // matching FCS's `mkSynPrefix`/`mkSynOperator` shape. Only the
-        // exact eligible operator-text set listed in
-        // [`Parser::op_is_minus_expr_prefix`] qualifies — `-_op`, `-/`,
-        // etc. are explicitly excluded by FCS's grammar carve-out.
+        // matching FCS's `mkSynPrefix`/`mkSynOperator` shape.
         if self.op_is_minus_expr_prefix() {
+            let op = match self.peek() {
+                Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) => *text,
+                _ => unreachable!("op_is_minus_expr_prefix peeked an Op"),
+            };
             let cp = self.builder.checkpoint();
             self.emit_prefix_op_as_long_ident();
             self.maybe_warn_keyword_after_prefix();
@@ -403,9 +413,11 @@ impl<'src> Parser<'src> {
             // (`- *` → `App(~-, IndexRange(None,None))`); FCS offside-rejects the
             // top-level form, a lenient divergence (see the plan).
             if self.peek_is_expr_start() && !self.peek_is_range_op() {
+                let operand_start = self.peek().map_or(self.source.len(), |(_, s)| s.start);
                 // The recursive operand is counted by this function's own body
                 // guard (it re-enters the public `parse_minus_expr`).
                 self.parse_minus_expr();
+                self.push_invalid_prefix_operator_error(op, operand_start);
             } else {
                 self.push_missing_operand_error();
             }
@@ -455,17 +467,29 @@ impl<'src> Parser<'src> {
     }
 
     /// `^expr` — the from-end index/slice prefix (FCS's `minusExpr:
-    /// INFIX_AT_HAT_OP minusExpr` with the operator exactly `^`) →
-    /// [`SyntaxKind::INDEX_FROM_END_EXPR`]. The `^` is emitted as a
-    /// [`SyntaxKind::HAT_TOK`]; the operand is a `minusExpr` (so `^3` is
+    /// INFIX_AT_HAT_OP minusExpr`, `pars.fsy:5315`) →
+    /// [`SyntaxKind::INDEX_FROM_END_EXPR`]. Every `INFIX_AT_HAT_OP` spelling
+    /// builds it; one other than `^` (`@p`, `^^p`) also reports FS1208 at the
+    /// operator. The operator is emitted as a [`SyntaxKind::HAT_TOK`]; the operand is a `minusExpr` (so `^3` is
     /// `IndexFromEnd 3`, `^a.b` is `IndexFromEnd a.b`). Like the `&`/`&&` prefix,
     /// the open-lower range `..e` is excluded from the operand (so a leading
     /// `..` records a missing operand rather than the atomic const parser's
     /// stray token); a bare `^` with
     /// no operand records a clean missing-operand error. Caller has verified the
-    /// cursor is at `Token::Op("^")`.
+    /// cursor is at an `INFIX_AT_HAT_OP` ([`op_text_is_at_hat`]).
     pub(super) fn parse_from_end_expr(&mut self) {
         self.builder.start_node(SyntaxKind::INDEX_FROM_END_EXPR);
+        if let Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) = self.peek()
+            && *text != "^"
+        {
+            // `pars.fsy:5316`: any other `INFIX_AT_HAT_OP` still builds the
+            // index from the end, with FS1208 at the operator.
+            let span = span.clone();
+            self.push_in_place_recovery_error(ParseError {
+                message: INVALID_PREFIX_OPERATOR_MESSAGE.to_string(),
+                span,
+            });
+        }
         self.bump_into(SyntaxKind::HAT_TOK);
         // Like the other `minusExpr` prefixes, a `declExpr`-level keyword operand
         // (`^ if …`, `^ match …`) is an FCS error (FS0010); surface the same
@@ -923,21 +947,40 @@ impl<'src> Parser<'src> {
     }
 
     /// `true` if the current filtered token is an operator-text the
-    /// minusExpr rule consumes as a prefix. Mirrors `pars.fsy:5147-5167`'s
-    /// list: `MINUS` (lexed as `Op("-")` here), `PLUS_MINUS_OP "+"` /
-    /// `"+."` / `"-."` / `"?+"` / `"?-"`, `PERCENT_OP "%"` / `"%%"`.
-    /// `?+`/`?-` match FCS's `IsValidPrefixOperatorUse`
-    /// (`PrettyNaming.fs:624-639`) — they're the only `?`-prefixed
-    /// PLUS_MINUS_OP variants FCS classifies as valid prefix ops; other
-    /// shapes like `??+` parse via the same grammar rule but emit an
-    /// "invalid prefix operator" diagnostic in FCS, which we don't model
-    /// at the parser layer. Bare `Token::Amp` / `Token::AmpAmp` are
-    /// handled separately (they take the `ADDRESS_OF_EXPR` branch).
+    /// minusExpr rule consumes as a prefix: every `MINUS`, `PLUS_MINUS_OP` and
+    /// `PERCENT_OP` spelling ([`op_text_is_minus_expr_prefix`],
+    /// `pars.fsy:5320-5332`). A spelling `IsValidPrefixOperatorUse` refuses
+    /// (`++`, `.-`) still builds the prefix application, with FS1208 at the
+    /// operand ([`Self::push_invalid_prefix_operator_error`]). Bare
+    /// `Token::Amp` / `Token::AmpAmp` are handled separately (they take the
+    /// `ADDRESS_OF_EXPR` branch).
     pub(super) fn op_is_minus_expr_prefix(&self) -> bool {
         let Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) = self.peek() else {
             return false;
         };
-        matches!(*text, "-" | "+" | "+." | "-." | "?+" | "?-" | "%" | "%%")
+        op_text_is_minus_expr_prefix(text)
+    }
+
+    /// FS1208 "Invalid prefix operator" (`pars.fsy:5324`, `:5375`, `:5431`)
+    /// for a prefix application of `op` whose operand began at `operand_start`
+    /// and has just been parsed, when `IsValidPrefixOperatorUse` refuses `op`.
+    /// FCS reports it at the operand's range, in the semantic action, so it is
+    /// an in-place recovery. An operand that is missing has its own error.
+    pub(super) fn push_invalid_prefix_operator_error(&mut self, op: &str, operand_start: usize) {
+        if is_valid_prefix_operator_use(op) {
+            return;
+        }
+        // The operand's end is the end of the source text emitted so far,
+        // which is right for the leading piece of a split raw token too (the
+        // `1` of `1..`), where the raw cursor has not yet moved past it.
+        let end = self.raw_consumed_end;
+        if end <= operand_start {
+            return;
+        }
+        self.push_in_place_recovery_error(ParseError {
+            message: INVALID_PREFIX_OPERATOR_MESSAGE.to_string(),
+            span: operand_start..end,
+        });
     }
 
     /// Emit the current filtered op token as `LONG_IDENT_EXPR >
@@ -1492,7 +1535,7 @@ impl<'src> Parser<'src> {
             // `^expr` from-end prefix as an infix RHS — `1 + ^1` is `App(+, 1,
             // IndexFromEnd 1)` in FCS (the `+` operand is a `minusExpr`, which
             // `^expr` is). Mirrors the `peek_is_expr_start` arm.
-            Some((Ok(FilteredToken::Raw(Token::Op("^"))), _)) => true,
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) if op_text_is_at_hat(text) => true,
             // A lambda head (`fun`/`function`, either spelling) — kept symmetric
             // with the `peek_is_expr_start` arm, and classified by the same
             // [`DualKeyword::lambda_head`] that `parse_minus_expr` dispatches on.
@@ -1635,10 +1678,17 @@ impl<'src> Parser<'src> {
     /// Returns the operand's [`EndsInAdjacentApp`] flag, which FCS's
     /// production passes on (`!f(x)` ends in an adjacent application).
     pub(super) fn parse_prefix_op_app(&mut self) -> EndsInAdjacentApp {
+        let op = match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::Op(text))), _)) => *text,
+            _ => unreachable!("parse_prefix_op_app called off a PREFIX_OP"),
+        };
         let cp = self.builder.checkpoint();
         self.emit_prefix_op_as_long_ident();
         let ends = if self.peek_starts_atomic_expr() {
-            self.parse_atomic_expr_flagged()
+            let operand_start = self.peek().map_or(self.source.len(), |(_, s)| s.start);
+            let ends = self.parse_atomic_expr_flagged();
+            self.push_invalid_prefix_operator_error(op, operand_start);
+            ends
         } else {
             self.push_missing_operand_error();
             EndsInAdjacentApp::No

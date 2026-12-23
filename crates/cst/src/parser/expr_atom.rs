@@ -4,6 +4,7 @@
 
 use super::decls_type::TypeAltOperand;
 use super::expr::SeqBody;
+use super::expr_op::INVALID_PREFIX_OPERATOR_DEFINITION_MESSAGE;
 use super::*;
 
 /// Which `braceExprBody` form a non-`new`-headed `{ … }` is, decided by
@@ -4259,6 +4260,19 @@ impl<'src> Parser<'src> {
                 }
             }
         } else {
+            if let Some((Ok(FilteredToken::Raw(Token::Op(text))), span)) = self.peek()
+                && is_prefix_op_text(text)
+                && !is_valid_prefix_operator_definition_name(text)
+            {
+                // `pars.fsy:7051 operatorName: PREFIX_OP`, the one production
+                // every position that names an operator goes through: FS1208
+                // at the name, in the semantic action.
+                let span = span.clone();
+                self.push_in_place_recovery_error(ParseError {
+                    message: INVALID_PREFIX_OPERATOR_DEFINITION_MESSAGE.to_string(),
+                    span,
+                });
+            }
             self.bump_into(SyntaxKind::IDENT_TOK);
         }
         self.bump_swallowed_rparen(SyntaxKind::RPAREN_TOK);
