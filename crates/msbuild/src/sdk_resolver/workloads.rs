@@ -87,8 +87,8 @@
 //! user-local root (we cannot see what a real build would), a host
 //! SDK version or band directory name outside the spellings
 //! `SdkFeatureBand` (`feature_band.rs`) certifies, a host SDK version with
-//! build metadata or of a band whose rules we do not model, workload
-//! environment overrides,
+//! build metadata or of a band whose rules we do not model, an SDK 8.0.1xx
+//! reached through a link, workload environment overrides,
 //! manifest version directories beside each other whose names
 //! `ManifestVersion` does not certify or cannot tell apart (the reference may
 //! throw comparing them, or pick by an order we cannot see), and any directory
@@ -281,6 +281,12 @@ pub fn resolve_workload_locator(
         return Err(unsupported("a workload root is a relative path"));
     }
     let band = host_feature_band(sdk_version_dir)?;
+    // A build goes by its SDK's real path, whatever the SDK. On a later one,
+    // whose directory Nix's .NET links into the root, this goes by the path named
+    // all the same (#1306).
+    if is_sdk_8_0_1xx(&band) {
+        is_named_by_its_real_path(dotnet_root, sdk_version_dir, observer)?;
+    }
     let runtime_identifiers = runtime_identifier_chain(sdk_version_dir, observer)?;
     let roots = workload_roots(dotnet_root, &band, env, observer)?;
     let manifest_roots = enumerate_manifest_roots(sdk_version_dir, &band, &roots, env, observer)?;
@@ -314,6 +320,41 @@ pub fn resolve_workload_locator(
 
     let packs = load_packs(&manifest_roots, observer)?;
     auto_import_folders(&packs, &runtime_identifiers, &roots, observer).map(SdkResolution::Roots)
+}
+
+/// `Ok` where the SDK in `sdk_version_dir` really lies at
+/// `{dotnet_root}/sdk/{version}`, as those are spelt; a decline otherwise.
+///
+/// A build knows its SDK by the real path of the directory it runs from. The
+/// workload resolver takes the dotnet root from it, two levels up, and the SDK's
+/// version, its last component, and MSBuild spells the SDK's files and the
+/// workloads' by it. So past a link anywhere on the way we would read another
+/// install's workloads, or spell the right ones as no build does, which a file
+/// of theirs sees (`$(MSBuildThisFileDirectory)`). `sdk_directory_probe_diff`'s
+/// `a_build_imports_the_workloads_of_the_install_its_sdk_lies_in` asks a real
+/// build.
+fn is_named_by_its_real_path(
+    dotnet_root: &Path,
+    sdk_version_dir: &Path,
+    observer: &Observer,
+) -> Result<(), SdkResolveError> {
+    let real = observed::canonicalize(observer, sdk_version_dir).map_err(|failure| {
+        unsupported(format!(
+            "the real path of the SDK {}, which its build goes by, cannot be resolved: {failure}",
+            sdk_version_dir.display()
+        ))
+    })?;
+    let version = sdk_version_dir.file_name().unwrap_or_default();
+    // As text: `Path`s that differ in a `.` or a doubled `/` are equal.
+    if real.as_os_str() == dotnet_root.join("sdk").join(version).as_os_str() {
+        return Ok(());
+    }
+    Err(unsupported(format!(
+        "the SDK {} really lies at {}, and its build finds the workloads, and spells every \
+         path in them, from there",
+        sdk_version_dir.display(),
+        real.display()
+    )))
 }
 
 /// The packs of `manifests`, as the workload resolver composes them.
@@ -547,7 +588,7 @@ pub(crate) fn accepts_host_version(version: &str) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn manifest_versions_are_told_apart(names: &[&str], host: &str) -> bool {
     let host = FeatureBand::parse(host).expect("a host version we certify");
-    if is_sdk_8_0_1xx(&host) && !names.iter().all(|name| is_plain_release_version(name)) {
+    if names.iter().any(|name| may_pass_over(&host, name)) {
         return false;
     }
     let older = predates_sdk_10(&host);
@@ -1081,6 +1122,13 @@ fn is_plain_prerelease(s: &str) -> bool {
     })
 }
 
+/// Whether the provider of a host in `host` may pass over a manifest version
+/// directory called `name`, as SDK 8.0.1xx's does where the name is no
+/// `ReleaseVersion`, even if it is the only one.
+fn may_pass_over(host: &FeatureBand, name: &str) -> bool {
+    is_sdk_8_0_1xx(host) && !is_plain_release_version(name)
+}
+
 /// `SdkDirectoryWorkloadManifestProvider.ResolveManifestDirectory`:
 /// versioned subdirectories containing `WorkloadManifest.json` beat a
 /// flat manifest, the highest by `VersionCompare` (`manifest_version.rs`)
@@ -1096,10 +1144,9 @@ fn is_plain_prerelease(s: &str) -> bool {
 /// apart, at the top, decline: the later one listed wins. `band` is the
 /// host's, on which the order of some versions depends.
 ///
-/// SDK 8.0.1xx's provider instead passes over every name that is no
-/// `ReleaseVersion`, and takes the highest of the rest. So on that host each
-/// name must be one that certainly is ([`is_plain_release_version`]); those it
-/// orders as the later providers do, where
+/// SDK 8.0.1xx's provider instead passes over some names ([`may_pass_over`]),
+/// and takes the highest of the rest. So on that host any it may declines; those
+/// it certainly does not it orders as the later providers do, where
 /// [`ManifestVersion::orders_alike_before_sdk_10`].
 fn resolve_manifest_directory(
     id_dir: &Path,
@@ -1122,10 +1169,9 @@ fn resolve_manifest_directory(
         };
         candidates.push((name, candidate));
     }
-    if is_sdk_8_0_1xx(band)
-        && let Some((_, path)) = candidates
-            .iter()
-            .find(|(name, _)| !is_plain_release_version(name))
+    if let Some((_, path)) = candidates
+        .iter()
+        .find(|(name, _)| may_pass_over(band, name))
     {
         return Err(unsupported(format!(
             "a workload manifest version directory SDK 8.0.1xx may pass over: {}",
