@@ -263,12 +263,12 @@ fn single_file_unavailable(
     let resolved = resolve_file(
         &file,
         &ProjectItems::default(),
-        &AssemblyEnv::default(),
+        &super::single_file_env(),
         &recovery,
     );
     // No project, so no assembly env worth inferring against: the member
-    // side-table would be empty anyway.
-    // Resolved against an empty env, which is short of nothing.
+    // side-table would be empty anyway. The env read nothing, which
+    // `analysis` already says, so no reference shortfall is added.
     let hover = unavailable_hover(&resolved, None, file.syntax(), text, byte, analysis, None);
     if hover.is_some() || !is_signature_buffer(uri) {
         return hover;
@@ -418,7 +418,7 @@ fn single_file_hover(
     let file = ImplFile::cast(parse.root.clone())?;
     // Single-file (orphan) hover: no project, so no referenced assemblies —
     // member-access typing has no env to resolve into and simply defers.
-    let env = AssemblyEnv::default();
+    let env = super::single_file_env();
     let resolved = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
     let inferred = infer_file(
         &file,

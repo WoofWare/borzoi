@@ -831,3 +831,36 @@ fn goto_def_on_sig_exposed_value_lands_in_the_fsi() {
         "a sig-hidden value has no definition target (dropped export)"
     );
 }
+
+/// The file's own `sqrt`, declared before an `open` that rebinds it
+/// (`Microsoft.FSharp.Core.Operators`, whose `sqrt` FCS binds, #1600).
+const OPENED_OVER: &str =
+    "let sqrt = 1\nopen Microsoft.FSharp.Core.Operators\nlet root = sqrt 4.0\n";
+
+/// The same file with the `open` first, where the file's own `sqrt` wins.
+const OPENED_FIRST: &str =
+    "open Microsoft.FSharp.Core.Operators\nlet sqrt = 1\nlet root = sqrt 4.0\n";
+
+/// A buffer analysed alone reads no reference, so a use of the file's own
+/// name after an `open` that could rebind it goes nowhere: FCS binds
+/// FSharp.Core's `sqrt` there, which this analysis never read.
+#[test]
+fn an_orphans_own_name_after_an_open_has_no_definition() {
+    let (mut state, uri) = orphan_state(OPENED_OVER);
+    assert_eq!(run(&mut state, &uri, 2, 12), None);
+}
+
+/// The near miss: with the `open` before the declaration, the use is the
+/// file's own `sqrt`.
+#[test]
+fn an_orphans_own_name_declared_after_the_open_has_its_definition() {
+    let (mut state, uri) = orphan_state(OPENED_FIRST);
+    let location = run(&mut state, &uri, 2, 12).expect("the file's own sqrt");
+    assert_eq!(
+        location.range.start,
+        Position {
+            line: 1,
+            character: 4
+        }
+    );
+}
