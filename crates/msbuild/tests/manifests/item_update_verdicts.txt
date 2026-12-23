@@ -39,7 +39,7 @@ case 0027 Copy	not exact
 case 0027 PackageVersion	not exact
 case 0028 GlobalPackageReference	not exact
 case 0029 Helper	not exact
-case 0030 PackageReference	not exact
+case 0030 PackageReference	exact, 1 rows: clean
 case 0031 Copy	not exact
 case 0031 FrameworkReference	not exact
 case 0032 Copy	not exact
@@ -114,8 +114,8 @@ case 0080 PackageReference	not exact
 case 0081 FrameworkReference	not exact
 case 0082 PackageVersion	not exact
 case 0083 GlobalPackageReference	not exact
-case 0084 Copy	not exact
-case 0084 Helper	not exact
+case 0084 Copy	exact, 3 rows: unknown excludeassets version | unknown excludeassets version | unknown excludeassets version
+case 0084 Helper	exact, 3 rows: unknown excludeassets version | unknown excludeassets version | unknown excludeassets version
 case 0085 PackageReference	not exact
 case 0086 FrameworkReference	not exact
 case 0087 PackageVersion	not exact
@@ -181,7 +181,7 @@ case 0130 Copy	not exact
 case 0130 PackageReference	not exact
 case 0131 FrameworkReference	not exact
 case 0132 Copy	not exact
-case 0132 PackageVersion	not exact
+case 0132 PackageVersion	exact, 3 rows: clean | clean | clean
 case 0133 GlobalPackageReference	not exact
 case 0134 Helper	not exact
 case 0135 PackageReference	exact, 3 rows: clean | clean | clean
@@ -211,13 +211,13 @@ case 0151 FrameworkReference	not exact
 case 0152 PackageVersion	not exact
 case 0153 Copy	not exact
 case 0153 GlobalPackageReference	exact, 1 rows: clean
-case 0154 Helper	not exact
+case 0154 Helper	exact, 3 rows: unknown excludeassets includeassets privateassets version | unknown excludeassets includeassets privateassets version | unknown excludeassets includeassets privateassets version
 case 0155 Copy	not exact
 case 0155 PackageReference	not exact
 case 0156 FrameworkReference	not exact
 case 0157 PackageVersion	not exact
 case 0158 Copy	not exact
-case 0158 GlobalPackageReference	not exact
+case 0158 GlobalPackageReference	exact, 3 rows: clean | clean | clean
 case 0159 Helper	not exact
 case 0160 PackageReference	not exact
 case 0161 FrameworkReference	not exact
@@ -231,12 +231,12 @@ case 0166 FrameworkReference	not exact
 case 0167 PackageVersion	not exact
 case 0168 Copy	not exact
 case 0168 GlobalPackageReference	not exact
-case 0169 Copy	not exact
-case 0169 Helper	not exact
+case 0169 Copy	exact, 3 rows: unknown excludeassets privateassets | unknown excludeassets privateassets | unknown excludeassets privateassets
+case 0169 Helper	exact, 3 rows: unknown excludeassets privateassets | unknown excludeassets privateassets | unknown excludeassets privateassets
 case 0170 PackageReference	not exact
 case 0171 FrameworkReference	exact, 1 rows: clean
 case 0172 Copy	not exact
-case 0172 PackageVersion	not exact
+case 0172 PackageVersion	exact, 1 rows: clean
 case 0173 Copy	not exact
 case 0173 GlobalPackageReference	not exact
 case 0174 Copy	exact, 2 rows: clean | clean
@@ -272,7 +272,7 @@ case 0194 Helper	exact, 5 rows: unknown privateassets | unknown privateassets | 
 case 0195 PackageReference	not exact
 case 0196 FrameworkReference	not exact
 case 0197 Copy	not exact
-case 0197 PackageVersion	not exact
+case 0197 PackageVersion	exact, 3 rows: clean | clean | clean
 case 0198 Copy	not exact
 case 0198 GlobalPackageReference	not exact
 case 0199 Helper	exact, 3 rows: unknown flavor | unknown flavor | unknown flavor
@@ -316,7 +316,7 @@ case 0227 Copy	not exact
 case 0227 PackageVersion	not exact
 case 0228 Copy	not exact
 case 0228 GlobalPackageReference	not exact
-case 0229 Helper	not exact
+case 0229 Helper	exact, 3 rows: clean | clean | clean
 case 0230 Copy	not exact
 case 0230 PackageReference	not exact
 case 0231 FrameworkReference	not exact
@@ -369,7 +369,7 @@ case 0265 PackageReference	exact, 2 rows: clean | clean
 case 0266 Copy	not exact
 case 0266 FrameworkReference	not exact
 case 0267 PackageVersion	not exact
-case 0268 GlobalPackageReference	not exact
+case 0268 GlobalPackageReference	exact, 3 rows: clean | clean | clean
 case 0269 Helper	exact, 3 rows: unknown excludeassets includeassets | unknown excludeassets includeassets | unknown excludeassets includeassets
 case 0270 PackageReference	not exact
 case 0271 Copy	not exact
@@ -377,8 +377,8 @@ case 0271 FrameworkReference	not exact
 case 0272 PackageVersion	not exact
 case 0273 Copy	not exact
 case 0273 GlobalPackageReference	not exact
-case 0274 Copy	not exact
-case 0274 Helper	not exact
+case 0274 Copy	exact, 6 rows: unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride
+case 0274 Helper	exact, 6 rows: unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride | unknown excludeassets flavor includeassets privateassets version versionoverride
 case 0275 PackageReference	not exact
 case 0276 Copy	not exact
 case 0276 FrameworkReference	not exact
@@ -540,7 +540,7 @@ case 0389 Helper	exact, 1 rows: clean
 case 0390 PackageReference	not exact
 case 0391 Copy	not exact
 case 0391 FrameworkReference	not exact
-case 0392 PackageVersion	not exact
+case 0392 PackageVersion	exact, 2 rows: clean | clean
 case 0393 Copy	not exact
 case 0393 GlobalPackageReference	not exact
 case 0394 Helper	not exact
@@ -759,7 +759,7 @@ case 0551 FrameworkReference	not exact
 case 0552 PackageVersion	not exact
 case 0553 Copy	not exact
 case 0553 GlobalPackageReference	not exact
-case 0554 Helper	not exact
+case 0554 Helper	exact, 3 rows: unknown excludeassets flavor includeassets privateassets version | unknown excludeassets flavor includeassets privateassets version | unknown excludeassets flavor includeassets privateassets version
 case 0555 Copy	not exact
 case 0555 PackageReference	not exact
 case 0556 FrameworkReference	not exact
@@ -796,7 +796,7 @@ case 0580 Copy	not exact
 case 0580 PackageReference	not exact
 case 0581 FrameworkReference	not exact
 case 0582 PackageVersion	not exact
-case 0583 GlobalPackageReference	not exact
+case 0583 GlobalPackageReference	exact, 3 rows: clean | clean | clean
 case 0584 Copy	exact, 6 rows: unknown includeassets version | unknown includeassets version | unknown includeassets version | unknown includeassets version | unknown includeassets version | unknown includeassets version
 case 0584 Helper	exact, 6 rows: unknown includeassets version | unknown includeassets version | unknown includeassets version | unknown includeassets version | unknown includeassets version | unknown includeassets version
 case 0585 Copy	not exact
@@ -864,7 +864,7 @@ case 0632 Copy	not exact
 case 0632 PackageVersion	not exact
 case 0633 Copy	not exact
 case 0633 GlobalPackageReference	not exact
-case 0634 Helper	not exact
+case 0634 Helper	exact, 1 rows: clean
 case 0635 PackageReference	not exact
 case 0636 Copy	not exact
 case 0636 FrameworkReference	not exact
@@ -900,16 +900,16 @@ case 0659 Helper	exact, 3 rows: unknown includeassets | unknown includeassets | 
 case 0660 PackageReference	not exact
 case 0661 FrameworkReference	not exact
 case 0662 PackageVersion	not exact
-case 0663 GlobalPackageReference	not exact
+case 0663 GlobalPackageReference	exact, 1 rows: clean
 case 0664 Copy	exact, 5 rows: clean | clean | clean | clean | clean
 case 0664 Helper	exact, 5 rows: clean | clean | clean | clean | clean
 case 0665 Copy	not exact
 case 0665 PackageReference	not exact
-case 0666 FrameworkReference	not exact
+case 0666 FrameworkReference	exact, 3 rows: clean | clean | clean
 case 0667 PackageVersion	not exact
 case 0668 Copy	not exact
 case 0668 GlobalPackageReference	not exact
-case 0669 Helper	not exact
+case 0669 Helper	exact, 1 rows: clean
 case 0670 PackageReference	not exact
 case 0671 Copy	not exact
 case 0671 FrameworkReference	not exact
@@ -974,7 +974,7 @@ case 0715 PackageReference	not exact
 case 0716 FrameworkReference	not exact
 case 0717 PackageVersion	not exact
 case 0718 GlobalPackageReference	not exact
-case 0719 Helper	not exact
+case 0719 Helper	exact, 1 rows: unknown excludeassets flavor includeassets privateassets version
 case 0720 PackageReference	not exact
 case 0721 FrameworkReference	not exact
 case 0722 PackageVersion	not exact
@@ -1123,7 +1123,7 @@ case 0825 PackageReference	not exact
 case 0826 FrameworkReference	not exact
 case 0827 PackageVersion	not exact
 case 0828 GlobalPackageReference	not exact
-case 0829 Helper	not exact
+case 0829 Helper	exact, 2 rows: clean | clean
 case 0830 PackageReference	not exact
 case 0831 FrameworkReference	not exact
 case 0832 PackageVersion	not exact
@@ -1178,8 +1178,8 @@ case 0871 FrameworkReference	not exact
 case 0872 PackageVersion	not exact
 case 0873 Copy	not exact
 case 0873 GlobalPackageReference	not exact
-case 0874 Copy	not exact
-case 0874 Helper	not exact
+case 0874 Copy	exact, 1 rows: unknown excludeassets includeassets privateassets version versionoverride
+case 0874 Helper	exact, 1 rows: unknown excludeassets includeassets privateassets version versionoverride
 case 0875 PackageReference	not exact
 case 0876 FrameworkReference	not exact
 case 0877 PackageVersion	not exact
@@ -1375,7 +1375,7 @@ count FrameworkReference	200 cases, 158 update an included identity (68 spelt ot
 count FrameworkReference repeated updates	4 corners, 0 exact with the last update's value
 count GlobalPackageReference	200 cases, 159 update an included identity (82 spelt otherwise), 0 exact with an update's value, 56 with an undecided group gate
 count GlobalPackageReference repeated updates	4 corners, 0 exact with the last update's value
-count Helper	200 cases, 155 update an included identity (79 spelt otherwise), 36 exact with an update's value, 50 with an undecided group gate
+count Helper	200 cases, 155 update an included identity (79 spelt otherwise), 39 exact with an update's value, 50 with an undecided group gate
 count Helper repeated updates	4 corners, 4 exact with the last update's value
 count PackageReference	200 cases, 164 update an included identity (72 spelt otherwise), 10 exact with an update's value, 38 with an undecided group gate
 count PackageReference repeated updates	4 corners, 4 exact with the last update's value

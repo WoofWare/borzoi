@@ -1088,8 +1088,7 @@ mod namespace_declaration_tests {
             ),
         ];
         for (body, item_type) in rows {
-            let reads =
-                crate::test_support::without_judged_rejections(|| read(body, &[], &[item_type]));
+            let reads = read(body, &[], &[item_type]);
             let read = &reads.items[item_type];
             let items = read
                 .items

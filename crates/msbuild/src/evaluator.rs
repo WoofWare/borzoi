@@ -5558,9 +5558,8 @@ fn evaluate_condition_with_exemptions(
     match eval.outcome {
         condition::Outcome::True => CondGate::Run,
         condition::Outcome::False => CondGate::Skip,
-        // An illegal condition is judged above as a rejection, which withdraws
-        // what the walk publishes; the walk carries on past it as past an
-        // unmodelled one, for the read set and the diagnostics.
+        // An illegal condition gates as an unmodelled one: MSBuild may throw
+        // on it, which is out of domain, or not evaluate it.
         condition::Outcome::Illegal | condition::Outcome::Unsupported => CondGate::Unsupported,
     }
 }

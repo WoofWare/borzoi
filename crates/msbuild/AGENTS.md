@@ -209,10 +209,11 @@ Nothing the crate publishes about such an input is a wrong answer, and a
 differential counts the case and grades none of it. Declining one is allowed,
 as any decline is, but the domain does not require it. A project the build
 evaluates is graded as ever: every certain answer is MSBuild's, and a
-rejection we claim is wrong. A claimed rejection is graded against the
-evaluation each harness uses, which is design-time evaluation in
-`fsproj_property_table_diff` and `condition_diff`, as the walk's rejection
-model is (#1779).
+rejection we claim is wrong. The walk claims a rejection only for a file
+MSBuild's loader certainly refuses, or an import it certainly makes of a
+certain path naming no file; anywhere else MSBuild may reject the project,
+its own marks decide each facet (#1779). A claimed rejection is graded
+against the build's evaluation.
 
 ## Working here
 

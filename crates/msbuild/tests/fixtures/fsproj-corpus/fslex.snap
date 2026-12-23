@@ -21,7 +21,7 @@ items (11):
   Compile       fslex.fs
 project_references (1):
   ../../src/FSharp.Core/FSharp.Core.fsproj
-diagnostics (10):
+diagnostics (9):
   SdkResolverAbsent { name: "Microsoft.NET.Sdk" }
   UndefinedProperty { name: "FSharpNetCoreProductTargetFramework" }
   UndefinedProperty { name: "BUILDING_USING_DOTNET" }
@@ -30,5 +30,4 @@ diagnostics (10):
   UndefinedProperty { name: "NETCoreSdkRuntimeIdentifier" }
   UndefinedProperty { name: "BUILDING_USING_DOTNET" }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(FSharpCoreShippedPackageVersionValue)" } }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }

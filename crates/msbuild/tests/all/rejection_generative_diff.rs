@@ -1211,8 +1211,8 @@ fn project_sweep_soak() {
 /// is out of the domain. `B` is refused two ways: an item metadata reference
 /// in a property body, and a function the walk does not model. Each cell
 /// pins whether MSBuild's build rejects it, so that the grid's claim about
-/// MSBuild is MSBuild's, and whether the walk commits `After` there, so that
-/// the grid shows the walk still committing where MSBuild evaluates.
+/// MSBuild is MSBuild's, and, where MSBuild evaluates it, whether the walk
+/// commits `After`, so that the grid shows the walk still committing.
 #[test]
 fn an_unmodelled_operand_on_a_refused_name_is_graded() {
     /// A pinned verdict: whether MSBuild rejects the project, and whether the
@@ -1242,8 +1242,9 @@ fn an_unmodelled_operand_on_a_refused_name_is_graded() {
         // A modelled function that never throws: the walk commits.
         ("'$(B.Contains(`ab`))' == 'x'", (false, true), (false, true)),
         // One the walk does not model, which throws only on a short `B`:
-        // the walk declines.
-        ("'$(B.Substring(2))' == 'x'", (false, false), (false, false)),
+        // the condition's write is the walk's doubt alone, and `After`
+        // stands.
+        ("'$(B.Substring(2))' == 'x'", (false, true), (false, true)),
     ];
     const WRITES: &[&str] = &["%(M)", "$([System.String]::Copy('abc'))"];
     /// Each site, and whether the item pass evaluates its condition.
@@ -1280,7 +1281,9 @@ fn an_unmodelled_operand_on_a_refused_name_is_graded() {
                         cell.theirs.is_none()
                     ));
                 }
-                if cell.committed() != *commits {
+                // Where MSBuild rejects the project, whether the walk commits
+                // is out of domain.
+                if !*rejects && cell.committed() != *commits {
                     wrong.push(format!(
                         "the walk commits: {}, pinned {commits}",
                         cell.committed()
@@ -1443,63 +1446,6 @@ fn assert_no_site_twice(sites: &[Vec<String>], describe: &dyn Fn() -> String) {
         "a construct's cause noted twice: {twice:?}\n{}",
         describe()
     );
-}
-
-/// #1164's review: in content the walk does not take, no value is tried for
-/// a name the walk holds no value of (`X`, a refused write MSBuild computes to
-/// `Debug`). Beside one the content may write (`B`, under a gate on `A`),
-/// held at its value from before the content, what a value tried for `X` does
-/// proves nothing of the build. So a condition there is judged on the values
-/// held, and a throw there on the value held of `X` is a site though
-/// MSBuild's value does not throw (`'$(X[0])' == 'D'`, `Debug`'s `D`): MSBuild
-/// evaluates the project, and the walk declines it, whether or not a refused
-/// write precedes `A`'s (#1200).
-#[test]
-fn untaken_content_tries_no_value_for_a_name() {
-    let mut oracle = Oracle::spawn();
-    let tmp = TempDir::new().unwrap();
-    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let project_path = dir.join("Demo.fsproj");
-    let names = vec!["After".to_owned()];
-    let document = |refused: bool| {
-        let refused = if refused {
-            format!("<A>{REFUSED}</A>")
-        } else {
-            String::new()
-        };
-        format!(
-            "<Project>\n  <PropertyGroup><B></B><X>{REFUSED}</X>{refused}<A>z</A></PropertyGroup>\n  \
-             <PropertyGroup Condition=\"{}\"><B Condition=\"{}\">bad</B>\
-             <R Condition=\"{}\">r</R></PropertyGroup>\n  \
-             <PropertyGroup><After>ok</After></PropertyGroup>\n</Project>\n",
-            xml_attribute(UNDECIDED_TRUE),
-            xml_attribute("'$(A)' == 'off'"),
-            xml_attribute("'$(X[0])' == 'D'"),
-        )
-    };
-    for refused in [false, true] {
-        let declined = document(refused);
-        assert!(
-            oracle
-                .project_design_time(&declined, &names, Some(&project_path), &[])
-                .is_some(),
-            "MSBuild evaluates the row:\n{declined}"
-        );
-        let parsed = parse_fsproj_with_imports(
-            &borzoi_msbuild::ProjectFile::buffer(&project_path, &declined).unwrap(),
-            &HashMap::new(),
-            &HashMap::new(),
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            parsed.rejection.as_ref().map(|r| r.certainty),
-            Some(RejectionCertainty::Possible),
-            "{declined}"
-        );
-        assert!(!parsed.property("After").is_exact(), "{declined}");
-    }
 }
 
 /// The table the oracle's `eval` evaluates against, which writes each value
@@ -2004,7 +1950,10 @@ fn second_walk_site_sweep_fixed_seed() {
     let mut rng = SplitMix64(0x1153_517e);
     let census = second_walk_site_sweep(&mut rng, 1_500);
     eprintln!("second walk site sweep: {census:?}");
-    assert!(census.adopted > 100, "{census:?}");
+    // A judged site records nothing, so the second walk adopts none: the
+    // sweep holds only that a site is noted once, wherever its file is
+    // (S08 of #1779 deletes the second walk and this sweep).
+    assert_eq!(census.adopted, 0, "{census:?}");
 }
 
 /// Fresh-seed twin of [`second_walk_site_sweep_fixed_seed`].

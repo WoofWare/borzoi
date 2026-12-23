@@ -382,3 +382,56 @@ fn a_language_version_refusal_names_the_condition_it_rests_on() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// A `<Link>` reading item metadata (`docs\%(Filename)%(Extension)`), which
+/// MSBuild evaluates (`docs\notes.txt`), is no reason to withdraw the project
+/// (#1779): with it, as without it, an SDK project of two files folds, and the
+/// server declines no capability, so `A.shared` in `B.fs` resolves across the
+/// files.
+#[test]
+fn a_metadatum_the_walk_does_not_expand_keeps_the_fold() {
+    for link in [
+        "",
+        r#"<None Include="notes.txt"><Link>docs\%(Filename)%(Extension)</Link></None>"#,
+    ] {
+        let root = scratch_dir("sdk-fold-link");
+        let fsproj = root.join("App.fsproj");
+        std::fs::write(
+            &fsproj,
+            format!(
+                r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="A.fs" />
+    <Compile Include="B.fs" />
+    {link}
+  </ItemGroup>
+</Project>
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.join("A.fs"), "module A\n\nlet shared = 1\n").unwrap();
+        std::fs::write(root.join("B.fs"), "module B\n\nlet y = A.shared\n").unwrap();
+        std::fs::write(root.join("notes.txt"), "notes\n").unwrap();
+        let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
+        let mut sema = SemanticState::new();
+        let docs = borzoi::vfs::Vfs::new();
+        assert!(
+            sema.parses_for_project(&fsproj, &mut workspace, &docs)
+                .is_some(),
+            "{link}: the project does not fold"
+        );
+        let id = ProjectId::new(&fsproj);
+        let outcome = sema.fold_outcome(&id, workspace.evaluation_id(&id));
+        let declined = deferrals(workspace.project_evaluation(&fsproj), outcome);
+        assert!(
+            declined.is_empty(),
+            "{link}: {:?}",
+            deferral_message(&fsproj, &declined)
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

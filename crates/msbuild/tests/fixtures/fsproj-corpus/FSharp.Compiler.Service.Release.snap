@@ -406,7 +406,7 @@ items (379):
 project_references (2):
   ../FSharp.DependencyManager.Nuget/FSharp.DependencyManager.Nuget.fsproj
   ../FSharp.Core/FSharp.Core.fsproj
-diagnostics (54):
+diagnostics (43):
   SdkResolverAbsent { name: "Microsoft.NET.Sdk" }
   UndefinedProperty { name: "NoWarn" }
   UndefinedProperty { name: "DefineConstants" }
@@ -439,20 +439,9 @@ diagnostics (54):
   PathAdjustmentUndecided { value: "/\\lex.fs" }
   UndefinedProperty { name: "IntermediateOutputPath" }
   UndefinedProperty { name: "MonoPackaging" }
-  MayBeRejected { cause: UnjudgedMetadata { text: "TargetFramework=$(FSharpNetCoreProductTargetFramework)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "TargetFramework=$(FSharpNetCoreProductTargetFramework)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "TargetFramework=$(FSharpNetCoreProductTargetFramework)" } }
   UndefinedProperty { name: "BUILDING_USING_DOTNET" }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(FSharpCoreShippedPackageVersionValue)" } }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(SystemCollectionsImmutableVersion)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(SystemReflectionEmitVersion)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(SystemReflectionMetadataVersion)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(SystemBuffersVersion)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(SystemDiagnosticsDiagnosticSourceVersion)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(SystemMemoryVersion)" } }
-  MayBeRejected { cause: UnjudgedMetadata { text: "$(SystemRuntimeCompilerServicesUnsafeVersion)" } }
   UndefinedProperty { name: "TargetFrameworkIdentifier" }
   UndefinedProperty { name: "SystemCollectionsImmutableVersion" }
   UndefinedProperty { name: "SystemReflectionEmitVersion" }

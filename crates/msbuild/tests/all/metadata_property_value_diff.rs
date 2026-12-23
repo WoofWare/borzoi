@@ -81,13 +81,14 @@ fn property_values_never_make_the_grammar_throw() {
             hostile::value::Write::ThenPlain => format!("<P>{written}</P><P>v</P>"),
         };
         let mut outcomes = Vec::new();
-        // Each read, and whether it lies in the grammar on the plain value:
-        // a literal `@` does not.
+        // Each read, and whether the walk commits it on the plain value: a
+        // literal `@` outside the no-throw grammar is no claim that MSBuild
+        // throws, so each does (#1779).
         for (read, plain_commits) in [
             ("$(P)", true),
             ("$(P)(Compile->Substring(0,5))", true),
             ("$(P)(P[9])", true),
-            ("@$(P)", false),
+            ("@$(P)", true),
         ] {
             // `I` is the item the alphabet's item expressions name.
             let fixture = project_fixture(&format!(

@@ -412,16 +412,8 @@ fn check(oracle: &mut Oracle, xml: &str, gated: bool, tally: &mut Tally) {
         )
         .unwrap()
     };
-    // The rejection judgement withdraws every list beside a namespace
-    // declaration as a possible rejection, so such a project is graded with
-    // it switched off: the walk the item tables answer from once it goes
-    // (#1779).
-    let (_, reads) = if xml.contains(" xmlns=") {
-        tally.namespaced += 1;
-        borzoi_msbuild::test_support::without_judged_rejections(walk)
-    } else {
-        walk()
-    };
+    tally.namespaced += usize::from(xml.contains(" xmlns="));
+    let (_, reads) = walk();
     for item_type in ITEM_TYPES.into_iter().chain([PATH_ITEM]) {
         // Every name the generator writes, the structural `Label` among them,
         // and every name our table holds: a name we hold that MSBuild does not
@@ -730,9 +722,7 @@ fn a_body_with_line_ends_or_references_is_compared() {
 
 /// MSBuild reads a namespace declaration on an item, or on an item
 /// definition, as a metadatum holding what it declares, which the walk does
-/// not read: it lists the name as uncertain, with the rejection judgement
-/// switched off (with it on, the declaration withdraws every item list as a
-/// possible rejection).
+/// not read: it lists the name as uncertain.
 #[test]
 fn a_namespace_declaration_is_a_metadatum_msbuild_holds() {
     let mut oracle = Oracle::spawn();
@@ -784,19 +774,17 @@ fn a_namespace_declaration_is_a_metadatum_msbuild_holds() {
                 targets: Vec::new(),
                 execute: None,
             };
-            let (_, reads) = borzoi_msbuild::test_support::without_judged_rejections(|| {
-                parse_fsproj_reads(
-                    &borzoi_msbuild::ProjectFile::buffer(&path, &xml)
-                        .expect("a project path spelt as its full path"),
-                    &HashMap::new(),
-                    &common::oracle_environment(),
-                    None,
-                    None,
-                    None,
-                    &probe,
-                )
-                .unwrap()
-            });
+            let (_, reads) = parse_fsproj_reads(
+                &borzoi_msbuild::ProjectFile::buffer(&path, &xml)
+                    .expect("a project path spelt as its full path"),
+                &HashMap::new(),
+                &common::oracle_environment(),
+                None,
+                None,
+                None,
+                &probe,
+            )
+            .unwrap();
             let read = &reads.items[item_type];
             let rows = read.items.as_deref().unwrap_or_default();
             assert_eq!(rows.len(), 1, "{xml}: {read:?}");
