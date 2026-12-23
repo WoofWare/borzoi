@@ -44,7 +44,8 @@
 //!
 //! `#else` / `#endif` take no expression. They allow trailing horizontal
 //! whitespace and an optional `// ...` line comment; anything else after
-//! the keyword is `UnexpectedTokensAfterDirective`.
+//! the keyword is `UnexpectedTokensAfterDirective`, over that text. What it
+//! means depends on the `#if` state, so the driver decides it.
 //!
 //! `#nowarn` / `#warnon` swallow the whole line regardless of body shape
 //! (FCS rule is `anywhite* ("#nowarn"|"#warnon") anystring`). There is *no*
@@ -224,6 +225,9 @@ pub enum DirectiveErrorKind {
     /// The expression body parsed unsuccessfully.
     ExpressionParse(ExprParseError),
     /// `#else` / `#endif` had trailing tokens other than a `// ...` comment.
+    /// The error's range is that trailing text, to the line's end: FCS's
+    /// FS1171 span. FCS's lexeme for the directive is the line from its
+    /// start to there.
     UnexpectedTokensAfterDirective,
 }
 
@@ -423,10 +427,12 @@ pub fn recognise_directive(
                     range,
                 }))
             } else {
+                // FCS's lexeme is the keyword with its white space; what is
+                // left of the line is the driver's to read, by the state.
                 Some(Err(DirectiveError {
                     keyword: directive_kind,
                     kind: DirectiveErrorKind::UnexpectedTokensAfterDirective,
-                    range,
+                    range: pos..line_end,
                 }))
             }
         }
@@ -878,6 +884,8 @@ mod tests {
         let err = recognise_directive("#else FOO", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::Else);
         assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
+        // The trailing text, FCS's FS1171 span.
+        assert_eq!(err.range, 6..9);
     }
 
     #[test]
@@ -885,6 +893,7 @@ mod tests {
         let err = recognise_directive("#endif x", 0).unwrap().unwrap_err();
         assert_eq!(err.keyword, DirectiveKind::EndIf);
         assert_eq!(err.kind, DirectiveErrorKind::UnexpectedTokensAfterDirective);
+        assert_eq!(err.range, 7..8);
     }
 
     // ---- CRLF and BOM ----
