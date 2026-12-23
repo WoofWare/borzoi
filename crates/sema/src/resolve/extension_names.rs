@@ -684,6 +684,143 @@ pub(crate) fn head_name_verdict(
     }
 }
 
+/// What a member's head pattern spells (`this.Name args`, `x.(|A|_|)`,
+/// `(+)`): the reader of member heads that the member walks share
+/// (`contributors::augmentation_member_names`, the self identifier of
+/// `Resolver::resolve_member_binding` and `Resolver::resolve_get_set_member`,
+/// `add_type_members`' member emit set), each of which decides from it what
+/// the member names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MemberHeadRead {
+    /// The pattern and its head identifier, read whole.
+    Viewed(MemberHeadParts),
+    /// A view refused a child it does not declare: the head says nothing.
+    Unviewed,
+}
+
+/// The parts of a member head a walk reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemberHeadParts {
+    /// Whether the pattern has a head identifier.
+    pub(crate) identifier: bool,
+    /// The head identifier's segments, its identifier and `new` tokens in
+    /// order (`this`, `Name`); none when the pattern has no head identifier.
+    pub(crate) segments: Vec<borzoi_cst::syntax::SyntaxToken>,
+    /// Whether an active pattern's name sits beside the head identifier or in
+    /// it: then that name, not a segment, names the member.
+    pub(crate) active_pattern: bool,
+}
+
+impl MemberHeadParts {
+    /// The instance member's receiver: the first segment before the name
+    /// (`this` of `this.Name`), or the only segment before an active
+    /// pattern's name (`x` of `x.(|A|_|)`).
+    pub(crate) fn receiver(&self) -> Option<&borzoi_cst::syntax::SyntaxToken> {
+        let needed = if self.active_pattern { 1 } else { 2 };
+        if self.segments.len() >= needed {
+            self.segments.first()
+        } else {
+            None
+        }
+    }
+
+    /// The segment that names the member: the last, unless an active
+    /// pattern's name names it.
+    pub(crate) fn name(&self) -> Option<&borzoi_cst::syntax::SyntaxToken> {
+        if self.active_pattern {
+            None
+        } else {
+            self.segments.last()
+        }
+    }
+}
+
+/// Read the member head `l` through the pattern's and its head identifier's
+/// exhaustive views, matched without a wildcard: a child kind a view comes
+/// to declare is a compile error here until this function decides it, and
+/// one no view declares leaves the head [`MemberHeadRead::Unviewed`]. The
+/// head identifier is the pattern's first; what else the pattern holds (type
+/// parameters, arguments, a named-field group, debris) is no segment, and
+/// each walk decides what it makes of a head from the segments and the
+/// active pattern alone.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(crate) fn read_member_head(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHeadRead {
+    use borzoi_cst::syntax::{
+        LongIdentChild, LongIdentPatChild, LongIdentPatToken, LongIdentToken,
+    };
+    let Ok(children) = l.view() else {
+        return MemberHeadRead::Unviewed;
+    };
+    let mut head = None;
+    let mut active_pattern = false;
+    for child in children {
+        match child {
+            LongIdentPatChild::LongIdent(identifier) => {
+                head.get_or_insert(identifier);
+            }
+            LongIdentPatChild::ActivePatName(_) => active_pattern = true,
+            LongIdentPatChild::TyparDecls(_)
+            | LongIdentPatChild::NamePatPairs(_)
+            | LongIdentPatChild::NamedPat(_)
+            | LongIdentPatChild::LongIdentPat(_)
+            | LongIdentPatChild::WildcardPat(_)
+            | LongIdentPatChild::ParenPat(_)
+            | LongIdentPatChild::ConstPat(_)
+            | LongIdentPatChild::NullPat(_)
+            | LongIdentPatChild::TuplePat(_)
+            | LongIdentPatChild::ArrayOrListPat(_)
+            | LongIdentPatChild::RecordPat(_)
+            | LongIdentPatChild::QuotePat(_)
+            | LongIdentPatChild::OptionalValPat(_)
+            | LongIdentPatChild::Token(LongIdentPatToken::Error, _) => {}
+        }
+    }
+    let mut segments = Vec::new();
+    let identifier = head.is_some();
+    if let Some(head) = head {
+        let Ok(children) = head.view() else {
+            return MemberHeadRead::Unviewed;
+        };
+        for child in children {
+            match child {
+                LongIdentChild::Token(LongIdentToken::Ident | LongIdentToken::New, t) => {
+                    segments.push(t);
+                }
+                LongIdentChild::Token(
+                    LongIdentToken::Dot | LongIdentToken::LParen | LongIdentToken::RParen,
+                    _,
+                ) => {}
+                LongIdentChild::ActivePatName(_) => active_pattern = true,
+            }
+        }
+    }
+    MemberHeadRead::Viewed(MemberHeadParts {
+        identifier,
+        segments,
+        active_pattern,
+    })
+}
+
+/// What [`read_member_head`] reads of `l`, for
+/// `crate::test_support::member_head_parts`.
+#[cfg(feature = "walk-audit")]
+pub(crate) fn member_head_parts_verdict(
+    l: &borzoi_cst::syntax::LongIdentPat,
+) -> crate::test_support::MemberHeadParts {
+    use crate::test_support::MemberHeadParts as Parts;
+    match read_member_head(l) {
+        MemberHeadRead::Viewed(parts) => Parts::Viewed {
+            segments: parts
+                .segments
+                .iter()
+                .map(|t| t.text().to_string())
+                .collect(),
+            active_pattern: parts.active_pattern,
+        },
+        MemberHeadRead::Unviewed => Parts::Unviewed,
+    }
+}
+
 enum MemberName {
     Named(String),
     Unnamed,

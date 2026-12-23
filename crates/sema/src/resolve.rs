@@ -84,6 +84,8 @@ mod exprs;
 mod extension_names;
 #[cfg(feature = "walk-audit")]
 pub(crate) use extension_names::head_name_verdict;
+#[cfg(feature = "walk-audit")]
+pub(crate) use extension_names::member_head_parts_verdict;
 mod indexes;
 mod labels;
 mod lexical;
@@ -3663,5 +3665,72 @@ mod export_decl_tests {
         // The full path is the module header, not a namespace.
         let path = segs(&["A", "B", "C"]);
         assert!(pi.is_exact_project_module(names, crate::names::PathKey::of(names, &path)));
+    }
+}
+
+#[cfg(test)]
+mod member_head_tests {
+    use super::*;
+    use borzoi_cst::parser::parse;
+    use borzoi_cst::syntax::{AstNode, ImplFile};
+    use model::ProjectItems;
+
+    /// What the use of `x` in the body of each member resolves to, beside an
+    /// outer `let x`.
+    fn body_use_of_x(member: &str) -> Option<Resolution> {
+        let src = format!("module M\nlet x = 1\ntype T() =\n    {member} = x\n");
+        let parsed = parse(&src);
+        let recovery = SyntaxRecovery::of(&parsed);
+        let file = ImplFile::cast(parsed.root).expect("impl file");
+        let rf = resolve_file(
+            &file,
+            &ProjectItems::default(),
+            &AssemblyEnv::default(),
+            &recovery,
+        );
+        let at = src.rfind("= x").expect("the body") + 2;
+        let at = u32::try_from(at).expect("a short source");
+        rf.resolution_at(TextRange::new(at.into(), (at + 1).into()))
+    }
+
+    /// A member head the views refuse (a recovered `global` segment) names
+    /// no receiver the walk can bind, so the body's use of the receiver's
+    /// name commits to no binding: not to the outer `let x`. A head the views
+    /// read binds the receiver, which the use resolves to.
+    #[test]
+    fn a_receiver_the_head_views_refuse_hides_outer_bindings() {
+        let refused = body_use_of_x("member x.A.global");
+        assert!(
+            !matches!(refused, Some(Resolution::Local(_) | Resolution::Item(_))),
+            "{refused:?}"
+        );
+        let read = body_use_of_x("member x.A");
+        assert!(matches!(read, Some(Resolution::Local(_))), "{read:?}");
+    }
+
+    /// The same for a get/set property's head.
+    #[test]
+    fn a_property_receiver_the_head_views_refuse_hides_outer_bindings() {
+        let refused = body_use_of_x("member x.A.global with get ()");
+        assert!(
+            !matches!(refused, Some(Resolution::Local(_) | Resolution::Item(_))),
+            "{refused:?}"
+        );
+        let read = body_use_of_x("member x.A with get ()");
+        assert!(matches!(read, Some(Resolution::Local(_))), "{read:?}");
+    }
+
+    /// An active-pattern property's head names its receiver in its one
+    /// segment (`x` of `x.(|P|_|)`), which FCS binds as the receiver: the
+    /// body's use of it is that local, not the outer `let x`.
+    #[test]
+    fn an_active_pattern_property_binds_its_receiver() {
+        for member in ["member x.(|P|_|) with get ()", "member x.(|P|_|)"] {
+            let read = body_use_of_x(member);
+            assert!(
+                matches!(read, Some(Resolution::Local(_))),
+                "{member}: {read:?}"
+            );
+        }
     }
 }
