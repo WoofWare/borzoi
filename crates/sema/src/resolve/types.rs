@@ -2127,6 +2127,15 @@ impl<'a> Resolver<'a> {
             ));
         }
 
+        // A module nested in one of this file's project `[<AutoOpen>]`
+        // modules in scope that may hold a dotted path's tail: it enters after
+        // every contributor ([`Self::this_file_auto_open_module_may_supply`]).
+        if self.this_file_auto_open_module_may_supply(names) {
+            return TypePathResolution::Deferred(DeclineSite::pre_walk(
+                DeclineCause::ProjectAutoOpenShadow,
+            ));
+        }
+
         // A **dropped TypeDef** anywhere the walk would look may be the very
         // type FCS binds. Path-scoped and pre-walk, not a per-tier
         // [`ShadowVeto`] — see [`Self::dropped_type_could_root_this_path`].
@@ -2807,18 +2816,6 @@ impl<'a> Resolver<'a> {
             || self.preceding.project_type_simple_names.contains(name)
     }
 
-    /// [`Self::project_type_named`]'s module twin: whether any project
-    /// **module** — declared or abbreviated anywhere in this file
-    /// ([`Prescan::own_module_simple_names`](crate::resolve::prescan::Prescan::own_module_simple_names)) or in a preceding Compile-order
-    /// file
-    /// ([`ProjectItems::project_module_simple_names`](super::model::ProjectItems))
-    /// — has the simple name `name`. The dotted head's owner; see
-    /// [`Self::project_shadow_at`].
-    fn project_module_named(&self, name: &str) -> bool {
-        self.prescan.own_module_simple_names.contains(name)
-            || self.preceding.project_module_simple_names.contains(name)
-    }
-
     /// Record that a *single-segment* type-position name is deferred because a
     /// shadow is **possible** but unpinnable — an opaque/unmodelled `open`, a
     /// project shadow, or an ambiguous multi-open match. This distinguishes
@@ -2867,45 +2864,19 @@ impl<'a> Resolver<'a> {
     /// the only shape this misses is a `.fsi`/`.fs` pair that disagrees about
     /// what exists, where the project does not build at all.
     ///
-    /// The index the head is asked of follows the path's **form**, because the
-    /// two forms have different owners — all three shapes fsc-verified against
-    /// a referenced `Demo.CasePat.Shape` (see
-    /// `a_project_auto_open_module_defers_a_dotted_head_it_declares_a_module_for`):
-    ///
-    /// - a **bare** name is owned by a type: an auto-open `type Shape` binds it
-    ///   over the namespace's own. A *module* of that name cannot bind a type
-    ///   annotation, so the module index is not consulted here.
-    /// - a **dotted** head is owned by a module: an auto-open `module Demo`
-    ///   holding `CasePat.Shape` makes FCS read the whole path through the
-    ///   project, and the assembly's type is a wrong target. A `type Demo`
-    ///   there does *not* shadow the path — FCS falls through to the
-    ///   referenced namespace — so the type index is not consulted for a dotted
-    ///   head either.
-    ///
-    /// Both directions over-defer where the auto-open declaration exists but
-    /// does not supply the tail (`module Demo = let unrelated = 1` still lets
-    /// `Demo.CasePat.Shape` compile). Sema cannot tell those apart without
-    /// enumerating the module, so it declines for both; that is the veto's
-    /// whole cost.
-    ///
-    /// The residual under-approximation is a project *type* that owns a dotted
-    /// tail after all. F# has no nested type declarations, so the only way in
-    /// is an abbreviation to a CLI type that has them — `type Demo =
-    /// System.Environment` makes `Demo.SpecialFolder` resolve (fsc-verified).
-    /// Widening the dotted head to the type index to catch it would defer every
-    /// fully-qualified path whose head shares a name with any project type,
-    /// which the shapes above show FCS resolves; the trade is recorded rather
-    /// than taken.
+    /// Only a **bare** name is asked: it is owned by a type, so an auto-open
+    /// `type Shape` binds it over the namespace's own, and a *module* of that
+    /// name cannot bind a type annotation, so the module index is not consulted
+    /// (fsc-verified against a referenced `Demo.CasePat.Shape`, see
+    /// `a_project_auto_open_module_defers_a_dotted_head_it_declares_a_module_for`).
+    /// A dotted head is not answered here.
     fn project_shadow_at(&self, prefix: &[String], names: &[String]) -> bool {
         let Some(head) = names.first() else {
             return false;
         };
-        self.project_auto_open_module_in_namespace(prefix)
-            && if names.len() == 1 {
-                self.project_type_named(head)
-            } else {
-                self.project_module_named(head)
-            }
+        names.len() == 1
+            && self.project_auto_open_module_in_namespace(prefix)
+            && self.project_type_named(head)
     }
 
     /// Whether `prefix` is a namespace declared into by an assembly whose
@@ -3030,7 +3001,9 @@ impl<'a> Resolver<'a> {
     ///
     ///    That argument does not reach the project channel, whose every form is
     ///    keyed on a name the project actually declares, so it answers for
-    ///    dotted heads too — asking the module index rather than the type one.
+    ///    dotted heads too: an earlier file's auto-open module's nested module
+    ///    of the head's name, asked by path where it enters
+    ///    ([`Self::earlier_auto_open_shadow_at`]).
     pub(super) fn type_position_shadow_at(
         &self,
         prefix: PrefixRef<'_>,
@@ -3052,6 +3025,9 @@ impl<'a> Resolver<'a> {
         };
         if auto_open_child {
             return ShadowVeto::Vetoed(DeclineCause::AssemblyAutoOpenShadow);
+        }
+        if names.len() > 1 && self.earlier_auto_open_shadow_at(prefix, names) {
+            return ShadowVeto::VetoedPastPartial(DeclineCause::ProjectAutoOpenShadow);
         }
         let prefix = prefix.path;
         if self.project_shadow_at(prefix, names) {

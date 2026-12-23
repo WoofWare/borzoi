@@ -4306,10 +4306,16 @@ impl<'a> Resolver<'a> {
                 self.assemblies.names(),
                 segments.iter().map(|t| id_text(t).to_string()).collect(),
             );
+            let written: Vec<String> = segments.iter().map(|t| id_text(t).to_string()).collect();
             let resolved = if value_evicted {
                 // The assembly tiers are type-side too — the evicting type
                 // shadows them the same way (see the M20t/M20u note above).
                 declined_at = Some(DeclineSite::pre_walk(DeclineCause::ValueEvicted));
+                None
+            } else if !rooted && self.this_file_auto_open_module_may_supply(&written) {
+                // A module nested in a project `[<AutoOpen>]` module in scope
+                // may hold the path, and sema has no target in it.
+                declined_at = Some(DeclineSite::pre_walk(DeclineCause::ProjectAutoOpenShadow));
                 None
             } else if rooted {
                 // A rooted path's root reading names the right type, but not
@@ -4322,65 +4328,80 @@ impl<'a> Resolver<'a> {
                 declined_at = Some(DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead));
                 None
             } else if self.scope.opacity.qualified_paths_unmodelled() {
-                match self.assembly_path_records(self.root_prefix(), segments, &source) {
-                    AssemblyPath::Resolved {
-                        payload: root_recs, ..
-                    } => {
-                        // The *tier* of the first reading that differs, not
-                        // merely that one does: this is a ladder fact, and a
-                        // census that flattened it could not see the
-                        // conflicting reading move between tiers.
-                        let higher_reading_differs =
-                            self.contributors_in_order().find_map(|contributor| {
-                                let prefix = contributor.prefix;
-                                let differs = match self.assembly_path_records(
-                                    prefix.key(),
-                                    segments,
-                                    &source,
-                                ) {
-                                    AssemblyPath::Resolved { payload, .. } => payload != root_recs,
-                                    // A higher abbreviation-defer / self-module /
-                                    // contested-rooting reading is uncertain, so the
-                                    // root binding is unsafe.
-                                    AssemblyPath::Occupied(_)
-                                    | AssemblyPath::SelfModuleShadowed
-                                    | AssemblyPath::AbbreviationOpaque
-                                    | AssemblyPath::ContestedRooting
-                                    | AssemblyPath::ReadPastProjectHead(_) => true,
-                                    AssemblyPath::NoMatch => false,
-                                };
-                                differs.then_some(contributor.kind())
-                            });
-                        if let Some(tier) = higher_reading_differs {
-                            // a higher-precedence reading would win, but is unsafe → defer
-                            declined_at = Some(DeclineSite {
-                                cause: DeclineCause::UnmodelledOpenRoot,
-                                tier,
+                // A module nested in a project `[<AutoOpen>]` module is asked
+                // at every reading first, as the walk in the last arm asks it.
+                if let Some(contributor) = self
+                    .contributors_in_order()
+                    .find(|c| self.earlier_auto_open_shadow_at(c.prefix, &written))
+                {
+                    declined_at = Some(DeclineSite {
+                        cause: DeclineCause::ProjectAutoOpenShadow,
+                        tier: contributor.kind(),
+                    });
+                    None
+                } else {
+                    match self.assembly_path_records(self.root_prefix(), segments, &source) {
+                        AssemblyPath::Resolved {
+                            payload: root_recs, ..
+                        } => {
+                            // The *tier* of the first reading that differs, not
+                            // merely that one does: this is a ladder fact, and a
+                            // census that flattened it could not see the
+                            // conflicting reading move between tiers.
+                            let higher_reading_differs =
+                                self.contributors_in_order().find_map(|contributor| {
+                                    let prefix = contributor.prefix;
+                                    let differs = match self.assembly_path_records(
+                                        prefix.key(),
+                                        segments,
+                                        &source,
+                                    ) {
+                                        AssemblyPath::Resolved { payload, .. } => {
+                                            payload != root_recs
+                                        }
+                                        // A higher abbreviation-defer / self-module /
+                                        // contested-rooting reading is uncertain, so the
+                                        // root binding is unsafe.
+                                        AssemblyPath::Occupied(_)
+                                        | AssemblyPath::SelfModuleShadowed
+                                        | AssemblyPath::AbbreviationOpaque
+                                        | AssemblyPath::ContestedRooting
+                                        | AssemblyPath::ReadPastProjectHead(_) => true,
+                                        AssemblyPath::NoMatch => false,
+                                    };
+                                    differs.then_some(contributor.kind())
+                                });
+                            if let Some(tier) = higher_reading_differs {
+                                // a higher-precedence reading would win, but is unsafe → defer
+                                declined_at = Some(DeclineSite {
+                                    cause: DeclineCause::UnmodelledOpenRoot,
+                                    tier,
+                                });
+                                None
+                            } else {
+                                Some(root_recs)
+                            }
+                        }
+                        // A self-module-shadowed root defers here too: an unmodelled
+                        // open in scope could supply the current module's own name
+                        // (which FCS does not bind as a self-qualifier), so — unlike the
+                        // opens-modelled `else` arm — we cannot safely resolve it.
+                        // A no-match records nothing: the path resolves nowhere, so
+                        // the open in scope is not what declined it. The other four
+                        // do, at the root tier — the only reading this branch tried.
+                        declining @ (AssemblyPath::Occupied(_)
+                        | AssemblyPath::SelfModuleShadowed
+                        | AssemblyPath::AbbreviationOpaque
+                        | AssemblyPath::ContestedRooting
+                        | AssemblyPath::ReadPastProjectHead(_)) => {
+                            declined_at = declining.decline_cause().map(|cause| DeclineSite {
+                                cause,
+                                tier: ContributorKind::Root,
                             });
                             None
-                        } else {
-                            Some(root_recs)
                         }
+                        AssemblyPath::NoMatch => None,
                     }
-                    // A self-module-shadowed root defers here too: an unmodelled
-                    // open in scope could supply the current module's own name
-                    // (which FCS does not bind as a self-qualifier), so — unlike the
-                    // opens-modelled `else` arm — we cannot safely resolve it.
-                    // A no-match records nothing: the path resolves nowhere, so
-                    // the open in scope is not what declined it. The other four
-                    // do, at the root tier — the only reading this branch tried.
-                    declining @ (AssemblyPath::Occupied(_)
-                    | AssemblyPath::SelfModuleShadowed
-                    | AssemblyPath::AbbreviationOpaque
-                    | AssemblyPath::ContestedRooting
-                    | AssemblyPath::ReadPastProjectHead(_)) => {
-                        declined_at = declining.decline_cause().map(|cause| DeclineSite {
-                            cause,
-                            tier: ContributorKind::Root,
-                        });
-                        None
-                    }
-                    AssemblyPath::NoMatch => None,
                 }
             } else {
                 // Value/member path: a project-bound head (nested module, local,
@@ -4392,7 +4413,13 @@ impl<'a> Resolver<'a> {
                     self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
                     |prefix| self.assembly_path_records(prefix, segments, &source),
                     true,
-                    |_| ShadowVeto::None,
+                    |prefix| {
+                        if self.earlier_auto_open_shadow_at(prefix, &written) {
+                            ShadowVeto::VetoedPastPartial(DeclineCause::ProjectAutoOpenShadow)
+                        } else {
+                            ShadowVeto::None
+                        }
+                    },
                     |records| self.records_root_at_a_type(records, segments),
                 ) {
                     TieredResolution::Resolved { payload, .. } => Some(payload),
@@ -5719,7 +5746,7 @@ impl<'a> Resolver<'a> {
     /// `[<AutoOpen>]` parents — declares a module or module abbreviation named
     /// `head`. Only those declared before the use are recorded yet, which are
     /// the ones in scope.
-    fn same_file_auto_open_supplies_head(&self, head: &str) -> bool {
+    pub(super) fn same_file_auto_open_supplies_head(&self, head: &str) -> bool {
         let reaches = |p: &[String]| -> bool {
             let mut parent = &p[..p.len().saturating_sub(1)];
             loop {
@@ -6908,7 +6935,7 @@ impl<'a> Resolver<'a> {
 
     /// [`Self::module_like_transparent_for`] for a `name` that is not the
     /// current container or one enclosing it, given what `prefix` declares.
-    fn module_like_transparent_beside(
+    pub(super) fn module_like_transparent_beside(
         &self,
         prefix: &[String],
         declared: Option<&crate::hash::HashMap<String, super::state::DeclKinds>>,

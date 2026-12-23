@@ -1133,13 +1133,11 @@ impl<'a> Resolver<'a> {
     /// [<AutoOpen>] module Auto = type Foo = …` then `open Ns; (x : Foo)`
     /// binds `Ns.Auto.Foo`, not the direct `Ns.Foo` (found by review, round
     /// 6, on `docs/completed/r2-annotation-typing-plan.md`). The value path passes
-    /// `|_| ShadowVeto::None`: sema already enumerates an auto-open module's
-    /// *values* (only its nested *types* are unmodelled), and it has no
-    /// coarse unmodelled-shadow source once past the
-    /// `unmodelled_open_active` guard its caller applies first. Once a
+    /// [`Self::earlier_auto_open_shadow_at`], which asks whether a project
+    /// `[<AutoOpen>]` module's nested module may supply a dotted path. Once a
     /// fallback reading is held it already outranks anything at or below the
-    /// current tier — shadow risk included — so the verdict is not consulted
-    /// again.
+    /// current tier — shadow risk included — so only a
+    /// [`ShadowVeto::VetoedPastPartial`] verdict is honoured after it.
     pub(super) fn resolve_assembly_path_tiered<R>(
         &self,
         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
@@ -1212,8 +1210,8 @@ impl<'a> Resolver<'a> {
         // nested-type chain, a unique static member, or an overload set the type
         // owns but cannot uniquely select (see [`AssemblyPath::Resolved`]). Once
         // set, a held fallback already outranks anything at or below the
-        // current tier — shadow risk included — so the verdict is not
-        // consulted once a fallback has been seen.
+        // current tier — shadow risk included — but for a
+        // [`ShadowVeto::VetoedPastPartial`] verdict.
         let mut fallback: Option<(R, ContributorKind)> = None;
         // Where the walk read past a project declaration at the head
         // ([`AssemblyPath::ReadPastProjectHead`]): FCS reads every module of
@@ -1229,13 +1227,14 @@ impl<'a> Resolver<'a> {
         };
 
         for (tier, prefix) in prefixes {
-            let veto = if fallback.is_none() {
-                shadow_at(prefix)
-            } else {
-                ShadowVeto::None
-            };
-            if let ShadowVeto::Vetoed(cause) = veto {
-                return TieredResolution::ShadowDeferred(DeclineSite { cause, tier });
+            match shadow_at(prefix) {
+                ShadowVeto::Vetoed(cause) if fallback.is_none() => {
+                    return TieredResolution::ShadowDeferred(DeclineSite { cause, tier });
+                }
+                ShadowVeto::VetoedPastPartial(cause) => {
+                    return TieredResolution::ShadowDeferred(DeclineSite { cause, tier });
+                }
+                ShadowVeto::Vetoed(_) | ShadowVeto::None => {}
             }
             let reading = match root.take() {
                 // Only the ROOT tier has an empty prefix (a reading/namespace
@@ -1291,6 +1290,173 @@ impl<'a> Resolver<'a> {
             Some((payload, tier)) => TieredResolution::Resolved { payload, tier },
             None => TieredResolution::NoMatch,
         }
+    }
+
+    /// Whether a module nested directly in one of **this file's** project
+    /// `[<AutoOpen>]` modules in scope is named like the head of the dotted
+    /// path `written` and may hold its next segment.
+    ///
+    /// FCS adds such a module where its auto-open parent ends, after the
+    /// file's opens before it and every contributor of the walk. Sema has no
+    /// target for what the module holds, so the path declines ahead of the
+    /// walk unless the module provably lacks the next segment
+    /// ([`Self::nested_auto_open_module_may_supply`]). The auto-open modules
+    /// asked about are those recorded so far directly in a container
+    /// enclosing the use or in a contributor's prefix. An earlier file's are
+    /// asked at the prefix they enter with
+    /// ([`Self::earlier_auto_open_module_may_supply_at`]). In a file with no
+    /// `module` or `namespace` header, any such module in scope holding a
+    /// module (or module abbreviation) of the head's name declines, whatever
+    /// that module holds.
+    pub(super) fn this_file_auto_open_module_may_supply(&self, written: &[String]) -> bool {
+        let [head, _, ..] = written else {
+            return false;
+        };
+        // A file with no header records its auto-open modules only lexically,
+        // so the proof that one lacks the next segment is not made there: one
+        // in scope holding a module of the head's name may supply it.
+        if self.lexical.anonymous_root && self.same_file_auto_open_supplies_head(head) {
+            return true;
+        }
+        // Each of this file's auto-open modules is asked whether it is in
+        // scope, comparing paths in place rather than listing every
+        // container.
+        self.index
+            .auto_open_module_paths
+            .iter()
+            .any(|(auto_open, _)| {
+                self.this_file_auto_open_in_scope(auto_open)
+                    && self.nested_auto_open_module_may_supply(auto_open, written)
+            })
+    }
+
+    /// Whether this file's `[<AutoOpen>]` module `auto_open` is open at the
+    /// use: its parent encloses the use or is a contributor's prefix, or is
+    /// itself one of this file's auto-open modules open at the use (FCS
+    /// opens auto-open modules recursively). A `private` one only where its
+    /// parent encloses the use.
+    fn this_file_auto_open_in_scope(&self, auto_open: &[String]) -> bool {
+        let Some((_, parent)) = auto_open.split_last() else {
+            return false;
+        };
+        let private = self
+            .index
+            .auto_open_module_paths
+            .iter()
+            .any(|(p, private)| *private && p == auto_open);
+        let encloses = self.lexical.container_path.starts_with(parent);
+        if private {
+            return encloses;
+        }
+        encloses
+            || self.every_contributor().any(|p| p.path == parent)
+            || (self
+                .index
+                .auto_open_module_paths
+                .iter()
+                .any(|(p, _)| p == parent)
+                && self.this_file_auto_open_in_scope(parent))
+    }
+
+    /// Whether a module nested directly in an **earlier file's** project
+    /// `[<AutoOpen>]` module directly in `prefix` (or in one of its own
+    /// auto-open modules, recursively) is named like the head of the dotted
+    /// path `written` and may hold its next segment: the contributor FCS
+    /// adds where `prefix` enters, the enclosing namespace or an `open` of
+    /// it.
+    pub(super) fn earlier_auto_open_module_may_supply_at(
+        &self,
+        prefix: &[String],
+        written: &[String],
+    ) -> bool {
+        // FCS opens an auto-open module's own auto-open modules too.
+        written.len() >= 2
+            && self
+                .preceding
+                .auto_open_modules_directly_in(prefix)
+                .iter()
+                .any(|auto_open| {
+                    self.nested_auto_open_module_may_supply(auto_open, written)
+                        || self.earlier_auto_open_module_may_supply_at(auto_open, written)
+                })
+    }
+
+    /// The per-reading shadow of an **earlier file's** project
+    /// `[<AutoOpen>]` module's nested module of the head's name
+    /// ([`Self::earlier_auto_open_module_may_supply_at`]), at the rank it
+    /// enters with: one directly in the reading's own prefix, and one
+    /// directly in the enclosing namespace or at the root at every reading
+    /// that is not an explicit `open`'s, since FCS enters the earlier files'
+    /// root contents and then the enclosing namespace after every imported
+    /// assembly and its implicit opens, while the walk may read those first.
+    /// At those same readings an earlier file's `private` auto-open module
+    /// open at the use is asked too
+    /// ([`Self::earlier_private_auto_open_module_may_supply`]).
+    pub(super) fn earlier_auto_open_shadow_at(
+        &self,
+        prefix: PrefixRef<'_>,
+        written: &[String],
+    ) -> bool {
+        if written.len() < 2 {
+            return false;
+        }
+        let enclosing = self.enclosing_namespace_prefix().path;
+        self.earlier_auto_open_module_may_supply_at(prefix.path, written)
+            || (!self
+                .every_contributor()
+                .explicit_opens()
+                .any(|p| p.id == prefix.id)
+                && (self.earlier_auto_open_module_may_supply_at(enclosing, written)
+                    || (!enclosing.is_empty()
+                        && self.earlier_auto_open_module_may_supply_at(&[], written))
+                    || self.earlier_private_auto_open_module_may_supply(written)))
+    }
+
+    /// Whether an earlier file's `private` `[<AutoOpen>]` module that FCS has
+    /// open at the use (its parent encloses the use) may hold a module named
+    /// like `written`'s head: some earlier file declares a module or
+    /// namespace of that name anywhere. What such a module holds is not
+    /// indexed, so nothing narrower is claimed.
+    fn earlier_private_auto_open_module_may_supply(&self, written: &[String]) -> bool {
+        let [head, _, ..] = written else {
+            return false;
+        };
+        self.preceding
+            .private_auto_open_module_encloses(&self.lexical.container_path)
+            && self
+                .preceding
+                .may_name_module_or_namespace(self.assemblies.names(), head)
+    }
+
+    /// Whether `auto_open.head` (the head of `written`) is a real project
+    /// module that may hold `written`'s next segment: everything but a
+    /// module that provably lacks it, an earlier file's by the earlier
+    /// files' indices (as [`Self::project_module_head_lacks_the_next_segment`]
+    /// asks) or a finished module of this file by
+    /// [`Self::module_like_transparent_beside`]. A type or abbreviation of
+    /// the head's name is not asked. In type position it cannot hold a dotted
+    /// tail; in expression position its static members can (`T.x`), and an
+    /// auto-open module's type of the head's name is not covered there.
+    fn nested_auto_open_module_may_supply(&self, auto_open: &[String], written: &[String]) -> bool {
+        let [head, next, ..] = written else {
+            return false;
+        };
+        let names = self.assemblies.names();
+        let module: Vec<String> = auto_open.iter().chain([head]).cloned().collect();
+        if !self.is_real_project_module(&module) {
+            return false;
+        }
+        let below: Vec<String> = module.iter().chain([next]).cloned().collect();
+        let earlier_lacks_it = self.project_module_names_enumerable(&module)
+            && self
+                .preceding
+                .auto_open_modules_directly_in(&module)
+                .is_empty()
+            && !self.preceding.binds_along_path(names, &below)
+            && !self.preceding.declares_member_at(names, &below);
+        let this_file_lacks_it =
+            self.module_like_transparent_beside(auto_open, self.declared_in(auto_open), head, next);
+        !(earlier_lacks_it || this_file_lacks_it)
     }
 
     /// Whether an expression reading's records root the path at a **type**
@@ -1361,7 +1527,7 @@ impl<'a> Resolver<'a> {
         let module: Vec<String> = prefix.iter().chain([head]).cloned().collect();
         let below: Vec<String> = module.iter().chain([next]).cloned().collect();
         if self.path_is_augmentation_head_shadowed(&self.prefixes(&below))
-            || self.another_container_may_hold_the_head(prefix, head)
+            || self.another_container_may_hold_the_head(prefix, written)
         {
             return false;
         }
@@ -1381,14 +1547,20 @@ impl<'a> Resolver<'a> {
                 .is_some_and(|d| d.contains_key(head))
     }
 
-    /// Whether a module or namespace named `head` may sit directly in a
+    /// Whether a module or namespace named like `written`'s head may sit in a
     /// container enclosing the use (the root included) other than `prefix`:
-    /// a project module or namespace, or an assembly's entity (by its name or
-    /// with fsc's `Module` suffix) or namespace. FCS tries every module of
-    /// the head's name until one holds the next segment, and those enter
-    /// below the opens, so such a module may supply the path that the opened
-    /// one lacks.
-    fn another_container_may_hold_the_head(&self, prefix: &[String], head: &str) -> bool {
+    /// directly, as a project module or namespace, or an assembly's entity
+    /// (by its name or with fsc's `Module` suffix) or namespace; or nested in
+    /// an `[<AutoOpen>]` module there, an assembly's (any child of the name)
+    /// or an earlier file's
+    /// ([`Self::earlier_auto_open_module_may_supply_at`]). FCS tries every
+    /// module of the head's name until one holds the next segment, and those
+    /// enter below the opens, so such a module may supply the path that the
+    /// opened one lacks.
+    fn another_container_may_hold_the_head(&self, prefix: &[String], written: &[String]) -> bool {
+        let Some(head) = written.first() else {
+            return false;
+        };
         let container = &self.lexical.container_path;
         let suffixed = format!("{head}Module");
         (0..=container.len()).any(|k| {
@@ -1403,6 +1575,12 @@ impl<'a> Resolver<'a> {
                 || self.assemblies.has_namespace(&path)
                 || !self.assemblies.entities_named(at, head).is_empty()
                 || !self.assemblies.entities_named(at, &suffixed).is_empty()
+                || self.assemblies.auto_open_child_may_root_type_path_at(
+                    self.path_key(at),
+                    head,
+                    false,
+                )
+                || self.earlier_auto_open_module_may_supply_at(at, written)
         })
     }
 

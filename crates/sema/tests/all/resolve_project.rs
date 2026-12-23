@@ -604,8 +604,9 @@ fn binds_the_assembly_value(earlier: &str, src2: &str, value: &str) -> bool {
 /// A module of the head's name in the enclosing namespace keeps the shadow of
 /// an opened project module that lacks the next segment. FCS tries the
 /// modules named `Map` newest first: `Demo.Map` from `open Demo` lacks
-/// `empty`, then the enclosing namespace's `N.Map`, a project module or an
-/// assembly's, holds it, so FSharp.Core's `Map.empty` is not what FCS binds.
+/// `empty`, then the enclosing namespace's `N.Map` (a project module or an
+/// assembly's, directly or in an `[<AutoOpen>]` module) holds it, so
+/// FSharp.Core's `Map.empty` is not what FCS binds.
 #[test]
 fn an_enclosing_namespaces_module_of_the_head_keeps_the_shadow() {
     const COLLECTIONS: &[&str] = &["Microsoft", "FSharp", "Collections"];
@@ -633,6 +634,27 @@ fn an_enclosing_namespaces_module_of_the_head_keeps_the_shadow() {
     let proj = resolve_project(&[impl_file(demo), impl_file(use_site)], &env);
     let got = proj.file(1).resolution_at(span(s, len));
     assert!(!is_core(&env, got), "assembly N.Map: got {got:?}");
+    // A module nested in an `[<AutoOpen>]` module of the enclosing
+    // namespace, an assembly's or an earlier file's.
+    let mut nested = fsharp_core_module(&[], "Map", "empty");
+    nested.namespace = vec![];
+    let mut ext = fsharp_core_module(&["N"], "Ext", "unrelated");
+    ext.is_auto_open = true;
+    ext.members = vec![];
+    ext.nested_types = vec![nested];
+    let env =
+        AssemblyEnv::from_entities(vec![fsharp_core_module(COLLECTIONS, "Map", "empty"), ext]);
+    let proj = resolve_project(&[impl_file(demo), impl_file(use_site)], &env);
+    let got = proj.file(1).resolution_at(span(s, len));
+    assert!(!is_core(&env, got), "assembly N.Ext.Map: got {got:?}");
+    let env = fsharp_core_module_env(COLLECTIONS, "Map", "empty");
+    let auto = "namespace N\n[<AutoOpen>]\nmodule Ext =\n    module Map =\n        let empty = 1\n";
+    let proj = resolve_project(
+        &[impl_file(auto), impl_file(demo), impl_file(use_site)],
+        &env,
+    );
+    let got = proj.file(2).resolution_at(span(s, len));
+    assert!(!is_core(&env, got), "project N.Ext.Map: got {got:?}");
     // The control: a use outside `N` reads past `Demo.Map` to FSharp.Core's.
     let elsewhere = "namespace P\nopen Demo\nmodule Use =\n    let v = Map.empty\n";
     let env = fsharp_core_module_env(COLLECTIONS, "Map", "empty");
@@ -855,5 +877,176 @@ fn an_open_through_the_module_being_defined_leaves_out_its_child() {
     assert!(
         matches!(got, Some(Resolution::Deferred(_)) | None),
         "got {got:?}"
+    );
+}
+
+/// `Option.map` beside a module `Option` nested in a project
+/// `[<AutoOpen>]` module: FCS binds the project module's `map` when it
+/// declares one (we decline, having no target for it) and FSharp.Core's
+/// `Option.map` when it does not (which we commit). For this file's
+/// auto-open module, which enters after every contributor, and for an
+/// earlier file's in the enclosing namespace, which enters after the
+/// implicit opens.
+#[test]
+fn a_module_nested_in_a_project_auto_open_module_ranks_where_it_enters() {
+    const CORE: &[&str] = &["Microsoft", "FSharp", "Core"];
+    let env = fsharp_core_module_env(CORE, "Option", "map");
+    let holds = "        let map (x : int) = x\n";
+    let lacks = "        let other = 1\n";
+    let commits = |files: &[&str]| {
+        let parsed: Vec<_> = files.iter().map(|f| impl_file(f)).collect();
+        let proj = resolve_project(&parsed, &env);
+        let last = files.len() - 1;
+        let (s, len) = at(files[last], "Option.map");
+        is_the_module_value(&env, proj.file(last).resolution_at(span(s, len)))
+    };
+    let this_file = |body: &str| {
+        format!(
+            "module M\n[<AutoOpen>]\nmodule Auto =\n    module Option =\n{body}\nlet r = Option.map\n"
+        )
+    };
+    assert!(!commits(&[&this_file(holds)]));
+    assert!(commits(&[&this_file(lacks)]));
+    // The same in a file with no `module` or `namespace` header, where the
+    // module is not proved to lack the name, so both decline.
+    let headerless = |body: &str| {
+        format!("[<AutoOpen>]\nmodule Auto =\n    module Option =\n{body}\nlet r = Option.map\n")
+    };
+    assert!(!commits(&[&headerless(holds)]));
+    assert!(!commits(&[&headerless(lacks)]));
+    let earlier = |body: &str| {
+        format!("namespace N\n[<AutoOpen>]\nmodule Auto =\n    module Option =\n{body}")
+    };
+    let use_site = "namespace N\nmodule M =\n    let r = Option.map\n";
+    assert!(!commits(&[&earlier(holds), use_site]));
+    assert!(commits(&[&earlier(lacks), use_site]));
+    // An auto-open module nested in another: FCS opens them recursively.
+    let nested = |body: &str| {
+        format!(
+            "namespace N\n[<AutoOpen>]\nmodule A =\n    [<AutoOpen>]\n    module B =\n        module Option =\n    {body}"
+        )
+    };
+    assert!(!commits(&[&nested(holds), use_site]));
+    assert!(commits(&[&nested(lacks), use_site]));
+    // A `private` one is in scope throughout its namespace, in any file.
+    let private = |body: &str| {
+        format!("namespace N\n[<AutoOpen>]\nmodule private Auto =\n    module Option =\n{body}")
+    };
+    assert!(!commits(&[&private(holds), use_site]));
+    // An earlier file's auto-open module at the root, whose contents FCS
+    // enters after the implicit opens.
+    let root = |body: &str| format!("[<AutoOpen>]\nmodule Helpers\nmodule Option =\n{body}");
+    assert!(!commits(&[&root(holds), use_site]));
+    assert!(commits(&[&root(lacks), use_site]));
+}
+
+/// An opened class lacking the next segment does not outrank a module nested
+/// in an earlier file's `[<AutoOpen>]` module in the enclosing namespace:
+/// `open System` reads `String.concat` as the class `System.String`, which
+/// has no `concat`, and FCS tries every module named `String` before it,
+/// newest first, so it binds `N.Extensions.String.concat` rather than
+/// FSharp.Core's `String.concat`.
+#[test]
+fn a_partial_reading_does_not_hide_an_earlier_auto_open_module() {
+    const CORE: &[&str] = &["Microsoft", "FSharp", "Core"];
+    let module = fsharp_core_module(CORE, "String", "concat");
+    let mut class = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    class.namespace = vec!["System".to_string()];
+    class.name = "String".to_string();
+    class.kind = EntityKind::Class;
+    class.members = vec![];
+    class.nested_types = vec![];
+    let env = AssemblyEnv::from_entities(vec![module, class]);
+    let earlier = "namespace N\n[<AutoOpen>]\nmodule Extensions =\n    module String =\n        let concat (x : int) = x\n";
+    let use_site = "namespace N\nopen System\nmodule M =\n    let r = String.concat 1\n";
+    let proj = resolve_project(&[impl_file(earlier), impl_file(use_site)], &env);
+    let (s, len) = at(use_site, "String.concat");
+    let got = proj.file(1).resolution_at(span(s, len));
+    assert!(
+        !matches!(got, Some(Resolution::Member { .. } | Resolution::Entity(_))),
+        "got {got:?}"
+    );
+}
+
+/// With an `open type` in scope the root reading is compared with the higher
+/// ones, and a module nested in an earlier file's `[<AutoOpen>]` module in the
+/// enclosing namespace is still asked: FCS binds `N.Auto.Lib.Calc.zero`, so
+/// the assembly's `Lib.Calc.zero` is not committed.
+#[test]
+fn an_open_type_does_not_hide_an_earlier_auto_open_module() {
+    let module = fsharp_core_module(&["Lib"], "Calc", "zero");
+    let mut math = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    math.namespace = vec!["System".to_string()];
+    math.name = "Math".to_string();
+    math.kind = EntityKind::Class;
+    math.members = vec![];
+    math.nested_types = vec![];
+    let env = AssemblyEnv::from_entities(vec![module, math]);
+    let earlier = "namespace N\n[<AutoOpen>]\nmodule Auto =\n    module Lib =\n        module Calc =\n            let zero = 1\n";
+    let lacks =
+        "namespace N\n[<AutoOpen>]\nmodule Auto =\n    module Other =\n        let zero = 1\n";
+    let use_site = "namespace N\nopen type System.Math\nmodule M =\n    let v = Lib.Calc.zero\n";
+    let commits = |earlier: &str| {
+        let proj = resolve_project(&[impl_file(earlier), impl_file(use_site)], &env);
+        let (s, len) = at(use_site, "Lib.Calc.zero");
+        is_the_module_value(&env, proj.file(1).resolution_at(span(s, len)))
+    };
+    assert!(!commits(earlier));
+    assert!(commits(lacks));
+}
+
+/// A module nested in an earlier file's `[<AutoOpen>]` module holds the name
+/// when it declares a union case of it that the value index does not list: a
+/// `[<RequireQualifiedAccess>]` case, or `type T = Empty` where `Empty` names
+/// no type (a one-case union). FCS binds the case through the module, so
+/// FSharp.Core's `Option.Empty` is not committed.
+#[test]
+fn a_case_in_a_nested_auto_open_module_stops_an_expression_path() {
+    const CORE: &[&str] = &["Microsoft", "FSharp", "Core"];
+    let env = fsharp_core_module_env(CORE, "Option", "Empty");
+    let use_site = "namespace N\nmodule M =\n    let r = Option.Empty\n";
+    for body in [
+        "        [<RequireQualifiedAccess>]\n        type T = | Empty\n",
+        "        type T = Empty\n",
+    ] {
+        let earlier =
+            format!("namespace N\n[<AutoOpen>]\nmodule Auto =\n    module Option =\n{body}");
+        let proj = resolve_project(&[impl_file(&earlier), impl_file(use_site)], &env);
+        let (s, len) = at(use_site, "Option.Empty");
+        assert!(
+            !is_the_module_value(&env, proj.file(1).resolution_at(span(s, len))),
+            "{body}"
+        );
+    }
+}
+
+/// The type-position twin: `System.String` beside a `module System` holding
+/// `type String`, nested in an auto-open module nested in this file's
+/// auto-open module, declines rather than commit the referenced
+/// `System.String`.
+#[test]
+fn a_nested_auto_open_module_stops_a_dotted_type_head() {
+    let mut string = crate::resolve_assembly::fixture_entities()
+        .into_iter()
+        .find(|e| e.namespace == ["Demo"] && e.name == "Calc")
+        .expect("Demo.Calc in the fixture");
+    string.namespace = vec!["System".to_string()];
+    string.name = "String".to_string();
+    string.members = vec![];
+    string.nested_types = vec![];
+    let env = AssemblyEnv::from_entities(vec![string]);
+    let src = "namespace N\n[<AutoOpen>]\nmodule A =\n    [<AutoOpen>]\n    module B =\n        module System =\n            type String = int\nmodule M =\n    let f (x : System.String) = x\n";
+    let proj = resolve_project(&[impl_file(src)], &env);
+    let (s, len) = at(src, "System.String) = x");
+    let got = proj.file(0).resolution_at(span(s + 7, len - 12));
+    assert!(
+        !matches!(got, Some(Resolution::Entity(_))),
+        "committed {got:?}"
     );
 }

@@ -491,12 +491,10 @@ pub struct ProjectItems {
     pub(super) earlier_type_arities: HashMap<String, Vec<EarlierArity>>,
     /// Every earlier-file project **module**'s simple name, from each file's
     /// syntactic whole-file pre-scan
-    /// ([`FileSurface::own_module_simple_names`]). The dotted half of the
-    /// project `[<AutoOpen>]` shadow
-    /// ([`Resolver::project_module_named`](super::state::Resolver)): a module
-    /// nested inside such a module is not indexed for the tiered walk, so
-    /// without this set a cross-file one would be invisible and a qualified
-    /// path whose head it owns would wrongly commit an assembly type.
+    /// ([`FileSurface::own_module_simple_names`]): a module nested inside a
+    /// project `[<AutoOpen>]` module is not indexed for the tiered walk, so
+    /// without this set a cross-file one would be invisible to a head asked
+    /// by name.
     /// Syntactic rather than export-derived for the same reason as
     /// [`Self::project_type_simple_names`], and over-approximate by design.
     pub(super) project_module_simple_names: HashSet<String>,
@@ -592,6 +590,11 @@ pub struct ProjectItems {
     /// winner nondeterministic. [`Self::extend_with`] appends in the same
     /// Compile-order loop as every other per-file accumulator.
     pub(super) auto_open_module_paths: Vec<(Vec<String>, usize)>,
+    /// Every earlier-file `private` `[<AutoOpen>]` module's path. FCS opens
+    /// one wherever its parent namespace is open in the same assembly, but
+    /// what it holds is not indexed here, so this set is read only to decline
+    /// ([`Self::private_auto_open_module_encloses`]).
+    pub(super) private_auto_open_module_paths: Vec<Vec<String>>,
     /// What earlier files add to every later file's root scope through routes
     /// the walk does not model ([`FileContributions::root`]).
     pub(super) root_contribution: Contribution,
@@ -1101,16 +1104,6 @@ impl ProjectItems {
             || type_at(path.len())
             || self.type_qualified_cases.get_id(names, whole.id).is_some();
         exact || (1..path.len()).any(|k| value_at(k) || type_at(k))
-    }
-
-    /// Whether an earlier file exports anything at exactly `path` in the
-    /// value or pattern namespace, an active-pattern case included — the
-    /// export history [`Self::binds_along_path`] reads with pattern-only
-    /// cases filtered out.
-    pub(super) fn exports_anything_at(&self, names: &NameTable, path: &[String]) -> bool {
-        self.value_exports
-            .get_id(names, names.lookup_path(path))
-            .is_some()
     }
 
     /// Whether an earlier file defines a **real** nested `module X = …` at exactly
@@ -1800,6 +1793,10 @@ impl ProjectItems {
             self.auto_open_module_paths
                 .push((auto_open.spell(names), file_idx));
         }
+        for auto_open in idx.private_auto_open_module_paths {
+            self.private_auto_open_module_paths
+                .push(auto_open.spell(names));
+        }
         for path in idx.member_decls {
             self.member_decl_files
                 .update_id(names, path.id(), |files| files.push(file_idx));
@@ -1930,10 +1927,8 @@ impl ProjectItems {
                 unplaced.saturating_sub(known.len()),
             ));
         }
-        // The dotted half of the same shadow, fed from the same file in the
-        // same call: the veto's soundness is that a name the project declares
-        // nowhere cannot be hiding inside an auto-open module, and that holds
-        // only while every file contributes both indices together.
+        // Every nested module's simple name, which
+        // `may_name_module_or_namespace` reads.
         self.project_module_simple_names
             .extend(own_module_simple_names.iter().cloned());
         // What the file contributes through routes the walk does not model.
@@ -2088,6 +2083,14 @@ impl ProjectItems {
     /// recurses to fold a project namespace's auto-open descendants like the
     /// assembly namespace half's `[<AutoOpen>]` recursion
     /// (`AssemblyEnv::open_namespace_fold_surfaces`).
+    /// Whether an earlier file's `private` `[<AutoOpen>]` module's parent
+    /// encloses `container`, so FCS has it open there.
+    pub(super) fn private_auto_open_module_encloses(&self, container: &[String]) -> bool {
+        self.private_auto_open_module_paths
+            .iter()
+            .any(|p| container.starts_with(&p[..p.len().saturating_sub(1)]))
+    }
+
     pub(super) fn auto_open_modules_directly_in(&self, container: &[String]) -> Vec<Vec<String>> {
         self.auto_open_module_paths
             .iter()
@@ -2161,6 +2164,7 @@ struct FileExportIndices {
     attributed_module_item_ids: Vec<ItemId>,
     rejecting_case_names: Vec<String>,
     auto_open_module_paths: Vec<DeclPath>,
+    private_auto_open_module_paths: Vec<DeclPath>,
     namespace_shadow_names: Vec<(Vec<String>, String)>,
 }
 
@@ -2503,6 +2507,9 @@ impl FileExportIndices {
                         };
                         if effective_auto_open && !*private {
                             fi.auto_open_module_paths.push(decl.path.clone());
+                        }
+                        if effective_auto_open && *private {
+                            fi.private_auto_open_module_paths.push(decl.path.clone());
                         }
                     }
                 }

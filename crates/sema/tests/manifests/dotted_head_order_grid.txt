@@ -1,20 +1,20 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all dotted_head_order_grid::every_head_pair
-HEAp0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEAp0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
-HEAp1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEAp1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEAp1Aq0/contributor-first	fcs=Ap ours=deferred:no-claim
-HEAp1Aq0/decoy-first	fcs=Ap ours=deferred:no-claim
-HEAp1Aq1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEAp1Aq1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEAq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEAq1/decoy-first	fcs=Aq ours=deferred:no-claim
-HEEa0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEEa0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEEa0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEEa0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HEAp0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEAp0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEAp1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEAp1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEAp1Aq0/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEAp1Aq0/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEAp1Aq1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEAp1Aq1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEAq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEAq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEEa0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEEa0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEEa0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEEa0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HEEa0Fe1/contributor-first	fcs=Fe ours=Fe
 HEEa0Fe1/decoy-first	fcs=Fe ours=Fe
 HEEa0Fo1/contributor-first	fcs=Fo ours=Fo
@@ -47,12 +47,12 @@ HEEa1/contributor-first	fcs=Ea ours=Ea
 HEEa1/decoy-first	fcs=Ea ours=Ea
 HEEa1Ap0/contributor-first	fcs=Ea ours=Ea
 HEEa1Ap0/decoy-first	fcs=Ea ours=Ea
-HEEa1Ap1/contributor-first	fcs=Ap ours=Ea wrong=#1778
-HEEa1Ap1/decoy-first	fcs=Ap ours=Ea wrong=#1778
+HEEa1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEEa1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEEa1Aq0/contributor-first	fcs=Ea ours=Ea
 HEEa1Aq0/decoy-first	fcs=Ea ours=Ea
-HEEa1Aq1/contributor-first	fcs=Aq ours=Ea wrong=#1778
-HEEa1Aq1/decoy-first	fcs=Aq ours=Ea wrong=#1778
+HEEa1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEEa1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HEEa1Fe0/contributor-first	fcs=Ea ours=Ea
 HEEa1Fe0/decoy-first	fcs=Ea ours=Ea
 HEEa1Fe1/contributor-first	fcs=Fe ours=Fe
@@ -109,10 +109,10 @@ HEEa1Yu0/contributor-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Yu0/decoy-first	fcs=Ea ours=deferred:project_path_shadow@root
 HEEa1Yu1/contributor-first	fcs=Ea ours=Yu wrong=#1778
 HEEa1Yu1/decoy-first	fcs=Ea ours=Yu wrong=#1778
-HEFe0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEFe0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEFe0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEFe0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HEFe0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEFe0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEFe0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEFe0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HEFe0Fr1/contributor-first	fcs=Fr ours=Fr
 HEFe0Fr1/decoy-first	fcs=Fr ours=Fr
 HEFe0Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
@@ -183,10 +183,10 @@ HEFe1Yu0/contributor-first	fcs=Fe ours=Fe
 HEFe1Yu0/decoy-first	fcs=Fe ours=Fe
 HEFe1Yu1/contributor-first	fcs=Fe ours=Fe
 HEFe1Yu1/decoy-first	fcs=Fe ours=Fe
-HEFo0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEFo0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEFo0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEFo0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HEFo0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEFo0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEFo0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@explicit_open
+HEFo0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@explicit_open
 HEFo0Fe1/contributor-first	fcs=Fe ours=deferred:project_path_shadow@explicit_open
 HEFo0Fe1/decoy-first	fcs=Fe ours=deferred:project_path_shadow@explicit_open
 HEFo0Fr1/contributor-first	fcs=Fr ours=Fr
@@ -263,10 +263,10 @@ HEFo1Yu0/contributor-first	fcs=Fo ours=Fo
 HEFo1Yu0/decoy-first	fcs=Fo ours=Fo
 HEFo1Yu1/contributor-first	fcs=Fo ours=Fo
 HEFo1Yu1/decoy-first	fcs=Fo ours=Fo
-HEFr0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEFr0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEFr0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEFr0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HEFr0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEFr0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEFr0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@root
+HEFr0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEFr0Ma1/contributor-first	fcs=Ma ours=Ma
 HEFr0Ma1/decoy-first	fcs=Ma ours=Ma
 HEFr0Mb1/contributor-first	fcs=Mb ours=Mb
@@ -331,10 +331,10 @@ HEFr1Yu0/contributor-first	fcs=Fr ours=Fr
 HEFr1Yu0/decoy-first	fcs=Fr ours=Fr
 HEFr1Yu1/contributor-first	fcs=Fr ours=Fr
 HEFr1Yu1/decoy-first	fcs=Fr ours=Fr
-HEIm0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEIm0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEIm0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEIm0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HEIm0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEIm0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEIm0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEIm0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HEIm0Fe1/contributor-first	fcs=Fe ours=Fe
 HEIm0Fe1/decoy-first	fcs=Fe ours=Fe
 HEIm0Fo1/contributor-first	fcs=Fo ours=Fo
@@ -365,12 +365,12 @@ HEIm1/contributor-first	fcs=Im ours=Im
 HEIm1/decoy-first	fcs=Im ours=Im
 HEIm1Ap0/contributor-first	fcs=Im ours=Im
 HEIm1Ap0/decoy-first	fcs=Im ours=Im
-HEIm1Ap1/contributor-first	fcs=Ap ours=Im wrong=#1778
-HEIm1Ap1/decoy-first	fcs=Ap ours=Im wrong=#1778
+HEIm1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEIm1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEIm1Aq0/contributor-first	fcs=Im ours=Im
 HEIm1Aq0/decoy-first	fcs=Im ours=Im
-HEIm1Aq1/contributor-first	fcs=Aq ours=Im wrong=#1778
-HEIm1Aq1/decoy-first	fcs=Aq ours=Im wrong=#1778
+HEIm1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEIm1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HEIm1Fe0/contributor-first	fcs=Im ours=Im
 HEIm1Fe0/decoy-first	fcs=Im ours=Im
 HEIm1Fe1/contributor-first	fcs=Fe ours=Fe
@@ -423,8 +423,8 @@ HEIm1Yu0/contributor-first	fcs=Im ours=deferred:project_path_shadow@root
 HEIm1Yu0/decoy-first	fcs=Im ours=deferred:project_path_shadow@root
 HEIm1Yu1/contributor-first	fcs=Im ours=Yu wrong=#1778
 HEIm1Yu1/decoy-first	fcs=Im ours=Yu wrong=#1778
-HEMa0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@root
-HEMa0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@root
+HEMa0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEMa0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEMa0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEMa0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEMa0Ye1/contributor-first	fcs=Ye ours=Ye
@@ -455,8 +455,8 @@ HEMa1Yu0/contributor-first	fcs=Ma ours=Ma
 HEMa1Yu0/decoy-first	fcs=Ma ours=Ma
 HEMa1Yu1/contributor-first	fcs=Ma ours=Ma
 HEMa1Yu1/decoy-first	fcs=Ma ours=Ma
-HEMb0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@root
-HEMb0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@root
+HEMb0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEMb0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEMb0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEMb0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEMb0Ye1/contributor-first	fcs=Ye ours=Ye
@@ -487,10 +487,10 @@ HEMb1Yu0/contributor-first	fcs=Mb ours=Mb
 HEMb1Yu0/decoy-first	fcs=Mb ours=Mb
 HEMb1Yu1/contributor-first	fcs=Mb ours=Mb
 HEMb1Yu1/decoy-first	fcs=Mb ours=Mb
-HEOc0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEOc0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEOc0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEOc0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HEOc0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEOc0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEOc0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEOc0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HEOc0Ea1/contributor-first	fcs=Ea ours=Ea
 HEOc0Ea1/decoy-first	fcs=Ea ours=Ea
 HEOc0Fe1/contributor-first	fcs=Fe ours=Fe
@@ -525,8 +525,8 @@ HEOc1/contributor-first	fcs=Oc ours=Oc
 HEOc1/decoy-first	fcs=Oc ours=Oc
 HEOc1Ap0/contributor-first	fcs=Oc ours=Oc
 HEOc1Ap0/decoy-first	fcs=Oc ours=Oc
-HEOc1Ap1/contributor-first	fcs=Ap ours=Oc wrong=#1778
-HEOc1Ap1/decoy-first	fcs=Ap ours=Oc wrong=#1778
+HEOc1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEOc1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEOc1Aq0/contributor-first	fcs=Oc ours=Oc
 HEOc1Aq0/decoy-first	fcs=Oc ours=Oc
 HEOc1Aq1/contributor-first	fcs=Aq ours=Oc wrong=#1778
@@ -591,10 +591,10 @@ HEOc1Yu0/contributor-first	fcs=Oc ours=deferred:project_path_shadow@root
 HEOc1Yu0/decoy-first	fcs=Oc ours=deferred:project_path_shadow@root
 HEOc1Yu1/contributor-first	fcs=Yu ours=Yu
 HEOc1Yu1/decoy-first	fcs=Yu ours=Yu
-HEOm0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HEOm0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HEOm0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HEOm0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HEOm0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEOm0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEOm0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HEOm0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HEOm0Ea1/contributor-first	fcs=Ea ours=Ea
 HEOm0Ea1/decoy-first	fcs=Ea ours=Ea
 HEOm0Fe1/contributor-first	fcs=Fe ours=Fe
@@ -631,8 +631,8 @@ HEOm1/contributor-first	fcs=Om ours=Om
 HEOm1/decoy-first	fcs=Om ours=Om
 HEOm1Ap0/contributor-first	fcs=Om ours=Om
 HEOm1Ap0/decoy-first	fcs=Om ours=Om
-HEOm1Ap1/contributor-first	fcs=Ap ours=Om wrong=#1778
-HEOm1Ap1/decoy-first	fcs=Ap ours=Om wrong=#1778
+HEOm1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEOm1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEOm1Aq0/contributor-first	fcs=Om ours=Om
 HEOm1Aq0/decoy-first	fcs=Om ours=Om
 HEOm1Aq1/contributor-first	fcs=Om ours=Om
@@ -701,10 +701,10 @@ HEOm1Yu0/contributor-first	fcs=Om ours=deferred:project_path_shadow@root
 HEOm1Yu0/decoy-first	fcs=Om ours=deferred:project_path_shadow@root
 HEOm1Yu1/contributor-first	fcs=Om ours=Yu wrong=#1778
 HEOm1Yu1/decoy-first	fcs=Om ours=Yu wrong=#1778
-HERo0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HERo0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HERo0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HERo0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HERo0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HERo0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HERo0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HERo0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HERo0Fe1/contributor-first	fcs=Fe ours=Fe
 HERo0Fe1/decoy-first	fcs=Fe ours=Fe
 HERo0Fo1/contributor-first	fcs=Fo ours=Fo
@@ -733,12 +733,12 @@ HERo1/contributor-first	fcs=Ro ours=Ro
 HERo1/decoy-first	fcs=Ro ours=Ro
 HERo1Ap0/contributor-first	fcs=Ro ours=Ro
 HERo1Ap0/decoy-first	fcs=Ro ours=Ro
-HERo1Ap1/contributor-first	fcs=Ap ours=Ro wrong=#1778
-HERo1Ap1/decoy-first	fcs=Ap ours=Ro wrong=#1778
+HERo1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HERo1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HERo1Aq0/contributor-first	fcs=Ro ours=Ro
 HERo1Aq0/decoy-first	fcs=Ro ours=Ro
-HERo1Aq1/contributor-first	fcs=Aq ours=Ro wrong=#1778
-HERo1Aq1/decoy-first	fcs=Aq ours=Ro wrong=#1778
+HERo1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HERo1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HERo1Fe0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
 HERo1Fe0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@enclosing_namespace
 HERo1Fe1/contributor-first	fcs=Fe ours=Fe
@@ -787,10 +787,10 @@ HERo1Yu0/contributor-first	fcs=Ro ours=deferred:project_path_shadow@root
 HERo1Yu0/decoy-first	fcs=Ro ours=deferred:project_path_shadow@root
 HERo1Yu1/contributor-first	fcs=Ro ours=Yu wrong=#1778
 HERo1Yu1/decoy-first	fcs=Ro ours=Yu wrong=#1778
-HETc0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETc0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETc0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
-HETc0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
+HETc0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETc0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETc0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HETc0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HETc0Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETc0Ma1/decoy-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETc0Mb1/contributor-first	fcs=Mb ours=deferred:project_path_shadow@root
@@ -805,12 +805,12 @@ HETc1/contributor-first	fcs=Tc ours=deferred:project_path_shadow@enclosing_names
 HETc1/decoy-first	fcs=Tc ours=deferred:project_path_shadow@enclosing_namespace
 HETc1Ap0/contributor-first	fcs=Tc ours=deferred:project_path_shadow@enclosing_namespace
 HETc1Ap0/decoy-first	fcs=Tc ours=deferred:project_path_shadow@enclosing_namespace
-HETc1Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETc1Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
+HETc1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETc1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HETc1Aq0/contributor-first	fcs=Tc ours=deferred:project_path_shadow@enclosing_namespace
 HETc1Aq0/decoy-first	fcs=Tc ours=deferred:project_path_shadow@enclosing_namespace
-HETc1Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
-HETc1Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
+HETc1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HETc1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HETc1Ma0/contributor-first	fcs=Tc ours=deferred:project_path_shadow@root
 HETc1Ma0/decoy-first	fcs=Tc ours=deferred:project_path_shadow@root
 HETc1Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
@@ -831,10 +831,10 @@ HETc1Yu0/contributor-first	fcs=Tc ours=deferred:project_path_shadow@root
 HETc1Yu0/decoy-first	fcs=Tc ours=deferred:project_path_shadow@root
 HETc1Yu1/contributor-first	fcs=Yu ours=Yu
 HETc1Yu1/decoy-first	fcs=Yu ours=Yu
-HETe0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETe0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETe0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
-HETe0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
+HETe0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETe0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETe0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HETe0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HETe0Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETe0Ma1/decoy-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETe0Mb1/contributor-first	fcs=Mb ours=deferred:project_path_shadow@root
@@ -875,10 +875,10 @@ HETe1Yu0/contributor-first	fcs=Te ours=Te
 HETe1Yu0/decoy-first	fcs=Te ours=Te
 HETe1Yu1/contributor-first	fcs=Yu ours=Yu
 HETe1Yu1/decoy-first	fcs=Yu ours=Yu
-HETr0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETr0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETr0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
-HETr0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
+HETr0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETr0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETr0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HETr0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HETr0Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETr0Ma1/decoy-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETr0Mb1/contributor-first	fcs=Mb ours=deferred:project_path_shadow@root
@@ -893,12 +893,12 @@ HETr1/contributor-first	fcs=Tr ours=deferred:project_path_shadow@enclosing_names
 HETr1/decoy-first	fcs=Tr ours=deferred:project_path_shadow@enclosing_namespace
 HETr1Ap0/contributor-first	fcs=Tr ours=deferred:project_path_shadow@enclosing_namespace
 HETr1Ap0/decoy-first	fcs=Tr ours=deferred:project_path_shadow@enclosing_namespace
-HETr1Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETr1Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
+HETr1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETr1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HETr1Aq0/contributor-first	fcs=Tr ours=deferred:project_path_shadow@enclosing_namespace
 HETr1Aq0/decoy-first	fcs=Tr ours=deferred:project_path_shadow@enclosing_namespace
-HETr1Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
-HETr1Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
+HETr1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HETr1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HETr1Ma0/contributor-first	fcs=Tr ours=deferred:project_path_shadow@root
 HETr1Ma0/decoy-first	fcs=Tr ours=deferred:project_path_shadow@root
 HETr1Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
@@ -919,10 +919,10 @@ HETr1Yu0/contributor-first	fcs=Tr ours=deferred:project_path_shadow@root
 HETr1Yu0/decoy-first	fcs=Tr ours=deferred:project_path_shadow@root
 HETr1Yu1/contributor-first	fcs=Yu ours=Yu
 HETr1Yu1/decoy-first	fcs=Yu ours=Yu
-HETu0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETu0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@enclosing_namespace
-HETu0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
-HETu0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@enclosing_namespace
+HETu0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETu0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HETu0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HETu0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HETu0Ma1/contributor-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETu0Ma1/decoy-first	fcs=Ma ours=deferred:project_path_shadow@root
 HETu0Mb1/contributor-first	fcs=Mb ours=deferred:project_path_shadow@root
@@ -963,8 +963,8 @@ HETu1Yu0/contributor-first	fcs=Tu ours=Tu
 HETu1Yu0/decoy-first	fcs=Tu ours=Tu
 HETu1Yu1/contributor-first	fcs=Yu ours=Yu
 HETu1Yu1/decoy-first	fcs=Yu ours=Yu
-HEYe0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@root
-HEYe0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@root
+HEYe0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEYe0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEYe0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEYe0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEYe1/contributor-first	fcs=Ye ours=Ye
@@ -977,8 +977,8 @@ HEYe1Aq0/contributor-first	fcs=Ye ours=Ye
 HEYe1Aq0/decoy-first	fcs=Ye ours=Ye
 HEYe1Aq1/contributor-first	fcs=Aq ours=Ye wrong=#1778
 HEYe1Aq1/decoy-first	fcs=Aq ours=Ye wrong=#1778
-HEYs0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@root
-HEYs0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@root
+HEYs0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEYs0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEYs0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEYs0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEYs1/contributor-first	fcs=Ys ours=Ys
@@ -991,8 +991,8 @@ HEYs1Aq0/contributor-first	fcs=Ys ours=Ys
 HEYs1Aq0/decoy-first	fcs=Ys ours=Ys
 HEYs1Aq1/contributor-first	fcs=Aq ours=Ys wrong=#1778
 HEYs1Aq1/decoy-first	fcs=Aq ours=Ys wrong=#1778
-HEYu0Ap1/contributor-first	fcs=Ap ours=deferred:project_path_shadow@root
-HEYu0Ap1/decoy-first	fcs=Ap ours=deferred:project_path_shadow@root
+HEYu0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HEYu0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HEYu0Aq1/contributor-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEYu0Aq1/decoy-first	fcs=Aq ours=deferred:project_path_shadow@root
 HEYu1/contributor-first	fcs=Yu ours=Yu
@@ -2009,20 +2009,20 @@ HPYu1Aq0/contributor-first	fcs=Yu ours=Yu
 HPYu1Aq0/decoy-first	fcs=Yu ours=Yu
 HPYu1Aq1/contributor-first	fcs=Yu ours=Yu
 HPYu1Aq1/decoy-first	fcs=Yu ours=Yu
-HTAp0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTAp0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTAp1/contributor-first	fcs=Ap ours=-
-HTAp1/decoy-first	fcs=Ap ours=-
-HTAp1Aq0/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTAp1Aq0/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTAp1Aq1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTAp1Aq1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTAq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTAq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTEa0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HTEa0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HTEa0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTEa0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTAp0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTAp0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTAp1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTAp1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTAp1Aq0/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTAp1Aq0/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTAp1Aq1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTAp1Aq1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTAq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTAq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTEa0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTEa0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTEa0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTEa0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTEa0Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTEa0Fe1/decoy-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTEa0Fo1/contributor-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
@@ -2055,12 +2055,12 @@ HTEa1/contributor-first	fcs=Ea ours=Ea
 HTEa1/decoy-first	fcs=Ea ours=Ea
 HTEa1Ap0/contributor-first	fcs=Ea ours=Ea
 HTEa1Ap0/decoy-first	fcs=Ea ours=Ea
-HTEa1Ap1/contributor-first	fcs=Ap ours=Ea wrong=#1778
-HTEa1Ap1/decoy-first	fcs=Ap ours=Ea wrong=#1778
-HTEa1Aq0/contributor-first	fcs=Ea ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTEa1Aq0/decoy-first	fcs=Ea ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTEa1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTEa1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTEa1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTEa1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTEa1Aq0/contributor-first	fcs=Ea ours=Ea
+HTEa1Aq0/decoy-first	fcs=Ea ours=Ea
+HTEa1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTEa1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTEa1Fe0/contributor-first	fcs=Ea ours=deferred:project_type_path_shadow@enclosing_namespace
 HTEa1Fe0/decoy-first	fcs=Ea ours=deferred:project_type_path_shadow@enclosing_namespace
 HTEa1Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
@@ -2117,10 +2117,10 @@ HTEa1Yu0/contributor-first	fcs=Ea ours=deferred:descends_into_nested_module@pre_
 HTEa1Yu0/decoy-first	fcs=Ea ours=deferred:descends_into_nested_module@pre_walk
 HTEa1Yu1/contributor-first	fcs=Ea ours=deferred:descends_into_nested_module@pre_walk
 HTEa1Yu1/decoy-first	fcs=Ea ours=deferred:descends_into_nested_module@pre_walk
-HTFe0Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTFe0Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTFe0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTFe0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTFe0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFe0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFe0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTFe0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTFe0Fr1/contributor-first	fcs=Fr ours=deferred:project_type_path_shadow@enclosing_namespace
 HTFe0Fr1/decoy-first	fcs=Fr ours=deferred:project_type_path_shadow@enclosing_namespace
 HTFe0Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
@@ -2145,12 +2145,12 @@ HTFe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_
 HTFe1/decoy-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTFe1Ap0/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTFe1Ap0/decoy-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
-HTFe1Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTFe1Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTFe1Aq0/contributor-first	fcs=Fe ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTFe1Aq0/decoy-first	fcs=Fe ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTFe1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTFe1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTFe1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFe1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFe1Aq0/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
+HTFe1Aq0/decoy-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
+HTFe1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTFe1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTFe1Fr0/contributor-first	fcs=Fe ours=deferred:descends_into_nested_module@pre_walk
 HTFe1Fr0/decoy-first	fcs=Fe ours=deferred:descends_into_nested_module@pre_walk
 HTFe1Fr1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
@@ -2191,8 +2191,8 @@ HTFe1Yu0/contributor-first	fcs=Fe ours=deferred:descends_into_nested_module@pre_
 HTFe1Yu0/decoy-first	fcs=Fe ours=deferred:descends_into_nested_module@pre_walk
 HTFe1Yu1/contributor-first	fcs=Fe ours=deferred:descends_into_nested_module@pre_walk
 HTFe1Yu1/decoy-first	fcs=Fe ours=deferred:descends_into_nested_module@pre_walk
-HTFo0Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@explicit_open
-HTFo0Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@explicit_open
+HTFo0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFo0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HTFo0Aq1/contributor-first	fcs=Aq ours=deferred:project_type_path_shadow@explicit_open
 HTFo0Aq1/decoy-first	fcs=Aq ours=deferred:project_type_path_shadow@explicit_open
 HTFo0Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@explicit_open
@@ -2221,8 +2221,8 @@ HTFo1/contributor-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_o
 HTFo1/decoy-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
 HTFo1Ap0/contributor-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
 HTFo1Ap0/decoy-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
-HTFo1Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@explicit_open
-HTFo1Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@explicit_open
+HTFo1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFo1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HTFo1Aq0/contributor-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
 HTFo1Aq0/decoy-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
 HTFo1Aq1/contributor-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
@@ -2297,12 +2297,12 @@ HTFr1/contributor-first	fcs=Fr ours=deferred:project_type_path_shadow@root
 HTFr1/decoy-first	fcs=Fr ours=deferred:project_type_path_shadow@root
 HTFr1Ap0/contributor-first	fcs=Fr ours=deferred:project_type_path_shadow@root
 HTFr1Ap0/decoy-first	fcs=Fr ours=deferred:project_type_path_shadow@root
-HTFr1Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@root
-HTFr1Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@root
-HTFr1Aq0/contributor-first	fcs=Fr ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTFr1Aq0/decoy-first	fcs=Fr ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTFr1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTFr1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTFr1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFr1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTFr1Aq0/contributor-first	fcs=Fr ours=deferred:project_type_path_shadow@root
+HTFr1Aq0/decoy-first	fcs=Fr ours=deferred:project_type_path_shadow@root
+HTFr1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTFr1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTFr1Ma0/contributor-first	fcs=Fr ours=deferred:descends_into_nested_module@pre_walk
 HTFr1Ma0/decoy-first	fcs=Fr ours=deferred:descends_into_nested_module@pre_walk
 HTFr1Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
@@ -2339,10 +2339,10 @@ HTFr1Yu0/contributor-first	fcs=Fr ours=deferred:descends_into_nested_module@pre_
 HTFr1Yu0/decoy-first	fcs=Fr ours=deferred:descends_into_nested_module@pre_walk
 HTFr1Yu1/contributor-first	fcs=Fr ours=deferred:descends_into_nested_module@pre_walk
 HTFr1Yu1/decoy-first	fcs=Fr ours=deferred:descends_into_nested_module@pre_walk
-HTIm0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HTIm0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HTIm0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HTIm0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HTIm0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTIm0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTIm0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTIm0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTIm0Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTIm0Fe1/decoy-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTIm0Fo1/contributor-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
@@ -2373,12 +2373,12 @@ HTIm1/contributor-first	fcs=Im ours=Im
 HTIm1/decoy-first	fcs=Im ours=Im
 HTIm1Ap0/contributor-first	fcs=Im ours=Im
 HTIm1Ap0/decoy-first	fcs=Im ours=Im
-HTIm1Ap1/contributor-first	fcs=Ap ours=Im wrong=#1778
-HTIm1Ap1/decoy-first	fcs=Ap ours=Im wrong=#1778
+HTIm1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTIm1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HTIm1Aq0/contributor-first	fcs=Im ours=Im
 HTIm1Aq0/decoy-first	fcs=Im ours=Im
-HTIm1Aq1/contributor-first	fcs=Aq ours=Im wrong=#1778
-HTIm1Aq1/decoy-first	fcs=Aq ours=Im wrong=#1778
+HTIm1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTIm1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTIm1Fe0/contributor-first	fcs=Im ours=Im
 HTIm1Fe0/decoy-first	fcs=Im ours=Im
 HTIm1Fe1/contributor-first	fcs=Fe ours=Im wrong=#1778
@@ -2495,10 +2495,10 @@ HTMb1Yu0/contributor-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_
 HTMb1Yu0/decoy-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_walk
 HTMb1Yu1/contributor-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_walk
 HTMb1Yu1/decoy-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_walk
-HTOc0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HTOc0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HTOc0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HTOc0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HTOc0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTOc0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTOc0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTOc0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTOc0Ea1/contributor-first	fcs=Ea ours=Ea
 HTOc0Ea1/decoy-first	fcs=Ea ours=Ea
 HTOc0Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
@@ -2533,12 +2533,12 @@ HTOc1/contributor-first	fcs=- ours=deferred:no-claim
 HTOc1/decoy-first	fcs=- ours=deferred:no-claim
 HTOc1Ap0/contributor-first	fcs=- ours=deferred:no-claim
 HTOc1Ap0/decoy-first	fcs=- ours=deferred:no-claim
-HTOc1Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HTOc1Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
+HTOc1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTOc1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HTOc1Aq0/contributor-first	fcs=- ours=deferred:no-claim
 HTOc1Aq0/decoy-first	fcs=- ours=deferred:no-claim
-HTOc1Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HTOc1Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HTOc1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTOc1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTOc1Ea0/contributor-first	fcs=- ours=deferred:no-claim
 HTOc1Ea0/decoy-first	fcs=- ours=deferred:no-claim
 HTOc1Ea1/contributor-first	fcs=Ea ours=Ea
@@ -2599,10 +2599,10 @@ HTOc1Yu0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_w
 HTOc1Yu0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTOc1Yu1/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTOc1Yu1/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
-HTOm0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HTOm0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HTOm0Aq1/contributor-first	fcs=Aq ours=deferred:no-claim
-HTOm0Aq1/decoy-first	fcs=Aq ours=deferred:no-claim
+HTOm0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTOm0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTOm0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTOm0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTOm0Ea1/contributor-first	fcs=Ea ours=Ea
 HTOm0Ea1/decoy-first	fcs=Ea ours=Ea
 HTOm0Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
@@ -2639,8 +2639,8 @@ HTOm1/contributor-first	fcs=Om ours=Om
 HTOm1/decoy-first	fcs=Om ours=Om
 HTOm1Ap0/contributor-first	fcs=Om ours=Om
 HTOm1Ap0/decoy-first	fcs=Om ours=Om
-HTOm1Ap1/contributor-first	fcs=Ap ours=Om wrong=#1778
-HTOm1Ap1/decoy-first	fcs=Ap ours=Om wrong=#1778
+HTOm1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTOm1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
 HTOm1Aq0/contributor-first	fcs=Om ours=Om
 HTOm1Aq0/decoy-first	fcs=Om ours=Om
 HTOm1Aq1/contributor-first	fcs=Om ours=Om
@@ -2709,10 +2709,10 @@ HTOm1Yu0/contributor-first	fcs=Om ours=deferred:descends_into_nested_module@pre_
 HTOm1Yu0/decoy-first	fcs=Om ours=deferred:descends_into_nested_module@pre_walk
 HTOm1Yu1/contributor-first	fcs=Om ours=deferred:descends_into_nested_module@pre_walk
 HTOm1Yu1/decoy-first	fcs=Om ours=deferred:descends_into_nested_module@pre_walk
-HTRo0Ap1/contributor-first	fcs=Ap ours=deferred:no-claim
-HTRo0Ap1/decoy-first	fcs=Ap ours=deferred:no-claim
-HTRo0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTRo0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTRo0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTRo0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTRo0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTRo0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTRo0Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTRo0Fe1/decoy-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
 HTRo0Fo1/contributor-first	fcs=Fo ours=deferred:project_type_path_shadow@explicit_open
@@ -2741,12 +2741,12 @@ HTRo1/contributor-first	fcs=Ro ours=Ro
 HTRo1/decoy-first	fcs=Ro ours=Ro
 HTRo1Ap0/contributor-first	fcs=Ro ours=Ro
 HTRo1Ap0/decoy-first	fcs=Ro ours=Ro
-HTRo1Ap1/contributor-first	fcs=Ap ours=Ro wrong=#1778
-HTRo1Ap1/decoy-first	fcs=Ap ours=Ro wrong=#1778
-HTRo1Aq0/contributor-first	fcs=Ro ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTRo1Aq0/decoy-first	fcs=Ro ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTRo1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTRo1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTRo1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTRo1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTRo1Aq0/contributor-first	fcs=Ro ours=Ro
+HTRo1Aq0/decoy-first	fcs=Ro ours=Ro
+HTRo1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTRo1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTRo1Fe0/contributor-first	fcs=Ro ours=deferred:project_type_path_shadow@enclosing_namespace
 HTRo1Fe0/decoy-first	fcs=Ro ours=deferred:project_type_path_shadow@enclosing_namespace
 HTRo1Fe1/contributor-first	fcs=Fe ours=deferred:project_type_path_shadow@enclosing_namespace
@@ -2795,10 +2795,10 @@ HTRo1Yu0/contributor-first	fcs=Ro ours=deferred:descends_into_nested_module@pre_
 HTRo1Yu0/decoy-first	fcs=Ro ours=deferred:descends_into_nested_module@pre_walk
 HTRo1Yu1/contributor-first	fcs=Ro ours=deferred:descends_into_nested_module@pre_walk
 HTRo1Yu1/decoy-first	fcs=Ro ours=deferred:descends_into_nested_module@pre_walk
-HTTc0Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTc0Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTc0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTc0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTc0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTc0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTc0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTc0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTc0Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTc0Ma1/decoy-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTc0Mb1/contributor-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_walk
@@ -2813,12 +2813,12 @@ HTTc1/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_n
 HTTc1/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTc1Ap0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTc1Ap0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTc1Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTc1Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTc1Aq0/contributor-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTc1Aq0/decoy-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTc1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTc1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTc1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTc1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTc1Aq0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTc1Aq0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTc1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTc1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTc1Ma0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTc1Ma0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTc1Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
@@ -2839,10 +2839,10 @@ HTTc1Yu0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_w
 HTTc1Yu0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTc1Yu1/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTc1Yu1/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
-HTTe0Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTe0Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTe0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTe0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTe0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTe0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTe0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTe0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTe0Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTe0Ma1/decoy-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTe0Mb1/contributor-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_walk
@@ -2857,12 +2857,12 @@ HTTe1/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_n
 HTTe1/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTe1Ap0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTe1Ap0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTe1Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTe1Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTe1Aq0/contributor-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTe1Aq0/decoy-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTe1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTe1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTe1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTe1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTe1Aq0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTe1Aq0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTe1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTe1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTe1Ma0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTe1Ma0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTe1Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
@@ -2883,10 +2883,10 @@ HTTe1Yu0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_w
 HTTe1Yu0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTe1Yu1/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTe1Yu1/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
-HTTr0Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTr0Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTr0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTr0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTr0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTr0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTr0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTr0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTr0Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTr0Ma1/decoy-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTr0Mb1/contributor-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_walk
@@ -2901,12 +2901,12 @@ HTTr1/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_n
 HTTr1/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTr1Ap0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTr1Ap0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTr1Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTr1Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTr1Aq0/contributor-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTr1Aq0/decoy-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTr1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTr1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTr1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTr1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTr1Aq0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTr1Aq0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTr1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTr1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTr1Ma0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTr1Ma0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTr1Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
@@ -2927,10 +2927,10 @@ HTTr1Yu0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_w
 HTTr1Yu0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTr1Yu1/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTr1Yu1/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
-HTTu0Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTu0Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTu0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTu0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTu0Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTu0Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTu0Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTu0Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTu0Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTu0Ma1/decoy-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
 HTTu0Mb1/contributor-first	fcs=Mb ours=deferred:descends_into_nested_module@pre_walk
@@ -2945,12 +2945,12 @@ HTTu1/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_n
 HTTu1/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTu1Ap0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
 HTTu1Ap0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTu1Ap1/contributor-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTu1Ap1/decoy-first	fcs=Ap ours=deferred:project_type_path_shadow@enclosing_namespace
-HTTu1Aq0/contributor-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTu1Aq0/decoy-first	fcs=- ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTu1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
-HTTu1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@enclosing_namespace
+HTTu1Ap1/contributor-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTu1Ap1/decoy-first	fcs=Ap ours=deferred:project_auto_open_shadow@pre_walk
+HTTu1Aq0/contributor-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTu1Aq0/decoy-first	fcs=- ours=deferred:project_type_path_shadow@enclosing_namespace
+HTTu1Aq1/contributor-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
+HTTu1Aq1/decoy-first	fcs=Aq ours=deferred:project_auto_open_shadow@implicit_open
 HTTu1Ma0/contributor-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTu1Ma0/decoy-first	fcs=- ours=deferred:descends_into_nested_module@pre_walk
 HTTu1Ma1/contributor-first	fcs=Ma ours=deferred:descends_into_nested_module@pre_walk
@@ -3021,7 +3021,7 @@ core:List.rev/inside/contributor-first	fcs=core ours=core
 core:List.rev/inside/decoy-first	fcs=core ours=core
 core:List.rev/open/contributor-first	fcs=core ours=core
 core:List.rev/open/decoy-first	fcs=core ours=core
-core:Option.map/auto-open-with/contributor-first	fcs=project ours=core wrong=#1778
-core:Option.map/auto-open-with/decoy-first	fcs=project ours=core wrong=#1778
+core:Option.map/auto-open-with/contributor-first	fcs=project ours=deferred:project_auto_open_shadow@pre_walk
+core:Option.map/auto-open-with/decoy-first	fcs=project ours=deferred:project_auto_open_shadow@pre_walk
 core:Option.map/auto-open-without/contributor-first	fcs=core ours=core
 core:Option.map/auto-open-without/decoy-first	fcs=core ours=core

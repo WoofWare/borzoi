@@ -695,9 +695,16 @@ pub(super) enum ShadowVeto {
     ///
     /// The payload names *which* of those it was, for the decline census
     /// ([`ResolvedFile::decline_site`](super::model::ResolvedFile::decline_site)).
-    /// It is diagnostic only: the walk branches on `Vetoed` versus
-    /// [`None`](Self::None) and never on the cause.
+    /// It is diagnostic only: the walk branches on the variant and never on
+    /// the cause.
     Vetoed(DeclineCause),
+    /// As [`Vetoed`](Self::Vetoed), and asked even once the walk holds a
+    /// partial reading: a module nested in a project `[<AutoOpen>]` module,
+    /// named like the head, that may hold the next segment. FCS tries every
+    /// module of the head's name, newest first, until one holds the next
+    /// segment, and every type of it only after, so a held reading that lacks
+    /// the segment does not outrank such a module.
+    VetoedPastPartial(DeclineCause),
 }
 
 /// One [`OpenScope::auto_open_type_shadow_names`](crate::resolve::open_scope::OpenScope::auto_open_type_shadow_names) entry — see the field docs.
