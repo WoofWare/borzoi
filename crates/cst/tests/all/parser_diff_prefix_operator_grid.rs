@@ -54,7 +54,6 @@
 //!   does not model, or one it reports that FCS's parser leaves to its
 //!   checker:
 //!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
-//!     * `( & )`, which is no operator name: we accept it (#1640);
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
 //!       rejects; ours reports the checker's error below `preview`
 //!       (`parser::feature_gates`).
@@ -555,4 +554,58 @@ fn diff_prefix_operator_grid() {
         &manifest,
         &regenerate("parser_diff_prefix_operator_grid::"),
     );
+}
+
+/// `( & )` names an operator only when the `&` touches the `)` (#1640), in
+/// every position that takes a parenthesised operator name: each source's
+/// verdict, and where FCS accepts its tree, held to FCS's, in an
+/// implementation file and in a signature.
+#[test]
+fn diff_amp_operator_name_spacing() {
+    let impls = [
+        "let x = (&) p\n",
+        "let x = ( &) p\n",
+        "let x = ( & ) p\n",
+        "let x = (& ) p\n",
+        "let x = (&(* c *)) p\n",
+        "let x = ( && ) p\n",
+        "let x = a.(&)\n",
+        "let x = a.( & )\n",
+        "let (&) a b = a\n",
+        "let ( & ) a b = a\n",
+        "let f (& ) = 1\n",
+        "type T() =\n    static member (&) (a: T, b: T) = a\n",
+        "type T() =\n    static member ( & ) (a: T, b: T) = a\n",
+    ];
+    for source in impls {
+        crate::common::assert_parse_verdicts_match(source);
+    }
+    let sigs = [
+        "module M\ntype T =\n    abstract (&) : int\n",
+        "module M\ntype T =\n    abstract ( & ) : int\n",
+        "module M\nval (&) : int -> int -> int\n",
+        "module M\nval ( & ) : int -> int -> int\n",
+    ];
+    for source in sigs {
+        let mut tmp = tempfile::Builder::new()
+            .suffix(".fsi")
+            .tempfile()
+            .expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let json = crate::common::fcs_ast_batch(tmp.path());
+        let ours = borzoi_cst::parser::parse_sig(source);
+        assert_eq!(
+            !ours.errors.is_empty(),
+            fcs_parse_had_errors(&json),
+            "verdicts differ on {source:?}: ours {:?}",
+            ours.errors
+        );
+        if !fcs_parse_had_errors(&json) {
+            assert_eq!(
+                normalise_parse(&ours),
+                normalise_fcs_dump(&json),
+                "{source:?}"
+            );
+        }
+    }
 }

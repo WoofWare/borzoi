@@ -865,7 +865,11 @@ impl<'src> Parser<'src> {
                     Some(Token::DotDot) => matches!(sig.next(), Some(Token::RParen)),
                     _ => false,
                 },
-                // Operator name (`(+)`, `( * )`): `( op )`.
+                // Operator name (`(+)`, `( * )`): `( op )`. An `&` is an
+                // operator name only when its `)` touches it
+                // ([`Parser::paren_op_value_len_at`]), which this token-only
+                // gate cannot see; a `( & )` it admits with trivia before the
+                // `)` fails in [`Parser::parse_member_sig`] instead.
                 Some(t) if is_paren_operator_name(&t) || matches!(t, Token::Op("*")) => {
                     matches!(sig.next(), Some(Token::RParen))
                 }
