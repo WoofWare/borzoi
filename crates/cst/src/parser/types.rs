@@ -2206,15 +2206,9 @@ impl<'src> Parser<'src> {
     fn bump_rational_int(&mut self) {
         if let Some((Ok(FilteredToken::Raw(t)), span)) = self.peek().cloned() {
             let range_err = match &t {
-                Token::Int(text) => match validate_decimal_int(text) {
-                    Ok(()) => None,
-                    Err(DecimalIntError::Malformed) => {
-                        Some(format!("malformed integer literal {text:?}"))
-                    }
-                    Err(DecimalIntError::OutOfRangeInt32) => Some(format!(
-                        "integer literal {text:?} outside 32-bit signed range"
-                    )),
-                },
+                Token::Int(text) => validate_decimal_int(text)
+                    .err()
+                    .map(|()| format!("integer literal {text:?} outside 32-bit signed range")),
                 Token::XInt(text) => validate_xint_int32(text)
                     .err()
                     .map(|()| format!("integer literal {text:?} outside 32-bit signed range")),

@@ -1,63 +1,22 @@
-//! Numeric-literal validation and classification: separator-placement checks,
-//! suffix/radix splitting, and the per-width range checks that map a lexer
+//! Numeric-literal validation and classification: suffix/radix splitting, and
+//! the per-width range checks that map a lexer
 //! numeric token to its `*_LIT` [`SyntaxKind`]. Split out of `parser/mod.rs`;
 //! every entry is a pure function over the literal's source text.
 
 use crate::syntax::SyntaxKind;
 
-/// `true` if every `_` in `text` is flanked on both sides by a character
-/// `is_digit` calls a digit. Matches FCS's separator rule from `lex.fsl`'s
-/// `integer = digit ((digit | separator)* digit)?` and the analogous
-/// float/decimal/xinteger productions — separators may appear between
-/// digits but not at digit-run boundaries (start, end, adjacent to `.`,
-/// `e`, `E`, sign, prefix, or suffix). Our lexer regex is more permissive
-/// (e.g. `[0-9][0-9_]*\.[0-9_]*` would accept `1_.5`), so the parser has
-/// to enforce this rule itself.
-pub(super) fn separators_well_placed(text: &str, is_digit: impl Fn(char) -> bool) -> bool {
-    // FCS's `(digit | separator)*` lets `_` runs sit inside a digit run
-    // (`1__2` is well-formed). So for each `_`, walk outward skipping
-    // further `_`s; both sides must land on a digit. A bare run of `_`s
-    // — no neighbouring digit on one side — is rejected (e.g. `_1`,
-    // `1_`, `1_.5`, `1_e10`).
-    let chars: Vec<char> = text.chars().collect();
-    for i in 0..chars.len() {
-        if chars[i] != '_' {
-            continue;
-        }
-        let mut left = i;
-        while left > 0 && chars[left - 1] == '_' {
-            left -= 1;
-        }
-        let prev_ok = left > 0 && is_digit(chars[left - 1]);
-        let mut right = i;
-        while right + 1 < chars.len() && chars[right + 1] == '_' {
-            right += 1;
-        }
-        let next_ok = right + 1 < chars.len() && is_digit(chars[right + 1]);
-        if !(prev_ok && next_ok) {
-            return false;
-        }
-    }
-    true
-}
-
-/// `Ok(())` if the lexer's raw decimal-int text is a well-formed F# `Int32`
-/// literal — both the shape rule (`digit ((digit|sep)* digit)?`; the lexer
-/// over-accepts `[0-9][0-9_]*`) and the value rule (fits in `i32`; FCS
-/// reports `lexOutsideThirtyTwoBitSigned` for out-of-range literals such as
-/// `2147483649`). F# explicitly accepts repeated separators between digits,
-/// so `1__2` is well-formed, but `_1`/`1_`/`1__` are not.
+/// `Ok(())` if the lexer's decimal-int text fits in `i32`; FCS reports
+/// `lexOutsideThirtyTwoBitSigned` for out-of-range literals such as
+/// `2147483649`. Where a separator may stand is the lexer's to decide: it
+/// gives every misplaced one to `Token::MalformedNumeric`.
 ///
 /// A folded `+`/`-` sign (see `sign_fold`) may prefix the text. The magnitude
 /// is what's range-checked; a `-` additionally rescues the exact cleaned
 /// string `2147483648` (`i32::MIN`), mirroring FCS's `isInt32BadMax`. The
 /// rescue is spelling-sensitive — `-02147483648` still overflows — and `+`
 /// never rescues.
-pub(super) fn validate_decimal_int(text: &str) -> Result<(), DecimalIntError> {
+pub(super) fn validate_decimal_int(text: &str) -> Result<(), ()> {
     let (minus, body) = split_fold_sign(text);
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
-        return Err(DecimalIntError::Malformed);
-    }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
     match cleaned.parse::<u64>() {
         // Magnitude fits the positive `i32` half — `int32` succeeds for any sign.
@@ -66,14 +25,8 @@ pub(super) fn validate_decimal_int(text: &str) -> Result<(), DecimalIntError> {
         // spelled exactly (`isInt32BadMax` compares the cleaned text).
         _ if minus && cleaned == INT32_BAD_MAX => Ok(()),
         // Out of range, or `u64::parse` overflowed for a ≥20-digit magnitude.
-        _ => Err(DecimalIntError::OutOfRangeInt32),
+        _ => Err(()),
     }
-}
-
-#[derive(Debug)]
-pub(super) enum DecimalIntError {
-    Malformed,
-    OutOfRangeInt32,
 }
 
 /// `Ok(())` if `text` (a `Token::XInt`, e.g. `0x10`, `0o755`, `0b1010`)
@@ -81,9 +34,7 @@ pub(super) enum DecimalIntError {
 /// `xint` arm of `lex.fsl`:411) reinterprets the u32 as signed 32-bit
 /// two's complement, so `0x80000000` is valid and decodes to `i32::MIN`.
 /// Only literals whose magnitude exceeds `u32::MAX` (`0x1_0000_0000` and
-/// larger) error. Separator placement (no leading/trailing `_`) is
-/// validated against the radix's digit set — `0x_10` and `0x10_` are
-/// rejected by FCS but our lexer regex over-accepts them.
+/// larger) error.
 pub(super) fn validate_xint_int32(text: &str) -> Result<(), ()> {
     // A folded sign may precede the `0x`/`0o`/`0b` prefix (`-0xFF`, see
     // `sign_fold`); strip it before splitting. The range rule is unchanged:
@@ -91,9 +42,6 @@ pub(super) fn validate_xint_int32(text: &str) -> Result<(), ()> {
     // in-range `i32` stays in range (`-0xFFFFFFFF` ⇒ `1`), so no extra bound.
     let (_, body) = split_fold_sign(text);
     let (radix, body) = xint_split(body);
-    if !separators_well_placed(body, |c| c.is_digit(radix)) {
-        return Err(());
-    }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
     match u32::from_str_radix(&cleaned, radix) {
         Ok(_) => Ok(()),
@@ -103,18 +51,12 @@ pub(super) fn validate_xint_int32(text: &str) -> Result<(), ()> {
 
 /// `true` if `text` (a `Token::Float32`, e.g. `1.0f`, `42F`, `1.5e-3f`)
 /// parses as `f32` after FCS's `evalFloat` prep — strip the trailing
-/// `f`/`F` and remove underscores. The lexer's regex over-accepts shapes
-/// the parser still rejects (e.g. `1_.5f` once `_.` is admitted as a
-/// separator), so revalidate before emitting the kind. Matches FCS
-/// `lex.fsl`:212-217.
+/// `f`/`F` and remove underscores. Matches FCS `lex.fsl`:212-217.
 pub(super) fn float32_body_parses(text: &str) -> bool {
     if text.len() < 2 {
         return false;
     }
     let body = &text[..text.len() - 1];
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
-        return false;
-    }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
     cleaned.parse::<f32>().is_ok()
 }
@@ -129,9 +71,6 @@ pub(super) fn validate_xieee32(text: &str) -> Result<(), ()> {
         .strip_suffix("lf")
         .expect("XIEEE32 token must end with `lf`");
     let (radix, digits) = xint_split(body);
-    if !separators_well_placed(digits, |c| c.is_digit(radix)) {
-        return Err(());
-    }
     let cleaned: String = digits.chars().filter(|c| *c != '_').collect();
     let value = u64::from_str_radix(&cleaned, radix).map_err(|_| ())?;
     if value <= u64::from(u32::MAX) {
@@ -152,9 +91,6 @@ pub(super) fn validate_xieee64(text: &str) -> Result<(), ()> {
         .strip_suffix("LF")
         .expect("XIEEE64 token must end with `LF`");
     let (radix, digits) = xint_split(body);
-    if !separators_well_placed(digits, |c| c.is_digit(radix)) {
-        return Err(());
-    }
     let cleaned: String = digits.chars().filter(|c| *c != '_').collect();
     match u64::from_str_radix(&cleaned, radix) {
         Ok(_) => Ok(()),
@@ -302,9 +238,6 @@ pub(super) fn classify_int_suffixed(text: &str) -> Result<SyntaxKind, IntSuffixe
     // The magnitude is non-negative; a `u64` body is enough for every typed
     // width — including `UInt64`'s `u64::MAX`. Numbers above that overflow
     // u64 parsing and surface as `OutOfRange`.
-    if !separators_well_placed(body, |c| c.is_ascii_digit()) {
-        return Err(IntSuffixedError::OutOfRange);
-    }
     let cleaned: String = body.chars().filter(|c| *c != '_').collect();
     let value: u64 = cleaned.parse().map_err(|_| IntSuffixedError::OutOfRange)?;
     if int_value_in_range(kind, value, false)
@@ -329,9 +262,6 @@ pub(super) fn classify_xint_suffixed(text: &str) -> Result<SyntaxKind, IntSuffix
     let (_, body) = split_fold_sign(text);
     let (kind, body) = split_int_suffix(body).ok_or(IntSuffixedError::UnsupportedSuffix)?;
     let (radix, digits) = xint_split(body);
-    if !separators_well_placed(digits, |c| c.is_digit(radix)) {
-        return Err(IntSuffixedError::OutOfRange);
-    }
     let cleaned: String = digits.chars().filter(|c| *c != '_').collect();
     let value = u64::from_str_radix(&cleaned, radix).map_err(|_| IntSuffixedError::OutOfRange)?;
     if int_value_in_range(kind, value, true) {
