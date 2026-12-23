@@ -3972,6 +3972,8 @@ impl<'a> Resolver<'a> {
                         // this open, a later open, a local `let`, an auto-open child —
                         // decline the split (`Foo x` is FCS-illegal when the constant
                         // pattern wins, so declining is sound; codex rounds 4c/5a).
+                        // A value written before the tag is one the tag shadows
+                        // ([`Self::opened_tag_contested`]).
                         // Project recognizers (`opened_shape` absent) resolve through
                         // the constructor namespace, whose **bare**-head scan defers a
                         // maybe-literal contest itself
@@ -3984,7 +3986,7 @@ impl<'a> Resolver<'a> {
                         // `id_text`-stripped), so a quoted head `` `Scale` `` must be
                         // normalized too or the guard silently misses the shadow.
                         let opened_tag = opened_shape != OpenedApShape::NotATag;
-                        let shadowed = opened_tag && self.lookup(&id_text(single)).is_some();
+                        let shadowed = opened_tag && self.opened_tag_contested(&id_text(single));
                         let shape = match opened_shape {
                             OpenedApShape::Known(shape) => Some(shape),
                             OpenedApShape::Withheld => None,

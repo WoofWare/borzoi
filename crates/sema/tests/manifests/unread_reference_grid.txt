@@ -78,8 +78,8 @@ extra/applied_undeclared_head_no_open/body | fcs File0.fs:50:x:member (erroring)
 extra/applied_undeclared_head_no_open/head | fcs - (erroring) | with decline | without decline
 extra/attribute_after_global_block_open/use | fcs File0.fs:22:MyAttribute:type (clean) | with agrees | without decline
 extra/attribute_before_open/use | fcs File0.fs:14:P.MyAttribute:type (clean) | with decline | without decline
-extra/module_deconstruction_before_open/after | fcs File0.fs:62:P.x:member (clean) | with WRONG | without WRONG
-extra/module_deconstruction_before_open/binder | fcs File0.fs:62:P.x:member (clean) | with WRONG binder | without WRONG binder
+extra/module_deconstruction_before_open/after | fcs File0.fs:62:P.x:member (clean) | with agrees | without WRONG
+extra/module_deconstruction_before_open/binder | fcs File0.fs:62:P.x:member (clean) | with decline | without WRONG binder
 extra/module_deconstruction_before_open/head | fcs SemaUnreadOpenFixture:Ns.Vals.(|Near|_|).Near:activepatterncase (clean) | with decline | without decline
 extra/nullary_case_before_open/head | fcs SemaUnreadOpenFixture:Ns.Shape.Bar:unioncase (clean) | with agrees | without decline
 extra/own_module_opened/use | fcs File0.fs:28:P.M.limit:member (clean) | with agrees | without decline

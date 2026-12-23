@@ -2665,6 +2665,29 @@ pub fn ensure_active_pattern_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the **active-pattern auto-open** fixture
+/// (`tests/fixtures/active_pattern_autoopen_env`,
+/// `SemaActivePatternAutoOpenFixture.dll`) once per test binary and return its
+/// `.dll` path: recognizers a consumer reaches with no source `open`, through
+/// an assembly-level `[<assembly: AutoOpen>]` of a namespace or of a module.
+/// Behind the shared [`BUILD_LOCK`] like the other fixtures.
+pub fn ensure_active_pattern_autoopen_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/active_pattern_autoopen_env");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build active-pattern auto-open fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaActivePatternAutoOpenFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **union-case shadow** fixture
 /// (`tests/fixtures/union_case_shadow_env`, `SemaUnionCaseShadowFixture.dll`)
 /// once per test binary and return its `.dll` path: the referenced-assembly

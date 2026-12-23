@@ -500,10 +500,9 @@ fixture DLL — every consumer compiles clean):
 - `InRange (1, 10) x` → `x` binds; today's behaviour already correct (the `(1,10)`
   const-tuple binds nothing), and `arity == None` preserves it.
 - FSharp.Core `KeyValue (k, v)` / `Failure msg` are reached through the *implicit*
-  auto-open, which this stage leaves untouched — they keep declining in pattern
-  position (sound; the implicit-path follow-up in "Scope" below). An **explicit**
-  `open Microsoft.FSharp.Core.Operators` folds them through the fold path, where
-  the shape applies.
+  auto-open, which the implicit seed now covers too (#108, "Scope" below). An
+  **explicit** `open Microsoft.FSharp.Core.Operators` folds them through the
+  fold path, where the shape applies.
 
 Wiring: `OpenFoldName` and `ScopeEntry` gain an `Option<ActivePatternShape>`
 (set only on an AP-tag entry); the applied-head split site reads it via
@@ -539,18 +538,21 @@ A well-formed **zero-tag** recognizer (the quoted `` `|_|` ``, a partial pattern
 with no case names) demangles to an empty tag list — it contributes no case
 entry but is *not* residue, so it never poisons the open surface.
 
-The **implicit `[<assembly: AutoOpen>]` path** (`open_type_statics` — the one
-FSharp.Core's `(|KeyValue|)` / `(|Failure|_|)` actually take) is **deliberately
-left at today's behaviour**: it does not carry the fold's demotions, so trusting
-a shape there could be a wrong commit. Its recognizers keep declining in pattern
-position (sound — a coverage gap, not a regression). Routing that path through
-the fold's demotions — so the named FSharp.Core examples split too — is a
-follow-up, because doing it soundly means giving the implicit path the full
-residue / collision / constant-pattern-shadow machinery the fold has, which is a
-larger structural change than this stage. (This scoping was reached after a codex
+The **implicit `[<assembly: AutoOpen>]` path** (the one FSharp.Core's
+`(|KeyValue|)` / `(|Failure|_|)` actually take) was at first left at its old
+behaviour, because it did not carry the fold's demotions. It now does (#108):
+the implicit seed takes the tags of the `[<AutoOpen>]` modules of the
+implicitly opened namespaces, and of the modules a manifest attribute names,
+from the same fold surfaces, and demotes them by the one rule the implicit
+union cases and values use (`AssemblyEnv::implicit_surfaces`: residue on any
+implicit surface, or a same-named entry on another). The constant-pattern
+shadow has two halves: a maybe-literal value of the tag's name on its own
+surface withholds the shape (the seed cannot order the two), and a value
+written after the tag contests it at the split site
+(`Resolver::opened_tag_contested`), where one written before it — the seed's
+`Failure` function — does not. (The first scoping was reached after a codex
 review sequence: an earlier draft wired the implicit path directly and each
-review surfaced another demotion it was missing — guard accretion that the
-retreat to the fold-only core resolves.)
+review surfaced another demotion it was missing.)
 
 #### Stage 3c: barrier-decline for still-unknown-shape AP-certain heads
 
