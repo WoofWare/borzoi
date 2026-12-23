@@ -70,13 +70,14 @@ looks like a one-off and is the same family. Sweep all twelve at once.
     `NodeTfm::Known` — but the outer-gated **plural** (the arcade idiom) is
     unpinned by construction and must stay trusted, because the TFM-invariant
     intersection never believes a single branch anyway.
-12. **A project MSBuild may reject** (`ParsedProject::rejection`, #820, #845,
-    #783): an import that loads nothing, or a condition MSBuild throws on.
-    MSBuild rejection is total: nothing the walk bound, before the failing
-    construct or after it, is the build's. A `Certain` rejection and a
-    `Possible` one withdraw alike; `Certain` is only a claim the differentials
-    grade (and the LSP's error on the `.fsproj`), so never gate a commit on
-    `Certain` alone. The evaluator withdraws what has a
+12. **A project MSBuild rejects** (`ParsedProject::rejection`): a file that
+    breaks its loader's schema, or an import of a missing file. A project
+    MSBuild rejects is out of domain (#1779): it has no value for anything, so
+    nothing we publish about one is wrong, and that MSBuild *might* reject a
+    project is no reason to withdraw a value. What stands beside such a
+    construct can still be a doubt, and must be marked as one: an import whose
+    path we cannot compute may load a file we never saw (`hidden_content`).
+    Where the rejection is certain, the evaluator withdraws what has a
     trust channel (every `property()` read, the four `*_uncertain` flags,
     `target_name`, `hidden_content`), but the trust-blind fields
     (`properties`, `target_frameworks`, `lang_version`, `other_flags`,

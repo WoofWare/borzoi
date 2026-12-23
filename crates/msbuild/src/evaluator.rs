@@ -4289,10 +4289,8 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                 CondGate::Skip => {
                     state.import_gate_context = prev_gate;
                     state.package_import_gate_context = prev_pkg_gate;
-                    // As for a bare `<Import>` (#820).
                     if gate_raised_doubt || !route_decided {
                         rejection::judge_imports(node, current_file_dir, false, state);
-                        rejection::undecided_import_group(node, current_file_dir, state);
                     }
                     // The imports the walk did not see may run, unless each
                     // one's own gate fails whatever the uncertain names hold.
@@ -4313,7 +4311,6 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                     state.import_gate_context = prev_gate;
                     state.package_import_gate_context = prev_pkg_gate;
                     rejection::judge_imports(node, current_file_dir, false, state);
-                    rejection::undecided_import_group(node, current_file_dir, state);
                 }
             }
         }
@@ -6249,11 +6246,6 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
     match gate {
         CondGate::Run => {}
         CondGate::Skip => {
-            // A gate the walk did not decide from certain inputs may hold in
-            // the build, which then makes the import (#820).
-            if gate_raised_doubt || !route_decided {
-                rejection::undecided_import(node, current_file_dir, state);
-            }
             // The file the walk did not see may run.
             if let Some(cause) = stale_gate {
                 state.latch_walk_opaque((*cause).clone(), node.range());
@@ -6267,7 +6259,6 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
             emit_unsupported_condition(node, state);
             state.import_gate_context = prev_gate;
             state.package_import_gate_context = prev_pkg_gate;
-            rejection::undecided_import(node, current_file_dir, state);
             return;
         }
     }
@@ -6383,7 +6374,6 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
                 },
                 node.range(),
             );
-            rejection::taken_import_with_undecided_path(node, current_file_dir, state);
             return;
         }
         // The expansion's trust was judged just above, through its scan-based
@@ -6597,7 +6587,6 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
             },
             node.range(),
         );
-        rejection::taken_import_with_undecided_path(node, current_file_dir, state);
         return;
     }
     // The `Project` attribute is a semicolon-separated *list* of paths
@@ -6967,8 +6956,6 @@ fn follow_wildcard_import(
             }
         }
         WildcardImport::Unmodelled => {
-            // What MSBuild imports here, it may fail to load.
-            note_undecided_wildcard(normalised, span.clone(), state);
             // Push the diagnostic too, not just the uncertainty: silently
             // returning would leave `is_partial` false with imports dropped.
             state.push(
@@ -6987,7 +6974,6 @@ fn follow_wildcard_import(
             );
         }
         WildcardImport::Unlisted { dir, message } => {
-            note_undecided_wildcard(normalised, span.clone(), state);
             // Unreadable directory is NOT zero matches — files may well
             // be there, and the dropped imports could have carried
             // anything. Diagnostic + uncertainty, same as the wildcard-
@@ -7007,21 +6993,6 @@ fn follow_wildcard_import(
             );
         }
     }
-}
-
-/// Record that MSBuild may reject the project over a wildcard import of
-/// `normalised` the walk took but could not expand: what it matches may not
-/// load.
-fn note_undecided_wildcard(normalised: &str, span: Range<usize>, state: &mut State<'_>) {
-    state.note_rejection(
-        crate::RejectionCertainty::Possible,
-        crate::RejectionCause::Import {
-            project: normalised.to_string(),
-            gate_undecided: false,
-            why: crate::UnloadableImport::PathUndecided,
-        },
-        span,
-    );
 }
 
 /// What a wildcard import of `normalised` (a path with each `\` read as
