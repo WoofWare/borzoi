@@ -14,6 +14,8 @@ Not ready for use.
 Differential testing against the F# compiler's own source indicates that we correctly parse almost all of the compiler, and we correctly perform enough of MSBuild to know what is compiling where and to list all the package dependencies.
 But the type-checker is barely begun, and NuGet restore is only partially implemented.
 
+Borzoi runs on macOS and Linux. Windows isn't supported: some of it works only on Unix (the helper that asks .NET which SDK a project uses is one), and nothing is tested on Windows.
+
 ## Trying it out
 
 If you *do* try it out (I repeat that it is extremely incomplete), consider seeing how it performs in Neovim.
