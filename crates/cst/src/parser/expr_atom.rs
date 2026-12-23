@@ -37,6 +37,31 @@ enum BraceBody {
     Computation,
 }
 
+/// What [`Parser::parse_module_let`] built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ModuleLet {
+    /// A definition (`SynModuleDecl.Let`).
+    Definition,
+    /// A definition whose follower is a definition FCS shifts with no
+    /// separator: a declaration keyword, or attribute lists before a `let`,
+    /// `use`, `type` or `module`, after a decl-flat `let … in`; or a
+    /// declaration keyword after a block `let`'s missing terminator.
+    DefinitionUnseparated,
+    /// A `let … in body` expression (`SynModuleDecl.Expr`).
+    Expression,
+}
+
+impl ModuleLet {
+    /// A definition, which needs no separator after it when `unseparated`.
+    fn definition(unseparated: bool) -> Self {
+        if unseparated {
+            ModuleLet::DefinitionUnseparated
+        } else {
+            ModuleLet::Definition
+        }
+    }
+}
+
 impl<'src> Parser<'src> {
     /// Parse one atomic expression — the level below tuple-formation —
     /// followed by any postfix tail ([`Self::parse_postfix_tail`]) — FCS's
@@ -1009,10 +1034,9 @@ impl<'src> Parser<'src> {
     /// `parse_seq_block_body`), wrapped in `EXPR_DECL > LET_OR_USE_EXPR`.
     ///
     /// Caller must have verified `peek()` is `Virtual::Let` or (at body top
-    /// level) a raw `Token::Let`/`Token::Use`. Returns whether the next
-    /// declaration may follow with no separator (see
-    /// [`Self::close_module_let_block`]).
-    pub(super) fn parse_module_let(&mut self) -> bool {
+    /// level) a raw `Token::Let`/`Token::Use`. Returns what it built (see
+    /// [`ModuleLet`]).
+    pub(super) fn parse_module_let(&mut self) -> ModuleLet {
         let let_span = self
             .peek()
             .map(|(_, s)| s.clone())
@@ -1095,7 +1119,7 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
             self.builder.finish_node(); // LET_OR_USE_EXPR
             self.builder.finish_node(); // EXPR_DECL
-            return false;
+            return ModuleLet::Expression;
         }
         if let Some(term_idx) = explicit_in_terminator {
             // The expression form (`let x = e in body`) is the only shape where
@@ -1125,7 +1149,7 @@ impl<'src> Parser<'src> {
                 self.builder.start_node_at(cp, SyntaxKind::LET_OR_USE_EXPR);
                 self.builder.finish_node(); // LET_OR_USE_EXPR
                 self.builder.finish_node(); // EXPR_DECL
-                return false;
+                return ModuleLet::Expression;
             }
             // Decl-flat `let x = e in⏎ <sibling>`: a flat `SynModuleDecl.Let`.
             // Claim the swallowed `in` as a clean `IN_TOK` (+ the RHS-close
@@ -1140,7 +1164,7 @@ impl<'src> Parser<'src> {
             // An `extern`, or attribute lists before anything but a `let`,
             // `type` or `module` (`in [<assembly: A>] ()`), is not one, so the
             // loop decides.
-            return match self.peek() {
+            let unseparated = match self.peek() {
                 Some((Ok(FilteredToken::Raw(Token::Extern)), _)) => false,
                 Some((Ok(FilteredToken::Raw(Token::LBrackLess)), _)) => {
                     let mut sig = self.significant_raw_from_cursor().peekable();
@@ -1150,7 +1174,7 @@ impl<'src> Parser<'src> {
                         // of its own, which the loop decides on.
                         let head: Vec<_> = sig.by_ref().take(2).collect();
                         if matches!(head.as_slice(), [Token::Ident(_), Token::Colon]) {
-                            return false;
+                            return ModuleLet::Definition;
                         }
                         if !matches!(head.as_slice(), [.., Token::GreaterRBrack]) {
                             sig.by_ref().find(|t| matches!(t, Token::GreaterRBrack));
@@ -1163,12 +1187,13 @@ impl<'src> Parser<'src> {
                 }
                 _ => self.at_module_decl_keyword(),
             };
+            return ModuleLet::definition(unseparated);
         }
         // Plain `let x = e` (no explicit `in`) or a recovered RHS: a flat
         // `SynModuleDecl.Let`.
         self.builder.start_node_at(cp, SyntaxKind::LET_DECL);
         self.builder.finish_node();
-        clean && owns_block && self.close_module_let_block(block_let)
+        ModuleLet::definition(clean && owns_block && self.close_module_let_block(block_let))
     }
 
     /// Whether the cursor is at a module-level declaration's keyword: one on

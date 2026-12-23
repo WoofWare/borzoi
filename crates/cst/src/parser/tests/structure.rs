@@ -8791,3 +8791,47 @@ fn attributes_at_the_end_of_a_nested_body_are_an_error() {
     );
     assert_lossless(src, &parse);
 }
+
+/// A `let … in body` is an expression, and FCS's `declExpr topSeparators
+/// moduleDefnsOrExpr` needs a separator after one, so an `open` on its line
+/// is refused.
+#[test]
+fn an_open_after_a_let_in_expression_on_its_line_is_an_error() {
+    let src = "let x = 1 in () open System\n";
+    let parse = parse(src);
+    let open = src.find("open").expect("an `open`");
+    assert!(
+        parse
+            .errors
+            .iter()
+            .any(|e| e.span.start == open && e.message == "unexpected token"),
+        "{:?}\n{}",
+        parse.errors,
+        debug_tree(&parse.root)
+    );
+    assert_lossless(src, &parse);
+}
+
+/// A body's declaration loop can read a block end it did not open, which
+/// takes its block depth below zero; an expression there is not refused.
+/// Here the attribute list at column 1 is closed by the `module` at column
+/// 0 (an error of its own), and the `do` after the nested module is still a
+/// declaration.
+#[test]
+fn an_expression_below_the_body_s_block_depth_is_a_declaration() {
+    let src = "module M\n [<AutoOpen>]\nmodule N = let y = 2\ndo ()\n";
+    let parse = parse(src);
+    let messages: Vec<&str> = parse.errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["an attribute list needs a declaration after it"],
+        "{}",
+        debug_tree(&parse.root)
+    );
+    assert!(
+        debug_tree(&parse.root).contains("EXPR_DECL@44..49"),
+        "{}",
+        debug_tree(&parse.root)
+    );
+    assert_lossless(src, &parse);
+}
