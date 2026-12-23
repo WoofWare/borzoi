@@ -154,7 +154,17 @@ FS2014); no test here writes an assembly. A type definition, a union case
 and an exception (`TypeDefn`, `UnionCase`, `ExceptionDefn`) hold any type
 parameters, fields, cases and types: FS0023, FS0035, FS0037, FS0039,
 FS0438, FS0715, FS1219 and FS3176 are the compiler's to report. A
-constructor pattern
+statement
+(`StmtExpr`) takes any expression but two where the context refuses the
+parentheses the printer writes around them, `a = b` in a builder and
+`e : t`: F# takes both bare after a binding, and refuses them in
+parentheses (#1023), so a program F# accepts would have no spelling. Every
+other expression that needs parentheses as a statement is printed in them,
+and F# refuses them there (FS0792 in a builder, but from F# 5.0 between a
+`let!` and a last `return` of a builder with `BindReturn`; FS0793 in a list
+before F# 4.7), which is the compiler's to report; so is an `if` that yields nothing
+among a list's elements before F# 4.7 (FS0035): `ListComp` refuses only a
+body that would read back as a literal's elements. A constructor pattern
 (`Pat::Ctor`) takes any pattern as any argument: whether F# reads one as a
 pattern or as an expression is name resolution's business, and an argument
 with no reading as an expression is FCS's to refuse (FS0723 for an active

@@ -514,8 +514,10 @@ fn for_source<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<ForSour
 fn stmt_expr<V: Version, K: Context>(
     expr: BoxedStrategy<Expr<V>>,
 ) -> BoxedStrategy<StmtExpr<V, K>> {
-    expr.prop_filter_map("a statement-shaped expression", |e| StmtExpr::new(e).ok())
-        .boxed()
+    expr.prop_filter_map("`a = b` or `e : t` in parentheses", |e| {
+        StmtExpr::new(e).ok()
+    })
+    .boxed()
 }
 
 /// A list's body: as often a literal's elements as a comprehension, and

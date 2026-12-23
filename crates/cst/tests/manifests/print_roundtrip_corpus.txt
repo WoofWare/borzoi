@@ -5543,7 +5543,7 @@ tests/fsharp/typecheck/sigs/neg19.fs	kept=0 dropped=3
 tests/fsharp/typecheck/sigs/neg20.fs	kept=71 dropped=109
 tests/fsharp/typecheck/sigs/neg21.fs	kept=2 dropped=15
 tests/fsharp/typecheck/sigs/neg23.fs	kept=15 dropped=19
-tests/fsharp/typecheck/sigs/neg24.fs	kept=80 dropped=10
+tests/fsharp/typecheck/sigs/neg24.fs	kept=81 dropped=9
 tests/fsharp/typecheck/sigs/neg25.fs	parse errors
 tests/fsharp/typecheck/sigs/neg26.fs	kept=0 dropped=12
 tests/fsharp/typecheck/sigs/neg27.fs	parse errors

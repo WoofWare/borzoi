@@ -12,15 +12,14 @@
 //! ([`declares_apart`], [`group_admitted`], [`rec_body_admitted`],
 //! [`binds_apart`], [`compiled_name_fits`], [`defn_admitted`],
 //! [`case_fields_apart`], [`exception_fields_apart`], [`statement_fits`],
-//! [`alias_reads_one_way`]), and every constructor it calls is expected to
+//! [`alias_reads_one_way`], and the statement table's
+//! [`refused_before_implicit_yields`](super::statements::refused_before_implicit_yields)
+//! for a list's body before F# 4.7), and every constructor it calls is expected to
 //! take what they admit, so that a draw that relied on a constructor's
 //! refusal panics naming itself. Two refusals it still asks of the tree, as
 //! they keep out text that would read back as another tree: a body of a
 //! literal's elements ([`ListComp::new`]) and a single name after `as`
-//! ([`AliasPat::new`]). [`ListComp::new`] also refuses, before F# 4.7, a
-//! body of plain elements and an `if` that yields nothing, which F#'s
-//! checker refuses (FS0035), and the generator leaves that to it too. A
-//! checker error is then a value F# cannot express
+//! ([`AliasPat::new`]). A checker error is then a value F# cannot express
 //! that the rules let through, or a printer bug.
 //!
 //! The generator does not draw what F#'s checker refuses for reasons the tree
@@ -2415,9 +2414,10 @@ fn list_body<V: Version>(elem: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<ListBody<V
     alts.push((
         3,
         comp::<V, InCollection>(Some(elem.clone()), &inner, d)
-            .prop_filter_map("a literal's elements, or refused", |c| {
-                ListComp::new(c).ok()
+            .prop_filter("a body F# refuses before implicit yields (FS0035)", |c| {
+                !super::statements::refused_before_implicit_yields(c)
             })
+            .prop_filter_map("a literal's elements", |c| ListComp::new(c).ok())
             .prop_map(ListBody::Comp)
             .boxed(),
     ));
@@ -3878,7 +3878,9 @@ fn defn_admitted(typars: &[borzoi_print::names::TyparName], repr: &TypeRepr) -> 
 /// Whether F# reads `e` as an expression statement in a body of context `K`
 /// at `V` as the printer writes it: one that needs parentheses there
 /// ([`borzoi_print::tree::needs_parentheses`]) only where the context takes
-/// them (FS0792 in a builder, FS0793 in a list before F# 4.7).
+/// them (FS0792 in a builder, FS0793 in a list before F# 4.7). A builder
+/// takes them between a `let!` and a last `return` from F# 5.0, which the
+/// rule leaves out too.
 fn statement_fits<V: Version, K: Context>(e: &Expr<V>) -> bool {
     !borzoi_print::tree::needs_parentheses::<V, K>(e) || K::ParenExpr::<V>::WITNESS.is_some()
 }
@@ -5096,6 +5098,36 @@ const ARGUMENT_CLASSES: [&str; 17] = [
     "under `|`, an argument naming what its sides bind",
     "under `|`, two arguments before a last that binds",
 ];
+
+/// Before F# 4.7 the comprehensions the generator draws for a list include
+/// bodies F# refuses as a literal's elements with an `if` (FS0035), which
+/// [`ListComp::new`] takes, and [`list_body`] draws none of them.
+#[test]
+fn no_list_body_drawn_before_implicit_yields_is_one_f_sharp_refuses() {
+    use borzoi_print::version::V4_6;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+
+    use super::statements::refused_before_implicit_yields;
+
+    let mut runner = TestRunner::deterministic();
+    let scope: Sc = Rc::new(prelude_scope());
+    let comps = comp::<V4_6, InCollection>(Some(Ty::Int), &scope, 2);
+    let refused = (0..2000)
+        .map(|_| comps.new_tree(&mut runner).expect("a body").current())
+        .filter(|c| refused_before_implicit_yields(c) && ListComp::new(c.clone()).is_ok())
+        .count();
+    assert!(refused > 0, "no comprehension drawn that F# 4.6 refuses");
+    let bodies = list_body::<V4_6>(&Ty::Int, &scope, 2);
+    for _ in 0..2000 {
+        if let ListBody::Comp(c) = bodies.new_tree(&mut runner).expect("a body").current() {
+            assert!(
+                !refused_before_implicit_yields(c.comp()),
+                "drawn, and refused by F# 4.6: {c:?}"
+            );
+        }
+    }
+}
 
 /// Every pattern the generator draws that binds apart ([`binds_apart`])
 /// binds what the generator says it binds, and each or-pattern in it has sides binding the
