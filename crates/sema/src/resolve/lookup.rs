@@ -4012,7 +4012,8 @@ impl<'a> Resolver<'a> {
                     .collect::<Vec<_>>(),
             )
         {
-            self.record_answered_path(segments, Resolution::Item(id), None);
+            let owner = self.earlier_case_type(segments, id);
+            self.record_answered_path(segments, Resolution::Item(id), owner);
             return;
         }
         if (!head_is_definite_value || matches!(head_slot, HeadSlot::Evicted))
@@ -4195,7 +4196,7 @@ impl<'a> Resolver<'a> {
                 && let found @ (CrossFileCase::Hit(..) | CrossFileCase::Declined(_)) =
                     self.cross_file_type_case(&written_path, false)
             {
-                let CrossFileCase::Hit(_, id) = found else {
+                let CrossFileCase::Hit(tier, id) = found else {
                     if let CrossFileCase::Declined(cause) = found {
                         self.defer_with_cause(
                             first.fcs_range(),
@@ -4205,7 +4206,8 @@ impl<'a> Resolver<'a> {
                     }
                     return;
                 };
-                self.record_answered_path(segments, Resolution::Item(id), None);
+                let owner = self.type_qualified_case_owner(segments, tier, id);
+                self.record_answered_path(segments, Resolution::Item(id), owner);
                 return;
             }
 
@@ -5930,7 +5932,8 @@ impl<'a> Resolver<'a> {
             if matches!(split_root(segs), Ok((Rooting::Relative, _))) {
                 let written: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
                 if let Some(id) = self.type_qualified_case_past_project_opens(&written) {
-                    self.record_answered_path(segs, Resolution::Item(id), None);
+                    let owner = self.earlier_case_type(segs, id);
+                    self.record_answered_path(segs, Resolution::Item(id), owner);
                     return false;
                 }
             }
@@ -6040,8 +6043,8 @@ impl<'a> Resolver<'a> {
             // recorded after the match, which needs `&mut self`.
             let mut pattern_decline: Option<DeclineSite> = None;
             let winner = match project {
-                Some((CaseTier::Alias, id)) => Some(Ok(id)),
-                Some((_, id)) => match segs {
+                Some((CaseTier::Alias, id)) => Some(Ok((CaseTier::Alias, id))),
+                Some((tier, id)) => match segs {
                     [type_seg, _]
                         if self.assembly_case_head_contends_at_an_open(&id_text(type_seg)) =>
                     {
@@ -6055,7 +6058,7 @@ impl<'a> Resolver<'a> {
                         });
                         None
                     }
-                    _ => Some(Ok(id)),
+                    _ => Some(Ok((tier, id))),
                 },
                 // Nothing project-side reads the path: the assembly walk decides,
                 // subject to the project-simple-name guard.
@@ -6079,7 +6082,10 @@ impl<'a> Resolver<'a> {
             };
             let nothing_bound = winner.is_none();
             match winner {
-                Some(Ok(id)) => self.record_answered_path(segs, Resolution::Item(id), None),
+                Some(Ok((tier, id))) => {
+                    let owner = self.type_qualified_case_owner(segs, tier, id);
+                    self.record_answered_path(segs, Resolution::Item(id), owner);
+                }
                 Some(Err(asm)) => {
                     for (range, res) in asm {
                         self.record(range, res);
@@ -6364,8 +6370,9 @@ impl<'a> Resolver<'a> {
     /// Record `answer` as the reading of the whole dotted path `segments`,
     /// the one place a path that commits to a project item is recorded.
     /// `owner`, when given, is the answer at the segment before the last (the
-    /// type of a `Mod.Type.Case`); every other qualifier segment is recorded
-    /// by [`Self::record_qualifiers_deferred`].
+    /// type of a `Mod.Type.Case`, given by a channel that read the case
+    /// through its type: [`Self::earlier_case_type`]). Every other qualifier
+    /// segment is recorded by [`Self::record_qualifiers_deferred`].
     fn record_answered_path(
         &mut self,
         segments: &[SyntaxToken],
@@ -6385,6 +6392,111 @@ impl<'a> Resolver<'a> {
             }
             _ => self.record_qualifiers_deferred(segments),
         }
+    }
+
+    /// Whether a `Type.Case` path's type segment `type_name` may be read
+    /// through another type of the name: FCS records, at the segment, the
+    /// type its lookup tries first, the latest of the name in scope, even
+    /// when the case is not there and it falls back to an earlier one
+    /// (`namespace_block_type_grid`'s `openOtherThenNs` rows). So it is
+    /// answered only when the project declares exactly one type of the name,
+    /// in an earlier file, and the referenced assemblies are fully read and
+    /// bring no type of it into scope through an `open` or the enclosing
+    /// namespace.
+    fn case_type_head_contended(&self, type_name: &str) -> bool {
+        let key = NameKey::of(self.assemblies.names(), type_name);
+        self.prescan.own_type_simple_names.contains(type_name)
+            || self
+                .preceding
+                .earlier_types
+                .get(type_name)
+                .is_none_or(|decls| decls.len() != 1)
+            || self.assemblies.identities_incomplete()
+            || self
+                .assembly_prefixes_by_priority()
+                .filter(|(_, prefix)| !prefix.path.is_empty())
+                .any(|(_, prefix)| {
+                    !self
+                        .assemblies
+                        .public_entities_named_at(prefix.key(), key)
+                        .is_empty()
+                })
+    }
+
+    /// [`Self::earlier_case_type`] for a case the type-qualified case table
+    /// found at `tier`: none through a module abbreviation
+    /// ([`CaseTier::Alias`]), whose head FCS reads as the module.
+    fn type_qualified_case_owner(
+        &self,
+        segments: &[SyntaxToken],
+        tier: CaseTier,
+        id: ItemId,
+    ) -> Option<Resolution> {
+        match tier {
+            CaseTier::Alias => None,
+            CaseTier::Namespace => self.earlier_case_type(segments, id),
+        }
+    }
+
+    /// The type FCS names at the segment before the last of the dotted path
+    /// `segments`, which a channel reading the type-qualified case table
+    /// committed to the case `id`: the type that declares the case, when an
+    /// earlier implementation file without a signature declares both, and
+    /// the path reads the case through it
+    /// (`Kind.Const`, `Lib.Kind.Const`). FCS reports each entity a path
+    /// passes through (`SendEntityPathToSink`), so a path that reaches the
+    /// case through its type names that type there.
+    ///
+    /// Found from the case's own declaring file and full path, never by a
+    /// second lookup of the written head: the placed types of the written
+    /// name in the file that declares `id`, whose path followed by the case's
+    /// name holds `id` in the type-qualified case table
+    /// ([`ProjectItems::type_qualified_case`](super::model::ProjectItems::type_qualified_case)).
+    /// A file a signature screens places none of its types, so a case the
+    /// signature exports finds no type. Declines (`None`) unless exactly one
+    /// placed type is there, unless the written segments are a suffix of that
+    /// path, when another type of the name may be tried first
+    /// ([`Self::case_type_head_contended`]), and when the written qualifier
+    /// may name the type's container
+    /// instead (`module K` holding `type K`, where `K.A` reaches the case
+    /// through the module).
+    fn earlier_case_type(&self, segments: &[SyntaxToken], id: ItemId) -> Option<Resolution> {
+        let written: Vec<String> = segments.iter().map(|t| id_text(t).to_string()).collect();
+        let [.., type_name, case_name] = written.as_slice() else {
+            return None;
+        };
+        let file = self.preceding.file_of(id);
+        let names = self.assemblies.names();
+        let mut found = self
+            .preceding
+            .earlier_types
+            .get(type_name)?
+            .iter()
+            .flatten()
+            .filter(|t| t.file == file)
+            .filter(|t| {
+                let mut at = t.path.clone();
+                at.push(case_name.clone());
+                self.preceding
+                    .type_qualified_case(names, &at, &self.lexical.container_path)
+                    == Some(id)
+            });
+        let candidate = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        let read = &written[..written.len() - 1];
+        let container = &candidate.path[..candidate.path.len() - 1];
+        if !candidate.path.ends_with(read) || container.ends_with(read) {
+            return None;
+        }
+        if self.case_type_head_contended(type_name) {
+            return None;
+        }
+        Some(Resolution::EarlierFileType {
+            file: u32::try_from(candidate.file).expect("more than u32::MAX files"),
+            index: candidate.index,
+        })
     }
 
     /// Record each segment of `segments` but its last as deferred: the
