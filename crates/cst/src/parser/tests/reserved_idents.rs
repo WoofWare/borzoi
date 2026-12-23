@@ -128,3 +128,63 @@ fn reserved_word_glued_to_multichar_bang_op_warns_over_one_bang() {
         assert_eq!(warns[0].1, 8..14, "{src:?}"); // `break!`, one bang only
     }
 }
+
+/// FCS hides a warning whose number the file's own `#nowarn` turns off on a
+/// line before the warning's (`WarnScopes.fs`, applied by
+/// `CompilerDiagnostics.fs`' `AdjustSeverity`).
+#[test]
+fn a_nowarn_hides_the_reserved_identifier_warning() {
+    assert_eq!(
+        reserved_warnings("#nowarn \"46\"\nlet break = 10\n"),
+        vec![]
+    );
+}
+
+/// A `#warnon` closes the `#nowarn`'s scope, so a warning after it is shown
+/// again, from 10.0 (below it a top-level `#warnon` is only an error).
+#[test]
+fn a_warnon_closes_the_nowarn_scope() {
+    let source = "#nowarn \"46\"\n#warnon \"46\"\nlet break = 10\n";
+    for lang in [
+        LanguageVersion::V10_0,
+        LanguageVersion::V11_0,
+        LanguageVersion::Preview,
+    ] {
+        let warnings = at(source, lang).warnings;
+        assert_eq!(
+            warnings.iter().map(|w| w.span.clone()).collect::<Vec<_>>(),
+            vec![30..35],
+            "{lang}: {warnings:?}"
+        );
+    }
+    // Below 10.0 the `#warnon` is ignored (it is an error), so the scope
+    // stays open.
+    let parse = at(source, LanguageVersion::V9_0);
+    assert!(parse.warnings.is_empty(), "{:?}", parse.warnings);
+    assert!(!parse.errors.is_empty());
+}
+
+/// The offside warning FS0058 is added last of all the warnings, and is hidden
+/// too; the FS0010 error beside it stays.
+#[test]
+fn a_nowarn_hides_the_offside_warning_but_not_the_error() {
+    let source = "#nowarn \"58\"\nlet f = function\n";
+    let parse = at(source, LanguageVersion::V7_0);
+    assert!(parse.warnings.is_empty(), "{:?}", parse.warnings);
+    assert!(!parse.errors.is_empty());
+    // Without the directive the warning is there.
+    let unsilenced = at("let f = function\n", LanguageVersion::V7_0);
+    assert!(!unsilenced.warnings.is_empty());
+}
+
+fn at(source: &str, lang: LanguageVersion) -> Parse {
+    let symbols = std::collections::HashSet::new();
+    parse_with_options(
+        source,
+        ParseOptions {
+            file_kind: FileKind::Impl,
+            symbols: &symbols,
+            lang,
+        },
+    )
+}

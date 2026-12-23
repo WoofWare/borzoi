@@ -18,12 +18,13 @@
 //! (`PreprocError::WarnDirectiveNotFirst`); such a directive is read here like
 //! any other, as FCS registers it.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::language_version::{LanguageFeature, LanguageVersion};
 use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
-use super::{ParseDiagnostic, ParseError};
+use super::{FcsWarning, ParseDiagnostic, ParseError, ParseWarning};
 
 /// The diagnostics, errors then warnings, FCS reports for the warn directives
 /// of the tree `root`, parsed from `source` at `lang`.
@@ -37,7 +38,7 @@ pub(super) fn warn_directive_diagnostics(
     source: &str,
     directive_spans: &[Range<usize>],
     lang: LanguageVersion,
-) -> (Vec<ParseDiagnostic>, Vec<ParseDiagnostic>) {
+) -> (Vec<ParseDiagnostic>, Vec<ParseWarning>, WarnScopes) {
     #[cfg(feature = "walk-reference")]
     {
         let in_tree: Vec<Range<usize>> = root
@@ -61,7 +62,7 @@ pub(super) fn warn_directive_diagnostics(
         .map(|span| parse_directive(&source[span.clone()], span.start, &mut report))
         .collect();
     if directives.is_empty() {
-        return (report.errors, report.warnings);
+        return (report.errors, report.warnings, WarnScopes::default());
     }
     let commands: Vec<WarnCmd> = if lang.supports(LanguageFeature::ScopedNowarn) {
         directives.into_iter().flat_map(|d| d.commands).collect()
@@ -75,6 +76,7 @@ pub(super) fn warn_directive_diagnostics(
             let before = submodules.partition_point(|m| m.start <= range.start);
             if before > 0 && range.end <= submodules[before - 1].end {
                 report.warning(
+                    FcsWarning::DirectiveInModule,
                     "Directives inside modules are ignored".to_string(),
                     range.clone(),
                 );
@@ -86,14 +88,14 @@ pub(super) fn warn_directive_diagnostics(
         }
         commands
     };
-    report_unmatched_warnons(source, &commands, &mut report);
-    (report.errors, report.warnings)
+    let scopes = fold_warn_scopes(source, &commands, &mut report);
+    (report.errors, report.warnings, scopes)
 }
 
 struct Report {
     lang: LanguageVersion,
     errors: Vec<ParseDiagnostic>,
-    warnings: Vec<ParseDiagnostic>,
+    warnings: Vec<ParseWarning>,
 }
 
 impl Report {
@@ -101,8 +103,11 @@ impl Report {
         self.errors.push(ParseError { message, span }.recovery());
     }
 
-    fn warning(&mut self, message: String, span: Range<usize>) {
-        self.warnings.push(ParseError { message, span }.recovery());
+    fn warning(&mut self, number: FcsWarning, message: String, span: Range<usize>) {
+        self.warnings.push(ParseWarning {
+            number,
+            error: ParseError { message, span },
+        });
     }
 
     fn gate(&mut self, feature: LanguageFeature, span: Range<usize>) {
@@ -227,7 +232,11 @@ fn warning_number(
     let digits = match unquoted.strip_prefix("FS") {
         Some(digits) if lang.supports(non_quotes) => digits,
         Some(_) => {
-            report.warning(format!("Invalid warning number '{unquoted}'"), span);
+            report.warning(
+                FcsWarning::InvalidWarningNumber,
+                format!("Invalid warning number '{unquoted}'"),
+                span,
+            );
             return None;
         }
         None => unquoted,
@@ -246,7 +255,7 @@ fn warning_number(
             if lang.supports(LanguageFeature::ScopedNowarn) {
                 report.error(message, span);
             } else if lang.supports(non_quotes) {
-                report.warning(message, span);
+                report.warning(FcsWarning::InvalidWarningNumber, message, span);
             }
             None
         }
@@ -255,8 +264,16 @@ fn warning_number(
 
 /// The ranges of the nested modules a file's top-level modules and namespaces
 /// declare (FCS's `getImplSubmoduleRanges` / `getSpecSubmoduleRanges`), from
-/// the first source token to the last.
+/// the first source token to the last. FCS's range of a module with an XML
+/// doc comment starts at the comment: the first `///` line among the trivia
+/// (and the empty tokens) straight before the module's first token, whatever
+/// else (blank lines, other comments, directives) lies among them.
 fn submodule_ranges(root: &SyntaxNode) -> Vec<Range<usize>> {
+    let is_doc_comment = |t: &crate::syntax::SyntaxToken| {
+        t.kind() == SyntaxKind::LINE_COMMENT
+            && t.text().starts_with("///")
+            && !t.text().starts_with("////")
+    };
     root.children()
         .filter(|n| n.kind() == SyntaxKind::MODULE_OR_NAMESPACE)
         .flat_map(|m| m.children())
@@ -268,58 +285,122 @@ fn submodule_ranges(root: &SyntaxNode) -> Vec<Range<usize>> {
                 .filter(|t| !t.kind().is_trivia() && !t.text().is_empty());
             let first = tokens.next()?;
             let last = tokens.last().unwrap_or_else(|| first.clone());
-            Some(usize::from(first.text_range().start())..usize::from(last.text_range().end()))
+            let start = std::iter::successors(first.prev_token(), |t| t.prev_token())
+                .take_while(|t| t.kind().is_trivia() || t.text().is_empty())
+                .filter(is_doc_comment)
+                .last()
+                .unwrap_or_else(|| first.clone());
+            Some(usize::from(start.text_range().start())..usize::from(last.text_range().end()))
         })
         .collect()
 }
 
-/// FCS's `processWarnCmd` fold, for the one diagnostic it reports that is not
-/// informational: a `#warnon` of a warning already on.
-fn report_unmatched_warnons(source: &str, commands: &[WarnCmd], report: &mut Report) {
-    // Per warning number, FCS's scope stack: its top, and the range FCS
-    // quotes the line of.
-    #[derive(Clone)]
-    enum Scope {
-        /// `#nowarn`, not yet closed.
-        OpenOff,
-        /// `#warnon` closing a `#nowarn`.
-        Off,
-        /// `#warnon`, not yet closed.
-        OpenOn,
-        /// `#nowarn` closing a `#warnon`.
-        On,
+/// What a file's warn directives turn off and on, per warning number: FCS's
+/// `WarnScopes` for one file, after its `processWarnCmd` fold.
+#[derive(Debug, Default)]
+pub(super) struct WarnScopes {
+    /// Per warning number, every scope the fold made, by 1-based line.
+    scopes: HashMap<i32, Vec<Scope>>,
+    /// The byte offset of the start of each line of the file, for the line
+    /// of a warning.
+    line_starts: Vec<usize>,
+}
+
+/// One of FCS's `WarnScope`s, by the 1-based lines of the arguments that
+/// open and close it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// `#nowarn` on `start`, closed by a `#warnon` on `end`.
+    Off { start: usize, end: usize },
+    /// `#warnon` on `start`, closed by a `#nowarn` on `end`.
+    On { start: usize, end: usize },
+    /// `#nowarn` on `start`, not closed.
+    OpenOff { start: usize },
+    /// `#warnon` on `start`, not closed.
+    OpenOn { start: usize },
+}
+
+impl WarnScopes {
+    /// The 1-based line of byte `offset`. A line ends at a `\n`, as FCS's
+    /// lexer counts them (a lone `\r` ends no line); `#line` directives move
+    /// none of these lines.
+    fn line(&self, offset: usize) -> usize {
+        self.line_starts.partition_point(|&s| s <= offset)
     }
-    let mut tops: std::collections::HashMap<i32, (Scope, Range<usize>)> =
-        std::collections::HashMap::new();
-    // The start of each line, read once, for the 1-based line FCS quotes.
-    let mut line_starts: Option<Vec<usize>> = None;
+
+    /// Whether FCS hides a warning numbered `number` that starts on `line`
+    /// (`CompilerDiagnostics.fs`' `AdjustSeverity`, with no project options):
+    /// a `#nowarn` scope holds the line. A scope holds the lines strictly
+    /// after the line that opens it and strictly before the line that closes
+    /// it (`WarnScopes.fs`' `contains`).
+    ///
+    /// FCS also shows a warning a `#warnon` scope holds, but no line is held
+    /// by both kinds: the fold makes `#warnon` scopes only for a number whose
+    /// first command is a `#warnon`, and `#nowarn` scopes only for one whose
+    /// first is a `#nowarn`.
+    fn hides(&self, number: i32, line: usize) -> bool {
+        self.scopes.get(&number).is_some_and(|scopes| {
+            scopes.iter().any(|scope| match *scope {
+                Scope::Off { start, end } => start < line && line < end,
+                Scope::OpenOff { start } => start < line,
+                Scope::On { .. } | Scope::OpenOn { .. } => false,
+            })
+        })
+    }
+
+    /// The warnings FCS shows: those these scopes do not hide, by the line
+    /// each starts on.
+    pub(super) fn shown(&self, warnings: Vec<ParseWarning>) -> Vec<ParseDiagnostic> {
+        warnings
+            .into_iter()
+            .filter(|w| !self.hides(w.number.fcs_number(), self.line(w.error.span.start)))
+            .map(|w| w.error.recovery())
+            .collect()
+    }
+}
+
+/// FCS's `processWarnCmd` fold over a file's `commands`, which reports one
+/// diagnostic that is not informational: a `#warnon` of a warning already
+/// on.
+fn fold_warn_scopes(source: &str, commands: &[WarnCmd], report: &mut Report) -> WarnScopes {
+    let mut folded = WarnScopes {
+        scopes: HashMap::new(),
+        line_starts: std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+            .collect(),
+    };
     for cmd in commands {
-        let top = tops.get(&cmd.number).cloned();
-        let next = match (cmd.warnon, top) {
-            (false, Some((Scope::OpenOn, open))) => Some((Scope::On, open.start..cmd.span.end)),
+        let line = folded.line(cmd.span.start);
+        let scopes = folded.scopes.entry(cmd.number).or_default();
+        let next = match (cmd.warnon, scopes.last().copied()) {
+            (false, Some(Scope::OpenOn { start })) => Some(Scope::On { start, end: line }),
             // FCS reports an informational FS3876 here from 10.0 on.
-            (false, Some((Scope::OpenOff | Scope::On, _))) => None,
-            (false, _) => Some((Scope::OpenOff, cmd.span.clone())),
-            (true, Some((Scope::OpenOff, open))) => Some((Scope::Off, open.start..cmd.span.end)),
-            (true, Some((Scope::OpenOn | Scope::Off, open))) => {
-                let starts = line_starts.get_or_insert_with(|| {
-                    std::iter::once(0)
-                        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-                        .collect()
-                });
-                let line = starts.partition_point(|&s| s <= open.end);
+            (false, Some(Scope::OpenOff { .. } | Scope::On { .. })) => None,
+            (false, _) => {
+                scopes.push(Scope::OpenOff { start: line });
+                None
+            }
+            (true, Some(Scope::OpenOff { start })) => Some(Scope::Off { start, end: line }),
+            (true, Some(Scope::OpenOn { start: quoted } | Scope::Off { end: quoted, .. })) => {
+                // FCS quotes the line the top scope ends on: an open one ends
+                // on its own line.
                 report.warning(
-                    format!("There is another #warnon for this warning already in line {line}."),
+                    FcsWarning::RepeatedWarnon,
+                    format!("There is another #warnon for this warning already in line {quoted}."),
                     cmd.span.clone(),
                 );
                 None
             }
-            (true, _) => Some((Scope::OpenOn, cmd.span.clone())),
+            (true, _) => {
+                scopes.push(Scope::OpenOn { start: line });
+                None
+            }
         };
-        if let Some(scope) = next {
-            tops.insert(cmd.number, scope);
+        if let Some(closed) = next {
+            *scopes.last_mut().expect("a scope was open") = closed;
         }
     }
+    folded
 }
 
 /// Where FCS's directive regex, `( *)#(\S+)(?: +([^ \r\n/;]+))*(?:;;)?( *)(\/\/.*)?$`,
@@ -704,6 +785,123 @@ mod reference {
         ) {
             let text = pieces.concat();
             prop_assert_eq!(agrees(&text), Ok(()));
+        }
+    }
+}
+
+/// [`fold_warn_scopes`] and [`WarnScopes::hides`] against a naive reading
+/// that walks the file line by line, keeping each number's state as FCS's
+/// fold leaves it, and hides a warning on a line the number is off on from
+/// the line's start through each of its commands.
+#[cfg(test)]
+mod scope_reference {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// A number's state as the naive walk keeps it: the kind of the top of
+    /// FCS's scope stack for it.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Top {
+        None,
+        OpenOff,
+        Off,
+        OpenOn,
+        On,
+    }
+
+    fn step(top: Top, warnon: bool) -> Top {
+        match (warnon, top) {
+            (false, Top::OpenOn) => Top::On,
+            (false, Top::OpenOff | Top::On) => top,
+            (false, _) => Top::OpenOff,
+            (true, Top::OpenOff) => Top::Off,
+            (true, Top::OpenOn | Top::Off) => top,
+            (true, _) => Top::OpenOn,
+        }
+    }
+
+    const NUMBERS: [i32; 2] = [46, 58];
+
+    /// Each line holds the commands of one directive: `(warnon, number)`.
+    fn check(lines: &[Vec<(bool, i32)>]) -> Result<(), String> {
+        let source: String = lines.iter().map(|_| "x\n").collect();
+        let commands: Vec<WarnCmd> = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(i, cmds)| {
+                cmds.iter().map(move |&(warnon, number)| WarnCmd {
+                    warnon,
+                    number,
+                    span: 2 * i..2 * i + 1,
+                })
+            })
+            .collect();
+        let mut report = Report {
+            lang: LanguageVersion::Preview,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let scopes = fold_warn_scopes(&source, &commands, &mut report);
+        for number in NUMBERS {
+            let mut top = Top::None;
+            for (i, cmds) in lines.iter().enumerate() {
+                // Off from the line's start through each of its commands.
+                let mut naive = top == Top::OpenOff;
+                for &(warnon, n) in cmds {
+                    if n == number {
+                        top = step(top, warnon);
+                        naive &= top == Top::OpenOff;
+                    }
+                }
+                let line = scopes.line(2 * i);
+                if scopes.hides(number, line) != naive {
+                    return Err(format!(
+                        "{number} on line {line} of {lines:?}: the fold says hidden = {}",
+                        !naive
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn worked_examples() {
+        let nowarn = |n| vec![(false, n)];
+        let warnon = |n| vec![(true, n)];
+        // Strict at both ends: the directives' own lines are not covered.
+        check(&[nowarn(46), vec![], warnon(46), vec![]]).unwrap();
+        // A `#nowarn` after a closed `#warnon` scope is ignored.
+        check(&[warnon(46), nowarn(46), nowarn(46), vec![]]).unwrap();
+        let mut report = Report {
+            lang: LanguageVersion::Preview,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let cmd = |warnon, line: usize| WarnCmd {
+            warnon,
+            number: 46,
+            span: 2 * line..2 * line + 1,
+        };
+        let scopes = fold_warn_scopes(
+            "x\nx\nx\nx\nx\n",
+            &[cmd(false, 0), cmd(true, 2)],
+            &mut report,
+        );
+        let hidden: Vec<bool> = (1..=5).map(|l| scopes.hides(46, l)).collect();
+        assert_eq!(hidden, [false, true, false, false, false]);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+        #[test]
+        fn the_fold_is_the_line_walk(
+            lines in proptest::collection::vec(
+                proptest::collection::vec((any::<bool>(), proptest::sample::select(&NUMBERS[..])), 0..3),
+                0..12,
+            ),
+        ) {
+            prop_assert_eq!(check(&lines), Ok(()));
         }
     }
 }
