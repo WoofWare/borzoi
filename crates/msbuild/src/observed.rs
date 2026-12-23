@@ -71,6 +71,10 @@ pub struct Observer {
     /// The imported files' documents the evaluation may reuse, and those it
     /// parsed ([`read_document`]).
     documents: RefCell<ImportDocuments>,
+    /// The folder the build is taken to start in ([`Self::started_in`]),
+    /// where MSBuild's Unix path adjustment asks about a relative first
+    /// segment; `None` where nothing names one, and such a probe declines.
+    start: Option<PathBuf>,
 }
 
 impl Default for Observer {
@@ -222,7 +226,24 @@ impl Observer {
             counts: Cell::new(ReadCounts::default()),
             memo: Some(RefCell::new(Memo::default())),
             documents: RefCell::new(documents),
+            start: None,
         }
+    }
+
+    /// This observer, with `dir` the folder the build is taken to start in:
+    /// MSBuild's working directory, under which its Unix path adjustment
+    /// asks whether a relative first segment is a directory. Only a rooted
+    /// `dir` is kept; a relative one would name a folder under this
+    /// process's working directory, not the build's.
+    #[must_use]
+    pub fn started_in(mut self, dir: &Path) -> Self {
+        self.start = dir.is_absolute().then(|| dir.to_path_buf());
+        self
+    }
+
+    /// The folder the build is taken to start in ([`Self::started_in`]).
+    pub fn start(&self) -> Option<&Path> {
+        self.start.as_deref()
     }
 
     /// An observer that asks the file system every query it is asked, however

@@ -738,13 +738,12 @@ fn substitute_adjusting(
 /// probe of a directory named relative to MSBuild's working directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Relative {
-    /// Where every backslash in question is project text, the probe misses,
-    /// and the text stays as it is: MSBuild's answer when started from a
-    /// directory holding none of the segments. This is the evaluation's
-    /// known gap (`docs/msbuild-unix-path-fixup-plan.md`, the deferred
-    /// provenance dimension): declining instead would decline the SDK's own
-    /// `obj\`, and with it every import `MSBuildProjectExtensionsPath`
-    /// chooses. A seed's backslash is not project text, and declines.
+    /// On the path that asks no file system (`parse_fsproj`), where every
+    /// backslash in question is project text, the probe misses, and the text
+    /// stays as it is: MSBuild's answer when started from a directory holding
+    /// none of the segments, the start that path is held to. A seed's
+    /// backslash is not project text, and declines. An evaluation that may
+    /// read the disk asks the probe instead ([`path_fixup::adjust`]).
     MissForProjectText,
     /// Every relative probe declines
     /// ([`substitute_declining_relative_probes`]).
@@ -1700,18 +1699,20 @@ mod tests {
     fn expansion_adjusts_each_piece_then_the_whole() {
         let dir = tempfile::tempdir().unwrap();
         let root = crate::observed::host_fs::canonicalize(dir.path()).unwrap();
+        let start = root.clone();
         let root = root.to_str().unwrap().to_owned();
-        let observer = Observer::new();
         let mut props = PropertyMap::new();
         props.insert("AbsSeed", format!("{root}\\a"));
         props.insert("RelSeed", "seg\\a");
         props.insert("MissingSeed", "/borzoi-missing\\a");
         let written = |value: &str| Escaped::from_xml(value.to_string());
         props.insert_expanded("RelWritten", written("seg\\a"));
-        let expand = |input: &str| {
-            let (value, issues) = super::substitute_with_fs(input, &props, &observer);
+        let expand_through = |observer: &Observer, input: &str| {
+            let (value, issues) = super::substitute_with_fs(input, &props, observer);
             (value.into_ignoring_trust().unescape(), issues)
         };
+        let observer = Observer::new().started_in(&start);
+        let expand = |input: &str| expand_through(&observer, input);
         let undecided = |issues: &[Issue]| {
             issues
                 .iter()
@@ -1727,24 +1728,41 @@ mod tests {
         let (out, issues) = expand("x$(AbsSeed)");
         assert_eq!(out, format!("x{root}/a"));
         assert!(issues.is_empty(), "{issues:?}");
-        // A seed's relative probe declines; project text's misses.
-        let (_, issues) = expand("$(RelSeed)");
-        assert!(undecided(&issues), "{issues:?}");
-        let (out, issues) = expand("$(RelWritten)");
-        assert_eq!(out, "seg\\a");
-        assert!(issues.is_empty(), "{issues:?}");
-        let (out, issues) = expand("seg\\a");
-        assert_eq!(out, "seg\\a");
-        assert!(issues.is_empty(), "{issues:?}");
-        // A seed's backslash its own probe keeps meets a relative whole.
+        // A relative probe is asked in the folder the build starts in, for a
+        // seed and project text alike: `seg` is not there.
+        for input in ["$(RelSeed)", "$(RelWritten)", "seg\\a"] {
+            let (out, issues) = expand(input);
+            assert_eq!(out, "seg\\a", "{input}");
+            assert!(issues.is_empty(), "{input}: {issues:?}");
+        }
+        // A seed's backslash its own probe keeps meets a relative whole, which
+        // is asked there too.
         let (out, issues) = expand("$(MissingSeed)");
         assert_eq!(out, "/borzoi-missing\\a");
         assert!(issues.is_empty(), "{issues:?}");
-        let (_, issues) = expand("x$(MissingSeed)");
+        let (out, issues) = expand("x$(MissingSeed)");
+        assert_eq!(out, "x/borzoi-missing\\a");
+        assert!(issues.is_empty(), "{issues:?}");
+        // Once `seg` is there, it is rewritten.
+        std::fs::create_dir(start.join("seg")).unwrap();
+        let after = Observer::new().started_in(&start);
+        for input in ["$(RelSeed)", "$(RelWritten)", "seg\\a"] {
+            let (out, issues) = expand_through(&after, input);
+            assert_eq!(out, "seg/a", "{input}");
+            assert!(issues.is_empty(), "{input}: {issues:?}");
+        }
+        // An observer that names no start declines a relative probe.
+        let (_, issues) = expand_through(&Observer::new(), "seg\\a");
         assert!(undecided(&issues), "{issues:?}");
-        // Without a file system an absolute probe declines.
+        // Without a file system an absolute probe declines, and so does a
+        // seed's relative one; project text's misses.
         let (_, issues) = substitute("$(AbsSeed)", &props);
         assert!(undecided(&issues), "{issues:?}");
+        let (_, issues) = substitute("$(RelSeed)", &props);
+        assert!(undecided(&issues), "{issues:?}");
+        let (out, issues) = substitute("$(RelWritten)", &props);
+        assert_eq!(out, "seg\\a");
+        assert!(issues.is_empty(), "{issues:?}");
         // Where the working directory is not known, every relative probe
         // declines.
         let (_, issues) = substitute_declining_relative_probes("$(RelWritten)", &props);

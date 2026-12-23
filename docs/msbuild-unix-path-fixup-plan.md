@@ -10,11 +10,8 @@
 > `[System.IO.Path]::Combine` and `IsPathRooted` — to stop declining on
 > backslash and instead commit cwd-independently, which is all the SDK chain's
 > fixup-ambiguity ever reaches. The expansion stage models the fixup on every
-> expansion wherever its probe is cwd-independent, and declines a seed's
-> backslash wherever it is not. What remains of the **provenance dimension** —
-> a relative probe of *project text*, taken to miss today — is *not* on the
-> critical path and is deferred until a consumer needs it. Everything below
-> "Landed stages" has detail only on that remaining work.
+> expansion, asking a relative probe in the folder the build is taken to
+> start in (#993). Item metadata is what remains (below).
 
 ## The behaviour (reference)
 
@@ -116,15 +113,18 @@ again), so a value whose worlds agree is *committed determinate*, not degraded.
   `SpanBasedConcatenator` and `ExpandIntoStringLeaveEscaped` do
   (`path_fixup::adjust`). A probe of `.`/`..` hits, an absolute one is asked
   through `observed` (`dotnet_io`'s `Directory.Exists` /
-  `FileOrDirectoryExists`), and a relative one turns on the working directory.
+  `FileOrDirectoryExists`), and a relative one turns on the working directory,
+  which an evaluation that may read the disk takes to be the folder the build
+  starts in: the project's own, or one its caller supplies (#993,
+  `Observer::started_in`). It asks there, through `observed`.
   A value MSBuild stores without expanding it — a global, the environment, a
   toolset or reserved name, a task output (`properties::Origin::Seed`) — keeps
   its `\` until a read adjusts it: `MSBuildUserExtensionsPath`, the host's
   `$(LocalAppData)` joined with `Microsoft\MSBuild`, reads as
-  `…/Microsoft/MSBuild`. A seed's backslash that meets a relative probe, and
-  any absolute probe on the path that asks no file system, declines
-  (`PathAdjustmentUndecided`); project text's relative probe is taken to miss
-  (the gap below). A condition operand is expanded, and adjusted, only when
+  `…/Microsoft/MSBuild`. On the path that asks no file system
+  (`parse_fsproj`), a seed's backslash that meets a relative probe, and any
+  absolute probe, declines (`PathAdjustmentUndecided`), and project text's
+  relative probe is taken to miss. A condition operand is expanded, and adjusted, only when
   MSBuild's scanner saw something to expand in it. Before that, MSBuild's
   `FixFilePath` turns each `\` written in an import's `Project`, SDK or plain,
   and in the argument of a condition's `Exists` or `HasTrailingSlash`, into
@@ -142,79 +142,32 @@ again), so a value whose worlds agree is *committed determinate*, not degraded.
   generated values × sources × read sites (body, condition, `Exists`, property
   function, a `Compile` include or glob, a generic item's identities beside a
   `Remove`, and three rejection shapes: an indexer past the end, a coercion,
-  a gate over a coerced write). The fresh-seed soak holds every commit to
-  MSBuild from the directories holding no segment, which is what the walk
-  assumes. The fixed-seed sweep
-  (`fixed_seed_sweep_regresses_nothing_main_answers`) holds every commit to
-  MSBuild from every directory, served or with the directory supplied, and
+  a gate over a coerced write). Each claim is held to one start: the served
+  walk's to the project's own directory, a supplied one's to that directory,
+  and the walk that reads no disk's to the directory holding no segment. The
+  fresh-seed soak holds every commit so. The fixed-seed sweep
+  (`fixed_seed_sweep_regresses_nothing_main_answers`) does too, and
   pins each wrong claim the baseline walk shares
   (`tests/manifests/path_fixup_pins.txt`) against that walk's claims over the
   same points (`tests/manifests/path_fixup_baseline.txt`, recorded by
   `tools/path-fixup-baseline.sh <merge base>`): a claim wrong where the
   baseline was right or declined fails it. Each pin names the directories
-  MSBuild contradicts it from: one contradicted only from a directory holding
-  a segment is the gap below, and the SDK's trusted `obj\` is pinned the same
-  way (`sdk_output_paths_moved_by_the_startup_directory_are_pinned`). The rest
-  sit at the rejection-shaped sites, which meet #1097's wrong answers.
+  MSBuild contradicts it from. The pins sit at the rejection-shaped sites,
+  which meet #1097's wrong answers. The SDK's trusted `obj\` and `bin\` are
+  held to the same contract
+  (`sdk_output_paths_moved_by_the_startup_directory_are_pinned`). A build
+  started elsewhere than the project's folder (a solution's, a referencing
+  project's: MSBuild uses one start for a whole build) is outside the claim.
 
 The three superseded stages — the original P1 (conditions bracket the worlds),
 P2 (exact-value consumers degrade), and their "scan the evaluated property table"
-framing — are folded into the deferred provenance work below. They were wrong to
+framing — are superseded by asking each probe where the build starts. They were wrong to
 treat fixup-ambiguity as a property of the *final evaluated string*; it is a
 property of the *derivation* (see the three defects below).
 
 ## Still to do
 
-### The provenance dimension (deferred until a stored divergent value must be exact)
-
-What remains is project text whose probe names a directory relative to the
-working directory: the walk takes that probe to miss, which is MSBuild's
-answer from a directory holding none of the segments, and the expansion stage
-keeps doing so because declining it would decline the SDK's own `obj\`. The
-keystone made every fixup-ambiguity in the SDK chain collapse before it was
-stored, so nothing exact-valued currently observes divergence. When a consumer
-*does* need a stored fixup-divergent value to be exact — the concrete trigger is
-`BaseIntermediateOutputPath`, which stays genuinely divergent (`obj\` vs `obj/` by
-cwd), is never consumed as an exact string in the chain, yet **is** exported
-through `ParsedProject::properties` and today is committed as `obj\` on `main`
-(a pre-existing latent gap, undetected because no test runs from an `obj/`-present
-cwd) — model fixup-ambiguity as its own provenance dimension, exactly like the
-existing `unpinned_root` / `untrusted_properties` provenance:
-
-- **Record at the write.** When a *project-body* property write's expanded value
-  has `worlds() == Some`, mark it fixup-ambiguous and carry its worlds.
-- **Propagate through reads** via the same `Expansion` root-tracking that carries
-  `unpinned_root`.
-- **Consume uniformly.** Every exact-value consumer (property table,
-  `DefineConstants`, `target_name`/`AssemblyName`) reads one bit and degrades;
-  path uses ignore it (proved immaterial); conditions bracket the tracked worlds.
-
-Three facts the design must respect (each is why the superseded "scan the final
-string" framing was unsound):
-
-1. **Ambiguity propagates through references; the final string has lost it.**
-   `<A>obj\</A><B>\\server$(A)</B>`: `B` is cwd-dependent (`\\serverobj/` vs
-   `\\serverobj\`) yet `worlds(B)` is `None` because `B` starts `\\`. Provenance
-   must track the derivation, not re-inspect the result.
-2. **Command-line globals bypass the fixup.** `-p:G=obj\Debug\` stays `obj\Debug\`
-   for every cwd (globals never go through the `Expander` builder), so `worlds(G)`
-   is `Some` but the value is not ambiguous. The bit must key off *where a value
-   came from* (a project-body expansion), not its final shape.
-3. **Exact-value consumers are not one chokepoint.** `target_name` is computed
-   before any table-wide scan would run; the property table, `DefineConstants`,
-   `target_name`, and conditions each consume independently and must read the
-   *same* bit.
-
-And the sharpest form of defect 1: **worlds are per *expansion piece*, not per
-composed value.** MSBuild runs `MaybeAdjustFilePath` at each expansion-piece
-boundary as the value is built, so the world set is the product over eligible
-pieces. Oracle-pinned counter-example: `<Empty/><P>a\x;$(Empty)b\y</P>` under a
-cwd where only `b/` exists evaluates to `a\x;b/y` (first literal missed the fixup,
-second hit it); a `{raw, worlds(raw)}` model of the finished string tracks only
-`a\x;b\y` / `a/x;b/y` and would wrongly commit `'$(P)' == 'a\x;b/y'` **false**.
-So the provenance must preserve literal/splice boundaries and bracket each
-eligible piece independently. The k-cap (suggest 4 → 16 evaluations, decline
-beyond) bounds the *tracked* set between collapses.
+### The collapse rule (reference)
 
 **The collapse rule — pinned (#78).** `path_fixup_diff.rs`'s
 `the_fixup_collapse_rule_is_pinned` evaluates one table of bodies with
@@ -248,26 +201,7 @@ value. On SDK 10.0.401 it shows:
   converts, its first segment being the existing root.
 
 GitHub's `main` no longer matches the installed SDK's `Expander` layout, so
-the rule is held to the oracle and not to a source reading. Milestone 1 can
-start from it.
-
-**Milestone 1: collapse-aware bracketing + the property table.** Track the
-world-set through property/condition expansion; commit the single agreed value on
-a singleton-after-collapse, carry the provenance bit otherwise. In the *same*
-change, either omit fixup-divergent entries from `ParsedProject::properties` or
-route them through a new `untrusted` channel — committing a divergent value's
-representative text as trusted violates the table's certain-implies-exact contract
-in the other cwd. **The guarding oracle does not exist yet and building it is part
-of this milestone:** today's `fsproj_property_table_diff.rs` runs the resident
-oracle from a single fixed cwd with no backslash / `BaseIntermediateOutputPath`
-case; a hit-cwd/miss-cwd table (or evaluator) differential must be added *first*,
-as it pins both the collapse rule above and this degradation (and closes the
-`obj\`-on-`main` latent gap).
-
-**Milestone 2: the non-table exact consumers.** `DefineConstants`,
-`target_name`/`AssemblyName` read the same provenance bit and degrade — but only
-earn their place once a fixture actually routes a divergent value into them.
-Defer until milestone 1 is in and such a fixture demands it.
+the rule is held to the oracle and not to a source reading.
 
 ### Note on item metadata
 
