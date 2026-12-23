@@ -274,6 +274,17 @@ pub struct Oracle {
     child: BatchChild,
 }
 
+/// The major version of the SDK installed at `sdk_dir`
+/// (`<dotnet root>/sdk/<version>`), from its directory's name.
+pub fn sdk_major(sdk_dir: &Path) -> u32 {
+    sdk_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.split('.').next())
+        .and_then(|major| major.parse().ok())
+        .unwrap_or_else(|| panic!("{} is not named by a version", sdk_dir.display()))
+}
+
 /// The property body MSBuild evaluates to `text` as a [`PropertyMap`] holds
 /// it ([`Oracle::expand_held`]).
 fn held_body(text: &str) -> String {
@@ -298,11 +309,38 @@ impl Oracle {
     /// from the working directory, with `working_dir` as its working directory
     /// (which MSBuild reports as `MSBuildStartupDirectory`). The oracle refuses
     /// to start if no SDK is installed there.
+    ///
+    /// The oracle is built for .NET 10, so for an SDK of a later major it runs
+    /// on that SDK's own dotnet root (`DOTNET_ROOT`), rolled forward to its
+    /// runtime, prerelease included, as that SDK's MSBuild needs. MSBuild reads
+    /// those three variables as properties too, and [`oracle_environment`]
+    /// does not hold them, so an op whose answer reads the environment differs
+    /// on such an SDK; `reservedNames` does not.
     pub fn spawn_for_sdk(sdk_dir: &Path, working_dir: &Path) -> Oracle {
-        Oracle::spawn_in(
+        let env = if sdk_major(sdk_dir) > 10 {
+            let dotnet_root = sdk_dir
+                .parent()
+                .and_then(Path::parent)
+                .expect("an SDK directory sits at <dotnet root>/sdk/<version>");
+            vec![
+                (
+                    "DOTNET_ROOT".to_owned(),
+                    dotnet_root.to_string_lossy().into_owned(),
+                ),
+                ("DOTNET_ROLL_FORWARD".to_owned(), "LatestMajor".to_owned()),
+                (
+                    "DOTNET_ROLL_FORWARD_TO_PRERELEASE".to_owned(),
+                    "1".to_owned(),
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
+        Oracle::spawn_in_with_env(
             vec!["--msbuild-sdk".into(), sdk_dir.as_os_str().to_owned()],
             Some(working_dir.to_path_buf()),
             None,
+            env,
         )
     }
 

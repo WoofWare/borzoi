@@ -10,7 +10,8 @@
 //! - **The reserved list** ([`test_support::MSBUILD_RESERVED_NAMES`]) is the
 //!   MSBuild's own, read by reflection (the oracle's `reservedNames` op), in
 //!   both directions, for the MSBuild `dotnet` resolves and for each SDK of
-//!   the devshell's dotnet root.
+//!   the devshell's default and corpus dotnet roots, SDK 11's prerelease
+//!   among them.
 //! - **Each name** of a candidate set is put to both sides as the only global:
 //!   every reserved name in several spellings, near misses of each (one
 //!   character added, dropped, swapped, or replaced by a non-ASCII letter whose
@@ -199,20 +200,26 @@ fn our_reserved_names_are_msbuilds() {
     );
 }
 
-/// Every SDK under the devshell's dotnet root, each `<root>/sdk/<version>`
-/// holding an MSBuild, by its real path (as the muxer reaches it).
-///
-/// The corpus root's SDK 11 is not among them: its MSBuild needs the .NET 11
-/// runtime, and the oracle runs on .NET 10.
+/// Every SDK under the devshell's two dotnet roots, the default one and the
+/// corpus root (`BORZOI_DOTNET_ROOT_SDK11`, SDK 11's prerelease among them),
+/// each `<root>/sdk/<version>` holding an MSBuild, by its real path (as the
+/// muxer reaches it).
 fn installed_sdks() -> Vec<PathBuf> {
-    let root = common::dotnet_root_from_env();
-    let mut sdks: Vec<PathBuf> = host_fs::read_dir(root.join("sdk"))
-        .expect("the dotnet root has an sdk directory")
+    let sdk11_root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
+        .map(PathBuf::from)
+        .expect("BORZOI_DOTNET_ROOT_SDK11 is set; run under nix develop");
+    let mut sdks: Vec<PathBuf> = [common::dotnet_root_from_env(), sdk11_root]
+        .iter()
+        .flat_map(|root| {
+            host_fs::read_dir(root.join("sdk"))
+                .unwrap_or_else(|e| panic!("{} has no sdk directory: {e}", root.display()))
+        })
         .map(|entry| entry.expect("sdk directory entry").path())
         .filter(|path| path.join("MSBuild.dll").host_is_file())
         .map(|path| host_fs::canonicalize(&path).expect("an installed SDK resolves"))
         .collect();
     sdks.sort();
+    sdks.dedup();
     sdks
 }
 
@@ -226,7 +233,10 @@ fn every_installed_msbuild_reserves_our_names() {
         .map(|n| n.to_ascii_lowercase())
         .collect();
     let sdks = installed_sdks();
-    assert!(!sdks.is_empty(), "no SDK installed");
+    assert!(
+        sdks.iter().any(|sdk| common::sdk_major(sdk) == 11),
+        "no SDK 11 among {sdks:?}"
+    );
     for sdk in sdks {
         let dir = tempfile::TempDir::new().unwrap();
         let theirs: BTreeSet<String> = Oracle::spawn_for_sdk(&sdk, dir.path())
