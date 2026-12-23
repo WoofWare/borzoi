@@ -363,6 +363,11 @@ fn metadata_msbuild_reads_otherwise_than_as_written_are_recorded() {
             true,
         ),
         (
+            "<Compile Include=\"a.fs\" xmlns=\"urn:$(P)\" />",
+            "xmlns",
+            false,
+        ),
+        (
             "<Compile Include=\"a.fs\" xmlns:p=\"urn:x\" />",
             "xmlns:p",
             true,
@@ -429,5 +434,23 @@ fn metadata_msbuild_reads_otherwise_than_as_written_are_recorded() {
                 "{item}: {foreign:#?}"
             );
         }
+    }
+}
+
+/// MSBuild runs a target whose name is blank (`<Target Name=" "
+/// BeforeTargets="Build">`), so it is build code like any other; a name's
+/// blanks are its own, and a query sees past them.
+#[test]
+fn a_blank_name_defines_a_target() {
+    for (document, target) in [
+        ("<Project><Target Name=\" \" /></Project>", " "),
+        ("<Project><Target Name=\" Mine\" /></Project>", " mine"),
+    ] {
+        let doc = roxmltree::Document::parse(document).unwrap();
+        let mut foreign = ForeignDefinitions::default();
+        foreign.record_document(doc.root_element(), Path::new("/w/x.targets"));
+        assert_eq!(names(&foreign.targets), [target]);
+        assert!(foreign.defines_build_code());
+        assert_eq!(foreign.defines_target("Mine"), target == " mine");
     }
 }

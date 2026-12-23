@@ -86,6 +86,24 @@ const ITEM_ATTRIBUTE_NAMES: &[&str] = &[
     "TaskName",
 ];
 
+/// The attributes whose value names what their element defines.
+const NAMING: &[&str] = &["Name", "TaskName", "PropertyName", "ItemName"];
+
+/// Names an attribute may give that no element could have.
+const ATTRIBUTE_NAMED: &[&str] = &[
+    " ",
+    "\t",
+    " Foo",
+    "Foo ",
+    "a b",
+    "a\nb",
+    "%46oo",
+    "$(P)",
+    "@(I)",
+    "Name.Space",
+    "ITEMGROUP",
+];
+
 /// Attributes of XML's own.
 const XML_ATTRIBUTES: &[(&str, &str)] = &[
     ("xmlns", MSBUILD_NS),
@@ -93,6 +111,9 @@ const XML_ATTRIBUTES: &[(&str, &str)] = &[
     ("xmlns", ""),
     ("xmlns:m", MSBUILD_NS),
     ("xmlns:p", "urn:x"),
+    ("xmlns", "urn:$(P)"),
+    ("xmlns:p", "urn:%(M)"),
+    ("xmlns:p", "urn:&lt;b/&gt;"),
     ("m:Link", "b.fs"),
     ("m:Include", "b.fs"),
     ("m:Condition", "true"),
@@ -156,48 +177,11 @@ const HOLDING: &[&str] = &[
     "<ItemGroup><Foo Include=\"x\"/></ItemGroup>",
 ];
 
-/// An element's part in a project: what MSBuild reads one there as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Site {
-    Property,
-    Item,
-    ItemMetadatum,
-    AttributeMetadatum,
-    ItemDefinition,
-    DefinitionMetadatum,
-    Target,
-    TargetProperty,
-    TargetItem,
-    TargetMetadatum,
-    Task,
-    Output,
-    UsingTask,
-    Extensions,
-}
-
-const SITES: &[Site] = &[
-    Site::Property,
-    Site::Item,
-    Site::ItemMetadatum,
-    Site::AttributeMetadatum,
-    Site::ItemDefinition,
-    Site::DefinitionMetadatum,
-    Site::Target,
-    Site::TargetProperty,
-    Site::TargetItem,
-    Site::TargetMetadatum,
-    Site::Task,
-    Site::Output,
-    Site::UsingTask,
-    Site::Extensions,
-];
-
-/// The case being built: the hostile dimensions and the sites drawn into it.
+/// The case being built: and the hostile dimensions drawn into it.
 struct Case<'a> {
     rng: &'a mut SplitMix64,
     texts: &'a [hostile::Entry<String>],
     hostile: BTreeSet<Dimension>,
-    sites: BTreeSet<Site>,
     /// One in how many names, attributes and texts strays from the ordinary.
     /// A rare one leaves most documents loadable, so that what does stray is
     /// graded.
@@ -261,13 +245,28 @@ impl Case<'_> {
             return "a.fs".to_owned();
         }
         let own = *self.rng.pick(TEXTS);
-        match hostile::sample(self.texts, self.rng.next()) {
-            Some(entry) => {
+        self.hostile_or(own)
+    }
+
+    /// `own`, or a hostile name about it that XML can hold.
+    fn hostile_or(&mut self, own: &str) -> String {
+        if let Some(entry) = hostile::sample(self.texts, self.rng.next()) {
+            let text = entry.value.replace("Stem", own);
+            if text.chars().all(xml::representable) {
                 self.hostile.insert(entry.dimension);
-                entry.value.replace("Stem", own)
+                return text;
             }
-            None => own.to_owned(),
         }
+        own.to_owned()
+    }
+
+    /// The name an attribute gives what its element defines.
+    fn given_name(&mut self) -> String {
+        if !self.strays() {
+            return (*self.rng.pick(ORDINARY)).to_owned();
+        }
+        let own = *self.rng.pick(ATTRIBUTE_NAMED);
+        self.hostile_or(own)
     }
 
     /// `text` written in `place`, plainly or in a hostile spelling.
@@ -278,14 +277,16 @@ impl Case<'_> {
             self.hostile.insert(entry.dimension);
             return spelt.xml;
         }
-        // A character XML cannot hold is left out: the document would be
-        // malformed, and nothing graded.
-        let text: String = text.chars().filter(|c| xml::representable(*c)).collect();
-        xml::escape(&text, place).expect("representable")
+        xml::escape(text, place).expect("every text drawn is one XML can hold")
     }
 
-    fn value(&mut self) -> String {
-        let text = self.text();
+    /// The value of the attribute `name`.
+    fn value(&mut self, name: &str) -> String {
+        let text = if NAMING.contains(&name) {
+            self.given_name()
+        } else {
+            self.text()
+        };
         self.spell(&text, xml::Place::Attribute)
     }
 
@@ -294,14 +295,13 @@ impl Case<'_> {
     fn attributes(&mut self, given: &[&str], others: &[&str]) -> String {
         let mut written: Vec<(String, String)> = Vec::new();
         for name in given {
-            let name = self.construct(name);
-            let value = self.value();
-            written.push((name, value));
+            let value = self.value(name);
+            written.push((self.construct(name), value));
         }
         while self.strays() {
             let (name, value) = if others.is_empty() || self.rng.below(3) == 0 {
                 let (name, value) = *self.rng.pick(XML_ATTRIBUTES);
-                (name.to_owned(), value.to_owned())
+                (name.to_owned(), Some(value.to_owned()))
             } else {
                 let name = *self.rng.pick(others);
                 let name = if self.rng.below(4) == 0 {
@@ -309,12 +309,15 @@ impl Case<'_> {
                 } else {
                     name.to_owned()
                 };
-                (name, self.value())
+                (name, None)
             };
-            let at = self.rng.below(written.len() + 1);
-            if written.iter().all(|(other, _)| *other != name) {
-                written.insert(at, (name, value));
+            // A value is drawn only for an attribute that is written.
+            if written.iter().any(|(other, _)| *other == name) {
+                continue;
             }
+            let value = value.unwrap_or_else(|| self.value(&name));
+            let at = self.rng.below(written.len() + 1);
+            written.insert(at, (name, value));
         }
         if self.strays() && written.iter().all(|(name, _)| name != "Condition") {
             written.push(("Condition".to_owned(), "true".to_owned()));
@@ -378,36 +381,25 @@ impl Case<'_> {
         }
     }
 
-    fn leaf(&mut self, site: Site) -> String {
-        self.sites.insert(site);
+    /// A property or a metadatum.
+    fn leaf(&mut self) -> String {
         let name = self.free_name();
         let attributes = self.attributes(&[], &[]);
         let contents = self.contents();
         Self::element(&name, &attributes, &contents)
     }
 
-    fn property_group(&mut self, in_target: bool) -> String {
-        let site = if in_target {
-            Site::TargetProperty
-        } else {
-            Site::Property
-        };
+    fn property_group(&mut self) -> String {
         let name = self.construct("PropertyGroup");
         let attributes = self.attributes(&[], &["Label"]);
-        let contents = self.some(|case| case.leaf(site));
+        let contents = self.some(Self::leaf);
         Self::element(&name, &attributes, &contents)
     }
 
-    fn item_group(&mut self, in_target: bool) -> String {
-        let (item, metadatum) = if in_target {
-            (Site::TargetItem, Site::TargetMetadatum)
-        } else {
-            (Site::Item, Site::ItemMetadatum)
-        };
+    fn item_group(&mut self) -> String {
         let name = self.construct("ItemGroup");
         let attributes = self.attributes(&[], &["Label"]);
         let contents = self.some(|case| {
-            case.sites.insert(item);
             let name = case.free_name();
             let operation = *case
                 .rng
@@ -421,11 +413,8 @@ impl Case<'_> {
             let metadata = if operation == "Remove" || case.rng.below(2) == 0 {
                 String::new()
             } else {
-                case.some(|case| case.leaf(metadatum))
+                case.some(Self::leaf)
             };
-            if attributes.contains(" Link=") {
-                case.sites.insert(Site::AttributeMetadatum);
-            }
             Self::element(&name, &attributes, &metadata)
         });
         Self::element(&name, &attributes, &contents)
@@ -435,13 +424,12 @@ impl Case<'_> {
         let name = self.construct("ItemDefinitionGroup");
         let attributes = self.attributes(&[], &["Label"]);
         let contents = self.some(|case| {
-            case.sites.insert(Site::ItemDefinition);
             let name = case.free_name();
             let attributes = case.attributes(&[], ITEM_ATTRIBUTE_NAMES);
             let metadata = if case.rng.below(3) == 0 {
                 String::new()
             } else {
-                case.some(|case| case.leaf(Site::DefinitionMetadatum))
+                case.some(Self::leaf)
             };
             Self::element(&name, &attributes, &metadata)
         });
@@ -449,14 +437,12 @@ impl Case<'_> {
     }
 
     fn task(&mut self) -> String {
-        self.sites.insert(Site::Task);
         let name = self.free_name();
         let attributes = self.attributes(&["Text"], &["ContinueOnError", "Include", "Link"]);
         let outputs = if self.rng.below(2) == 0 {
             String::new()
         } else {
             self.some(|case| {
-                case.sites.insert(Site::Output);
                 let name = case.construct("Output");
                 let to = *case.rng.pick(&["PropertyName", "ItemName"]);
                 let attributes = case.attributes(&["TaskParameter", to], &[]);
@@ -467,22 +453,20 @@ impl Case<'_> {
     }
 
     fn target(&mut self) -> String {
-        self.sites.insert(Site::Target);
         let name = self.construct("Target");
         let attributes = self.attributes(
             &["Name"],
             &["Inputs", "DependsOnTargets", "BeforeTargets", "Label"],
         );
         let contents = self.some(|case| match case.rng.below(3) {
-            0 => case.property_group(true),
-            1 => case.item_group(true),
+            0 => case.property_group(),
+            1 => case.item_group(),
             _ => case.task(),
         });
         Self::element(&name, &attributes, &contents)
     }
 
     fn using_task(&mut self) -> String {
-        self.sites.insert(Site::UsingTask);
         let name = self.construct("UsingTask");
         let attributes =
             self.attributes(&["TaskName", "AssemblyFile", "TaskFactory"], &["Runtime"]);
@@ -500,13 +484,16 @@ impl Case<'_> {
     }
 
     fn extensions(&mut self) -> String {
-        self.sites.insert(Site::Extensions);
         let name = self.construct("ProjectExtensions");
+        // MSBuild reads nothing in it, so what is drawn there reaches neither
+        // side.
+        let reached = self.hostile.clone();
         let contents = match self.rng.below(3) {
             0 => self.contents(),
-            1 => self.item_group(false),
+            1 => self.item_group(),
             _ => self.target(),
         };
+        self.hostile = reached;
         Self::element(&name, "", &contents)
     }
 
@@ -526,8 +513,8 @@ impl Case<'_> {
     /// A group a project or a `<When>` may hold.
     fn group(&mut self, depth: usize) -> String {
         match self.rng.below(if depth < 2 { 6 } else { 5 }) {
-            0 | 1 => self.property_group(false),
-            2..=4 => self.item_group(false),
+            0 | 1 => self.property_group(),
+            2..=4 => self.item_group(),
             _ => self.choose(depth),
         }
     }
@@ -538,19 +525,23 @@ impl Case<'_> {
             1 => format!(" xmlns:m=\"{MSBUILD_NS}\""),
             _ => " xmlns:m=\"urn:m\"".to_owned(),
         };
-        let selections = if self.strays() {
-            self.attributes(&["DefaultTargets", "InitialTargets"], &[])
-                .replace(" xmlns", " other")
-        } else {
-            String::new()
-        };
-        let contents = self.some(|case| match case.rng.below(9) {
+        let mut selections = String::new();
+        for name in ["DefaultTargets", "InitialTargets"] {
+            if self.rng.below(8) == 0 {
+                let value = self.value(name);
+                selections.push_str(&format!(" {name}=\"{value}\""));
+            }
+        }
+        // MSBuild loads a project with one `ProjectExtensions` at the most.
+        let mut contents = self.some(|case| match case.rng.below(9) {
             0..=3 => case.group(0),
             4 | 5 => case.definition_group(),
-            6 => case.target(),
-            7 => case.using_task(),
-            _ => case.extensions(),
+            6 | 7 => case.target(),
+            _ => case.using_task(),
         });
+        if self.rng.below(8) == 0 {
+            contents.push_str(&self.extensions());
+        }
         format!("<Project{namespace}{selections}>{contents}</Project>")
     }
 }
@@ -567,11 +558,11 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
     let mut out = BTreeSet::new();
     let mut names = |what: &str, table: &BTreeMap<String, BTreeSet<PathBuf>>, read: &[String]| {
         for name in read {
-            let name = name.trim().to_ascii_lowercase();
+            let name = name.to_ascii_lowercase();
             // MSBuild decodes an escape in a target's name, and the record
             // holds it as written, which stands for any name.
             let escaped = || table.keys().any(|key| key.contains('%'));
-            if !name.is_empty() && !table.contains_key(&name) && !escaped() {
+            if !table.contains_key(&name) && !escaped() {
                 out.insert(format!("{what} {name:?}"));
             }
         }
@@ -627,6 +618,50 @@ fn missing(ours: &ForeignDefinitions, theirs: &OracleDefinitions) -> BTreeSet<St
     out
 }
 
+/// What a graded document may exercise, each read off MSBuild's own answer: a
+/// generator can write what MSBuild then refuses, or never reads.
+const REACHES: &[(&str, fn(&OracleDefinitions) -> bool)] = &[
+    ("property", |d| !d.properties.is_empty()),
+    ("build-time property", |d| {
+        !d.build_time_properties.is_empty()
+    }),
+    ("item", |d| !d.items.is_empty()),
+    ("item definition", |d| !d.item_definitions.is_empty()),
+    ("metadatum", |d| !d.metadata.is_empty()),
+    ("attribute metadatum", |d| !d.attribute_metadata.is_empty()),
+    ("target", |d| !d.targets.is_empty()),
+    ("output", |d| !d.outputs.is_empty()),
+    ("task registration", |d| !d.tasks.is_empty()),
+    ("target selection", |d| !d.selections.is_empty()),
+    ("condition", |d| d.conditioned),
+    ("expanding operation", |d| {
+        d.operations.iter().any(|t| expands(t))
+    }),
+    ("expanding metadatum", |d| {
+        d.metadata_texts.iter().any(|t| expands(t))
+    }),
+    ("expanding output", |d| d.outputs.iter().any(|t| expands(t))),
+    ("other expansion", |d| d.texts.iter().any(|t| expands(t))),
+    ("wildcard", |d| {
+        d.operations.iter().any(|t| t.contains(['*', '?']))
+    }),
+    ("blank target name", |d| {
+        d.targets.iter().any(|t| t.trim().is_empty())
+    }),
+    ("prefixed name", |d| {
+        d.item_definitions
+            .iter()
+            .chain(&d.metadata)
+            .any(|n| n.contains(':'))
+    }),
+    ("structural name", |d| {
+        [&d.properties, &d.items, &d.item_definitions, &d.metadata]
+            .into_iter()
+            .flatten()
+            .any(|n| STRUCTURAL.iter().any(|s| s.eq_ignore_ascii_case(n)))
+    }),
+];
+
 #[derive(Debug, Default)]
 struct Tally {
     cases: usize,
@@ -635,11 +670,9 @@ struct Tally {
     /// borzoi's parser refused a document MSBuild loads, which the walk then
     /// does not read (it hides content, which every reader declines on).
     unread: usize,
-    /// Documents graded, by the sites in them.
-    graded: BTreeMap<Site, usize>,
-    /// Graded documents whose texts expand, and whose texts do not: the record
-    /// is silent on the second kind in the ordinary case.
-    expanding: usize,
+    /// Documents graded, by what they reach ([`REACHES`]).
+    graded: BTreeMap<&'static str, usize>,
+    /// Graded documents the record says nothing expands in.
     literal: usize,
     /// Each document whose record lacks something, and what.
     wrong: Vec<(String, BTreeSet<String>)>,
@@ -662,13 +695,13 @@ fn sweep(rng: &mut SplitMix64, cases: usize) -> Tally {
             rng,
             texts: &texts,
             hostile: BTreeSet::new(),
-            sites: BTreeSet::new(),
             stray,
         };
         let source = case.project();
-        let (hostile, sites) = (case.hostile, case.sites);
-        let outcome = grade(&mut oracle, &source, &sites, &path, &mut tally);
-        census.reached(&hostile, outcome);
+        let hostile = case.hostile;
+        if let Some(outcome) = grade(&mut oracle, &source, &path, &mut tally) {
+            census.reached(&hostile, outcome);
+        }
     }
     assert_recorded(&tally);
     census.finish(
@@ -678,38 +711,37 @@ fn sweep(rng: &mut SplitMix64, cases: usize) -> Tally {
     tally
 }
 
-/// Grade `source`, written at `path`: the outcome, for the census.
+/// Grade `source`, written at `path`: the outcome, for the census, or `None`
+/// where a side refuses the document, so that the record is not graded.
 fn grade(
     oracle: &mut Oracle,
     source: &str,
-    sites: &BTreeSet<Site>,
     path: &Path,
     tally: &mut Tally,
-) -> &'static str {
+) -> Option<&'static str> {
     tally.cases += 1;
     let Some(theirs) = oracle.definitions(source, path) else {
         tally.msbuild_refused += 1;
-        return "msbuild-refuses";
+        return None;
     };
     let Some(ours) = document_definitions(source) else {
         tally.unread += 1;
-        return "decline";
+        return None;
     };
-    for site in sites {
-        *tally.graded.entry(*site).or_default() += 1;
+    for (what, reaches) in REACHES {
+        if reaches(&theirs) {
+            *tally.graded.entry(what).or_default() += 1;
+        }
     }
     if ours.expanding.is_empty() {
         tally.literal += 1;
-    } else {
-        tally.expanding += 1;
     }
     let missing = missing(&ours, &theirs);
     if missing.is_empty() {
-        "commit"
-    } else {
-        tally.wrong.push((source.to_owned(), missing));
-        "wrong"
+        return Some("commit");
     }
+    tally.wrong.push((source.to_owned(), missing));
+    Some("wrong")
 }
 
 /// Fail, showing the shortest few, if a record lacks what MSBuild reads.
@@ -731,19 +763,19 @@ fn assert_recorded(tally: &Tally) {
 }
 
 /// The generated documents at a fixed seed. The floors say the sweep grades
-/// every site, over documents that expand and documents that do not.
+/// everything it is for ([`REACHES`]), and that the record is not merely
+/// expanding everywhere.
 #[test]
 fn sweep_fixed_seed() {
     let mut rng = SplitMix64(0xdef1_4171_0125);
-    let tally = sweep(&mut rng, 4_000);
+    let tally = sweep(&mut rng, 6_000);
     eprintln!("definitions sweep: {tally:?}");
-    for site in SITES {
-        let graded = tally.graded.get(site).copied().unwrap_or(0);
-        assert!(graded >= tally.cases / 100, "{site:?}: {tally:?}");
+    for (what, _) in REACHES {
+        let graded = tally.graded.get(what).copied().unwrap_or(0);
+        assert!(graded >= 5, "{what}: {tally:?}");
     }
-    assert!(tally.msbuild_refused <= tally.cases * 3 / 5, "{tally:?}");
-    assert!(tally.expanding >= tally.cases / 20, "{tally:?}");
-    assert!(tally.literal >= tally.cases / 20, "{tally:?}");
+    assert!(tally.msbuild_refused <= tally.cases / 2, "{tally:?}");
+    assert!(tally.literal >= tally.cases / 10, "{tally:?}");
     assert!(tally.unread <= tally.cases / 100, "{tally:?}");
 }
 

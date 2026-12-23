@@ -713,6 +713,8 @@ impl Oracle {
             conditioned: resp["conditioned"]
                 .as_bool()
                 .expect("conditioned is a boolean"),
+            attribute_metadata: strings("attributeMetadata"),
+            outputs: strings("outputs"),
             operations: strings("operations"),
             metadata_texts: strings("metadataTexts"),
             texts: strings("texts"),
@@ -1375,6 +1377,11 @@ pub struct OracleDefinitions {
     pub selections: Vec<String>,
     /// Whether any element has a condition.
     pub conditioned: bool,
+    /// The metadata written as attributes, which are in `metadata` too.
+    pub attribute_metadata: Vec<String>,
+    /// What each task's output goes to, which `properties` or `items` holds
+    /// too.
+    pub outputs: Vec<String>,
     /// Each item's `Include`, `Exclude`, `Remove` and `Update`.
     pub operations: Vec<String>,
     /// Each metadatum's text.

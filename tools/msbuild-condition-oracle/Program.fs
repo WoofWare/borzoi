@@ -52,14 +52,16 @@
 ///     -> {"ok":true,"properties":[s, ..],"buildTimeProperties":[s, ..],
 ///         "items":[s, ..],"itemDefinitions":[s, ..],"metadata":[s, ..],
 ///         "targets":[s, ..],"tasks":[s, ..],"selections":[s, ..],
-///         "conditioned":b,"operations":[s, ..],"metadataTexts":[s, ..],
-///         "texts":[s, ..]}
+///         "attributeMetadata":[s, ..],"outputs":[s, ..],"conditioned":b,
+///         "operations":[s, ..],"metadataTexts":[s, ..],"texts":[s, ..]}
 ///      | {"ok":false}                           // MSBuild refuses to load it
 ///     Every definition MSBuild's parse of the document holds, by the name it
 ///     reads, whether any element has a condition, and every text it would
 ///     expand but the conditions, unexpanded, for `ForeignDefinitions` to be
-///     held to: `operations`, each item's `Include`, `Exclude`, `Remove` and
-///     `Update`; `metadataTexts`, each metadatum's; `texts`, the rest.
+///     held to. `attributeMetadata` names the metadata written as attributes,
+///     and `outputs` what each task's output goes to, again. `operations` is
+///     each item's `Include`, `Exclude`, `Remove` and `Update`;
+///     `metadataTexts`, each metadatum's; `texts`, the rest.
 ///
 ///   {"op":"itemsMeta","xml":s,"path":s,"itemType":s,"metadata":[name, ..]}
 ///     -> {"ok":true,"items":[{"identity":s,"escaped":s,"metadata":{name:value, ..}}, ..]}
@@ -606,6 +608,8 @@ let private respondDefinitions (root: JsonElement) : string =
         let targets = ResizeArray<string>()
         let tasks = ResizeArray<string>()
         let selections = ResizeArray<string>()
+        let attributeMetadata = ResizeArray<string>()
+        let outputs = ResizeArray<string>()
         let operations = ResizeArray<string>()
         let metadataTexts = ResizeArray<string>()
         let texts = ResizeArray<string>()
@@ -646,6 +650,7 @@ let private respondDefinitions (root: JsonElement) : string =
             | :? Microsoft.Build.Construction.ProjectItemDefinitionElement as e -> itemDefinitions.Add e.ItemType
             | :? Microsoft.Build.Construction.ProjectMetadataElement as e ->
                 metadata.Add e.Name
+                if e.ExpressedAsAttribute then attributeMetadata.Add e.Name
                 metadataTexts.Add e.Value
             | :? Microsoft.Build.Construction.ProjectTargetElement as e ->
                 targets.Add e.Name
@@ -674,7 +679,9 @@ let private respondDefinitions (root: JsonElement) : string =
                 texts.AddRange e.Parameters.Values
                 texts.Add e.ContinueOnError
             | :? Microsoft.Build.Construction.ProjectOutputElement as e ->
-                texts.Add e.TaskParameter
+                // What the output goes to is expanded as the target runs.
+                texts.AddRange [ e.TaskParameter; e.PropertyName; e.ItemType ]
+                outputs.AddRange [ e.PropertyName; e.ItemType ]
 
                 if e.IsOutputProperty then addProperty e e.PropertyName
                 if e.IsOutputItem then items.Add e.ItemType
@@ -698,6 +705,8 @@ let private respondDefinitions (root: JsonElement) : string =
                conditioned =
                 project.AllChildren
                 |> Seq.exists (fun e -> not (String.IsNullOrEmpty e.Condition))
+               attributeMetadata = written attributeMetadata
+               outputs = written outputs
                operations = written operations
                metadataTexts = written metadataTexts
                texts = written texts |}

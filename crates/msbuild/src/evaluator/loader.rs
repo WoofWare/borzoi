@@ -229,33 +229,44 @@ pub(super) fn first_repeat<K: Ord>(keys: &[K]) -> Option<(usize, usize)> {
 /// declarations included, read from the source (`roxmltree` checked it is
 /// well formed).
 pub(crate) fn attribute_names<'input>(node: Node<'_, 'input>) -> Vec<&'input str> {
+    attribute_sources(node)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// [`attribute_names`], each with its value as it stands in the source, between
+/// its quotes.
+pub(crate) fn attribute_sources<'input>(node: Node<'_, 'input>) -> Vec<(&'input str, &'input str)> {
     let source = node.document().input_text();
     let tag = &source[node.range().start + 1..];
     let mut at = qname(node).len();
     let bytes = tag.as_bytes();
-    let mut names = Vec::new();
+    let mut found = Vec::new();
     loop {
         while at < bytes.len() && bytes[at].is_ascii_whitespace() {
             at += 1;
         }
         if at >= bytes.len() || bytes[at] == b'/' || bytes[at] == b'>' {
-            return names;
+            return found;
         }
         let start = at;
         while at < bytes.len() && !bytes[at].is_ascii_whitespace() && bytes[at] != b'=' {
             at += 1;
         }
-        names.push(&tag[start..at]);
+        let name = &tag[start..at];
         while at < bytes.len() && bytes[at] != b'"' && bytes[at] != b'\'' {
             at += 1;
         }
         let Some(&quote) = bytes.get(at) else {
-            return names;
+            return found;
         };
         at += 1;
+        let open = at;
         while at < bytes.len() && bytes[at] != quote {
             at += 1;
         }
+        found.push((name, &tag[open..at]));
         at += 1;
     }
 }
