@@ -1601,12 +1601,14 @@ fn an_assembly_name_under_a_condition_on_a_relative_backslash_is_pinned() {
 }
 
 /// A `<When>` after one the walk cannot decide (MSBuild compares `É` and `Ê`
-/// as different; the walk does not model the fold) is decided with no file
-/// system, on `obj\$(N)`: MSBuild started in the project's folder, which
-/// holds `obj/`, takes it, and has `R` `taken` and the output named `Taken`.
-/// Read at `R` and through [`ParsedProject::target_name`], each pinned.
+/// as different; the walk does not model the fold) compares `obj\$(N)`:
+/// MSBuild started in the project's folder, which holds `obj/`, takes it, and
+/// has `R` `taken` and the output named `Taken`, while started in a folder
+/// holding no `obj` it does not. The walk decides that gate with no file
+/// system, which says nothing of where MSBuild starts, so it declines `R` and
+/// the name, served, supplied and pure alike.
 #[test]
-fn a_when_after_an_undecided_one_on_a_relative_backslash_is_pinned() {
+fn a_when_after_an_undecided_one_on_a_relative_backslash_declines() {
     let mut world = World::for_hand_written(5);
     the_first_when_is_undecided(&world);
     let xml = "<Project>\n  <PropertyGroup>\n    <N>obj</N>\n    <R>before</R>\n  \
@@ -1615,7 +1617,25 @@ fn a_when_after_an_undecided_one_on_a_relative_backslash_is_pinned() {
                <R>taken</R>\n        <AssemblyName>Taken</AssemblyName>\n      \
                </PropertyGroup>\n    </When>\n  </Choose>\n</Project>\n";
     for read in [Read::Property("R"), Read::TargetName] {
-        wrong_claims_in_project_full(&mut world, xml, read);
+        let point = Point {
+            source: Source::Literal,
+            site: Site::Condition,
+            xml: xml.to_owned(),
+            globals: Vec::new(),
+            project: world.fixture.root.join("proj-full").join("Demo.fsproj"),
+            starts: PROJECTS[0].1,
+            read,
+            value: "obj\\".to_owned(),
+            probes: Vec::new(),
+        };
+        let seen = check(&mut world, &point);
+        assert!(
+            seen.moved,
+            "{read:?}: MSBuild's answer moves: {:?}",
+            seen.theirs
+        );
+        assert!(!seen.served, "{read:?}: the served walk declines");
+        assert_eq!(seen.supplied, 0, "{read:?}: every supplied walk declines");
     }
 }
 
