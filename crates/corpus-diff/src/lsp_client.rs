@@ -38,7 +38,22 @@ pub struct LspClient {
 }
 
 /// What a request came back with: its `result`, or the error the server sent.
-pub type Answer = Result<Value, String>;
+pub type Answer = Result<Value, ServerError>;
+
+/// A protocol error the server answered a request with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerError {
+    /// The JSON-RPC error code.
+    pub code: i32,
+    /// The error's message, as the server wrote it.
+    pub message: String,
+}
+
+impl std::fmt::Display for ServerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
 
 impl LspClient {
     /// Start a server whose workspace is `workspace` (built by the caller's
@@ -119,8 +134,10 @@ impl LspClient {
                     id: rid,
                     response_result,
                 }) if rid == id => {
-                    return response_result
-                        .map_err(|error| format!("{}: {}", error.code, error.message));
+                    return response_result.map_err(|error| ServerError {
+                        code: error.code,
+                        message: error.message,
+                    });
                 }
                 Message::Response(_) | Message::Notification(_) | Message::Request(_) => {}
             }
