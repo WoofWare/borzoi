@@ -307,7 +307,7 @@ pub fn evaluate_with_exists(
     props: &PropertyMap,
     exists_dir: &std::path::Path,
 ) -> Outcome {
-    let observer = crate::observed::Observer::new();
+    let observer = crate::observed::Observer::new().started_in(exists_dir);
     let exists = |path: &str| crate::evaluator::condition_exists(&observer, path, exists_dir);
     let probes = crate::condition::Probes {
         exists: &exists,

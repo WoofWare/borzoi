@@ -95,10 +95,11 @@ pub enum UnixPathProbe<'a> {
     Directory(&'a str),
     /// `File.Exists || Directory.Exists` of this absolute path.
     FileOrDirectory(&'a str),
-    /// A directory named relative to the MSBuild process's working directory,
-    /// which nothing in the evaluation's inputs determines: `dotnet build` run
-    /// from two directories evaluates the same project two ways.
-    WorkingDirectory,
+    /// `Directory.Exists` of this segment, a directory named relative to the
+    /// MSBuild process's working directory: `dotnet build` run from two
+    /// directories evaluates the same project two ways. An evaluation asks it
+    /// in the folder the build is taken to start in ([`Observer::start`]).
+    WorkingDirectory(&'a str),
 }
 
 /// The probe that decides whether the fixup keeps `rewrite`.
@@ -132,7 +133,7 @@ pub fn unix_path_probe(rewrite: &str) -> UnixPathProbe<'_> {
         "." | ".." => UnixPathProbe::Exists,
         // `Path.Combine` returns a rooted second argument whole.
         segment if segment.starts_with('/') => UnixPathProbe::Directory(segment),
-        _ => UnixPathProbe::WorkingDirectory,
+        segment => UnixPathProbe::WorkingDirectory(segment),
     }
 }
 
@@ -145,16 +146,18 @@ pub(crate) enum Adjusted {
     /// MSBuild returns this rewrite.
     Rewritten(String),
     /// The answer turns on a directory named relative to the MSBuild
-    /// process's working directory.
+    /// process's working directory, and the evaluation asks no file system.
     WorkingDirectory,
-    /// The answer turns on a path under the root, and the evaluation asks no
-    /// file system.
+    /// The answer turns on a path the evaluation does not ask about: one
+    /// under the root where it asks no file system, or one relative to a
+    /// working directory its observer names none of ([`Observer::start`]).
     Unasked,
 }
 
 /// What MSBuild's fixup makes of `escaped`, one piece of an expansion or a
-/// whole expanded value, asking the file system through `observer` where the
-/// probe names an absolute path (`None` asks nothing).
+/// whole expanded value, asking the file system through `observer` (`None`
+/// asks nothing): an absolute probe where it names it, and a relative one in
+/// the folder the build is taken to start in ([`Observer::start`]).
 pub(crate) fn adjust(escaped: &str, observer: Option<&Observer>) -> Adjusted {
     let Some(rewrite) = worlds(escaped) else {
         return Adjusted::Unchanged;
@@ -174,7 +177,12 @@ pub(crate) fn adjust(escaped: &str, observer: Option<&Observer>) -> Adjusted {
         UnixPathProbe::FileOrDirectory(path) => {
             observer.map(|observer| dotnet_io::file_or_directory_exists(observer, Path::new(path)))
         }
-        UnixPathProbe::WorkingDirectory => return Adjusted::WorkingDirectory,
+        UnixPathProbe::WorkingDirectory(segment) => match observer {
+            None => return Adjusted::WorkingDirectory,
+            Some(observer) => observer
+                .start()
+                .map(|start| dotnet_io::directory_exists(observer, &start.join(segment))),
+        },
     };
     match rewrites {
         Some(true) => Adjusted::Rewritten(rewrite),
@@ -319,7 +327,7 @@ mod tests {
                 UnixPathProbe::Absent => 1,
                 UnixPathProbe::Directory(_) => 2,
                 UnixPathProbe::FileOrDirectory(_) => 3,
-                UnixPathProbe::WorkingDirectory => 4,
+                UnixPathProbe::WorkingDirectory(_) => 4,
             }] += 1;
             for (cwd_holds, root_holds) in
                 [(false, false), (false, true), (true, false), (true, true)]
@@ -353,7 +361,7 @@ mod tests {
                         assert_eq!(asked_any, [path], "{value:?}");
                         root_holds
                     }
-                    UnixPathProbe::WorkingDirectory => cwd_holds,
+                    UnixPathProbe::WorkingDirectory(_) => cwd_holds,
                 };
                 assert_eq!(
                     ours, reference,
@@ -377,8 +385,9 @@ mod tests {
         assert_eq!(convert_to_unix_slashes("a\\"), "a/");
     }
 
-    /// [`adjust`] asks the file system only about an absolute first segment,
-    /// and answers each probe's question as its outcome says.
+    /// [`adjust`] asks the file system about an absolute first segment, and
+    /// about a relative one in the folder its observer starts in, and
+    /// answers each probe's question as its outcome says.
     #[test]
     #[cfg(not(windows))]
     fn adjust_answers_each_probe() {
@@ -402,8 +411,19 @@ mod tests {
         assert_eq!(ask("\\borzoi-missing"), Adjusted::Unchanged);
         // `.` and `..` are directories wherever MSBuild runs.
         assert_eq!(ask("..\\a"), Adjusted::Rewritten("../a".to_string()));
-        // Under the working directory: not this evaluation's to decide.
-        assert_eq!(ask("seg\\a"), Adjusted::WorkingDirectory);
+        // Under the working directory, with none named: unasked.
+        assert_eq!(ask("seg\\a"), Adjusted::Unasked);
+        // Asked in the folder the build starts in.
+        std::fs::create_dir(dir.path().join("seg")).unwrap();
+        let started = Observer::new().started_in(Path::new(root));
+        assert_eq!(
+            adjust("seg\\a", Some(&started)),
+            Adjusted::Rewritten("seg/a".to_string())
+        );
+        assert_eq!(adjust("obj\\a", Some(&started)), Adjusted::Unchanged);
+        // A relative start names no folder of the build's.
+        let relative = Observer::new().started_in(Path::new("seg"));
+        assert_eq!(adjust("seg\\a", Some(&relative)), Adjusted::Unasked);
         // Ineligible: no backslash, a network prefix, an escaped backslash.
         assert_eq!(ask("seg/a"), Adjusted::Unchanged);
         assert_eq!(ask("\\\\srv\\a"), Adjusted::Unchanged);

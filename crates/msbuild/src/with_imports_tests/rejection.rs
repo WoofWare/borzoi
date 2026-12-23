@@ -1316,9 +1316,9 @@ fn a_file_msbuild_refuses_at_load_time_rejects_where_it_is_imported() {
         &[("proj/sub/refused.props", refused)],
     );
     assert_rejected(&parse_file(&project_path), &["Before", "After"]);
-    // Imported through a path the walk does not name for certain: whether the
-    // `..` pops `sub\x` whole depends on MSBuild's working directory (#903), so
-    // MSBuild may load another file.
+    // Imported through a path whose `..` pops `sub\x` whole or `x` alone as
+    // MSBuild's working directory holds `sub` or not (#903). A build started in
+    // the project's folder, which holds `sub`, opens `proj/refused.props`.
     let tmp = TempDir::new().unwrap();
     let project_path = project(
         &tmp,
@@ -1328,7 +1328,7 @@ fn a_file_msbuild_refuses_at_load_time_rejects_where_it_is_imported() {
             ("proj/sub/refused.props", refused),
         ],
     );
-    assert_withdrawn(&parse_file(&project_path), &["Before", "After"]);
+    assert_rejected(&parse_file(&project_path), &["Before", "After"]);
 }
 
 #[test]

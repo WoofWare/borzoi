@@ -223,3 +223,181 @@ fn a_when_after_an_undecided_one_on_a_relative_backslash_leaves_the_references_u
         result.project_references()
     );
 }
+
+/// #993's third row: a relative `obj\` in project text, compared in a
+/// condition. A build started in the project's folder, which holds `obj/`,
+/// stores `obj/` and takes the condition; the walk asks there.
+const COMPARED: &str = "<Project><PropertyGroup><P>obj\\</P><R>FALSE</R>\
+     <R Condition=\"'$(P)'=='obj/'\">TRUE</R></PropertyGroup></Project>";
+
+/// `P` and `R` of [`COMPARED`] in `proj/`, which holds `obj/` when `obj` is
+/// set, and the evaluation.
+fn compared(obj: bool) -> (TempDir, PathBuf, ParsedProject) {
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let project = write_at(&root, "proj/App.proj", COMPARED);
+    if obj {
+        std::fs::create_dir_all(root.join("proj/obj")).unwrap();
+    }
+    let result = parse(&project, COMPARED);
+    (tmp, root, result)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relative_backslash_is_looked_for_in_the_project_s_folder() {
+    let (_tmp, _, result) = compared(true);
+    assert_eq!(result.property("P"), PropertyRead::Value("obj/".to_owned()));
+    assert_eq!(result.property("R"), PropertyRead::Value("TRUE".to_owned()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relative_backslash_with_no_such_folder_is_kept_until_the_folder_appears() {
+    let (_tmp, root, result) = compared(false);
+    assert_eq!(
+        result.property("P"),
+        PropertyRead::Value("obj\\".to_owned())
+    );
+    assert_eq!(
+        result.property("R"),
+        PropertyRead::Value("FALSE".to_owned())
+    );
+    assert!(result.read_set.first_stale().is_none());
+    // The sweep's own rules create a file where a folder is missing, which
+    // would not move the value: its extra perturbation creates the folder.
+    let project = root.join("proj/App.proj");
+    let creates_obj = crate::observed::soundness::Perturbation {
+        why: Why::Extra,
+        edits: vec![crate::observed::soundness::Edit::Write(
+            root.join("proj/obj/created"),
+            Vec::new(),
+        )],
+    };
+    let tally = sweep(
+        &root,
+        &|| started_in(&project, COMPARED, &HashMap::new(), None),
+        &[creates_obj],
+    );
+    assert!(tally.moved(Why::Extra) > 0, "{tally:?}");
+    std::fs::create_dir_all(root.join("proj/obj")).unwrap();
+    assert!(
+        result.read_set.first_stale().is_some(),
+        "creating `obj/` beside the project moves the evaluation"
+    );
+}
+
+/// A global's relative `\`, which MSBuild stores unadjusted and adjusts where
+/// it is read, is asked in the project's folder too.
+#[cfg(unix)]
+#[test]
+fn a_global_s_relative_backslash_is_looked_for_in_the_project_s_folder() {
+    const READ: &str = "<Project><PropertyGroup><Seen>$(G)</Seen></PropertyGroup></Project>";
+    for (obj, expected) in [(true, "obj/x"), (false, "obj\\x")] {
+        let tmp = TempDir::new().unwrap();
+        let root = canon(tmp.path());
+        let project = write_at(&root, "proj/App.proj", READ);
+        if obj {
+            std::fs::create_dir_all(root.join("proj/obj")).unwrap();
+        }
+        let result = parse_with_extras(
+            &project,
+            READ,
+            HashMap::from([("G".to_owned(), "obj\\x".to_owned())]),
+        );
+        assert_eq!(
+            result.property("Seen"),
+            PropertyRead::Value(expected.to_owned()),
+            "obj/ beside the project: {obj}"
+        );
+    }
+}
+
+/// What a condition decided with no file system decides
+/// ([`crate::condition::decide_without`]) is also its value in a build
+/// started in a folder holding neither `obj` nor `seg`, either, or both: S3's
+/// declines and this stage's answers agree wherever both answer. Over every
+/// comparison of the operands below, and every conjunction and disjunction of
+/// two.
+#[cfg(unix)]
+#[test]
+fn a_condition_decided_with_no_file_system_holds_in_every_start() {
+    use crate::condition::{Decision, Outcome, Probes, Site, decide_without, evaluate_at};
+    let lhs = [
+        "obj\\$(N)",
+        "seg\\$(S)",
+        "$(N)\\x",
+        "$(S)\\$(N)",
+        "obj\\x",
+        "obj",
+    ];
+    let rhs = [
+        "obj/obj", "obj\\obj", "seg/seg", "seg\\seg", "obj/x", "obj\\x", "seg/obj",
+    ];
+    let mut atoms = Vec::new();
+    for l in lhs {
+        for r in rhs {
+            for op in ["==", "!="] {
+                atoms.push(format!("'{l}' {op} '{r}'"));
+            }
+        }
+    }
+    let mut conditions = atoms.clone();
+    for a in &atoms {
+        for b in &atoms {
+            for join in ["And", "Or"] {
+                conditions.push(format!("{a} {join} {b}"));
+            }
+        }
+    }
+    let mut props = crate::properties::PropertyMap::new();
+    let written = |value: &str| crate::properties::escaping::Escaped::from_xml(value.to_owned());
+    props.insert_expanded("N", written("obj"));
+    props.insert_expanded("S", written("seg"));
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path());
+    let starts: Vec<PathBuf> = [&[][..], &["obj"], &["seg"], &["obj", "seg"]]
+        .iter()
+        .enumerate()
+        .map(|(i, held)| {
+            let dir = root.join(format!("start{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in *held {
+                std::fs::create_dir_all(dir.join(name)).unwrap();
+            }
+            dir
+        })
+        .collect();
+    let (mut decided, mut moved) = (0usize, 0usize);
+    for condition in &conditions {
+        let answers: Vec<Outcome> = starts
+            .iter()
+            .map(|start| {
+                let observer = crate::observed::Observer::new().started_in(start);
+                let exists =
+                    |path: &str| crate::evaluator::condition_exists(&observer, path, start);
+                let probes = Probes {
+                    exists: &exists,
+                    observer: &observer,
+                };
+                evaluate_at(condition, &props, Some(probes), Site::PropertyPass).outcome
+            })
+            .collect();
+        moved += usize::from(answers.iter().any(|answer| *answer != answers[0]));
+        if let Decision::Decided(value) =
+            decide_without(condition, &props, None, Site::PropertyPass, &|_| false)
+        {
+            decided += 1;
+            let expected = if value { Outcome::True } else { Outcome::False };
+            assert!(
+                answers.iter().all(|answer| *answer == expected),
+                "{condition}: decided {value} with no file system, but {answers:?} by start"
+            );
+        }
+    }
+    assert!(
+        decided > 0 && moved > 0 && decided < conditions.len(),
+        "{decided} of {} decided, {moved} moved",
+        conditions.len()
+    );
+}
