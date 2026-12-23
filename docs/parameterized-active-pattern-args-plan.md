@@ -1,9 +1,8 @@
 # Shape-aware resolution of active-pattern arguments in pattern position
 
-> **Status:** Stages 1, 2, 3a, 3b and 3c delivered. What remains is the
-> *assembly auto-open* path: an `[<AutoOpen>]` module's recognizers reached
-> through an assembly-level AutoOpen enter no pattern scope, so their heads
-> decline and their arguments bind. Also open: an eta-reduced partial definition
+> **Status:** Stages 1, 2, 3a, 3b and 3c delivered, and the *assembly
+> auto-open* path (#108): a recognizer reached through an assembly-level
+> AutoOpen enters pattern scope with its shape. Still open: an eta-reduced partial definition
 > (`let (|DivBy|_|) d = mk d`), whose written parameter count is lower than the
 > type's, so `DivBy a b` splits at the written count. Closes the pre-existing
 > limitation documented at `crates/sema/src/resolve/types.rs:286-295` (the
@@ -436,9 +435,10 @@ first, shrinking the unknown-shape residue, and only the remainder is declined.
   from `f (a, b)`, which is why the projector blanks it and why an IL-derived
   arity would have been a wrong commit. Attached to the fold's `opened_case`
   entries, so a partial recognizer splits too.
-  **Not yet**: a recognizer reached through an `[<AutoOpen>]` module arrives by
-  the auto-open path, which carries no `ap_shape`, so its arguments still
-  fabricate binders.
+  A recognizer reached with no source `open`, through an assembly-level
+  AutoOpen, takes its shape from the same fold surfaces in the implicit seed
+  (#108), withheld where another implicit surface could be ordered against
+  it.
 - **3c — decline the residue (delivered, #109).** An applied single-segment
   head whose arguments cannot be split declines every name under it, through
   the undecided-binder path (`mark_undecided_pattern_args`): each becomes an
