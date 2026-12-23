@@ -4573,11 +4573,11 @@ impl<'a> Resolver<'a> {
                         self.suppress_member_emit(type_key);
                         continue;
                     };
+                    // One under the head is an argument's (`M private a`).
                     let restricted = node_has_access_modifier(Some(mm.syntax()))
                         || mm
                             .binding()
-                            .is_some_and(|b| node_has_access_modifier(Some(b.syntax())))
-                        || node_has_access_modifier(Some(head.syntax()));
+                            .is_some_and(|b| node_has_access_modifier(Some(b.syntax())));
                     let idents: Vec<SyntaxToken> = match head.head() {
                         Some(h) => h.idents().collect(),
                         None => Vec::new(),
@@ -4618,9 +4618,9 @@ impl<'a> Resolver<'a> {
                     // read) — scan both accessors too.
                     let restricted = node_has_access_modifier(Some(g.syntax()))
                         || g.getter()
-                            .is_some_and(|a| node_has_access_modifier(Some(a.syntax())))
+                            .is_some_and(|a| accessor_has_access_modifier(a.syntax()))
                         || g.setter()
-                            .is_some_and(|a| node_has_access_modifier(Some(a.syntax())));
+                            .is_some_and(|a| accessor_has_access_modifier(a.syntax()));
                     let emit_eligible = g.is_static() && !restricted;
                     self.insert_member(type_key, name_tok, emit_eligible, visible_from);
                 }
@@ -4718,6 +4718,16 @@ impl<'a> Resolver<'a> {
             .or_default()
             .emit_suppressed = true;
     }
+}
+
+/// Whether the accessor `node` carries an access modifier of its own, one
+/// before its `get` or `set`. One after it is an argument's (`with set private
+/// v = …`).
+fn accessor_has_access_modifier(node: &borzoi_cst::syntax::SyntaxNode) -> bool {
+    node.children_with_tokens()
+        .filter_map(|el| el.into_token())
+        .take_while(|t| !matches!(t.kind(), SyntaxKind::GET_TOK | SyntaxKind::SET_TOK))
+        .any(|t| t.kind() == SyntaxKind::ACCESS_TOK)
 }
 
 /// Whether `node` carries a direct access-modifier token

@@ -2068,11 +2068,10 @@ fn fcs_syn_long_ident(v: &Value) -> Vec<String> {
 /// The scrutinee of the match FCS makes of a parameter `p as (+)`: the
 /// operator's name as the pattern has it, which is as the source spells it.
 /// FCS reads the scrutinee off the pattern's identifier, whose text is the
-/// compiled name (`op_Addition`), and leaves the spelling behind. Any other
-/// scrutinee is returned as it is.
+/// compiled name (`op_Addition`), and leaves the spelling behind. The scrutinee
+/// of any other parameter is returned as it is.
 fn as_spelled(scrutinee: NormalisedExpr, clauses: &[NormalisedMatchClause]) -> NormalisedExpr {
-    if let NormalisedExpr::Ident(compiled) = &scrutinee
-        && compiled.starts_with("op_")
+    if let NormalisedExpr::Ident(_) = &scrutinee
         && let [clause] = clauses
         && let NormalisedPat::As { rhs, .. } = &clause.pat
         && let NormalisedPat::Named(name) = rhs.under_access()
@@ -2917,14 +2916,17 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
                 .as_array()
                 .expect("SynExpr.Match clauses field must be a JSON array");
             let clauses: Vec<_> = clause_list.iter().map(fcs_match_clause).collect();
+            let mut scrutinee = fcs_expr(&f[1]);
+            // The debug point of the match FCS makes of a parameter; a source
+            // one's is its range (`DebugPointAtBinding.Yes`).
+            if case_name(&f[0]) == "NoneAtInvisible" {
+                scrutinee = as_spelled(scrutinee, &clauses);
+            }
             NormalisedExpr::Match {
                 // Canonicalise the scrutinee's generated `_arg<N>` index (see
                 // `super::canonicalise_scrutinee`); the our-side projector does
                 // the same at its `Match` construction.
-                scrutinee: Box::new(super::canonicalise_scrutinee(as_spelled(
-                    fcs_expr(&f[1]),
-                    &clauses,
-                ))),
+                scrutinee: Box::new(super::canonicalise_scrutinee(scrutinee)),
                 clauses,
             }
         }
