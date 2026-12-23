@@ -3730,8 +3730,8 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationF
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceAndModule01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceAndModule02.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceAndModule02.fsi	signature file
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceCollision01.fs	namespace: sections that clash
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceModuleCollision01.fs	namespace: sections that clash
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceCollision01.fs	kept=2 dropped=0
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceModuleCollision01.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NoNamespaceModuleDec01a.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NoNamespaceModuleDec01b.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NoNamespaceModuleDec02a.fs	kept=1 dropped=0
@@ -5185,7 +5185,7 @@ tests/fsharp/typecheck/sigs/neg107-pre.fsx	kept=4 dropped=0
 tests/fsharp/typecheck/sigs/neg107.fsx	kept=13 dropped=9
 tests/fsharp/typecheck/sigs/neg108.fs	kept=2 dropped=0
 tests/fsharp/typecheck/sigs/neg109.fs	kept=0 dropped=2
-tests/fsharp/typecheck/sigs/neg10_a.fs	namespace: sections that clash
+tests/fsharp/typecheck/sigs/neg10_a.fs	kept=2 dropped=0
 tests/fsharp/typecheck/sigs/neg11.fs	kept=0 dropped=1
 tests/fsharp/typecheck/sigs/neg110.fs	kept=0 dropped=2
 tests/fsharp/typecheck/sigs/neg111.fs	kept=2 dropped=1

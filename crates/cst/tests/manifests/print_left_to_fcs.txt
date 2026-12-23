@@ -321,26 +321,26 @@ RenamesSeveralValues @ 7.0	text=accepted; ours=declined(let: an attribute that m
 RenamesSeveralValues @ 8.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
 RenamesSeveralValues @ 9.0	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
 RenamesSeveralValues @ preview	text=FS0755; ours=declined(let: an attribute that may be CompiledName on a pattern of several values)
-SectionsClash @ 10.0	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 11.0	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 4.6	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 4.7	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 5.0	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 6.0	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 7.0	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 8.0	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ 9.0	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsClash @ preview	text=FS0249; ours=declined(namespace: sections that clash)
-SectionsMayClash @ 10.0	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 11.0	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 4.6	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 4.7	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 5.0	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 6.0	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 7.0	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 8.0	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ 9.0	text=accepted; ours=declined(namespace: sections that may clash)
-SectionsMayClash @ preview	text=accepted; ours=declined(namespace: sections that may clash)
+SectionsClash @ 10.0	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 11.0	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 4.6	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 4.7	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 5.0	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 6.0	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 7.0	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 8.0	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ 9.0	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsClash @ preview	text=FS0249; ours=built; printing=FS0249, reads back
+SectionsMayClash @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+SectionsMayClash @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+SectionsMayClash @ preview	text=accepted; ours=built; printing=accepted, reads back
 SidesBindDifferently at LetBang @ 10.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
 SidesBindDifferently at LetBang @ 11.0	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
 SidesBindDifferently at LetBang @ 4.6	text=FS0018; ours=declined(an or-pattern whose sides bind different names)
@@ -1491,56 +1491,56 @@ issue 1658: Obsolete on a recursive _ @ 7.0	text=accepted; ours=declined(module:
 issue 1658: Obsolete on a recursive _ @ 8.0	text=accepted; ours=declined(module: a value that may claim another's name)
 issue 1658: Obsolete on a recursive _ @ 9.0	text=accepted; ours=declined(module: a value that may claim another's name)
 issue 1658: Obsolete on a recursive _ @ preview	text=accepted; ours=declined(module: a value that may claim another's name)
-issue 1675 2: a ModuleSuffix module in another section @ 10.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 11.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 4.6	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 4.7	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 5.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 6.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 7.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 8.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ 9.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 2: a ModuleSuffix module in another section @ preview	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 10.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 11.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 4.6	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 4.7	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 5.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 6.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 7.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 8.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ 9.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675 3: Obsolete on a type in another section @ preview	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 10.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 11.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 4.6	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 4.7	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 5.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 6.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 7.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 8.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ 9.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after a namespace of its name @ preview	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 10.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 11.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 4.6	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 4.7	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 5.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 6.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 7.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 8.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ 9.0	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type after its name, in sections @ preview	text=accepted; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 10.0	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 11.0	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 4.6	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 4.7	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 5.0	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 6.0	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 7.0	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 8.0	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ 9.0	text=FS0037; ours=declined(namespace: sections that may clash)
-issue 1675: a CompiledName type before its name, in sections @ preview	text=FS0037; ours=declined(namespace: sections that may clash)
+issue 1675 2: a ModuleSuffix module in another section @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1675 2: a ModuleSuffix module in another section @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 2: a ModuleSuffix module in another section @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1675 3: Obsolete on a type in another section @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675 3: Obsolete on a type in another section @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1675: a CompiledName type after a namespace of its name @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after a namespace of its name @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+issue 1675: a CompiledName type after its name, in sections @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type after its name, in sections @ preview	text=accepted; ours=built; printing=accepted, reads back
+issue 1675: a CompiledName type before its name, in sections @ 10.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 11.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 4.6	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 4.7	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 5.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 6.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 7.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 8.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ 9.0	text=FS0037; ours=built; printing=FS0037, reads back
+issue 1675: a CompiledName type before its name, in sections @ preview	text=FS0037; ours=built; printing=FS0037, reads back
 local: a recursive mutable @ 10.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
 local: a recursive mutable @ 11.0	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)
 local: a recursive mutable @ 4.6	text=FS0874; ours=declined(local binding: a group F# refuses in an expression)

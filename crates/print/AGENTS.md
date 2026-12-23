@@ -66,13 +66,7 @@ whole tree at every version, from exhaustive tables of keywords, short
 operator spellings, computation-expression statements nested in each
 other, and pairs of declarations in one list (`print_roundtrip::duplicates`,
 which holds the tree to the checker's FS0037 refusals, with lists drawn over
-names that are each other's derived spellings), namespace sections of one
-file that clash with each other (`print_roundtrip::sections`, which holds a
-transcription of how FCS folds a file's sections together to the checker's
-FS0247 to FS0250, FS3889 and FS0037 over a table of two and three sections,
-at every version, and the tree's refusals to FCS's beside it: the tree
-builds no file of the table FCS refuses, and the ones it refuses that FCS
-accepts, each for an attribute it cannot resolve, are pinned), patterns that
+names that are each other's derived spellings), patterns that
 bind one name
 twice or hold an or-pattern whose sides bind different names
 (`print_roundtrip::binds_once`, which holds the tree's refusals to a
@@ -164,10 +158,9 @@ needs does not grow with the pattern's depth. A walk's frames and the
 printer's shrink differently under optimisation, so after a change to a walk
 over a pattern run the group in both builds:
 `nix develop -c cargo test -p borzoi-print --test all stack_bound::` and the
-same with `--release`. `section_depth` holds the check across a file's
-namespace sections (`Sections::new`) to a stack that a byte a segment of a
-namespace's path would overflow: a path is a list, which the printer writes
-in a loop, so the check keeps the namespaces it has seen in a list too.
+same with `--release`. A file's namespace sections (`Sections::new`) are any
+list of them: whether two clash (FS0247 to FS0250, FS3889, FS0037) is the
+compiler's to report, and `print_roundtrip::left_to_fcs` pins that it does.
 
 ## Working here
 
