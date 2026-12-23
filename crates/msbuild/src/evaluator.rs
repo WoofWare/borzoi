@@ -60,6 +60,7 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 
 use crate::document::attribute;
+use crate::{HiddenContent, HidingConstruct};
 
 use super::condition;
 use super::diagnostic::{
@@ -194,15 +195,12 @@ fn pure_walk<'r>(
     // the Compile set uncertain, since the SDK's (possibly default-item)
     // contributions never ran.
     if let Some(sdk) = attribute(root, "Sdk").as_deref() {
-        state.push(
-            DiagnosticKind::SdkResolverAbsent {
-                name: sdk.to_string(),
-            },
-            root.range(),
-        );
-        state.mark_structural_skip(
+        state.report_structural_skip(
             StructuralCompileItemUncertainty::ProjectSdkUnsupported {
                 sdk: sdk.to_string(),
+            },
+            DiagnosticKind::SdkResolverAbsent {
+                name: sdk.to_string(),
             },
             root.range(),
         );
@@ -561,21 +559,18 @@ fn resolve_project_sdk(root: Node<'_, '_>, state: &mut State<'_>) -> Option<SdkP
     let sdk = attribute(root, "Sdk")?;
     let sdk: &str = &sdk;
     let Some(resolver) = state.sdk_resolver else {
-        state.push(
-            DiagnosticKind::SdkResolverAbsent {
-                name: sdk.to_string(),
-            },
-            root.range(),
-        );
         // The SDK couldn't be evaluated (no resolver — e.g. the LSP found no
         // `dotnet`), so its default-item machinery never ran. Our Compile list
         // is then a *subset* (the body's explicit items only); for a project
         // relying on default items it's incomplete, so the Compile set is
         // untrustworthy. (Cross-assembly resolution needs the SDK packs anyway,
         // which are equally absent.)
-        state.mark_structural_skip(
+        state.report_structural_skip(
             StructuralCompileItemUncertainty::ProjectSdkUnsupported {
                 sdk: sdk.to_string(),
+            },
+            DiagnosticKind::SdkResolverAbsent {
+                name: sdk.to_string(),
             },
             root.range(),
         );
@@ -1369,6 +1364,9 @@ struct State<'r> {
     /// `Some` carries what made it so (the first such construct), which is
     /// how a user learns why a name that reads as unset might not be.
     walk_opaque: Option<OpacityCause>,
+    /// The construct [`Self::walk_opaque`] is about, with its span and origin as
+    /// a diagnostic's.
+    walk_opaque_at: Option<(HidingConstruct, Range<usize>, DiagnosticOrigin)>,
     /// The first construct that may make MSBuild reject the whole project
     /// ([`rejection`]); [`Self::into_project`] withdraws what the walk publishes
     /// when it is set.
@@ -1992,6 +1990,7 @@ impl<'r> State<'r> {
             using_task_names: Vec::new(),
             env_property_names,
             walk_opaque: None,
+            walk_opaque_at: None,
             rejection: None,
             noted_sites: Vec::new(),
             second_walk: false,
@@ -2389,7 +2388,13 @@ impl<'r> State<'r> {
         let hidden_content = self
             .walk_opaque
             .as_ref()
-            .map(crate::UntrustedCause::of_opacity);
+            .zip(self.walk_opaque_at.clone())
+            .map(|(cause, (construct, span, origin))| HiddenContent {
+                cause: crate::UntrustedCause::of_opacity(cause),
+                construct,
+                span,
+                origin,
+            });
         let State {
             lookup,
             protected: _,
@@ -2496,6 +2501,7 @@ impl<'r> State<'r> {
                 using_task_names: _,
             env_property_names: _,
             walk_opaque: _,
+            walk_opaque_at: _,
             rejection,
             noted_sites: _,
             second_walk: _,
@@ -2598,8 +2604,11 @@ impl<'r> State<'r> {
                 origin,
             });
             project_references_uncertain = true;
-            hidden_content.get_or_insert_with(|| {
-                crate::UntrustedCause::Rejected(Box::new(rejection.clone()))
+            hidden_content.get_or_insert_with(|| HiddenContent {
+                cause: crate::UntrustedCause::Rejected(Box::new(rejection.clone())),
+                construct: HidingConstruct::Reported(rejection.diagnostic_kind()),
+                span: rejection.span.clone(),
+                origin: rejection.origin.clone(),
             });
         }
         let is_partial = !diagnostics.is_empty();
@@ -2756,11 +2765,12 @@ impl<'r> State<'r> {
 
     /// Mark the package/framework-reference set untrustworthy because a
     /// structural construct that can carry dependency items was skipped, and
-    /// latch opacity. Only [`Self::mark_structural_skip`] calls it, so the
+    /// latch opacity. Only [`Self::skip_structurally`] calls it, so the
     /// Compile set and the reference list are withdrawn with it.
     fn mark_package_structural_skip(
         &mut self,
         kind: StructuralPackageReferenceUncertainty,
+        construct: HidingConstruct,
         span: Range<usize>,
     ) {
         self.package_references_uncertain = true;
@@ -2771,6 +2781,7 @@ impl<'r> State<'r> {
         // writes are enumerated per name instead.
         self.latch_walk_opaque(
             OpacityCause::Unentered(format!("{kind:?}").into()),
+            construct,
             span.clone(),
         );
         self.record_package_reference_uncertainty(
@@ -2792,6 +2803,30 @@ impl<'r> State<'r> {
     /// contribute to no *static* set, matching MSBuild's static item
     /// evaluation.)
     fn mark_structural_skip(&mut self, kind: StructuralCompileItemUncertainty, span: Range<usize>) {
+        let construct = HidingConstruct::Skipped(kind.clone());
+        self.skip_structurally(kind, construct, span);
+    }
+
+    /// [`Self::mark_structural_skip`] of a construct that `report` is the
+    /// diagnostic of, which it pushes.
+    fn report_structural_skip(
+        &mut self,
+        kind: StructuralCompileItemUncertainty,
+        report: DiagnosticKind,
+        span: Range<usize>,
+    ) {
+        self.push(report.clone(), span.clone());
+        self.skip_structurally(kind, HidingConstruct::Reported(report), span);
+    }
+
+    /// [`Self::mark_structural_skip`], `construct` being the skipped one as
+    /// [`HiddenContent`] describes it.
+    fn skip_structurally(
+        &mut self,
+        kind: StructuralCompileItemUncertainty,
+        construct: HidingConstruct,
+        span: Range<usize>,
+    ) {
         // The un-descended `<Choose>` is not content the walk failed to
         // enter: its branches are scanned for reference operations instead
         // ([`item_pass::UndecidedChooseItems`]), and a malformed one, which
@@ -2806,6 +2841,7 @@ impl<'r> State<'r> {
         self.items_uncertain = true;
         self.mark_package_structural_skip(
             package_structural_uncertainty_from_compile(&kind),
+            construct,
             span.clone(),
         );
         self.record_compile_item_uncertainty(
@@ -2868,6 +2904,7 @@ impl<'r> State<'r> {
         if is_structural_compile_risk(&kind) {
             self.latch_walk_opaque(
                 OpacityCause::Unentered(format!("{kind:?}").into()),
+                HidingConstruct::Reported(kind.clone()),
                 span.clone(),
             );
         }
@@ -3226,19 +3263,26 @@ impl<'r> State<'r> {
     /// The first latch also withdraws the define set, in an SDK file as
     /// anywhere, recording the construct at `span` as the cause
     /// ([`DefineConstantsUncertaintyCauseKind::HiddenContent`] says why).
-    fn latch_walk_opaque(&mut self, cause: OpacityCause, span: Range<usize>) {
+    fn latch_walk_opaque(
+        &mut self,
+        cause: OpacityCause,
+        construct: HidingConstruct,
+        span: Range<usize>,
+    ) {
         self.lookup
             .go_stale(&std::sync::Arc::new(cause.clone()), &self.reserved);
         if self.walk_opaque.is_none() {
             self.define_constants_uncertain = true;
+            let (span, origin) = (self.effective_span(span), self.current_origin());
             self.define_constants_uncertainties
                 .push(DefineConstantsUncertaintyCause {
                     kind: DefineConstantsUncertaintyCauseKind::HiddenContent(
                         crate::UntrustedCause::of_opacity(&cause),
                     ),
-                    span: self.effective_span(span),
-                    origin: self.current_origin(),
+                    span: span.clone(),
+                    origin: origin.clone(),
                 });
+            self.walk_opaque_at = Some((construct, span, origin));
             self.walk_opaque = Some(cause);
         }
         // Content the walk could not see may hold the root that settles
@@ -3450,7 +3494,11 @@ impl<'r> State<'r> {
                         .into(),
                 )
             });
-        self.latch_walk_opaque(OpacityCause::Gate(root.clone()), node.range());
+        self.latch_walk_opaque(
+            OpacityCause::Gate(root.clone()),
+            gate_construct(node),
+            node.range(),
+        );
         root
     }
 
@@ -4316,7 +4364,11 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
                             })
                             .any(|import| !state.ruled_out(import, current_file_dir));
                         if any_may_run {
-                            state.latch_walk_opaque((*cause).clone(), node.range());
+                            state.latch_walk_opaque(
+                                (*cause).clone(),
+                                gate_construct(node),
+                                node.range(),
+                            );
                         }
                     }
                 }
@@ -5938,6 +5990,19 @@ pub(crate) fn changewave_env_value(
     }
 }
 
+/// The `<Import>` or `<ImportGroup>` at `node` as the construct its condition
+/// makes the walk doubt.
+fn gate_construct(node: Node<'_, '_>) -> HidingConstruct {
+    let mut tag = format!("<{}", node.tag_name().name());
+    for name in ["Sdk", "Project", "Condition"] {
+        if let Some(value) = attribute(node, name) {
+            tag.push_str(&format!(" {name}=\"{value}\""));
+        }
+    }
+    tag.push('>');
+    HidingConstruct::Gate { tag }
+}
+
 /// Whether a [`DiagnosticKind`] can itself carry Compile items into the
 /// project, so emitting it makes the Compile set untrustworthy *even outside*
 /// a [`State::compile_context`]. A failed import or unresolved SDK may have
@@ -6291,7 +6356,7 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
             }
             // The file the walk did not see may run.
             if let Some(cause) = stale_gate {
-                state.latch_walk_opaque((*cause).clone(), node.range());
+                state.latch_walk_opaque((*cause).clone(), gate_construct(node), node.range());
             }
             return;
         }
@@ -6325,7 +6390,7 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
         });
     });
     if let Some(cause) = path_stale {
-        state.latch_walk_opaque((*cause).clone(), node.range());
+        state.latch_walk_opaque((*cause).clone(), gate_construct(node), node.range());
     }
     state.reach_doubted -= usize::from(!path_certain);
     state.taken_import_path_certain = saved_path_certain;
@@ -6355,19 +6420,16 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
     // every Sdk import surfaces as `SdkResolverAbsent`.
     if let Some(sdk_name) = attribute(node, "Sdk").as_deref() {
         let Some(resolver) = state.sdk_resolver else {
-            state.push(
-                DiagnosticKind::SdkResolverAbsent {
-                    name: sdk_name.to_string(),
-                },
-                node.range(),
-            );
             // An SDK import we couldn't evaluate (no resolver) may have carried
             // default-item machinery; in a user-authored file that leaves the
             // Compile set incomplete. Inside the SDK tree Compile uncertainty is
             // tolerated, but dependency items could still be hidden.
-            state.mark_structural_skip(
+            state.report_structural_skip(
                 StructuralCompileItemUncertainty::ExplicitSdkUnsupported {
                     sdk: sdk_name.to_string(),
+                },
+                DiagnosticKind::SdkResolverAbsent {
+                    name: sdk_name.to_string(),
                 },
                 node.range(),
             );
