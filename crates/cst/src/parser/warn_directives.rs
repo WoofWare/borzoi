@@ -339,7 +339,41 @@ struct DirectiveMatch {
 }
 
 /// The leftmost, backtracking match of FCS's directive regex in `text`, as
-/// .NET's `Regex.Match` finds it, in time linear in `text`.
+/// .NET's `Regex.Match` finds it, in time linear in `text`
+/// ([`match_directive_counting`] counts the bytes it reads).
+fn match_directive(text: &str) -> Option<DirectiveMatch> {
+    match_directive_counting(text, &mut NoCount)
+}
+
+/// A count of the bytes [`match_directive_counting`] reads, by which a test
+/// holds the matcher to linear time. The product counts nothing
+/// ([`NoCount`]).
+trait ReadCount {
+    /// `bytes` more bytes were read.
+    fn read(&mut self, bytes: usize);
+}
+
+/// The count the product keeps: none.
+struct NoCount;
+
+impl ReadCount for NoCount {
+    #[inline]
+    fn read(&mut self, _: usize) {}
+}
+
+#[cfg(test)]
+impl ReadCount for usize {
+    fn read(&mut self, bytes: usize) {
+        *self += bytes;
+    }
+}
+
+/// [`match_directive`], reporting to `count` the bytes its scans read: each
+/// pass over the text, and each scan a candidate `#` makes (its indentation,
+/// its `\S+`, its shorter identifiers, the arguments it matches). The counts
+/// are placed by hand at those scans, so a scan added here must count itself;
+/// the constant-time lookups between them (`chain_end`, `next_arg`,
+/// `tail_matches_at`) are not counted.
 ///
 /// An argument and a run of spaces between arguments never give back a byte
 /// to what follows them: what could follow is a space, `;;` or `//`, none of
@@ -349,11 +383,15 @@ struct DirectiveMatch {
 /// many arguments the repetition takes, each tried longest first. The chain
 /// from a boundary is the tail of the chain from any earlier one, so which
 /// boundary of it the match ends at is computed once for every position.
-fn match_directive(text: &str) -> Option<DirectiveMatch> {
+fn match_directive_counting(text: &str, count: &mut impl ReadCount) -> Option<DirectiveMatch> {
     // FCS's lexeme stops before the line break.
     let text = text.strip_suffix('\r').unwrap_or(text);
     let bytes = text.as_bytes();
     let n = bytes.len();
+    // The three reverse passes below (spaces, argument runs, the chain), each
+    // reading a constant number of bytes at each position, and the search for
+    // `#`s.
+    count.read(4 * (n + 1));
     // The first byte at or after each position that is not a space.
     let mut past_spaces = vec![n; n + 1];
     for q in (0..n).rev() {
@@ -407,11 +445,13 @@ fn match_directive(text: &str) -> Option<DirectiveMatch> {
             .rev()
             .take_while(|&b| b == b' ')
             .count();
+        count.read(indentation + 1);
         // `\S+`: .NET's `\s` is Unicode white space.
         let ident_start = hash + 1;
         let ident_max = text[ident_start..]
             .find(char::is_whitespace)
             .map_or(n, |i| ident_start + i);
+        count.read(ident_max - ident_start + 1);
         resume = ident_max;
         if ident_max == ident_start {
             continue;
@@ -419,6 +459,7 @@ fn match_directive(text: &str) -> Option<DirectiveMatch> {
         if let Some(end) = chain_end[ident_max] {
             let mut args = Vec::new();
             let mut q = ident_max;
+            count.read(end - q);
             while q < end {
                 let arg = next_arg(q).expect("the chain reaches its end");
                 q = arg.end;
@@ -435,6 +476,7 @@ fn match_directive(text: &str) -> Option<DirectiveMatch> {
         // A shorter identifier leaves a non-space byte after it, which only
         // `;;` or `//` can start.
         for ident_end in (ident_start + 1..ident_max).rev() {
+            count.read(1);
             if text.is_char_boundary(ident_end) && tail_matches_at(ident_end) {
                 return Some(DirectiveMatch {
                     hash,
@@ -493,18 +535,29 @@ mod tests {
     }
 
     /// A long run of `#`s, of arguments or of spaces before a `/` that
-    /// defeats every candidate is rejected. The matcher is meant to read such
-    /// a run once; this test sees a quadratic reading only as its own running
-    /// time (minutes rather than milliseconds), since the matcher exposes no
-    /// count of its steps.
+    /// defeats every candidate is rejected, its scans reading at most a
+    /// constant number of bytes per byte of the directive. The run of `#`s is
+    /// the input a quadratic reading shows on: a matcher that retries each
+    /// `#` of the run reads about n²/2 bytes there. The other two hold the
+    /// count on runs of many candidates and of one.
     #[test]
     fn a_defeated_match_is_found_in_linear_time() {
-        let hashes = format!("#nowarn {} /", "#".repeat(200_000));
-        assert_eq!(match_directive(&hashes), None);
-        let args = format!("#nowarn {}/", "#a ".repeat(100_000));
-        assert_eq!(match_directive(&args), None);
-        let spaced = format!("#nowarn {} x/", " ".repeat(200_000));
-        assert_eq!(match_directive(&spaced), None);
+        const N: usize = 2_000;
+        const BYTES_READ_PER_BYTE: usize = 8;
+        for text in [
+            format!("#nowarn {} /", "#".repeat(N)),
+            format!("#nowarn {}/", "#a ".repeat(N)),
+            format!("#nowarn {} x/", " ".repeat(N)),
+        ] {
+            let mut read = 0usize;
+            assert_eq!(match_directive_counting(&text, &mut read), None);
+            assert!(
+                read <= BYTES_READ_PER_BYTE * text.len(),
+                "{read} bytes read for a directive of {} ({:?}…)",
+                text.len(),
+                &text[..12],
+            );
+        }
     }
 
     #[test]
