@@ -2054,9 +2054,10 @@ mod tests {
                 "Distance",
                 "Distance",
                 "member",
-                "`member Distance with get`\n\nin `M.T`\n\nTypes not shown: they are read from \
-                 the compiled signature, which drops units of measure, and this member's F# type \
-                 may carry one.\n\nfrom M v1.0.0.0"
+                &format!(
+                    "`member Distance with get`\n\nin `M.T`\n\n{}\n\nfrom M v1.0.0.0",
+                    borzoi::handlers::hover::TypesWithheld::Measures.paragraph()
+                )
             ),
             TypeVerdict::Withheld(Withheld::Measures)
         );
