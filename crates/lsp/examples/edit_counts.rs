@@ -174,8 +174,9 @@
 //! what their last resolution read had moved (kept when they resolve to the
 //! inputs the env was built from; the resolution's reads are in the **a.**
 //! columns too), and **av.open**, **av.stat**, **av.list** and **av.canon** what confirming the
-//! cached envs cost (`borzoi::workspace::Workspace::confirm_env`), from each
-//! [`GENERATION_EVENT`].
+//! cached envs cost (`borzoi::workspace::Workspace::confirm_env`), with what deciding which
+//! package versions the envs built trust did (`borzoi::observed::EnvCounts::validation`), from
+//! each [`GENERATION_EVENT`].
 //!
 //! The **f.new** column counts the Compile-order folds the message computed
 //! (cold or incremental): a request the cached fold answers computes none.
