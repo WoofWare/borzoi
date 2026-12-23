@@ -1753,6 +1753,48 @@ let private splitSdksPath (argv: string[]) : string[] * string option =
     else
         argv, None
 
+/// The folder a request marked `"startInProjectFolder":true` runs in: that of
+/// the full path of its `path`, or else its `project`. `None` when the request
+/// is unmarked or names no project (`eval`, `expand`, or `project` without a
+/// `path`). The full path, not the path as spelt: for `proj/far/../../proj`
+/// where `far` is a link, the spelt path leads elsewhere. A path holding `\`
+/// names no one folder (MSBuild reads each as a separator in a project path,
+/// and `Path.GetFullPath` on Unix does not), so its request runs where the
+/// child started, as an unmarked one does.
+let private projectFolder (root: JsonElement) : string option =
+    match root.TryGetProperty "startInProjectFolder" with
+    | true, mark when mark.ValueKind = JsonValueKind.True ->
+        [ "path"; "project" ]
+        |> List.tryPick (fun key ->
+            match root.TryGetProperty key with
+            | true, p when p.ValueKind = JsonValueKind.String ->
+                let path = p.GetString()
+
+                if path.Contains '\\' then
+                    None
+                else
+                    Some(Path.GetDirectoryName(Path.GetFullPath path): string)
+            | _ -> None)
+    | _ -> None
+
+/// Run `respond` with the process's working directory in `folder` (created if
+/// missing), as a build started there would have it, and restore the
+/// directory afterwards. MSBuild's unix path fix-up asks whether a relative
+/// first segment is a directory relative to this. `MSBuildStartupDirectory`
+/// is not moved: MSBuild reads it once per process.
+let private inFolder (folder: string option) (respond: unit -> string) : string =
+    match folder with
+    | None -> respond ()
+    | Some folder ->
+        let before = Directory.GetCurrentDirectory()
+        Directory.CreateDirectory folder |> ignore
+        Directory.SetCurrentDirectory folder
+
+        try
+            respond ()
+        finally
+            Directory.SetCurrentDirectory before
+
 [<EntryPoint>]
 let main argv =
     // Redirect the assembly loader to the installed SDK's MSBuild before any
@@ -1776,23 +1818,25 @@ let main argv =
                     use doc = JsonDocument.Parse line
                     let root = doc.RootElement
 
-                    match root.GetProperty("op").GetString() with
-                    | "eval" -> respondEval root
-                    | "expand" -> respondExpand root
-                    | "project" -> respondProject root
-                    | "items" -> respondItems root
-                    | "itemsMeta" -> respondItemsMeta root
-                    | "elementContents" -> respondElementContents root
-                    | "restoreCone" -> respondRestoreCone root
-                    | "evaluated" -> respondEvaluated root
-                    | "targetItems" -> respondTargetItems root
-                    | "runTargets" -> respondRunTargets root
-                    | "rejectionCode" -> respondRejectionCode root
-                    | "globalName" -> respondGlobalName root
-                    | "reservedNames" -> respondReservedNames ()
-                    | "bench" -> respondBench root
-                    | "idle" -> respondIdle root
-                    | other -> JsonSerializer.Serialize {| error = $"unknown op: %s{other}" |}
+                    inFolder (projectFolder root)
+                    <| fun () ->
+                        match root.GetProperty("op").GetString() with
+                        | "eval" -> respondEval root
+                        | "expand" -> respondExpand root
+                        | "project" -> respondProject root
+                        | "items" -> respondItems root
+                        | "itemsMeta" -> respondItemsMeta root
+                        | "elementContents" -> respondElementContents root
+                        | "restoreCone" -> respondRestoreCone root
+                        | "evaluated" -> respondEvaluated root
+                        | "targetItems" -> respondTargetItems root
+                        | "runTargets" -> respondRunTargets root
+                        | "rejectionCode" -> respondRejectionCode root
+                        | "globalName" -> respondGlobalName root
+                        | "reservedNames" -> respondReservedNames ()
+                        | "bench" -> respondBench root
+                        | "idle" -> respondIdle root
+                        | other -> JsonSerializer.Serialize {| error = $"unknown op: %s{other}" |}
                 with ex ->
                     JsonSerializer.Serialize {| error = ex.Message |}
 
