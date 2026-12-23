@@ -27,9 +27,9 @@
 //! Four closed layouts, one row each, each pinning the producer's SDK and
 //! the entry build's. Where the two differ in rows 1 to 3, the sidecar's
 //! answer is a known wrong one. Row 4 pins no answer of the LSP's: its pick
-//! lies outside `R`, so discovery declines it and names no root to start a
-//! sidecar from (asserted), and the row records what the picked root's
-//! `dotnet` would do if it were started.
+//! lies outside `R`, so discovery names that root (asserted) and the LSP
+//! starts no sidecar for it (`HostLauncher::runs_picks_in`), and the row
+//! records what the picked root's `dotnet` would do if it were started.
 //!
 //! What they measure on the devshell (`R` holding 10.0.112 and 10.0.401):
 //! the producer is evaluated by an SDK of version 10.0.401, `R`'s highest,
@@ -541,7 +541,7 @@ fn lsp_root(fixture: &Fixture) -> Option<PathBuf> {
 /// Row 4: the `global.json` over both lists `alt` and then the host in
 /// `sdk.paths`; `alt` holds `R`'s lower SDK (a link to its directory), so the
 /// pick lies in `alt`, and `alt/dotnet` links to the other install's. The LSP
-/// names no root for this pick, which lies outside `R`, so it starts no
+/// names `alt`, the pick's root, which lies outside `R`, so it starts no
 /// sidecar; the row records what `alt/dotnet` would do if it were started.
 #[test]
 fn a_pick_in_alt_whose_launcher_links_to_a_third_install() {
@@ -566,7 +566,7 @@ fn a_pick_in_alt_whose_launcher_links_to_a_third_install() {
         r#"{ "sdk": { "paths": [ "alt", "$host$" ] } }"#,
     )
     .unwrap();
-    assert_eq!(lsp_root(&fixture), None);
+    assert_eq!(lsp_root(&fixture), Some(alt.clone()));
     let observed = observe(
         &fixture,
         &versions,

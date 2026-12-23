@@ -41,7 +41,10 @@ another install's (#1620). Every `dotnet` the LSP starts itself
 where there is no host root (no `$DOTNET_ROOT`, and no `PATH` entry holding
 an install: a shim-only `PATH`), or its launcher does not run from it, restore
 declines and C# references are unread.
-Discovery commits only picks in the host root (#1622).
+Discovery commits a pick in any root a `global.json`'s `sdk.paths` lists
+where R's hostfxr resolves it, which R's launcher runs (#1664); the other
+root's own hostfxr is never loaded, as it can be native code the workspace
+ships, and no C# sidecar is started for a pick outside R.
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

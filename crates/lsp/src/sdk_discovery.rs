@@ -43,8 +43,9 @@
 //! `hostfxr_resolve_sdk2(R, W, 0)` in the environment's helper
 //! ([`HostfxrHelper`]), L must return success naming the picked entry once,
 //! spelt `realpath(<root>/sdk)/<picked entry>` (as hostfxr 10 and later
-//! spell it) or `R/sdk/<picked entry>` (as hostfxr 8 and 9 do): the pick
-//! lies in R, so both name its directory. Anything else declines
+//! spell it) or, for a pick in R, `R/sdk/<picked entry>` (as hostfxr 8 and 9
+//! do, searching R alone): both name the pick's directory. Anything else
+//! declines
 //! (`UnsupportedLayout`, logged with the reason): another directory, a
 //! failure, no answer (L no regular file among them), no host root named,
 //! or no canonical version in `R/host/fxr`.
@@ -63,11 +64,13 @@
 //! not ask that install: it declines.
 //!
 //! The LSP's builds start `R/dotnet` ([`HostLauncher`]), and only where it
-//! runs from R, so hostfxr's answer is about the launcher a build runs. The
-//! cross-check also declines every pick whose root is not R (#1622). A root
-//! spelt as R is R, with no read; any other is compared with R by real path,
-//! read through the observer. So every pick discovery commits lies in R,
-//! whose launcher runs from R.
+//! runs from R, so hostfxr's answer is about the launcher on-demand restore
+//! runs, and a pick in any root `sdk.paths` lists commits where R's hostfxr
+//! resolves it: R's launcher runs that SDK. (Which SDK the C# sidecar's
+//! MSBuild locator then registers is its own question, not claimed here.) The other root's hostfxr is never loaded:
+//! it can be native code the workspace ships, and no opt-in covers running
+//! it, while R comes from the user's environment. No C# sidecar is started
+//! for a pick outside R (`HostLauncher::runs_picks_in`).
 //!
 //! A finding of no SDK is confirmed the same way (`SdkDiscovery::confirm_absence`):
 //! for a name NuGet has no version for, `NotFound` or `VersionNotSatisfied`
@@ -793,9 +796,9 @@ impl SdkDiscovery {
     /// admits none of, in which case it is `VersionNotSatisfied` with the
     /// dedup-sorted union of their versions.
     ///
-    /// The root's pick is committed only where the root is the host root,
-    /// the host's launcher runs from it, and the host's hostfxr resolves the
-    /// pick (`Self::confirm`, the module's host cross-check); otherwise the
+    /// The root's pick, in whichever listed root, is committed only where the
+    /// host's launcher runs from the host root and the host's hostfxr
+    /// resolves the pick (`Self::confirm`, the module's host cross-check); otherwise the
     /// name declines. Under [`HostfxrHelper::Unset`] a pick panics there.
     /// Likewise, for a name NuGet has no version for, `NotFound` or
     /// `VersionNotSatisfied` because no root runs an SDK is committed only
@@ -985,12 +988,13 @@ impl SdkDiscovery {
     }
 
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
-    /// discovery picked in `root`, for the project's directory: `Ok` where
-    /// `root` names one directory however its `..` is read
-    /// ([`dotdot_reads_alike`]), `root` is the host root
-    /// ([`is_the_host_root`]), the host root's launcher runs from it
-    /// ([`launcher_runs_from`]) and hostfxr's answer is a success naming exactly `realpath(root/sdk)/<picked's name>` or
-    /// `R/sdk/<picked's name>`, R the host root as discovery names it, once;
+    /// discovery picked in `root`, any root `sdk.paths` lists, for the
+    /// project's directory: `Ok` where `root` names one directory however
+    /// its `..` is read ([`dotdot_reads_alike`]), the host root's launcher
+    /// runs from it ([`launcher_runs_from`]) and hostfxr's answer is a
+    /// success naming exactly `realpath(root/sdk)/<picked's name>`, or, where
+    /// `root` is the host root ([`is_the_host_root`]), `R/sdk/<picked's
+    /// name>`, R as discovery names it, once;
     /// otherwise `UnsupportedLayout`, logged with the reason. The answer is
     /// asked through `observer`, which records it with the question, as are
     /// the reads that choose the question, those that compare the roots and
@@ -1022,26 +1026,6 @@ impl SdkDiscovery {
                 reason: format!(
                     "the SDK {} would be opened at another directory than the .NET host \
                      resolves: {why}",
-                    picked.display()
-                ),
-            });
-        }
-        // Only a pick in R is committed (#1622). With no host root,
-        // `hostfxr_question` declines. This also declines a pick in another
-        // listed root that R's launcher runs, which is #1664's.
-        if let Some(host) = self.host_root.as_deref()
-            && let Err(why) = is_the_host_root(root, host, observer)
-        {
-            crate::log_warn!(
-                "SDK discovery declines its pick: it lies outside the host's install",
-                picked = picked.display(),
-                reason = why
-            );
-            return Err(SdkResolveError::UnsupportedLayout {
-                reason: format!(
-                    "the SDK {} lies outside the .NET host's install, whose hostfxr is \
-                     the one asked about it, and only a pick in that install is committed: \
-                     {why}",
                     picked.display()
                 ),
             });
@@ -1094,12 +1078,15 @@ impl SdkDiscovery {
             _ => return decline(format!("{}/sdk does not resolve", root.display())),
         };
         // The pick's directory, under the two spellings hostfxr gives it:
-        // through `realpath(root/sdk)` (hostfxr 10 and later), and as
-        // `R/sdk/<entry>`, R spelt as hostfxr was handed it (hostfxr 8 and
-        // 9). `root` is R here, so both name the pick's directory whatever
-        // version answers. Any other spelling declines.
+        // through `realpath(root/sdk)` (hostfxr 10 and later), and, for a
+        // pick in R, as `R/sdk/<entry>`, R spelt as hostfxr was handed it
+        // (hostfxr 8 and 9, which search R alone). Where `root` is R both
+        // name the pick's directory whatever version answers; elsewhere
+        // `R/sdk/<entry>` is another directory. Any other spelling declines.
         let mut spellings = vec![resolved];
-        if let Some(host) = self.host_root.as_deref() {
+        if let Some(host) = self.host_root.as_deref()
+            && is_the_host_root(root, host, observer).is_ok()
+        {
             spellings.push(host.join("sdk").join(name));
         }
         if answer.returned == 0
@@ -1612,6 +1599,7 @@ fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<(), String> {
 /// to start; the dotnet root whose `packs/` an env reads is a separate value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostLauncher {
+    root: PathBuf,
     launcher: PathBuf,
 }
 
@@ -1630,7 +1618,22 @@ impl HostLauncher {
         launcher_runs_from(&root, observer)?;
         Ok(Self {
             launcher: root.join(DOTNET_BIN),
+            root,
         })
+    }
+
+    /// `Ok` where `dotnet_root`, the install root of an evaluation's pick,
+    /// is this launcher's host root, by spelling or, read through
+    /// `observer`, by real path; otherwise why not. A process that reads
+    /// more of the install than the SDK (the C# sidecar, whose MSBuild
+    /// locator registers an install of its own finding) is started only for
+    /// a pick here.
+    pub(crate) fn runs_picks_in(
+        &self,
+        dotnet_root: &Path,
+        observer: &Observer,
+    ) -> Result<(), String> {
+        is_the_host_root(dotnet_root, &self.root, observer)
     }
 
     /// The launcher's path, `R/dotnet`, as the environment names R.
