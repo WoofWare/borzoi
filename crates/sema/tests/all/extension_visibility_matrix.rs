@@ -54,7 +54,9 @@ use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve_file};
+use borzoi_sema::{
+    AssemblyEnv, ProjectItems, Resolution, StaticLookup, SyntaxRecovery, resolve_file,
+};
 
 /// Build the F# auto-open fixture (which carries the `Demo.ExtMatrix` shapes) once.
 ///
@@ -605,4 +607,62 @@ fn extension_visibility_matches_fcs_on_every_cell() {
         CELLS.len(),
         mismatches.join("\n")
     );
+}
+
+/// The `tiered qualified / renamed augmentation` cell, read from a copy of the
+/// fixture whose signature pickle cannot be found (#52). FCS reads the pickle
+/// and names `Demo.TierLow.M.RenamedAug` (the matrix pins that); without the
+/// pickle, IL cannot tell `TierHigh`'s `[<CompiledName>]`-renamed augmentation
+/// from a renamed `let`, so naming either tier would be a guess and we defer.
+#[test]
+fn renamed_augmentation_without_a_pickle_defers() {
+    use borzoi_assembly::EcmaView;
+
+    let fsharp = ensure_autoopen_fixture_built();
+    let csharp = ensure_assembly_fixture_built();
+    let mut fs_bytes = std::fs::read(fsharp).expect("read F# fixture dll");
+    // Rename every F# signature resource (a `#Strings` entry) to a name the
+    // reader does not recognise, at the same length, so the image keeps its
+    // F# marker but no host pickle is found.
+    let needle = b"FSharpSignature";
+    let mut renamed = 0;
+    let mut i = 0;
+    while let Some(at) = fs_bytes[i..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+    {
+        fs_bytes[i + at + needle.len() - 1] = b'X';
+        renamed += 1;
+        i += at + needle.len();
+    }
+    assert!(renamed > 0, "the fixture carries a signature resource");
+    let fs_view = Ecma335Assembly::parse(&fs_bytes).expect("parse renamed F# fixture");
+    let (_, skips) = fs_view
+        .enumerate_type_defs_with_skips()
+        .expect("a pickle-less F# assembly still projects its IL");
+    assert!(
+        skips.fsharp_extension_index_unknowable,
+        "the renamed fixture must read without its pickle, or this test is vacuous"
+    );
+    let cs_bytes = std::fs::read(csharp).expect("read C# fixture dll");
+    let cs_view = Ecma335Assembly::parse(&cs_bytes).expect("parse C# fixture");
+    let env = AssemblyEnv::from_views(&[fs_view, cs_view]).expect("build AssemblyEnv");
+
+    let cell = CELLS
+        .iter()
+        .find(|c| c.label == "tiered qualified / renamed augmentation")
+        .expect("the renamed-augmentation cell");
+    let (src, probe) = cell_source(cell);
+    // The qualified lookup is where a path commits to a member: `TierHigh.M`
+    // holds a member named `RenamedAug`, but which kind is unknowable, so it is
+    // occupied without a target rather than resolved (which would name
+    // `TierHigh`'s) or absent (which would let `TierLow`'s through).
+    let module = env
+        .lookup_type(&["Demo".to_string(), "TierHigh".to_string()], "M", 0)
+        .expect("Demo.TierHigh.M");
+    assert_eq!(
+        env.static_lookup(module, "RenamedAug"),
+        StaticLookup::Uncertain
+    );
+    assert_eq!(our_resolved(&env, &src, probe), None);
 }
