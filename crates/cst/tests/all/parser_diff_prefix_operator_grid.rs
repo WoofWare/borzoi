@@ -53,7 +53,6 @@
 //!   differ are pinned exactly. Each is a diagnostic of FCS's that our parser
 //!   does not model, or one it reports that FCS's parser leaves to its
 //!   checker:
-//!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
 //!       rejects; ours reports the checker's error below `preview`
 //!       (`parser::feature_gates`).
