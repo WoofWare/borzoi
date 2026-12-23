@@ -60,45 +60,10 @@ use crate::common::{
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
-use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
+use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
-use borzoi_sema::{
-    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
-    qualified_names, resolve_project_files,
-};
+use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project_files};
 use std::path::PathBuf;
-
-/// The fold input for implementation files `files`, each carrying what its
-/// parse recovered from ([`SyntaxRecovery::of`]), as the LSP hands them over:
-/// the walk takes the paths a clean parse admits, which
-/// [`SyntaxRecovery::Unretained`] closes.
-fn retained_project(files: &[(&str, &str)]) -> Vec<ProjectFile> {
-    let parsed: Vec<_> = files
-        .iter()
-        .map(|(_, src)| {
-            let p = parse(src);
-            assert!(
-                p.errors.is_empty(),
-                "parse errors in {src:?}: {:?}",
-                p.errors
-            );
-            let recovery = SyntaxRecovery::of(&p);
-            (
-                SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
-                recovery,
-            )
-        })
-        .collect();
-    let srcs: Vec<SourceFile> = parsed.iter().map(|(file, _)| file.clone()).collect();
-    let paths: Vec<PathBuf> = files.iter().map(|(p, _)| PathBuf::from(p)).collect();
-    let qnofs = qualified_names(&srcs, &paths);
-    parsed
-        .into_iter()
-        .zip(qnofs)
-        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
-        .collect()
-}
 
 /// Where the path is written. `{P}` stands for the [`Spelling`]'s qualifier
 /// of `Demo`, and `{M}` for its marker alone, which heads a root-namespace
@@ -1070,7 +1035,7 @@ fn marker_range(source: &str) -> TextRange {
 /// record of its other names (the `typeof` in `typeof<global>`), which says
 /// nothing of what they name. Every binder FCS declares, in every file, must
 /// be one the walk interns or declines. Each file carries what its parse
-/// recovered from ([`retained_project`]), as the LSP's do, so the paths a
+/// recovered from ([`project`]), as the LSP's do, so the paths a
 /// clean parse admits are walked.
 #[test]
 fn every_bare_marker_declines() {
@@ -1139,7 +1104,7 @@ fn every_bare_marker_declines() {
             continue;
         }
 
-        let proj = resolve_project_files(&retained_project(&rel), &env);
+        let proj = resolve_project_files(&project(&rel), &env);
         failures.extend(unmodelled_project_binder_failures(
             label, &proj, &written, &fcs,
         ));
@@ -1213,7 +1178,7 @@ fn every_bare_marker_declines() {
     let zero = last_range(source, "Zero");
     let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
     assert!(errors.is_empty(), "FCS rejects the control: {errors:?}");
-    let proj = resolve_project_files(&retained_project(&rel), &env);
+    let proj = resolve_project_files(&project(&rel), &env);
     let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
     let committed = proj.file(0).resolutions().get(&zero).copied();
     let (start, end) = (usize::from(zero.start()), usize::from(zero.end()));
