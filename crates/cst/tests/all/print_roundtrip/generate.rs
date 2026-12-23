@@ -871,16 +871,16 @@ fn union_fields() -> BoxedStrategy<Vec<UnionField>> {
 
 fn union_case() -> BoxedStrategy<UnionCase> {
     (case_ident(), union_fields())
-        .prop_filter_map("F# refuses the case", |(name, fields)| {
-            UnionCase::new(UnionCaseName::new(name).ok()?, fields).ok()
+        .prop_filter_map("not a union case's name", |(name, fields)| {
+            Some(UnionCase::new(UnionCaseName::new(name).ok()?, fields))
         })
         .boxed()
 }
 
 fn exception() -> BoxedStrategy<ExceptionDefn> {
     (case_ident(), union_fields())
-        .prop_filter_map("F# refuses the exception", |(name, fields)| {
-            ExceptionDefn::new(ExceptionName::new(name).ok()?, fields).ok()
+        .prop_filter_map("not an exception's name", |(name, fields)| {
+            Some(ExceptionDefn::new(ExceptionName::new(name).ok()?, fields))
         })
         .boxed()
 }
@@ -916,15 +916,19 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
         attributes(expr()),
         access(),
         entity_name(),
-        prop::collection::vec(typar(), 0..=2),
+        // One name drawn often, so that a definition declares one twice.
+        prop::collection::vec(
+            prop_oneof![
+                2 => typar(),
+                1 => Just(TyparName::new("a").expect("a type variable")),
+            ],
+            0..=2,
+        ),
         repr,
     )
-        .prop_filter_map(
-            "F# refuses the definition",
-            |(attributes, access, name, typars, repr)| {
-                TypeDefn::new(attributes, access, name, typars, repr).ok()
-            },
-        )
+        .prop_map(|(attributes, access, name, typars, repr)| {
+            TypeDefn::new(attributes, access, name, typars, repr)
+        })
         .boxed()
 }
 

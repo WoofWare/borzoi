@@ -363,9 +363,7 @@ fn decl<V: Version>(d: &NormalisedDecl, in_rec: bool) -> L<ModuleDecl<V>> {
             let (name, fields) = case_parts(&exn.case)?;
             let name =
                 ExceptionName::new(name).map_err(|_| Decline("name: refused for an exception"))?;
-            ExceptionDefn::new(name, fields)
-                .map(ModuleDecl::Exception)
-                .map_err(refused)
+            Ok(ModuleDecl::Exception(ExceptionDefn::new(name, fields)))
         }
         NormalisedDecl::Attributes(_) => decline("standalone attributes"),
         NormalisedDecl::HashDirective { .. } => decline("hash directive"),
@@ -414,14 +412,13 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         NormalisedTypeRepr::ObjectModel { .. } => return decline("class, struct or interface"),
         NormalisedTypeRepr::Delegate(_) => return decline("delegate type"),
     };
-    TypeDefn::new(
+    Ok(TypeDefn::new(
         attributes_of(&d.attributes)?,
         d.access.map(lower_access),
         entity_name(name)?,
         d.typars.iter().map(typar_decl).collect::<L<_>>()?,
         repr,
-    )
-    .map_err(refused)
+    ))
 }
 
 /// `decls` as a module's body, recursive if `is_rec`.
@@ -437,17 +434,7 @@ fn module_body<V: Version>(is_rec: bool, decls: ModuleDecls<V>) -> L<ModuleBody<
 /// What a declaration constructor's refusal declines.
 pub fn refused(r: DeclRefusal) -> Decline {
     Decline(match r {
-        DeclRefusal::DuplicateTypar(_) => "type: a type parameter twice",
-        DeclRefusal::UnusedTypar(_) => "type: an abbreviation's unused type parameter",
-        DeclRefusal::DuplicateField(_) => "type: a field twice",
-        DeclRefusal::DuplicateCase(_) => "type: a union case twice",
-        DeclRefusal::CaseNamedTags => "type: a union case named Tags",
-        DeclRefusal::FieldNamedAsGenerated(_) => "type: a field named as an unnamed one",
-        DeclRefusal::AnonymousType => "type: `_` in a declaration",
         DeclRefusal::ValueInNamespace => "namespace: a value",
-        DeclRefusal::CaseNamedAsTester(_) => "type: a union case named as a tester",
-        DeclRefusal::UndeclaredTypar(_) => "type: an undeclared type parameter",
-        DeclRefusal::DuplicateTester(_) => "type: two union cases with one tester",
         DeclRefusal::UnmodelledName(_) => "module: a value whose name starts op_",
     })
 }
@@ -462,7 +449,7 @@ fn typar_decl(t: &NormalisedTypar) -> L<TyparName> {
 fn union_case(c: &NormalisedUnionCase) -> L<UnionCase> {
     let (name, fields) = case_parts(c)?;
     let name = UnionCaseName::new(name).map_err(|_| Decline("name: refused for a union case"))?;
-    UnionCase::new(name, fields).map_err(refused)
+    Ok(UnionCase::new(name, fields))
 }
 
 /// A union case's or an exception's name and fields.
