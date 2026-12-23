@@ -118,7 +118,11 @@ file. The `tests/all` binaries of `borzoi`, `borzoi-msbuild`,
 claimed: a run that selects targets or filters tests, a package that comes
 to depend on the harness and has no sentinel yet (#1456), names beyond the
 list (#1441), roots at a literal path or chosen by a selector variable, and
-`.git`, which the target directory always has above it.
+`.git`, which the target directory always has above it. The list holds every
+name `borzoi-msbuild`'s evaluator probes above a project's tree, which
+`every_name_probed_above_the_tree_is_a_searched_name` checks, and the SDK
+targets' `.editorconfig` and `.globalconfig`, which the fixture store does
+not search for above `$HOME/.cache`.
 
 ## A test binary's unwind tables
 
