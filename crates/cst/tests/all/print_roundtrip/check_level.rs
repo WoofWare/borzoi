@@ -720,14 +720,37 @@ let h = { (t: R) with A = 2 }
         ),
         verdict: "printing-errors FS0001 FS0043",
     },
-    // The three that follow change nothing a program computes, and FCS's
-    // checks differ all the same.
+    // How a type's parameters were declared is no part of a type, though FCS
+    // displays each type as it was. A value a match has narrowed to one union
+    // case is the one here whose type only FCS's display can render.
     Pair {
         name: "a type's postfix parameter declared in angle brackets",
         original: "type 'a node = INT of int | ALPHA of 'a\n",
         printing: Printing::Text("type node<'a> = INT of int | ALPHA of 'a\n"),
-        verdict: "differ exprs",
+        verdict: "same",
     },
+    Pair {
+        name: "a type's two postfix parameters declared in angle brackets",
+        original: "type ('a, 'b) node = INT of 'b | ALPHA of 'a\n",
+        printing: Printing::Text("type node<'a, 'b> = INT of 'b | ALPHA of 'a\n"),
+        verdict: "same",
+    },
+    Pair {
+        name: "a postfix type under itself, declared in angle brackets",
+        original: "\
+type 'a node = INT of int | ALPHA of 'a
+let f (x: int node node) = match x with ALPHA (ALPHA n) -> n | _ -> 0
+",
+        printing: Printing::Text(
+            "\
+type node<'a> = INT of int | ALPHA of 'a
+let f (x: int node node) = match x with ALPHA (ALPHA n) -> n | _ -> 0
+",
+        ),
+        verdict: "same",
+    },
+    // The two that follow change nothing a program computes, and FCS's
+    // checks differ all the same.
     Pair {
         name: "a misplaced documentation comment dropped",
         original: "let f x =\n    /// misplaced\n    x + 1\n",
