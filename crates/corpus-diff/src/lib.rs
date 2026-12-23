@@ -41,8 +41,8 @@ use borzoi_sema::test_support::inference_demand::{
 };
 use borzoi_sema::test_support::{
     AssemblyDecl, assembly_answer_agrees, assembly_full_name_agrees_for, assembly_names_agree,
-    assembly_resolution_decl, certified_expected as certified_structural, kind_admits,
-    logical_full_name, logical_leaf, rendering_is_shared,
+    assembly_resolution_decl, certified_expected as certified_structural, fcs_spelled_full_name,
+    kind_admits, logical_full_name, logical_leaf, rendering_is_shared,
 };
 use borzoi_sema::{
     AssemblyEnv, DeclineCause, DeclineTier, Def, DeferredReason, InferredFile, InferredProject,
@@ -4850,12 +4850,19 @@ fn assembly_resolution_confirms_decl(
     // resolved, whatever its sort. The structural name our resolution
     // certifies is a candidate, since the rendering is exactly where the arity
     // decoration would break it; the oracle's rendered name is one too, unless
-    // FCS may render another declaration so ([`rendering_is_shared`]).
+    // FCS may render another declaration so ([`rendering_is_shared`]) or
+    // spells ours otherwise ([`fcs_spelled_full_name`]): FCS renders what lies
+    // below a module or an exception through the mangled path, which our F#
+    // name is not the head of.
     let below = match res {
         Resolution::Entity(_) => {
             let mut candidates: Vec<String> =
                 certified_expected(env, res, expected).into_iter().collect();
-            if !rendering_is_shared(env, res) {
+            let spelled_as_ours = matches!(
+                fcs_spelled_full_name(env, res, &actual.full_name),
+                Verdict::Certain(spelled) if spelled == actual.full_name
+            );
+            if spelled_as_ours && !rendering_is_shared(env, res) {
                 candidates.push(expected.full_name.clone());
             }
             candidates.iter().any(|expected_full| {
@@ -9467,6 +9474,184 @@ mod tests {
             };
             assert_eq!(both_accept(&env, res, &fcs), accepted, "twin: {with_twin}");
         }
+    }
+
+    /// FCS names an exception through its mangled path
+    /// (`fullDisplayTextOfExnRef`), so one in the suffixed `M` is
+    /// `Demo.MModule.E` to it (#1423).
+    #[test]
+    fn an_exception_under_a_suffixed_module_agrees_in_fcs_spelling() {
+        let mut inner = fixture_entity("Inner", EntityKind::Module, 0, &[]);
+        inner.nested_types = vec![fixture_entity("E", EntityKind::Exception, 0, &[])];
+        let env = AssemblyEnv::from_entities(vec![suffixed_module(
+            "M",
+            vec![fixture_entity("E", EntityKind::Exception, 0, &[]), inner],
+            &[],
+        )]);
+        let m = fixture_handle(&env, "M", 0, true);
+        let direct = Resolution::Entity(child_named(&env, m, "E"));
+        let nested = Resolution::Entity(child_named(&env, child_named(&env, m, "Inner"), "E"));
+        let record = |name: &str| sorted_record(name, "type", None, None);
+        assert!(both_accept(&env, direct, &record("Demo.MModule.E")));
+        assert!(!both_accept(&env, direct, &record("Demo.M.E")));
+        assert!(both_accept(&env, nested, &record("Demo.MModule.Inner.E")));
+        assert!(!both_accept(&env, nested, &record("Demo.M.Inner.E")));
+    }
+
+    /// Beside a suffixed `DupModule` (compiled `DupModuleModule`), a suffixed
+    /// `Dup` is compiled `DupModule`, so FCS renders `Dup`'s exception `E` as
+    /// it renders a class `E` of `DupModule`: that spelling certifies neither.
+    /// `DupModule`'s own exception is spelled `DupModuleModule.E`, which
+    /// nothing else renders, and agrees.
+    #[test]
+    fn an_exception_under_twin_suffixed_modules_agrees_only_where_unshared() {
+        let module = |logical: &str| {
+            suffixed_module(
+                logical,
+                vec![fixture_entity("E", EntityKind::Exception, 0, &[])],
+                &[],
+            )
+        };
+        let env = AssemblyEnv::from_entities(vec![module("Dup"), module("DupModule")]);
+        let dup_e = Resolution::Entity(nested_in(&env, "DupModule", "E"));
+        let twin_e = Resolution::Entity(nested_in(&env, "DupModuleModule", "E"));
+        let record = |name: &str| sorted_record(name, "type", None, None);
+        assert!(!both_accept(&env, dup_e, &record("Demo.DupModule.E")));
+        assert!(!both_accept(&env, dup_e, &record("Demo.Dup.E")));
+        assert!(both_accept(&env, twin_e, &record("Demo.DupModuleModule.E")));
+        assert!(!both_accept(&env, twin_e, &record("Demo.DupModule.E")));
+    }
+
+    /// A plain `A` holding a suffixed `B` spells its exception `A.BModule.E`,
+    /// which is how FCS prints a class `E` of a plain `BModule` under a
+    /// suffixed `A` declared in another file of the assembly: the spelling
+    /// certifies neither.
+    #[test]
+    fn an_exception_spelled_as_a_cross_file_twins_class_is_refused() {
+        let build = |with_twin: bool| {
+            let mut plain_a = fixture_entity("A", EntityKind::Module, 0, &[]);
+            plain_a.nested_types = vec![suffixed_module(
+                "B",
+                vec![fixture_entity("E", EntityKind::Exception, 0, &[])],
+                &[],
+            )];
+            let mut entities = vec![plain_a];
+            if with_twin {
+                let mut b_module = fixture_entity("BModule", EntityKind::Module, 0, &[]);
+                b_module.nested_types = vec![fixture_entity("E", EntityKind::Class, 0, &[])];
+                entities.push(suffixed_module("A", vec![b_module], &[]));
+            }
+            AssemblyEnv::from_entities(entities)
+        };
+        let record = sorted_record("Demo.A.BModule.E", "type", None, None);
+        for (with_twin, accepted) in [(false, true), (true, false)] {
+            let env = build(with_twin);
+            let b = nested_in(&env, "A", "BModule");
+            let ours = Resolution::Entity(child_named(&env, b, "E"));
+            assert_eq!(
+                both_accept(&env, ours, &record),
+                accepted,
+                "twin: {with_twin}"
+            );
+        }
+    }
+
+    /// FCS prints a class through F# names, so a plain `X` holding an
+    /// exception `E` and a suffixed `X` from another file holding a class `E`
+    /// both print `Demo.X.E`, with nothing renamed: the spelling certifies
+    /// neither, and heads nothing below.
+    #[test]
+    fn an_exception_printed_as_a_same_named_twins_class_is_refused() {
+        let build = |with_twin: bool| {
+            let mut plain_x = fixture_entity("X", EntityKind::Module, 0, &[]);
+            plain_x.nested_types = vec![fixture_entity("E", EntityKind::Exception, 0, &[])];
+            let mut entities = vec![plain_x];
+            if with_twin {
+                entities.push(suffixed_module(
+                    "X",
+                    vec![fixture_entity("E", EntityKind::Class, 0, &["M"])],
+                    &[],
+                ));
+            }
+            AssemblyEnv::from_entities(entities)
+        };
+        let record = sorted_record("Demo.X.E", "type", None, None);
+        let below = sorted_record("Demo.X.E.M", "member", Some(RecordValueKind::Member), None);
+        for (with_twin, accepted) in [(false, true), (true, false)] {
+            let env = build(with_twin);
+            let ours = Resolution::Entity(nested_in(&env, "X", "E"));
+            assert_eq!(
+                both_accept(&env, ours, &record),
+                accepted,
+                "twin: {with_twin}"
+            );
+            assert_eq!(
+                assembly_resolution_confirms_decl(&env, ours, &below),
+                accepted,
+                "twin: {with_twin}"
+            );
+        }
+    }
+
+    /// A suffixed `A` in namespace `Demo.Bar` spells its exception
+    /// `Demo.Bar.AModule.E`, which is how FCS prints a class `E` of a module
+    /// `AModule` under a suffixed `Bar` in namespace `Demo`.
+    #[test]
+    fn an_exception_printed_as_a_class_under_a_namespace_named_module_is_refused() {
+        let build = |with_twin: bool| {
+            let mut a = suffixed_module(
+                "A",
+                vec![fixture_entity("E", EntityKind::Exception, 0, &[])],
+                &[],
+            );
+            a.namespace = vec!["Demo".to_string(), "Bar".to_string()];
+            let mut entities = vec![a];
+            if with_twin {
+                let mut a_module = fixture_entity("AModule", EntityKind::Module, 0, &[]);
+                a_module.nested_types = vec![fixture_entity("E", EntityKind::Class, 0, &[])];
+                entities.push(suffixed_module("Bar", vec![a_module], &[]));
+            }
+            AssemblyEnv::from_entities(entities)
+        };
+        let record = sorted_record("Demo.Bar.AModule.E", "type", None, None);
+        for (with_twin, accepted) in [(false, true), (true, false)] {
+            let env = build(with_twin);
+            let a = env
+                .top_level_handles()
+                .iter()
+                .copied()
+                .find(|h| env.entity(*h).namespace == ["Demo", "Bar"])
+                .expect("module Demo.Bar.A");
+            let ours = Resolution::Entity(child_named(&env, a, "E"));
+            assert_eq!(
+                both_accept(&env, ours, &record),
+                accepted,
+                "twin: {with_twin}"
+            );
+        }
+    }
+
+    /// FCS renders what lies below an exception through the mangled path, so
+    /// the prefix rule does not read FCS's rendered name against our F# name:
+    /// `DupModule`'s exception is not the head of `Dup`'s exception's field,
+    /// which FCS renders `Demo.DupModule.E.code`.
+    #[test]
+    fn a_field_of_a_twins_exception_is_not_below_ours() {
+        let module = |logical: &str| {
+            suffixed_module(
+                logical,
+                vec![fixture_entity("E", EntityKind::Exception, 0, &[])],
+                &[],
+            )
+        };
+        let env = AssemblyEnv::from_entities(vec![module("Dup"), module("DupModule")]);
+        let twin_e = Resolution::Entity(nested_in(&env, "DupModuleModule", "E"));
+        assert_eq!(
+            assembly_resolution_decl(&env, twin_e).full_name,
+            "Demo.DupModule.E"
+        );
+        let field = sorted_record("Demo.DupModule.E.code", "field", None, None);
+        assert!(!assembly_resolution_confirms_decl(&env, twin_e, &field));
     }
 
     /// FCS's spelling is taken from the projection only where the compiled

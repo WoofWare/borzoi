@@ -686,10 +686,13 @@ pub enum SpellingUnknown {
     /// projection does not show to be a `ModuleSuffix` demangling: its
     /// compiled name is not that source name plus `Module`.
     UnprovenSuffix,
-    /// A sibling module, in the same assembly, of a module FCS names by its
-    /// compiled name has that name as its F# name, so FCS may render the two
+    /// A sibling module, in the same assembly, of a module on the path has
+    /// that position's spelling as its F# name, so FCS may render the two
     /// places alike.
     SharedSegment,
+    /// Another entity of the assembly sits at an exception's spelling read
+    /// through F# names, which is how FCS prints a type of the same sort.
+    PrintedElsewhere,
 }
 
 /// Our answer `res` spelled as FCS renders it (`SymbolHelpers.FullNameOfItem`),
@@ -697,22 +700,31 @@ pub enum SpellingUnknown {
 /// `logical` itself.
 ///
 /// FCS names a module's value through `fullNameOfParentOfValRef`, a union
-/// case through `fullDisplayTextOfTyconRef` of its union, and a module
-/// (`fcs-dump` qualifies one from its `AccessPath`) through the logical names
-/// of its compilation path. Each of those spells every module **enclosing**
+/// case through `fullDisplayTextOfTyconRef` of its union, an exception through
+/// `fullDisplayTextOfExnRef`, and a module (`fcs-dump` qualifies one from its
+/// `AccessPath`) through the logical names of its compilation path. Each of those spells every module **enclosing**
 /// the declaring entity by its logical name, which for a `ModuleSuffix` module
 /// is its compiled one (`ArrayModule`), and the declaring entity itself by its
 /// display name: `Microsoft.FSharp.Collections.ArrayModule.Parallel.init`. A
 /// union case's union is the declaring entity, so every module above it is
-/// spelled compiled. A type, a type's member and an extension member keep the
+/// spelled compiled, as is every module above an exception. A type, a type's member and an extension member keep the
 /// F# spelling, as does a module value whose kind the projection cannot tell
 /// ([`member_value_kind`]).
 ///
+/// An exception's spelling is refused wherever another entity of its
+/// assembly sits at it read through F# names, renamed or not: FCS prints a
+/// type, the exception's sort, so. A plain `X` and a suffixed `X` from two
+/// files, one holding an exception `E` and the other a class `E`, both print
+/// `X.E`.
+///
 /// A compiled spelling is taken from the projection only where it is the
-/// source name plus `Module`, and is refused where a sibling module of the
-/// same assembly has it as its F# name, since FCS may then render both places
-/// alike. No sibling has it as its compiled name, since IL holds no two
-/// siblings of one name, so a module spelled by its F# name needs no check.
+/// source name plus `Module`. Where it differs from the F# name, the spelling
+/// is refused if a sibling module of the same assembly, of any module on the
+/// path, has that position's spelling as its F# name: FCS prints a type and a
+/// type's member through F# names, so a type under that sibling can render as
+/// our answer does. A plain `A` holding a suffixed `B` spells an exception
+/// `A.BModule.E`, which is how FCS prints a class `E` of a module `BModule`
+/// under a suffixed `A` declared in another file.
 pub fn fcs_spelled_full_name(
     env: &AssemblyEnv,
     res: Resolution,
@@ -721,7 +733,9 @@ pub fn fcs_spelled_full_name(
     // The declaring entity whose enclosing modules FCS spells compiled, and
     // the identifier that follows it in the full name.
     let (declarer, leaf) = match res {
-        Resolution::Entity(handle) if env.is_module(handle) => (handle, None),
+        Resolution::Entity(handle) if env.is_module(handle) || is_exception(env, handle) => {
+            (handle, None)
+        }
         Resolution::Member { parent, idx }
             if env.is_module(parent)
                 && member_value_kind(env, parent, idx) == Some(ValueKind::Module) =>
@@ -742,28 +756,46 @@ pub fn fcs_spelled_full_name(
         return Verdict::Certain(logical.to_string());
     };
     let mut segments: Vec<&str> = Vec::with_capacity(chain.len());
-    let mut renamed = false;
-    for (position, &module) in enclosing.iter().enumerate() {
-        let segment = match compiled_module_spelling(env, module) {
-            Verdict::Certain(segment) => segment,
+    for &module in enclosing {
+        match compiled_module_spelling(env, module) {
+            Verdict::Certain(segment) => segments.push(segment),
             Verdict::Unknown(cause) => return Verdict::Unknown(cause),
-        };
-        if segment != entity_leaf(env, module) {
-            renamed = true;
-            if sibling_modules(env, &chain, position)
-                .any(|sibling| sibling != module && entity_leaf(env, sibling) == segment)
-            {
-                return Verdict::Unknown(SpellingUnknown::SharedSegment);
-            }
         }
-        segments.push(segment);
     }
-    if !renamed {
+    let namespace = &env.entity(chain[0]).namespace;
+    // An exception is of a type's sort, and FCS prints a type through F#
+    // names, so a type elsewhere whose F# path is our spelling renders alike,
+    // whether or not any module of ours is renamed.
+    if is_exception(env, declarer) {
+        let spelled: Vec<&str> = namespace
+            .iter()
+            .map(String::as_str)
+            .chain(segments.iter().copied())
+            .chain(std::iter::once(entity_leaf(env, declarer)))
+            .collect();
+        if printed_elsewhere(env, &spelled, declarer) {
+            return Verdict::Unknown(SpellingUnknown::PrintedElsewhere);
+        }
+    }
+    if segments
+        .iter()
+        .zip(enclosing)
+        .all(|(segment, &module)| *segment == entity_leaf(env, module))
+    {
         return Verdict::Certain(logical.to_string());
+    }
+    // FCS prints a type through its modules' F# names, so a module beside
+    // ours whose F# name is our spelling at that position can hold a type it
+    // renders as we spell our answer.
+    for (position, (segment, &module)) in segments.iter().zip(enclosing).enumerate() {
+        if sibling_modules(env, &chain, position)
+            .any(|sibling| sibling != module && entity_leaf(env, sibling) == *segment)
+        {
+            return Verdict::Unknown(SpellingUnknown::SharedSegment);
+        }
     }
     segments.push(entity_leaf(env, declarer));
     segments.extend(leaf);
-    let namespace = &env.entity(chain[0]).namespace;
     Verdict::Certain(
         namespace
             .iter()
@@ -772,6 +804,50 @@ pub fn fcs_spelled_full_name(
             .collect::<Vec<_>>()
             .join("."),
     )
+}
+
+/// Whether an entity of `ours`'s assembly other than `ours` sits at `path`
+/// read through F# names: some prefix of it a namespace, the next segment a
+/// top-level entity of that namespace, and the rest entities nested in it.
+fn printed_elsewhere(env: &AssemblyEnv, path: &[&str], ours: EntityHandle) -> bool {
+    let assembly = &env.entity(ours).assembly;
+    (0..path.len()).any(|split| {
+        let (namespace, rest) = path.split_at(split);
+        env.top_level_handles().iter().copied().any(|top| {
+            let entity = env.entity(top);
+            entity.assembly == *assembly
+                && entity
+                    .namespace
+                    .iter()
+                    .map(String::as_str)
+                    .eq(namespace.iter().copied())
+                && entity_leaf(env, top) == rest[0]
+                && at_display_path(env, top, &rest[1..])
+                    .into_iter()
+                    .any(|found| found != ours)
+        })
+    })
+}
+
+/// The entities reached from `from` down `rest`, each segment an F# name of a
+/// nested entity.
+fn at_display_path(env: &AssemblyEnv, from: EntityHandle, rest: &[&str]) -> Vec<EntityHandle> {
+    match rest.split_first() {
+        None => vec![from],
+        Some((head, tail)) => env
+            .children(from)
+            .iter()
+            .copied()
+            .filter(|&child| entity_leaf(env, child) == *head)
+            .flat_map(|child| at_display_path(env, child, tail))
+            .collect(),
+    }
+}
+
+/// Whether `handle` is an F# exception, which FCS names through its mangled
+/// path (`fullDisplayTextOfExnRef`) as it does a module.
+fn is_exception(env: &AssemblyEnv, handle: EntityHandle) -> bool {
+    env.entity(handle).kind == borzoi_assembly::EntityKind::Exception
 }
 
 /// How FCS spells `module` when it encloses a declaration: its logical name,
@@ -824,14 +900,16 @@ fn sibling_modules<'a>(
 }
 
 /// Whether FCS may render another declaration with our answer's rendered
-/// name: `res` is a type or a type's member, and some module enclosing it has
-/// a sibling whose compiled name is that module's logical name while its own
-/// logical name differs. Only a module's two names differ, so the sibling is a
-/// module.
+/// name: `res` is a type other than an exception, or a type's member, and
+/// some module enclosing it has a sibling whose compiled name is that module's
+/// logical name while its own logical name differs. Only a module's two names
+/// differ, so the sibling is a module.
 ///
-/// FCS renders a module's value, a union case and a module through the
-/// enclosing entities' compiled names, and a type and a type's member through
-/// their logical ones (`SymbolHelpers.FullNameOfItem`). Beside a suffixed
+/// FCS renders a module's value, a union case, an exception and a module
+/// through the enclosing entities' compiled names, and a type and a type's
+/// member through their logical ones (`SymbolHelpers.FullNameOfItem`). We
+/// spell the first four as FCS does ([`fcs_spelled_full_name`]), which
+/// refuses their own collisions, so only the last two are asked here. Beside a suffixed
 /// module `DupModule` (compiled `DupModuleModule`), a suffixed module `Dup`
 /// is compiled `DupModule`, so FCS renders `Dup`'s exception `E` as
 /// `DupModule.E`, which is how we render `DupModule`'s class `E`. Sort and
@@ -840,7 +918,9 @@ fn sibling_modules<'a>(
 /// type is refused too, wherever the structural route cannot certify it.
 pub fn rendering_is_shared(env: &AssemblyEnv, res: Resolution) -> bool {
     let declarer = match res {
-        Resolution::Entity(handle) if !env.is_module(handle) => handle,
+        Resolution::Entity(handle) if !env.is_module(handle) && !is_exception(env, handle) => {
+            handle
+        }
         Resolution::Member { parent, .. } if !env.is_module(parent) => parent,
         Resolution::Entity(_)
         | Resolution::Member { .. }
