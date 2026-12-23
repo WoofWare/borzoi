@@ -734,7 +734,7 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
             head,
             typars,
             args: NormalisedArgPats::Pats(args),
-        } if typars.is_empty() => {
+        } if typars.is_none() => {
             let [name] = head.as_slice() else {
                 return decline("dotted binding name");
             };
@@ -1358,7 +1358,7 @@ fn use_name<G: Gate>(b: &NormalisedBinding) -> L<UseName<G>> {
             head,
             typars,
             args: NormalisedArgPats::Pats(args),
-        } if typars.is_empty() && args.is_empty() => match head.as_slice() {
+        } if typars.is_none() && args.is_empty() => match head.as_slice() {
             [name] => UseName::Named(value_name(name)?),
             _ => return decline("comp: use binding of a dotted name"),
         },
@@ -1712,7 +1712,7 @@ fn pat<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
             head,
             typars,
             args: NormalisedArgPats::Pats(args),
-        } if typars.is_empty() => {
+        } if typars.is_none() => {
             let name = long_ident(head)?;
             let mut args = args.iter().map(pat).collect::<L<Vec<_>>>()?;
             match args.pop() {

@@ -77,7 +77,9 @@ use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
-use borzoi_sema::test_support::{assembly_full_name_agrees, certified_expected};
+use borzoi_sema::test_support::{
+    AssemblyDecl, assembly_full_name_agrees, certified_expected, kind_admits,
+};
 use borzoi_sema::{
     AssemblyEnv, InferredFile, ProjectFile, Resolution, ResolvedFile, SourceFile, SyntaxRecovery,
     infer_project, qualified_names, resolve_project_files,
@@ -856,6 +858,21 @@ pub(crate) fn agrees(
     res: Resolution,
     u: &NormalisedProjectUse,
 ) -> bool {
+    // The record must be of our answer's sort: a full name cannot tell a type
+    // from its companion module.
+    let sort = || {
+        kind_admits(
+            env,
+            res,
+            &AssemblyDecl {
+                assembly: u.assembly.clone().unwrap_or_default(),
+                full_name: u.full_name.clone().unwrap_or_default(),
+                kind: u.kind.clone(),
+                is_constructor: u.is_constructor,
+                structural: u.structural.clone(),
+            },
+        )
+    };
     let names = |assembly: &str, ours: String| {
         u.decl.is_none()
             && u.assembly.as_deref() == Some(assembly)
@@ -875,24 +892,13 @@ pub(crate) fn agrees(
             (decl.start, decl.end) == (usize::from(def.range.start()), usize::from(def.range.end()))
         }
         Resolution::Entity(h) => {
-            let module = env.is_authoritative_module(h);
-            let kind = if u.is_constructor {
-                !module
-            } else {
-                match u.kind.as_deref() {
-                    Some("module") => module,
-                    Some("type") => !module,
-                    _ => false,
-                }
-            };
             let arity = u.is_constructor
                 || u.generic_arity
                     .is_none_or(|n| n == env.entity(h).generic_parameters.len());
-            kind && arity && names(&env.entity(h).assembly.name, env.entity_full_name(h))
+            sort() && arity && names(&env.entity(h).assembly.name, env.entity_full_name(h))
         }
         Resolution::Member { parent, idx } => {
-            !u.is_constructor
-                && matches!(u.kind.as_deref(), Some("member" | "field"))
+            sort()
                 && names(
                     &env.entity(parent).assembly.name,
                     format!(
@@ -903,7 +909,7 @@ pub(crate) fn agrees(
                 )
         }
         Resolution::UnionCase { union, case } => {
-            u.kind.as_deref() == Some("unioncase")
+            sort()
                 && names(
                     &env.entity(union).assembly.name,
                     format!(

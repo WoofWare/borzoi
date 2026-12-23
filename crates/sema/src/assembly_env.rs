@@ -8167,7 +8167,7 @@ impl AssemblyEnv {
 /// such attribute, so their IL name *is* the source name. Matching on the
 /// source name is correct, not merely additive: once F# sets `[<CompiledName>]`
 /// the compiled name is not a legal source identifier.
-fn member_name(member: &Member) -> &str {
+pub(crate) fn member_name(member: &Member) -> &str {
     match member {
         Member::Method(m) => m.source_name.as_deref().unwrap_or(&m.name),
         Member::Field(f) => &f.name,
@@ -9180,7 +9180,7 @@ pub(crate) mod from_views_tests {
     }
 
     /// A public *static* readable property `name : System.Int32`.
-    fn static_int_prop(name: &str) -> Member {
+    pub(crate) fn static_int_prop(name: &str) -> Member {
         match int_prop(name) {
             Member::Property(p) => Member::Property(Property {
                 is_static: true,

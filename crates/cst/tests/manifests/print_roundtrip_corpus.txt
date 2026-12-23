@@ -4277,7 +4277,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing01.fs	kept=2 dr
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing02.fs	kept=4 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/UseStatementCallDisposeOnNullValue01.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/UserCodeSnippet01.fs	kept=1 dropped=1
-tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/productioncoverage01.fs	kept=17 dropped=10
+tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/productioncoverage01.fs	kept=16 dropped=11
 tests/FSharp.Compiler.LanguageServer.Tests/Protocol.fs	kept=12 dropped=5
 tests/FSharp.Compiler.Private.Scripting.UnitTests/CompletionTests.fs	kept=4 dropped=1
 tests/FSharp.Compiler.Private.Scripting.UnitTests/DependencyManagerInteractiveTests.fs	kept=14 dropped=3
@@ -5305,7 +5305,7 @@ tests/fsharp/typecheck/sigs/neg89.fsx	kept=2 dropped=0
 tests/fsharp/typecheck/sigs/neg90.fs	kept=12 dropped=2
 tests/fsharp/typecheck/sigs/neg91.fs	kept=14 dropped=12
 tests/fsharp/typecheck/sigs/neg92.fs	kept=1 dropped=4
-tests/fsharp/typecheck/sigs/neg93.fs	kept=1 dropped=2
+tests/fsharp/typecheck/sigs/neg93.fs	kept=0 dropped=3
 tests/fsharp/typecheck/sigs/neg94-pre.fs	kept=1 dropped=4
 tests/fsharp/typecheck/sigs/neg94.fs	kept=2 dropped=0
 tests/fsharp/typecheck/sigs/neg95.fs	kept=9 dropped=5

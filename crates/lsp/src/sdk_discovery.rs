@@ -572,22 +572,33 @@ pub struct SdkDiscovery {
     /// `sdk.workloads-update-mode` opts in or out of the default one.
     /// Silent when no `global.json` was found.
     global_json_workloads: borzoi_msbuild::GlobalJsonWorkloads,
-    /// The non-empty `MSBuildSDKsPath` the build environment carried, if
-    /// any. MSBuild routes `<Project Sdk="…">` resolution through this
-    /// directory when it is set — probed against dotnet 8.0.420 and
-    /// 10.0.301: `MSBuildSDKsPath=/nonexistent dotnet msbuild` on a
+    /// The build-environment variable, of the closed list
+    /// [`TOOLSET_OVERRIDES`], that moves the SDKs or the toolset MSBuild
+    /// uses, if the environment sets one to a non-empty value.
+    ///
+    /// `MSBuildSDKsPath`: MSBuild routes `<Project Sdk="…">` resolution
+    /// through this directory when it is set — probed against dotnet 8.0.420
+    /// and 10.0.301: `MSBuildSDKsPath=/nonexistent dotnet msbuild` on a
     /// `Microsoft.NET.Sdk` project fails with MSB4236, so a real build's
-    /// resolution is contingent on a path this crate does not model
-    /// (where the redirect lands is version- and resolver-dependent).
-    /// When present, [`Self::resolve`] declines *every* name rather than
-    /// resolve through [`Self::roots`] as if the override were absent,
-    /// which would import a chain the real build never uses. There is no
+    /// resolution is contingent on a path this crate does not model (where
+    /// the redirect lands is version- and resolver-dependent). There is no
     /// workload-locator exemption: MSBuild serves even a workload locator
     /// from the override when it holds a matching entry (probed), so that
-    /// resolution is contingent on the override too. `None` when the name
-    /// is unset or empty — MSBuild treats an empty value as unset
-    /// (probed: it computes its own directory and resolution succeeds).
-    unmodelled_sdks_path_override: Option<String>,
+    /// resolution is contingent on the override too.
+    ///
+    /// `MSBUILD_EXE_PATH`: MSBuild takes `MSBuildBinPath`, and the paths
+    /// derived from it, from the directory of the file it names, so the
+    /// seeds a picked SDK's directory gives are wrong (#1315; observed on
+    /// the devshell, and `MSBuildBinPath` pinned by
+    /// `sdk_resolution_override_classification`).
+    ///
+    /// When present, [`Self::resolve`] declines *every* name rather than
+    /// resolve through [`Self::roots`] as if the override were absent,
+    /// which would import a chain the real build never uses. `None` when
+    /// every listed name is unset or empty — MSBuild treats an empty value
+    /// as unset (probed for `MSBuildSDKsPath`: it computes its own directory
+    /// and resolution succeeds).
+    unmodelled_toolset_override: Option<ToolsetOverride>,
     /// The project's directory, as discovery was handed it, whose real path
     /// the host cross-check asks hostfxr about.
     project_dir: PathBuf,
@@ -734,7 +745,7 @@ impl SdkDiscovery {
                 .find(|home| !home.as_os_str().is_empty())
                 .map(|home| home.join(".dotnet")),
             workload_overrides_present: env.workload_overrides_present,
-            unmodelled_sdks_path_override: build_env_sdks_path_override(&env.build_environment),
+            unmodelled_toolset_override: build_env_toolset_override(&env.build_environment),
             project_dir: project_path.parent().unwrap_or(&walk_start).to_path_buf(),
             hostfxr_helper: env.hostfxr_helper.clone(),
         })
@@ -793,12 +804,11 @@ impl SdkDiscovery {
         observer: &Observer,
         pick_by: Pick,
     ) -> Result<SdkResolution, SdkResolveError> {
-        // A build-environment `MSBuildSDKsPath` reroutes MSBuild's SDK
-        // resolution through the default resolver's `$(MSBuildSDKsPath)/<name>/
-        // Sdk` directory (see the field's doc). We do not model where it lands,
-        // so resolving through `roots` here would be a guess; decline instead,
-        // the same "degrade, don't guess" contract `resolve_sdk` uses for
-        // layouts it cannot resolve exactly.
+        // A build-environment toolset override (see the field's doc) moves
+        // the SDKs or the toolset MSBuild uses. We do not model where it
+        // lands, so resolving through `roots` here would be a guess; decline
+        // instead, the same "degrade, don't guess" contract `resolve_sdk`
+        // uses for layouts it cannot resolve exactly.
         //
         // The decline covers *every* name — no exemption for version pins or
         // workload locators. A version pin does not force NuGet resolution:
@@ -810,17 +820,20 @@ impl SdkDiscovery {
         // when it contains a matching entry (probed against dotnet 10.0.301: an
         // `MSBuildSDKsPath/Microsoft.NET.SDK.WorkloadAutoImportPropsLocator/Sdk`
         // is imported in preference to the workload resolver's empty result), so
-        // its resolution too depends on a path we do not model. Whether NuGet or
-        // the override has any given name is runtime state we decline to
-        // reimplement the resolver cascade to predict — so we decline the lot,
-        // over-declining a name MSBuild could resolve independently rather than
-        // risk committing a resolution the override changes (correctness over
-        // availability; declining is always sound — the walker degrades).
-        if let Some(path) = &self.unmodelled_sdks_path_override {
+        // its resolution too depends on a path we do not model. Under
+        // `MSBUILD_EXE_PATH` a resolution would seed the picked SDK's
+        // directory as `MSBuildBinPath`, which the build reads from the named
+        // file's directory. Whether NuGet or the override has any given name is
+        // runtime state we decline to reimplement the resolver cascade to
+        // predict — so we decline the lot, over-declining a name MSBuild could
+        // resolve independently rather than risk committing a resolution the
+        // override changes (correctness over availability; declining is always
+        // sound — the walker degrades).
+        if let Some(ToolsetOverride { name, value }) = &self.unmodelled_toolset_override {
             return Err(SdkResolveError::UnsupportedLayout {
                 reason: format!(
-                    "the build environment sets MSBuildSDKsPath={path}, which reroutes \
-                     SDK resolution in a way this resolver does not model"
+                    "the build environment sets {name}={value}, which moves the SDKs or the \
+                     toolset MSBuild uses in a way this resolver does not model"
                 ),
             });
         }
@@ -1451,27 +1464,48 @@ fn resolve_across_roots(
     }
 }
 
-/// The non-empty `MSBuildSDKsPath` a build environment carries, if any (see
-/// [`SdkDiscovery::unmodelled_sdks_path_override`]).
+/// The build-environment variables that move the SDKs or the toolset MSBuild
+/// uses (see [`SdkDiscovery::unmodelled_toolset_override`]). A closed list: a name
+/// not on it is not claimed to leave the toolset alone, only not modelled.
+const TOOLSET_OVERRIDES: [&str; 2] = ["MSBuildSDKsPath", "MSBUILD_EXE_PATH"];
+
+/// A non-empty build-environment variable from [`TOOLSET_OVERRIDES`]: its
+/// listed name and the value it carried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ToolsetOverride {
+    name: &'static str,
+    value: String,
+}
+
+/// The first name of [`TOOLSET_OVERRIDES`] a build environment sets to a
+/// non-empty value, if any (see
+/// [`SdkDiscovery::unmodelled_toolset_override`]).
 ///
-/// Matched case-insensitively on the key: MSBuild reads the exact-case env var
-/// (case-sensitive on Unix), so a variant spelling matching here can only make
-/// us decline where the real build would resolve — an over-decline (an
+/// Matched case-insensitively on the key: on Unix the real build reads the
+/// exact-case variable, so a variant spelling matching here can only make us
+/// decline where the real build would resolve — an over-decline (an
 /// unresolved SDK, never a wrong commit), which is the safe direction. An
 /// empty value is treated as unset, mirroring MSBuild (probed: an empty
 /// `MSBuildSDKsPath` leaves resolution working against the toolset's own dir).
 ///
-/// The scan returns the *first non-empty* case-insensitive match rather than
-/// an arbitrary one: on Unix an exact non-empty `MSBuildSDKsPath` can coexist
-/// with an empty case variant, and picking the empty one would miss the real
-/// override that MSBuild does read.
-fn build_env_sdks_path_override(build_environment: &HashMap<String, String>) -> Option<String> {
-    build_environment
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("MSBuildSDKsPath"))
-        .map(|(_, value)| value)
-        .find(|value| !value.is_empty())
-        .cloned()
+/// For each name the scan takes the *first non-empty* case-insensitive match
+/// rather than an arbitrary one: on Unix an exact non-empty variable can
+/// coexist with an empty case variant, and picking the empty one would miss
+/// the real override that MSBuild does read.
+fn build_env_toolset_override(
+    build_environment: &HashMap<String, String>,
+) -> Option<ToolsetOverride> {
+    TOOLSET_OVERRIDES.into_iter().find_map(|listed| {
+        build_environment
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(listed))
+            .map(|(_, value)| value)
+            .find(|value| !value.is_empty())
+            .map(|value| ToolsetOverride {
+                name: listed,
+                value: value.clone(),
+            })
+    })
 }
 
 #[cfg(test)]

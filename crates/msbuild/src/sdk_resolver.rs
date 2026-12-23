@@ -967,10 +967,11 @@ const ENTRY_ASSEMBLIES: [&str; 2] = ["dotnet.dll", "MSBuild.dll"];
 /// moves both sides alike, and the build knows the SDK by where it leads
 /// (`lies_as_an_sdk_of_its_name`). Both assemblies are held to this whichever
 /// mode the build runs in, so the verdict does not depend on which runs. Where
-/// the user's environment starts MSBuild from somewhere else
-/// (`MSBUILD_EXE_PATH`, a host setting that redirects the app), nothing is
-/// claimed: the environment is trusted as the `dotnet` the user runs (#1304,
-/// #1436).
+/// a host setting redirects the app, nothing is claimed: the environment is
+/// trusted as the `dotnet` the user runs (#1304, #1436). A build environment
+/// that names another `MSBuild.dll` (`MSBUILD_EXE_PATH`) is the caller's to
+/// decline before it asks: this function answers for the selected entry's
+/// own files only.
 ///
 /// This checks layout, not content. A selected version directory is taken to
 /// hold what the SDK of its name shipped (the install-content axiom): which

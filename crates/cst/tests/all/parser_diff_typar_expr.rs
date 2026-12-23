@@ -13,6 +13,7 @@
 //! retested here.
 
 use crate::common::assert_asts_match;
+use crate::common::normalised_ast::{NormalisedRoot, normalise_parse};
 use borzoi_cst::parser::parse;
 
 /// A malformed / FCS-rejected typar-expr position must produce a recoverable
@@ -153,4 +154,44 @@ fn typar_expr_split_by_offside_break_is_clean_error() {
 fn diff_flexible_explicit_typars() {
     assert_asts_match("let f< .. > x = x\n");
     assert_asts_match("let g<'a, .. > (x: 'a) = x\n");
+}
+
+/// Every small explicit type-parameter list, at each head that takes one:
+/// both parsers read the same list, and no two lists, nor a list and none,
+/// read alike.
+#[test]
+fn diff_explicit_typar_lists() {
+    const LISTS: &[&str] = &[
+        "",
+        "< >",
+        "< .. >",
+        "<'a>",
+        "<^a>",
+        "<'a, .. >",
+        "<'a, 'b>",
+        "<'a, 'b, .. >",
+        "<'a when 'a : equality>",
+        "<'a when 'a : comparison>",
+        "<'a when 'a : equality and 'a : comparison>",
+        "<'a, .. when 'a : equality>",
+    ];
+    const HEADS: &[(&str, &str)] = &[
+        ("let f", " x = x\n"),
+        ("let f", " () = 1\n"),
+        ("type T() =\n    static member M", " x = x\n"),
+        ("type T() =\n    member t.M", " (x, y) = x\n"),
+        ("match x with\n| A.Case", " y -> 1\n| _ -> 0\n"),
+    ];
+    for (before, after) in HEADS {
+        let mut read: Vec<(String, NormalisedRoot)> = Vec::new();
+        for list in LISTS {
+            let source = format!("{before}{list}{after}");
+            assert_asts_match(&source);
+            let ours = normalise_parse(&parse(&source));
+            if let Some((other, _)) = read.iter().find(|(_, r)| *r == ours) {
+                panic!("read alike:\n{other}\n{source}");
+            }
+            read.push((source, ours));
+        }
+    }
 }
