@@ -37,10 +37,11 @@ use borzoi_print::version::{Gate, Version};
 use crate::common::normalised_ast::{
     NamedKind, NormalisedAccess, NormalisedArgPats, NormalisedAttribute, NormalisedBinding,
     NormalisedConst, NormalisedDecl, NormalisedExpr, NormalisedLeadingKeyword,
-    NormalisedMatchClause, NormalisedModule, NormalisedModuleKind, NormalisedOpenTarget,
-    NormalisedPat, NormalisedRecordDeclItem, NormalisedRecordItem, NormalisedRoot,
-    NormalisedTupleSegment, NormalisedTypar, NormalisedType, NormalisedTypeDefn,
-    NormalisedTypeRepr, NormalisedUnionCase, NormalisedUnionCaseKind, fun_body_scaffold,
+    NormalisedMatchClause, NormalisedMember, NormalisedModule, NormalisedModuleKind,
+    NormalisedOpenTarget, NormalisedPat, NormalisedRecordDeclItem, NormalisedRecordItem,
+    NormalisedRoot, NormalisedTupleSegment, NormalisedTypar, NormalisedType, NormalisedTypeDefn,
+    NormalisedTypeDefnKind, NormalisedTypeRepr, NormalisedUnionCase, NormalisedUnionCaseKind,
+    fun_body_scaffold,
 };
 
 /// Why something has no tree: the construct the tree does not model.
@@ -467,8 +468,14 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
     if d.head_type.is_some() || !d.constraints.is_empty() || d.implicit_ctor.is_some() {
         return decline("type head, constraints or constructor");
     }
-    if !d.members.is_empty() {
-        return decline("type members");
+    if let Some(first) = d.members.first() {
+        return Err(match d.repr {
+            NormalisedTypeRepr::ObjectModel {
+                kind: NormalisedTypeDefnKind::Augmentation,
+                ..
+            } => TYPE_EXTENSION,
+            _ => member_kind(first),
+        });
     }
     let [name] = d.long_id.as_slice() else {
         return decline("dotted type name");
@@ -479,9 +486,17 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
             access: None,
             fields,
         } => TypeRepr::Record(vec1(fields, |f| match f {
-            NormalisedRecordDeclItem::Field(f)
-                if f.attributes.is_empty() && f.access.is_none() && !f.is_static =>
-            {
+            NormalisedRecordDeclItem::Field(f) => {
+                if !f.attributes.is_empty() {
+                    return decline("record field attributes");
+                }
+                // No text parses to a record field with either of these.
+                if f.access.is_some() {
+                    return decline("record field access");
+                }
+                if f.is_static {
+                    return decline("static record field");
+                }
                 let Some(name) = &f.name else {
                     return decline("unnamed record field");
                 };
@@ -491,7 +506,7 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
                     ty: ty(&f.ty)?,
                 })
             }
-            _ => decline("record field attributes, access, static or spread"),
+            NormalisedRecordDeclItem::Spread(_) => decline("record spread in a definition"),
         })?),
         NormalisedTypeRepr::Union {
             access: None,
@@ -502,7 +517,9 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         }
         NormalisedTypeRepr::None => return decline("type without representation"),
         NormalisedTypeRepr::Enum(_) => return decline("enum type"),
-        NormalisedTypeRepr::ObjectModel { .. } => return decline("class, struct or interface"),
+        NormalisedTypeRepr::ObjectModel { kind, members } => {
+            return Err(object_model(*kind, members));
+        }
         NormalisedTypeRepr::Delegate(_) => return decline("delegate type"),
     };
     TypeDefn::new(
@@ -513,6 +530,56 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         repr,
     )
     .map_err(refused)
+}
+
+/// Why `type T with …` has no tree, whatever its members.
+const TYPE_EXTENSION: Decline = Decline("type extension");
+
+/// Why a type definition holding `m` has no tree: the kind of member `m` is.
+/// Of a definition's members the first is the one whose kind it is dropped
+/// for.
+fn member_kind(m: &NormalisedMember) -> Decline {
+    use NormalisedLeadingKeyword as K;
+    use NormalisedMember as M;
+    Decline(match m {
+        M::Member(b) => match b.leading_keyword {
+            K::Member => "type member: instance",
+            K::StaticMember => "type member: static",
+            K::Override => "type member: override",
+            K::Default => "type member: default",
+            K::New => "type member: explicit constructor",
+            _ => "type member: another keyword",
+        },
+        M::ImplicitCtor { .. } => "type member: primary constructor",
+        M::LetBindings { bindings, .. } => match bindings.first().map(|b| b.leading_keyword) {
+            Some(K::Do | K::StaticDo) => "type member: do",
+            _ => "type member: let",
+        },
+        M::ValField(_) => "type member: val field",
+        M::Inherit { .. } | M::ImplicitInherit { .. } => "type member: inherit",
+        M::Interface { .. } => "type member: interface implementation",
+        M::GetSetMember { .. } => "type member: property with accessors",
+        M::AutoProperty { .. } => "type member: auto-property",
+        M::AbstractSlot { .. } => "type member: abstract slot",
+    })
+}
+
+/// Why a type definition that is a `kind` of `members` has no tree. One
+/// written without `class`, `struct` or `interface` is a type of abstract
+/// slots if it holds nothing else, and otherwise is dropped for its first
+/// member that is no abstract slot.
+fn object_model(kind: NormalisedTypeDefnKind, members: &[NormalisedMember]) -> Decline {
+    use NormalisedTypeDefnKind as K;
+    match kind {
+        K::Augmentation => TYPE_EXTENSION,
+        K::Class => Decline("type: class … end"),
+        K::Struct => Decline("type: struct … end"),
+        K::Interface => Decline("type: interface … end"),
+        K::Unspecified => members
+            .iter()
+            .find(|m| !matches!(m, NormalisedMember::AbstractSlot { .. }))
+            .map_or(Decline("type: abstract slots alone"), member_kind),
+    }
 }
 
 /// `decls` as a module's body, recursive if `is_rec`.
