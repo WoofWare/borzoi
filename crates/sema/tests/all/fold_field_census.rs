@@ -30,7 +30,7 @@
 //! for a kill at one of its seeds, and `resolve_incremental_diff[script]` for
 //! a kill on the hand-written `script`; a field may have both. A survivor is
 //! a field neither the generator nor a hand-written script reaches, recorded
-//! rather than a floor (#1529 tracks the rest).
+//! rather than a floor.
 //!
 //! A hand-written script names the one field it is for, and the run fails
 //! unless the fields it kills, under either property, are exactly that one: a
