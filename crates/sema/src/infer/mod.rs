@@ -250,10 +250,13 @@
 //!   event, or a static all defer), bridged to a [`Ty`] by [`crate::member_ty`] (primitives,
 //!   non-generic non-nested named types, plain vectors; everything else, incl.
 //!   generic member types, defers). Any miss is silence (D5), never an error.
-//! - **Poison.** Every receiver and result variable of an access is poisoned
-//!   ([`Gen::gen_member_access`]) — an undecided access must never let either
+//! - **Poison.** The receiver and result variables of an access are poisoned
+//!   ([`Gen::decide_data_access`]) — an undecided access must never let either
 //!   generalise (`let f x = (x.Foo, x)` defers, not a bogus `'a -> 'b * 'a`),
-//!   while a ground emission is unaffected.
+//!   while a ground emission is unaffected. A field of a project record is the
+//!   exception: its access relates the receiver to a fresh instance of the
+//!   record and the result to the field's type, all FCS relates there, so
+//!   `let g (p: R<'a>) = p.B` generalises to `R<'a> -> 'a`.
 //!
 //! **The member-resolution side-table.** An access decided to a member records
 //! the member's identity at the member-name use range in
