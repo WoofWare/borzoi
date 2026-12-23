@@ -3806,6 +3806,17 @@ fn every_single_deletion_from_a_committing_spec_is_graded() {
     );
 }
 
+/// `text` with its ASCII letters upper-cased, except that a path under `dir`
+/// keeps `dir` as it is spelt. Restore creates a missing config file a spec
+/// names, so a path flipped whole is one it writes at the root of a
+/// case-sensitive file system.
+fn case_flipped(text: &str, dir: &str) -> String {
+    match text.strip_prefix(dir) {
+        Some(below) => format!("{dir}{}", below.to_ascii_uppercase()),
+        None => text.to_ascii_uppercase(),
+    }
+}
+
 /// Every string of a committing spec replaced by each other string the spec
 /// holds, and by adversarial transforms of them, one substitution at a time, graded against B₀ where the reader
 /// accepts the result. Deletions cannot reach a cross-field consistency rule
@@ -3827,6 +3838,7 @@ fn every_substitution_of_a_committing_specs_strings_is_graded() {
     let dir = tempfile::tempdir().expect("temp dir");
     install(&dir.path().join("gp"), &packages);
     let base: Value = serde_json::from_str(&shape.render(dir.path())).expect("JSON");
+    let root = dir.path().to_str().expect("UTF-8");
 
     // The spec's own strings, and adversarial transforms of each: the case
     // flipped (NuGet compares names ignoring case), a path separator appended,
@@ -3837,11 +3849,22 @@ fn every_substitution_of_a_committing_specs_strings_is_graded() {
         let mut copy = base.clone();
         if let Value::String(text) = at_mut(&mut copy, &path) {
             pool.insert(text.clone());
-            pool.insert(text.to_ascii_uppercase());
+            pool.insert(case_flipped(text, root));
             pool.insert(format!("{text}/x"));
             pool.insert(format!("{text}\u{0}"));
             leaves.push(path);
         }
+    }
+    // Restore writes at a path it is handed, so none may leave the test's own
+    // directory, whatever transform made it.
+    for text in &pool {
+        assert!(
+            !Path::new(text).has_root() || Path::new(text).starts_with(root),
+            "{text:?} is outside {root:?}"
+        );
+    }
+    for flipped in ["NET8.0", &format!("{root}/NUGET.CONFIG")] {
+        assert!(pool.contains(flipped), "the pool holds {flipped:?}");
     }
     let mut graded_variants = 0;
     let mut committed_variants = 0;
