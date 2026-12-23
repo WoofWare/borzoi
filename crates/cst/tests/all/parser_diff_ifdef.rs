@@ -119,3 +119,163 @@ fn diff_ast_ifdef_nested_both_defined() {
         &["FOO", "BAR"],
     );
 }
+
+/// A line-start `#else` or `#endif` followed on its line by something other
+/// than white space or a `//` comment, graded against FCS on the raw tokens,
+/// the verdict and the spans of the preprocessor's diagnostics (#1335).
+///
+/// The grid crosses the two keywords, what follows them (each operator
+/// character but `~`, whose token the harness names otherwise (#1321), `#`, a
+/// bracket, a spaced word, a word after a tab), what comes
+/// before the `#` (nothing, spaces, a tab), and four states: no `#if` open, a
+/// live branch, a dead branch at depth 0, and a dead branch nested one deeper.
+/// `#if` and `#elif` with the same text after them are controls, graded on
+/// the tokens and the verdict alone: the spans of their own diagnostics
+/// differ from FCS's (an indented one starts at the line, FCS's at the `#`
+/// or the condition), a divergence of their rules, not this one's. So does
+/// two more controls, pinned as known and required still to diverge: an
+/// `#elif` glued to what follows it in a dead branch at depth 0, which FCS's
+/// dead-code rules read as text (they need white space after `#elif`) and we
+/// report as an `#elif` with no separator; and an `#elif` whose condition
+/// does not parse in a branch nested in dead code, which FCS still evaluates
+/// and reports, and we do not.
+///
+/// By `lex.fsl`: with no `#if` open the keyword (with its white space) is an
+/// error and lexing goes on after it; with a frame open the rest of the line
+/// is FS1171 and lexing resumes live, whatever the branch; in dead code the
+/// directive competes with the word rule `[^ ' ' '\n' '\r']+`, so `#endif!`
+/// and `#endif<TAB>X` are text there unless spaces indent the line.
+#[test]
+fn diff_else_endif_with_trailing_text_grid() {
+    use crate::common::{
+        NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_parse_had_errors,
+        fcs_tokens_raw_batch, fmt_token, is_trivia, par_map, parse_fcs_dump, rust_kind_name,
+    };
+    use borzoi_cst::directives::{PreprocError, lex_with_symbols};
+    use std::collections::{BTreeSet, HashSet};
+    use std::io::Write;
+
+    /// FCS's messages for the preprocessor diagnostics graded here. Its parser
+    /// reports a `LEX_FAILURE` as FS0010 with the place appended (`… in
+    /// implementation file`), so these are prefixes.
+    const PREPROCESSOR_MESSAGES: &[&str] = &[
+        "#else has no matching #if",
+        "#endif has no matching #if",
+        "#endif required for #else",
+        "#elif has no matching #if",
+        "Expected single line comment or end of line",
+        "Incomplete conditional. Expected '#endif' or '#else'",
+        "#if directive should be immediately followed by an identifier",
+        "#elif directive should be immediately followed by an identifier",
+        "#elif is not allowed after #else",
+        "Unexpected character '",
+        "Unexpected token '",
+        "Incomplete preprocessor expression",
+        "Missing token '",
+    ];
+    const KEYWORDS: &[&str] = &["#else", "#endif", "#if", "#elif"];
+    const FOLLOWING: &[&str] = &[
+        "!", "$", "%", "&", "*", "+", "-", ".", "/", "<", "=", ">", "?", "@", "^", "|", ":", "#",
+        "(", "[", "{", " X", " (", "\tX", " X Y",
+    ];
+    const INDENTS: &[&str] = &["", "  ", "\t"];
+    // `@` is the line under test; nothing is defined, so `#if !U` is live.
+    const STATES: &[&str] = &[
+        "@\nlet x = 1\n",
+        "#if !U\n@\nlet x = 1\n#endif\nlet y = 2\n",
+        "#if U\n@\nlet x = 1\n#endif\nlet y = 2\n",
+        "#if U\n#if A\n@\nlet x = 1\n#endif\n#endif\nlet y = 2\n",
+    ];
+    let mut cells: Vec<(String, bool)> = Vec::new();
+    for state in STATES {
+        for keyword in KEYWORDS {
+            for following in FOLLOWING {
+                for indent in INDENTS {
+                    let control = matches!(*keyword, "#if" | "#elif");
+                    let source = state.replace('@', &format!("{indent}{keyword}{following}"));
+                    cells.push((source, control));
+                }
+            }
+        }
+    }
+    let grade = |source: &str, control: bool| -> Result<(), String> {
+        let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+        tmp.write_all(source.as_bytes()).expect("write source");
+        let fcs_tokens = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), source);
+        let mut ours = Vec::new();
+        let mut our_spans = BTreeSet::new();
+        for (tok, span) in lex_with_symbols(source, &HashSet::new()) {
+            match tok {
+                Ok(tok) if is_trivia(&tok) => {}
+                Ok(tok) => ours.push(NormalisedToken {
+                    kind: rust_kind_name(&tok),
+                    start: span.start,
+                    end: span.end,
+                }),
+                Err(PreprocError::Lex(e)) => return Err(format!("{source:?}: lex error {e:?}")),
+                Err(e) => {
+                    let r = e.reporting_span(span);
+                    our_spans.insert((r.start, r.end));
+                }
+            }
+        }
+        let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
+        if ours != fcs_tokens {
+            return Err(format!(
+                "{source:?}: tokens differ\n  rust: {}\n  fcs:  {}",
+                show(&ours),
+                show(&fcs_tokens)
+            ));
+        }
+        let json = fcs_ast_batch(tmp.path());
+        let fcs_spans: BTreeSet<(usize, usize)> = fcs_all_diagnostics(&json, source)
+            .into_iter()
+            .filter(|(_, message, _)| PREPROCESSOR_MESSAGES.iter().any(|m| message.starts_with(m)))
+            .map(|(span, _, _)| (span.start, span.end))
+            .collect();
+        if !control && our_spans != fcs_spans {
+            return Err(format!(
+                "{source:?}: preprocessor diagnostics differ\n  rust: {our_spans:?}\n  fcs:  {fcs_spans:?}"
+            ));
+        }
+        let we_reject = !borzoi_cst::parser::parse(source).errors.is_empty();
+        if we_reject != fcs_parse_had_errors(&json) {
+            return Err(format!("{source:?}: we reject: {we_reject}, FCS the other"));
+        }
+        Ok(())
+    };
+    /// The line under test of `source` when it is in `state`, unindented.
+    fn line_after<'s>(source: &'s str, state: &str) -> Option<&'s str> {
+        let prefix = state.split('@').next().expect("a state has its line");
+        source
+            .strip_prefix(prefix)
+            .map(|line| line.trim_start_matches([' ', '\t']))
+    }
+    let known = |source: &str| {
+        let glued_elif = line_after(source, STATES[2]).is_some_and(|line| {
+            line.strip_prefix("#elif")
+                .is_some_and(|rest| !rest.starts_with([' ', '\t']))
+        });
+        let bad_nested_elif = line_after(source, STATES[3])
+            .is_some_and(|line| line.starts_with("#elif (") || line.starts_with("#elif X Y"));
+        glued_elif || bad_nested_elif
+    };
+    let failures: Vec<String> = par_map(cells.len(), |i| {
+        let (source, control) = &cells[i];
+        match (grade(source, *control), known(source)) {
+            (Ok(()), true) => Err(format!("{source:?}: listed as divergent, but agrees")),
+            (Err(_), true) | (Ok(()), false) => Ok(()),
+            (Err(e), false) => Err(e),
+        }
+    })
+    .into_iter()
+    .filter_map(Result::err)
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cells diverge from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n")
+    );
+}
