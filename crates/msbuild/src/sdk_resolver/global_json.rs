@@ -468,9 +468,16 @@ fn parse_sdk_block(
             // `8.0.100.0` would normalise to `8.0.100` and silently
             // resolve a different SDK from what the user wrote.
             let unmodelled = || GlobalJsonError::UnmodelledVersion(s.clone());
-            let numeric_part = s.split_once('-').map(|(head, _)| head).unwrap_or(s);
+            let (numeric_part, prerelease) = match s.split_once('-') {
+                Some((head, tail)) => (head, Some(tail)),
+                None => (s.as_str(), None),
+            };
+            // A numeric prerelease identifier is held to the same rule as the
+            // three numbers: the host wraps one past 2³² to its value modulo
+            // 2³², so that `rc.4294967297` rolls forward to `rc.10`.
             if numeric_part.split('.').count() != 3
                 || !numeric_part.split('.').all(super::modelled_version_number)
+                || !prerelease.is_none_or(super::prerelease_numbers_modelled)
             {
                 return Err(unmodelled());
             }
