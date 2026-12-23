@@ -943,3 +943,77 @@ fn an_operator_is_not_searched_by_spelling() {
     let answer = references::handle(&mut state, params(&uris[0], 0, 6, false));
     assert_eq!(answer, Err(references::UsesUnknown::UnsearchableName));
 }
+
+/// A parameter is file-scoped, so a references request at one folds only
+/// the Compile prefix up to the cursor's file, as go-to-definition does
+/// (`project_definition_folds_only_the_prefix_up_to_the_cursor_file`): B
+/// (file 1) is never folded, and the answer is the binder and its use.
+#[test]
+fn references_to_a_parameter_fold_only_the_prefix_up_to_the_cursor_file() {
+    let a_src = "module A\nlet f p = p\n";
+    let (tmp, mut state, uris) = project_state(
+        &plain_project(&["A.fs", "B.fs"]),
+        &[("A.fs", a_src), ("B.fs", "module B\nlet y = 1\n")],
+    );
+    // The use of `p`, after the `=`.
+    let locs = run(&mut state, &uris[0], 1, 10, true);
+    let starts: Vec<Position> = locs.iter().map(|l| l.range.start).collect();
+    assert!(locs.iter().all(|l| l.uri == uris[0]), "{locs:#?}");
+    assert_eq!(
+        starts,
+        [
+            Position {
+                line: 1,
+                character: 6
+            },
+            Position {
+                line: 1,
+                character: 10
+            }
+        ]
+    );
+    assert_eq!(
+        state
+            .semantic
+            .cached_resolved_len(&tmp.path().join("P.fsproj")),
+        Some(1),
+        "references from file 0 to a parameter fold only file 0"
+    );
+}
+
+/// Where the answer at a cursor reads the cursor's item alone (nothing is
+/// served there, a name no fold identifies, a signature item, which the
+/// folds leave inert), a references request from a cold session folds only
+/// the Compile prefix up to that item.
+#[test]
+fn references_that_read_the_cursor_item_alone_fold_only_up_to_it() {
+    let a_src = "module A\nlet g = nowhere\n";
+    // (what, the cursor's item, line, character)
+    let cases = [
+        ("nothing served", "A.fs", 1, 1),
+        ("an unbound name", "A.fs", 1, 10),
+        ("a signature item", "A.fsi", 1, 4),
+    ];
+    for (what, item, line, character) in cases {
+        let (tmp, mut state, uris) = project_state(
+            &plain_project(&["A.fsi", "A.fs", "B.fs"]),
+            &[
+                ("A.fsi", "module A\nval g: int\n"),
+                ("A.fs", a_src),
+                ("B.fs", "module B\nlet y = A.g\n"),
+            ],
+        );
+        let at = if item == "A.fsi" { 0 } else { 1 };
+        let answer = references::handle(&mut state, params(&uris[at], line, character, true));
+        // A signature item's answer is its own analysis's; the others have
+        // no list.
+        assert!(at == 0 || answer.is_err(), "{what}: {answer:?}");
+        assert_eq!(
+            state
+                .semantic
+                .cached_resolved_len(&tmp.path().join("P.fsproj")),
+            Some(at + 1),
+            "{what}: the items resolved"
+        );
+    }
+}

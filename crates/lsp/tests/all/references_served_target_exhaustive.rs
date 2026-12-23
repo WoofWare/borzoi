@@ -35,6 +35,11 @@
 //!   no source declaration (a referenced-assembly entity, member or union
 //!   case) loses nothing.
 //!
+//! - **A cold session answers alike.** Each target's answer, in each
+//!   declaration mode, is the same from a session that has folded nothing,
+//!   which folds only what the request asks for, as from one that has the
+//!   whole project folded.
+//!
 //! "Every byte" is every byte a request's cursor can be at
 //! ([`is_cursor_offset`]), and a location's witness is such a byte too: a
 //! byte inside a multi-byte character, which no `Position` names, serves no
@@ -403,9 +408,9 @@ fn references_serve_the_served_target_at_every_cursor() {
             })
         };
         // Each target's answers in the two declaration modes, from the first
-        // cursor served it.
+        // cursor served it, with that cursor's file and byte.
         type Answers = (Vec<Occurrence>, Result<Vec<Occurrence>, UsesUnknown>);
-        let mut answers: BTreeMap<Key, (String, Answers)> = BTreeMap::new();
+        let mut answers: BTreeMap<Key, (String, (usize, usize), Answers)> = BTreeMap::new();
         for (file, (_, text)) in fixture.files.iter().enumerate() {
             for byte in (0..=text.len()).filter(|&byte| is_cursor_offset(text, byte)) {
                 let at = format!(
@@ -508,14 +513,14 @@ fn references_serve_the_served_target_at_every_cursor() {
                 }
                 let answer = (with, without);
                 match answers.get(&target) {
-                    Some((first, first_answer)) if *first_answer != answer => {
+                    Some((first, _, first_answer)) if *first_answer != answer => {
                         failures.push(format!(
                             "{at}: answered {answer:?} for {res:?}, but {first} answered {first_answer:?}"
                         ));
                     }
                     Some(_) => {}
                     None => {
-                        answers.insert(target, (at, answer));
+                        answers.insert(target, (at, (file, byte), answer));
                     }
                 }
             }
@@ -530,8 +535,48 @@ fn references_serve_the_served_target_at_every_cursor() {
                 "{}: the cursors reached the targets {reached:?}, not {:?}: first at {:?}",
                 fixture.name,
                 fixture.targets,
-                answers.values().map(|(first, _)| first).collect::<Vec<_>>()
+                answers
+                    .values()
+                    .map(|(first, _, _)| first)
+                    .collect::<Vec<_>>()
             ));
+        }
+        // The answers above are read with the whole project folded, so a
+        // request that folds less reads it from the cache. Each target's
+        // answer, in each declaration mode, is asked again of a session that
+        // has folded nothing, so it reads only the folds it asks for.
+        for (first, (file, byte), (with, without)) in answers.values() {
+            for (include_declaration, warm) in [(true, Ok(with.clone())), (false, without.clone())]
+            {
+                let cold_root = tempfile::TempDir::new().expect("a temporary directory");
+                let (mut cold, cold_uris) =
+                    runtime_project_state_in(cold_root.path(), fixture.files);
+                let answer = references_at(
+                    &mut cold,
+                    fixture,
+                    &cold_uris,
+                    *file,
+                    *byte,
+                    include_declaration,
+                );
+                // The two sessions' projects are in different directories.
+                let by_name = |answer: Result<Vec<Occurrence>, UsesUnknown>| match answer {
+                    Err(UsesUnknown::UndecidedUse { file, line }) => {
+                        Err(UsesUnknown::UndecidedUse {
+                            file: PathBuf::from(file.file_name().expect("a file")),
+                            line,
+                        })
+                    }
+                    answer => answer,
+                };
+                let (answer, warm) = (by_name(answer), by_name(warm));
+                if answer != warm {
+                    failures.push(format!(
+                        "{first}: a cold session answered {answer:?} with include_declaration \
+                         {include_declaration}, not {warm:?}"
+                    ));
+                }
+            }
         }
     }
     assert!(declines > 0, "no cursor was served a decline");
@@ -574,41 +619,71 @@ fn served_answers_are_one_per_range_and_never_nest_within_a_resolution() {
     }
 }
 
-/// What a references request reads, from a cold session: every Compile item
-/// resolved, and every one inferred only where the cursor's target may be one
-/// inference names (a referenced-assembly member) or the resolver leaves the
-/// cursor undecided. A target of any other kind reads no inference at all.
+/// What a references request reads, from a cold session, in a project of
+/// three items. Where the answer reads the cursor's item alone (a parameter,
+/// a deferral), only the Compile prefix up to that item is resolved, and
+/// inferred where the resolver leaves the cursor undecided; every other
+/// target folds every item, and is inferred only where it may be one
+/// inference names (a referenced-assembly member). A target of any other kind
+/// reads no inference at all. A target the resolver serves is known before
+/// any inference, so a member it serves is inferred once, over every item;
+/// one only inference serves is found in the prefix's inference, which the
+/// whole project's then extends, reusing the cursor's item.
 #[test]
 fn references_infer_only_where_the_target_may_be_inferences() {
-    let fixture = &FIXTURES[1];
-    assert_eq!(fixture.name, "members across files");
+    const MEMBERS: &Fixture = &FIXTURES[1];
+    const FILES: &[(&str, &str)] = &[
+        MEMBERS.files[0],
+        MEMBERS.files[1],
+        ("C.fs", "module C\nlet z = B.k\n"),
+    ];
+    assert_eq!(MEMBERS.name, "members across files");
+    let fixture = &Fixture {
+        name: "members across three files",
+        files: FILES,
+        targets: &[],
+    };
     let (a, b) = (fixture.files[0].1, fixture.files[1].1);
     let needle = |text: &str, needle: &str| text.find(needle).expect("the needle occurs");
-    // (what, file, byte, how many items the request infers)
+    // (what, file, byte, how many items the request resolves, how many it
+    // infers, and how many items its last inference reused)
     let cases = [
-        ("a module value's binder", 0, needle(a, "n = s"), None),
-        ("a module value's use", 0, needle(a, "s.Length"), None),
-        ("a parameter", 0, a.rfind("p.Length").expect("occurs"), None),
+        ("a module value's binder", 0, needle(a, "n = s"), 3, None, 0),
+        ("a module value's use", 0, needle(a, "s.Length"), 3, None, 0),
+        (
+            "a parameter",
+            0,
+            a.rfind("p.Length").expect("occurs"),
+            1,
+            None,
+            0,
+        ),
         (
             "a member only inference resolves",
             0,
             needle(a, "Length") + 2,
-            Some(2),
+            3,
+            Some(3),
+            1,
         ),
         (
             "a member the resolver resolves",
             0,
             needle(a, "Empty") + 2,
-            Some(2),
+            3,
+            Some(3),
+            0,
         ),
         (
             "a qualifier the resolver defers",
             1,
             needle(b, "A.n"),
+            2,
             Some(2),
+            0,
         ),
     ];
-    for (what, file, byte, inferred) in cases {
+    for (what, file, byte, resolved, inferred, reused) in cases {
         let root = tempfile::TempDir::new().expect("a temporary directory");
         let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
         let project = uris[0]
@@ -620,13 +695,18 @@ fn references_infer_only_where_the_target_may_be_inferences() {
         let _ = references_at(&mut state, fixture, &uris, file, byte, true);
         assert_eq!(
             state.semantic.cached_resolved_len(&project),
-            Some(2),
-            "{what}: every item resolved"
+            Some(resolved),
+            "{what}: the items resolved"
         );
         assert_eq!(
             state.semantic.cached_inferred_len(&project),
             inferred,
             "{what}: the items inferred"
+        );
+        assert_eq!(
+            state.semantic.last_inference_reused_files(),
+            reused,
+            "{what}: the items the last inference reused"
         );
     }
 }

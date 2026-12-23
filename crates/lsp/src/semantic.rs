@@ -1745,8 +1745,9 @@ impl SemanticState {
     /// on files `0..=k`, so a single-file request (semantic tokens, hover,
     /// definition of a *use*) never needs the suffix. This spares the suffix fold
     /// — most of the project when the edited file is early in the Compile order.
-    /// A request that genuinely needs every file (find-references) passes
-    /// `usize::MAX` via [`Self::resolved_project_and_env_for`].
+    /// A request that genuinely needs every file (find-references for a target
+    /// a later file can use) passes `usize::MAX`, as
+    /// [`Self::resolved_project_and_env_for`] does.
     ///
     /// `resolved_projects[key]` holds the **deepest prefix folded since the last
     /// edit**; it is shared with the full method and grows to the deepest
@@ -2207,7 +2208,8 @@ impl SemanticState {
     /// The number of Compile-order files in the cached resolved fold for
     /// `project`, if one is cached — the *depth* of the retained prefix. A sliced
     /// single-file request for file `k` caches only `k + 1`; a full request
-    /// (find-references) caches the whole project. Lets a test pin that a handler
+    /// (find-references for a target a later file can use) caches the whole
+    /// project. Lets a test pin that a handler
     /// folded only the prefix, not the whole project — the point of the slice.
     pub fn cached_resolved_len(&self, project: &Path) -> Option<usize> {
         self.resolved_projects

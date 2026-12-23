@@ -4,7 +4,7 @@
 //! cursor ([`super::served_resolution_with_range`]: the resolver's answer,
 //! else inference's member resolution where it may stand in
 //! ([`super::inference_stands_in`]), else the deferral). The handler then
-//! iterates every file in the [`ResolvedProject`] and collects the ranges
+//! iterates every file that can use the target and collects the ranges
 //! served as that same resolution ([`super::served_records`]), whichever
 //! of the resolver and inference recorded it: so every location is one at
 //! which a cursor is served the target. The left of a call argument shaped
@@ -14,7 +14,9 @@
 //! where the callee may be a method it is a named argument, the resolver
 //! records nothing, and no cursor there has a target. For
 //! [`Resolution::Local`] only the cursor's file can contain references —
-//! locals are file-scoped by definition — so the iteration short-circuits.
+//! locals are file-scoped by definition — so the iteration short-circuits,
+//! and the project is folded only up to that file; a target any later file
+//! can use is read off the whole project's fold.
 //!
 //! `include_declaration` excludes the binder's own self-range when `false`,
 //! per LSP spec. The definition's range is `def.range` from
@@ -255,12 +257,14 @@ fn resolution_kind(resolution: Resolution) -> &'static str {
     }
 }
 
-/// What a project answer reads: every Compile item resolved, with inference's
-/// fold of them where the target may be one inference names, and the parses
-/// the fold ran over.
+/// What a project answer reads: the Compile items resolved, from the first
+/// up to the cursor's item or to the last, with inference's fold of them
+/// where the target may be one inference names, and the parses the fold ran
+/// over.
 struct ProjectFold {
     resolved: Arc<ResolvedProject>,
-    /// `Some` where the answer read inference: every item inferred, against
+    /// `Some` where the answer read inference: every item `resolved` covers
+    /// inferred, against
     /// the env `resolved` ran against (the two are one
     /// [`crate::semantic::SemanticState::inferred_prefix_watched`] fold).
     inferred: Option<PrefixInference>,
@@ -288,6 +292,37 @@ fn inference_can_name(res: Resolution) -> bool {
     matches!(res, Resolution::Member { .. })
 }
 
+/// Whether the answer for `res`, served at a cursor of `file`, reads `file`
+/// alone: `res` is a deferral or `Unresolved` (no list, and the reason hover
+/// gives at the cursor), or a [`Resolution::Local`] that is not a type the
+/// file places for later files ([`ResolvedFile::placed_type_index`]), whose
+/// uses are all in `file` ([`collect_locations`],
+/// [`every_spelling_answered`]). The prefix fold up to `file` serves such an
+/// answer as the whole project's fold does.
+fn read_in_its_file(file: &ResolvedFile, res: Resolution) -> bool {
+    match res {
+        Resolution::Deferred(_) | Resolution::Unresolved => true,
+        Resolution::Local(def) => file.placed_type_index(def).is_none(),
+        Resolution::Item(_)
+        | Resolution::EarlierFileType { .. }
+        | Resolution::Entity(_)
+        | Resolution::Member { .. }
+        | Resolution::UnionCase { .. } => false,
+    }
+}
+
+/// What a fold up to some Compile item serves of the cursor.
+enum FoldAt {
+    /// The folds do not serve the cursor's file: the single-file analysis
+    /// answers.
+    Alone,
+    /// The fold is not deep enough to answer: the whole project's is read.
+    /// Never the answer of a whole-project fold.
+    Wider,
+    /// The fold, and the cursor's item in its parses.
+    Fold(ProjectFold, usize),
+}
+
 /// Project-level lookup. Not served ([`ProjectAnswer::NotServed`]) when the
 /// URI isn't in any project, the project failed to evaluate, the URI isn't a
 /// Compile item, or nothing is served at the cursor — letting the handler fall
@@ -298,8 +333,18 @@ fn inference_can_name(res: Resolution) -> bool {
 /// The target is the cursor's served resolution
 /// ([`served_resolution_with_range`]): the resolver's answer, else
 /// inference's member resolution where it may stand in, else the deferral,
-/// exactly as hover and go-to-definition serve it. Inference is read for the
-/// whole project when the resolver leaves the cursor undecided or serves a
+/// exactly as hover and go-to-definition serve it.
+///
+/// The Compile prefix up to the cursor's item is folded first: F# is
+/// order-sensitive, so it serves the cursor what the whole project's fold
+/// serves there. Where that is nothing or a target read in its file
+/// ([`read_in_its_file`]), the answer reads that item alone and is read off
+/// the prefix fold. A signature item is such an item: the folds serve
+/// nothing in it. Every other
+/// target may be used in a later item, so the whole project is folded and
+/// the cursor's item and target are found again in that fold, whose env
+/// need not be the prefix fold's. Inference is read, up to the fold's depth,
+/// when the resolver leaves the cursor undecided or serves a
 /// referenced-assembly member there ([`inference_can_name`]), since uses of a
 /// member elsewhere in the project may be inference's alone.
 fn project_references(
@@ -309,15 +354,15 @@ fn project_references(
     include_declaration: bool,
     watch: &Watch,
 ) -> Result<ProjectAnswer, Superseded> {
-    let alone = ProjectAnswer::NotServed {
+    let alone = || ProjectAnswer::NotServed {
         analysis: Analysis::SingleFile,
         project_reason: None,
     };
     let Ok(path) = uri.to_file_path() else {
-        return Ok(alone);
+        return Ok(alone());
     };
     let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(alone);
+        return Ok(alone());
     };
     watch.check()?;
     let State {
@@ -326,22 +371,81 @@ fn project_references(
         docs,
         ..
     } = state;
-    let Some(prefix) =
-        semantic.resolved_prefix_and_env_watched(&project, usize::MAX, workspace, docs, watch)?
+    // The cursor's item, which sizes the prefix fold. The fold may run over
+    // parses rebuilt since, so the item is found again in its own.
+    let Some(cursor_idx) = semantic
+        .parses_for_project_watched(&project, workspace, docs, watch)?
+        .and_then(|parses| parses.index_of(&path))
     else {
-        return Ok(alone);
+        return Ok(alone());
+    };
+    let mut fold_up_to = |up_to: usize| {
+        fold_at(
+            semantic, workspace, docs, &project, &path, byte, up_to, watch,
+        )
+    };
+    match fold_up_to(cursor_idx)? {
+        FoldAt::Alone => return Ok(alone()),
+        FoldAt::Fold(fold, idx) if answers_from_its_item(&fold, idx, byte) => {
+            return fold_references(&fold, idx, uri, byte, include_declaration, docs, watch);
+        }
+        FoldAt::Fold(..) | FoldAt::Wider => {}
+    }
+    match fold_up_to(usize::MAX)? {
+        FoldAt::Alone => Ok(alone()),
+        FoldAt::Fold(fold, idx) => {
+            fold_references(&fold, idx, uri, byte, include_declaration, docs, watch)
+        }
+        FoldAt::Wider => unreachable!("a fold of the whole project is the deepest"),
+    }
+}
+
+/// The fold of `project`'s Compile items up to `up_to` (`usize::MAX` for
+/// every item) that a references answer at `byte` of `path` reads: resolved,
+/// and inferred where the resolver leaves the cursor undecided in an
+/// implementation item, or serves a target inference can name. A prefix
+/// fold whose resolver serves a target not read in its file
+/// ([`read_in_its_file`]) is [`FoldAt::Wider`] before any inference, as is one
+/// that does not cover the cursor's item.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the state's three parts are borrowed apart, as every fold's entry point takes them"
+)]
+fn fold_at(
+    semantic: &mut crate::semantic::SemanticState,
+    workspace: &mut crate::workspace::Workspace,
+    docs: &Vfs,
+    project: &std::path::Path,
+    path: &std::path::Path,
+    byte: usize,
+    up_to: usize,
+    watch: &Watch,
+) -> Result<FoldAt, Superseded> {
+    let whole = up_to == usize::MAX;
+    let Some(prefix) =
+        semantic.resolved_prefix_and_env_watched(project, up_to, workspace, docs, watch)?
+    else {
+        return Ok(FoldAt::Alone);
     };
     // The cursor's item is found in the parses the fold ran over, so the
     // index names the item the fold resolved there.
-    let Some(idx) = prefix.parses().index_of(&path) else {
-        return Ok(alone);
+    let Some(idx) = prefix.parses().index_of(path) else {
+        return Ok(FoldAt::Alone);
     };
+    if idx >= prefix.resolved().len() {
+        assert!(!whole, "a fold of the whole project covers every item");
+        return Ok(FoldAt::Wider);
+    }
     // Step 1 of the precedence decides whether inference is read at all: a
     // resolver answer of a kind inference never records is served as it is,
     // at the cursor and at every use. A signature item has no implementation
     // tree to infer over, so its cursor is the resolver's alone, as
     // go-to-definition reads it.
-    let reads_inference = match resolver_verdict(prefix.resolved().file(idx), byte) {
+    let file = prefix.resolved().file(idx);
+    let reads_inference = match resolver_verdict(file, byte) {
+        ResolverVerdict::Served(_, res) if !whole && !read_in_its_file(file, res) => {
+            return Ok(FoldAt::Wider);
+        }
         ResolverVerdict::Served(_, res) => inference_can_name(res),
         ResolverVerdict::Undecided(_) => prefix.parses().files()[idx].file.as_impl().is_some(),
     };
@@ -353,9 +457,9 @@ fn project_references(
     // inference and cannot have it is none.
     let fold = if reads_inference {
         let Some(inferred) =
-            semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
+            semantic.inferred_prefix_watched(project, up_to, workspace, docs, watch)?
         else {
-            return Ok(alone);
+            return Ok(FoldAt::Alone);
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
@@ -371,9 +475,36 @@ fn project_references(
             shortfall: prefix.reference_shortfall(),
         }
     };
-    let Some(idx) = fold.parses.index_of(&path) else {
-        return Ok(alone);
+    let Some(idx) = fold.parses.index_of(path) else {
+        return Ok(FoldAt::Alone);
     };
+    if idx >= fold.resolved.len() {
+        assert!(!whole, "a fold of the whole project covers every item");
+        return Ok(FoldAt::Wider);
+    }
+    Ok(FoldAt::Fold(fold, idx))
+}
+
+/// Whether the answer at `byte` of item `idx` reads that item alone, so a
+/// fold up to it answers as the whole project's does: nothing is served at
+/// the cursor, or what is served is read in its file ([`read_in_its_file`]).
+/// A signature item is inert in the folds, so nothing is served in it.
+fn answers_from_its_item(fold: &ProjectFold, idx: usize, byte: usize) -> bool {
+    let file = fold.resolved.file(idx);
+    served_resolution_with_range(file, fold.inferred_file(idx), byte)
+        .is_none_or(|(_, res)| read_in_its_file(file, res))
+}
+
+/// The references answer at `byte` of item `idx`, read off `fold`.
+fn fold_references(
+    fold: &ProjectFold,
+    idx: usize,
+    uri: &Uri,
+    byte: usize,
+    include_declaration: bool,
+    docs: &Vfs,
+    watch: &Watch,
+) -> Result<ProjectAnswer, Superseded> {
     // A signature item is inert in the folds, and hover reads it on its own.
     let Some(impl_file) = fold.parses.files()[idx].file.as_impl() else {
         return Ok(ProjectAnswer::NotServed {
@@ -402,7 +533,8 @@ fn project_references(
             project_reason: Some(project_reason()),
         });
     };
-    let project_files = fold.resolved.len();
+    // The whole Compile list, however much of it the fold covers.
+    let project_files = fold.parses.files().len();
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
         return Ok(ProjectAnswer::Answer(ReferencesAnswer {
             mode: "project",
@@ -411,9 +543,17 @@ fn project_references(
             scan: Err(project_reason()),
         }));
     }
+    // A target a later item can use is listed off the whole project's fold.
+    assert!(
+        read_in_its_file(fold.resolved.file(idx), target_res)
+            || fold.resolved.len() == fold.parses.files().len(),
+        "{target_res:?} is read off a fold of {} of {} items",
+        fold.resolved.len(),
+        fold.parses.files().len()
+    );
     let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
     let scan = collect_locations(
-        &fold,
+        fold,
         uri,
         target_res,
         decl_anchor,
@@ -424,7 +564,7 @@ fn project_references(
     // An empty list says "no uses" only where every name spelled like the
     // target was given an answer.
     let scan = if scan.locations.is_empty() {
-        every_spelling_answered(&fold, target_res, idx, watch)?.map(|()| scan)
+        every_spelling_answered(fold, target_res, idx, watch)?.map(|()| scan)
     } else {
         Ok(scan)
     };
@@ -976,6 +1116,53 @@ mod tests {
         assert_eq!(request.field("mode"), Some("no_request_text"));
     }
 
+    /// A parameter's answer is read off the prefix fold up to its file, and
+    /// the trace still counts every Compile item of the project.
+    #[test]
+    fn telemetry_counts_the_whole_project_for_an_answer_read_off_a_prefix() {
+        let tmp = TempDir::new().unwrap();
+        let a = tmp.path().join("A.fs");
+        fs::write(
+            tmp.path().join("P.fsproj"),
+            r#"<Project>
+              <ItemGroup>
+                <Compile Include="A.fs" />
+                <Compile Include="B.fs" />
+              </ItemGroup>
+            </Project>"#,
+        )
+        .unwrap();
+        let a_text = "module A\nlet f p = p\n";
+        fs::write(&a, a_text).unwrap();
+        fs::write(tmp.path().join("B.fs"), "module B\nlet y = 1\n").unwrap();
+        let a_uri = Uri::from_file_path(a).unwrap();
+        let mut state = State::default();
+        // The project names no SDK, so the env's root is the host's, from a
+        // probe whose pick hostfxr confirms, as the server names its helper.
+        state
+            .workspace
+            .ask_hostfxr_in(crate::sdk_host::HostfxrAsker::new(
+                crate::sdk_host::hosted::helper(),
+            ));
+        state.docs.insert(a_uri.clone(), a_text.to_string());
+        let mut params = params(a_uri, true);
+        params.text_document_position.position = Position {
+            line: 1,
+            character: 10,
+        };
+
+        let (locations, trace) = capture(|| handle(&mut state, params));
+        assert_eq!(locations.unwrap().len(), 2);
+        let request = trace.only_span("find_references");
+        assert_eq!(request.field("mode"), Some("project"));
+        assert_eq!(request.field("target_kind"), Some("local"));
+        assert_eq!(request.i64_field("project_files"), Some(2));
+        assert_eq!(request.i64_field("files_scanned"), Some(1));
+        let lookup = trace.only_span("semantic.project_lookup");
+        assert_eq!(lookup.field("scope"), Some("prefix"));
+        assert_eq!(lookup.i64_field("requested_files"), Some(1));
+    }
+
     #[test]
     fn telemetry_identifies_a_fully_cached_project_lookup() {
         let tmp = TempDir::new().unwrap();
@@ -1030,7 +1217,15 @@ mod tests {
         assert_eq!(request.i64_field("project_files"), Some(2));
         assert_eq!(request.i64_field("files_scanned"), Some(2));
         assert_eq!(request.i64_field("result_count"), Some(3));
-        let lookup = trace.only_span("semantic.project_lookup");
+        // An item can be used in a later file: the prefix up to the cursor's
+        // file is looked up first, then the whole project, both cached.
+        let lookups = trace.spans_named("semantic.project_lookup");
+        let [prefix, lookup] = lookups.as_slice() else {
+            panic!("two lookups, not {}", lookups.len());
+        };
+        assert_eq!(prefix.field("scope"), Some("prefix"));
+        assert_eq!(prefix.field("cache_hit"), Some("true"));
+        assert_eq!(prefix.i64_field("requested_files"), Some(1));
         assert_eq!(lookup.field("scope"), Some("full"));
         assert_eq!(lookup.field("cache_hit"), Some("true"));
         assert_eq!(lookup.field("requested_files"), Some("2"));
