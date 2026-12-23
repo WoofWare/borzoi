@@ -96,8 +96,10 @@
 //! certainly loads every resolved manifest (`manifest::load_manifests`:
 //! the reader's grammar, the localization catalogs, and the composition's
 //! `depends-on` and conflict checks), where an installed SDK pack it would
-//! look up has a version that is no plain path component, and where an
-//! `AutoImport.props` it would return is a special file.
+//! look up has a version that is no plain path component, where an
+//! `AutoImport.props` it would return is a special file, and where a pack
+//! folder it would return has the running SDK's own shape,
+//! `…/sdk/<x>/Sdks/<y>/Sdk` (`not_toolset_shaped`).
 //!
 //! Every existence probe asks what CLR `File.Exists` answers
 //! (`dotnet_io::file_exists`), which `tools/workload-oracle` grades with a
@@ -368,6 +370,7 @@ fn auto_import_folders(
         if !dotnet_io::file_exists(observer, &props) {
             continue;
         }
+        let folder = super::not_toolset_shaped(folder)?;
         if observed::kind(observer, &props) == Ok(EntryKind::Other) {
             return Err(unsupported(format!(
                 "a workload pack's AutoImport.props is a special file: {}",
