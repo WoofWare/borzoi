@@ -405,9 +405,13 @@
 //!   walked — the relations FCS has applied by then are in the table — and a
 //!   binder still open marks the binding incomplete, which ends its prefix, so
 //!   no later decision can ground the local.
-//! - **A statement is a check position whose unit relation is dropped.** FCS
-//!   unifies a statement's type with `unit`; a statement type that is not ground
-//!   after settling therefore marks the binding incomplete too.
+//! - **A statement's type is related to `unit`.** FCS checks a statement
+//!   against a fresh type and then unifies its type with `unit`; the relation
+//!   is decided ([`Gen::decide`]) straight after the statement is walked, so
+//!   `let f x = x; 1` is `unit -> int`. A failure between ground types keeps
+//!   the prefix (FCS warns and goes on); a statement type still open after
+//!   the relation marks the binding incomplete, since FCS then tries a fresh
+//!   function type, which is not modelled.
 //! - **Emission follows FCS's nodes.** A sequence records one node at its full
 //!   range, typed as its last statement; a statement's root records nothing (FCS
 //!   puts a synthetic `unit` node there when its type is not `unit`); a `let … in`
@@ -932,7 +936,7 @@ pub enum Incomplete {
     LocalBindingShape,
     /// A local whose RHS is not ground when it is bound.
     OpenLocal,
-    /// A statement whose type is not ground when it is walked.
+    /// A statement whose type is still open after its relation to `unit`.
     OpenStatement,
     /// A condition whose shape is not modelled: `x && y`, a call, a member.
     ConditionShape,
@@ -1008,8 +1012,8 @@ pub enum Incomplete {
     /// A `match` clause no value may reach, which FCS's decision compiler
     /// keeps no node of (decided by the private `match_reach` module).
     UnreachableClause,
-    /// A `let` pattern holding an annotation, whose relation to the RHS is a
-    /// coercion.
+    /// A typed pattern in a `match` clause, which FCS relates to the
+    /// scrutinee by equality, rejecting a mismatch.
     CoercedPattern,
     /// A name bound twice in one binding's parameters or pattern.
     DuplicateBinder,

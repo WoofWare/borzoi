@@ -1619,3 +1619,43 @@ fn a_parameter_decided_before_the_prefix_ends_types_its_function() {
     );
     assert_eq!(types.get("p").map(String::as_str), Some("System.Boolean"));
 }
+
+/// A statement before the last of a sequence is related to `unit` straight
+/// after it is walked, as FCS does (`TcStmt`, `UnifyUnitType`): `x` is `unit`.
+#[test]
+fn a_statement_is_related_to_unit() {
+    let types = def_types("module M\nlet f x =\n    x\n    1\n");
+    assert_eq!(
+        types.get("f").map(String::as_str),
+        Some("Microsoft.FSharp.Core.Unit -> System.Int32")
+    );
+}
+
+/// An annotated `let` pattern checks its right-hand side against the
+/// pattern's type: `b` takes the element's type, and `a` keeps its
+/// annotation where the element converts to it. FCS gives `f : int -> int`.
+#[test]
+fn an_annotated_let_pattern_checks_its_right_hand_side() {
+    let types = def_types("module M\nlet f (n: int) =\n    let (a: obj, b) = (\"s\", n)\n    b\n");
+    assert_eq!(
+        types.get("f").map(String::as_str),
+        Some("System.Int32 -> System.Int32")
+    );
+    assert_eq!(types.get("b").map(String::as_str), Some("System.Int32"));
+    assert_eq!(types.get("a").map(String::as_str), Some("System.Object"));
+}
+
+/// A statement's failed relation to `unit` between ground types keeps the
+/// prefix (FCS warns), whatever form the statement is; one with an open side
+/// ends it.
+#[test]
+fn a_ground_statement_keeps_the_prefix() {
+    let types = def_types(
+        "module M\nlet f (n: int) y =\n    n\n    if y then 1 else 2\nlet h k =\n    (fun x -> x)\n    k\n",
+    );
+    assert_eq!(
+        types.get("f").map(String::as_str),
+        Some("System.Int32 -> System.Boolean -> System.Int32")
+    );
+    assert_eq!(types.get("h"), None);
+}
