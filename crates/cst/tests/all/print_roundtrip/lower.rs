@@ -31,8 +31,8 @@ use borzoi_print::tree::{
     LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams,
     ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
     NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    StaticMember, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    StaticMember, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1148,16 +1148,8 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         N::DotGet {
             expr: e,
             long_dot_id,
-        } => {
-            let mut acc = expr(e)?;
-            for field in long_dot_id {
-                acc = Expr::FieldGet {
-                    expr: Box::new(acc),
-                    field: ident(field)?,
-                };
-            }
-            acc
-        }
+        } => members_of(receiver(e)?, long_dot_id)?,
+        N::TypeApp { expr: e, type_args } => type_application(e, type_args)?,
         N::DotIndexedGet { object, index } => index_get(object, index)?,
         N::IfThenElse {
             condition,
@@ -1342,6 +1334,58 @@ fn annotated<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     Ok(read)
 }
 
+/// What a member is read of, `e` in `e.f`.
+///
+/// One in parentheses is refused where it starts with a type application,
+/// which the printer writes bare: `(c.M<int>).f` is of the function `c.M<int>`
+/// is as a value, and `c.M<int>.f` of a method, and the parse is all the oracle
+/// sees of that.
+fn receiver<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
+    let read = expr(e)?;
+    if matches!(e, NormalisedExpr::Paren(_)) && read.starts_with_type_app() {
+        return decline("expr: member of a parenthesised type application");
+    }
+    Ok(read)
+}
+
+/// `e.a.b…`
+fn members_of<V: Version>(e: Expr<V>, path: &[String]) -> L<Expr<V>> {
+    path.iter().try_fold(e, |acc, field| {
+        Ok(Expr::FieldGet {
+            expr: Box::new(acc),
+            field: ident(field)?,
+        })
+    })
+}
+
+/// `head<args>`
+fn type_application<V: Version>(head: &NormalisedExpr, args: &[NormalisedType]) -> L<Expr<V>> {
+    let head = match head {
+        NormalisedExpr::DotGet {
+            expr: e,
+            long_dot_id,
+        } => {
+            let (last, before) = long_dot_id
+                .split_last()
+                .ok_or(Decline("name: empty path"))?;
+            TypeAppHead::Member {
+                expr: Box::new(members_of(receiver(e)?, before)?),
+                name: ident(last)?,
+            }
+        }
+        NormalisedExpr::Ident(_) | NormalisedExpr::LongIdent(_) => match expr::<V>(head)? {
+            Expr::Name(name) => TypeAppHead::Name(name),
+            _ => return decline("expr: type arguments of no name"),
+        },
+        _ => return decline("expr: type arguments of no name"),
+    };
+    Ok(Expr::TypeApp {
+        head,
+        args: Vec1::from_vec(args.iter().map(ty).collect::<L<Vec<_>>>()?)
+            .ok_or(Decline("expr: no type arguments"))?,
+    })
+}
+
 /// `object.[index]`, where F#'s checker reads `index` as one index. Bare, it
 /// reads a tuple's elements as an index each, and `x = e` as an argument named
 /// `x` where the index is a member's; in parentheses, either is one index.
@@ -1413,7 +1457,7 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
 /// printer writes it there without any.
 fn written_bare<V: Version>(head: &Expr<V>) -> Option<Decline> {
     match head {
-        Expr::Name(_) | Expr::FieldGet { .. } => {
+        Expr::Name(_) | Expr::FieldGet { .. } | Expr::TypeApp { .. } => {
             Some(Decline("expr: application of a parenthesised name"))
         }
         Expr::App { .. }
@@ -1921,7 +1965,6 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::InferredUpcast { .. } => "expr: upcast",
         N::InferredDowncast { .. } => "expr: downcast",
         N::Fixed { .. } => "expr: fixed",
-        N::TypeApp { .. } => "expr: type application",
         N::InterpolatedString { .. } => "expr: interpolated string",
         N::MatchBang { .. } => "expr: match!",
         N::WhileBang { .. } => "expr: while!",

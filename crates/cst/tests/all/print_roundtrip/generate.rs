@@ -20,7 +20,7 @@ use borzoi_print::tree::{
     ListComp, LocalBindings, MatchClause, Member, MemberParams, ModuleBindings, ModuleBody,
     ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
     Params, Pat, Range, RecDecls, RecordField, Sections, StaticMember, Stmt, StmtExpr, Type,
-    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -805,6 +805,29 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 }),
             (b.clone(), ident()).prop_map(|(expr, field)| Expr::FieldGet { expr, field }),
             (b.clone(), b.clone()).prop_map(|(expr, index)| Expr::Index { expr, index }),
+            (
+                prop_oneof![
+                    long_ident().prop_map(TypeAppHead::Name),
+                    (b.clone(), ident())
+                        .prop_map(|(expr, name)| TypeAppHead::Member { expr, name }),
+                ],
+                prop::collection::vec(ty(), 1..=2),
+                // A member of one, whose receiver has no parentheses.
+                prop::option::weighted(0.3, ident()),
+            )
+                .prop_map(|(head, args, member)| {
+                    let applied = Expr::TypeApp {
+                        head,
+                        args: Vec1::from_vec(args).expect("non-empty"),
+                    };
+                    match member {
+                        Some(field) => Expr::FieldGet {
+                            expr: Box::new(applied),
+                            field,
+                        },
+                        None => applied,
+                    }
+                }),
             (long_ident(), b.clone()).prop_map(|(target, value)| Expr::Set { target, value }),
             (params(2), b.clone()).prop_map(|(params, body)| Expr::Lambda { params, body }),
             clauses(inner.clone()).prop_map(Expr::Function),

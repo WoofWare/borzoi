@@ -27,7 +27,7 @@ use borzoi_print::tree::{
     AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr, Float64,
     ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody,
     ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleDecl, Pat, Range, Stmt, StmtExpr,
-    Type, UseBang, UseBinding, UseName,
+    Type, TypeAppHead, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -695,6 +695,10 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
         Expr::Index {
             expr: n(),
             index: n(),
+        },
+        Expr::TypeApp {
+            head: TypeAppHead::Name(LongIdent::single(ident("a"))),
+            args: Vec1::new(Type::Name(LongIdent::single(ident("int"))), Vec::new()),
         },
         Expr::Set {
             target: LongIdent::single(ident("a")),

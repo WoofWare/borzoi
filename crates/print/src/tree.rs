@@ -1820,6 +1820,29 @@ impl Float64 {
     }
 }
 
+/// What takes type arguments: F# reads `<` as opening them only straight after
+/// a name, and `(f)<int>` as a comparison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeAppHead<V: Version> {
+    /// `f` or `A.B.f`.
+    Name(LongIdent),
+    /// `(e).M`, as [`Expr::FieldGet`].
+    Member { expr: Box<Expr<V>>, name: Ident },
+}
+
+impl<V: Version> Expr<V> {
+    /// Whether `self` starts with a [`Expr::TypeApp`], as `C<int>` and
+    /// `C<int>.A.B` do. F# reads a member of one in parentheses as a member of
+    /// a value, and `C<int>` or `C<int>.A` may be a type.
+    pub fn starts_with_type_app(&self) -> bool {
+        let mut e = self;
+        while let Expr::FieldGet { expr, .. } = e {
+            e = expr;
+        }
+        matches!(e, Expr::TypeApp { .. })
+    }
+}
+
 /// An expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr<V: Version> {
@@ -1880,6 +1903,12 @@ pub enum Expr<V: Version> {
     Index {
         expr: Box<Expr<V>>,
         index: Box<Expr<V>>,
+    },
+    /// `f<int>`, `(e).M<int>`: a name given its type arguments. What it names
+    /// may be a type, as in `C<int> ()` and `C<int>.S`.
+    TypeApp {
+        head: TypeAppHead<V>,
+        args: Vec1<Type>,
     },
     /// `a.b <- v`
     Set {
@@ -2339,6 +2368,7 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         | Expr::Record { .. }
         | Expr::FieldGet { .. }
         | Expr::Index { .. }
+        | Expr::TypeApp { .. }
         | Expr::Set { .. }
         | Expr::Lambda { .. }
         | Expr::Function(_)

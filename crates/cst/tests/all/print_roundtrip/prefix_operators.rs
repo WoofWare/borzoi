@@ -53,6 +53,7 @@ use borzoi_print::names::{Ident, LongIdent, PrefixOperator, PrefixOperatorError}
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Comp, CompItem, Const, Expr, Float64, ImplFile, ListBody, ListComp, ModuleDecl, Stmt, StmtExpr,
+    Type, TypeAppHead,
 };
 use borzoi_print::version::{
     DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
@@ -697,6 +698,18 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
                 Expr::FieldGet {
                     expr: Box::new(p()),
                     field: Ident::new("y").expect("an identifier"),
+                },
+            ),
+        ),
+        (
+            "a type application",
+            prefix(
+                op,
+                Expr::TypeApp {
+                    head: TypeAppHead::Name(LongIdent::single(
+                        Ident::new("g").expect("an identifier"),
+                    )),
+                    args: borzoi_print::vec::Vec1::new(Type::Anon, Vec::new()),
                 },
             ),
         ),

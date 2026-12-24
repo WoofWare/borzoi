@@ -6,11 +6,13 @@
 //! own. [`hold`] takes every text one or two spellings away from a plain one,
 //! so that no construct is one the lowering drops without a word.
 
+use borzoi_print::print_impl_file;
 use borzoi_print::version::{DefaultVersion, Version};
 
-use super::check::check_text_errors;
+use super::check::{check_standalone_errors, check_text_errors};
+use super::check_level::{SourceKind, check, compare};
 use super::lower::lower_file_strict;
-use super::members::{clean, printing_checks_as, reading, report};
+use super::members::{clean, printing_checks_as, reading, report, tree_of};
 use crate::common::par_map;
 
 /// What the lowering makes of a spelling of a part.
@@ -120,4 +122,58 @@ pub fn printings_check(
         alone
     });
     differ.into_iter().flatten().collect()
+}
+
+/// Every text of `parts` that takes the plain spelling of all but at most one,
+/// which the tree keeps.
+pub fn plain_with(parts: &[Part]) -> Vec<String> {
+    let mut texts = vec![parts.iter().map(|part| part[0].0).collect::<String>()];
+    for (i, varied) in parts.iter().enumerate() {
+        for (spelling, reading) in &varied[1..] {
+            if matches!(reading, Kept) {
+                texts.push(
+                    (0..parts.len())
+                        .map(|k| if k == i { spelling } else { parts[k][0].0 })
+                        .collect(),
+                );
+            }
+        }
+    }
+    texts
+}
+
+/// Fails unless each of `uses`, a file's declarations after `declarations`,
+/// checks as its printing does there. The two are apart as the tree need not
+/// hold what a use is of.
+pub fn uses_check_as_their_printings(declarations: &str, uses: &[&str]) {
+    let failures = par_map(uses.len(), |i| {
+        let printed = print_impl_file(&tree_of::<DefaultVersion>(uses[i]));
+        let after = |text: &str| format!("{declarations}{text}");
+        let verdict = compare(
+            &clean(&after(uses[i])),
+            &check(&after(&printed), SourceKind::File),
+        )
+        .to_string();
+        (verdict != "same").then(|| format!("{verdict}:\n{}--- printed ---\n{printed}", uses[i]))
+    });
+    report(failures.into_iter().flatten().collect());
+}
+
+/// Fails unless FCS's checker accepts at `V` each of `files`, declarations and
+/// a text after them, and the text's printing after them. A text with no
+/// declarations before it may be one FCS accepts at no version.
+pub fn accepted_at<V: Version>(files: &[(&str, String)]) {
+    let failures = par_map(files.len(), |i| {
+        let (before, text) = &files[i];
+        let of_text = check_standalone_errors(&format!("{before}{text}"), V::LANGUAGE);
+        if !of_text.is_empty() {
+            let refused = before.is_empty()
+                && !check_standalone_errors(text, DefaultVersion::LANGUAGE).is_empty();
+            return (!refused).then(|| format!("{of_text:?}\n{text}"));
+        }
+        let printed = print_impl_file(&tree_of::<V>(text));
+        let errors = check_standalone_errors(&format!("{before}{printed}"), V::LANGUAGE);
+        (!errors.is_empty()).then(|| format!("{errors:?}\n{text}--- printed ---\n{printed}"))
+    });
+    report(failures.into_iter().flatten().collect());
 }

@@ -48,7 +48,7 @@ use borzoi_print::tree::{
     ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
     ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
     ModuleDecls, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type,
-    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, LanguageVersion, Version};
@@ -1724,6 +1724,26 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             .prop_map(|e| Expr::FieldGet {
                 expr: bx(e),
                 field: ident("Value"),
+            })
+            .boxed()
+    }));
+    // `id<ty> (e)`, and `Unchecked.defaultof<ty>`.
+    alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+        let t = ty.clone();
+        let applied = |name, ty| Expr::TypeApp {
+            head: TypeAppHead::Name(path(name)),
+            args: Vec1::new(ty, Vec::new()),
+        };
+        (expr::<V>(ty, sc, d), 0..4)
+            .prop_map(move |(e, form)| match form {
+                0 => applied("Unchecked.defaultof", type_of(&t)),
+                _ => Expr::App {
+                    func: bx(applied(
+                        "id",
+                        if form == 1 { Type::Anon } else { type_of(&t) },
+                    )),
+                    arg: bx(e),
+                },
             })
             .boxed()
     }));

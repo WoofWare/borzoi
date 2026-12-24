@@ -4,6 +4,5 @@
 abstract slot: named, optional or attributed parameter	4
 expr: index range	7
 expr: object expression	18
-expr: type application	24
 type extension	371
 type member: interface implementation	38

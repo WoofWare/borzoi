@@ -66,7 +66,7 @@ use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
     LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeRepr,
+    NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -363,7 +363,15 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
                 expr_nodes(e, f);
             }
         }
-        Expr::FieldGet { expr, .. }
+        Expr::TypeApp {
+            head: TypeAppHead::Name(_),
+            ..
+        } => {}
+        Expr::TypeApp {
+            head: TypeAppHead::Member { expr, .. },
+            ..
+        }
+        | Expr::FieldGet { expr, .. }
         | Expr::Typed { expr, .. }
         | Expr::TypeTest { expr, .. }
         | Expr::Upcast { expr, .. }
@@ -634,7 +642,15 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         Expr::Record { copy, fields } => {
             copy.as_deref().is_some_and(at) || fields.as_slice().iter().any(|(_, e)| at(e))
         }
-        Expr::FieldGet { expr, .. }
+        Expr::TypeApp {
+            head: TypeAppHead::Name(_),
+            ..
+        } => false,
+        Expr::TypeApp {
+            head: TypeAppHead::Member { expr, .. },
+            ..
+        }
+        | Expr::FieldGet { expr, .. }
         | Expr::TypeTest { expr, .. }
         | Expr::Upcast { expr, .. }
         | Expr::Downcast { expr, .. } => at(expr),

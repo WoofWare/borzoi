@@ -572,7 +572,6 @@ const HEAD: [Part; 7] = {
             ("(+)", OPERATOR),
             ("(?)", OPERATOR),
             ("( * )", OPERATOR),
-            ("(M)", Declined("static member: named arguments or no name")),
         ],
         &[
             ("", Kept),
