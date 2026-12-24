@@ -23,7 +23,8 @@
     #
     # This rev is the dotnet/fsharp source of SDK 11.0.100's F# compiler
     # (tag v15.2.101, built in dotnet/dotnet at 297acf93). Nothing checks it
-    # against the SDKs the devshell provides, which move with `nixpkgs`. To
+    # against the SDKs the devshell provides: that one is pinned in
+    # `nix/dotnet-sdk-11.nix`, and the others move with `nixpkgs`. To
     # find the rev for an SDK, read it off the shipped compiler: the
     # informational version of `<sdk>/FSharp/FSharp.Compiler.Service.dll`
     # ends `+<sha>`, the dotnet/dotnet (VMR) commit the SDK was built
@@ -225,20 +226,38 @@
           pkgs.dotnetCorePackages.sdk_10_0_1xx
         ];
 
+        # The released SDK 11. nixpkgs' builder makes one edit to an SDK's own
+        # text, an import at the end of `Microsoft.NET.Sdk.targets` of a file
+        # outside the SDK; it is left out, so that the tests grade the files
+        # Microsoft ships. So are Nix's passes over links, which start several
+        # processes for each of the SDK's 1,830: they are relative already, and
+        # every one leads to a file of the SDK.
+        dotnet-sdk-11 =
+          (pkgs.dotnetCorePackages.buildDotnetSdk ./nix/dotnet-sdk-11.nix)
+          .sdk_11_0_100.unwrapped.overrideAttrs {
+            postPatch = "";
+            dontCheckForBrokenSymlinks = true;
+            dontRewriteSymlinks = true;
+          };
+
         # A second dotnet root, never the default: `dotnet-sdk`'s SDKs plus
         # SDK 11, exported as `BORZOI_DOTNET_ROOT_SDK11` for the tests that
         # evaluate the F# compiler corpus's own projects
-        # (`fsproj_msbuild_corpus_diff`). The corpus's `global.json` asks for
-        # 11.0.100-rc.1 or later within 11.x (`latestMinor`), which no SDK in
-        # `dotnet-sdk` satisfies. SDK 11 stays out of `dotnet-sdk` itself:
-        # with no `global.json` above them, temporary fixtures and the project
-        # corpus cache would resolve it as the newest SDK, and the offline
-        # restores, the reference-pack choice and the net10 MSBuild oracle
-        # (which cannot load SDK 11's MSBuild) would all move with it.
+        # (`fsproj_msbuild_corpus_diff`), and for those that grade every SDK
+        # here. The corpus's `global.json` asks for 11.0.100-rc.1 or later
+        # within 11.x (`latestMinor`), which no SDK in `dotnet-sdk` satisfies,
+        # and selects the release. The release candidate, nixpkgs' own, is the
+        # one prerelease SDK the tests grade (`workload_locator_diff` asks for
+        # one). SDK 11 stays out of `dotnet-sdk` itself: with no `global.json`
+        # above them, temporary fixtures and the project corpus cache would
+        # resolve it as the newest SDK, and the offline restores, the
+        # reference-pack choice and the net10 MSBuild oracle (which cannot load
+        # SDK 11's MSBuild) would all move with it.
         dotnet-sdk-corpus = pkgs.dotnetCorePackages.combinePackages [
           pkgs.dotnet-sdk_10
           pkgs.dotnetCorePackages.sdk_10_0_1xx
           pkgs.dotnetCorePackages.sdk_11_0_1xx
+          dotnet-sdk-11
         ];
 
         # A third dotnet root, never the default: `dotnet-sdk`'s SDKs plus

@@ -72,8 +72,8 @@ use borzoi_oracle_harness::workload_oracle::Oracle;
 use common::SplitMix64;
 use serde_json::json;
 
-/// The devshell's corpus root (flake.nix, `dotnet-sdk-corpus`): the release
-/// SDKs and SDK 11's prerelease.
+/// The devshell's corpus root (flake.nix, `dotnet-sdk-corpus`): release SDKs,
+/// SDK 11's among them, and a prerelease of SDK 11.
 pub(crate) const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
 
 /// The devshell's SDK 8 root (flake.nix, `dotnet-sdk-sdk8`): SDK 8, beside

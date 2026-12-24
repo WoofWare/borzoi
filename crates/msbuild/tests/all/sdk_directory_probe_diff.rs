@@ -1809,7 +1809,7 @@ fn every_sdk() -> Vec<(String, PathBuf)> {
             sdks.insert(version, install);
         }
     }
-    assert!(sdks.len() >= 5, "the devshell holds five SDKs: {sdks:?}");
+    assert!(sdks.len() >= 6, "the devshell holds six SDKs: {sdks:?}");
     sdks.into_iter().collect()
 }
 
