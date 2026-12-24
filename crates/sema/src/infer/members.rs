@@ -135,9 +135,8 @@ impl<'a> Gen<'a> {
     /// table ([`Self::decide_receiver_by_label`]) has its receiver decided
     /// first, after the segments before it.
     ///
-    /// Every receiver and result variable is poisoned: an undecided access must
-    /// never let either generalise (the same rule as application's
-    /// `r`-poison); a ground one is unaffected.
+    /// Each segment's receiver and result are poisoned where it is decided
+    /// ([`Self::decide_data_access`]).
     fn gen_member_access(
         &mut self,
         scope: &mut Scope,
@@ -164,8 +163,6 @@ impl<'a> Gen<'a> {
                 self.decide_receiver_by_label(scope, cur, field);
             }
             let result = self.solver.table.fresh();
-            scope.poison.push(cur);
-            scope.poison.push(result);
             results.push(result);
             cur = result;
         }
@@ -207,6 +204,17 @@ impl<'a> Gen<'a> {
     /// A declined access records nothing, its result is [tainted](Self::taint),
     /// and the binding's prefix ends. Returns whether what the receiver emitted
     /// stands ([`Self::record_member`]).
+    ///
+    /// The receiver and the result are poisoned, so that neither generalises,
+    /// but for a field of a project record. Every declined arm also ends the
+    /// prefix, which alone keeps the binding from generalising
+    /// (`let f x = (x.Foo, x)` publishes nothing, not `'a -> 'b * 'a`), and a
+    /// resolved assembly member's receiver is ground and its unread result
+    /// tainted, so the poison here is defensive: it keeps the rule in the
+    /// poison set too. A field of a project record is decided wholly here,
+    /// the receiver equated with a fresh instance of the record and the
+    /// result with its field's type, exactly FCS's `FreshenRecdFieldRef`, so
+    /// what stays open in them is open in FCS's too.
     fn decide_data_access(
         &mut self,
         scope: &mut Scope,
@@ -218,6 +226,15 @@ impl<'a> Gen<'a> {
         let head = self.solver.table.resolve(tys.var(recv));
         let name = ident_text(member);
         let use_range = member.fcs_range();
+        if matches!(tys.kind(head), TyKind::Project { .. })
+            && self.wake_record_field(scope, head, &name, result, use_range)
+        {
+            // FCS reads a record field as a field get, which keeps no node at
+            // the receiver.
+            return false;
+        }
+        scope.poison.push(recv);
+        scope.poison.push(result);
         let declined = match tys.kind(head) {
             TyKind::Named { args, .. } if !args.is_empty() => Incomplete::GenericReceiver,
             TyKind::Named { path, .. } => {
@@ -235,13 +252,6 @@ impl<'a> Gen<'a> {
                         return false;
                     }
                 }
-            }
-            // A field of a project record, read off its declaration; FCS reads
-            // it as a field get, which keeps no node at the receiver.
-            TyKind::Project { .. }
-                if self.wake_record_field(scope, head, &name, result, use_range) =>
-            {
-                return false;
             }
             TyKind::Project { .. } => Incomplete::ProjectTypeMember,
             TyKind::Var(_) => Incomplete::IndeterminateReceiver,
