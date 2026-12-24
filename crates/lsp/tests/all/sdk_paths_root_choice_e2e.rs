@@ -21,6 +21,7 @@
 //! where the second root holds the runtime the host runs it on.
 #![cfg(unix)]
 
+use borzoi::observed::Unobserved;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,7 +30,6 @@ use std::time::Duration;
 use crate::common;
 use crate::common::host_fs;
 use borzoi::sdk_discovery::SdkDiscovery;
-use borzoi_msbuild::observed::Observer;
 use borzoi_msbuild::{SdkResolution, SdkResolveError, SdkVersion};
 use borzoi_spawn::BoundedCommand;
 
@@ -215,9 +215,10 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
         std::fs::write(&project, format!("<Project Sdk=\"{SDK}\"></Project>")).unwrap();
 
         let env = common::sdk_oracle_discovery_env(&nuget, host.clone());
-        let ours = SdkDiscovery::for_project(&project, &env, &Observer::new())
-            .expect("discovery")
-            .resolve(SDK, &Observer::new());
+        let ours =
+            SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+                .expect("discovery")
+                .resolve(SDK, &Unobserved::Harness.msbuild_observer());
         let ours = match ours {
             Ok(SdkResolution::Single(paths)) => Some(Some({
                 // The root is joined to `..`, which the file system collapses.

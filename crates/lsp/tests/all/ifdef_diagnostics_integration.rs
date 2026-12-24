@@ -23,13 +23,13 @@
 //! `dotnet` SDK on PATH — Stage 8b will wire `SdkResolver` for real
 //! user projects.
 
+use borzoi::observed::Unobserved;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use borzoi::diagnostics::diagnostics_for;
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
 use borzoi_msbuild::SdkResolveError;
-use borzoi_msbuild::observed::Observer;
 use tempfile::TempDir;
 
 const SOURCE_WITH_BAD_ELSE: &str = "\
@@ -317,10 +317,10 @@ fn sdk_paths_repo_local_sdk_without_a_runtime_declines() {
     let resolved = SdkDiscovery::for_project(
         &file.with_file_name("Sample.fsproj"),
         &crate::common::hostfxr::checked(env.clone()),
-        &Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     )
     .expect("discovery")
-    .resolve("Test.Sdk", &Observer::new());
+    .resolve("Test.Sdk", &Unobserved::Harness.msbuild_observer());
     assert!(
         matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
             if reason.contains("runs on the runtime")
@@ -355,10 +355,10 @@ fn sdk_paths_empty_list_drops_repo_local_define() {
     let resolved = SdkDiscovery::for_project(
         &file.with_file_name("Sample.fsproj"),
         &crate::common::hostfxr::checked(env.clone()),
-        &Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     )
     .expect("discovery")
-    .resolve("Test.Sdk", &Observer::new());
+    .resolve("Test.Sdk", &Unobserved::Harness.msbuild_observer());
     assert!(
         matches!(resolved, Err(SdkResolveError::NotFound)),
         "paths: [] lists no root, so the SDK is not found: {resolved:?}"

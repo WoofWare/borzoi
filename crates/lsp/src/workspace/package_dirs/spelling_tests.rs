@@ -14,6 +14,7 @@
 //! stands there. The version's commit marker is a file, or any other of
 //! [`Marker`]'s, that one with links for at most one name.
 
+use crate::observed::Unobserved;
 use borzoi_oracle_harness::hostile::fs::HostileFs;
 use borzoi_oracle_harness::hostile::spelling::{self, PLAIN};
 use borzoi_oracle_harness::hostile::{Dimension, coverage};
@@ -233,11 +234,11 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                 });
                 let dlls = std::slice::from_ref(&dll);
                 let dirs = ws.package_dirs(&project, None, folders, dlls, began);
-                let observer = Observer::new();
+                let observer = Unobserved::Harness.msbuild_observer();
                 let mut reader = dirs.reader();
                 let through = reader.read(&dll, &observer);
                 let through = through.map(|read| (read, observer.finish().0));
-                let observer = Observer::new();
+                let observer = Unobserved::Harness.msbuild_observer();
                 let by_path = msbuild_observed::read_stamped_whole(&observer, &dll).ok();
                 let recorded = observer.finish().0;
                 let by_path = by_path.map(|read| ((read.bytes, read.digest), recorded.clone()));

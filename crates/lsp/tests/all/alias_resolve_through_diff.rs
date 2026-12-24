@@ -64,6 +64,7 @@
 //! projection failure leaves the env in (`SkipCause::UnknownIdentity`), with
 //! the oracle still able to read what we could not.
 
+use borzoi::observed::Unobserved;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1090,7 +1091,7 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 cache: &cache,
                 installed: &installed,
             },
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         // FCS reads exactly what the env was built from, plus what the chain
         // could not read, in reference order.

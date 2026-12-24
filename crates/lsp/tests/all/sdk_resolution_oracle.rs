@@ -10,6 +10,7 @@
 //! and the devshell supplies `dotnet`), like the other self-contained real-MSBuild
 //! diffs in this crate.
 
+use borzoi::observed::Unobserved;
 use std::path::Path;
 
 use crate::common;
@@ -56,14 +57,11 @@ fn synthetic_nuget_pinned_sdk_resolves_to_the_same_props_as_msbuild() {
     borzoi_msbuild::test_support::install_host_sdk_dir(&stub);
     common::hostfxr::host(&dotnet);
     let env = common::sdk_oracle_discovery_env(&gpf, dotnet);
-    let disc = SdkDiscovery::for_project(
-        &project_path,
-        &env,
-        &borzoi_msbuild::observed::Observer::new(),
-    )
-    .expect("discovery");
+    let disc =
+        SdkDiscovery::for_project(&project_path, &env, &Unobserved::Harness.msbuild_observer())
+            .expect("discovery");
     let our_props = match disc
-        .resolve("Foo/1.2.3", &borzoi_msbuild::observed::Observer::new())
+        .resolve("Foo/1.2.3", &Unobserved::Harness.msbuild_observer())
         .expect("we resolve the pinned SDK")
     {
         SdkResolution::Single(paths) => paths.props,
@@ -264,13 +262,10 @@ fn versioned_sdk_resolves_from_the_folder_nuget_settings_choose() {
         let theirs = oracle
             .resolve(&sdk_ref, &project_path)
             .map(|props| canon(&props));
-        let ours = SdkDiscovery::for_project(
-            &project_path,
-            &env,
-            &borzoi_msbuild::observed::Observer::new(),
-        )
-        .expect("discovery")
-        .resolve(&sdk_ref, &borzoi_msbuild::observed::Observer::new());
+        let ours =
+            SdkDiscovery::for_project(&project_path, &env, &Unobserved::Harness.msbuild_observer())
+                .expect("discovery")
+                .resolve(&sdk_ref, &Unobserved::Harness.msbuild_observer());
         let expected = case.expect.map(|want| {
             let (_, props) = copies
                 .iter()

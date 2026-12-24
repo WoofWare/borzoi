@@ -264,6 +264,7 @@ fn is_retryable_start_error(err: &SidecarError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observed::Unobserved;
     use std::time::Duration;
 
     use crate::csharp_sidecar::start_sidecar_with_timeouts;
@@ -277,7 +278,7 @@ mod tests {
             dotnet_root: Some(root.to_path_buf()),
             ..SdkDiscoveryEnv::default()
         };
-        HostLauncher::find(&env, &borzoi_msbuild::observed::Observer::new()).unwrap()
+        HostLauncher::find(&env, &Unobserved::Harness.msbuild_observer()).unwrap()
     }
 
     /// [`launcher`] for an install made at `dir`, whose `dotnet` is an empty

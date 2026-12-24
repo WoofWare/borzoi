@@ -48,6 +48,7 @@
 // reads the cache aren't run against a disabled cache on a non-POSIX host.
 #![cfg(unix)]
 
+use borzoi::observed::Unobserved;
 use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -57,7 +58,7 @@ use borzoi::assembly_cache::AssemblyCache;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{DllCache, SemanticState, build_env_from_dll_paths};
 use borzoi_assembly::Entity;
-use borzoi_msbuild::observed::{Observer, ReadSet, STAMP_RACY_WINDOW};
+use borzoi_msbuild::observed::{ReadSet, STAMP_RACY_WINDOW};
 use borzoi_sema::AssemblyEnv;
 
 /// One env build for `project` through a cache over `cache_dir`, by a fresh
@@ -202,7 +203,7 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
         .chain(dlls.iter().filter(|dll| !expected.contains(dll)))
         .filter(|dll| {
             let installed = HashSet::from([(*dll).clone()]);
-            let observer = Observer::new();
+            let observer = Unobserved::Harness.msbuild_observer();
             build_env_from_dll_paths(
                 std::iter::once(dll.as_path()),
                 DllCache::Installed {
@@ -342,7 +343,8 @@ fn contents(env: &AssemblyEnv) -> (Vec<&Entity>, &[Vec<String>]) {
 /// the stamp). A racy DLL is read whatever the cache holds.
 fn assert_no_racy_stamp(dlls: &[PathBuf]) {
     for dll in dlls {
-        let stamp = borzoi_msbuild::observed::stat(&Observer::new(), dll).unwrap();
+        let stamp =
+            borzoi_msbuild::observed::stat(&Unobserved::Harness.msbuild_observer(), dll).unwrap();
         assert!(
             !stamp.racy,
             "precondition: {} changed within {STAMP_RACY_WINDOW:?}, where the cache is bypassed; rerun later",
@@ -356,7 +358,7 @@ fn assert_no_racy_stamp(dlls: &[PathBuf]) {
 /// observer, which every read of a DLL's bytes goes through, and what it
 /// recorded.
 fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
-    let observer = Observer::new();
+    let observer = Unobserved::Harness.msbuild_observer();
     let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
     let (env, kept) = build_env_from_dll_paths(
         dlls.iter().map(PathBuf::as_path),

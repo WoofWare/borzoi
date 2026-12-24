@@ -415,6 +415,11 @@ pub enum Unobserved {
     /// (`crate::read_checks::ReadChecks`), so what hostfxr read to answer
     /// is seen through the answer.
     SdkHost,
+    /// No part of the server: a test, an example, another crate's
+    /// differential, or an oracle the library holds for one
+    /// (`crate::restore::restore_graph`). It answers once and keeps nothing
+    /// to confirm.
+    Harness,
 }
 
 // `Unobserved`'s methods are the crate's uncounted observations, so they are
@@ -788,7 +793,7 @@ mod tests {
                     &HostDisk.read(&path).map(|_| ()).unwrap_err(),
                 );
                 let recorded = borzoi_msbuild::observed::read_to_string(
-                    &borzoi_msbuild::observed::Observer::new(),
+                    &Unobserved::Harness.msbuild_observer(),
                     &path,
                 )
                 .unwrap_err();

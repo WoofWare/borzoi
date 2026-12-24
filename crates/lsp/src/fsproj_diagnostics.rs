@@ -1108,6 +1108,7 @@ fn describe_available(versions: &[SdkVersion]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observed::Unobserved;
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
@@ -2582,13 +2583,10 @@ mod tests {
 
             // The fixture must produce the failure it is named for, or the
             // assertions below grade some other path.
-            let err = SdkDiscovery::for_project(
-                &project,
-                &env,
-                &borzoi_msbuild::observed::Observer::new(),
-            )
-            .err()
-            .unwrap_or_else(|| panic!("{failure:?}: discovery unexpectedly succeeded"));
+            let err =
+                SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+                    .err()
+                    .unwrap_or_else(|| panic!("{failure:?}: discovery unexpectedly succeeded"));
             assert!(
                 failure.matches(&err),
                 "{failure:?}: discovery failed with {err:?}"
@@ -2648,7 +2646,7 @@ mod tests {
         let project = tmp.path().join("App.fsproj");
         let env = env_with(|_| {});
         let cause =
-            SdkDiscovery::for_project(&project, &env, &borzoi_msbuild::observed::Observer::new())
+            SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
                 .expect_err("no dotnet root")
                 .to_string();
 
@@ -2674,13 +2672,10 @@ mod tests {
             failure.install(tmp.path());
             let project = tmp.path().join("App.fsproj");
             let env = env_with(|_| {});
-            let cause = SdkDiscovery::for_project(
-                &project,
-                &env,
-                &borzoi_msbuild::observed::Observer::new(),
-            )
-            .expect_err("fixture fails discovery")
-            .to_string();
+            let cause =
+                SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+                    .expect_err("fixture fails discovery")
+                    .to_string();
             let diags = diagnostics_for(
                 "<Project>\n  <ItemGroup><Compile Include=\"X.fs\"/></ItemGroup>\n</Project>",
                 &project,
