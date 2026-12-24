@@ -907,6 +907,8 @@ pub struct ParsedProject {
     /// or value the walk cannot pin raises this, but for the write of `TRACE`
     /// below. So the
     /// configuration's symbol (`DEBUG`) is in the list, or the list is doubted.
+    /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
+    /// it as well.
     ///
     /// **Not in the list, and not flagged** (#1250,
     /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a

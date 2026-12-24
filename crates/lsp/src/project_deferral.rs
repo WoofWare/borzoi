@@ -1078,6 +1078,11 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
             "part of the build I couldn't see into may set them; that part depends on {}",
             untrusted_cause_phrase(hidden)
         ),
+        DefineConstantsUncertaintyCauseKind::DiagnosticTracingDisabled => {
+            "`DisableDiagnosticTracing` is or may be on, and the SDK then rewrites \
+             `DefineConstants` in a build step I don't run"
+                .to_string()
+        }
     };
     with_origin(
         format!("the `#if` symbols may be wrong: {why}"),

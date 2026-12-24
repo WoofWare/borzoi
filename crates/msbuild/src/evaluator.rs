@@ -2591,6 +2591,27 @@ impl<'r> State<'r> {
         let mut define_constants_uncertainties = define_constants_uncertainties;
         let mut project_references_uncertain = project_references_uncertain;
         let mut hidden_content = hidden_content;
+        // `_DisableDiagnosticTracing` rewrites the list before the compile where
+        // this is on, through an item include and a `Remove` of `TRACE` in any
+        // case: a wildcard in the list becomes the files it matches. The walk
+        // runs no target, so what it holds is not what fsc is handed.
+        let rewritten = match property_reads.read("DisableDiagnosticTracing") {
+            PropertyRead::Unset => false,
+            PropertyRead::Value(value) => is_msbuild_true(&value),
+            // What keeps the switch from being read has mostly doubted the
+            // list already, by its own name.
+            _ => !define_constants_uncertain,
+        };
+        // A possible rejection withdraws every read, this one's with them, and is
+        // the cause recorded below.
+        if rewritten && rejection.is_none() {
+            define_constants_uncertain = true;
+            define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                kind: DefineConstantsUncertaintyCauseKind::DiagnosticTracingDisabled,
+                span: 0..0,
+                origin: DiagnosticOrigin::Buffer,
+            });
+        }
         if let Some(rejection) = &rejection {
             let kind = rejection.diagnostic_kind();
             let (span, origin) = (rejection.span.clone(), rejection.origin.clone());

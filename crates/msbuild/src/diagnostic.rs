@@ -667,6 +667,10 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// set. So the set is withdrawn wherever the content is, in an SDK file as
     /// in a user's (#843, #862).
     HiddenContent(crate::UntrustedCause),
+    /// `DisableDiagnosticTracing` is on, or the walk cannot say it is off. The
+    /// SDK's targets then take `TRACE` out of the list before the compile, and
+    /// may rewrite the rest of it.
+    DiagnosticTracingDisabled,
 }
 
 /// One concrete reason the captured package/framework reference set is not

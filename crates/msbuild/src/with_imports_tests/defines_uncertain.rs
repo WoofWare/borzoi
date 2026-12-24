@@ -451,3 +451,76 @@ fn only_the_sdk_s_own_choose_of_trace_leaves_the_list_certain() {
     let parsed = parse_project("<Project/>", "<Project/>", &[], &[], TRACE);
     assert!(parsed.define_constants_uncertain);
 }
+
+/// With `DisableDiagnosticTracing` on, a target rewrites the list before the
+/// compile, so what the evaluation holds is withdrawn; off, unset or empty, it
+/// stands. MSBuild compares the switch to `true` as a boolean.
+#[test]
+fn a_list_diagnostic_tracing_is_taken_out_of_is_doubted() {
+    for (switch, certain) in [
+        ("", true),
+        (
+            "<DisableDiagnosticTracing>false</DisableDiagnosticTracing>",
+            true,
+        ),
+        (
+            "<DisableDiagnosticTracing></DisableDiagnosticTracing>",
+            true,
+        ),
+        (
+            "<DisableDiagnosticTracing>true</DisableDiagnosticTracing>",
+            false,
+        ),
+        (
+            "<DisableDiagnosticTracing>True</DisableDiagnosticTracing>",
+            false,
+        ),
+        (
+            "<DisableDiagnosticTracing>on</DisableDiagnosticTracing>",
+            false,
+        ),
+        (
+            "<DisableDiagnosticTracing>!false</DisableDiagnosticTracing>",
+            false,
+        ),
+    ] {
+        let parsed = parse_project(
+            "<Project/>",
+            "<Project/>",
+            &[],
+            &[],
+            &format!(
+                "<PropertyGroup>{switch}<DefineConstants>MINE</DefineConstants></PropertyGroup>"
+            ),
+        );
+        assert_eq!(!parsed.define_constants_uncertain, certain, "{switch}");
+    }
+}
+
+/// A project MSBuild may reject has every read withdrawn, the tracing switch's
+/// with them, and is doubted for that alone.
+#[test]
+fn a_possible_rejection_is_not_laid_to_diagnostic_tracing() {
+    let parsed = parse_project(
+        "<Project/>",
+        "<Project/>",
+        &[],
+        &[],
+        &format!(
+            "<PropertyGroup><DisableDiagnosticTracing>false</DisableDiagnosticTracing><P>a</P>\
+             <R Condition=\"{UNDECIDED}\">$(P[10])</R><DefineConstants>MINE</DefineConstants>\
+             </PropertyGroup>"
+        ),
+    );
+    let causes: Vec<_> = parsed
+        .define_constants_uncertainties
+        .iter()
+        .map(|cause| &cause.kind)
+        .collect();
+    assert!(parsed.rejection.is_some(), "the premise: {causes:?}");
+    assert!(!causes.is_empty());
+    assert!(
+        !causes.contains(&&crate::DefineConstantsUncertaintyCauseKind::DiagnosticTracingDisabled),
+        "{causes:?}"
+    );
+}
