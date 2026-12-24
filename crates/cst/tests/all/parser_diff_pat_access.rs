@@ -79,13 +79,6 @@ const HEADS: &[&str] = &[
 
 const MODIFIERS: &[&str] = &["", "private ", "internal ", "public "];
 
-/// Cells that give a getter a second argument, which FCS refuses and we do not,
-/// with a modifier or without (#1921).
-const TWO_ARGUMENT_GETTERS: &[(&str, &str)] = &[
-    ("type T() =\n    member t.P with get @ = 1\n", "A x"),
-    ("type T() =\n    member t.P with get @ = 1\n", "A.B x"),
-];
-
 /// Our parser accepts each cell exactly where FCS does, with its tree, and no
 /// two modifiers of one cell, nor a modifier and none, read alike.
 #[test]
@@ -94,7 +87,6 @@ fn diff_access_modifier_in_every_pattern() {
     for place in PLACES {
         cells.extend(HEADS.iter().map(|head| (*place, *head)));
     }
-    cells.retain(|cell| !TWO_ARGUMENT_GETTERS.contains(cell));
     let graded = par_map(cells.len(), |i| {
         let (place, head) = cells[i];
         let mut failures = Vec::new();
