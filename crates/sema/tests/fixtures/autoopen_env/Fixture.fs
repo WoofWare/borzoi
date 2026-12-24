@@ -1000,3 +1000,82 @@ namespace Demo
 
 module RootShortenValue =
     let Leaf = 42
+
+// Read by tests/all/hidden_case_toggle.rs: a union whose representation hides
+// the case `HcName`, beside each other thing of that name an `open` may bring
+// in. The abbreviation fixture holds the `Across` namespaces' other halves.
+namespace Demo.HiddenCase.Alone
+
+type HcConcealed = private | HcName of int | HcOther
+
+namespace Demo.HiddenCase.WithClass
+
+type HcConcealed = private | HcName of int | HcOther
+
+type HcName(x: int) =
+    member _.X = x
+    static member Length = 1
+
+namespace Demo.HiddenCase.WithModule
+
+type HcConcealed = private | HcName of int | HcOther
+
+module HcName =
+    let Length = "module"
+
+namespace Demo.HiddenCase.WithValue
+
+type HcConcealed = private | HcName of int | HcOther
+
+[<AutoOpen>]
+module Values =
+    let HcName = "value"
+
+namespace Demo.HiddenCase.WithRecogniser
+
+type HcConcealed = private | HcName of int | HcOther
+
+[<AutoOpen>]
+module Recognisers =
+    let (|HcName|) (k: int) (n: int) = k * n
+
+namespace Demo.HiddenCase.WithCase
+
+type HcPublic = HcName of int | HcSpare
+
+type HcConcealed = private | HcName of int | HcOther
+
+namespace Demo.HiddenCase.InAutoOpen
+
+[<AutoOpen>]
+module Types =
+    type HcConcealed = private | HcName of int | HcOther
+
+namespace Demo.HiddenCase
+
+module InModule =
+    type HcConcealed = private | HcName of int | HcOther
+
+module InModuleWithValue =
+    type HcConcealed = private | HcName of int | HcOther
+    let HcName = "value"
+
+namespace Demo.HiddenCase.AcrossClass
+
+type HcConcealed = private | HcName of int | HcOther
+
+namespace Demo.HiddenCase.AcrossModule
+
+type HcConcealed = private | HcName of int | HcOther
+
+namespace Demo.HiddenCase.AcrossValue
+
+type HcConcealed = private | HcName of int | HcOther
+
+namespace Demo.HiddenCase.AcrossRecogniser
+
+type HcConcealed = private | HcName of int | HcOther
+
+namespace Demo.HiddenCase.AcrossCase
+
+type HcConcealed = private | HcName of int | HcOther

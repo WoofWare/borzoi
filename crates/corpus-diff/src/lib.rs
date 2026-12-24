@@ -6446,7 +6446,8 @@ mod tests {
     #[test]
     fn a_union_case_agrees_only_with_a_union_case_record() {
         let mut union = fixture_entity("Holder", EntityKind::Union, 1, &[]);
-        union.union_cases = UnionCases::Known(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
+        union.union_cases =
+            UnionCases::accessible(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
         let env = AssemblyEnv::from_entities(vec![union]);
         let holder = fixture_handle(&env, "Holder", 1, false);
         let res = Resolution::UnionCase {
@@ -6635,7 +6636,8 @@ mod tests {
     #[test]
     fn a_union_case_agrees_only_with_its_own_sort() {
         let mut union = fixture_entity("Choice", EntityKind::Union, 1, &[]);
-        union.union_cases = UnionCases::Known(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
+        union.union_cases =
+            UnionCases::accessible(vec![borzoi_assembly::UnionCase::unread("Case", 0)]);
         let env = AssemblyEnv::from_entities(vec![union]);
         let choice = fixture_handle(&env, "Choice", 1, false);
         let case = Resolution::UnionCase {
@@ -7043,7 +7045,7 @@ mod tests {
     #[test]
     fn a_name_displayed_in_parentheses_agrees_with_its_own_record() {
         let mut union = fixture_entity("U", EntityKind::Union, 0, &["op_Division", "op_Multiply"]);
-        union.union_cases = UnionCases::Known(vec![
+        union.union_cases = UnionCases::accessible(vec![
             borzoi_assembly::UnionCase::unread("op_Nil", 0),
             borzoi_assembly::UnionCase::unread("op_ColonColon", 1),
             borzoi_assembly::UnionCase::unread("|Foo|", 2),

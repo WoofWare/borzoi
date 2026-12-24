@@ -53,7 +53,7 @@ fn union_named<'a>(entities: &'a [Entity], namespace: &[&str], name: &str) -> &'
 
 fn cases(e: &Entity) -> &[UnionCase] {
     match &e.union_cases {
-        UnionCases::Known(cases) => cases,
+        UnionCases::Known { cases, .. } => cases,
         UnionCases::Unknowable => panic!("{}: cases unknowable", e.name),
     }
 }
@@ -168,7 +168,7 @@ fn every_fsharp_core_listed_case_has_one_maker_of_its_field_count() {
     let entities = load(&ensure_fsharp_core_dll());
     let mut checked = 0;
     for e in all_entities(&entities) {
-        let UnionCases::Known(cases) = &e.union_cases else {
+        let UnionCases::Known { cases, .. } = &e.union_cases else {
             continue;
         };
         for c in cases {

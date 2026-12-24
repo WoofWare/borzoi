@@ -179,7 +179,7 @@ fn generating_members(types: &[Entity]) -> BTreeMap<String, Vec<String>> {
         out.entry(decl.type_id())
             .or_default()
             .push(format!("{kind} {path}"));
-        if let UnionCases::Known(cases) = &e.union_cases {
+        if let UnionCases::Known { cases, .. } = &e.union_cases {
             for case in cases {
                 if !e.nested_types.iter().any(|n| n.name == case.name) {
                     out.entry(union_case_doc_id(&decl, &case.name))
