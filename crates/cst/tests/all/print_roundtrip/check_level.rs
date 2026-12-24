@@ -1500,11 +1500,12 @@ fn a_text_checks_the_same_three_lines_lower() {
     assert!(moved.is_empty(), "{}", moved.join("\n"));
 }
 
-/// Texts beside the signature of each record `Definitions` holds of a member
-/// or a slot, in order. A slot is of the type that declares it alone: one that
-/// inherits, implements or abbreviates that type adds none. A property has a
-/// record of its own and one of each accessor, which its signature is, and a
-/// slot with a default body one of each.
+/// Texts beside the signature of each record `Definitions` holds of a value, a
+/// member or a slot, in order. A slot is of the type that declares it alone:
+/// one that inherits, implements, extends or abbreviates that type adds none.
+/// A property has a record of each accessor, an event one of each of its three
+/// methods, and a slot with a default body one of the slot and one of the
+/// body.
 const DECLARED: &[(&str, &[&str])] = &[
     (
         "type I =\n    abstract M : int * string -> int\n    abstract N : (int * string) -> int\n",
@@ -1521,16 +1522,21 @@ const DECLARED: &[(&str, &[&str])] = &[
         "type I =\n    abstract G<'a> : 'a -> 'a\n    static abstract S : int -> int\n",
         &["M:Checked.I.G``1(``0)", "M:Checked.I.S(System.Int32)"],
     ),
-    (
-        "type I =\n    abstract P : int\n",
-        &["P:Checked.I.P", "P:Checked.I.P"],
-    ),
+    ("type I =\n    abstract P : int\n", &["P:Checked.I.P"]),
     (
         "type I =\n    abstract Q : int with get, set\n",
+        &["P:Checked.I.Q", "P:Checked.I.Q(System.Int32)"],
+    ),
+    (
+        "type I =\n    abstract Item : int -> string with get\n",
+        &["P:Checked.I.Item(System.Int32)"],
+    ),
+    (
+        "type I =\n    [<CLIEvent>]\n    abstract E : IEvent<int>\n",
         &[
-            "P:Checked.I.Q",
-            "P:Checked.I.Q",
-            "P:Checked.I.Q(System.Int32)",
+            "E:Checked.I.E",
+            "M:Checked.I.add_E(Microsoft.FSharp.Control.FSharpHandler{System.Int32})",
+            "M:Checked.I.remove_E(Microsoft.FSharp.Control.FSharpHandler{System.Int32})",
         ],
     ),
     (
@@ -1539,15 +1545,11 @@ const DECLARED: &[(&str, &[&str])] = &[
     ),
     (
         "type I =\n    abstract M : int -> int\n    abstract P : int\ntype A = I\n",
-        &[
-            "M:Checked.I.M(System.Int32)",
-            "P:Checked.I.P",
-            "P:Checked.I.P",
-        ],
+        &["M:Checked.I.M(System.Int32)", "P:Checked.I.P"],
     ),
     (
         "type I<'a> =\n    abstract M : 'a -> 'a\n    abstract P : 'a\ntype A = I<int>\n",
-        &["M:Checked.I`1.M(`0)", "P:Checked.I`1.P", "P:Checked.I`1.P"],
+        &["M:Checked.I`1.M(`0)", "P:Checked.I`1.P"],
     ),
     ("type A = System.Collections.Generic.IList<int>\n", &[]),
     (
@@ -1568,16 +1570,41 @@ const DECLARED: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "type I =\n    abstract M : int -> int\ntype C() =\n    interface I with\n        member _.M a = a\n",
+        "type I =\n    abstract M : int -> int\n    abstract P : int\ntype C() =\n    interface I with\n        member _.M a = a\n        member _.P = 1\n",
         &[
             "M:Checked.C.#ctor",
             "M:Checked.C.Checked.I.M(System.Int32)",
             "M:Checked.I.M(System.Int32)",
+            "P:Checked.C.P",
+            "P:Checked.I.P",
         ],
     ),
     (
         "type C() =\n    override _.ToString() = \"\"\n",
         &["M:Checked.C.#ctor", "M:Checked.C.ToString"],
+    ),
+    (
+        "type System.IDisposable with\n    member _.A = 1\n    member _.B () = 1\n",
+        &[
+            "M:Checked.IDisposable.B(System.IDisposable)",
+            "M:Checked.IDisposable.get_A(System.IDisposable)",
+        ],
+    ),
+    (
+        "type I =\n    abstract P : int\ntype I with\n    member _.A = 1\n    member _.B () = 1\n",
+        &[
+            "M:Checked.I.B(Checked.I)",
+            "M:Checked.I.get_A(Checked.I)",
+            "P:Checked.I.P",
+        ],
+    ),
+    (
+        "[<Interface>]\ntype I =\n    abstract P : int\n    static member A = 1\n",
+        &["P:Checked.I.A", "P:Checked.I.P"],
+    ),
+    (
+        "module M =\n    let (|A|) x = x\n    let f x = x\n",
+        &["M:Checked.M.f``1(``0)", "M:Checked.M.|A|``1(``0)"],
     ),
 ];
 
