@@ -194,9 +194,6 @@ fn fcs_sig_decl_with(v: &Value, recurse: bool) -> NormalisedSigDecl {
             // `SynValSig.accessibility` (field 8, a `SynValSigAccess`).
             let access = fcs_val_sig_access(&fields(val_sig)[8]);
             let (name, ty) = fcs_val_sig(val_sig);
-            // Explicit value typars (`val f<'T> : …`, phase 10.12) and their
-            // inside-`<>` `when` constraints.
-            let (typars, constraints) = fcs_val_sig_typars(val_sig);
             // The `= <literal>` value (`val x : int = 1`, phase 10.12) —
             // `SynValSig.synExpr` (field 9, a `SynExpr option`), projected via the
             // shared expression normaliser. `null` (None) for no literal.
@@ -208,8 +205,9 @@ fn fcs_sig_decl_with(v: &Value, recurse: bool) -> NormalisedSigDecl {
                 attributes,
                 name,
                 access,
-                typars,
-                constraints,
+                is_inline: fcs_bool(&fields(val_sig)[5]),
+                is_mutable: fcs_bool(&fields(val_sig)[6]),
+                typars: fcs_val_typar_decls(&fields(val_sig)[2]),
                 ty,
                 literal,
             }
@@ -362,11 +360,11 @@ fn fcs_member_sig(v: &Value) -> NormalisedMember {
                 Value::Null => None,
                 some => Some(Box::new(fcs_expr(&fields(some)[0]))),
             };
-            let (typars, constraints) = fcs_val_sig_typars(slot);
             NormalisedMember::AbstractSlot {
                 name,
-                typars,
-                constraints,
+                typars: fcs_val_typar_decls(&fields(slot)[2]),
+                is_inline: fcs_bool(&fields(slot)[5]),
+                accessors: fcs_slot_accessors(&fields(slot)[8], &fields(v)[3]),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1073,11 +1071,17 @@ fn fcs_pat_typar_decls(v: &Value) -> Option<NormalisedValTypars> {
     if v.is_null() {
         return None;
     }
-    let decls = match case_name(v) {
-        "Some" => fields(&fields(v)[0]),
-        "None" => return None,
+    match case_name(v) {
+        "Some" => fcs_val_typar_decls(&fields(v)[0]),
+        "None" => None,
         other => panic!("unexpected SynPat.LongIdent typars Option case {other:?}"),
-    };
+    }
+}
+
+/// Project a `SynValTyparDecls(typarDecls: SynTyparDecls option, canInfer)` to
+/// the list the source writes, or `None` where it writes none.
+fn fcs_val_typar_decls(v: &Value) -> Option<NormalisedValTypars> {
+    let decls = fields(v);
     if decls[0].is_null() || case_name(&decls[0]) == "None" {
         return None;
     }
@@ -1546,11 +1550,11 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             );
             // `SynValSig.attributes` is field 0 (phase 10.7g).
             let attributes = fcs_attribute_lists(&fields(slot)[0]);
-            let (typars, constraints) = fcs_val_sig_typars(slot);
             NormalisedMember::AbstractSlot {
                 name,
-                typars,
-                constraints,
+                typars: fcs_val_typar_decls(&fields(slot)[2]),
+                is_inline: fcs_bool(&fields(slot)[5]),
+                accessors: fcs_slot_accessors(&fields(slot)[8], &fields(v)[3]),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1674,17 +1678,39 @@ fn fcs_val_sig(v: &Value) -> (String, NormalisedType) {
     (name, ty)
 }
 
-/// A `SynValSig`'s explicit type parameters and their inside-`<>` `when`
-/// constraints. Field 2 is a `SynValTyparDecls(typarDecls: SynTyparDecls option,
-/// canInfer)` record; its field 0, the `SynTyparDecls option`, is read the way a
-/// type-definition header's `typeParams` is. There is no after-decls constraint
-/// slot at this position: the after-type `when` lives in the `synType`.
-fn fcs_val_sig_typars(val_sig: &Value) -> (Vec<NormalisedTypar>, Vec<NormalisedTypeConstraint>) {
-    let typar_decls_opt = &fields(&fields(val_sig)[2])[0];
-    (
-        fcs_typar_decls(typar_decls_opt),
-        fcs_type_defn_constraints(typar_decls_opt, &Value::Null),
-    )
+fn fcs_bool(v: &Value) -> bool {
+    v.as_bool().expect("a JSON bool")
+}
+
+/// The accessors a slot's `with` clause names: which, from the `GetSetKeywords`
+/// of the member's `trivia`, and each one's own modifier, from the slot's
+/// `SynValSigAccess`.
+fn fcs_slot_accessors(access: &Value, trivia: &Value) -> Vec<NormalisedSlotAccessor> {
+    let keywords = trivia
+        .get("GetSetKeywords")
+        .expect("a slot's trivia must have GetSetKeywords");
+    let Some(keywords) = fcs_opt(keywords) else {
+        return Vec::new();
+    };
+    let own = |field: usize| match case_name(access) {
+        "Single" => None,
+        "GetSet" => fcs_access(&fields(access)[field]),
+        other => panic!("unexpected SynValSigAccess case {other:?}"),
+    };
+    let get = NormalisedSlotAccessor {
+        is_setter: false,
+        access: own(1),
+    };
+    let set = NormalisedSlotAccessor {
+        is_setter: true,
+        access: own(2),
+    };
+    match case_name(keywords) {
+        "Get" => vec![get],
+        "Set" => vec![set],
+        "GetSet" => vec![get, set],
+        other => panic!("unexpected GetSetKeywords case {other:?}"),
+    }
 }
 
 /// The source name of a `SynIdent(ident: Ident, trivia: IdentTrivia option)` —

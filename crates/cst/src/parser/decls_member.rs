@@ -33,6 +33,18 @@ impl MemberHead {
     }
 }
 
+/// F#'s refusal of the access modifier at `span`: an abstract member, and each
+/// of its accessors, is as visible as its type
+/// (`parsAccessibilityModsIllegalForAbstract`).
+pub(super) fn abstract_member_access(span: std::ops::Range<usize>) -> ParseError {
+    ParseError {
+        message: "accessibility modifiers are not permitted on an abstract member (it has the \
+                  same visibility as the enclosing type)"
+            .to_string(),
+        span,
+    }
+}
+
 /// Which accessor of a property: `get` or `set`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AccessorKind {
@@ -1077,7 +1089,7 @@ impl<'src> Parser<'src> {
             // tokens (which follow it) stay in source order under AUTO_PROPERTY,
             // leaving the cursor at the `OWITH`.
             self.eat_zero_width_virtual(Virtual::BlockEnd);
-            self.parse_member_sig_get_set_clause();
+            self.parse_member_sig_get_set_clause(false);
         }
         self.builder.finish_node(); // AUTO_PROPERTY
         has_get_set
@@ -1092,17 +1104,16 @@ impl<'src> Parser<'src> {
     ///
     /// Emits `WITH_TOK`, then one or two comma-separated accessors — each an
     /// optional accessor-specific visibility (`get, private set`; FCS's
-    /// `opt_access`, elided as `ACCESS_TOK`) then the `get`/`set` contextual
+    /// `opt_access`, an `ACCESS_TOK`) then the `get`/`set` contextual
     /// identifier (`GET_TOK`/`SET_TOK`), in either order (`get, set` /
     /// `set, get`) — and the clause-closing `OEND` (`Virtual::End`, zero-width).
     /// Unlike a member *definition*'s get/set (`with get() = …`,
     /// [`Self::parse_get_set_clause`]) a signature accessor carries no body.
     ///
-    /// All of these tokens are elided by the differential normaliser: FCS homes
-    /// them in the slot's `SynMemberKind` (`PropertyGet`/`PropertySet`/
-    /// `PropertyGetSet`) and trivia, both dropped, so the projection is the
-    /// plain name + type regardless of the accessor clause.
-    pub(super) fn parse_member_sig_get_set_clause(&mut self) {
+    /// F# takes a getter and a setter, not two of either
+    /// (`parsGetOrSetRequired`), and on an abstract member, `is_abstract`, no
+    /// accessor's own visibility (`parsAccessibilityModsIllegalForAbstract`).
+    pub(super) fn parse_member_sig_get_set_clause(&mut self, is_abstract: bool) {
         // `with` — `Virtual::With` (`OWITH`) is LexFilter's relabel of a raw
         // `Token::With` at the same span (the `FUN_TOK`/`MATCH` pattern).
         if let Some((Ok(FilteredToken::Virtual(Virtual::With)), with_span)) = self.peek().cloned() {
@@ -1113,16 +1124,16 @@ impl<'src> Parser<'src> {
         }
         // One or two comma-separated accessors; `propKind` is recovered from
         // which appear.
+        let (mut has_getter, mut has_setter) = (false, false);
         loop {
-            if matches!(
-                self.peek(),
-                Some((
-                    Ok(FilteredToken::Raw(
-                        Token::Internal | Token::Private | Token::Public
-                    )),
-                    _,
-                ))
-            ) {
+            if let Some((
+                Ok(FilteredToken::Raw(Token::Internal | Token::Private | Token::Public)),
+                span,
+            )) = self.peek().cloned()
+            {
+                if is_abstract {
+                    self.errors.push(abstract_member_access(span));
+                }
                 self.bump_into(SyntaxKind::ACCESS_TOK);
             }
             // `get`/`set` may be plain or backticked (`` ``get`` ``); FCS's
@@ -1133,10 +1144,23 @@ impl<'src> Parser<'src> {
                 Ok(FilteredToken::Raw(t)) => ident_token_text(t),
                 _ => None,
             });
-            match accessor {
-                Some("get") => self.bump_into(SyntaxKind::GET_TOK),
-                Some("set") => self.bump_into(SyntaxKind::SET_TOK),
-                _ => {}
+            let written = match accessor {
+                Some("get") => Some((&mut has_getter, SyntaxKind::GET_TOK)),
+                Some("set") => Some((&mut has_setter, SyntaxKind::SET_TOK)),
+                _ => None,
+            };
+            if let Some((is_written, kind)) = written {
+                if std::mem::replace(is_written, true) {
+                    let span = self
+                        .peek()
+                        .map(|(_, span)| span.clone())
+                        .expect("the accessor's own token");
+                    self.errors.push(ParseError {
+                        message: "a property has one `get` and one `set` at most".to_string(),
+                        span,
+                    });
+                }
+                self.bump_into(kind);
             }
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Comma)), _))) {
                 self.bump_into(SyntaxKind::COMMA_TOK);
@@ -1907,12 +1931,19 @@ impl<'src> Parser<'src> {
         // `opt_access opt_inline`). `inline` → `SynValSig.isInline`; an `access`
         // modifier is *illegal* on an abstract slot (it inherits the type's
         // visibility) — FCS reports a diagnostic but still builds the slot, so we
-        // do the same: record an error, consume the token (elided), and carry on.
-        // Both are elided by the normaliser, so their order is immaterial; consume
-        // a lenient run of either.
+        // do the same: record an error, consume the token, and carry on. A second
+        // `inline` is an error too.
+        let mut is_inline = false;
         loop {
             match self.peek() {
-                Some((Ok(FilteredToken::Raw(Token::Inline)), _)) => {
+                Some((Ok(FilteredToken::Raw(Token::Inline)), span)) => {
+                    let span = span.clone();
+                    if std::mem::replace(&mut is_inline, true) {
+                        self.errors.push(ParseError {
+                            message: "`inline` is written twice".to_string(),
+                            span,
+                        });
+                    }
                     self.bump_into(SyntaxKind::INLINE_TOK);
                 }
                 Some((
@@ -1920,12 +1951,7 @@ impl<'src> Parser<'src> {
                     span,
                 )) => {
                     let span = span.clone();
-                    self.errors.push(ParseError {
-                        message: "accessibility modifiers are not permitted on an abstract member \
-                                  (it has the same visibility as the enclosing type)"
-                            .to_string(),
-                        span,
-                    });
+                    self.errors.push(abstract_member_access(span));
                     self.bump_into(SyntaxKind::ACCESS_TOK);
                 }
                 _ => break,
@@ -1978,14 +2004,9 @@ impl<'src> Parser<'src> {
             return;
         }
         // Optional postfix `< … >` type parameters (`abstract M<'U> : …`, FCS's
-        // `opt_explicitValTyparDecls` → `SynValSig.explicitTypeParams`, elided).
-        // The `<` is adjacent (a `HighPrecedenceTyApp` virtual) or spaced (a bare
-        // `Less`), exactly like a type header's typars — reuse that parser for the
-        // common forms. The value-signature-only extensions (the `, ..` flex list
-        // and the empty `<>`, `explicitValTyparDeclsCore`) are not modelled by the
-        // type-header parser; they are a clean (lossless) error here, deferred to
-        // phase 10.12's proper `SynValTyparDecls` parser (typars are elided by the
-        // normaliser regardless, so the *common* forms diff-match unchanged).
+        // `opt_explicitValTyparDecls` → `SynValSig.explicitTypeParams`), which
+        // may be empty or end in `..`, as a binding's may. The `<` is adjacent (a
+        // `HighPrecedenceTyApp` virtual) or spaced (a bare `Less`).
         if matches!(
             self.peek(),
             Some((
@@ -1994,9 +2015,7 @@ impl<'src> Parser<'src> {
                 _,
             ))
         ) {
-            // `permit_empty = false`: the empty `<>` value-signature form stays a
-            // clean (lossless) error here, deferred to phase 10.12 (see above).
-            self.parse_typar_decls_postfix(false);
+            self.parse_typar_decls_postfix(true);
         }
         // The mandatory `: <type>` signature. FCS's `abstractMemberFlags` arm
         // ends in `COLON topTypeWithTypeConstraints` (`pars.fsy:2060`), so a
@@ -2035,17 +2054,16 @@ impl<'src> Parser<'src> {
         // (whose `= <expr>` RHS opens a block that closes with an `OBLOCKEND`
         // before the `OWITH`), the slot's type opens no block, so the `OWITH`
         // sits directly at the cursor. The clause's tokens become trailing
-        // children of `ABSTRACT_SLOT`, after the `VAL_SIG`; they only drive the
-        // slot's `SynMemberKind`/trivia in FCS (both elided by the normaliser),
-        // and none collide with the `val_sig`/`attributes`/`is_abstract_member`
-        // accessors. Gate on the `OWITH` so the plain (method/property) slot is
-        // untouched (the helper is also a no-op when none is present, but the
-        // guard keeps the common path obvious).
+        // children of `ABSTRACT_SLOT`, after the `VAL_SIG`; none collide with the
+        // `val_sig`/`attributes`/`is_abstract_member` accessors. Gate on the
+        // `OWITH` so the plain (method/property) slot is untouched (the helper is
+        // also a no-op when none is present, but the guard keeps the common path
+        // obvious).
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::With)), _))
         ) {
-            self.parse_member_sig_get_set_clause();
+            self.parse_member_sig_get_set_clause(true);
         }
         self.builder.finish_node(); // ABSTRACT_SLOT
     }
