@@ -650,6 +650,23 @@ impl OpenFoldName {
                 .from_type
                 .is_some_and(|h| env.entity(h).kind == EntityKind::Union)
     }
+
+    /// Whether this entry is a value: neither a case nor a type's name.
+    fn is_value(&self) -> bool {
+        !self.is_case && self.from_type.is_none()
+    }
+}
+
+/// One union case of [`AssemblyEnv::implicit_union_cases`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ImplicitUnionCase {
+    pub(crate) case: OpenFoldName,
+    /// Whether a value of the case's name is visible with no `open` too, and
+    /// the implicit seed, which adds such values after every definite case and
+    /// before every opaque one, may not hold the two in FCS's order. Then the
+    /// name in expression position, bare or as a dotted head, may be either.
+    /// Pattern position is unaffected: a value is not in FCS's pattern table.
+    pub(crate) value_unordered: bool,
 }
 
 /// The target of an [`OpenFoldName`].
@@ -1158,7 +1175,7 @@ pub struct AssemblyEnv {
     bare_value_index: std::sync::OnceLock<BareValueIndex>,
     /// Lazily-built [`Self::implicit_union_cases`]. A property of the closure,
     /// like [`Self::bare_value_index`], and invalidated with it.
-    implicit_union_cases: std::sync::OnceLock<Vec<OpenFoldName>>,
+    implicit_union_cases: std::sync::OnceLock<Vec<ImplicitUnionCase>>,
     /// Lazily-built [`Self::implicit_seed`]. It reads the env's marks
     /// through [`Self::open_static_entries`], so every `mark_*` mutator
     /// resets it ([`Self::invalidate_fold_surfaces`]).
@@ -3686,13 +3703,13 @@ impl AssemblyEnv {
             .get_or_init(|| crate::resolve::ImplicitSeed::build(self))
     }
 
-    pub fn implicit_union_cases(&self) -> &[OpenFoldName] {
+    pub(crate) fn implicit_union_cases(&self) -> &[ImplicitUnionCase] {
         self.implicit_union_cases
             .get_or_init(|| self.build_implicit_union_cases())
     }
 
     /// Build [`Self::implicit_union_cases`].
-    fn build_implicit_union_cases(&self) -> Vec<OpenFoldName> {
+    fn build_implicit_union_cases(&self) -> Vec<ImplicitUnionCase> {
         // Every surface visible without an `open`, each with whether its own
         // cases are among those returned, and its namespace's uncertainty.
         let mut surfaces: Vec<(OpenFoldSurface, bool, bool)> = Vec::new();
@@ -3731,7 +3748,10 @@ impl AssemblyEnv {
             if !returned {
                 continue;
             }
-            for e in surface.entries.iter().filter(|e| e.is_union_case(self)) {
+            for (at, e) in surface.entries.iter().enumerate() {
+                if !e.is_union_case(self) {
+                    continue;
+                }
                 let hidden = self.extension_surface_unknowable
                     || uncertain_namespace
                     || hides(surface, *uncertain)
@@ -3752,7 +3772,20 @@ impl AssemblyEnv {
                 } else if collides {
                     case.target = OpenFoldTarget::Opaque(DeclineCause::OpenFoldCollision);
                 }
-                out.push(case);
+                let is_value_of_name = |f: &OpenFoldName| f.is_value() && f.name == case.name;
+                let value_unordered = if matches!(case.target, OpenFoldTarget::Opaque(_)) {
+                    surfaces
+                        .iter()
+                        .any(|(other, _, _)| other.entries.iter().any(is_value_of_name))
+                } else {
+                    // Nothing outside the surface has the name, so only a
+                    // value the fold adds first is beaten by the case.
+                    surface.entries[..at].iter().any(is_value_of_name)
+                };
+                out.push(ImplicitUnionCase {
+                    case,
+                    value_unordered,
+                });
             }
         }
         out

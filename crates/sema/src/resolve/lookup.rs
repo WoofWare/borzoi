@@ -8,7 +8,9 @@ use borzoi_assembly::{EntityKind, UnionCases};
 
 use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
-use crate::assembly_env::{EntityHandle, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget};
+use crate::assembly_env::{
+    EntityHandle, ImplicitUnionCase, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
+};
 use crate::def::{DefId, DefKind};
 use crate::hash::{HashMap, HashSet};
 use crate::names::{NameKey, PathId, PathKey, Segments};
@@ -7861,16 +7863,16 @@ pub(super) fn type_static_entries(
 /// - `false`, **after** the statics: the opaque ones. A case is opaque when
 ///   its order against a same-named implicit name is not known, so it must
 ///   shadow that name rather than let whichever was pushed last win — an
-///   opaque entry defers both positions, which is sound in every order.
+///   opaque entry defers a bare name and a pattern head, which is sound in
+///   every order. A dotted head it leaves to the types of the name, as a case
+///   does; [`implicit_value_marks`] covers one that may be a value.
 pub(super) fn implicit_union_case_entries(
     assemblies: &AssemblyEnv,
     definite: bool,
     generation: usize,
 ) -> impl Iterator<Item = ScopeEntry> + '_ {
-    assemblies
-        .implicit_union_cases()
-        .iter()
-        .filter_map(move |case| {
+    assemblies.implicit_union_cases().iter().filter_map(
+        move |ImplicitUnionCase { case, .. }| {
             let mut entry = match case.target {
                 OpenFoldTarget::UnionCase { union, case: idx } if definite => ScopeEntry::opened(
                     assemblies.names(),
@@ -7893,5 +7895,33 @@ pub(super) fn implicit_union_case_entries(
             };
             entry.opened_case = true;
             Some(entry)
+        },
+    )
+}
+
+/// A mark for each implicitly opened union case that a value of its name,
+/// implicitly opened too, may or may not hide
+/// ([`ImplicitUnionCase::value_unordered`]). The implicit seed pushes them
+/// last, so that the name declines in expression position, bare or as a
+/// dotted head, where FCS picks the value or the case by an order the seed
+/// does not hold. A pattern head skips them.
+pub(super) fn implicit_value_marks(
+    assemblies: &AssemblyEnv,
+    generation: usize,
+) -> impl Iterator<Item = ScopeEntry> + '_ {
+    assemblies
+        .implicit_union_cases()
+        .iter()
+        .filter(|case| case.value_unordered)
+        .map(move |ImplicitUnionCase { case, .. }| {
+            let mut mark = ScopeEntry::contributor_mark(
+                assemblies.names(),
+                &case.name,
+                MarkReach::Expression,
+                generation,
+                0,
+            );
+            mark.decline = Some(DeclineCause::AssemblyCaseUnordered);
+            mark
         })
 }

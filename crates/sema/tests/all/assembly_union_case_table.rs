@@ -1553,6 +1553,64 @@ const IMPLICIT: &[Row] = &[
             commit("ValueNone", 0, VNONE),
         ],
     },
+    Row {
+        label: "a value added after two implicit cases of its name takes a dotted head",
+        decls: &[],
+        src: "module UcI08\n\
+              type Both = | Length | Other\n\
+              let a = Both.Length\n",
+        probes: &[defer(
+            "Both.Length",
+            0,
+            "System.Runtime:System.String.Length:member",
+            "an implicit value and an implicit case of the name, in an order the seed does not hold",
+        )],
+    },
+    Row {
+        label: "a value added after two implicit cases of its name, bare",
+        decls: &[],
+        src: "module UcI10\n\
+              let a = Both\n",
+        probes: &[defer(
+            "Both",
+            0,
+            "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Both:member",
+            "an implicit value and an implicit case of the name, in an order the seed does not hold",
+        )],
+    },
+    Row {
+        label: "a case added after an implicit value of its name leaves a dotted head to the type",
+        decls: &[],
+        src: "module UcI09\n\
+              type Late = | Length | Other\n\
+              let a = Late.Length\n",
+        probes: &[defer(
+            "Late.Length",
+            0,
+            "proj:UcI09.Late.Length:unioncase",
+            "an implicit value and an implicit case of the name, in an order the seed does not hold",
+        )],
+    },
+    Row {
+        label: "a case added after an implicit value of its name, bare and in a pattern",
+        decls: &[],
+        src: "module UcI11\n\
+              let a = Late\n\
+              let f x = match x with Late -> 1 | _ -> 0\n",
+        probes: &[
+            defer(
+                "Late",
+                0,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.ValuesThenCase.Afterwards.Late:unioncase",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+            commit(
+                "Late",
+                1,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.ValuesThenCase.Afterwards.Late:unioncase",
+            ),
+        ],
+    },
 ];
 
 /// The span of the `nth` occurrence of `needle` in `src` that sits at

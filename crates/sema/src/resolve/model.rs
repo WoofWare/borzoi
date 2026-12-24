@@ -3416,7 +3416,9 @@ pub enum DeclineCause {
     AssemblyCaseSlotContested,
     /// An assembly union case shares its name with another entry of its own
     /// fold surface — a second case, a sibling type — or with a later literal
-    /// there, in an order the fold cannot vouch for.
+    /// there, in an order the fold cannot vouch for. Or the case and a value of
+    /// its name are both visible with no `open`, in an order the implicit seed
+    /// does not hold.
     AssemblyCaseUnordered,
     /// A binder the walk knows is in scope but does not intern may capture
     /// the name: a custom operation's variable (`join x in …`, `… into g`).
