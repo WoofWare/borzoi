@@ -700,6 +700,23 @@ fn contexts<V: Version>(op: &PrefixOperator) -> Vec<(&'static str, Expr<V>)> {
                 },
             ),
         ),
+        (
+            "an indexed value",
+            prefix(
+                op,
+                Expr::Index {
+                    expr: Box::new(p()),
+                    index: Box::new(p()),
+                },
+            ),
+        ),
+        (
+            "an index",
+            Expr::Index {
+                expr: Box::new(p()),
+                index: Box::new(prefix(op, p())),
+            },
+        ),
         ("an argument", app(name("f"), prefix(op, p()))),
         ("the function applied", app(prefix(op, name("f")), p())),
         (

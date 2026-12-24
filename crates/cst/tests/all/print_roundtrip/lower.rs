@@ -1151,6 +1151,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             }
             acc
         }
+        N::DotIndexedGet { object, index } => index_get(object, index)?,
         N::IfThenElse {
             condition,
             then_branch,
@@ -1334,6 +1335,28 @@ fn annotated<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     Ok(read)
 }
 
+/// `object.[index]`, where F#'s checker reads `index` as one index. Bare, it
+/// reads a tuple's elements as an index each, and `x = e` as an argument named
+/// `x` where the index is a member's; in parentheses, either is one index.
+fn index_get<V: Version>(object: &NormalisedExpr, index: &NormalisedExpr) -> L<Expr<V>> {
+    if matches!(
+        index,
+        NormalisedExpr::Tuple {
+            is_struct: false,
+            ..
+        }
+    ) {
+        return decline("expr: several indices");
+    }
+    if named_argument(index).is_some() {
+        return decline("expr: a named index");
+    }
+    Ok(Expr::Index {
+        expr: Box::new(expr(object)?),
+        index: Box::new(expr(index)?),
+    })
+}
+
 /// `func` written before `arg`: a computation expression when `arg` is its
 /// braces, and otherwise an [`application`].
 fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Expr<V>> {
@@ -1365,6 +1388,22 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
         // `f ()` and `f (())` call a method with no argument and with `()`;
         // the tree's unit argument is the first.
         return decline("expr: a parenthesised unit argument");
+    }
+    if matches!(head, Expr::Index { .. })
+        && matches!(
+            arg,
+            NormalisedExpr::ArrayOrList {
+                is_array: false,
+                ..
+            } | NormalisedExpr::ArrayOrListComputed {
+                is_array: false,
+                ..
+            }
+        )
+    {
+        // `a.[i][j]` is a second index where the list starts as the head ends,
+        // which the normalised tree does not say (#1776).
+        return decline("expr: a list after an index");
     }
     let func = Box::new(head);
     Ok(match argument_list(arg) {
@@ -1877,7 +1916,6 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::Tuple { .. } => "expr: struct tuple",
         N::App { .. } => "expr: indexer application",
         N::Dynamic { .. } => "expr: dynamic",
-        N::DotIndexedGet { .. } => "expr: dot indexed get",
         N::IndexRange { .. } => "expr: index range",
         N::IndexFromEnd { .. } => "expr: index from end",
         N::AddressOf { .. } => "expr: address of",

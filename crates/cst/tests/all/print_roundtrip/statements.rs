@@ -692,6 +692,10 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             expr: n(),
             field: ident("f"),
         },
+        Expr::Index {
+            expr: n(),
+            index: n(),
+        },
         Expr::Set {
             target: LongIdent::single(ident("a")),
             value: n(),

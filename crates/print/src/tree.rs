@@ -1875,6 +1875,12 @@ pub enum Expr<V: Version> {
         expr: Box<Expr<V>>,
         field: Ident,
     },
+    /// `(e).[(i)]`: one index into a value, passed whole, so a tuple is one
+    /// index that is a pair, as [`Expr::App`]'s argument is.
+    Index {
+        expr: Box<Expr<V>>,
+        index: Box<Expr<V>>,
+    },
     /// `a.b <- v`
     Set {
         target: LongIdent,
@@ -2332,6 +2338,7 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         | Expr::Array(_)
         | Expr::Record { .. }
         | Expr::FieldGet { .. }
+        | Expr::Index { .. }
         | Expr::Set { .. }
         | Expr::Lambda { .. }
         | Expr::Function(_)
