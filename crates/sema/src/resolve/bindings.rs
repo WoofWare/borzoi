@@ -45,6 +45,21 @@ type PreparedLocalBinding = (
     Option<Expr>,
 );
 
+/// Whether an attribute is written on `binding`: `let [<Literal>] x` (leading
+/// `ATTRIBUTE_LIST` children of the `BINDING`) or the pre-`let` form
+/// `[<Literal>] let x` (leading children of the declaration that holds it, a
+/// module's or a class's). A multi-`and` declaration's pre-`let` run
+/// over-approximates onto every binding of the group — FCS attaches it to the
+/// first only, but the flag only ever widens a pattern-position *defer*, never
+/// a commit.
+fn is_attributed(binding: &Binding) -> bool {
+    binding.attributes().next().is_some()
+        || binding
+            .syntax()
+            .parent()
+            .is_some_and(|p| p.children().any(|c| c.kind() == SyntaxKind::ATTRIBUTE_LIST))
+}
+
 impl<'a> Resolver<'a> {
     /// Process a top-level `let` / `let rec [… and …]` group. The head value
     /// binders become exported [`ItemId`]s; the curried-argument binders become
@@ -105,17 +120,7 @@ impl<'a> Resolver<'a> {
     /// arguments become interned parameter locals (likewise). Nothing is pushed
     /// into a scope yet — the caller controls visibility timing.
     pub(super) fn prepare_binding(&mut self, binding: &Binding) -> PreparedBinding {
-        // Attribute *presence* on the binding — `let [<Literal>] x` (leading
-        // `ATTRIBUTE_LIST` children of the `BINDING`) or the pre-`let` form
-        // `[<Literal>] let x` (leading children of the enclosing `LET_DECL`).
-        // A multi-`and` decl's pre-`let` run over-approximates onto every
-        // binding of the group — FCS attaches it to the first only, but the
-        // flag only ever widens a pattern-position *defer*, never a commit.
-        let attributed = binding.attributes().next().is_some()
-            || binding.syntax().parent().is_some_and(|p| {
-                p.kind() == SyntaxKind::LET_DECL
-                    && p.children().any(|c| c.kind() == SyntaxKind::ATTRIBUTE_LIST)
-            });
+        let attributed = is_attributed(binding);
         let mut item_entries = Vec::new();
         let mut param_entries = Vec::new();
         let mut eager_entries = Vec::new();
@@ -498,8 +503,11 @@ impl<'a> Resolver<'a> {
                     let res = Resolution::Local(id);
                     self.record(range, res);
                     aliases.interned(range, res);
-                    let entry = ScopeEntry::binding_named(name, res, self.scope.open_generation);
+                    let mut entry =
+                        ScopeEntry::binding_named(name, res, self.scope.open_generation);
                     if is_value {
+                        // A class's `let` may be a `[<Literal>]` too.
+                        entry.maybe_constant_pattern = is_attributed(&b);
                         value_entries.push(entry);
                     } else {
                         params.push(entry);
