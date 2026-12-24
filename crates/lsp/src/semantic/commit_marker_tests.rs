@@ -18,10 +18,11 @@
 //! - every read of a present DLL of a version whose marker was untouched is
 //!   exempt.
 
+use crate::observed::Unobserved;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use borzoi_msbuild::observed::{Observer, ReadCounts, ReadSet};
+use borzoi_msbuild::observed::{ReadCounts, ReadSet};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
@@ -217,7 +218,7 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
     let mut reads = ReadSet::default();
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
-        let observer = Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         let (.., one) = build_env_through(
             std::iter::once(dll.as_path()),
             DllCache::Installed {

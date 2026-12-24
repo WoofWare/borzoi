@@ -28,6 +28,7 @@
 //!
 //! Runs under `nix develop` (needs `dotnet` and `$DOTNET_ROOT`).
 
+use borzoi::observed::Unobserved;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -149,7 +150,7 @@ struct Case {
 /// mistaken for the override decline.
 fn declined_by_override(disc: &SdkDiscovery, sdk_ref: &str) -> bool {
     matches!(
-        disc.resolve(sdk_ref, &borzoi_msbuild::observed::Observer::new()),
+        disc.resolve(sdk_ref, &Unobserved::Harness.msbuild_observer()),
         Err(SdkResolveError::UnsupportedLayout { reason }) if reason.contains("MSBuildSDKsPath")
     )
 }
@@ -169,12 +170,8 @@ fn discovery_with_override(project_path: &Path, gpf: &Path, override_sdks: &Path
         )]),
         ..SdkDiscoveryEnv::default()
     };
-    SdkDiscovery::for_project(
-        project_path,
-        &env,
-        &borzoi_msbuild::observed::Observer::new(),
-    )
-    .expect("discovery")
+    SdkDiscovery::for_project(project_path, &env, &Unobserved::Harness.msbuild_observer())
+        .expect("discovery")
 }
 
 /// Set up a scenario directory (offline nuget.config + the project) and run the
@@ -451,16 +448,10 @@ fn msbuild_exe_path_moves_the_toolset_and_discovery_declines() {
         ..SdkDiscoveryEnv::default()
     };
     let project_path = dir.join("App.fsproj");
-    let disc = SdkDiscovery::for_project(
-        &project_path,
-        &env,
-        &borzoi_msbuild::observed::Observer::new(),
-    )
-    .expect("discovery");
-    match disc.resolve(
-        "Microsoft.NET.Sdk",
-        &borzoi_msbuild::observed::Observer::new(),
-    ) {
+    let disc =
+        SdkDiscovery::for_project(&project_path, &env, &Unobserved::Harness.msbuild_observer())
+            .expect("discovery");
+    match disc.resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer()) {
         Err(SdkResolveError::UnsupportedLayout { reason }) => assert!(
             reason.contains("MSBUILD_EXE_PATH"),
             "the decline must name MSBUILD_EXE_PATH: {reason}"

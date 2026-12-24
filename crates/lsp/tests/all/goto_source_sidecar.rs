@@ -13,8 +13,8 @@ use borzoi::goto_source::{
     definition_source, definition_source_in_pdb, sidecar_pdb_matches, sidecar_pdb_name,
 };
 use borzoi::handlers::definition::pdb_image_for;
+use borzoi::observed::Unobserved;
 use borzoi_assembly::pdb::{PortablePdb, embedded_portable_pdb};
-use borzoi_msbuild::observed::Observer;
 
 use crate::common::ensure_fsharp_core_dll;
 
@@ -130,7 +130,7 @@ fn pdb_image_for_prefers_the_embedded_pdb() {
     let bytes = crate::common::host_fs::read(&dll).unwrap_or_else(|e| panic!("read {dll:?}: {e}"));
     let embedded = embedded_portable_pdb(&bytes).unwrap().unwrap();
     assert_eq!(
-        pdb_image_for(&dll, &bytes, &Observer::new()),
+        pdb_image_for(&dll, &bytes, &Unobserved::Harness.msbuild_observer()),
         Some(embedded)
     );
 }
@@ -158,7 +158,11 @@ fn pdb_image_for_loads_a_matching_sidecar() {
 
     // Matching sidecar → its image; this is what feeds go-to-definition.
     assert_eq!(
-        pdb_image_for(&dll_path, &stripped, &Observer::new()),
+        pdb_image_for(
+            &dll_path,
+            &stripped,
+            &Unobserved::Harness.msbuild_observer()
+        ),
         Some(image.clone())
     );
 
@@ -168,11 +172,25 @@ fn pdb_image_for_loads_a_matching_sidecar() {
     let id_off = pdb_id_offset(&wrong);
     wrong[id_off] ^= 0xFF;
     std::fs::write(dir.join(&sidecar_name), &wrong).unwrap();
-    assert_eq!(pdb_image_for(&dll_path, &stripped, &Observer::new()), None);
+    assert_eq!(
+        pdb_image_for(
+            &dll_path,
+            &stripped,
+            &Unobserved::Harness.msbuild_observer()
+        ),
+        None
+    );
 
     // A missing sidecar is likewise nothing (not an error).
     std::fs::remove_file(dir.join(&sidecar_name)).unwrap();
-    assert_eq!(pdb_image_for(&dll_path, &stripped, &Observer::new()), None);
+    assert_eq!(
+        pdb_image_for(
+            &dll_path,
+            &stripped,
+            &Unobserved::Harness.msbuild_observer()
+        ),
+        None
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

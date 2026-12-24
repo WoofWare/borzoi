@@ -23,6 +23,7 @@
 //! a unique SDK name per case to sidestep per-process SDK-resolver caching).
 //! Runs under `nix develop`, like the other self-contained real-MSBuild diffs.
 
+use borzoi::observed::Unobserved;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -211,13 +212,10 @@ impl Harness {
         let theirs = self.oracle.borrow_mut().resolve(&sdk_ref, &project_path);
 
         let env = common::sdk_oracle_discovery_env(&self.gpf, self.dotnet_root.clone());
-        let disc = SdkDiscovery::for_project(
-            &project_path,
-            &env,
-            &borzoi_msbuild::observed::Observer::new(),
-        )
-        .expect("discovery");
-        let ours = disc.resolve(&sdk_ref, &borzoi_msbuild::observed::Observer::new());
+        let disc =
+            SdkDiscovery::for_project(&project_path, &env, &Unobserved::Harness.msbuild_observer())
+                .expect("discovery");
+        let ours = disc.resolve(&sdk_ref, &Unobserved::Harness.msbuild_observer());
 
         let ctx = || {
             format!(

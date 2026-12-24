@@ -30,6 +30,7 @@
 //! both.
 
 use crate::common::host_fs::HostPath as _;
+use borzoi::observed::Unobserved;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -144,7 +145,7 @@ fn restore_hazard(
         &dotnet,
         &served,
         Some(workspace.env()),
-        &borzoi_msbuild::observed::Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     );
     let after = tree_snapshot(root);
 

@@ -419,6 +419,7 @@ fn pick_existing(candidates: &[PathBuf], observer: &Observer) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observed::Unobserved;
     use std::fs;
     use tempfile::TempDir;
 
@@ -586,7 +587,7 @@ mod tests {
             resolve_assemblies_root_only(
                 &obj_assets(&assets),
                 &dotnet,
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             Err(ProjectAssetsError::MultipleOrNoTargets { .. })
         ));
@@ -595,7 +596,7 @@ mod tests {
             &obj_assets(&assets),
             &dotnet,
             "net8.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("net8.0 target");
         assert_eq!(
@@ -606,7 +607,7 @@ mod tests {
             &obj_assets(&assets),
             &dotnet,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("net10.0 target");
         assert_eq!(
@@ -638,7 +639,7 @@ mod tests {
                 &obj_assets(&assets),
                 &root.join("dotnet"),
                 "net9.0",
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             Err(ProjectAssetsError::TargetForTfmMissing { .. })
         ));
@@ -670,13 +671,13 @@ mod tests {
             &obj_assets(&assets),
             &dotnet,
             "net8.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("for_tfm");
         let via_single = resolve_assemblies_root_only(
             &obj_assets(&assets),
             &dotnet,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("root_only");
         assert_eq!(via_tfm, via_single);
@@ -722,7 +723,7 @@ mod tests {
         let result = resolve_assemblies(
             &obj_assets(&root.join("A/obj/project.assets.json")),
             &dotnet_root,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies");
 
@@ -778,7 +779,7 @@ mod tests {
         let result = resolve_assemblies_root_only(
             &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("framework miss must not fail the whole resolution");
         assert!(
@@ -815,7 +816,7 @@ mod tests {
         let result = resolve_assemblies_root_only(
             &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies_root_only");
         let canon_b = crate::observed::host_fs::canonicalize(&proj_b).unwrap();
@@ -874,7 +875,7 @@ mod tests {
                 let result = resolve_assemblies_root_only(
                     &obj_assets(&obj.join("project.assets.json")),
                     &root.join("dotnet"),
-                    &borzoi_msbuild::observed::Observer::new(),
+                    &Unobserved::Harness.msbuild_observer(),
                 )
                 .expect("resolve_assemblies_root_only");
                 assert_eq!(
@@ -915,7 +916,7 @@ mod tests {
         let result = resolve_assemblies_root_only(
             &obj_assets(&root.join("ws/P/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies_root_only");
         assert_eq!(
@@ -945,7 +946,7 @@ mod tests {
                 project_dir: root.join("ws/P"),
             },
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies_root_only");
         assert_eq!(result.project_ref_tfms.keys().collect::<Vec<_>>(), vec![&q]);
@@ -973,7 +974,7 @@ mod tests {
         let result = resolve_assemblies_root_only(
             &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies_root_only");
         assert!(
@@ -1019,7 +1020,7 @@ mod tests {
         let result = resolve_assemblies(
             &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies");
         assert!(
@@ -1067,7 +1068,7 @@ mod tests {
         let result = resolve_assemblies(
             &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve_assemblies");
 
@@ -1131,7 +1132,7 @@ mod tests {
         let result = resolve_assemblies(
             &obj_assets(&assets_path),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .unwrap();
         assert_eq!(
@@ -1163,7 +1164,7 @@ mod tests {
         match resolve_assemblies(
             &obj_assets(&root.join("A/obj/project.assets.json")),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::MissingTransitiveAssets { project_path }) => {
                 assert_eq!(
@@ -1212,7 +1213,7 @@ mod tests {
             resolve_assemblies(
                 &obj_assets(&assets),
                 &root.join("dotnet"),
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             Err(ProjectAssetsError::MissingTransitiveAssets { .. })
         ));
@@ -1223,7 +1224,7 @@ mod tests {
         let resolved = resolve_assemblies_root_only(
             &obj_assets(&assets),
             &root.join("dotnet"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("root-only succeeds despite missing transitive assets");
         assert!(
@@ -1260,7 +1261,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve singleton closure");
         assert_eq!(
@@ -1305,7 +1306,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B closure");
         // Path keys mirror `transitive_project_tfms`: top is the exact
@@ -1371,7 +1372,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B→C closure");
         let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
@@ -1426,7 +1427,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B (multi-TFM B) closure");
         let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
@@ -1468,7 +1469,7 @@ mod tests {
         match resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::Io { path, source }) => {
                 let expected = root.join("A/../B/obj/project.assets.json");
@@ -1495,7 +1496,7 @@ mod tests {
         match resolve_transitive_project_tfms(
             &proj_a,
             "net10.0",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ) {
             Err(ProjectAssetsError::Io { path, source }) => {
                 assert_eq!(path, root.join("A/obj/project.assets.json"));
@@ -1592,7 +1593,7 @@ mod tests {
         let map = resolve_transitive_project_tfms(
             &proj_a,
             "net8.0-windows",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect("resolve A→B→C closure with platform-suffix mix");
         let expected_b = proj_a.parent().unwrap().join("../B/B.fsproj");
