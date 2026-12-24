@@ -68,7 +68,8 @@ enum Ours {
 /// One written name in a row.
 struct Probe {
     /// The exact text of the name as written — a dotted path when FCS reports
-    /// the use over the whole path (`Option.Some`).
+    /// the use over the whole path (`Option.Some`), and a name with a `.` after
+    /// it for the head of a dotted path alone (`Option.`).
     at: &'static str,
     /// Which occurrence of [`Self::at`] (0-based), matched at identifier
     /// boundaries.
@@ -1553,12 +1554,91 @@ const IMPLICIT: &[Row] = &[
             commit("ValueNone", 0, VNONE),
         ],
     },
+    Row {
+        label: "a value added after two implicit cases of its name takes a dotted head",
+        decls: &[],
+        src: "module UcI08\n\
+              type Both = | Length | Other\n\
+              let a = Both.Length\n",
+        probes: &[
+            defer(
+                "Both.",
+                0,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Both:member",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+            defer(
+                "Both.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+        ],
+    },
+    Row {
+        label: "a value added after two implicit cases of its name, bare",
+        decls: &[],
+        src: "module UcI10\n\
+              let a = Both\n",
+        probes: &[defer(
+            "Both",
+            0,
+            "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Both:member",
+            "an implicit value and an implicit case of the name, in an order the seed does not hold",
+        )],
+    },
+    Row {
+        label: "a case added after an implicit value of its name leaves a dotted head to the type",
+        decls: &[],
+        src: "module UcI09\n\
+              type Late = | Length | Other\n\
+              let a = Late.Length\n",
+        probes: &[
+            defer(
+                "Late.",
+                0,
+                "proj:UcI09.Late:type",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+            defer(
+                "Late.Length",
+                0,
+                "proj:UcI09.Late.Length:unioncase",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+        ],
+    },
+    Row {
+        label: "a case added after an implicit value of its name, bare and in a pattern",
+        decls: &[],
+        src: "module UcI11\n\
+              let a = Late\n\
+              let f x = match x with Late -> 1 | _ -> 0\n",
+        probes: &[
+            defer(
+                "Late",
+                0,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.ValuesThenCase.Afterwards.Late:unioncase",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+            commit(
+                "Late",
+                1,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.ValuesThenCase.Afterwards.Late:unioncase",
+            ),
+        ],
+    },
 ];
 
 /// The span of the `nth` occurrence of `needle` in `src` that sits at
 /// identifier boundaries on both sides. A `.` counts as part of an identifier,
-/// so a segment of a dotted path is never counted as a bare occurrence.
+/// so a segment of a dotted path is never counted as a bare occurrence. A
+/// `needle` that ends in `.` is the head of a path: its span leaves out the `.`.
 fn probe_span(src: &str, needle: &str, nth: usize) -> TextRange {
+    let (needle, is_head) = match needle.strip_suffix('.') {
+        Some(head) => (head, true),
+        None => (needle, false),
+    };
     let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'' || c == '.';
     let mut seen = 0;
     let mut from = 0;
@@ -1569,7 +1649,11 @@ fn probe_span(src: &str, needle: &str, nth: usize) -> TextRange {
             .chars()
             .next_back()
             .is_none_or(|c| !is_ident(c));
-        let after_ok = src[end..].chars().next().is_none_or(|c| !is_ident(c));
+        let after = src[end..].chars().next();
+        let after_ok = match is_head {
+            true => after == Some('.'),
+            false => after.is_none_or(|c| !is_ident(c)),
+        };
         if before_ok && after_ok {
             if seen == nth {
                 return TextRange::new(

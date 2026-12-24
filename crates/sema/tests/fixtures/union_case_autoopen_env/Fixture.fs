@@ -25,6 +25,29 @@ type Second =
 type Error(message: string) =
     member _.Message = message
 
+/// Two cases of one name and a value of it. The value is added after every
+/// case of the namespace, so it is what the name means, whichever case won
+/// before it.
+type Left =
+    | Both
+    | OnlyLeft
+
+type Right =
+    | Both
+    | OnlyRight
+
+[<AutoOpen>]
+module Values =
+    let Both = "both"
+    let Late = "late"
+
+/// A case added after the value of its name.
+[<AutoOpen>]
+module ValuesThenCase =
+    type Afterwards =
+        | Late
+        | OnlyLate
+
 module internal AssemblyAttributes =
     [<assembly: AutoOpen("Shadow.Implicit")>]
     do ()
