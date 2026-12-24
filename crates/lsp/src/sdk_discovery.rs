@@ -1585,36 +1585,62 @@ enum CLibrary {
 }
 
 impl BuiltFor {
-    /// How much of a library is read: several times the size of any, each being a
-    /// few hundred kilobytes.
-    const BYTES: u64 = 4 << 20;
-
+    /// What the library at `library` says it is built for: its header names the
+    /// architecture, and an ELF one its C library ([`CLibrary::read`]).
     fn read(library: &Path, observer: &Observer) -> Result<Self, String> {
-        let bytes = borzoi_msbuild::observed::read_prefix(observer, library, Self::BYTES)
-            .map_err(|failure| format!("{} cannot be read: {failure}", library.display()))?;
-        Self::of(&bytes)
-            .ok_or_else(|| format!("{} does not say what it is built for", library.display()))
-    }
-
-    /// By a genuine library's bytes, where they settle it. An ELF one holds, among
-    /// the names of the libraries it needs, the C library's: `libc.so.6` for
-    /// glibc, and `libc.musl-<architecture>.so.1` for musl.
-    fn of(library: &[u8]) -> Option<Self> {
-        let architecture = workloads::ProcessArchitecture::of_executable(library)?;
-        let c_library = if library.starts_with(b"\x7fELF") {
-            let names = |name: &[u8]| library.windows(name.len()).any(|bytes| bytes == name);
-            match (names(b"libc.so.6"), names(b"libc.musl-")) {
-                (true, false) => Some(CLibrary::Glibc),
-                (false, true) => Some(CLibrary::Musl),
-                (true, true) | (false, false) => return None,
-            }
+        let header = borzoi_msbuild::observed::read_prefix(
+            observer,
+            library,
+            workloads::EXECUTABLE_HEADER_BYTES,
+        )
+        .map_err(|failure| format!("{} cannot be read: {failure}", library.display()))?;
+        let architecture = workloads::ProcessArchitecture::of_executable(&header)
+            .ok_or_else(|| format!("{} does not say what it is built for", library.display()))?;
+        let c_library = if header.starts_with(b"\x7fELF") {
+            Some(CLibrary::read(library, observer)?)
         } else {
             None
         };
-        Some(Self {
+        Ok(Self {
             architecture,
             c_library,
         })
+    }
+}
+
+impl CLibrary {
+    /// More than any library of the host's holds, each a few hundred kilobytes.
+    const BYTES: u64 = 4 << 20;
+
+    /// The one the ELF library at `library` is linked to. The name can lie
+    /// anywhere in it, so it is read whole, and recorded by its stamp, which holds
+    /// without reading it again. One past [`Self::BYTES`] is no library of the
+    /// host's, and is recorded by as many of its bytes.
+    fn read(library: &Path, observer: &Observer) -> Result<Self, String> {
+        use borzoi_msbuild::observed;
+        let unreadable = |failure| format!("{} cannot be read: {failure}", library.display());
+        if observed::stat(observer, library).map_err(unreadable)?.len > Self::BYTES {
+            observed::read_prefix(observer, library, Self::BYTES).map_err(unreadable)?;
+            return Err(format!(
+                "{} is no library of the .NET host",
+                library.display()
+            ));
+        }
+        let bytes = observed::read_stamped(observer, library).map_err(unreadable)?;
+        Self::named_in(&bytes)
+            .ok_or_else(|| format!("{} does not say its C library", library.display()))
+    }
+
+    /// The one a genuine library's bytes name among the libraries it needs, where
+    /// they name one: `libc.so.6` is glibc's, and `libc.musl-<architecture>.so.1`
+    /// musl's.
+    fn named_in(library: &[u8]) -> Option<Self> {
+        let names = |name: &[u8]| library.windows(name.len()).any(|bytes| bytes == name);
+        match (names(b"libc.so.6"), names(b"libc.musl-")) {
+            (true, false) => Some(CLibrary::Glibc),
+            (false, true) => Some(CLibrary::Musl),
+            (true, true) | (false, false) => None,
+        }
     }
 }
 

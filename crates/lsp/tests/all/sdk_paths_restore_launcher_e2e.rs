@@ -9,14 +9,13 @@
 //!
 //! Each install is a runnable copy of the devshell's: its launcher copied
 //! (or linked, or absent), each SDK version's entry assemblies copied, and
-//! everything else linked. The host root holds the lowest installed SDK or
-//! none, and so does `alt`, while a launcher that runs from the devshell's
-//! install (its own, `alt/dotnet` linked to it, or the `PATH` one) runs its
-//! highest under the `global.json`s that list the host first. Their NuGets
-//! differ, and the restore's log names the NuGet it ran (`restoring_nuget`), so
-//! the SDK the restore ran is read off it, and there a restore started with any
-//! launcher but the host root's runs another NuGet than the committed SDK's.
-//! Where `alt` is listed first, every launcher runs `alt`'s SDK.
+//! everything else linked. `alt` holds the lowest installed SDK. The host root
+//! holds the lowest or none where it is listed first, and the highest where `alt`
+//! is. A launcher that runs from the devshell's install (its own, `alt/dotnet`
+//! linked to it, or the `PATH` one) runs its highest where the host is listed
+//! first, and where `alt` is, every launcher runs `alt`'s. The SDKs' NuGets differ,
+//! and the restore's log names the NuGet it ran (`restoring_nuget`), so the SDK the
+//! restore ran is read off it.
 //!
 //! Those installs share the devshell's one runtime. Two more tests put an SDK of
 //! another .NET release in `alt`, with a runtime the host root lacks.
@@ -276,10 +275,13 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
     for (index, case) in CASES.iter().enumerate() {
         let dir = base.join(format!("case{index}"));
         let host = dir.join("host");
+        // The host's SDK is another than the one committed or, where it is the one,
+        // than the devshell's launcher runs, so a restore's NuGet tells them apart.
+        let of_the_host = if case.host_first { low } else { high };
         install(
             &real,
             &host,
-            case.host_holds_an_sdk.then_some(low.as_str()),
+            case.host_holds_an_sdk.then_some(of_the_host.as_str()),
             Launcher::Own,
         );
         let alt = dir.join("alt");
@@ -307,6 +309,17 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
             (None, None) => Verdict::Declines,
             other => panic!("{case:?}: the evaluation and its root disagree: {other:?}"),
         };
+        let picked_in = if case.host_first && case.host_holds_an_sdk {
+            &host
+        } else {
+            &alt
+        };
+        if committed
+            .as_ref()
+            .is_some_and(|sdk| *sdk != picked_in.join("sdk").join(low))
+        {
+            failures.push(format!("{case:?}: discovery committed {committed:?}"));
+        }
         if verdict != case.verdict {
             failures.push(format!(
                 "{case:?}: discovery {verdict:?} (committed {committed:?}, root {root:?})"

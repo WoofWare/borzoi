@@ -1249,29 +1249,49 @@ fn a_plainly_spelt_path_holds_exactly_the_known_characters() {
 
 /// What a library is built for: its header's architecture, and for an ELF one the
 /// C library it names, as each of Microsoft's builds names one (`libc.so.6`, or
-/// `libc.musl-x86_64.so.1`). One that names neither, or both, does not say.
+/// `libc.musl-x86_64.so.1`), however far into it. One that names neither, or both,
+/// or is past the size of any, does not say. Its record holds until it changes.
 #[test]
 fn a_library_says_its_architecture_and_its_c_library() {
-    // The leading bytes of an ELF64 little-endian shared library for x86-64.
-    let elf = |names: &[u8]| {
+    let tmp = TempDir::new().unwrap();
+    let library = tmp.path().join("libhostpolicy.so");
+    // An ELF64 little-endian shared library for x86-64, as far as its header goes,
+    // with `names` at `at`.
+    let elf = |at: usize, names: &[u8]| {
         let mut bytes = b"\x7fELF\x02\x01\x01".to_vec();
         bytes.resize(16, 0);
         bytes.extend([3, 0, 0x3e, 0, 1, 0, 0, 0]);
-        bytes.resize(64, 0);
+        bytes.resize(at, 0);
         bytes.extend(names);
-        BuiltFor::of(&bytes)
+        fs::write(&library, bytes).unwrap();
+        let observer = Observer::new();
+        let read = BuiltFor::read(&library, &observer);
+        (read, observer.finish().0)
     };
     let x64 = |c_library| {
-        Some(BuiltFor {
+        Ok(BuiltFor {
             architecture: workloads::ProcessArchitecture::X64,
             c_library: Some(c_library),
         })
     };
-    assert_eq!(elf(b"\0libdl.so.2\0libc.so.6\0"), x64(CLibrary::Glibc));
-    assert_eq!(elf(b"\0libc.musl-x86_64.so.1\0"), x64(CLibrary::Musl));
-    assert_eq!(elf(b"\0libdl.so.2\0"), None);
-    assert_eq!(elf(b"\0libc.so.6\0libc.musl-x86_64.so.1\0"), None);
-    assert_eq!(BuiltFor::of(b"#!/bin/sh\n"), None);
+    let limit = CLibrary::BYTES as usize;
+    let (glibc, musl) = (b"\0libc.so.6\0", b"\0libc.musl-x86_64.so.1\0");
+    assert_eq!(elf(64, glibc).0, x64(CLibrary::Glibc));
+    assert_eq!(elf(300_000, glibc).0, x64(CLibrary::Glibc));
+    assert_eq!(elf(limit - glibc.len(), glibc).0, x64(CLibrary::Glibc));
+    assert_eq!(elf(64, &[glibc.as_slice(), musl].concat()).0.ok(), None);
+    assert_eq!(elf(64, b"\0libdl.so.2\0").0.ok(), None);
+    let (past, reads) = elf(limit, glibc);
+    assert_eq!(past.ok(), None);
+    assert!(reads.reads().iter().all(|read| read.still_holds()));
+    let (read, reads) = elf(64, musl);
+    assert_eq!(read, x64(CLibrary::Musl));
+    // Rewritten: neither record speaks for the new file.
+    assert_eq!(elf(300_000, glibc).0, x64(CLibrary::Glibc));
+    assert!(!reads.reads().iter().all(|read| read.still_holds()));
+
+    fs::write(&library, "#!/bin/sh\n").unwrap();
+    assert!(BuiltFor::read(&library, &Observer::new()).is_err());
     // The devshell's own hostfxr says what it is.
     let own = BuiltFor::read(&crate::sdk_host::hosted::real_hostfxr(), &Observer::new()).unwrap();
     assert_eq!(own.c_library.is_some(), cfg!(target_os = "linux"));
