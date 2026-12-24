@@ -15,12 +15,10 @@
 //! answers what stands on disk when it is made, so each of its DLLs must be
 //! the one that stood at its path at its read.
 //!
-//! An env is served wrongly in some cells: a package's commit marker is
-//! looked at once, after the reads it speaks for, and a later generation
-//! confirms only that some directory is at the version's path. Each such cell
-//! is named in a manifest with an issue, by what it swaps: packages (#1811),
-//! packages in a folder whose spelling names another directory than it opens
-//! (#1798), and a framework package, whose DLLs the resolution lists (#1800).
+//! No env of ordinary packages is served wrongly. One of a framework package,
+//! whose DLLs the resolution lists, is in some cells: the resolution's own
+//! reads are trusted by one look at the commit marker, after them (#1800). Each
+//! such cell is named in a manifest.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -46,6 +44,10 @@ enum Kind {
     Packages,
     /// A framework package, whose DLLs the resolution lists.
     Framework,
+    /// A framework package the assets file names as a package too, so that the
+    /// build reads each of its DLLs twice. Both sides hold DLLs of the same
+    /// names.
+    Twice,
 }
 
 /// What changes hands at a swap.
@@ -66,9 +68,13 @@ enum Op {
     /// The package folder is spelt `link/../nuget`, and `link` led elsewhere.
     /// By name it is a third directory, which holds a committed copy of A.
     DotDot,
+    /// No directory changes: the DLLs of the version are rewritten in place
+    /// with the other's bytes. Their stamps are always racy (their
+    /// modification time is ahead), so none speaks for a DLL's bytes.
+    RewriteRacy,
 }
 
-const OPS: [Op; 7] = [
+const OPS: [Op; 8] = [
     Op::Rename(Level::Version),
     Op::Rename(Level::Id),
     Op::Rename(Level::Folder),
@@ -76,6 +82,7 @@ const OPS: [Op; 7] = [
     Op::Relink(Level::Id),
     Op::Relink(Level::Folder),
     Op::DotDot,
+    Op::RewriteRacy,
 ];
 
 /// When a swap is made.
@@ -83,28 +90,54 @@ const OPS: [Op; 7] = [
 enum Point {
     BeforeResolution,
     Resolved,
+    /// Before the directory of the version at this index is opened.
+    BeforeLook(usize),
     BeforeRead(usize),
     ContentsRead,
+    /// Before that directory is opened again.
+    BeforeLookAgain(usize),
+    /// When a version's directory is open and nothing of it read, for the
+    /// time this many before it. Not one of [`Kind::points`].
+    Opened(usize),
     /// Before the second, or the third, generation.
     BeforeGeneration(usize),
+}
+
+impl Op {
+    /// Whether the package folder's spelling has a `..`, so that a version's
+    /// directory is never opened, and no DLL's contents are trusted.
+    fn has_dotdot(self) -> bool {
+        self == Op::DotDot
+    }
 }
 
 impl Kind {
     fn reads(self) -> usize {
         match self {
-            Kind::Packages => 4,
+            Kind::Packages | Kind::Twice => 4,
             Kind::Framework => 2,
         }
     }
 
-    fn points(self) -> Vec<Point> {
+    /// The versions whose directory's opening is a point. A framework package's
+    /// is not: a swap there is one between the listing of its DLLs and their
+    /// reads, which [`Point::Resolved`] is.
+    fn versions(self, op: Op) -> usize {
+        match self {
+            _ if op.has_dotdot() => 0,
+            Kind::Packages => 2,
+            Kind::Framework => 0,
+            Kind::Twice => 1,
+        }
+    }
+
+    fn points(self, op: Op) -> Vec<Point> {
         let mut points = vec![Point::BeforeResolution, Point::Resolved];
+        points.extend((0..self.versions(op)).map(Point::BeforeLook));
         points.extend((0..self.reads()).map(Point::BeforeRead));
-        points.extend([
-            Point::ContentsRead,
-            Point::BeforeGeneration(2),
-            Point::BeforeGeneration(3),
-        ]);
+        points.push(Point::ContentsRead);
+        points.extend((0..self.versions(op)).map(Point::BeforeLookAgain));
+        points.extend([Point::BeforeGeneration(2), Point::BeforeGeneration(3)]);
         points
     }
 }
@@ -123,6 +156,9 @@ impl std::fmt::Display for Point {
         match self {
             Point::BeforeResolution => write!(f, "before-resolution"),
             Point::Resolved => write!(f, "resolved"),
+            Point::BeforeLook(i) => write!(f, "look-{i}"),
+            Point::Opened(i) => write!(f, "opened-{i}"),
+            Point::BeforeLookAgain(i) => write!(f, "look-again-{i}"),
             Point::BeforeRead(i) => write!(f, "read-{i}"),
             Point::ContentsRead => write!(f, "contents-read"),
             Point::BeforeGeneration(n) => write!(f, "generation-{n}"),
@@ -141,6 +177,7 @@ impl std::fmt::Display for Op {
             Op::Rename(at) => write!(f, "rename-{}", level(at)),
             Op::Relink(at) => write!(f, "relink-{}", level(at)),
             Op::DotDot => write!(f, "link-dotdot"),
+            Op::RewriteRacy => write!(f, "rewrite-racy"),
         }
     }
 }
@@ -150,6 +187,7 @@ impl std::fmt::Display for Cell {
         let kind = match self.kind {
             Kind::Packages => "packages",
             Kind::Framework => "framework",
+            Kind::Twice => "twice",
         };
         let marked = if self.b_committed { "marked" } else { "bare" };
         write!(f, "{kind} {} b-{marked}", self.op)?;
@@ -180,10 +218,14 @@ fn schedules(points: &[Point], most: usize) -> Vec<Vec<Point>> {
 
 fn cells(most: usize) -> Vec<Cell> {
     let mut cells = Vec::new();
-    for kind in [Kind::Packages, Kind::Framework] {
-        let schedules = schedules(&kind.points(), most);
+    for kind in [Kind::Packages, Kind::Framework, Kind::Twice] {
         for op in OPS {
+            let schedules = schedules(&kind.points(op), most);
             for b_committed in [true, false] {
+                if op == Op::RewriteRacy && !b_committed {
+                    // The version's marker is A's throughout.
+                    continue;
+                }
                 cells.extend(schedules.iter().map(|swaps| Cell {
                     kind,
                     op,
@@ -276,6 +318,15 @@ fn lay_folder(folder: &Path, kind: Kind, side: char, committed: bool, template: 
             }
             &["microsoft.netcore.app.ref"]
         }
+        Kind::Twice => {
+            for name in ["R0", "R1"] {
+                dll(
+                    version("microsoft.netcore.app.ref").join(format!("ref/{TFM}/{name}.dll")),
+                    &format!("{side}{name}x"),
+                );
+            }
+            &["microsoft.netcore.app.ref"]
+        }
     };
     if committed {
         for id in ids {
@@ -299,7 +350,38 @@ struct Fixture {
 fn target(kind: Kind) -> &'static str {
     match kind {
         Kind::Packages => "foo",
-        Kind::Framework => "microsoft.netcore.app.ref",
+        Kind::Framework | Kind::Twice => "microsoft.netcore.app.ref",
+    }
+}
+
+/// Set the modification time of the file or directory at `path` ahead, so that
+/// its stamp is racy for as long as a test runs.
+fn never_settle(path: &Path) {
+    crate::observed::host_fs::open_with(std::fs::File::options().read(true), path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .unwrap();
+}
+
+/// Rewrite each DLL below `version` in place as side `side`'s, its
+/// modification time ahead, so that its stamp is racy whenever it is taken.
+fn rewrite_racy(version: &Path, side: u8) {
+    for entry in crate::observed::host_fs::read_dir(version).unwrap() {
+        let path = entry.unwrap().path();
+        if crate::observed::host_fs::HostPath::host_is_dir(path.as_path()) {
+            rewrite_racy(&path, side);
+        } else if path.extension().is_some_and(|extension| extension == "dll") {
+            let mut bytes = crate::observed::host_fs::read(&path).unwrap();
+            let name = b"FileVersion";
+            for at in 0..bytes.len() - name.len() - 4 {
+                // The fixture's tags end in `x`.
+                if bytes[at..].starts_with(name) && bytes[at + name.len() + 3] == b'x' {
+                    bytes[at + name.len()] = side;
+                }
+            }
+            std::fs::write(&path, bytes).unwrap();
+            never_settle(&path);
+        }
     }
 }
 
@@ -347,6 +429,11 @@ impl Fixture {
                 };
                 link(&at(&a), &live);
                 (folder, live, [at(&a), at(&b)])
+            }
+            Op::RewriteRacy => {
+                let version = a.join(below(Level::Version));
+                rewrite_racy(&version, b'A');
+                (a.clone(), version, [PathBuf::new(), PathBuf::new()])
             }
             Op::DotDot => {
                 lay_folder(&root.join("named/nuget"), cell.kind, 'A', true, template);
@@ -409,6 +496,23 @@ impl Fixture {
                 );
             }
         }
+        if kind == Kind::Twice {
+            let id = "Microsoft.NETCore.App.Ref/10.0.0";
+            targets.insert(
+                id.to_string(),
+                serde_json::json!({ "type": "package", "compile": {
+                    format!("ref/{TFM}/R0.dll"): {},
+                    format!("ref/{TFM}/R1.dll"): {},
+                } }),
+            );
+            libraries.insert(
+                id.to_string(),
+                serde_json::json!({
+                    "type": "package",
+                    "path": format!("{}/1.0.0", target(kind)),
+                }),
+            );
+        }
         write(
             &self.root.join("App/obj/project.assets.json"),
             serde_json::json!({
@@ -435,6 +539,7 @@ impl Fixture {
                 std::fs::rename(to, &self.live).unwrap();
             }
             Op::Relink(_) | Op::DotDot => link(to, &self.live),
+            Op::RewriteRacy => rewrite_racy(&self.live, if to_b { b'B' } else { b'A' }),
         }
     }
 
@@ -572,7 +677,10 @@ struct Outcome {
     trusted: Vec<Trusted>,
     /// Envs built over the three generations.
     built: u64,
+    /// The points reached, [`Kind::points`]' alone.
     reached: Vec<Point>,
+    /// Every point reached, in order.
+    trace: Vec<Point>,
 }
 
 fn run(fixture: &Fixture, cell: &Cell, pooled: bool) -> Outcome {
@@ -608,7 +716,11 @@ fn run_with(
     let stood: Rc<RefCell<Vec<(PathBuf, String)>>> = Rc::default();
     let mut server = Server::new(&fixture);
     let hook = {
-        let (at, stood, reads) = (Rc::clone(&at), Rc::clone(&stood), cell.kind.reads());
+        let (at, stood) = (Rc::clone(&at), Rc::clone(&stood));
+        let (versions, reads) = (cell.kind.versions(cell.op), cell.kind.reads());
+        let mut opened = 0;
+        // The DLL being read.
+        let mut reading: Option<PathBuf> = None;
         move |point: BuildPoint<'_>| match point {
             BuildPoint::Resolved => at(Point::Resolved),
             BuildPoint::BeforeRead(i, path) => {
@@ -618,8 +730,28 @@ fn run_with(
                 if let Some(tag) = tag_at(path) {
                     stood.borrow_mut().push((path.to_path_buf(), tag));
                 }
+                reading = Some(path.to_path_buf());
             }
-            BuildPoint::ContentsRead => at(Point::ContentsRead),
+            BuildPoint::BeforeLook(i) if i < versions => at(Point::BeforeLook(i)),
+            BuildPoint::BeforeLookAgain(i) if i < versions => at(Point::BeforeLookAgain(i)),
+            BuildPoint::BeforeLook(_) | BuildPoint::BeforeLookAgain(_) => {}
+            BuildPoint::DirectoryOpened => {
+                at(Point::Opened(opened));
+                opened += 1;
+                // Nothing of the DLL is read yet: what it is, is what stands
+                // there now.
+                if let Some(path) = &reading {
+                    let mut stood = stood.borrow_mut();
+                    if stood.last().is_some_and(|(dll, _)| dll == path) {
+                        stood.pop();
+                    }
+                    stood.extend(tag_at(path).map(|tag| (path.clone(), tag)));
+                }
+            }
+            BuildPoint::ContentsRead => {
+                reading = None;
+                at(Point::ContentsRead);
+            }
         }
     };
     let (_, (dlls, tags), mut built) =
@@ -644,7 +776,13 @@ fn run_with(
             Verdict::Dlls
         }
     });
-    let reached = reached.borrow().clone();
+    let trace = reached.borrow().clone();
+    assert!(
+        cell.swaps.iter().all(|swap| trace.contains(swap)),
+        "a swap was never made: {trace:?}; {cell}"
+    );
+    let mut reached = trace.clone();
+    reached.retain(|point| !matches!(point, Point::Opened(_)));
     Outcome {
         later,
         returned_stood,
@@ -652,6 +790,7 @@ fn run_with(
         trusted,
         built,
         reached,
+        trace,
     }
 }
 
@@ -714,7 +853,7 @@ fn assert_wrong_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
     for (cell, outcome) in cells.iter().zip(&outcomes) {
         assert_eq!(
             outcome.reached,
-            cell.kind.points(),
+            cell.kind.points(cell.op),
             "points reached; {cell}"
         );
         assert!(
@@ -730,8 +869,8 @@ fn assert_wrong_cells_are_pinned(cells: &[Cell], name: &str, test: &str) {
         };
         let issue = match (cell.kind, cell.op) {
             (Kind::Framework, _) => "#1800",
-            (Kind::Packages, Op::DotDot) => "#1798",
-            (Kind::Packages, Op::Rename(_) | Op::Relink(_)) => "#1811",
+            (Kind::Packages | Kind::Twice, Op::DotDot) => "#1798",
+            (Kind::Packages | Kind::Twice, _) => "#1811",
         };
         let [second, third] = outcome.later;
         (outcome.later != [Verdict::Right; 2]).then(|| {
@@ -778,7 +917,120 @@ fn deep_an_env_served_later_is_the_one_a_fresh_server_gives() {
     );
 }
 
-/// With nothing swapped, the DLLs are trusted, so the env is built once; and
+/// A swap can also fall between the opening of a version's directory and what
+/// is read of it. Every schedule of up to two swaps with one at an opening, of
+/// the version's directory and of a folder that is a link: which
+/// openings there are depends on the swaps before them, so a schedule is
+/// lengthened by each point that running it reached after its last. No env is
+/// served wrongly, and the build's own holds the DLLs that stood at their paths
+/// once the directory they were looked for in was open.
+#[test]
+fn a_swap_once_a_directory_is_open_serves_no_wrong_env() {
+    let opened = |point: &Point| matches!(point, Point::Opened(_));
+    let mut cells = Vec::new();
+    for op in [
+        Op::Rename(Level::Version),
+        Op::Relink(Level::Version),
+        Op::Relink(Level::Folder),
+    ] {
+        for b_committed in [true, false] {
+            cells.push(Cell {
+                kind: Kind::Packages,
+                op,
+                b_committed,
+                swaps: Vec::new(),
+            });
+        }
+    }
+    let mut at_an_opening = 0;
+    for swaps in 0..=2 {
+        let (_tmp, root) = temporary();
+        let fixtures = lay_all(&root, &cells);
+        // `run` asserts that each of a cell's swaps was made.
+        let traces = on_threads(&cells, |i, cell| {
+            let outcome = run(&fixtures[i], cell, false);
+            assert!(outcome.returned_stood, "{cell}");
+            if cell.swaps.iter().any(opened) {
+                assert_eq!(outcome.later, [Verdict::Right; 2], "{cell}");
+            }
+            outcome.trace
+        });
+        at_an_opening += cells
+            .iter()
+            .filter(|cell| cell.swaps.iter().any(opened))
+            .count();
+        let mut longer = Vec::new();
+        for (cell, trace) in cells.iter().zip(&traces) {
+            let after = cell.swaps.last().map_or(0, |last| {
+                1 + trace.iter().position(|point| point == last).unwrap()
+            });
+            for &point in &trace[after..] {
+                let mut cell = cell.clone();
+                cell.swaps.push(point);
+                if swaps == 0 || cell.swaps.iter().any(opened) {
+                    longer.push(cell);
+                }
+            }
+        }
+        cells = longer;
+    }
+    assert!(at_an_opening > 500, "{at_an_opening} schedules");
+}
+
+/// A reference pack's DLLs are trusted by the rule the resolution's reads are,
+/// a pack having no commit marker: the same reads are exempt, and the same
+/// confirmed, in a generation and out of one, whatever the packages show.
+#[test]
+fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
+    let cell = &cells(0)[0];
+    let (_tmp, root) = temporary();
+    let fixture = &lay_all(&root, std::slice::from_ref(cell))[0];
+    let dotnet = fixture.root.join("dotnet");
+    let pack = dotnet.join(format!(
+        "packs/Microsoft.NETCore.App.Ref/10.0.0/ref/{TFM}/Fwk.dll"
+    ));
+    let project = super::ProjectId::new(&fixture.app());
+    let folders = std::slice::from_ref(&fixture.folder);
+    let dlls = [pack.clone()];
+    for generation in [false, true] {
+        let mut workspace = fixture.workspace();
+        if generation {
+            workspace.begin_generation(now());
+        }
+        let began = workspace.reads_begin();
+        let installed = workspace.installed_dlls(&project, Some(&dotnet), folders, &dlls);
+        let packages = workspace.package_dirs(&project, Some(&dotnet), folders, &dlls, began);
+        let observer = borzoi_msbuild::observed::Observer::new();
+        let (.., through) = super::build_env_through(
+            dlls.iter().map(PathBuf::as_path),
+            super::DllCache::Unused,
+            &packages,
+            &observer,
+        );
+        let reads = observer.finish().0;
+        let by_resolution = workspace.env_checks(&project, Some(&dotnet), folders, &reads, began);
+        let contents = workspace.contents_checks(
+            &project,
+            Some(&dotnet),
+            folders,
+            &reads,
+            began,
+            &installed,
+            &packages,
+            &through,
+        );
+        let split = |checks: &crate::workspace::EnvChecks| {
+            let exempt: Vec<PathBuf> = checks.exempt_paths().collect();
+            let confirmed: Vec<_> = checks.reads().cloned().collect();
+            (exempt, confirmed)
+        };
+        assert_eq!(split(&contents), split(&by_resolution), "{generation}");
+        assert_eq!(split(&contents).0, dlls, "the pack's DLL is trusted");
+    }
+}
+
+/// With nothing swapped, the DLLs are trusted, those with a racy stamp and
+/// those spelt with a `..` apart, and the env is built once; and
 /// building on one thread, as a build whose points are acted at is, trusts
 /// what building on several does.
 #[test]
@@ -796,21 +1048,223 @@ fn an_undisturbed_env_is_built_once_and_trusts_its_packages() {
         let mut dlls = alone.dlls.clone();
         dlls.retain(|dll| dll.starts_with(&fixtures[i].folder));
         assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {cell}");
-        for (i, trusted) in alone.trusted.iter().enumerate() {
+        for (generation, trusted) in alone.trusted.iter().enumerate() {
             for dll in &dlls {
-                assert!(
+                // A racy stamp speaks for no bytes.
+                let racy = cell.op == Op::RewriteRacy && dll.starts_with(&fixtures[i].live);
+                assert_eq!(
                     trusted.contents.contains(dll),
-                    "the contents of {} are not trusted in generation {}; {cell}",
+                    !racy && !cell.op.has_dotdot(),
+                    "whether the contents of {} are trusted in generation {}; {cell}",
                     dll.display(),
-                    i + 1
+                    generation + 1
                 );
             }
         }
     });
 }
 
-/// What else happens around a package's directory, none of it a change of
-/// which directory that is.
+/// A DLL of a package folder spelt `link/../nuget` is confirmed by its
+/// contents, whether or not the place that leads to by name holds a committed
+/// copy: so an env is not served once the DLLs' paths lead to nothing, though
+/// each version's directory is at its path with the stamp it had.
+#[test]
+fn a_dll_spelt_through_dotdot_is_confirmed_by_its_contents() {
+    for by_name in [false, true] {
+        let cell = Cell {
+            kind: Kind::Packages,
+            op: Op::DotDot,
+            b_committed: true,
+            swaps: Vec::new(),
+        };
+        let (_tmp, root) = temporary();
+        let fixture = Fixture::lay(&root.join("in"), &cell, &template());
+        if !by_name {
+            std::fs::remove_dir_all(fixture.root.join("named/nuget")).unwrap();
+        }
+        std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
+        let mut server = Server::new(&fixture);
+        let (_, (mut dlls, _), _) = server.generation(&fixture, || {}, |_| {}, false);
+        dlls.retain(|dll| dll.starts_with(&fixture.folder));
+        assert_eq!(dlls.len(), cell.kind.reads(), "precondition; {by_name}");
+        let entry = server.state.assembly_envs.values().next().unwrap();
+        for dll in &dlls {
+            let dll = dll.as_path();
+            assert!(entry.contents.exempt_paths().all(|path| path != dll));
+            assert!(entry.contents.reads().any(|read| read.path == dll));
+        }
+
+        // A link's target and what follows it are together held to the length
+        // of a path here, so one can be too long for a DLL and not its version.
+        #[cfg(target_os = "macos")]
+        {
+            use crate::observed::host_fs;
+            use crate::vfs::Disk as _;
+            let versions = ["bar", "foo"].map(|id| fixture.folder.join(id).join("1.0.0"));
+            let stamps = || {
+                let stamp = |version: &PathBuf| crate::observed::HostDisk.stat(version).ok();
+                versions.each_ref().map(stamp)
+            };
+            let before = stamps();
+            assert!(before.iter().all(Option::is_some), "precondition");
+            let longest = (0..512).rev().find(|pad| {
+                let target = format!("{}{}", fixture.sides[0].display(), "/.".repeat(*pad));
+                target.len() < 1024 && {
+                    link(Path::new(&target), &fixture.live);
+                    stamps() == before
+                }
+            });
+            assert!(longest.is_some(), "the versions' directories are there");
+            for dll in &dlls {
+                let error = host_fs::read(dll).unwrap_err();
+                assert_eq!(error.raw_os_error(), Some(libc::ENAMETOOLONG));
+            }
+            let (_, served, _) = server.generation(&fixture, || {}, |_| {}, false);
+            assert_eq!(served, twin(&fixture), "{by_name}");
+            assert!(dlls.iter().all(|dll| !served.0.contains(dll)));
+        }
+    }
+}
+
+/// The most links the kernel follows in one path.
+const MOST_LINKS: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
+
+/// `at` led to `target` through `links` links, itself one.
+fn chain(target: &Path, at: &Path, links: usize) {
+    let mut to = target.to_path_buf();
+    for i in 1..links {
+        let next = at.with_file_name(format!("{}-{i}", at.file_name().unwrap().display()));
+        link(&to, &next);
+        to = next;
+    }
+    link(&to, at);
+}
+
+/// A DLL of a version whose commit marker its own path does not lead to, for
+/// the links on it, is confirmed by its contents, though the marker is in the
+/// directory the version's path leads to: so an env is not served once the
+/// DLLs' paths have more links than the kernel follows, and the versions' do
+/// not.
+#[test]
+fn a_dll_is_confirmed_by_its_contents_where_its_versions_marker_is_out_of_reach() {
+    // As many links to the folder at first and then, from a DLL and from a
+    // marker: a DLL is in reach at first and not then, a marker never.
+    let (first, then, dll_links, marker_links) = (20, MOST_LINKS - 5, 10, 25);
+    let (_tmp, root) = temporary();
+    let (real, folder) = (root.join("real/nuget"), root.join("folder"));
+    lay_folder(&real, Kind::Packages, 'A', true, &template());
+    let aside = root.join("aside");
+    std::fs::create_dir(&aside).unwrap();
+    let mut moved = 0;
+    let mut behind_links = |path: &Path, links: usize| {
+        let to = aside.join(moved.to_string());
+        moved += 1;
+        std::fs::rename(path, &to).unwrap();
+        chain(&to, path, links);
+    };
+    let mut dlls = Vec::new();
+    for id in ["bar", "foo"] {
+        behind_links(&real.join(id).join("1.0.0/.nupkg.metadata"), marker_links);
+        for i in [0, 1] {
+            let dll = format!("{id}/1.0.0/lib/{TFM}/{id}{i}.dll");
+            behind_links(&real.join(&dll), dll_links);
+            dlls.push(folder.join(dll));
+        }
+    }
+    chain(&real, &folder, first);
+    let fixture = Fixture {
+        root: root.clone(),
+        folder: folder.clone(),
+        live: folder.clone(),
+        sides: [real.clone(), real.clone()],
+    };
+    fixture.lay_project(Kind::Packages, &template());
+    std::thread::sleep(crate::vfs::RACY_WINDOW + std::time::Duration::from_millis(200));
+
+    let mut server = Server::new(&fixture);
+    let (_, (kept, _), _) = server.generation(&fixture, || {}, |_| {}, false);
+    assert!(dlls.iter().all(|dll| kept.contains(dll)), "precondition");
+    let entry = server.state.assembly_envs.values().next().unwrap();
+    for dll in &dlls {
+        let dll = dll.as_path();
+        assert!(entry.contents.exempt_paths().all(|path| path != dll));
+        assert!(entry.contents.reads().any(|read| read.path == dll));
+    }
+
+    use crate::vfs::Disk as _;
+    let stamps = || {
+        ["bar", "foo"].map(|id| {
+            let version = folder.join(id).join("1.0.0");
+            crate::observed::HostDisk.stat(&version).unwrap()
+        })
+    };
+    let before = stamps();
+    chain(&real, &folder, then);
+    assert_eq!(stamps(), before, "the versions' directories are there");
+    assert!(dlls.iter().all(|dll| tag_at(dll).is_none()), "precondition");
+    let (_, served, _) = server.generation(&fixture, || {}, |_| {}, false);
+    assert_eq!(served, twin(&fixture));
+    assert!(dlls.iter().all(|dll| !served.0.contains(dll)));
+}
+
+/// What a version's directory gives way to between generations.
+#[derive(Clone, Copy, Debug)]
+enum Gone {
+    Nothing,
+    /// A file of its name.
+    File,
+}
+
+/// A version's directory taken away before a later generation, for nothing or
+/// for a file, and put back or not before the next: the env served is a fresh
+/// server's in each.
+#[test]
+fn an_env_does_not_outlive_a_version_directory_taken_away() {
+    let mut rows: Vec<(Cell, Gone)> = Vec::new();
+    for kind in [Kind::Packages, Kind::Framework] {
+        for swaps in schedules(&[Point::BeforeGeneration(2), Point::BeforeGeneration(3)], 2) {
+            for op in [Op::Rename(Level::Version), Op::Relink(Level::Version)] {
+                for gone in [Gone::Nothing, Gone::File] {
+                    let cell = Cell {
+                        kind,
+                        op,
+                        b_committed: true,
+                        swaps: swaps.clone(),
+                    };
+                    rows.push((cell, gone));
+                }
+            }
+        }
+    }
+    let cells: Vec<Cell> = rows.iter().map(|(cell, _)| cell.clone()).collect();
+    let (_tmp, root) = temporary();
+    let fixtures = lay_all(&root, &cells);
+    on_threads(&rows, |i, (cell, gone)| {
+        let gone = *gone;
+        let outcome = run_with(&fixtures[i], cell, false, move |fixture, away| {
+            let aside = fixture.root.join("taken-away");
+            if away {
+                std::fs::rename(&fixture.live, &aside).unwrap();
+                if matches!(gone, Gone::File) {
+                    new_file(&fixture.live);
+                }
+            } else {
+                if matches!(gone, Gone::File) {
+                    std::fs::remove_file(&fixture.live).unwrap();
+                }
+                std::fs::rename(&aside, &fixture.live).unwrap();
+            }
+        });
+        assert_eq!(
+            outcome.reached,
+            cell.kind.points(cell.op),
+            "{cell} {gone:?}"
+        );
+        assert_eq!(outcome.later, [Verdict::Right; 2], "{cell} {gone:?}");
+    });
+}
+
+/// What else happens around a package's directory.
 #[derive(Clone, Copy, Debug)]
 enum Churn {
     /// A file made in the directory this many levels above the version's.
@@ -822,11 +1276,12 @@ enum Churn {
     /// The directory this many levels above the version's, moved away and
     /// back.
     AwayAndBack(usize),
-    /// A file made in the version's directory itself.
+    /// A file made in the version's directory itself, which moves its stamp,
+    /// and the directory not settled since, however long the test takes.
     FileInVersion,
 }
 
-const CHURN: [Churn; 9] = [
+const CHURN: [Churn; 8] = [
     Churn::FileAbove(1),
     Churn::FileAbove(2),
     Churn::FileAbove(3),
@@ -835,7 +1290,6 @@ const CHURN: [Churn; 9] = [
     Churn::NewVersion,
     Churn::AwayAndBack(1),
     Churn::AwayAndBack(2),
-    Churn::FileInVersion,
 ];
 
 /// Make a file where there is none, and the directories above it.
@@ -858,20 +1312,22 @@ impl Churn {
                 std::fs::rename(&here, &away).unwrap();
                 std::fs::rename(&away, &here).unwrap();
             }
-            Churn::FileInVersion => new_file(&version.join(".DS_Store")),
+            Churn::FileInVersion => {
+                new_file(&version.join(".DS_Store"));
+                never_settle(&version);
+            }
         }
     }
 }
 
-/// Such churn, at any point, costs no trust: in each generation the env trusts
-/// the reads it does with none, and it is built once. Held where the package folder is a directory
+/// Each of `churn` made at each point of an env's life, and what came of it,
+/// beside what comes of none. Held where the package folder is a directory
 /// and where it is a link.
-#[test]
-fn churn_around_a_package_costs_no_trust() {
+fn on_each_churn(churns: &[Churn], assert: impl Fn(&Outcome, &Outcome, Point, &str) + Sync) {
     let mut rows: Vec<(Cell, Churn, Point)> = Vec::new();
     for op in [Op::Rename(Level::Version), Op::Relink(Level::Folder)] {
-        for churn in CHURN {
-            for point in Kind::Packages.points() {
+        for &churn in churns {
+            for point in Kind::Packages.points(op) {
                 let cell = Cell {
                     kind: Kind::Packages,
                     op,
@@ -892,9 +1348,55 @@ fn churn_around_a_package_costs_no_trust() {
             churn.make(fixture);
         });
         let context = format!("{churn:?} at {point}, {}", cell.op);
-        assert_eq!(outcome.reached, cell.kind.points(), "{context}");
-        assert_eq!(outcome.built, 1, "{context}");
+        assert_eq!(outcome.reached, cell.kind.points(cell.op), "{context}");
         assert_eq!(outcome.later, [Verdict::Right; 2], "{context}");
+        assert(&outcome, &undisturbed, *point, &context);
+    });
+}
+
+/// Such churn around a version's directory, at any point, costs no trust: in
+/// each generation the env trusts the reads it does with none, and it is built
+/// once.
+#[test]
+fn churn_around_a_package_costs_no_trust() {
+    on_each_churn(&CHURN, |outcome, undisturbed, _, context| {
+        assert_eq!(outcome.built, 1, "{context}");
         assert_eq!(outcome.trusted, undisturbed.trusted, "{context}");
     });
+}
+
+/// An entry made in a version's directory itself moves its stamp, which costs
+/// the version its trust while the directory has not settled: made before a
+/// generation, the env is built again in it; made as the env is built, the
+/// version's DLLs are confirmed by their contents and the env is kept. No other
+/// version loses any.
+#[test]
+fn a_file_made_in_a_version_directory_costs_that_version_its_trust() {
+    on_each_churn(
+        &[Churn::FileInVersion],
+        |outcome, undisturbed, point, context| {
+            let foo = |dll: &PathBuf| dll.ends_with("foo0.dll") || dll.ends_with("foo1.dll");
+            let mut without = undisturbed.trusted[0].contents.clone();
+            without.retain(|dll| !foo(dll));
+            assert_eq!(undisturbed.trusted[0].contents.len(), without.len() + 2);
+            let (built, moved_in) = match point {
+                Point::BeforeGeneration(generation) => (2, generation),
+                _ => (1, 1),
+            };
+            assert_eq!(outcome.built, built, "{context}");
+            for (i, trusted) in outcome.trusted.iter().enumerate() {
+                let expected = if i + 1 < moved_in {
+                    &undisturbed.trusted[0].contents
+                } else {
+                    &without
+                };
+                assert_eq!(
+                    &trusted.contents,
+                    expected,
+                    "generation {}; {context}",
+                    i + 1
+                );
+            }
+        },
+    );
 }

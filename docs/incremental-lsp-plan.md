@@ -537,6 +537,58 @@ exactly that from directory listings. So every `Listing` and every `Absent`
 observation is validated, under these roots as elsewhere: one `stat` of each
 listed directory, a handful per evaluation.
 
+The axiom is of a version's directory, not of whatever its path leads to: at
+one path, one directory can take another's place, by a rename at the version or
+above it or by a link. So an assembly env reads a package's DLL through a handle
+on the version's directory (`workspace::PackageDirs`). The directory is opened
+before any read, and trusted if it and its commit marker, read relative to it,
+had settled before then; each DLL is opened relative to a handle on a directory
+with the same stamp (device, inode, size, modification and change time), a
+worker keeping the last one it opened, and read through it only if the DLL's own
+path, as the env's list spells it, then leads to a file with the open file's
+stamp; and after the last read the version's path must lead to a directory with
+the stamp and the marker first seen. Any other read is one of a file at a path,
+confirmed by its contents, as is one whose stamp is racy, or of a DLL some other
+read of which was. The kernel looks the DLL's path up, so one it refuses (too
+long, too many links, a separator after the name) is refused here with no rule
+of its own. A later generation serves the env only while the path leads to a
+directory with that stamp, one `stat` per version (#1811). This rests on a live
+directory or file having a device and inode of its own, and on a directory made
+after the reads began having a change time later than a settled stamp.
+
+The handles only take trust away. An env's reads of its DLLs are partitioned as
+an evaluation's are, a package version being trusted if its marker, looked at by
+path after the reads, had settled before them; and a read so trusted then stays
+trusted only if it was made through a handle on a directory still in place, or is
+confirmed by its contents. A version some read of which stays trusted is
+confirmed by its directory's stamp in place of its being a directory, which the
+stamp implies. So over one set of reads, each check the partition alone would
+make is made or follows from one that is, and an env kept is one it would keep;
+but for one case. After a watch event, the partition alone confirms a trusted
+DLL by its stamp, and one confirmed by contents is read again: so a DLL given a
+new stamp and the same bytes costs the first its env and not the second.
+
+A DLL whose path has a `..` is not read through a handle, but by its path, and
+confirmed by its contents: its version is found by the names in its path, and the
+kernel follows a `..` out of what a link led to, so the DLL can lie in another
+directory. There are three limits:
+
+- What a read answers is what stood on disk when it was made. The request
+  running while a directory is swapped can use the other directory's DLL; the
+  next generation does not serve it.
+- A later generation asks whether the version's directory is still at its path,
+  not whether each DLL's own path still leads to it. An ancestor link led to the
+  same directory by a longer way can put a DLL's path past what the kernel
+  resolves and not the directory's; the env is still served (#1951).
+- An entry made directly in a version's directory (a Finder `.DS_Store`) moves
+  its stamp. The version loses its trust, and its env is built again, though
+  what was read of it stands.
+
+It covers the DLLs an env is built from. The reads that find them still rest on
+one look at the marker, after them (#1800), as an evaluation's do (#1819). A
+reference pack under a dotnet root has no marker, and is trusted wherever a read
+shows its version.
+
 A structural watch event still drops everything, so a client that watches
 files keeps today's coverage of an in-place rewrite of a versioned file.
 Everything outside these roots (the project, its imports, `Directory.Build.*`,
@@ -2480,8 +2532,9 @@ WoofWare.Incremental with the on-disk cache off).
   its graph walk) is `stat`ed once per generation. A checker has an identity
   (`ReadChecks::id`), since a check's witness names its directories by index:
   checks made under another workspace never hold. The generation separates
-  the counts (`EnvCounts`: envs built, and the confirmation's opens, `stat`s,
-  listings and canonicalisations), which `edit_counts` prints as `a.built`,
+  the counts (`EnvCounts`: envs built, and the opens, `stat`s, listings and
+  canonicalisations of the confirmation and of deciding what an env built
+  trusts), which `edit_counts` prints as `a.built`,
   `av.open`, `av.stat`, `av.list` and `av.canon`.
 - **A watch event widens the next confirmation, and names paths.** Every
   event batch goes to `SemanticState::hint_assembly_paths`. It drops at once
@@ -2575,7 +2628,8 @@ The guarantee, stated per env:
   every read its resolution made, bar the contents of the installed versions
   it trusts, gets its recorded answer as of that generation's stamps (each
   witness and file stamp under the racy rule, a racy DLL stamp by the DLL's
-  bytes), and every trusted version still exists. By the read-set soundness
+  bytes), and every trusted version is still there: for a package a DLL was
+  read from, the directory it was read from; for any other, a directory. By the read-set soundness
   property it is then the env a fresh resolution would build. Outside it:
   an in-place change to an installed version (D3's axiom), which a watch
   event naming the file covers, and the file systems D1 lists as not covered,
@@ -5165,10 +5219,9 @@ lies under no package folder since the DLL does not, so it is trusted
 wherever a read shows it. Which version directory
 the partition places any other read in is its own question: a package
 folder nested in the dotnet root's layouts is taken for SDK contents
-there, as on main (#1771). A package version is trusted only
-once its commit marker shows its extraction complete, a verdict the checks
-take after the reads, too late for a hit already served; so a package's
-DLL, like a project-reference output, neither asks nor writes the cache,
+there, as on main (#1771). A package's DLL is trusted only as read through its
+version's directory (D3), which a hit does not read, a verdict the checks
+complete after the reads, too late for a hit already served; so it, like a project-reference output, neither asks nor writes the cache,
 and is read, parsed and projected on every build. Caching it needs the
 marker checked before and after the reads (#1770).
 
@@ -5296,10 +5349,32 @@ Oracle:
   the sweeps run) before, between and after its reads and between the next two
   generations. The env each later generation serves is held to a fresh
   server's; the cells where it is not are named in
-  `tests/manifests/package_swaps.txt` with their issue (#1811, #1798, #1800).
+  `tests/manifests/package_swaps.txt` with their issue (#1800).
   The env a build returns is held to less: each DLL is the one that stood at
-  its path when it was read. Files, packages and versions made around a
-  package, and its ancestors moved away and back, cost no trust.
+  its path when it was read. Every cell of ordinary packages is served
+  rightly, those with a swap between a directory's opening and what is read of
+  it included; the cells pinned wrong are of a framework package, whose DLLs
+  the resolution lists. A swap while the resolution lists them is no point of
+  the grader's, and can leave a wrong list however the package is named (#1800).
+  Files, packages and versions made around a package,
+  and its ancestors moved away and back, cost no trust; a file made in the
+  version's directory costs that version's, and no other's. A pack's
+  exemptions are the resolution rule's.
+- `workspace::package_dirs`: a version is read through only if seen committed
+  (a marker, a regular file, settled, in a settled directory, in a
+  generation), by its own marker rather than one at its path by then; any part
+  of a directory's stamp that differs refuses a read, as does any part of the
+  DLL's that differs from what its path leads to; and a DLL is split after
+  its version's directory, or not at all where its path has a `..`.
+- `workspace::package_dirs::spelling_tests`: every hostile spelling of a
+  package DLL's path, written at each directory of it, over every layout with
+  links for up to two of its names, two chains the kernel refuses in one path
+  among them, the package folder spelt by name and through `link/..`. A read
+  through a handle gives the bytes and records the stamp that a read of the path
+  does, or is refused; a path with a `..` is refused and an ordinary spelling is
+  not. Over those and seven kinds of commit marker (behind a link or a chain,
+  behind a long target, missing, a directory, racy), the contents trusted are
+  ones the partition alone trusts, and each check it makes is made or implied.
 - `semantic::commit_marker_tests`: an env build's seam on the host file
   system, two package versions, each marker removed, rewritten, put back
   with its old modification time, or appearing with an old one, before,

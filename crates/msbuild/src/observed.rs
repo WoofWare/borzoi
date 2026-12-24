@@ -1068,11 +1068,19 @@ pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Met
 /// descriptor, then read whole: stamp first, so that a write landing after it
 /// moves the stamp.
 fn stamped_bytes(path: &Path) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
+    match open_regular(path) {
+        Ok((file, meta)) => stamped_bytes_of(file, &meta),
+        Err(e) => (Err(Failure::of(&e)), Err(Failure::of(&e))),
+    }
+}
+
+/// [`stamped_bytes`] of a file already open, whose metadata is `meta`.
+fn stamped_bytes_of(
+    mut file: std::fs::File,
+    meta: &std::fs::Metadata,
+) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
     use std::io::Read as _;
-    let (mut file, stamp) = match open_regular(path) {
-        Ok((file, meta)) => (file, FileStamp::of(&meta)),
-        Err(e) => return (Err(Failure::of(&e)), Err(Failure::of(&e))),
-    };
+    let stamp = FileStamp::of(meta);
     // Reserved fallibly, as `std::fs::read` does: a file too large to hold
     // fails the read with `OutOfMemory` rather than aborting the process.
     let mut bytes = Vec::new();
@@ -1330,6 +1338,37 @@ pub fn read_stamped_digest(observer: &Observer, path: &Path) -> Result<(Vec<u8>,
     Ok((bytes, digest))
 }
 
+/// [`read_stamped_digest`] of the file at `path` that the caller has open as
+/// `file`, however it opened it, with the metadata `file` had once open, as
+/// [`open_regular`] gives them: what the read records is what a read of `path`
+/// that opened that file would, from its start wherever `file` stands. The
+/// metadata is from before the read, so a write landing after it moves the
+/// stamp.
+/// `None`, recording nothing, where `file` is no regular file or cannot be
+/// read whole.
+pub fn read_opened_digest(
+    observer: &Observer,
+    path: &Path,
+    (mut file, meta): (std::fs::File, std::fs::Metadata),
+) -> Option<(Vec<u8>, u128)> {
+    use std::io::Seek as _;
+    if !meta.is_file() {
+        return None;
+    }
+    file.rewind().ok()?;
+    let (stamp, bytes) = stamped_bytes_of(file, &meta);
+    let bytes = bytes.ok()?;
+    let digest = bytes_digest(&bytes);
+    observer.record_open(
+        path,
+        Observation::Stamp(Ok(ReadStamp {
+            stamp: stamp.ok()?,
+            read: StampedRead::Bytes(digest),
+        })),
+    );
+    Some((bytes, digest))
+}
+
 /// The file's [`FileStamp`] now ([`std::fs::metadata`]), without recording
 /// or counting it: what a caller that counts its own queries asks a
 /// whole-file read's stamp again with.
@@ -1502,6 +1541,26 @@ mod tests {
 
     use super::host_fs::HostPath as _;
     use super::*;
+
+    /// A file the caller has already read some of is read whole all the same,
+    /// so what is recorded is what a read of its path records.
+    #[test]
+    fn an_opened_file_is_read_from_its_start() {
+        use std::io::Read as _;
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, b"header and body").unwrap();
+        for already in [0, 7, 15] {
+            let (mut file, meta) = open_regular(&path).unwrap();
+            file.read_exact(&mut vec![0; already]).unwrap();
+            let observer = Observer::new();
+            let read = read_opened_digest(&observer, &path, (file, meta));
+            let opened = (read, observer.finish().0);
+            let observer = Observer::new();
+            let read = read_stamped_digest(&observer, &path).ok();
+            assert_eq!(opened, (read, observer.finish().0), "{already} bytes read");
+        }
+    }
 
     /// A stamped read records the stamp the file had when it was read, with
     /// a digest of its bytes, as one query, and an identity read records the
