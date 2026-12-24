@@ -1,0 +1,14 @@
+[package]
+name = "borzoi-print-wire"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+borzoi-print.workspace = true
+
+# The crate's tests are `borzoi-cst`'s (`tests/all/print_roundtrip/wire/`), beside
+# the tree generator they are over.
+[lib]
+test = false
+doctest = false
