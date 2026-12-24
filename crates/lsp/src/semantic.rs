@@ -3729,13 +3729,23 @@ struct GraphRefTargets {
 }
 
 /// One F# node of the closure, as the env fold consumes it: the
-/// canonicalised project path, the walk's TFM verdict, and the node's
-/// evaluated output-assembly name
+/// canonicalised project path, the project as the walk evaluated it, the
+/// walk's TFM verdict, and the node's evaluated output-assembly name
 /// ([`crate::project_graph::ProjectNode::output_name`] — the fallback when
 /// the entry's assets file doesn't cover the ref).
 #[derive(Debug, PartialEq, Eq)]
 struct FsharpRefTarget {
+    /// The project file's real path: the key into the assets-derived maps,
+    /// which canonicalise theirs.
     path: PathBuf,
+    /// The project path the walk evaluated, with only its directory resolved
+    /// to its real path: where its output is looked for. MSBuild builds a
+    /// project into `$(MSBuildProjectDirectory)`, the directory of the path
+    /// it is spelt by, so a symlinked project file's output lies beside the
+    /// link, not beside the file it names ([`ProjectId`]). Resolving the
+    /// directory keeps one spelling of a directory reached through a link
+    /// (macOS's `/var`).
+    located_at: PathBuf,
     tfm: NodeTfm,
     output_name: Option<String>,
 }
@@ -3771,6 +3781,7 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
                 if !paths_equal(&node.path, &entry_key) {
                     targets.fsharp.push(FsharpRefTarget {
                         path: canonicalise(&node.path, observer),
+                        located_at: canonicalise_directory(&node.path, observer),
                         tfm: node.tfm.clone(),
                         output_name: node.output_name.clone(),
                     });
@@ -4439,8 +4450,12 @@ fn fsharp_project_ref_outcome(
         };
     };
     let located = match &t.tfm {
-        NodeTfm::Known(tfm) => locate_fsharp_output_dll(&t.path, Some(tfm), output_name, observer),
-        NodeTfm::NoneDeclared => locate_fsharp_output_dll(&t.path, None, output_name, observer),
+        NodeTfm::Known(tfm) => {
+            locate_fsharp_output_dll(&t.located_at, Some(tfm), output_name, observer)
+        }
+        NodeTfm::NoneDeclared => {
+            locate_fsharp_output_dll(&t.located_at, None, output_name, observer)
+        }
         NodeTfm::Unresolved | NodeTfm::NotEvaluated => {
             tracing::info!(
                 fsproj = %t.path.display(),
@@ -5277,6 +5292,16 @@ fn catch_reader_panic<T>(path: &Path, stage: &str, op: impl FnOnce() -> T) -> Op
 /// be two different MSBuild projects (see [`ProjectId`]).
 fn canonicalise(path: &Path, observer: &Observer) -> PathBuf {
     msbuild_observed::canonicalize(observer, path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// `path` with its directory [`canonicalise`]d and its file name kept as
+/// spelt, so a symlinked file is not followed; `path` itself when it has no
+/// directory or file name.
+fn canonicalise_directory(path: &Path, observer: &Observer) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => canonicalise(dir, observer).join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// A project, identified by the spelling it is evaluated under: the caller's
@@ -7296,6 +7321,7 @@ mod tests {
             targets.fsharp,
             vec![FsharpRefTarget {
                 path: PathBuf::from("/p/LibA/LibA.fsproj"),
+                located_at: PathBuf::from("/p/LibA/LibA.fsproj"),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
             }]
@@ -7326,11 +7352,68 @@ mod tests {
             targets.fsharp,
             vec![FsharpRefTarget {
                 path: crate::observed::host_fs::canonicalize(&dep).unwrap(),
+                located_at: crate::observed::host_fs::canonicalize(&dep).unwrap(),
                 tfm: crate::project_graph::NodeTfm::NotEvaluated,
                 output_name: None,
             }]
         );
         assert!(targets.csharp.is_empty());
+    }
+
+    /// MSBuild builds a project into the directory of the path it is spelt
+    /// by, so a symlinked `.fsproj`'s output lies beside the link
+    /// ([`ProjectId`]). The walk evaluated `ws/R/R.fsproj`, a link to
+    /// `vault/Q/Q.fsproj`: its output is looked for under `ws/R/bin`, never
+    /// under the link target's `vault/Q/bin`, while the canonical file stays
+    /// the assets key.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_fsproj_output_is_looked_for_beside_the_link() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let target = root.join("vault/Q/Q.fsproj");
+        write(&target, "<Project />");
+        let link = root.join("ws/R/R.fsproj");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let entry = root.join("ws/App/App.fsproj");
+        let beside_target = root.join("vault/Q/bin/Debug/net8.0/R.dll");
+        let beside_link = root.join("ws/R/bin/Debug/net8.0/R.dll");
+        let edges = |observer: &borzoi_msbuild::observed::Observer| {
+            let graph = ProjectGraph {
+                nodes: vec![
+                    graph_node(&entry, ProjectKind::FSharp),
+                    crate::project_graph::ProjectNode {
+                        tfm: NodeTfm::Known("net8.0".into()),
+                        output_name: Some("R".into()),
+                        ..graph_node(&link, ProjectKind::FSharp)
+                    },
+                ],
+                problems: Vec::new(),
+            };
+            let targets = graph_ref_targets(&graph, &entry, observer);
+            assert_eq!(targets.fsharp.len(), 1);
+            assert_eq!(
+                targets.fsharp[0].path, target,
+                "the assets key is the real file"
+            );
+            fsharp_project_ref_edges(&targets.fsharp, &BTreeMap::new(), observer)
+        };
+
+        // Only the link target's directory holds a build: not this project's.
+        write(&beside_target, "not read");
+        let got = edges(&borzoi_msbuild::observed::Observer::new());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].outcome, ReferenceOutcome::NotBuilt, "{got:?}");
+
+        // Both hold one: the link's is the build's.
+        write(&beside_link, "not read");
+        let got = edges(&borzoi_msbuild::observed::Observer::new());
+        assert_eq!(
+            got[0].outcome,
+            ReferenceOutcome::Resolved(vec![beside_link.clone()]),
+            "{got:?}"
+        );
     }
 
     // ---- F# project-reference output-DLL resolution ----
@@ -7631,6 +7714,7 @@ mod tests {
     fn ref_target(path: PathBuf, tfm: NodeTfm) -> FsharpRefTarget {
         let output_name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         FsharpRefTarget {
+            located_at: path.clone(),
             path,
             tfm,
             output_name,
@@ -7769,7 +7853,8 @@ mod tests {
         std::fs::write(&renamed, b"renamed").unwrap();
 
         let refs = vec![FsharpRefTarget {
-            path: proj,
+            path: proj.clone(),
+            located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("Renamed".to_string()),
         }];
@@ -7797,7 +7882,8 @@ mod tests {
             b"stale-stem",
         );
         let refs = vec![FsharpRefTarget {
-            path: proj,
+            path: proj.clone(),
+            located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
         }];
@@ -7826,7 +7912,8 @@ mod tests {
 
         let names = BTreeMap::from([(proj.clone(), "Identity".to_string())]);
         let refs = vec![FsharpRefTarget {
-            path: proj,
+            path: proj.clone(),
+            located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: Some("FsFileName".to_string()),
         }];
@@ -7851,7 +7938,8 @@ mod tests {
 
         let names = BTreeMap::from([(proj.clone(), "FromAssets".to_string())]);
         let refs = vec![FsharpRefTarget {
-            path: proj,
+            path: proj.clone(),
+            located_at: proj,
             tfm: NodeTfm::Known("net10.0".to_string()),
             output_name: None,
         }];
@@ -8029,7 +8117,8 @@ mod tests {
             ref_target(unbuilt.clone(), NodeTfm::Known("net10.0".into())),
             ref_target(unbuilt.clone(), NodeTfm::Unresolved),
             FsharpRefTarget {
-                path: unbuilt,
+                path: unbuilt.clone(),
+                located_at: unbuilt,
                 tfm: NodeTfm::Known("net10.0".into()),
                 output_name: None,
             },
@@ -8092,7 +8181,8 @@ mod tests {
         assert!(matches!(
             fsharp_ref_outcome(
                 &[FsharpRefTarget {
-                    path: unbuilt,
+                    path: unbuilt.clone(),
+                    located_at: unbuilt,
                     tfm: NodeTfm::Known("net10.0".into()),
                     output_name: None,
                 }],
