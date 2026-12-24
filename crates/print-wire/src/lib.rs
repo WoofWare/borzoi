@@ -15,10 +15,14 @@
 //! - **One wire for each tree.** Bytes that read as a tree are the bytes
 //!   [`write()`] gives for it: a number has one spelling, and nothing may follow
 //!   the tree.
-//! - **Any bytes at all are answered.** What is no wire is refused
-//!   ([`Malformed`]). A list's length is never trusted, so what the reader
-//!   allocates is in proportion to the input, and a tree nested deeper than
-//!   [`MAX_DEPTH`] is refused on the way in.
+//! - **Any bytes at all are answered, on a stack of [`STACK_BYTES`].** What is no
+//!   wire is refused ([`Malformed`]), and so is a tree nested deeper than
+//!   [`MAX_DEPTH`]. On a smaller stack a deep wire may overflow it, which aborts
+//!   the process.
+//! - **What the reader allocates is in proportion to the input.** A list's length
+//!   is never trusted. What the tree's constructors allocate to check a value is
+//!   theirs, and is not in proportion for a pattern of many names under many
+//!   attributes (WoofWare/borzoi#1986).
 //!
 //! # The schema is not stable
 //!
@@ -32,10 +36,10 @@ mod write;
 pub use read::{Constructor, File, Malformed, Place, ReadError, Refusal, Why, read};
 pub use write::{TooDeep, write};
 
-/// The schema this crate reads and writes: a digest of the grammar in
-/// `docs/print-wire.md`, which the tests compute, so that a changed grammar is
-/// another schema.
-pub const SCHEMA: u64 = 0xe5ac_94a6_891f_ac19;
+/// The schema this crate reads and writes: a digest of the format in
+/// `docs/print-wire.md` (how each kind of value is written, and the grammar),
+/// which the tests compute, so that a changed format is another schema.
+pub const SCHEMA: u64 = 0xf84f_db6a_eb0c_c9ad;
 
 /// How many levels a wire may nest. A level is a value of a type the schema
 /// marks `*`: a declaration, an expression, a computation expression's body, a
@@ -47,5 +51,7 @@ pub const SCHEMA: u64 = 0xe5ac_94a6_891f_ac19;
 pub const MAX_DEPTH: usize = 1024;
 
 /// The stack on which every walk over a tree of [`MAX_DEPTH`] levels survives,
-/// in a debug build and an optimised one.
+/// in a debug build and an optimised one. It is more than a thread has unless
+/// asked: whoever reads a wire they did not write runs [`read()`], and whatever
+/// they do with the tree, on a thread of this much.
 pub const STACK_BYTES: usize = 16 << 20;
