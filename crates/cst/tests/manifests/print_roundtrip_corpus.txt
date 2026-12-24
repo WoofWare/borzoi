@@ -1083,7 +1083,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_ActivePatternMember01.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_ActivePatternMember02.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_ActivePatternMember03.fs	kept=3 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_DeclarePropertyTwice01.fs	kept=0 dropped=2
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_DeclarePropertyTwice01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_DuplicateProperty01.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_IndexerArityMismatch01.fs	kept=0 dropped=5
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_IndexerArityMismatch02.fs	kept=0 dropped=5
@@ -2107,7 +2107,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/C
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_GeneratedPropertyNameClash01.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_ImplementMemberNoExist.fs	kept=1 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertyInvalidGetter01.fs	parse errors
-tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertyInvalidGetter02.fs	kept=0 dropped=2
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertyInvalidGetter02.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertyInvalidGetterSetter01.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertySameNameDiffArity.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertySetterUnit01.fs	kept=0 dropped=2
@@ -5223,7 +5223,7 @@ tests/fsharp/typecheck/sigs/neg17.fs	kept=14 dropped=4
 tests/fsharp/typecheck/sigs/neg17.fsi	signature file
 tests/fsharp/typecheck/sigs/neg17b.fs	kept=38 dropped=0
 tests/fsharp/typecheck/sigs/neg18.fs	kept=34 dropped=69
-tests/fsharp/typecheck/sigs/neg19.fs	kept=0 dropped=3
+tests/fsharp/typecheck/sigs/neg19.fs	parse errors
 tests/fsharp/typecheck/sigs/neg20.fs	kept=69 dropped=111
 tests/fsharp/typecheck/sigs/neg21.fs	kept=2 dropped=15
 tests/fsharp/typecheck/sigs/neg23.fs	kept=15 dropped=19
@@ -5853,7 +5853,7 @@ tests/service/data/SyntaxTree/Member/Field 12.fs	parse errors
 tests/service/data/SyntaxTree/Member/Field 13.fs	parse errors
 tests/service/data/SyntaxTree/Member/Field 14.fs	kept=1 dropped=1
 tests/service/data/SyntaxTree/Member/Field 15.fs	kept=1 dropped=1
-tests/service/data/SyntaxTree/Member/GetSetMember 01.fs	kept=0 dropped=1
+tests/service/data/SyntaxTree/Member/GetSetMember 01.fs	parse errors
 tests/service/data/SyntaxTree/Member/GetSetMemberWithInlineKeyword.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/Member/Implicit ctor - Missing type 01.fs	parse errors
 tests/service/data/SyntaxTree/Member/Implicit ctor - Missing type 02.fs	parse errors
