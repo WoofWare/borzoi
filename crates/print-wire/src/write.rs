@@ -9,10 +9,10 @@ use borzoi_print::names::{EntityPath, Ident, LongIdent, ValueName};
 use borzoi_print::tree::{
     AbstractSlot, Access, AndBang, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead,
     Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ForDirection, ForSource,
-    ImplFile, LetBang, LetBindings, ListBody, MatchClause, Member, ModuleBody, ModuleDecl,
-    NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, Pat, Range, RecordField,
-    StaticMember, Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    ImplFile, LetBang, LetBindings, ListBody, MatchClause, Member, MemberDefn, ModuleBody,
+    ModuleDecl, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, Pat, Range,
+    RecordField, SelfId, Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
@@ -382,30 +382,46 @@ impl Writer {
 
     fn member<V: Version>(&mut self, member: &Member<V>) -> Written {
         match member {
-            Member::Static(StaticMember {
-                attributes,
-                name,
-                params,
-                return_type,
-                body,
-            }) => {
+            Member::Static(member) => {
                 self.tag(0);
-                self.attributes(attributes)?;
-                self.ident(name);
-                self.list(params.groups(), |w, group| match group {
-                    ParamGroup::Unit => {
-                        w.tag(0);
-                        Ok(())
+                self.member_defn(member)
+            }
+            Member::Instance { self_id, member } => {
+                self.tag(1);
+                match self_id {
+                    SelfId::Name(name) => {
+                        self.tag(0);
+                        self.ident(name);
                     }
-                    ParamGroup::Args(args) => {
-                        w.tag(1);
-                        w.list(args.as_slice(), Self::pat)
-                    }
-                })?;
-                self.option(return_type.as_ref(), Self::ty)?;
-                self.expr(body)
+                    SelfId::Underscore(_) => self.tag(1),
+                }
+                self.member_defn(member)
             }
         }
+    }
+
+    fn member_defn<V: Version>(&mut self, member: &MemberDefn<V>) -> Written {
+        let MemberDefn {
+            attributes,
+            name,
+            params,
+            return_type,
+            body,
+        } = member;
+        self.attributes(attributes)?;
+        self.ident(name);
+        self.list(params.groups(), |w, group| match group {
+            ParamGroup::Unit => {
+                w.tag(0);
+                Ok(())
+            }
+            ParamGroup::Args(args) => {
+                w.tag(1);
+                w.list(args.as_slice(), Self::pat)
+            }
+        })?;
+        self.option(return_type.as_ref(), Self::ty)?;
+        self.expr(body)
     }
 }
 
