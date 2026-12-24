@@ -266,7 +266,7 @@ fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
             .iter()
             .flat_map(|d| d.repr().members())
             .collect(),
-        ModuleDecl::Extension(e) => e.members.as_slice().iter().collect(),
+        ModuleDecl::Extension(e) => e.members().iter().collect(),
         _ => Vec::new(),
     });
     let [member] = members.collect::<Vec<_>>()[..] else {

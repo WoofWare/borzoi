@@ -70,7 +70,8 @@ A type extension (`tree::TypeExtension`) is a path, the names it gives the type'
 parameters, and at least one member. Whether F# makes the members the type's own
 or compiles them to functions is by where the type is defined, which neither the
 text nor the tree says, and the tree checks nothing of the type, as F# reports
-what it does not extend. `print_roundtrip::extensions` holds it to FCS, with types
+what it does not extend; it refuses a parameter named twice, as F# does whatever
+the type is. `print_roundtrip::extensions` holds it to FCS, with types
 of the same module and of others: every extension one or two spellings away from a
 plain one, as a member's head is held, and a list of programs that read what one
 adds, to the check-level comparison and to the checker at every version. A member

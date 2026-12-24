@@ -1554,13 +1554,46 @@ impl<V: Version> TypeRepr<V> {
 /// not, and checks nothing of the type: F# reports one it does not find, one
 /// with another number of parameters (FS0957), one it does not extend, such as
 /// an abbreviation (FS0964), and one defined elsewhere than the namespace the
-/// extension stands directly in (FS0644). It takes no attributes (FS3246).
+/// extension stands directly in (FS0644). A parameter named twice F# refuses
+/// whatever the type is (FS0037), so [`TypeExtension::new`] does. It takes no
+/// attributes (FS3246).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeExtension<V: Version> {
-    pub name: LongIdent,
+    name: LongIdent,
+    typars: Vec<TyparName>,
+    members: Vec1<Member<V>>,
+}
+
+impl<V: Version> TypeExtension<V> {
+    /// The extension of the type `name` that calls its parameters `typars`, in
+    /// order, or why F#'s checker refuses it.
+    pub fn new(
+        name: LongIdent,
+        typars: Vec<TyparName>,
+        members: Vec1<Member<V>>,
+    ) -> Result<Self, DeclRefusal> {
+        if let Some(t) = first_duplicate(typars.iter()) {
+            return Err(DeclRefusal::DuplicateTypar(t.clone()));
+        }
+        Ok(TypeExtension {
+            name,
+            typars,
+            members,
+        })
+    }
+
+    pub fn name(&self) -> &LongIdent {
+        &self.name
+    }
+
     /// The names the members use for the type's parameters, in order.
-    pub typars: Vec<TyparName>,
-    pub members: Vec1<Member<V>>,
+    pub fn typars(&self) -> &[TyparName] {
+        &self.typars
+    }
+
+    pub fn members(&self) -> &[Member<V>] {
+        self.members.as_slice()
+    }
 }
 
 /// An abstract slot, `abstract M : a * b -> c -> t`.

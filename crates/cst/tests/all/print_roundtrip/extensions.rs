@@ -213,6 +213,30 @@ fn what_the_tree_does_not_hold_is_declined() {
     }
 }
 
+/// An extension that names a type parameter twice is one the tree refuses, as
+/// F# does of a type of the same file and of any other (FS0037).
+#[test]
+fn a_type_parameter_named_twice_is_refused() {
+    let lang = DefaultVersion::LANGUAGE;
+    for (before, name) in [
+        ("type P<'a, 'b> = { X : 'a; Y : 'b }\n", "P"),
+        ("", "System.Collections.Generic.Dictionary"),
+    ] {
+        let text = format!("{before}type {name}<'a, 'a> with\n    member this.M = 1\n");
+        let errors = check_standalone_errors(&text, lang);
+        assert!(
+            errors.iter().any(|(_, c, _)| *c == 37),
+            "{errors:?}: {text}"
+        );
+        let lowered = lower_file_strict::<DefaultVersion>(&reading(&text, lang));
+        assert_eq!(
+            lowered.expect_err(&text).0,
+            "type: a type parameter twice",
+            "{text}"
+        );
+    }
+}
+
 /// What F# refuses of an extension that the tree admits, each with a number of
 /// its own: a type of the wrong number of parameters (FS0957), or none of that
 /// name (FS0039); an abbreviation (FS0964); an extension in a namespace of a

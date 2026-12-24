@@ -523,11 +523,12 @@ fn type_extension<V: Version>(d: &NormalisedTypeDefn) -> L<TypeExtension<V>> {
         return decline("type extension: `global` in its type's name");
     }
     let members = members.iter().map(member).collect::<L<Vec<_>>>()?;
-    Ok(TypeExtension {
-        name: long_ident(long_id)?,
-        typars: typars.iter().map(typar_decl).collect::<L<_>>()?,
-        members: Vec1::from_vec(members).ok_or(Decline("type extension: no members"))?,
-    })
+    TypeExtension::new(
+        long_ident(long_id)?,
+        typars.iter().map(typar_decl).collect::<L<_>>()?,
+        Vec1::from_vec(members).ok_or(Decline("type extension: no members"))?,
+    )
+    .map_err(refused)
 }
 
 fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {

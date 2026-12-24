@@ -990,10 +990,9 @@ fn type_extension<V: Version>() -> BoxedStrategy<TypeExtension<V>> {
         prop::collection::vec(typar(), 0..=2),
         prop::collection::vec(member(), 1..=2),
     )
-        .prop_map(|(name, typars, members)| TypeExtension {
-            name,
-            typars,
-            members: Vec1::from_vec(members).expect("non-empty"),
+        .prop_filter_map("a type parameter twice", |(name, typars, members)| {
+            let members = Vec1::from_vec(members).expect("non-empty");
+            TypeExtension::new(name, typars, members).ok()
         })
         .boxed()
 }

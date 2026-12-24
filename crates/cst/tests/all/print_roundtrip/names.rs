@@ -362,11 +362,10 @@ fn member_positions(id: &Ident) -> ImplFile {
     ));
     let extension = |name: LongIdent| {
         let members = members(MemberParams::none());
-        ModuleDecl::Extension(TypeExtension {
-            name,
-            typars: Vec::new(),
-            members: Vec1::from_vec(members).expect("two members"),
-        })
+        let members = Vec1::from_vec(members).expect("two members");
+        ModuleDecl::Extension(
+            TypeExtension::new(name, Vec::new(), members).expect("no type parameters"),
+        )
     };
     let extensions = [
         extension(single(&not_global)),

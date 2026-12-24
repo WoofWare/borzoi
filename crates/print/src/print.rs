@@ -156,9 +156,9 @@ impl Printer {
             }
             ModuleDecl::Extension(e) => {
                 self.out.push_str("type ");
-                self.long_ident(&e.name);
-                self.typars(&e.typars);
-                self.members(e.members.as_slice(), depth);
+                self.long_ident(e.name());
+                self.typars(e.typars());
+                self.members(e.members(), depth);
             }
             ModuleDecl::Exception(exn) => {
                 self.out.push_str("exception ");
