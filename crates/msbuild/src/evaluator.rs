@@ -90,7 +90,7 @@ mod directory_build;
 pub(crate) mod executor;
 #[cfg(test)]
 pub(crate) use directory_build::DirectoryBuildFile;
-mod framework_defines;
+pub(crate) mod framework_defines;
 mod item_pass;
 mod item_spec;
 pub(crate) mod loader;

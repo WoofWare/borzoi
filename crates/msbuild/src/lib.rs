@@ -1018,6 +1018,11 @@ pub struct ForeignDefinitions {
     /// What [`Self::build_time_list`] answers, by name, blanks at its ends
     /// aside.
     build_time_lists: BTreeMap<String, Option<BTreeSet<String>>>,
+    /// Item types an element or a task's output inside a `<Target>` writes,
+    /// lowercase.
+    build_time_items: BTreeSet<String>,
+    /// What [`Self::output_item_types`] answers.
+    output_item_types: BTreeSet<Option<String>>,
     /// `<Target Name="…">` definitions.
     pub targets: BTreeMap<String, BTreeSet<PathBuf>>,
     /// `<UsingTask TaskName="…">` registrations, possibly namespace-qualified.
@@ -1214,6 +1219,9 @@ const ITEM_MODIFIERS: &[&str] = &[
     "MatchOnMetadataOptions",
 ];
 
+/// The metadatum by which a project reference says which items its output is.
+const OUTPUT_ITEM_TYPE: &str = "OutputItemType";
+
 /// The names a property's element `node`, named `tag`, adds to the list the
 /// property holds: its text, where that is one run of text and a literal list
 /// but for the property itself.
@@ -1230,6 +1238,23 @@ fn own_list(node: roxmltree::Node<'_, '_>, tag: &str) -> Option<Vec<String>> {
         .filter(|entry| !entry.trim_ascii().eq_ignore_ascii_case(&own))
         .collect();
     evaluator::target_order::literal_list(&added.join(";"))
+}
+
+/// The item types the SDK's targets make items of a computed type from
+/// (`evaluator::framework_defines`), for the test that holds the list to the
+/// SDK's text.
+#[cfg(feature = "test-support")]
+pub fn define_item_relays() -> &'static [&'static str] {
+    &evaluator::framework_defines::RELAYS
+}
+
+/// The item types that `text`, the value of `OutputItemType` metadata, names,
+/// lowercase: `None` where it is not read, being anything but plain names.
+fn output_item_types(text: Option<&str>) -> Vec<Option<String>> {
+    match text.and_then(evaluator::target_order::literal_list) {
+        Some(names) => names.into_iter().map(Some).collect(),
+        None => vec![None],
+    }
 }
 
 /// What MSBuild reads an element's children as.
@@ -1306,6 +1331,21 @@ impl ForeignDefinitions {
     pub(crate) fn escaped_build_time_property(&self) -> Option<String> {
         let escaped = |name: &&String| name.split('%').skip(1).any(|rest| !rest.starts_with('('));
         self.build_time_properties.keys().find(escaped).cloned()
+    }
+
+    /// Whether a document outside the SDK may write an item of type `name` from
+    /// a target.
+    pub(crate) fn writes_item_at_build_time(&self, name: &str) -> bool {
+        self.build_time_items
+            .iter()
+            .any(|key| key.trim().eq_ignore_ascii_case(name) || computed_name(key))
+    }
+
+    /// The item types, lowercase, that a document outside the SDK gives as
+    /// `OutputItemType` metadata, with which a project reference says which
+    /// items its output is to be. `None` is one that is not a plain name.
+    pub(crate) fn output_item_types(&self) -> impl Iterator<Item = Option<&str>> {
+        self.output_item_types.iter().map(Option::as_deref)
     }
 
     /// Whether a document outside the SDK defines an item of type `name`,
@@ -1474,8 +1514,12 @@ impl ForeignDefinitions {
             {
                 self.globbing.insert(file.to_path_buf());
             }
-            for (name, _) in &attributes {
+            for (name, value) in &attributes {
                 if is_metadata(name) {
+                    if name.eq_ignore_ascii_case(OUTPUT_ITEM_TYPE) {
+                        self.output_item_types
+                            .extend(output_item_types(Some(value)));
+                    }
                     self.item_metadata
                         .entry(name.to_ascii_lowercase())
                         .or_default()
@@ -1495,6 +1539,9 @@ impl ForeignDefinitions {
             (Within::PropertyGroup, _) => Some(tag),
             (Within::ItemGroup, _) => {
                 record(&mut self.items, Some(tag));
+                if in_target {
+                    self.build_time_items.insert(tag.to_ascii_lowercase());
+                }
                 None
             }
             (Within::ItemDefinitionGroup, _) => {
@@ -1503,11 +1550,18 @@ impl ForeignDefinitions {
             }
             (Within::Item, _) => {
                 record(&mut self.item_metadata, Some(tag));
+                if tag.eq_ignore_ascii_case(OUTPUT_ITEM_TYPE) {
+                    let text = (!holds_markup).then(|| joined_text(node)).flatten();
+                    self.output_item_types
+                        .extend(output_item_types(text.as_deref()));
+                }
                 None
             }
             // An output may name both, one of them blank.
             (_, "Output") => {
                 record(&mut self.items, attribute("ItemName"));
+                self.build_time_items
+                    .extend(attribute("ItemName").map(str::to_ascii_lowercase));
                 attribute("PropertyName")
             }
             (_, "Target") => {

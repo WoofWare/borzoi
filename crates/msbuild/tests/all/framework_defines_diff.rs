@@ -475,3 +475,96 @@ fn some_writes_of_what_the_targets_read() {
 fn every_write_of_what_the_targets_read() {
     check(&write_cases());
 }
+
+/// The item types whose names the SDK's targets compute are the two that
+/// `evaluator::framework_defines` answers for, and its relays are the items
+/// those are made from, in every graded SDK.
+#[test]
+fn the_relays_are_the_sources_of_each_computed_item_type() {
+    use borzoi_msbuild::document::{attribute, parse};
+    /// Every item type that `text` reads (`@(X)`), lowercase.
+    fn read(text: &str) -> Vec<String> {
+        let mut types = Vec::new();
+        for (at, _) in text.match_indices("@(") {
+            let rest = text[at + 2..].trim_start();
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            types.push(rest[..end].to_ascii_lowercase());
+        }
+        types
+    }
+    // Values the content files' task substitutes, not items it passes on.
+    const VALUES: &str = "preprocessorvalue";
+    // The task that reads restored packages, whose own inputs are not passed on.
+    const FROM_RESTORE: &str = "ResolvePackageAssets";
+    let relays: BTreeSet<String> = borzoi_msbuild::define_item_relays()
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    for (version, sdk) in graded_sdks() {
+        let mut computed = BTreeSet::new();
+        // The item types each is made from.
+        let mut sources: HashMap<String, BTreeSet<String>> = HashMap::new();
+        let mut dirs = vec![sdk];
+        while let Some(dir) = dirs.pop() {
+            for entry in host_fs::read_dir(&dir).expect("the SDK's directory is read") {
+                let path = entry.expect("an entry of the SDK's").path();
+                if host_fs::metadata(&path).expect("it is there").is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let extension = path.extension().and_then(|e| e.to_str());
+                if !matches!(extension, Some("targets" | "props")) {
+                    continue;
+                }
+                let text = host_fs::read_to_string(&path).expect("the SDK's file is read");
+                let document = parse(&text).expect("it parses");
+                for node in document.descendants().filter(|node| node.is_element()) {
+                    let Some(parent) = node.parent_element() else {
+                        continue;
+                    };
+                    let name = node.tag_name().name();
+                    let (made, from) = match (parent.tag_name().name(), name) {
+                        ("ItemGroup", _) => (name.to_string(), node),
+                        (_, "Output") => match attribute(node, "ItemName") {
+                            Some(made) => (made.into_owned(), parent),
+                            None => continue,
+                        },
+                        _ => continue,
+                    };
+                    if made.contains(['%', '$', '@']) {
+                        computed.insert(made.clone());
+                    }
+                    if from.tag_name().name() == FROM_RESTORE {
+                        continue;
+                    }
+                    let inputs = from.attributes().filter(|a| a.name() != "Condition");
+                    sources
+                        .entry(made.to_ascii_lowercase())
+                        .or_default()
+                        .extend(inputs.flat_map(|a| read(a.value())));
+                }
+            }
+        }
+        let expected = [
+            "%(_MSBuildProjectReferenceExistent.OutputItemType)",
+            "%(_ProcessedContentItems.ProcessedItemType)",
+        ];
+        assert_eq!(
+            computed,
+            expected.map(str::to_string).into(),
+            "SDK {version}"
+        );
+        let mut open: Vec<String> = ["_msbuildprojectreferenceexistent", "_processedcontentitems"]
+            .map(str::to_string)
+            .into();
+        let mut reached = BTreeSet::new();
+        while let Some(next) = open.pop() {
+            if next != VALUES && reached.insert(next.clone()) {
+                open.extend(sources.get(&next).into_iter().flatten().cloned());
+            }
+        }
+        assert_eq!(reached, relays, "SDK {version}");
+    }
+}

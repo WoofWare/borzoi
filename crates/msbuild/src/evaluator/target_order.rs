@@ -10,8 +10,10 @@
 //! hooks on to the last, and whatever those bring in: the targets they depend
 //! on or call, and the ones that run before or after them. (What runs before
 //! `Build` or `CoreBuild` runs after its list does.) If `CoreCompile` is among
-//! them, or a list names one of [`TARGETS`], the symbols are not known.
-//! Conditions are not looked at, so a target that would be skipped counts as
+//! them, or a list names one of [`TARGETS`], the symbols are not known. A
+//! target whose condition is false runs its hooks and none of what it depends
+//! on, so neither `Build` nor `CoreBuild` may be skipped ([`Lists::holds`]).
+//! No other condition is looked at: a target that would be skipped counts as
 //! run, and every definition of a name counts, though MSBuild keeps the last.
 //! So does a compile that starts before `PrepareForBuild`, though the SDK's own
 //! depends on it and MSBuild refuses the cycle.
@@ -20,14 +22,19 @@
 //! are read where they are literal ([`literal_list`]), and one that is not
 //! declines: any that hooks a target on, and any that the walk reaches. An
 //! element that may be a task that runs targets declines unless each of its
-//! attributes is one of [`CALL_ATTRIBUTES`]. The SDK's own lists may hold
+//! attributes is one of [`CALL_ATTRIBUTES`]. What it reaches runs only other
+//! targets from outside the SDK: one that depends on or calls a target the SDK
+//! defines declines, as what that one does then is the SDK's to change, and was
+//! not written to come this early. The SDK's own lists may hold
 //! properties. One that a target outside the SDK writes may hold what
 //! [`ForeignDefinitions`] read there, itself a literal list or nothing.
 //!
-//! The `MSBuild` tasks of the SDK's own targets are taken to build other
-//! projects. The build is of the target `Build`, as `dotnet build` runs it. A
-//! task that runs targets by other means (`Exec` of a `dotnet build`, or a task
-//! of a package's that asks the engine) is not seen.
+//! A target of the SDK's with an `MSBuild` task declines where it is reached:
+//! the project it builds may be this one. The build is of the target `Build`, as
+//! `dotnet build` runs it. A task that runs targets by other means (`Exec` of a
+//! `dotnet build`, or a task of a package's that asks the engine) is not seen,
+//! nor is what another project does that a target outside the SDK builds, which
+//! may build this one again.
 //!
 //! `target_order_diff` holds the answer to the symbols real builds compile with.
 
@@ -67,6 +74,7 @@ struct Schedule {
     name: String,
     /// Whether a document outside the SDK defines it.
     outside: bool,
+    condition: Option<String>,
     before: Option<String>,
     after: Option<String>,
     depends: Option<String>,
@@ -115,6 +123,7 @@ impl TargetOrder {
         self.targets.push(Schedule {
             name: name.to_ascii_lowercase(),
             outside,
+            condition: list("Condition"),
             before: list("BeforeTargets"),
             after: list("AfterTargets"),
             depends: list("DependsOnTargets"),
@@ -167,6 +176,12 @@ impl TargetOrder {
                 }
             }
         }
+        let of_the_sdk: HashSet<&str> = self
+            .targets
+            .iter()
+            .filter(|found| !found.outside)
+            .map(|found| &found.name[..])
+            .collect();
         let target = target.to_ascii_lowercase();
         // What lists name, and then what hooks bring in.
         let mut named: Vec<String> = Vec::new();
@@ -178,6 +193,9 @@ impl TargetOrder {
                 .rev()
                 .find(|found| found.name == *link)
                 .ok_or(Unread)?;
+            if !link.condition.as_deref().is_none_or(|c| lists.holds(c)) {
+                return Err(Unread);
+            }
             let depends =
                 lists.in_order(link.depends.as_deref().unwrap_or_default(), link.outside)?;
             let at = depends.iter().position(|name| name == next).ok_or(Unread)?;
@@ -213,14 +231,20 @@ impl TargetOrder {
                     definition.depends.as_deref().unwrap_or_default(),
                     definition.outside,
                 )?;
+                let mut calls = Vec::new();
+                for call in &definition.calls {
+                    let call = call.as_deref().ok_or(Unread)?;
+                    calls.extend(lists.any(call, definition.outside)?);
+                }
+                let mut runs = depends.iter().chain(&calls);
+                if definition.outside && runs.any(|name| of_the_sdk.contains(&name[..])) {
+                    return Err(Unread);
+                }
                 match is_define_target(&name) {
                     true => pending.extend(depends),
                     false => named.extend(depends),
                 }
-                for call in &definition.calls {
-                    let call = call.as_deref().ok_or(Unread)?;
-                    named.extend(lists.any(call, definition.outside)?);
-                }
+                named.extend(calls);
             }
             // What runs after `target` is after it.
             pending.extend(
@@ -253,18 +277,24 @@ fn outside_calls(node: Node<'_, '_>) -> Vec<Option<String>> {
         .map(|list| Some(list.into_owned()))
         .collect();
     // One that names no targets builds a project's default ones.
-    if lists.is_empty() || !attribute_names(node).iter().all(known) {
+    let names_some = |list: &Option<String>| {
+        let names = list.as_deref().and_then(literal_list);
+        names.is_some_and(|names| !names.is_empty())
+    };
+    if lists.is_empty() || !lists.iter().all(names_some) || !attribute_names(node).iter().all(known)
+    {
         return vec![None];
     }
     lists
 }
 
-/// The list that `node`, inside one of the SDK's targets, runs in the same
-/// project.
+/// The list that `node`, inside one of the SDK's targets, runs: not read for an
+/// `MSBuild` task, which may build any project.
 fn sdk_call(node: Node<'_, '_>) -> Option<Option<String>> {
     let list = match node.tag_name().name() {
         "CallTarget" => "Targets",
         "OnError" => "ExecuteTargets",
+        "MSBuild" => return Some(None),
         _ => return None,
     };
     Some(attribute(node, list).map(|list| list.into_owned()))
@@ -341,6 +371,21 @@ impl Lists<'_> {
         literal_list(&list).ok_or(Unread)
     }
 
+    /// Whether `condition`, of one of the SDK's targets, is known to hold when
+    /// the target starts: it is the SDK's test that the configuration is not
+    /// one to skip, and no target may change what it reads.
+    fn holds(&self, condition: &str) -> bool {
+        const SKIPS: &str = "_InvalidConfigurationWarning";
+        condition.trim() == format!("'$({SKIPS})' != 'true'")
+            && !self
+                .written
+                .iter()
+                .any(|written| written.names_property_at_build_time(SKIPS))
+            && self
+                .evaluated(&SKIPS.to_ascii_lowercase())
+                .is_ok_and(|value| !value.eq_ignore_ascii_case("true"))
+    }
+
     /// The value the evaluation gives `property`, lowercase. MSBuild's own turn
     /// on the file they are read in, or on the task before.
     fn evaluated(&self, property: &str) -> Result<String, Unread> {
@@ -384,14 +429,16 @@ mod tests {
     /// [`may_disturb`], where a document names `initial` as its `InitialTargets`.
     fn may_disturb_after(extra: &str, properties: &[(&str, &str)], initial: &str) -> bool {
         const SDK: &str = r#"
-            <Target Name="Build" DependsOnTargets="$(BuildDependsOn)" />
+            <Target Name="Build" Condition=" '$(_InvalidConfigurationWarning)' != 'true' "
+                    DependsOnTargets="$(BuildDependsOn)" />
             <Target Name="CoreBuild" DependsOnTargets="$(CoreBuildDependsOn)" />
             <Target Name="PrepareForBuild" DependsOnTargets="$(PrepareForBuildDependsOn)" />
             <Target Name="Compile" DependsOnTargets="CoreCompile" />
             <Target Name="CoreCompile" />
             <Target Name="Pack" AfterTargets="Build" DependsOnTargets="Compile" />
             <Target Name="Added" AfterTargets="PrepareForBuild" DependsOnTargets="Helper" />
-            <Target Name="Helper" />"#;
+            <Target Name="Helper" />
+            <Target Name="Again"><MSBuild Projects="@(X)" Targets="Helper" /></Target>"#;
         let mut order = TargetOrder::default();
         let mut foreign = ForeignDefinitions::default();
         for (source, outside) in [(SDK, false), (extra, true)] {
@@ -437,7 +484,7 @@ mod tests {
                U;$(PrepareForBuildDependsOn)</PrepareForBuildDependsOn></PropertyGroup></Target>
                <Target Name="U"><MSBuild Projects="@(X)" Targets="V" /></Target>"#,
             r#"<Target Name="T" BeforeTargets="PrepareForBuild" DependsOnTargets="U" />
-               <Target Name="U" DependsOnTargets="T;Helper" />"#,
+               <Target Name="U" DependsOnTargets="T;Absent" />"#,
         ] {
             assert!(!may_disturb(extra, &[]), "{extra}");
         }
@@ -457,6 +504,17 @@ mod tests {
                <Target Name="W"><PropertyGroup><More>$(More);Compile</More></PropertyGroup></Target>"#,
             r#"<Target Name="T"><Task><Output TaskParameter="P"
                PropertyName="PrepareForBuildDependsOn" /></Task></Target>"#,
+            // A target of the SDK's, from outside it.
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild" DependsOnTargets="U" />
+               <Target Name="U" DependsOnTargets="Helper" />"#,
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild"><CallTarget Targets="Helper" /></Target>"#,
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild" DependsOnTargets="Helper" />
+               <Target Name="Helper" />"#,
+            // A project's default targets.
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild"><MSBuild Projects="X" Targets=" ; " /></Target>"#,
+            // `Build` may be skipped.
+            r#"<Target Name="T"><PropertyGroup><_InvalidConfigurationWarning>true
+               </_InvalidConfigurationWarning></PropertyGroup></Target>"#,
             // What is not read may be any of these.
             r#"<Target Name="T" BeforeTargets="PrepareForBuild"><MSBuild Projects="X" /></Target>"#,
             r#"<Target Name="T" BeforeTargets="PrepareForBuild"><CallTarget Targets="@(X)" /></Target>"#,
@@ -503,6 +561,11 @@ mod tests {
             ("BuildDependsOn", "Compile;CoreBuild", true),
             ("BuildDependsOn", "BeforeBuild", true),
             ("CoreBuildDependsOn", "Compile", true),
+            // One whose `MSBuild` task may build this project.
+            ("PrepareForBuildDependsOn", "Again", true),
+            ("CoreBuildDependsOn", "PrepareForBuild;Again", false),
+            ("_InvalidConfigurationWarning", "false", false),
+            ("_InvalidConfigurationWarning", "True", true),
         ] {
             assert_eq!(
                 may_disturb("", &[(name, value)]),

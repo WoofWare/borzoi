@@ -597,7 +597,8 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// release's, or replaced.
     DefineTargetsUnread,
     /// A document outside the SDK names `name`, a target, property or item
-    /// type of those targets, where the build would act on it.
+    /// type of those targets, or one the SDK makes such an item from, where the
+    /// build would act on it.
     DefineInputInTarget { name: String },
 }
 

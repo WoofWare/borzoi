@@ -18,8 +18,11 @@
 //! - the XML of it all: names in another case or under a prefix, and values
 //!   and bodies in every spelling of `hostile::xml`, or parted by comments.
 //!
-//! The SDK's `Compile` and `ResolveReferences` are replaced by ones that need
-//! no restore, and `CoreCompile` by one that notes the list it sees and does not
+//! A [`Reference`] is a means of its own: it fills the define targets' items from
+//! another project's output.
+//!
+//! The SDK's `Compile`, `ResolveReferences` and `ResolvePackageAssets` are
+//! replaced by ones that need no restore, and `CoreCompile` by one that notes the list it sees and does not
 //! depend on `PrepareForBuild`, so that every place can come first.
 //!
 //! [`witnesses`] are cases whose outcome is known: that each place, means and
@@ -56,6 +59,12 @@ enum Place {
     Initial,
     /// `InitialTargets`, by a property that is given another value later.
     InitialSpelled,
+    /// Before a `Build` whose condition is false: MSBuild skips the targets it
+    /// depends on and still runs its hooks.
+    BeforeSkippedBuild,
+    AfterSkippedBuild,
+    /// The same, where a target makes the condition false.
+    AfterBuildSkippedByTarget,
     /// Nothing.
     Unhooked,
 }
@@ -91,6 +100,9 @@ fn places() -> Vec<Place> {
         Place::ListedByTask("%50repareForBuildDependsOn"),
         Place::Initial,
         Place::InitialSpelled,
+        Place::BeforeSkippedBuild,
+        Place::AfterSkippedBuild,
+        Place::AfterBuildSkippedByTarget,
         Place::Unhooked,
     ]);
     places
@@ -107,12 +119,51 @@ enum Means {
     /// The `MSBuild` task, given a separator of its own, by an attribute of
     /// this name.
     BuildSeparated(&'static str),
+    /// The `MSBuild` task, given this list of targets, which names none: the
+    /// project's `DefaultTargets` name the other.
+    BuildDefault(&'static str),
     /// The task that fails, and `OnError`, in a target that a call ignoring the
     /// failure runs.
     OnError,
+    /// A target of the SDK's whose `MSBuild` task builds this project again, by
+    /// a target the other is hooked before.
+    Restore,
+    /// `ResolveProjectReferences`, of a reference whose output is one of the
+    /// define targets' items. The other is not run.
+    Reference(Reference),
 }
 
-const MEANS: [Means; 10] = [
+/// How a project reference says where its output goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reference {
+    /// To an item no define target reads.
+    Harmless,
+    Attribute,
+    Element,
+    /// By a property.
+    Property,
+    /// By the default of the item type.
+    Definition,
+    /// By the item another is made from.
+    Copied,
+    /// By a target.
+    Written,
+    /// By a task.
+    WrittenByTask,
+}
+
+const REFERENCES: [Reference; 8] = [
+    Reference::Harmless,
+    Reference::Attribute,
+    Reference::Element,
+    Reference::Property,
+    Reference::Definition,
+    Reference::Copied,
+    Reference::Written,
+    Reference::WrittenByTask,
+];
+
+const MEANS: [Means; 21] = [
     Means::DependsOn,
     Means::Call("CallTarget"),
     Means::Call("calltarget"),
@@ -122,7 +173,18 @@ const MEANS: [Means; 10] = [
     Means::Build("Microsoft.Build.Tasks.MSBuild"),
     Means::BuildSeparated("TargetAndPropertyListSeparators"),
     Means::BuildSeparated("targetandpropertylistseparators"),
+    Means::BuildDefault(""),
+    Means::BuildDefault(" ; "),
     Means::OnError,
+    Means::Restore,
+    Means::Reference(REFERENCES[0]),
+    Means::Reference(REFERENCES[1]),
+    Means::Reference(REFERENCES[2]),
+    Means::Reference(REFERENCES[3]),
+    Means::Reference(REFERENCES[4]),
+    Means::Reference(REFERENCES[5]),
+    Means::Reference(REFERENCES[6]),
+    Means::Reference(REFERENCES[7]),
 ];
 
 /// How `Mine` names a target.
@@ -505,9 +567,24 @@ fn document(w: &mut Writer<'_>, place: &Place, means: Means, route: Route, named
             initial = "$(Early)";
             w.write("Early", "Absent")
         }
+        Place::BeforeSkippedBuild => {
+            hook.push(("BeforeTargets", "Build"));
+            w.write("_InvalidConfigurationWarning", "true")
+        }
+        Place::AfterSkippedBuild => {
+            hook.push(("AfterTargets", "Build"));
+            w.write("_InvalidConfigurationWarning", "TRUE")
+        }
+        Place::AfterBuildSkippedByTarget => {
+            hook.push(("AfterTargets", "Build"));
+            let skip = w.write("_InvalidConfigurationWarning", "true");
+            initial = "Skip";
+            w.target("Skip", &[], &skip)
+        }
         Place::Unhooked => String::new(),
     };
 
+    let mut default = "";
     let project = ("Projects", "$(MSBuildProjectFullPath)");
     let mine = match means {
         Means::DependsOn => {
@@ -531,6 +608,31 @@ fn document(w: &mut Writer<'_>, place: &Place, means: Means, route: Route, named
             );
             w.target("Mine", &hook, &call)
         }
+        Means::BuildDefault(targets) => {
+            default = &name;
+            let call = w.element("MSBuild", &[project, ("Targets", targets)], "");
+            w.target("Mine", &hook, &call)
+        }
+        Means::Restore => {
+            const FILTER: &str = "_FilterRestoreGraphProjectInputItems";
+            hook.push(("DependsOnTargets", FILTER));
+            // With no properties of its own, the task builds this same project.
+            let clear = w.write("_GenerateRestoreGraphProjectEntryInputProperties", "");
+            w.target("Mine", &hook, "")
+                + &w.target("Clear", &[("BeforeTargets", FILTER)], &clear)
+                + &w.target(
+                    "Again",
+                    &[
+                        ("BeforeTargets", "_IsProjectRestoreSupported"),
+                        ("DependsOnTargets", &name),
+                    ],
+                    "",
+                )
+        }
+        Means::Reference(how) => {
+            hook.push(("DependsOnTargets", "ResolveProjectReferences"));
+            reference(w, how) + &w.target("Mine", &hook, "")
+        }
         Means::OnError => {
             let on_error = w.element("OnError", &[("ExecuteTargets", &name)], "");
             let fails = w.target("Fails", &[], &format!("<Error Text=\"x\" />{on_error}"));
@@ -541,15 +643,100 @@ fn document(w: &mut Writer<'_>, place: &Place, means: Means, route: Route, named
             ) + &fails
         }
     };
-    let initial = match initial {
+    let mut selected = |attribute: &str, targets: &str| match targets {
         "" => String::new(),
-        initial => {
-            let value = w.spelt(initial, xml::Place::Attribute);
-            format!(" InitialTargets=\"{value}\"")
+        targets => {
+            let value = w.spelt(targets, xml::Place::Attribute);
+            format!(" {attribute}=\"{value}\"")
         }
     };
+    let initial = selected("InitialTargets", initial) + &selected("DefaultTargets", default);
     format!("<Project xmlns:m=\"urn:m\"{initial}>{besides}{with}{mine}</Project>")
 }
+
+/// A reference to `Names.proj`, whose output is the symbol `MINE`.
+fn reference(w: &mut Writer<'_>, how: Reference) -> String {
+    const INTO: &str = "_ImplicitDefineConstant";
+    let include = ("Include", "Names.proj");
+    let own = [
+        ("Targets", "GetNames"),
+        ("ReferenceOutputAssembly", "false"),
+        ("SkipGetTargetFrameworkProperties", "true"),
+    ];
+    let mut attributes = vec![include];
+    attributes.extend(own);
+    let group = |inside: &str| format!("<ItemGroup>{inside}</ItemGroup>");
+    let item = |name: &str, attributes: &[(&str, &str)], inside: &str| {
+        let attributes: String = attributes
+            .iter()
+            .map(|(name, value)| format!(" {name}=\"{value}\""))
+            .collect();
+        format!("<{name}{attributes}>{inside}</{name}>")
+    };
+    let into = |w: &mut Writer<'_>| format!("<OutputItemType>{}</OutputItemType>", w.body(INTO));
+    let early = [("BeforeTargets", "BeforeBuild")];
+    match how {
+        Reference::Harmless => {
+            attributes.push(("OutputItemType", "Analyzer"));
+            group(&item("ProjectReference", &attributes, ""))
+        }
+        Reference::Attribute => {
+            let value = w.spelt(INTO, xml::Place::Attribute);
+            attributes.push(("OutputItemType", &value));
+            group(&item("ProjectReference", &attributes, ""))
+        }
+        Reference::Element => {
+            let into = into(w);
+            group(&item("ProjectReference", &attributes, &into))
+        }
+        Reference::Property => {
+            attributes.push(("OutputItemType", "$(Into)"));
+            w.write("Into", INTO) + &group(&item("ProjectReference", &attributes, ""))
+        }
+        Reference::Definition => {
+            let default = item("ProjectReference", &[], &into(w));
+            format!("<ItemDefinitionGroup>{default}</ItemDefinitionGroup>")
+                + &group(&item("ProjectReference", &attributes, ""))
+        }
+        Reference::Copied => {
+            attributes.push(("OutputItemType", INTO));
+            group(
+                &(item("Source", &attributes, "")
+                    + &item("ProjectReference", &[("Include", "@(Source)")], "")),
+            )
+        }
+        Reference::Written => {
+            attributes.push(("OutputItemType", INTO));
+            let inside = group(&item("ProjectReference", &attributes, ""));
+            w.target("Refer", &early, &inside)
+        }
+        Reference::WrittenByTask => {
+            let mut metadata: Vec<String> = own
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect();
+            metadata.push(format!("OutputItemType={INTO}"));
+            let metadata = metadata.join(";");
+            let output = w.element(
+                "Output",
+                &[
+                    ("TaskParameter", "Include"),
+                    ("ItemName", "ProjectReference"),
+                ],
+                "",
+            );
+            let inside = w.element(
+                "CreateItem",
+                &[include, ("AdditionalMetadata", &metadata)],
+                &output,
+            );
+            w.target("Refer", &early, &inside)
+        }
+    }
+}
+
+/// The project a [`Reference`] names.
+const NAMES: &str = "<Project><Target Name=\"GetNames\" Returns=\"MINE\" /><Target Name=\"GetNativeManifest\" /></Project>";
 
 /// The project, which imports the case's document from `PrepareForBuild.targets`.
 const PROJECT: &str = "<Project><Import Project=\"Sdk.props\" Sdk=\"Microsoft.NET.Sdk\" />\
@@ -560,6 +747,7 @@ const PROJECT: &str = "<Project><Import Project=\"Sdk.props\" Sdk=\"Microsoft.NE
     <Early>Mine</Early></PropertyGroup><Import Project=\"PrepareForBuild.targets\" />\
     <Import Project=\"Sdk.targets\" Sdk=\"Microsoft.NET.Sdk\" />\
     <Target Name=\"ResolveReferences\" /><Target Name=\"PrepareResources\" />\
+    <Target Name=\"ResolvePackageAssets\" />\
     <Target Name=\"Compile\" DependsOnTargets=\"CoreCompile\" />\
     <Target Name=\"CoreCompile\"><WriteLinesToFile File=\"$(MSBuildProjectDirectory)/seen\" \
     Lines=\"=$(DefineConstants.Replace(';', ','))\" /></Target></Project>";
@@ -581,6 +769,7 @@ impl Case {
                  </Project>",
             );
         }
+        file("Names.proj", NAMES);
         file("PrepareForBuild.targets", &self.document);
         file("Demo.fsproj", PROJECT);
     }
@@ -643,7 +832,7 @@ fn grade(oracle: &mut Oracle, sdk: &(String, PathBuf), case: &Case) -> Result<Gr
 }
 
 /// What is known of a witness, on the SDKs whose targets run after
-/// `PrepareForBuild`.
+/// `PrepareForBuild`, and where [`everywhere`] on SDK 8 too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Known {
     /// The compile sees another list than an ordinary project's.
@@ -652,6 +841,11 @@ enum Known {
     Same,
     /// It does, and the verdict is `Certain`.
     Certain,
+}
+
+/// Whether a case comes out the same whenever the SDK's targets run.
+fn everywhere(case: &Case) -> bool {
+    matches!(case.means, Means::Reference(_))
 }
 
 fn witnesses() -> Vec<(Case, Known)> {
@@ -676,11 +870,23 @@ fn witnesses() -> Vec<(Case, Known)> {
         ));
     }
     for means in MEANS {
-        cases.push((
-            Case::plain(after.clone(), means, Route::Plain, "Compile"),
-            Known::Changed,
-        ));
+        let known = match means {
+            // The SDK's own default comes after a project's.
+            Means::Reference(Reference::Harmless | Reference::Definition) => Known::Same,
+            _ => Known::Changed,
+        };
+        let place = match means {
+            Means::Reference(_) => Place::After("BeforeBuild".to_string()),
+            _ => after.clone(),
+        };
+        cases.push((Case::plain(place, means, Route::Plain, "Compile"), known));
     }
+    // A reference that nothing resolves early.
+    let harmless = Means::Reference(Reference::Harmless);
+    cases.push((
+        Case::plain(Place::Unhooked, harmless, Route::Inert, "Compile"),
+        Known::Certain,
+    ));
     for place in places() {
         let known = match &place {
             Place::Before(at) if ["Build", "CoreBuild"].contains(&&at[..]) => Known::Certain,
@@ -799,10 +1005,12 @@ fn check(seed: u64, drawn: usize) {
         let mut rng = SplitMix64(seed);
         let targets = sdk_targets(sdk);
         // SDK 8's run before `CoreCompile`, whatever starts it.
-        let known = |known: &Known| (!version.starts_with("8.")).then_some(*known);
+        let known = |case: &Case, known: &Known| {
+            (!version.starts_with("8.") || everywhere(case)).then_some(*known)
+        };
         let mut cases: Vec<_> = witnesses
             .iter()
-            .map(|(case, k)| (case.clone(), known(k)))
+            .map(|(case, k)| (case.clone(), known(case, k)))
             .collect();
         cases.extend(spelled_bodies().into_iter().map(|case| (case, None)));
         cases.extend((0..drawn).map(|_| (Case::drawn(&mut rng, &targets), None)));

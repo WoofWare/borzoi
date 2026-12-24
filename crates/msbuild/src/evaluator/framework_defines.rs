@@ -17,6 +17,9 @@
 //!   ([`TOUCHED`]). A property whose *name* is only worked out during the build
 //!   is not looked for: `Nerdbank.GitVersioning` sets its own that way, and a
 //!   package that set one of these so could make the answer wrong.
+//! - Where the targets run just before the compile (SDK 8), what the SDK's other
+//!   targets write to an item type whose name they compute is not one of those
+//!   either ([`RELAYS`]).
 //! - From SDK 9 on, no compile may start before those targets run, and nothing
 //!   but the first may start another of them ([`super::target_order`]).
 //! - The framework is `.NETCoreApp`, `.NETStandard` or `.NETFramework` at a
@@ -99,6 +102,30 @@ const TOUCHED: [(&str, Touch); 34] = [
     // The one metadatum read of an item that is not for a platform.
     ("Identity", Touch::Nothing),
     ("NormalizedSupportedTargetPlatformVersion", Touch::Nothing),
+];
+
+/// The item types whose metadata say what other items the SDK's targets make of
+/// them: `ResolveProjectReferences` gives a reference's output the type its
+/// `OutputItemType` names, and `RunProduceContentAssets` a package's content
+/// file that of its build action. These are the items those two read, and every
+/// one those are made from. NuGet's restore fails on a build action it does not
+/// know, so for a content file only a target could name one of [`TOUCHED`]'s.
+/// `framework_defines_diff` holds this to each SDK's text.
+pub(crate) const RELAYS: [&str; 14] = [
+    "AnnotatedProjects",
+    "ProjectReference",
+    "ProjectReferenceWithConfiguration",
+    "ProjectsWithNearestPlatform",
+    "UpdatedAnnotatedProjects",
+    "_ContentFilesToPreprocess",
+    "_MSBuildProjectReference",
+    "_MSBuildProjectReferenceExistent",
+    "_ProcessedContentItems",
+    "_ProjectReferencePlatformPossibilities",
+    "_ProjectReferenceTargetFrameworkPossibilities",
+    "_ProjectReferenceTargetFrameworkPossibilitiesOriginalItemSpec",
+    "_ProjectsWithPlatformAssignment",
+    "_TransitiveProjectReferences",
 ];
 
 /// Each of [`TARGETS`]' content, or `None` where the SDK has no such target.
@@ -282,8 +309,18 @@ fn added(
     if let Some(name) = touched_outside(outside) {
         return FrameworkDefines::Doubted(Doubt::DefineInputInTarget { name });
     }
-    if graded.after_prepare_for_build && disturbed() {
-        return FrameworkDefines::Unknown(FrameworkDefinesUnknown::CompileOrder);
+    // Those that run after `PrepareForBuild` come before the SDK's targets that
+    // use a relay, or `disturbed`.
+    match graded.after_prepare_for_build {
+        true if disturbed() => {
+            return FrameworkDefines::Unknown(FrameworkDefinesUnknown::CompileOrder);
+        }
+        true => {}
+        false => {
+            if let Some(name) = relayed(outside) {
+                return FrameworkDefines::Doubted(Doubt::DefineInputInTarget { name });
+            }
+        }
     }
     match symbols(graded, reads, list) {
         Ok(symbols) => FrameworkDefines::Added(symbols),
@@ -315,6 +352,27 @@ fn touched_outside(outside: [&ForeignDefinitions; 2]) -> Option<String> {
             outside
                 .iter()
                 .find_map(|of| of.escaped_build_time_property())
+        })
+}
+
+/// The item type by which a document outside the SDK may have the SDK's targets
+/// write an item of [`TOUCHED`]'s.
+fn relayed(outside: [&ForeignDefinitions; 2]) -> Option<String> {
+    let touched = |item_type: &str| {
+        TOUCHED
+            .iter()
+            .any(|(name, touch)| *touch == Touch::Item && name.eq_ignore_ascii_case(item_type))
+    };
+    outside
+        .iter()
+        .flat_map(|of| of.output_item_types())
+        .find(|item_type| item_type.is_none_or(touched))
+        .map(|item_type| item_type.unwrap_or("OutputItemType").to_string())
+        .or_else(|| {
+            RELAYS
+                .into_iter()
+                .find(|name| outside.iter().any(|of| of.writes_item_at_build_time(name)))
+                .map(str::to_string)
         })
 }
 

@@ -194,7 +194,10 @@ the graded ones only with its grading. Whether a project's targets may
 compile before those, or run one of them out of turn, is
 `evaluator::target_order`'s, held by `target_order_diff` to the symbols real
 builds compile with. It does not interpret what a target outside the SDK says:
-a list there that is not literal names declines, and so must any new reading. A property whose name the build works out
+a list there that is not literal names declines, as does one that names a target
+of the SDK's, and so must any new reading. The items the SDK's own targets make
+of a computed type (`ProjectReference`'s `OutputItemType`) come from
+`framework_defines::RELAYS`, which a test derives from each SDK's text. A property whose name the build works out
 is not looked for, an accepted gap (`ParsedProject::define_constants`'s
 documentation), so a review finding of that kind is closed.
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own
