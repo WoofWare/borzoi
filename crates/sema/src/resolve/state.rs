@@ -1209,6 +1209,7 @@ pub(super) fn implicit_seed_entries(
     entries.extend(super::lookup::implicit_union_case_entries(
         assemblies, false, generation,
     ));
+    entries.extend(super::lookup::implicit_value_marks(assemblies, generation));
     entries
 }
 
