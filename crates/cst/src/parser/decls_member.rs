@@ -1110,8 +1110,8 @@ impl<'src> Parser<'src> {
     /// Unlike a member *definition*'s get/set (`with get() = …`,
     /// [`Self::parse_get_set_clause`]) a signature accessor carries no body.
     ///
-    /// F# takes a getter and a setter, not two of either
-    /// (`parsGetOrSetRequired`), and on an abstract member, `is_abstract`, no
+    /// F# takes a getter and a setter, not two of either nor anything else in the
+    /// place of one (`parsGetOrSetRequired`), and on an abstract member, `is_abstract`, no
     /// accessor's own visibility (`parsAccessibilityModsIllegalForAbstract`).
     pub(super) fn parse_member_sig_get_set_clause(&mut self, is_abstract: bool) {
         // `with` — `Virtual::With` (`OWITH`) is LexFilter's relabel of a raw
@@ -1161,6 +1161,15 @@ impl<'src> Parser<'src> {
                     });
                 }
                 self.bump_into(kind);
+            } else {
+                let span = self
+                    .peek()
+                    .map(|(_, span)| span.clone())
+                    .unwrap_or_else(|| self.source.len()..self.source.len());
+                self.errors.push(ParseError {
+                    message: "expected `get` or `set`".to_string(),
+                    span,
+                });
             }
             if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::Comma)), _))) {
                 self.bump_into(SyntaxKind::COMMA_TOK);

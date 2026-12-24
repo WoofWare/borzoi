@@ -113,6 +113,14 @@ const ACCESSORS: &[Spelling] = &[
     as_it_is(" with (+)"),
     as_it_is(" with get ()"),
     as_it_is(" with inline get"),
+    as_it_is(" with private"),
+    as_it_is(" with get, private"),
+    as_it_is(" with private, set"),
+    as_it_is(" with private private get"),
+    as_it_is(" with get, , set"),
+    as_it_is(" with , set"),
+    as_it_is(" with get set"),
+    as_it_is(" with get, set,"),
     as_it_is(" with"),
 ];
 
@@ -207,7 +215,7 @@ const PARTS: &[&[Spelling]] = &[
         as_it_is(""),
     ],
     ACCESSORS,
-    // Its value.
+    // Its value, whose own spellings are #1956's.
     &[
         as_it_is(""),
         as_it_is(" = 1"),
