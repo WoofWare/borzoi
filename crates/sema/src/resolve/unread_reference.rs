@@ -210,8 +210,10 @@ fn answer(env: &AssemblyEnv, proj: &ResolvedProject, probe: &Probe, ident: TextR
         .resolutions()
         .iter()
         .filter(|(range, _)| range.contains_range(ident))
-        .min_by_key(|(range, _)| (range.len(), range.start()));
-    let Some((_, &res)) = recorded else {
+        .min_by_key(|(range, _)| (range.len(), range.start()))
+        .map(|(_, &res)| res)
+        .or_else(|| rf.attribute_resolution_at(ident));
+    let Some(res) = recorded else {
         return Answer::Decline("unrecorded".to_string());
     };
     let project = |file: usize, range: TextRange| {
@@ -291,12 +293,12 @@ fn resolve(program: &Program, env: &AssemblyEnv) -> ResolvedProject {
 }
 
 /// Every identifier of every row's probes, resolved with and without `X`:
-/// the manifest's entries, and the keys of those that fail the property. An
-/// identifier of a qualified name is keyed by its own spelling too.
+/// the manifest's entries, and the keys of those the env without `X` commits
+/// at. An identifier of a qualified name is keyed by its own spelling too.
 fn table() -> (Vec<(String, String)>, Vec<String>) {
     let programs = programs();
     let mut entries = Vec::new();
-    let mut failing = Vec::new();
+    let mut committed_without = Vec::new();
     for &(base_id, base) in BASES {
         let with_x = AssemblyEnv::from_entities(base().into_iter().chain(assembly_x()).collect());
         let without_x = lacking(&AssemblyEnv::from_entities(base()), &[Gap::UnreadReference]);
@@ -315,8 +317,8 @@ fn table() -> (Vec<(String, String)>, Vec<String>) {
                     if qualified {
                         key.push_str(&format!("/{}", &text[ident]));
                     }
-                    if matches!(label, "wrong" | "unsupported") {
-                        failing.push(key.clone());
+                    if let Answer::Commit(_) = b {
+                        committed_without.push(key.clone());
                     }
                     entries.push((
                         key,
@@ -326,7 +328,7 @@ fn table() -> (Vec<(String, String)>, Vec<String>) {
             }
         }
     }
-    (entries, failing)
+    (entries, committed_without)
 }
 
 /// The table, pinned: each identifier's two answers and its label. A row that
@@ -335,15 +337,45 @@ fn table() -> (Vec<(String, String)>, Vec<String>) {
 #[test]
 fn unread_reference_table_is_pinned() {
     use borzoi_oracle_harness::manifest::{Manifest, check};
-    let (entries, failing) = table();
-    // The smallest failing input of #1000: the file's own `Widget`, declared
-    // before an `open` that brings `X`'s.
+    let (entries, committed_without) = table();
+    // Without `X`, no use commits to a declaration of its own file that an
+    // `open` in scope follows: the smallest such input of #1000 is the file's
+    // own `Widget`, declared before an `open` that brings `X`'s. Asserted of the
+    // env without `X` alone, so it holds whatever `X` models.
+    let same_file_opened_over = [
+        "/before_open/",
+        "/nested_open_use_inside/",
+        "/before_open_type/",
+        "/global_block/",
+        "/extra/applied_case_before_open/head",
+        "/extra/applied_active_pattern_before_open/head",
+        "/extra/nullary_case_before_open/",
+        "/extra/attribute_before_open/",
+        "/extra/attribute_after_global_block_open/",
+    ];
+    let offending: Vec<&String> = committed_without
+        .iter()
+        .filter(|k| same_file_opened_over.iter().any(|p| k.contains(p)))
+        .collect();
     assert!(
-        failing
-            .iter()
-            .any(|k| k == "alone/class/before_open/dotted_head/use"),
-        "the `Widget.Make()` row must fail the property today: {failing:?}"
+        offending.is_empty(),
+        "a same-file declaration an `open` follows still commits: {offending:?}"
     );
+    // A nullary pattern head the use may not commit to may be a variable to
+    // FCS, so it is a declined binder, hiding whatever the name meant
+    // outside the pattern.
+    for base in ["alone", "unrelated"] {
+        let key = format!("{base}/extra/nullary_case_before_open/head");
+        let entry = entries
+            .iter()
+            .find(|(k, _)| *k == key)
+            .unwrap_or_else(|| panic!("the row {key}"));
+        assert!(
+            entry.1.ends_with("without=decline(opaque_binder)"),
+            "{key}: {}",
+            entry.1
+        );
+    }
     let manifest = Manifest::from_keyed(entries).expect("valid entries");
     check(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

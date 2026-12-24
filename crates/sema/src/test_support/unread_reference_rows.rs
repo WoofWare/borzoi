@@ -302,7 +302,10 @@ impl Program {
 }
 
 /// Rows beyond the grid: applied pattern heads whose arguments may or may
-/// not be binders, and names an `open` of the file's own module brings in.
+/// not be binders, the parameter of the file's own active pattern under a
+/// head an `open` withdraws, a nullary pattern head that may or may not be a
+/// binder, attributes (before an `open`, and after a `namespace global`
+/// block's), and names an `open` of the file's own module brings in.
 fn extra_rows() -> Vec<Program> {
     let applied =
         "let probe v =\n    match v with\n    | «head:Foo» ‹binder:x› -> «body:x»\n    | _ -> 0";
@@ -322,6 +325,38 @@ fn extra_rows() -> Vec<Program> {
         (
             "applied_undeclared_head_no_open",
             format!("module P\n{applied}\n"),
+        ),
+        // `Ns` declares no `Near`, so the file's own takes its argument and
+        // the names under it mean what they do with every reference read.
+        (
+            "own_parameter_deconstruction",
+            "module P\nlet (|Near|_|) x v = if v = x then Some () else None\nopen Ns\nlet x = 3\nlet («head:Near» «argument:x») = 3\nlet probe = «after:x»\n"
+                .to_string(),
+        ),
+        (
+            "own_parameter_applied",
+            "module P\nlet (|Near|_|) x v = if v = x then Some () else None\nopen Ns\ntype U =\n    | A of int\nlet A x = x + 1\nlet probe v =\n    match v with\n    | «head:Near» («argument:A» 1) -> 1\n    | _ -> 0\n"
+                .to_string(),
+        ),
+        (
+            "own_parameter_or_pattern",
+            "module P\nlet (|Near|_|) x v = if v = x then Some () else None\nopen Ns\nlet probe x v =\n    match v with\n    | (0, x) | («head:Near» «argument:x», x) -> «body:x»\n    | _ -> 0\n"
+                .to_string(),
+        ),
+        (
+            "nullary_case_before_open",
+            "module P\ntype Shape =\n    | Foo of int\n    | Bar\nopen Ns\nlet probe v =\n    match v with\n    | ‹head:Bar› -> 0\n    | _ -> 1\n"
+                .to_string(),
+        ),
+        (
+            "attribute_before_open",
+            "module P\ntype MyAttribute() =\n    inherit System.Attribute()\nopen Ns\n[<«use:My»>]\nlet probe = 1\n"
+                .to_string(),
+        ),
+        (
+            "attribute_after_global_block_open",
+            "namespace global\ntype MyAttribute() =\n    inherit System.Attribute()\nopen Ns\nnamespace global\n[<«use:My»>]\ntype T() =\n    member _.F() = 1\n"
+                .to_string(),
         ),
         (
             "own_module_opened",
