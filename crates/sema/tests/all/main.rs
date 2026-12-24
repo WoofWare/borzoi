@@ -51,6 +51,7 @@ mod fcs_dump_tolerance;
 mod fold_field_census;
 mod fsharp_member_diff;
 mod global_root_grid;
+mod hidden_case_toggle;
 mod il_type_definition;
 mod implicit_namespace_matrix;
 mod infer_annotation_entity_diff;

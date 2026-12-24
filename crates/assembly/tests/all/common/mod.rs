@@ -484,7 +484,7 @@ pub fn ensure_fs_ext_index_built() -> &'static Path {
 /// signature pickle a cross-assembly consumer reads, yet the compiled class
 /// keeps `CompilationMapping(SumType)`, so ECMA still classifies it a union.
 /// It pins that the projector seals such a signature-hidden union to a
-/// knowably-empty `UnionCases::Known(vec![])` rather than
+/// `UnionCases::Known` with no case, accessible or hidden, rather than
 /// `UnionCases::Unknowable` — the regression behind `open`ing such a namespace
 /// deferring every dotted head (the `TypeEquality.Teq` shape).
 pub fn ensure_sig_hidden_union_built() -> &'static Path {
