@@ -14,9 +14,9 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg, Float32,
-    Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
+    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
+    Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
     ListComp, LocalBindings, MatchClause, Member, MemberParams, ModuleBindings, ModuleBody,
     ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
     Params, Pat, Range, RecDecls, RecordField, Sections, StaticMember, Stmt, StmtExpr, Type,
@@ -941,6 +941,24 @@ fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
     .boxed()
 }
 
+fn abstract_slot<V: Version>() -> BoxedStrategy<AbstractSlot<V>> {
+    let group = prop::collection::vec(ty(), 1..=3)
+        .prop_map(|args| Vec1::from_vec(args).expect("non-empty"));
+    (
+        attributes(expr()),
+        ident(),
+        prop::collection::vec(group, 0..=3),
+        ty(),
+    )
+        .prop_map(|(attributes, name, params, ty)| AbstractSlot {
+            attributes,
+            name,
+            params,
+            ty,
+        })
+        .boxed()
+}
+
 fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
     let repr = prop_oneof![
         ty().prop_map(TypeRepr::Abbrev),
@@ -968,6 +986,8 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
                 members,
             }
         }),
+        prop::collection::vec(abstract_slot(), 1..=3)
+            .prop_map(|slots| TypeRepr::Slots(Vec1::from_vec(slots).expect("non-empty"))),
     ];
     (
         attributes(expr()),

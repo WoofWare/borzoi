@@ -61,6 +61,14 @@ every head one or two spellings away from a plain one, over a table of what F#'s
 grammar admits in each slot of it, to that comparison or to being declined for
 the reason the table gives the spelling;
 and the names its parameters may bind to the checker on every list over a pool.
+An abstract slot's arguments are grouped too (`tree::AbstractSlot`), by the
+parentheses in its type, and the tree checks neither its name nor its types, as
+F# reports what it refuses of either. `print_roundtrip::slots` holds a type of
+slots alone to FCS: a table of slot types to the method or property F# compiles
+each to; every small type, with parentheses at any position, and a list of
+programs that declare and call such types, to the check-level
+comparison; and every slot one or two spellings away from a plain one, as a
+member's head is held (`print_roundtrip::head`, which both share).
 A record field's attributes are held by a closed list of what may stand before a
 field's name (`print_roundtrip::record_fields`), at the first and the last of a
 record's fields: which field each is on, and the check-level comparison below.
