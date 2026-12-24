@@ -87,11 +87,22 @@ const WRITTEN_BESIDE: [&str; 5] = [
 const WRITES: [(&str, &[&str]); 9] = [
     (
         "DisableImplicitFrameworkDefines",
+        // Every spelling MSBuild takes for `true`, and ones it does not.
         &[
             "true",
             "TRUE",
-            " true",
+            "yes",
+            "On",
+            "!false",
+            "!off",
+            "!No",
             "false",
+            "no",
+            "!true",
+            "!yes",
+            " true",
+            "! false",
+            "1",
             "",
             "$(Undefined)",
             "t%72ue",
@@ -285,6 +296,9 @@ enum Outcome {
     Exact,
     Within,
     Declined,
+    /// MSBuild refuses the write, in evaluation or by a target that fails, so
+    /// fsc is handed nothing to compare with. No plain project may come to it.
+    Refused,
 }
 
 fn grade(oracle: &mut Oracle, sdk: &(String, PathBuf), case: &Case) -> Result<Outcome, String> {
@@ -295,12 +309,20 @@ fn grade(oracle: &mut Oracle, sdk: &(String, PathBuf), case: &Case) -> Result<Ou
     let project = root.join("Demo.fsproj");
     let ours = ours(sdk, version, &project, &xml);
     const TARGET: &str = "AddImplicitDefineConstants";
-    let answer = oracle
-        .run_targets(&project, &[TARGET], &["DefineConstants"], &[])
-        .unwrap_or_else(|| panic!("MSBuild {version} evaluates {case:?}"));
-    // An input the targets throw on fails the build, which hands fsc nothing.
-    if answer["succeeded"] != serde_json::Value::Bool(true) {
-        return Ok(Outcome::Declined);
+    let answer = oracle.run_targets(&project, &[TARGET], &["DefineConstants"], &[]);
+    let ran = answer.filter(|answer| answer["succeeded"] == serde_json::Value::Bool(true));
+    let Some(answer) = ran else {
+        return if case.write.is_some() {
+            Ok(Outcome::Refused)
+        } else {
+            Err(format!(
+                "SDK {version}, {case:?}: MSBuild does not run {TARGET}"
+            ))
+        };
+    };
+    let started = answer["targets"].as_array().expect("the targets that ran");
+    if !started.iter().any(|target| target == TARGET) && case.write.is_none() {
+        return Err(format!("SDK {version}, {case:?}: {TARGET} did not start"));
     }
     let theirs = answer["properties"]["DefineConstants"]
         .as_str()
@@ -405,11 +427,12 @@ fn check(cases: &[Case]) {
     let count = |outcome: Outcome| outcomes.iter().filter(|o| **o == Ok(outcome)).count();
     let failures: Vec<&String> = outcomes.iter().filter_map(|o| o.as_ref().err()).collect();
     eprintln!(
-        "framework defines: {} graded, {} exact, {} within, {} declined, {} wrong",
+        "framework defines: {} graded, {} exact, {} within, {} declined, {} refused, {} wrong",
         outcomes.len(),
         count(Outcome::Exact),
         count(Outcome::Within),
         count(Outcome::Declined),
+        count(Outcome::Refused),
         failures.len()
     );
     assert_eq!(outcomes.len(), cases.len() * sdks.len());
