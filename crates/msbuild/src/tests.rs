@@ -10598,45 +10598,87 @@ fn build_ordering_fsproj(property_first: bool, name: &str, value: &str, usage: &
     format!("<Project>\n{first}{second}</Project>\n")
 }
 
+/// Order-invariance: because MSBuild finalises properties before evaluating
+/// any item, swapping a `<PropertyGroup>` past an `<ItemGroup>` never changes
+/// the evaluated result. (Property-vs-property and import-vs-property order DO
+/// matter and are exercised elsewhere; this check is deliberately scoped to
+/// item-vs-property placement.) Spans differ between the two layouts, so it
+/// compares the semantic content, not the raw structs.
+///
+/// The property-first layout is the long-standing supported shape, so it must
+/// also produce the item, except where the gate is false: a `nan` in any
+/// casing parses as NaN on both sides of `==`, and NaN equals nothing, itself
+/// included. SDKs 8.0.425, 10.0.112, 10.0.401 and 11.0.100-rc.1 all omit that
+/// item in both layouts (#1472).
+#[cfg(test)]
+fn check_property_group_placement(value: &str, use_condition: bool) -> Result<(), String> {
+    let usage = if use_condition {
+        format!("<Compile Include=\"Cond.fs\" Condition=\"'$(P)' == '{value}'\" />")
+    } else {
+        "<Compile Include=\"$(P).fs\" />".to_string()
+    };
+    let before = parse(&build_ordering_fsproj(true, "P", value, &usage));
+    let after = parse(&build_ordering_fsproj(false, "P", value, &usage));
+    let includes =
+        |p: &ParsedProject| -> Vec<PathBuf> { p.items.iter().map(|i| i.include.clone()).collect() };
+    if includes(&before) != includes(&after) {
+        return Err(format!(
+            "includes differ: {:?} vs {:?}",
+            includes(&before),
+            includes(&after)
+        ));
+    }
+    if before.items_uncertain != after.items_uncertain {
+        return Err(format!(
+            "items_uncertain differs: {:?} vs {:?}",
+            before.items_uncertain, after.items_uncertain
+        ));
+    }
+    if diag_kinds(&before.diagnostics) != diag_kinds(&after.diagnostics) {
+        return Err(format!(
+            "diagnostics differ: {:?} vs {:?}",
+            diag_kinds(&before.diagnostics),
+            diag_kinds(&after.diagnostics)
+        ));
+    }
+    let expected = if use_condition && value.eq_ignore_ascii_case("nan") {
+        0
+    } else {
+        1
+    };
+    if before.items.len() != expected {
+        return Err(format!(
+            "expected {expected} item(s) from the property-first layout, got {:?}",
+            includes(&before)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_nan_gate_drops_the_item_in_both_placements() {
+    for value in ["nan", "NaN", "NAN"] {
+        check_property_group_placement(value, true).unwrap_or_else(|e| panic!("{value}: {e}"));
+        check_property_group_placement(value, false).unwrap_or_else(|e| panic!("{value}: {e}"));
+    }
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config {
         cases: 128,
         ..proptest::test_runner::Config::default()
     })]
 
-    /// Order-invariance: because MSBuild finalises properties before
-    /// evaluating any item, swapping a `<PropertyGroup>` past an
-    /// `<ItemGroup>` never changes the evaluated result. (Property-vs-
-    /// property and import-vs-property order DO matter and are exercised
-    /// elsewhere; this property is deliberately scoped to item-vs-property
-    /// placement.) Spans differ between the two layouts, so the assertion
-    /// compares the semantic content, not the raw structs.
+    /// [`check_property_group_placement`] over generated values, `nan` in any
+    /// casing among them.
     #[test]
     fn item_evaluation_is_invariant_under_property_group_placement(
         value in "[A-Za-z][A-Za-z0-9]{0,8}",
         use_condition in proptest::bool::ANY,
     ) {
-        let usage = if use_condition {
-            format!(
-                "<Compile Include=\"Cond.fs\" Condition=\"'$(P)' == '{value}'\" />"
-            )
-        } else {
-            "<Compile Include=\"$(P).fs\" />".to_string()
-        };
-        let before = parse(&build_ordering_fsproj(true, "P", &value, &usage));
-        let after = parse(&build_ordering_fsproj(false, "P", &value, &usage));
-        let includes = |p: &ParsedProject| -> Vec<PathBuf> {
-            p.items.iter().map(|i| i.include.clone()).collect()
-        };
-        proptest::prop_assert_eq!(includes(&before), includes(&after));
-        proptest::prop_assert_eq!(before.items_uncertain, after.items_uncertain);
-        proptest::prop_assert_eq!(
-            diag_kinds(&before.diagnostics),
-            diag_kinds(&after.diagnostics)
-        );
-        // And the property-first layout is the long-standing supported shape:
-        // it must actually produce the item.
-        proptest::prop_assert!(!before.items.is_empty());
+        if let Err(why) = check_property_group_placement(&value, use_condition) {
+            return Err(proptest::test_runner::TestCaseError::fail(why));
+        }
     }
 }
 
