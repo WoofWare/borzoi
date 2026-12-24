@@ -54,6 +54,11 @@ pub(super) struct FileFacts<'a> {
     /// The module headers and nested modules whose attributes may make F#
     /// reject a use of their contents ([`Self::rejecting_modules`]).
     rejecting_modules: HashSet<SyntaxNode>,
+    /// The file's `module rec`s and `namespace rec`s
+    /// ([`Self::in_recursive_container`]). A container's `rec` is found among
+    /// its children, which are also its declarations, so it is asked once per
+    /// container here, not once per binding.
+    recursive_containers: HashSet<SyntaxNode>,
     /// The trivia-trimmed span of each node a span was asked of
     /// ([`Self::node_span`]). A cache of a pure function of the tree, so
     /// shared access may fill it: borrowed only inside `node_span`.
@@ -92,6 +97,14 @@ impl<'a> FileFacts<'a> {
             sealed_project_types: HashMap::default(),
             rejected_defs: HashSet::default(),
             rejecting_modules: HashSet::default(),
+            recursive_containers: file
+                .syntax()
+                .descendants()
+                .filter(|node| {
+                    NestedModuleDecl::cast(node.clone()).is_some_and(|m| m.is_rec())
+                        || ModuleOrNamespace::cast(node.clone()).is_some_and(|m| m.is_rec())
+                })
+                .collect(),
             spans: RefCell::new(NodeSpans::default()),
         };
         facts.rejecting_modules = facts.rejecting_modules(file);
@@ -290,6 +303,16 @@ impl<'a> FileFacts<'a> {
         node.ancestors().any(|a| {
             a.kind() == SyntaxKind::MODULE_OR_NAMESPACE && self.rejecting_modules.contains(&a)
         })
+    }
+
+    /// Whether `node` is somewhere in a `module rec` or a `namespace rec`, whose
+    /// declarations FCS checks as one group, those of the modules nested in it
+    /// included.
+    pub(super) fn in_recursive_container(&self, node: &SyntaxNode) -> bool {
+        !self.recursive_containers.is_empty()
+            && node
+                .ancestors()
+                .any(|a| self.recursive_containers.contains(&a))
     }
 
     /// Every module header and nested module in `file` whose attributes may
