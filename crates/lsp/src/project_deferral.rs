@@ -1118,7 +1118,8 @@ fn render_framework_defines_unknown(cause: &FrameworkDefinesUnknown) -> String {
                 .to_string()
         }
         FrameworkDefinesUnknown::CompileOrder => {
-            "a build step may compile the project before the SDK adds its framework symbols"
+            "a build step may compile the project before the SDK adds its framework symbols, or \
+             change what they are"
                 .to_string()
         }
         FrameworkDefinesUnknown::Input { name } => format!(

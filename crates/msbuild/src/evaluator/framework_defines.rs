@@ -17,8 +17,8 @@
 //!   ([`TOUCHED`]). A property whose *name* is only worked out during the build
 //!   is not looked for: `Nerdbank.GitVersioning` sets its own that way, and a
 //!   package that set one of these so could make the answer wrong.
-//! - From SDK 9 on, no compile may start before those targets run
-//!   ([`super::target_order`]).
+//! - From SDK 9 on, no compile may start before those targets run, and nothing
+//!   but the first may start another of them ([`super::target_order`]).
 //! - The framework is `.NETCoreApp`, `.NETStandard` or `.NETFramework` at a
 //!   plain version, for no platform (`net8.0-windows`), and each value read is
 //!   one the walk vouches for.
@@ -35,7 +35,7 @@ use crate::document::attribute;
 use crate::{ForeignDefinitions, FrameworkDefinesUnknown};
 
 /// The targets that make up the computation, in the order of [`Texts`].
-const TARGETS: [&str; 6] = [
+pub(super) const TARGETS: [&str; 6] = [
     "GenerateTargetFrameworkDefineConstants",
     "GenerateTargetPlatformDefineConstants",
     "GenerateNETCompatibleDefineConstants",
@@ -254,11 +254,11 @@ impl State<'_> {
             let items = item_list_view(item_type, self)?;
             Some(items.into_iter().map(|item| item.identity).collect())
         };
-        let compiled_first = || {
+        let disturbed = || {
             self.target_order
-                .may_compile_before("AddImplicitDefineConstants", outside, reads)
+                .may_disturb("AddImplicitDefineConstants", outside, reads)
         };
-        added(&self.define_targets, outside, reads, list, compiled_first)
+        added(&self.define_targets, outside, reads, list, disturbed)
     }
 }
 
@@ -267,7 +267,7 @@ fn added(
     outside: [&ForeignDefinitions; 2],
     reads: &PropertyReads,
     list: impl Fn(&str) -> Option<Vec<String>>,
-    compiled_first: impl Fn() -> bool,
+    disturbed: impl Fn() -> bool,
 ) -> FrameworkDefines {
     if targets.last.iter().all(Option::is_none) {
         return FrameworkDefines::Added(Vec::new());
@@ -280,11 +280,9 @@ fn added(
         return FrameworkDefines::Doubted(Doubt::DefineTargetsUnread);
     };
     if let Some(name) = touched_outside(outside) {
-        return FrameworkDefines::Doubted(Doubt::DefineInputInTarget {
-            name: name.to_string(),
-        });
+        return FrameworkDefines::Doubted(Doubt::DefineInputInTarget { name });
     }
-    if graded.after_prepare_for_build && compiled_first() {
+    if graded.after_prepare_for_build && disturbed() {
         return FrameworkDefines::Unknown(FrameworkDefinesUnknown::CompileOrder);
     }
     match symbols(graded, reads, list) {
@@ -295,7 +293,7 @@ fn added(
 
 /// A name of the computation's that a document outside the SDK names where a
 /// build would act on it.
-fn touched_outside(outside: [&ForeignDefinitions; 2]) -> Option<&'static str> {
+fn touched_outside(outside: [&ForeignDefinitions; 2]) -> Option<String> {
     let any = |named: &dyn Fn(&ForeignDefinitions) -> bool| outside.iter().any(|of| named(of));
     TARGETS
         .into_iter()
@@ -310,6 +308,13 @@ fn touched_outside(outside: [&ForeignDefinitions; 2]) -> Option<&'static str> {
                     Touch::Nothing => false,
                 })
                 .map(|(name, _)| name)
+        })
+        .map(str::to_string)
+        // An escaped name may be any of them.
+        .or_else(|| {
+            outside
+                .iter()
+                .find_map(|of| of.escaped_build_time_property())
         })
 }
 
