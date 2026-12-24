@@ -34,7 +34,8 @@
 //! `dotnet build` runs it. A task that runs targets by other means (`Exec` of a
 //! `dotnet build`, or a task of a package's that asks the engine) is not seen,
 //! nor is what another project does that a target outside the SDK builds, which
-//! may build this one again.
+//! may build this one again (an accepted gap:
+//! [`ParsedProject::define_constants`](crate::ParsedProject::define_constants)).
 //!
 //! `target_order_diff` holds the answer to the symbols real builds compile with.
 

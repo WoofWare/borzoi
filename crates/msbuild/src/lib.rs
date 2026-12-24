@@ -1656,7 +1656,9 @@ impl ParsedProject {
     /// `--define:` in `OtherFlags`), so a symbol missing from a `Certain` list
     /// is not proof that the compiler leaves it undefined (#1250). Nor a write
     /// from a target of a property whose *name* the build works out
-    /// (`PropertyName="%(X.Identity)"`), which is not looked for.
+    /// (`PropertyName="%(X.Identity)"`), which is not looked for. Nor a build of
+    /// this project, before the SDK's targets add their symbols, by another
+    /// project that a target outside the SDK builds with an `MSBuild` task.
     ///
     /// `Unknown(Uncertain)` covers a write (or its gate), the project's or the
     /// SDK's, leaning on a value the walk cannot pin, content the walk did not

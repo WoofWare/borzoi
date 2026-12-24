@@ -105,10 +105,12 @@ closed domain:
   names and the list itself (`Mine;$(PrepareForBuildDependsOn)`).
 - It declines where the SDK's own targets may be given one of the define targets'
   items by a project reference (`OutputItemType="_ImplicitDefineConstant"`).
-- **Not claimed:** what another project does that a target outside the SDK builds
-  before the symbols are added. It may build this project again, and compile it
-  too soon. `Nerdbank.GitVersioning` builds one of its own there, so declining
-  this would decline every project that uses that package.
+- **Not claimed:** what another project does that a target outside the SDK builds,
+  with an `MSBuild` task of its own, before the symbols are added. The answer can
+  be wrong only if that other project then builds this one again, and so compiles
+  it too soon. The maintainer accepted this gap (2026-12-24).
+  `Nerdbank.GitVersioning` builds a project of its own there (which does not build
+  this one), so declining this would decline every project that uses that package.
 - **Not claimed:** a build started by a task other than MSBuild's own (`Exec` of
   a `dotnet build`, or a package's task that asks the engine for one). What a
   task's code does is not seen.

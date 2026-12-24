@@ -197,9 +197,11 @@ builds compile with. It does not interpret what a target outside the SDK says:
 a list there that is not literal names declines, as does one that names a target
 of the SDK's, and so must any new reading. The items the SDK's own targets make
 of a computed type (`ProjectReference`'s `OutputItemType`) come from
-`framework_defines::RELAYS`, which a test derives from each SDK's text. A property whose name the build works out
-is not looked for, an accepted gap (`ParsedProject::define_constants`'s
-documentation), so a review finding of that kind is closed.
+`framework_defines::RELAYS`, which a test derives from each SDK's text. Two gaps are
+accepted (`ParsedProject::define_constants`'s documentation), so a review finding
+of either kind is closed: a property whose name the build works out is not looked
+for, and nor is a build of this project by another one that a target outside the
+SDK builds with an `MSBuild` task.
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own
 test-only oracle, `tools/workload-oracle`, which loads each installed SDK's
 workload resolver by reflection (on that SDK's runtime, so SDK 11's
