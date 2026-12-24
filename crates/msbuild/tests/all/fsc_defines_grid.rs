@@ -291,6 +291,17 @@ fn write_cases() -> Vec<Case> {
              <DefineConstants>$(DefineConstants.TrimStart('T'))</DefineConstants></PropertyGroup>",
         ),
         ten(
+            "write: a symbol of the list replaced",
+            property!(
+                "DefineConstants",
+                "$(DefineConstants.Replace('TRACE', 'MINE'))"
+            ),
+        ),
+        ten(
+            "write: the list upper-cased",
+            property!("DefineConstants", "$(DefineConstants.ToUpperInvariant())"),
+        ),
+        ten(
             "write: escaped spaces around a symbol",
             property!("DefineConstants", "$(DefineConstants);%20MINE%20"),
         ),
@@ -347,6 +358,12 @@ fn switch_cases() -> Vec<Case> {
             property!("DisableImplicitConfigurationDefines", "True"),
         ),
         ten(
+            "switch: DisableImplicitConfigurationDefines, set where the list holds TRACE",
+            "<PropertyGroup><DisableImplicitConfigurationDefines \
+             Condition=\"$(DefineConstants.Contains('TRACE'))\">true\
+             </DisableImplicitConfigurationDefines></PropertyGroup>",
+        ),
+        ten(
             "switch: DisableDiagnosticTracing",
             property!("DisableDiagnosticTracing", "true"),
         ),
@@ -371,6 +388,16 @@ fn switch_cases() -> Vec<Case> {
              <DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>\
              </PropertyGroup>",
         ),
+        // The configuration's own symbol is the one taken out.
+        Case {
+            configuration: Some("Trace"),
+            ..ten(
+                "switch: DisableDiagnosticTracing in a configuration named Trace",
+                "<PropertyGroup><DisableDiagnosticTracing>true</DisableDiagnosticTracing>\
+                 <DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>\
+                 </PropertyGroup>",
+            )
+        },
     ]
 }
 

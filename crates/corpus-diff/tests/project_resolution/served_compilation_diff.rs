@@ -81,14 +81,14 @@ struct Fixture {
 const SDK_DEFINE: &str = "added by the SDK's targets at build time, which the evaluation \
                           the LSP serves does not run (#1250, docs/sdk-implicit-defines-plan.md)";
 
-const SDK_EVALUATION_DEFINE: &str = "set at evaluation by the SDK's props (TRACE) and its \
-                                     F# targets shim (DEBUG); the LSP's evaluation lacks it, \
-                                     undiagnosed (#1250, docs/sdk-implicit-defines-plan.md)";
+const SDK_EVALUATION_DEFINE: &str = "set at evaluation by the SDK's props, behind a gate on \
+                                     $(DefineConstants) the LSP's evaluation leaves undecided \
+                                     (#1250, docs/sdk-implicit-defines-plan.md)";
 
 /// The defines the SDK hands fsc for a Debug net10.0 build that the LSP does
 /// not serve.
 fn sdk_defines() -> Vec<(Difference, &'static str)> {
-    let evaluated = ["TRACE", "DEBUG"].into_iter().map(|d| {
+    let evaluated = ["TRACE"].into_iter().map(|d| {
         (
             Difference::DefineOnlyBuilt(d.to_string()),
             SDK_EVALUATION_DEFINE,

@@ -2030,8 +2030,8 @@ mod tests {
     }
 
     #[test]
-    fn trim_start_property_function_rejects_chained_call() {
-        let expr = "$(TargetFrameworkVersion.TrimStart('vV').Replace('.', '_'))";
+    fn trim_start_property_function_rejects_a_chain_into_an_unsupported_call() {
+        let expr = "$(TargetFrameworkVersion.TrimStart('vV').ToLowerInvariant())";
         let (out, issues) = substitute(expr, &map(&[("TargetFrameworkVersion", "v8.0")]));
         assert_eq!(out, expr);
         assert_eq!(

@@ -8,7 +8,8 @@ claim.
 The LSP parses a project's files under `{COMPILED}` and the evaluated
 `$(DefineConstants)`. The .NET SDK's build hands fsc more than that. For a
 plain net8.0 project with
-`<DefineConstants>$(DefineConstants);MINE</DefineConstants>`, on SDK 10.0.401:
+`<DefineConstants>$(DefineConstants);MINE</DefineConstants>`, on SDK 10.0.401,
+before the stages below:
 
 | | symbols |
 |---|---|
@@ -16,9 +17,10 @@ plain net8.0 project with
 | MSBuild's evaluation | `TRACE;MINE;DEBUG` |
 | what fsc is handed | those, then `NET`, `NET8_0`, `NETCOREAPP`, `NET5_0_OR_GREATER` to `NET8_0_OR_GREATER`, and `NETCOREAPP1_0_OR_GREATER` to `NETCOREAPP3_1_OR_GREATER` |
 
-So `#if DEBUG` and `#if NET8_0_OR_GREATER` are read as false in every SDK
-project, and the list is published as certain. The wrong branch is parsed,
-diagnosed and resolved. In the project corpus the only symbol any source file
+So `#if DEBUG` and `#if NET8_0_OR_GREATER` were read as false in every SDK
+project, and the list was published as certain. The wrong branch was parsed,
+diagnosed and resolved. Stage 2 corrected `DEBUG`. `TRACE` and the framework
+names are still missing. In the project corpus the only symbol any source file
 reads is `DEBUG`, in 10 files.
 
 The answer is to model the symbols. Withholding answers from the files that
@@ -48,23 +50,25 @@ upper-cased with `ToUpper()`, so in the build machine's culture.
 ## Why the evaluation lacks `TRACE` and `DEBUG`
 
 The walk enters the whole SDK chain and decides every import and gate in it.
-Two things stop it, found by turning each off alone:
+Two things stopped it, found by turning each off alone:
 
-- **`DEBUG`**: the evaluator implements neither `ToUpperInvariant` nor
+- **`DEBUG`**: the evaluator implemented neither `ToUpperInvariant` nor
   `Replace` (`eval_string_member`, `crates/msbuild/src/properties/expr.rs`).
+  Stage 2b implements both.
 - **`TRACE`**: the evaluator never takes an absent `$(DefineConstants)` for a
   fact (`undefined_read_is_exact_but_for_opacity`,
   `crates/msbuild/src/evaluator.rs`), so the `<Choose>` stays undecided and
   neither branch is written.
 
-With both turned off, the evaluated value is MSBuild's, `TRACE;MINE;DEBUG`.
+With both gone, the evaluated value is MSBuild's, `TRACE;MINE;DEBUG`.
 
 Behind them lie two traps, and a defect of its own:
 
 - A project that sets `DisableDiagnosticTracing` then gets a certain `TRACE`
   that fsc is not handed.
-- The verdict stays `Certain` when a write in the SDK's own files is refused,
-  so an SDK write the evaluator cannot read is a wrong answer, not a decline.
+- The verdict stayed `Certain` when a write in the SDK's own files was
+  refused, so an SDK write the evaluator could not read was a wrong answer, not
+  a decline. Stage 2b declines it, `TRACE`'s `<Choose>` aside.
 - `define_constants_from_escaped` trims each symbol after decoding it. For
   `%20MINE%20` fsc is handed ` MINE`, which is not the `MINE` we publish.
 
@@ -111,9 +115,9 @@ review found another way it differed from a real one.
 
 ## Stages
 
-1. **The grid.** `fsc_defines_grid` lands with today's answers pinned. Tests
+1. **The grid** (done). `fsc_defines_grid` lands with today's answers pinned. Tests
    only.
-2. **`DEBUG`**, in two parts, as an independent design review of a first
+2. **`DEBUG`** (done), in two parts, as an independent design review of a first
    attempt advised (2026-12-23). What the walk holds until stage 3 is MSBuild's
    list without the SDK's symbols, and only joining whole `;`-separated
    fragments keeps it so.
@@ -125,13 +129,15 @@ review found another way it differed from a real one.
    - **2b. `ToUpperInvariant` and `Replace`.** The evaluator implements the two
      methods, held to MSBuild by `property_expr_diff`. A `<PropertyGroup>`
      write of the list in the SDK's files whose gate or value is doubted makes
-     the list uncertain; before it lands, ordinary projects on SDK 8 and SDK 10
-     are shown to reach those writes undoubted. This is the first change after
+     the list uncertain. `fsc_defines_grid` shows that ordinary projects on
+     SDK 8 and SDK 10, and a multi-targeted one's inner builds, reach those
+     writes undoubted. `DisableDiagnosticTracing` declines, since the symbol it
+     takes out may be the configuration's. This is the first change after
      which `#if DEBUG` is read correctly in an ordinary project.
 3. **The evaluated list is MSBuild's.** An absent `$(DefineConstants)` is a
    fact where any other name's absence is, so 2a's rule goes, functions of the
    list are exact, and the generated sweep asserts equality.
-   `DisableDiagnosticTracing` declines. A symbol's escaped whitespace is kept
+   A symbol's escaped whitespace is kept
    as fsc is handed it, or declines. `sdk_injected_define_constants_extra`
    stops accepting `DEBUG` and `TRACE`.
 4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that

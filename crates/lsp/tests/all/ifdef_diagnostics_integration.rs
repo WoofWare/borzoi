@@ -111,6 +111,49 @@ fn dropping_define_exposes_dead_branch_diagnostic() {
     );
 }
 
+/// An ordinary SDK project, which writes no `DefineConstants`, is parsed from
+/// the branch a debug build compiles: the SDK derives `DEBUG` from the
+/// configuration, and the LSP evaluates under `Configuration=Debug`. The broken
+/// branch is silent when it is the one the compiler skips, and reported when it
+/// is the one it reads.
+#[test]
+fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
+    let tmp = TempDir::new().unwrap();
+    write(
+        &tmp.path().join("Sample.fsproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+         <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>\n\
+         <ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup>\n</Project>\n",
+    );
+    let file = tmp.path().join("Lib.fs");
+    let sources = [
+        ("DEBUG", false),
+        ("!DEBUG", true),
+        ("RELEASE", true),
+        ("!RELEASE", false),
+    ]
+    .map(|(condition, reads_the_broken_branch)| {
+        (
+            SOURCE_WITH_BAD_ELSE.replace("#if FOO", &format!("#if {condition}")),
+            reads_the_broken_branch,
+        )
+    });
+    write(&file, &sources[0].0);
+
+    let mut ws = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
+    let symbols = ws.symbols_for(&file);
+    for (source, reads_the_broken_branch) in &sources {
+        let diags = diagnostics_for(source, &symbols);
+        assert_eq!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("unterminated string")),
+            *reads_the_broken_branch,
+            "under {symbols:?}:\n{source}\n{diags:#?}"
+        );
+    }
+}
+
 #[test]
 fn sdk_supplied_define_constants_suppress_dead_branch_diagnostics() {
     // Stage 8b.1 end-to-end: an `<Sdk="...">` whose stubbed

@@ -146,14 +146,15 @@ fn sdk_chain_property_expressions_are_never_wrongly_committed() {
     // string logic carries no `cfg!(windows)` divergence), so 61→62 / 65→66.
     // Then #1009 (2026-11-20): `[MSBuild]::NormalizeDirectory` and version
     // arguments spliced from text commit, 66→68 on unix; the Windows floor,
-    // unmeasured, stays.
+    // unmeasured, stays. Then #1250 (2026-12-23): `ToUpperInvariant` and
+    // `Replace` commit, 68→70 on unix.
     // Raise it as stages land; never lower it without saying why — a drop means
     // the evaluator started declining something it used to model, which is a
     // capability regression even though it stays *sound*. The buckets printed
     // above say which functions to model, and that is where the coverage is:
     // no reserved-name seeding could move this count by more than 52, and the
     // names still unseeded are worth 4 (`sdk_chain_decline_attribution.rs`).
-    let floor = if cfg!(windows) { 62 } else { 68 };
+    let floor = if cfg!(windows) { 62 } else { 70 };
     assert!(
         exact >= floor,
         "SDK-chain expression coverage regressed: only {exact} of {total} \

@@ -886,7 +886,7 @@ pub struct ParsedProject {
     /// `true` if the evaluated [`Self::define_constants`] may diverge from
     /// MSBuild, for one of two reasons:
     ///
-    /// - a *user-authored* `<DefineConstants>` write (or the `<PropertyGroup>`
+    /// - a `<DefineConstants>` write (or the `<PropertyGroup>`
     ///   condition gating one) relied on a property we couldn't resolve (e.g. a
     ///   `'$(TargetFramework)' == …`-conditioned define in a multi-targeted
     ///   project);
@@ -903,31 +903,24 @@ pub struct ParsedProject {
     /// resolution) should refuse and fall back when this is set, since the
     /// wrong branches would otherwise be taken.
     ///
-    /// Uncertainty in a write *inside the SDK's own files* that the walk
-    /// entered is tolerated — we already don't model the framework defines
-    /// (`NET6_0`, …) the SDK injects in targets, so our `define_constants` is a
-    /// consistent (if framework-define-free) view rather than a
-    /// per-branch-corrupt one. A `$(DefineConstants)` append's own read is
-    /// that view too: undefined in it, unless the walk has hidden content
-    /// that may have written it. Only a read of the list as a whole
-    /// `;`-separated fragment is an append. Text beside the reference
-    /// (`$(DefineConstants)MINE`), or a function of the list, builds a symbol
-    /// out of the SDK's, which the view lacks, and doubts the list.
+    /// A write in an SDK's own files counts as a project's does: one whose gate
+    /// or value the walk cannot pin raises this, but for the write of `TRACE`
+    /// below. So the
+    /// configuration's symbol (`DEBUG`) is in the list, or the list is doubted.
+    /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
+    /// it as well.
     ///
-    /// **Accepted limitation — SDK-supplied defines are not modelled.** Because
-    /// we never run SDK targets, the standard SDK F# defines (`DEBUG`/`TRACE`,
-    /// set via `Choose`/property-function syntax in `Microsoft.FSharp.NetSdk.props`
-    /// / the FSharp targets shim, and the per-TFM `NET6_0`/`NETCOREAPP…` family)
-    /// are absent and **not** flagged here. This is the same incompleteness the
-    /// single-file resolution path already has — `#if DEBUG`/`#if NET6_0` resolve
-    /// to the branch taken when those symbols are *undefined*. Modelling them
-    /// would require replicating the SDK's per-config/per-TFM implicit-define
-    /// logic; flagging them would force single-file fallback for **every** SDK
-    /// project (they all set these), defeating cross-file resolution. We
-    /// deliberately accept the bounded divergence instead — it is consistent
-    /// across single-file and cross-file resolution. Only *user-authored*
-    /// define uncertainty (an unevaluable condition, an unsupported/`@()`/`%()`
-    /// value reference) and hidden content are flagged.
+    /// **Not in the list, and not flagged** (#1250,
+    /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
+    /// `<Choose>` the walk leaves undecided, and the framework's symbols
+    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add. Flagging them
+    /// would doubt every SDK project. So the list is MSBuild's without the
+    /// SDK's symbols, and a `$(DefineConstants)` append's own read is that view
+    /// too, unless the walk has hidden content that may have written it. Only a
+    /// read of the list as a whole `;`-separated fragment is an append. Text
+    /// beside the reference (`$(DefineConstants)MINE`), or a function of the
+    /// list, builds a symbol out of the SDK's, which the view lacks, and doubts
+    /// the list.
     pub(crate) define_constants_uncertain: bool,
     /// Concrete events that made [`Self::define_constants_uncertain`] true —
     /// the define-axis twin of [`Self::compile_item_uncertainties`], and the
@@ -1503,12 +1496,12 @@ impl ParsedProject {
     /// What `Certain` covers: the list the evaluation of the project's
     /// documents gives `$(DefineConstants)`, split on the escaped value's
     /// semicolons, globals and the environment included. **Not** the symbols
-    /// the SDK's targets add at build time (`DEBUG`, `TRACE`, the `NET6_0`
-    /// family), which the walk does not run and does not doubt the list for:
-    /// a symbol missing from a `Certain` list is not proof that the compiler
-    /// leaves it undefined. An uncertain write inside the SDK's own files is
-    /// tolerated on the same grounds. `Unknown` covers a user-authored write
-    /// (or its gate) leaning on a value the walk cannot pin, content the walk
+    /// the SDK's targets add at build time (the `NET6_0` family), which the
+    /// walk does not run, nor `TRACE`, which it leaves undecided; it does not
+    /// doubt the list for either, so a symbol missing from a `Certain` list is
+    /// not proof that the compiler leaves it undefined. `Unknown` covers a
+    /// write (or its gate), the project's or the SDK's, leaning on a value the
+    /// walk cannot pin, content the walk
     /// did not enter, and a project MSBuild may reject.
     pub fn define_constants(&self) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
         if self.define_constants_uncertain {

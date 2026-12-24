@@ -3410,6 +3410,8 @@ WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:91:9-91:37	makeSpaceForChildIfNecessary Value { is_function: true } def agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:92:12-92:13	t Parameter use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:92:29-92:30	t Parameter use agree-none
+WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:94:21-94:22	t Parameter use agree-none
+WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:94:37-94:38	t Parameter use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:96:17-96:23	newMax Value { is_function: false } def agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:96:37-96:38	t Parameter use agree-none
 WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj Expert.fs:97:17-97:24	realloc Value { is_function: false } def agree-none
@@ -12918,8 +12920,14 @@ WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fs
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:99:17-99:18	h Value { is_function: false } def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:99:21-99:29	hashNode Value { is_function: true } use agree-doc
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:99:30-99:34	node Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:20:16-20:21	trace Value { is_function: true } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:20:23-20:29	_msgFn Parameter def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:11:18-11:30	debugEnabled Value { is_function: false } def agree-doc
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:11-14:12	s PatternLocal def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:16-14:17	s PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:14:42-14:43	s PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:16:16-16:21	trace Value { is_function: true } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:16:23-16:28	msgFn Parameter def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:17:12-17:24	debugEnabled Value { is_function: false } use agree-doc
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:18:38-18:43	msgFn Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:101:17-101:43	sortedNodesWithTransitions Value { is_function: false } def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:102:17-102:22	nodes Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:103:35-103:36	n Parameter def agree-none
@@ -13030,6 +13038,8 @@ WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fs
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:175:42-175:53	nodeToState Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:175:55-175:64	childNode PatternLocal use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:17:19-17:23	node Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:181:28-181:38	childState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:181:41-181:56	root Value { is_function: false } cross-file-use agree-doc
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:184:25-184:29	data Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:184:31-184:35	slot Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:184:69-184:70	c PatternLocal use agree-none
@@ -13144,6 +13154,8 @@ WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fs
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:32:33-32:37	char Parameter def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:32:47-32:51	link Parameter def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:32:58-32:67	trieState Type use agree-doc
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:34:16-34:20	link Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:35:78-35:82	link Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:37:13-37:21	charBits Value { is_function: false } def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:37:39-37:43	char Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:38:13-38:21	linkBits Value { is_function: false } def agree-none
