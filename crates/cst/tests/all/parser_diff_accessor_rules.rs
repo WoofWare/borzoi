@@ -37,6 +37,8 @@ const HEADS: &[&str] = &[
     "static member private P",
     "static member P a",
     "static member P ()",
+    "member t.P private a",
+    "static member P private a",
     "static member P : int",
 ];
 
@@ -60,6 +62,10 @@ const GROUPS: &[&str] = &[
     " () a",
     " a b c",
     " a b c d",
+    " private a",
+    " private a b",
+    " a private b",
+    " a b private c",
 ];
 
 /// The groups the pairs of accessors are crossed over.

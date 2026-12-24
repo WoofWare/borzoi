@@ -1550,3 +1550,159 @@ proptest! {
         );
     }
 }
+
+/// A root SDK the walk did not enter imports its `Sdk.targets` after the
+/// document, and those targets may rewrite anything the document bound
+/// (MSBuild's `OutputPath` for `<Project Sdk="Microsoft.NET.Sdk">` with
+/// `<OutputPath>base</OutputPath>` reads `base/net8.0/`, #1048). So every
+/// property bound by the end of such a document is untrusted, however the
+/// SDK went unseen. A reserved name is no file's to rewrite.
+#[test]
+fn an_unseen_root_sdk_makes_the_documents_properties_untrusted() {
+    const BODY: &str = r#"<PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputPath>base</OutputPath></PropertyGroup>"#;
+    let tmp = TempDir::new().unwrap();
+    let attribute_form = format!(r#"<Project Sdk="Microsoft.NET.Sdk">{BODY}</Project>"#);
+    let element_form = format!(r#"<Project>{BODY}<Sdk Name="Microsoft.NET.Sdk" /></Project>"#);
+    let leading_element_form =
+        format!(r#"<Project><Sdk Name="Microsoft.NET.Sdk" />{BODY}</Project>"#);
+    write_at(
+        tmp.path(),
+        "inner.props",
+        &format!(r#"<Project Sdk="Inner.Sdk">{BODY}</Project>"#),
+    );
+    let imported_root = r#"<Project><Import Project="inner.props" /></Project>"#.to_string();
+    let locator = tmp.path().join("locator");
+    write_at(&locator, "Sdk.props", "<Project/>");
+
+    type Evaluate<'a> = Box<dyn Fn(&Path) -> ParsedProject + 'a>;
+    let no_resolver: Evaluate<'_> = Box::new(parse_file);
+    let failing: Evaluate<'_> =
+        Box::new(|path| parse_file_with_sdk(path, |_| Err(SdkResolveError::NotFound)));
+    let roots: Evaluate<'_> = Box::new(|path| {
+        parse_file_with_sdk_resolution(path, |_| Ok(SdkResolution::Roots(vec![locator.clone()])))
+    });
+    let pure: Evaluate<'_> = Box::new(|path| {
+        crate::parse_fsproj(
+            &crate::ProjectFile::buffer(path, host_fs::read_to_string(path).unwrap())
+                .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("well-formed XML parses")
+    });
+    let cases: [(&str, &str, &Evaluate<'_>); 9] = [
+        ("attribute, no resolver", &attribute_form, &no_resolver),
+        ("attribute, resolver error", &attribute_form, &failing),
+        ("attribute, roots resolution", &attribute_form, &roots),
+        ("attribute, pure walk", &attribute_form, &pure),
+        ("trailing element", &element_form, &no_resolver),
+        ("leading element", &leading_element_form, &failing),
+        ("element, pure walk", &element_form, &pure),
+        ("imported root, no resolver", &imported_root, &no_resolver),
+        ("imported root, resolver error", &imported_root, &failing),
+    ];
+    for (index, (label, source, evaluate)) in cases.into_iter().enumerate() {
+        let project_path = write_at(tmp.path(), &format!("Demo{index}.fsproj"), source);
+        let result = evaluate(&canon(&project_path));
+        for name in ["OutputPath", "TargetFramework"] {
+            assert!(
+                result.property(name).untrusted_cause().is_some(),
+                "{label}: {name} is bound before an unseen Sdk.targets: {:?}",
+                result.property(name)
+            );
+        }
+        assert!(
+            result.property("MSBuildProjectName").is_exact(),
+            "{label}: a reserved name is no file's to rewrite: {:?}",
+            result.property("MSBuildProjectName")
+        );
+    }
+}
+
+/// The control for [`an_unseen_root_sdk_makes_the_documents_properties_untrusted`]:
+/// a root SDK the walk entered keeps the values its body binds.
+#[test]
+fn a_resolved_root_sdk_keeps_the_documents_properties() {
+    let tmp = TempDir::new().unwrap();
+    let (root, props, targets) =
+        write_synthetic_sdk(tmp.path(), "MySdk", "<Project/>", "<Project/>");
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        r#"<Project Sdk="MySdk"><PropertyGroup><OutputPath>base</OutputPath></PropertyGroup></Project>"#,
+    );
+    let result = parse_file_with_sdk(&project_path, |name| {
+        if name == "MySdk" {
+            Ok(SdkPaths {
+                root: root.clone(),
+                props: props.clone(),
+                targets: targets.clone(),
+            })
+        } else {
+            Err(SdkResolveError::NotFound)
+        }
+    });
+    assert_eq!(
+        result.property("OutputPath"),
+        PropertyRead::Value("base".to_string())
+    );
+}
+
+/// A top-level `<Sdk>` element beside a root SDK the walk enters: the
+/// element's unseen `Sdk.targets` runs after that SDK's, and may rewrite what
+/// it writes. The walk enters that SDK's `Sdk.targets` after its latch for
+/// the element, and an import after hidden content binds nothing trusted (the
+/// hidden content may have imported the file already), in the attribute
+/// form, the explicit form the walk hoists, and an imported root alike.
+#[test]
+fn an_sdk_element_beside_a_resolvable_root_sdk_leaves_its_values_untrusted() {
+    let tmp = TempDir::new().unwrap();
+    let (root, props, targets) = write_synthetic_sdk(
+        tmp.path(),
+        "MySdk",
+        "<Project/>",
+        "<Project><PropertyGroup><OutputPath>x</OutputPath></PropertyGroup></Project>",
+    );
+    write_at(
+        tmp.path(),
+        "inner.props",
+        r#"<Project Sdk="MySdk"><Sdk Name="Microsoft.NET.Sdk" /></Project>"#,
+    );
+    let cases = [
+        (
+            "attribute",
+            r#"<Project Sdk="MySdk"><Sdk Name="Microsoft.NET.Sdk" /></Project>"#,
+        ),
+        (
+            "explicit form",
+            r#"<Project>
+  <Import Project="Sdk.props" Sdk="MySdk" />
+  <Sdk Name="Microsoft.NET.Sdk" />
+  <Import Project="Sdk.targets" Sdk="MySdk" />
+</Project>"#,
+        ),
+        (
+            "imported root",
+            r#"<Project><Import Project="inner.props" /></Project>"#,
+        ),
+    ];
+    for (index, (label, source)) in cases.into_iter().enumerate() {
+        let project_path = write_at(tmp.path(), &format!("Element{index}.fsproj"), source);
+        let result = parse_file_with_sdk(&project_path, |name| {
+            if name == "MySdk" {
+                Ok(SdkPaths {
+                    root: root.clone(),
+                    props: props.clone(),
+                    targets: targets.clone(),
+                })
+            } else {
+                Err(SdkResolveError::NotFound)
+            }
+        });
+        assert!(
+            !result.property("OutputPath").is_exact(),
+            "{label}: the unseen Sdk.targets runs after MySdk's: {:?}",
+            result.property("OutputPath")
+        );
+    }
+}

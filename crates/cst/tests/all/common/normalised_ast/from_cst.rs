@@ -50,6 +50,17 @@ fn cst_access(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess>
         .map(|t| cst_access_from_token(&t))
 }
 
+/// A property accessor's *own* access (`with private get () = …`): the
+/// `ACCESS_TOK` before its `get` or `set`. One after it is an argument's
+/// ([`NormalisedPat::Access`]).
+fn cst_accessor_access(node: &borzoi_cst::syntax::SyntaxNode) -> Option<NormalisedAccess> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .take_while(|t| !matches!(t.kind(), SyntaxKind::GET_TOK | SyntaxKind::SET_TOK))
+        .find(|t| t.kind() == SyntaxKind::ACCESS_TOK)
+        .map(|t| cst_access_from_token(&t))
+}
+
 /// The type definition's *own* before-name access (`type internal Foo`): the
 /// `ACCESS_TOK` that precedes the name's `LONG_IDENT`. A `TYPE_DEFN` can also
 /// carry an after-name `ACCESS_TOK` (`type C private = …`, which FCS *discards*
@@ -1440,7 +1451,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 let body = annotated_body(body, return_type.as_ref());
                 NormalisedAccessor {
                     attributes,
-                    access: cst_access(a.syntax()).or(member_access),
+                    access: cst_accessor_access(a.syntax()).or(member_access),
                     args,
                     return_type,
                     body,
@@ -1839,7 +1850,7 @@ fn normalise_binding(
     // Normalise in source order before the pattern/RHS so an attribute argument
     // lambda consumes the shared `_argN` counter exactly where FCS parses it.
     let attributes = normalise_attribute_lists(b.attributes(), counter);
-    let pat = normalise_pat(&pat, counter);
+    let pat = normalise_pat(&pat, counter).without_access();
     // The RHS is absent only on a recovered (parser-bailed) binding — e.g.
     // `let x =` with nothing after the `=`, which our parser recovers as a
     // `BINDING` with no `Expr` child (a zero-width `ERROR` placeholder). FCS
@@ -1962,7 +1973,31 @@ fn normalise_attribute(a: &Attribute, counter: &mut u32) -> NormalisedAttribute 
     }
 }
 
+/// A pattern, with the access modifier written before it if it is a name or a
+/// path: a sibling token, as FCS's `access pathOp` is part of the pattern and
+/// our tree's is not. Before any other pattern the modifier is something
+/// else's, such as a primary constructor's before its parameters.
 fn normalise_pat(p: &Pat, counter: &mut u32) -> NormalisedPat {
+    let pat = normalise_pat_alone(p, counter);
+    if !matches!(p, Pat::Named(_) | Pat::LongIdent(_)) {
+        return pat;
+    }
+    let mut before = p.syntax().prev_sibling_or_token();
+    while let Some(b) = &before
+        && b.kind().is_trivia()
+    {
+        before = b.prev_sibling_or_token();
+    }
+    match before.and_then(|b| b.into_token()) {
+        Some(t) if t.kind() == SyntaxKind::ACCESS_TOK => NormalisedPat::Access {
+            access: cst_access_from_token(&t),
+            pat: Box::new(pat),
+        },
+        _ => pat,
+    }
+}
+
+fn normalise_pat_alone(p: &Pat, counter: &mut u32) -> NormalisedPat {
     match p {
         Pat::Named(n) => NormalisedPat::Named(normalise_named_pat(n)),
         Pat::LongIdent(l) => normalise_long_ident_pat(l, counter),
@@ -2964,6 +2999,8 @@ fn classify_simple_pat(
         // `Attrib` surviving only on the elided `SynSimplePat.Attrib`.
         NormalisedPat::Attrib { pat, .. } => classify_simple_pat(pat, counter),
         NormalisedPat::Paren(inner) => classify_simple_pat(inner, counter),
+        // The `Named` arm reads no accessibility.
+        NormalisedPat::Access { pat, .. } if matches!(**pat, NormalisedPat::Named(_)) => None,
         NormalisedPat::Named(_) => None,
         // `?x` — FCS's `SimplePatOfPat` maps `SynPat.OptionalVal(v, _)` directly
         // to `SynSimplePat.Id(v, …, isOptArg=true, _)` with *no* generated match
@@ -2977,7 +3014,7 @@ fn classify_simple_pat(
         // (a capitalised `LongIdent`, etc.) falls to the generic catch-all,
         // which claims an `_argN` slot. The whole `As` rides into the clause
         // pattern unchanged in both arms (the LHS is not separately lowered).
-        NormalisedPat::As { rhs, .. } => match rhs.as_ref() {
+        NormalisedPat::As { rhs, .. } => match rhs.under_access() {
             NormalisedPat::Named(name) => Some((NormalisedExpr::Ident(name.clone()), pat.clone())),
             _ => {
                 *counter += 1;

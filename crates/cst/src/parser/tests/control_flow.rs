@@ -244,6 +244,41 @@ fn record_copy_update_via_accessors() {
     assert_eq!(r.fields().count(), 1, "one updated field");
 }
 
+/// A copy-and-update whose source is itself a brace expression
+/// (`{ { r with A = 1 } with A = 2 }`): the source is a `{ … }` `appExpr`
+/// directly followed by the outer brace's own `with`, so the outer brace is
+/// a copy-and-update and its source the inner copy-and-update record.
+#[test]
+fn record_copy_update_of_braced_record() {
+    use crate::syntax::{AstNode, Expr, ModuleDecl};
+    let source = "{ { r with A = 1 } with A = 2 }\n";
+    let parse = parse(source);
+    assert!(parse.errors.is_empty(), "errors: {:?}", parse.errors);
+    assert_lossless(source, &parse);
+
+    let file = crate::syntax::ImplFile::cast(parse.root.clone()).expect("ImplFile");
+    let module = file.modules().next().expect("module");
+    let ModuleDecl::Expr(expr_decl) = module.decls().next().expect("decl") else {
+        panic!("expected Expr decl");
+    };
+    let Expr::Record(outer) = expr_decl.expr().expect("expr") else {
+        panic!("expected RecordExpr, got {:?}", expr_decl.expr());
+    };
+    let Some(Expr::Record(inner)) = outer.copy_source() else {
+        panic!(
+            "copy source is the braced record, got {:?}",
+            outer.copy_source()
+        );
+    };
+    assert!(
+        matches!(inner.copy_source(), Some(Expr::Ident(_))),
+        "inner copy source is `r`, got {:?}",
+        inner.copy_source(),
+    );
+    assert_eq!(inner.fields().count(), 1, "inner: one updated field");
+    assert_eq!(outer.fields().count(), 1, "outer: one updated field");
+}
+
 /// A *repeated* field separator inside a record expression is invalid. FCS's
 /// `seps_block` is a single separator group, so `{ F = 1; ; G = 2 }` and the
 /// trailing `{ F = 1;; }` are parse errors (`ParseHadErrors: true`, verified

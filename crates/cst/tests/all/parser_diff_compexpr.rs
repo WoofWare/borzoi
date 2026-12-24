@@ -2,7 +2,10 @@
 //! expressions (bare CEs, `yield`/`return`/`yield!`/`return!`, `do!`). Split
 //! out of the former monolithic `parser_diff.rs`.
 
-use crate::common::{assert_asts_match, assert_asts_match_allow_errors};
+use crate::common::{
+    assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_at_langversion,
+};
+use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::parse;
 
 // ============================================================================
@@ -688,6 +691,46 @@ fn diff_ast_record_copy_update_app_source_nested_ident_brace() {
 #[test]
 fn diff_ast_record_copy_update_app_source_nested_seq_arg() {
     assert_asts_match("let r = { f (seq { x }) with F = 1 }\n");
+}
+
+/// Copy sources that are themselves brace expressions, with nothing before the
+/// inner `{` (WoofWare/borzoi#1775): a copy-and-update (`{ { rv with A = 1 }
+/// with A = 2 }`) and a field-list record (`{ { A = 1; C = 2 } with A = 2 }`).
+/// A `{ … }` is an `atomicExpr`, so FCS's `recdExprCore: appExpr WITH …`
+/// admits it, at every language version.
+const BRACE_COPY_SOURCES: &str = "type R = { A: int; mutable C: int }\n\
+     let rv = { A = 1; C = 2 }\n\
+     let a = { { rv with A = 1 } with A = 2 }\n\
+     let b = { { A = 1; C = 2 } with A = 2 }\n";
+
+#[test]
+fn diff_ast_record_copy_update_brace_source() {
+    assert_asts_match(BRACE_COPY_SOURCES);
+}
+
+#[test]
+fn diff_ast_record_copy_update_brace_source_every_version() {
+    for (lang, text) in [
+        (LanguageVersion::V5_0, "5.0"),
+        (LanguageVersion::V7_0, "7.0"),
+        (LanguageVersion::V11_0, "11.0"),
+    ] {
+        assert_asts_match_at_langversion(BRACE_COPY_SOURCES, lang, text);
+    }
+}
+
+/// Guards for a brace-headed body with no `with` after its first `appExpr`:
+/// a computation expression whose first statement is a brace expression,
+/// alone, sequenced, applied, or as an infix operand.
+#[test]
+fn diff_ast_brace_headed_computation_bodies() {
+    assert_asts_match("let x = seq { { a } }\n");
+    assert_asts_match("let x = seq { { a }; b }\n");
+    assert_asts_match("let x = seq { { A = 1 } }\n");
+    assert_asts_match("let x = seq { { r with A = 1 }; b }\n");
+    assert_asts_match("let x = seq { { a } b }\n");
+    assert_asts_match("let x = seq { { a } + b }\n");
+    assert_asts_match("let x =\n    seq {\n        { a }\n        b\n    }\n");
 }
 
 /// A computation-expression body whose first statement is an `appExpr` extended

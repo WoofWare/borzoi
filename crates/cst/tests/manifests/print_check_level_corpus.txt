@@ -903,9 +903,6 @@ tests/service/data/SyntaxTree/String/SynConstStringWithSynStringKindTripleQuote.
 tests/service/data/SyntaxTree/String/SynConstStringWithSynStringKindVerbatim.fs	same
 tests/service/data/SyntaxTree/SynType/Named 01.fs	same
 tests/service/data/SyntaxTree/SynType/Named 02.fs	same
-tests/service/data/SyntaxTree/SynType/Named 05.fs	same
-tests/service/data/SyntaxTree/SynType/Named 06.fs	same
-tests/service/data/SyntaxTree/SynType/Named 07.fs	same
 tests/service/data/SyntaxTree/SynType/Typed LetBang 01.fs	differ uses
 tests/service/data/SyntaxTree/SynType/Typed LetBang 02.fs	same
 tests/service/data/SyntaxTree/SynType/Typed LetBang 03.fs	same

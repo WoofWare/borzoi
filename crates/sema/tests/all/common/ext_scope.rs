@@ -248,7 +248,22 @@ pub fn check_files(
             unsound.push(format!("{path} was not inferred"));
             continue;
         };
-        let census = file.incompleteness();
+        // Inference walks no binding of a recursive module, so it counts none.
+        // An entry there, even an empty one, is a binding it walked.
+        let recursive = source.starts_with("module rec ");
+        if recursive && !file.incompleteness().is_empty() {
+            unsound.push(format!(
+                "{path}: inference walked a recursive module: census {:?}",
+                file.incompleteness()
+            ));
+            continue;
+        }
+        let unwalked = vec![Vec::new(); mine.len()];
+        let census = if recursive {
+            &unwalked
+        } else {
+            file.incompleteness()
+        };
         if census.len() < mine.len() {
             unsound.push(format!(
                 "{path}: {} census entries for {} calls",

@@ -140,7 +140,8 @@ impl<'a> Gen<'a> {
         // binding's constraints can flow back to a binder, so a literal RHS is
         // *not* isolated and its type may be retargeted. Defer the whole group
         // (D5); its binders get no typed variable, so uses of them stay Deferred.
-        if let_decl.is_rec() {
+        // A recursive module or namespace is one such group, whatever it nests.
+        if let_decl.is_rec() || self.facts.in_recursive_container(let_decl.syntax()) {
             return;
         }
         // A binding that may carry `[<EntryPoint>]` is not typed at all
