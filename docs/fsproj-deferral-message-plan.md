@@ -134,7 +134,7 @@ Capabilities reported (each has a live consumer that declines today):
 
 | capability | trigger | consumer that declines |
 | --- | --- | --- |
-| `ProjectFold` | evaluation failed, `items_uncertain`, `define_constants_uncertain`, or any `FoldRefusal` (unreadable Compile item, parser panic, F# 8 shape straddle, unexpected parse root) | `semantic::build_parses` → single-file fallback |
+| `ProjectFold` | evaluation failed, `items_uncertain`, a discarded inner build, or any `FoldRefusal` (a file whose `#if`s ask about a symbol `define_constants_uncertain` leaves undecided, unreadable Compile item, parser panic, F# 8 shape straddle, unexpected parse root) | `semantic::build_parses` → single-file fallback |
 | `ProjectReferenceEdges` | `project_references_uncertain` **or** `not_an_inner_build` | `workspace::references_suppressed` → `ProjectNode::references_uncertain` → edges dropped from the `AssemblyEnv` |
 
 `package_references_uncertain` is **not** reported: it has no consumer in

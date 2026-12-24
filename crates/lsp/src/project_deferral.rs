@@ -253,8 +253,8 @@ pub enum DeferredCapability {
     ///
     /// Declined by `semantic::build_parses` when the project failed to
     /// evaluate, when the Compile set may diverge from MSBuild
-    /// (`items_uncertain`), or when the `#if` symbol set may
-    /// (`define_constants_uncertain`) — under the wrong symbols we would fold
+    /// (`items_uncertain`), or when a file's `#if`s ask about a symbol the
+    /// served defines leave undecided: under the wrong symbols we would fold
     /// the wrong branches and export the wrong bindings.
     ProjectFold,
     /// The inter-project reference edges. Without them, types defined in a
@@ -463,6 +463,10 @@ pub enum FoldRefusal {
         file: PathBuf,
         cause: LangVersionDoubt,
     },
+    /// A Compile item's `#if` directives ask about `names`, which the project's
+    /// served defines leave undecided, so which branch the build compiles is
+    /// not known. [`deferrals`] adds why the defines are not.
+    UndecidedSymbols { file: PathBuf, names: Vec<String> },
     /// A Compile item parsed to a root node that is neither an implementation
     /// nor a signature file — an internal invariant break, like a panic.
     UnexpectedParseRoot { file: PathBuf },
@@ -493,6 +497,11 @@ impl FoldRefusal {
                 "{} parses differently either side of the F# 8 indentation rule, and {}",
                 file.display(),
                 lang_version_doubt_phrase(cause)
+            )),
+            FoldRefusal::UndecidedSymbols { file, names } => Some(format!(
+                "{}'s `#if` directives read {}, which the build may define or not",
+                file.display(),
+                names.join(", ")
             )),
             FoldRefusal::UnexpectedParseRoot { file } => Some(format!(
                 "the Compile item {} parsed to something borzoi didn't expect (a bug)",
@@ -647,9 +656,10 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
     };
 
     if fold_declined_on_evaluation {
-        // Both axes feed the same decline, so they share one explanation. The
-        // condition uncertainties come first: they name the gated Compile item,
-        // which is the most actionable thing we can say.
+        // The condition uncertainties come first: they name the gated Compile
+        // item, which is the most actionable thing we can say. The define
+        // causes decline nothing here on their own, but they are why a file's
+        // `#if` symbols may be wrong too.
         //
         // The outer-build cause leads when present, because in that case the
         // evaluator records *nothing*: `workspace::discarded_inner_build` raises
@@ -679,11 +689,16 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
     } {
         // The evaluation was fine but the fold still refused, on a fact only
         // reading the sources could reveal. Same lost capability, so the same
-        // deferral — the user does not care which stage declined.
+        // deferral — the user does not care which stage declined. A file that
+        // asks about an undecided symbol was refused for the defines' causes.
+        let why = match fold {
+            FoldOutcome::Refused(FoldRefusal::UndecidedSymbols { .. }) => define_causes,
+            _ => &[],
+        };
         out.push(Deferral::new(
             DeferredCapability::ProjectFold,
             DeclineStage::Fold,
-            [cause],
+            std::iter::once(cause).chain(why.iter().map(render_define_cause)),
         ));
     }
 
@@ -940,6 +955,11 @@ pub fn fold_verdict_known_for(record: &[Deferral], stated: &[Deferral]) -> bool 
 /// of [`deferrals`] so that a project which declines here always has a message,
 /// and vice versa.
 ///
+/// Defines the evaluator doubts do not decline here: they cost only a project
+/// with a file that asks about an undecided symbol, which the fold finds
+/// ([`FoldRefusal::UndecidedSymbols`]). A discarded inner build does decline,
+/// since its Compile list is no build's either.
+///
 /// A `false` here is not "the fold will succeed": the fold has later exits of
 /// its own, which it reports as a [`FoldRefusal`] and which [`deferrals`] folds
 /// into the same capability.
@@ -948,7 +968,13 @@ pub fn evaluation_declines_project_fold(eval: ProjectEvaluation<'_>) -> bool {
         ProjectEvaluation::Failed => true,
         ProjectEvaluation::Evaluated {
             parsed, defines, ..
-        } => parsed.items_uncertain || matches!(defines, Verdict::Unknown(_)),
+        } => {
+            parsed.items_uncertain
+                || matches!(
+                    defines,
+                    Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
+                )
+        }
     }
 }
 

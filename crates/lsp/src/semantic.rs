@@ -36,19 +36,19 @@ use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
     resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
 };
-use crate::project_deferral::{FoldOutcome, FoldRefusal, ProjectEvaluation};
+use crate::project_deferral::{FoldOutcome, FoldRefusal};
 use crate::project_graph::{NodeTfm, ProjectGraph, ProjectKind};
 use crate::restore::{RestoreOutcome, restore_to_scratch_assemblies};
 use crate::sdk_discovery::{HostLauncher, SdkDiscoveryEnv};
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
 use crate::workspace::{
-    CacheChecks, EnvChecks, EvaluationId, ProjectsGeneration, ServedTfm, Workspace,
+    CacheChecks, DecidedSymbols, EnvChecks, EvaluationId, FileSymbols, ProjectsGeneration,
+    ServedTfm, Workspace,
 };
 use crate::xml_doc::inherit::{Expansion, expand};
 use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::lookup::{DocLookup, DocSources};
-use borzoi_verdict::Verdict;
 
 #[cfg(test)]
 mod build_points;
@@ -2585,8 +2585,10 @@ struct ParseInputs {
     /// The Compile items (`CompileBefore`, `Compile`, `CompileAfter`), in
     /// the order the evaluation lists them: the fold's order.
     items: Vec<PathBuf>,
-    /// The `#if` symbols every item is parsed under.
-    symbols: HashSet<String>,
+    /// The `#if` symbols every item is parsed under, and which names they
+    /// decide of the build's: an item whose parse asks about another refuses
+    /// the fold ([`FoldRefusal::UndecidedSymbols`]).
+    symbols: FileSymbols,
     /// The language version every item is parsed at.
     lang: LanguageVersion,
     /// Why `lang` may not be the version the build checks at, if it may not:
@@ -2630,18 +2632,9 @@ impl ParseInputs {
         if crate::project_deferral::evaluation_declines_project_fold(evaluation) {
             return Err(FoldRefusal::ProjectEvaluation);
         }
-        // The fold parses under the served build's defines, as the gate above
-        // accepted them: `{COMPILED}` (a `<Compile>` item is compiled, never a
-        // script) and the `Certain` verdict's own list.
-        let ProjectEvaluation::Evaluated {
-            defines: Verdict::Certain(defines),
-            ..
-        } = evaluation
-        else {
-            return Err(FoldRefusal::ProjectEvaluation);
-        };
-        let mut symbols = crate::workspace::implicit_symbols(false);
-        symbols.extend(defines.iter().cloned());
+        // The fold parses under what the served defines verdict decides, as the
+        // single-file paths do.
+        let symbols = workspace.file_symbols_for_project(project);
         let selection = workspace.lang_version_selection(project);
         let lang = selection.version;
         let compiler_floor = workspace.compiler_floor_for_project(project);
@@ -2659,15 +2652,14 @@ impl ParseInputs {
         // When it's set we refuse and let handlers fall back to single-file
         // resolution rather than feed sema a misleading Compile order.
         //
-        // `define_constants_uncertain` is the second axis sema needs: each file is
-        // parsed under the project's `$(DefineConstants)` `#if` symbols, so if those
-        // are unreliable (a user define gated on an unresolved property — e.g. a
-        // multi-targeted `'$(TargetFramework)' == …` condition) we'd fold files
-        // under the wrong branches and export the wrong bindings. Refuse there too.
-        //
-        // Both are asked through `crate::project_deferral::evaluation_declines_project_fold`
+        // It is asked through `crate::project_deferral::evaluation_declines_project_fold`
         // above, so that the refusal and the editor message the user gets for it are
         // the same decision.
+        //
+        // The `#if` symbols are the second axis sema needs, gated per file in
+        // `build_parses`: under a symbol the build may define or not, a file that
+        // asks about it folds a guessed branch and exports the wrong bindings.
+        // A file that asks about none has one parse whatever the build defines.
         // `LangVersion` provenance is the third axis, gated per *source shape*
         // below rather than here: the language version shapes the token stream
         // (the lex-filter's `relaxWhitespace2` pops at the F# 6 boundary and its
@@ -2716,6 +2708,28 @@ impl ParseInputs {
     }
 }
 
+/// The refusal of `file`, whose parse is `parse`, where it asked about an `#if`
+/// symbol that `decided` leaves undecided: the build may read another branch.
+fn undecided_symbols(
+    file: &Path,
+    parse: Option<&borzoi_cst::parser::Parse>,
+    decided: &DecidedSymbols,
+) -> Option<FoldRefusal> {
+    let queried = parse.map(|parse| &parse.preprocessor.queried_symbols);
+    if decided.decides(queried) {
+        return None;
+    }
+    Some(FoldRefusal::UndecidedSymbols {
+        file: file.to_path_buf(),
+        names: queried
+            .into_iter()
+            .flatten()
+            .filter(|name| !decided.names(name))
+            .cloned()
+            .collect(),
+    })
+}
+
 /// Build the compile-ordered parses for a fresh cache miss from what the
 /// evaluation gives them (`inputs`) and the texts `docs` holds. Pure
 /// (modulo disk reads for files not in `docs`).
@@ -2734,7 +2748,7 @@ fn build_parses(
     let _span = tracing::info_span!("build_parses", project = %project.display()).entered();
     let ParseInputs {
         items: includes,
-        symbols,
+        symbols: FileSymbols { symbols, decided },
         lang,
         lang_version_untrust,
         compiler_floor,
@@ -2809,6 +2823,10 @@ fn build_parses(
                 })
         }) {
             let (source_file, recovery, source) = hit;
+            // The variant may be another project's, whose verdict decides more.
+            if let Some(refusal) = undecided_symbols(&include, source.parse(), decided) {
+                return Ok(Err(refusal));
+            }
             files.push(source_file);
             paths.push(include);
             texts.push(text);
@@ -2828,6 +2846,19 @@ fn build_parses(
             );
             return Ok(Err(FoldRefusal::ParserPanic { file: include }));
         };
+        // Asked of the parse at `lang` alone, where that is a guess too: the
+        // gate below refuses the file unless it has the same tree at every
+        // version the build may check at, and a tree holds the directives that
+        // ask.
+        if let Some(refusal) = undecided_symbols(&include, Some(parse), decided) {
+            tracing::info!(
+                project = %project.display(),
+                file = %include.display(),
+                "refusing project parses: this file asks about an `#if` symbol the build may \
+                 define or not"
+            );
+            return Ok(Err(refusal));
+        }
         // The intersection gate promised above: this file MAY parse to a
         // differently shaped tree at another language version (a decision the
         // lex-filter makes differently across the F# 6 `relaxWhitespace2` or
@@ -6832,7 +6863,7 @@ mod tests {
 
     /// End to end (fsproj 3.3c): a multi-targeted project with a
     /// `$(TargetFramework)`-gated define folds — before 3.3c the gate flipped
-    /// `define_constants_uncertain` and `parses_for_project` refused the whole
+    /// `define_constants_uncertain`, and `parses_for_project` refused the whole
     /// project, dropping it to single-file fallback.
     #[test]
     fn multi_target_project_folds_under_first_declared_tfm() {

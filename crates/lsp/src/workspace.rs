@@ -136,9 +136,17 @@ impl DecidedSymbols {
     pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::Only(decided) => {
-                queried.is_some_and(|queried| queried.iter().all(|name| decided.contains(name)))
+            DecidedSymbols::Only(_) => {
+                queried.is_some_and(|queried| queried.iter().all(|name| self.names(name)))
             }
+        }
+    }
+
+    /// Whether this decides `name`.
+    pub fn names(&self, name: &str) -> bool {
+        match self {
+            DecidedSymbols::Every => true,
+            DecidedSymbols::Only(decided) => decided.contains(name),
         }
     }
 }
@@ -2079,8 +2087,9 @@ impl Workspace {
     ///
     /// Coherence with the parses survives observably: any parse input that
     /// leans on the untrusted `TargetFramework` has already flipped its own
-    /// uncertainty flag (`define_constants_uncertain` / `items_uncertain`),
-    /// refusing the fold outright.
+    /// uncertainty flag: `items_uncertain` refuses the fold outright, and
+    /// `define_constants_uncertain` refuses it where a file asks about a symbol
+    /// that leaves undecided, so a fold has the same parses either way.
     pub fn served_tfm_for_project(&mut self, project_path: &Path) -> ServedTfm {
         let caller_owns_tfm = caller_owns_target_framework(&self.extra_build_properties);
         match self.evaluated(project_path) {
@@ -2353,8 +2362,8 @@ impl Workspace {
     /// Used by the single-file paths, which parse under the implicit symbols
     /// alone where the verdict is unknown, and answer only for a parse that
     /// asked about no name the verdict leaves undecided
-    /// ([`Self::file_symbols_for_project`]). The project fold parses under the
-    /// served build's verdict instead (`semantic::ParseInputs::of`).
+    /// ([`Self::file_symbols_for_project`]), as the project fold does
+    /// (`semantic::ParseInputs::of`).
     pub fn symbols_for_project(&mut self, project_path: &Path) -> HashSet<String> {
         self.file_symbols_for_project(project_path).symbols
     }
@@ -4909,7 +4918,8 @@ mod tests {
     /// env's no-TFM fallback selects (the E5 incoherence the accessor's
     /// decline exists to prevent). Without the seed, the gated define reads
     /// the *unpinned* pass-1 `TargetFramework` and flips
-    /// `define_constants_uncertain`, refusing the fold outright.
+    /// `define_constants_uncertain`, refusing the fold where a file asks about
+    /// a symbol that leaves undecided.
     #[test]
     fn untrusted_empty_singular_does_not_seed_first_declared_parses() {
         let tmp = TempDir::new().unwrap();
@@ -5237,9 +5247,8 @@ mod tests {
     ///
     /// The assertion is on the flags rather than on `symbols_for_project`,
     /// because the flags are the operative control: `parses_for_project`
-    /// refuses the whole fold on `items_uncertain ||
-    /// define_constants_uncertain` (`semantic.rs`), degrading to single-file
-    /// analysis. `symbols_for_project` deliberately still reports the raw set —
+    /// refuses the whole fold on `items_uncertain` or a discarded inner build
+    /// (`semantic.rs`), degrading to single-file analysis. `symbols_for_project` deliberately still reports the raw set —
     /// that is the standing contract for every untrusted project, not something
     /// this shape changes.
     #[test]

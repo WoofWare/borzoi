@@ -420,11 +420,11 @@ mod properties {
                     .iter()
                     .any(|d| d.capability() == DeferredCapability::ProjectFold)
             );
-            // …and that predicate is exactly the flags the fold reads: the
-            // Compile items, the evaluator's defines, and a discarded pass.
+            // …and that predicate is exactly the flags the fold reads before
+            // any file: the Compile items and a discarded pass.
             prop_assert_eq!(
                 evaluation_declines_project_fold(eval),
-                arb.0.items_uncertain || arb.1.is_some() || arb.3 != ArbBuild::Inner
+                arb.0.items_uncertain || arb.3 != ArbBuild::Inner
             );
         }
 
@@ -613,10 +613,21 @@ fn an_imported_cause_says_so() {
     assert!(message.contains("in an imported file"), "{message}");
 }
 
-/// Uncertain `#if` symbols decline the fold just as an uncertain Compile set
-/// does, and must explain themselves through their own cause channel.
+/// The message for a project whose fold was refused because a file reads `FOO`,
+/// which the served defines leave undecided.
+fn message_for_undecided_foo(parsed: &ParsedProject, served: Served<'_>) -> String {
+    let refusal = FoldRefusal::UndecidedSymbols {
+        file: PathBuf::from("/w/A.fs"),
+        names: vec!["FOO".to_string()],
+    };
+    let ds = deferrals(evaluated_as(parsed, served), FoldOutcome::Refused(&refusal));
+    deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("a declined fold is reported")
+}
+
+/// Uncertain `#if` symbols decline nothing until a file reads one, and then
+/// the message names the file, the symbol and why it is not known.
 #[test]
-fn define_uncertainty_alone_declines_and_explains() {
+fn define_uncertainty_declines_and_explains_only_where_a_file_asks() {
     let parsed = certain_project();
     let causes = vec![DefineConstantsUncertaintyCause {
         kind: DefineConstantsUncertaintyCauseKind::Diagnostic(DiagnosticKind::UndefinedProperty {
@@ -629,12 +640,13 @@ fn define_uncertainty_alone_declines_and_explains() {
         defines: Some(&causes),
         ..Served::default()
     };
-    assert!(evaluation_declines_project_fold(evaluated_as(
-        &parsed, served
-    )));
-    let message = message_for_as(&parsed, served).expect("a declined fold is reported");
-    assert!(message.contains("#if"), "{message}");
-    assert!(message.contains("TargetFramework"), "{message}");
+    let eval = evaluated_as(&parsed, served);
+    assert!(!evaluation_declines_project_fold(eval));
+    assert!(deferrals(eval, FoldOutcome::Succeeded).is_empty());
+    let message = message_for_undecided_foo(&parsed, served);
+    for part in ["#if", "/w/A.fs", "FOO", "TargetFramework"] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
 }
 
 /// Content the evaluation could not see withdraws the `#if` symbols, and the
@@ -653,7 +665,7 @@ fn hidden_content_explains_a_define_withdrawal() {
         defines: Some(&causes),
         ..Served::default()
     };
-    let message = message_for_as(&parsed, served).expect("a declined fold is reported");
+    let message = message_for_undecided_foo(&parsed, served);
     assert!(message.contains("#if"), "{message}");
     assert!(message.contains("IsNullOrWhiteSpace"), "{message}");
 }
@@ -1595,7 +1607,7 @@ fn served_verdicts_decide_as_the_flags_did() {
                 );
                 assert_eq!(
                     evaluation_declines_project_fold(eval),
-                    parsed.items_uncertain || defines_uncertain,
+                    parsed.items_uncertain || discarded,
                     "{case}"
                 );
                 let ProjectEvaluation::Evaluated { defines, .. } = eval else {
