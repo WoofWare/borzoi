@@ -542,3 +542,32 @@ namespace Demo.AttrAlias
 type ExtAttribute = System.Runtime.CompilerServices.ExtensionAttribute
 type ExtChainAttribute = ExtAttribute
 type EpAttribute = Microsoft.FSharp.Core.EntryPointAttribute
+
+// Read by tests/all/hidden_case_toggle.rs: each names a thing after a hidden
+// case of the auto-open fixture's namespace of the same path.
+namespace Demo.HiddenCase.AcrossClass
+
+type HcName(x: int) =
+    member _.X = x
+    static member Length = 1
+
+namespace Demo.HiddenCase.AcrossModule
+
+module HcName =
+    let Length = "module"
+
+namespace Demo.HiddenCase.AcrossValue
+
+[<AutoOpen>]
+module Values =
+    let HcName = "value"
+
+namespace Demo.HiddenCase.AcrossRecogniser
+
+[<AutoOpen>]
+module Recognisers =
+    let (|HcName|) (k: int) (n: int) = k * n
+
+namespace Demo.HiddenCase.AcrossCase
+
+type HcPublic = HcName of int | HcSpare
