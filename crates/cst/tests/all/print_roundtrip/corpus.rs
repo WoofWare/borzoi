@@ -271,7 +271,7 @@ fn every_generated_tree_round_trips() {
 /// constructs share a reason.
 #[test]
 fn a_dropped_type_definition_is_counted_under_its_construct() {
-    let table: [(&str, &[&str]); 35] = [
+    let table: [(&str, &[&str]); 36] = [
         ("type extension: no members", &["type T with\n    end\n"]),
         (
             "type extension: access",
@@ -362,7 +362,14 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
         ),
         (
             "type member: interface implementation",
-            &["type T =\n    { X : int }\n    interface I with\n        member _.A = 1\n"],
+            &[
+                "type T =\n    abstract A : int\n    interface I with\n        member _.A = 1\n",
+                "type T with\n    interface I with\n        member _.A = 1\n",
+            ],
+        ),
+        (
+            "interface implementation: static member",
+            &["type T =\n    { X : int }\n    interface I with\n        static member A = 1\n"],
         ),
         (
             "type member: property with accessors",

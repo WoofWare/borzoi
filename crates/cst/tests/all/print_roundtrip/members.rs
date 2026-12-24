@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{ImplFile, ModuleDecl, ParamGroup};
+use borzoi_print::tree::{ImplFile, Member, ModuleDecl, ParamGroup, TypeMember};
 use borzoi_print::version::{
     DefaultVersion, LanguageFeature, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0,
     V9_0, V10_0, V11_0, Version,
@@ -40,7 +40,7 @@ use borzoi_print::version::{
 use super::check::check_text_errors;
 use super::check_level::{Check, Clean, Currency, SourceKind, check, compare};
 use super::head::Reading::{Declined, Kept};
-use super::head::{Part, Reading, hold};
+use super::head::{Part, Reading, hold, printings_check};
 use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict};
 use super::names::operators;
 use super::{fcs_record_at, round_trips};
@@ -265,15 +265,18 @@ fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
             .as_slice()
             .iter()
             .flat_map(|d| d.repr().members())
+            .flat_map(|m| match m {
+                TypeMember::Member(m) => vec![m.defn()],
+                TypeMember::Interface(i) => i.members.iter().map(|m| &m.member).collect(),
+            })
             .collect(),
-        ModuleDecl::Extension(e) => e.members().iter().collect(),
+        ModuleDecl::Extension(e) => e.members().iter().map(Member::defn).collect(),
         _ => Vec::new(),
     });
     let [member] = members.collect::<Vec<_>>()[..] else {
         panic!("not one member: {tree:?}")
     };
     member
-        .defn()
         .params
         .groups()
         .iter()
@@ -500,42 +503,40 @@ fn argument_spellings() -> Vec<String> {
     spellings
 }
 
-/// The type or extension `host` opens, whose members, opened by `kind` as
-/// [`KINDS`]' are, take each of `arguments`, in turn, and give `body`.
-fn members_taking<'a>(
-    host: &str,
-    kind: &str,
-    arguments: impl IntoIterator<Item = &'a String>,
-    body: &str,
-) -> String {
-    let mut text = host.to_owned();
-    for (i, argument) in arguments.into_iter().enumerate() {
-        text += &format!("    {kind}M{i} ({argument}) = {body}\n");
+/// A file of the type or extension `host` opens, whose members, opened by
+/// `kind` as [`KINDS`]' are, take each of the arguments it is given, in turn,
+/// and give `body`.
+fn members_taking(host: &str, kind: &str, body: &str) -> impl Fn(&[&String]) -> String + Sync {
+    move |arguments| {
+        let mut text = host.to_owned();
+        for (i, argument) in arguments.iter().enumerate() {
+            text += &format!("    {kind}M{i} ({argument}) = {body}\n");
+        }
+        text
     }
-    text
 }
 
 #[test]
 fn a_static_members_argument_keeps_its_parentheses_or_is_declined() {
-    reads_aliases(&arguments_kept(RECORD, STATIC, "1"));
+    reads_aliases(&arguments_kept(members_taking(RECORD, STATIC, "1")));
 }
 
 /// [`a_static_members_argument_keeps_its_parentheses_or_is_declined`], of an
 /// instance member's.
 #[test]
 fn an_instance_members_argument_keeps_its_parentheses_or_is_declined() {
-    reads_aliases(&arguments_kept(RECORD, INSTANCE, "1"));
+    reads_aliases(&arguments_kept(members_taking(RECORD, INSTANCE, "1")));
 }
 
 /// The same of an extension's, which F# compiles to functions.
 #[test]
 fn an_extensions_static_members_argument_keeps_its_parentheses_or_is_declined() {
-    reads_aliases(&arguments_kept(FOREIGN, STATIC, "1"));
+    reads_aliases(&arguments_kept(members_taking(FOREIGN, STATIC, "1")));
 }
 
 #[test]
 fn an_extensions_instance_members_argument_keeps_its_parentheses_or_is_declined() {
-    reads_aliases(&arguments_kept(FOREIGN, INSTANCE, "1"));
+    reads_aliases(&arguments_kept(members_taking(FOREIGN, INSTANCE, "1")));
 }
 
 /// The same of a member whose instance has a name the arguments bind, and whose
@@ -544,7 +545,7 @@ fn an_extensions_instance_members_argument_keeps_its_parentheses_or_is_declined(
 /// the printing as in the text.
 #[test]
 fn an_argument_may_shadow_the_instance() {
-    let kept = arguments_kept(RECORD, "member a.", "a");
+    let kept = arguments_kept(members_taking(RECORD, "member a.", "a"));
     let is_kept = |s: &str| kept.iter().any(|k| k == s);
     for s in ["_", "(a, b)", "Some a", "a as b"] {
         assert!(is_kept(s), "{s} is not kept");
@@ -554,17 +555,14 @@ fn an_argument_may_shadow_the_instance() {
     }
 }
 
-/// The arguments FCS accepts of a member of `host` opened by `kind` that gives
-/// `body`, but for the ones the lowering declines for an alias. Fails unless F#
-/// compiles each one's printing as it does the text, parameters' names
-/// included.
-fn arguments_kept(host: &str, kind: &str, body: &str) -> Vec<String> {
+/// The arguments FCS accepts of a member in `file`, a file of members that take
+/// the ones it is given, but for the ones the lowering declines for an alias.
+/// Fails unless F# compiles each one's printing as it does the text,
+/// parameters' names included.
+pub(super) fn arguments_kept(file: impl Fn(&[&String]) -> String + Sync) -> Vec<String> {
     let lang = DefaultVersion::LANGUAGE;
     let spellings = argument_spellings();
-    let texts: Vec<String> = spellings
-        .iter()
-        .map(|s| members_taking(host, kind, [s], body))
-        .collect();
+    let texts: Vec<String> = spellings.iter().map(|s| file(&[s])).collect();
     let accepted: Vec<usize> = check_text_errors(&texts, lang)
         .iter()
         .enumerate()
@@ -583,32 +581,12 @@ fn arguments_kept(host: &str, kind: &str, body: &str) -> Vec<String> {
         }
     }
     report(failures);
-    // Many members to a file, as a check costs far more than a member does;
-    // a file that differs is then taken member by member.
-    let files: Vec<&[&String]> = kept.chunks(40).collect();
-    let failures = par_map(files.len(), |i| {
-        let checks_as = |arguments: &[&String]| {
-            let text = members_taking(host, kind, arguments.iter().copied(), body);
-            printing_checks_as(&text, &clean(&text))
-        };
-        let Err(of_file) = checks_as(files[i]) else {
-            return Vec::new();
-        };
-        let mut alone: Vec<String> = files[i]
-            .iter()
-            .filter_map(|argument| checks_as(&[*argument]).err())
-            .collect();
-        if alone.is_empty() {
-            alone.push(of_file);
-        }
-        alone
-    });
-    report(failures.into_iter().flatten().collect());
+    report(printings_check(&kept, file));
     kept.into_iter().cloned().collect()
 }
 
 /// `kept` has the two readings of an alias, and not what neither is.
-fn reads_aliases(kept: &[String]) {
+pub(super) fn reads_aliases(kept: &[String]) {
     let is_kept = |s: &str| kept.iter().any(|k| k == s);
     for s in [
         "a as b",

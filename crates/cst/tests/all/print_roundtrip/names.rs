@@ -8,8 +8,9 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AbstractSlot, Const, ExceptionDefn, ForDirection, Member, MemberDefn, MemberParams, ModuleBody,
-    ParamGroup, RecordField, SelfId, Type, TypeExtension, TypeRepr, UnionCase, UnionField,
+    AbstractSlot, Const, ExceptionDefn, ForDirection, InstanceMember, InterfaceImpl, InterfaceType,
+    Member, MemberDefn, MemberParams, ModuleBody, ParamGroup, RecordField, SelfId, Type,
+    TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -323,11 +324,27 @@ fn member_positions(id: &Ident) -> ImplFile {
             return_type: Some(Type::Name(single(id))),
             body: name(id),
         };
-        let of_instance = Member::Instance {
+        let of_instance = InstanceMember {
             self_id: SelfId::Name(not_global.clone()),
             member: member.clone(),
         };
-        vec![Member::Static(member), of_instance]
+        (Member::Static(member), of_instance)
+    };
+    // The type's own, and those of an interface of the name.
+    let type_members = |params: MemberParams<_>| {
+        let (of_type, of_instance) = members(params);
+        let interface = TypeMember::Interface(InterfaceImpl {
+            interface: InterfaceType {
+                name: single(id),
+                args: vec![Type::Name(single(id))],
+            },
+            members: vec![of_instance.clone()],
+        });
+        vec![
+            TypeMember::Member(of_type),
+            TypeMember::Member(Member::Instance(of_instance)),
+            interface,
+        ]
     };
     let one = ParamGroup::Args(Vec1::new(Pat::Name(single(id)), Vec::new()));
     let method = MemberParams::new(vec![one]).expect("one parameter");
@@ -341,7 +358,7 @@ fn member_positions(id: &Ident) -> ImplFile {
             },
             Vec::new(),
         ),
-        members: members(method),
+        members: type_members(method),
     };
     let case = UnionCaseName::new(Ident::new("Own").expect("an identifier")).expect("a case");
     let union = TypeRepr::Union {
@@ -349,7 +366,7 @@ fn member_positions(id: &Ident) -> ImplFile {
             UnionCase::new(case, Vec::new()).expect("a case"),
             Vec::new(),
         ),
-        members: members(MemberParams::none()),
+        members: type_members(MemberParams::none()),
     };
     let slots = TypeRepr::Slots(Vec1::new(
         AbstractSlot {
@@ -361,8 +378,8 @@ fn member_positions(id: &Ident) -> ImplFile {
         Vec::new(),
     ));
     let extension = |name: LongIdent| {
-        let members = members(MemberParams::none());
-        let members = Vec1::from_vec(members).expect("two members");
+        let (of_type, of_instance) = members(MemberParams::none());
+        let members = Vec1::new(of_type, vec![Member::Instance(of_instance)]);
         ModuleDecl::Extension(
             TypeExtension::new(name, Vec::new(), members).expect("no type parameters"),
         )
