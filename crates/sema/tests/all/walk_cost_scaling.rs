@@ -108,6 +108,26 @@ const FLAT_FORMS: &[Shape] = &[
         "  let a = 0\n",
         "",
     ),
+    // One `and` group each: a walk that reads the whole declaration for every
+    // binding of it is quadratic.
+    flat(
+        "module_and_group",
+        "let rec z (x: int) = x\n",
+        "and a{i} (x: int) = x\n",
+        "",
+    ),
+    flat(
+        "local_and_group",
+        "let f () =\n  let rec z (x: int) = x\n",
+        "  and a{i} (x: int) = x\n",
+        "  0\n",
+    ),
+    flat(
+        "class_and_group",
+        "type C() =\n  let rec z (x: int) = x\n",
+        "  and a{i} (x: int) = x\n",
+        "  member _.P = 0\n",
+    ),
     flat("opens", "", "open System\n", ""),
     flat("records", "", "type R = { X: int }\n", ""),
     // Distinct names: a walk sets duplicate declarations aside, so identical
