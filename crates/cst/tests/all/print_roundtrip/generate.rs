@@ -806,6 +806,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 }),
             (b.clone(), ident()).prop_map(|(expr, field)| Expr::FieldGet { expr, field }),
             (b.clone(), b.clone()).prop_map(|(expr, index)| Expr::Index { expr, index }),
+            interface_impl(inner.clone()).prop_map(|object| Expr::Object(Box::new(object))),
             (
                 prop_oneof![
                     long_ident().prop_map(TypeAppHead::Name),
@@ -945,7 +946,7 @@ fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
 fn type_members<V: Version>() -> BoxedStrategy<Vec<TypeMember<V>>> {
     let one = prop_oneof![
         2 => member().prop_map(TypeMember::Member),
-        1 => interface_impl().prop_map(TypeMember::Interface),
+        1 => interface_impl(expr()).prop_map(TypeMember::Interface),
     ];
     prop_oneof![
         1 => Just(Vec::new()),
@@ -954,11 +955,11 @@ fn type_members<V: Version>() -> BoxedStrategy<Vec<TypeMember<V>>> {
     .boxed()
 }
 
-fn interface_impl<V: Version>() -> BoxedStrategy<InterfaceImpl<V>> {
+fn interface_impl<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<InterfaceImpl<V>> {
     (
         long_ident(),
         prop::collection::vec(ty(), 0..=2),
-        prop::collection::vec(instance_member(), 0..=2),
+        prop::collection::vec(instance_member(expr), 0..=2),
     )
         .prop_map(|(name, args, members)| InterfaceImpl {
             interface: InterfaceType { name, args },
@@ -969,31 +970,31 @@ fn interface_impl<V: Version>() -> BoxedStrategy<InterfaceImpl<V>> {
 
 fn member<V: Version>() -> BoxedStrategy<Member<V>> {
     prop_oneof![
-        member_defn().prop_map(Member::Static),
-        instance_member().prop_map(Member::Instance),
+        member_defn(expr()).prop_map(Member::Static),
+        instance_member(expr()).prop_map(Member::Instance),
     ]
     .boxed()
 }
 
-fn instance_member<V: Version>() -> BoxedStrategy<InstanceMember<V>> {
+fn instance_member<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<InstanceMember<V>> {
     // The lowering declines `global` there, quoted or not (#1641).
     let self_name = ident().prop_filter("`global`", |name| name.as_str() != "global");
     let mut self_ids = vec![self_name.prop_map(SelfId::Name).boxed()];
     if let Some(gate) = V::SingleUnderscorePattern::WITNESS {
         self_ids.push(Just(SelfId::Underscore(gate)).boxed());
     }
-    (proptest::strategy::Union::new(self_ids), member_defn())
+    (proptest::strategy::Union::new(self_ids), member_defn(expr))
         .prop_map(|(self_id, member)| InstanceMember { self_id, member })
         .boxed()
 }
 
-fn member_defn<V: Version>() -> BoxedStrategy<MemberDefn<V>> {
+fn member_defn<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<MemberDefn<V>> {
     (
-        attributes(expr()),
+        attributes(expr.clone()),
         ident(),
         member_params(),
         prop::option::of(ty()),
-        expr(),
+        expr,
     )
         .prop_map(|(attributes, name, params, return_type, body)| MemberDefn {
             attributes,

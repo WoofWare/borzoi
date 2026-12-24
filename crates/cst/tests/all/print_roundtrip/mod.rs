@@ -48,6 +48,7 @@ mod interfaces;
 mod lower;
 mod members;
 mod names;
+mod objects;
 mod prefix_operators;
 mod reach;
 mod record_fields;

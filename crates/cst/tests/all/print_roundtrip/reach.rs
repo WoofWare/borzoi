@@ -65,8 +65,8 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, InBuilder,
-    LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
-    NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
+    InstanceMember, LetBindings, ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody,
+    ModuleDecl, NestedModule, Pat, Range, RecDecls, Stmt, StmtExpr, Type, TypeAppHead, TypeRepr,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -414,6 +414,15 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
             expr_nodes(expr, f);
             expr_nodes(index, f);
         }
+        Expr::Object(object) => {
+            for InstanceMember { member, .. } in &object.members {
+                attributes_nodes(&member.attributes, f);
+                for group in member.params.groups() {
+                    group.args().iter().for_each(|p| pat_nodes(p, f));
+                }
+                expr_nodes(&member.body, f);
+            }
+        }
         Expr::Cons { head, tail } => {
             expr_nodes(head, f);
             expr_nodes(tail, f);
@@ -677,6 +686,7 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
         | Expr::TryWith { .. }
         | Expr::For { .. }
         | Expr::ForEach { .. }
+        | Expr::Object(_)
         | Expr::Computation { .. } => false,
     }
 }

@@ -194,6 +194,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/Com
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/MinMaxValuesInLoop01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/MinMaxValuesInLoop02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/NonClassWorkflow01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ObjectExpressions/GenericTypeAnnotations01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionAsTopLevelLet01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionWithinTopLevelLet01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionsDefinedOutsideQuery01.fs	same
@@ -374,6 +375,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_Incompl
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_RedundantPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_RedundantPattern02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/tuples01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/tuples02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern04.fs	same
@@ -762,6 +764,7 @@ tests/fsharp/core/fileorder/libfile1.fs	same
 tests/fsharp/core/fsi-reload/a1.fs	same
 tests/fsharp/core/fsi-reload/b1.fs	same
 tests/fsharp/core/large/lists/LargeList-500.fs	same
+tests/fsharp/core/letrec-mutrec/test.fs	same
 tests/fsharp/core/load-script/1.fsx	same
 tests/fsharp/core/load-script/FlagCheck.fs	same
 tests/fsharp/core/load-script/FlagCheck.fsx	same
@@ -1027,3 +1030,4 @@ vsintegration/ProjectTemplates/ConsoleProject/Template/Program.fs	same
 vsintegration/src/FSharp.Editor/Common/Constants.fs	differ warnings(-FS3520)
 vsintegration/src/FSharp.Editor/Completion/PathCompletionUtilities.fs	same
 vsintegration/src/FSharp.LanguageService/LanguageServiceConstants.fs	differ warnings(-FS3520)
+vsintegration/tests/FSharp.Editor.IntegrationTests/TestData/Debugging/SequencePointIssues.fs	same

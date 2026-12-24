@@ -86,6 +86,11 @@ every small argument, with parentheses at any position, of a member of each of a
 of slots, as F# reads its grouping against the slot's; a list of programs, to the
 check-level comparison and to the checker at every version; and which two interfaces
 one type may implement, which F# 5.0 widened, to the checker on each side of it.
+An object expression (`tree::Expr::Object`) is one interface implemented so, with each
+member on a line of its own, as F# separates two by layout alone and refuses an
+attribute on one that follows the `with`. One of a class, of several interfaces, or
+with a binding for a member is declined. `print_roundtrip::objects` holds it to FCS as
+`interfaces` holds a type's, with what may stand before and after it.
 An abstract slot's arguments are grouped too (`tree::AbstractSlot`), by the
 parentheses in its type, and the tree checks neither its name nor its types, as
 F# reports what it refuses of either. `print_roundtrip::slots` holds a type of

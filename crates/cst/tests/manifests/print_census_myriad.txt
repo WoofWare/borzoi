@@ -4,4 +4,4 @@
 abstract slot: named, optional or attributed parameter	4
 expr: a parenthesised unit argument	6
 expr: index range	26
-expr: object expression	19
+expr: new	19

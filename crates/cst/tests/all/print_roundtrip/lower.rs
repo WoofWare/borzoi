@@ -628,9 +628,16 @@ fn type_member<V: Version>(m: &NormalisedMember) -> L<TypeMember<V>> {
     if members.as_ref().is_some_and(Vec::is_empty) {
         return decline("interface implementation: `with` and no members");
     }
-    let members = members.iter().flatten();
-    Ok(TypeMember::Interface(InterfaceImpl {
-        interface: match ty(interface_type)? {
+    interface_impl(interface_type, members.iter().flatten()).map(TypeMember::Interface)
+}
+
+/// `of` implemented by `members`.
+fn interface_impl<'a, V: Version>(
+    of: &NormalisedType,
+    members: impl Iterator<Item = &'a NormalisedMember>,
+) -> L<InterfaceImpl<V>> {
+    Ok(InterfaceImpl {
+        interface: match ty(of)? {
             Type::Name(name) => InterfaceType {
                 name,
                 args: Vec::new(),
@@ -647,7 +654,7 @@ fn type_member<V: Version>(m: &NormalisedMember) -> L<TypeMember<V>> {
                 Member::Static(_) => decline("interface implementation: static member"),
             })
             .collect::<L<_>>()?,
-    }))
+    })
 }
 
 /// A member of a type or an extension.
@@ -1268,6 +1275,24 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         } => members_of(receiver(e)?, long_dot_id)?,
         N::TypeApp { expr: e, type_args } => type_application(e, type_args)?,
         N::DotIndexedGet { object, index } => index_get(object, index)?,
+        N::ObjExpr {
+            ty: of,
+            arg,
+            bindings,
+            members,
+            extra_impls,
+        } => {
+            if arg.is_some() {
+                return decline("object expression: of a class");
+            }
+            if !bindings.is_empty() {
+                return decline("object expression: a binding for a member");
+            }
+            if !extra_impls.is_empty() {
+                return decline("object expression: of several interfaces");
+            }
+            Expr::Object(Box::new(interface_impl(of, members.iter())?))
+        }
         N::IfThenElse {
             condition,
             then_branch,
@@ -2078,7 +2103,6 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
         N::IndexFromEnd { .. } => "expr: index from end",
         N::AddressOf { .. } => "expr: address of",
         N::New { .. } => "expr: new",
-        N::ObjExpr { .. } => "expr: object expression",
         N::InferredUpcast { .. } => "expr: upcast",
         N::InferredDowncast { .. } => "expr: downcast",
         N::Fixed { .. } => "expr: fixed",

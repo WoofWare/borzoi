@@ -14,7 +14,7 @@
 //! * Every expression is on one line, so the only columns the offside rule sees
 //!   are the starts of declaration lines. A construct that pushes an offside
 //!   context at its own column (`|`, `when`, `{ f =`, `[`) never has a second
-//!   line to be offside on. Two constructs break lines, in an expression too:
+//!   line to be offside on. Three constructs break lines, in an expression too:
 //!   `let rec … and …` (and `let! … and! …`), whose `and` F# accepts only at the
 //!   start of a line in its `let`'s column; and a computation expression's
 //!   body, whose statements F# separates only by layout, one per line in the
@@ -34,9 +34,9 @@ use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, Typar
 use crate::tree::{
     AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, InstanceMember,
-    InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberDefn, ModuleDecl,
-    NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, Stmt, Type, TypeAppHead, TypeDefn,
-    TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
+    InterfaceImpl, InterfaceType, LetBindings, ListBody, MatchClause, Member, MemberDefn,
+    ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, Stmt, Type,
+    TypeAppHead, TypeDefn, TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -416,10 +416,7 @@ impl Printer {
     /// of none has neither, as F# takes no `with end`.
     fn interface_impl<V: Version>(&mut self, i: &InterfaceImpl<V>, depth: usize) {
         self.out.push_str("interface ");
-        self.long_ident(&i.interface.name);
-        if !i.interface.args.is_empty() {
-            self.type_args(&i.interface.args);
-        }
+        self.interface_type(&i.interface);
         if i.members.is_empty() {
             return;
         }
@@ -431,6 +428,13 @@ impl Printer {
         }
         self.indent(depth);
         self.out.push_str("end");
+    }
+
+    fn interface_type(&mut self, i: &InterfaceType) {
+        self.long_ident(&i.name);
+        if !i.args.is_empty() {
+            self.type_args(&i.args);
+        }
     }
 
     /// A member from its name on.
@@ -610,6 +614,22 @@ impl Printer {
                 self.out.push_str(".[");
                 self.expr(index);
                 self.out.push(']');
+            }
+            // F# separates members only by layout, and refuses an attribute on
+            // one that follows `with` on its line, so each has a line of its
+            // own.
+            Expr::Object(object) => {
+                let column = self.column() + 4;
+                self.out.push_str("{ new ");
+                self.interface_type(&object.interface);
+                for (i, member) in object.members.iter().enumerate() {
+                    if i == 0 {
+                        self.out.push_str(" with");
+                    }
+                    self.newline_at(column);
+                    self.instance_member(member);
+                }
+                self.out.push_str(" }");
             }
             Expr::Set { target, value } => {
                 self.long_ident(target);
@@ -1451,6 +1471,7 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             LetBindings::NonRec(b) => all(&mut [b.body(), &**body].into_iter()),
             LetBindings::Rec(_) => false,
         },
+        Expr::Object(object) => object.members.is_empty(),
         Expr::Const(_)
         | Expr::Null
         | Expr::Name(_)
