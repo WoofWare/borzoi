@@ -1296,9 +1296,8 @@ fn module_extension_members_unknowable_when_signature_data_is() {
     );
 }
 
-/// The `Augmentation::Possible` path — the one the FCS matrix cannot reach, because
-/// it needs an image whose pickle does *not* decode (the projector's IL dot-name
-/// fallback).
+/// The `Augmentation::Possible` path of an image whose pickle does *not* decode
+/// (the projector's IL dot-name fallback), which the FCS matrix cannot reach.
 ///
 /// fsc mangles an augmentation's compiled name to `Type.Member`, but
 /// `[<CompiledName("A.B")>]` on an ordinary `let` produces the very same IL name —
