@@ -57,8 +57,18 @@ fn orphan_state(text: &str) -> (State, Uri) {
 }
 
 fn assert_argument_label_is_deferred(src: &str, binder: Position, label: Position, rhs: Position) {
-    let (mut state, uri) = orphan_state(src);
+    let (state, uri) = orphan_state(src);
+    assert_argument_label_is_deferred_in(state, uri, binder, label, rhs);
+}
 
+/// [`assert_argument_label_is_deferred`] over a buffer already in `state`.
+fn assert_argument_label_is_deferred_in(
+    mut state: State,
+    uri: Uri,
+    binder: Position,
+    label: Position,
+    rhs: Position,
+) {
     let locs = run(&mut state, &uri, binder.line, binder.character, true);
     assert_eq!(locs.len(), 2, "binder plus the argument's RHS: {locs:#?}");
     assert!(
@@ -272,12 +282,14 @@ fn equality_inside_an_infix_rhs_is_not_an_argument_label() {
 
 #[test]
 fn query_join_equality_is_not_an_argument_label() {
-    // An orphan document has no FSharp.Core to say what FSharp.Core's `query`
-    // is, and a name inside an expression over a builder whose custom
-    // operations are unknown declines; so the builder is the file's own,
-    // with none.
+    // A name inside an expression over a builder whose custom operations
+    // are unknown declines: an orphan document's env read nothing, so its
+    // builders' extensions are unknown, and the project's empty env has no
+    // FSharp.Core to say what FSharp.Core's `query` is. So the file is a
+    // project's with a complete, empty env, and the builder its own, with
+    // no operations.
     let src = "type Q() = member _.Yield(x: int) = x\nlet query = Q()\nlet xs = [1]\nlet a = 1\nlet b = 1\nlet result = query { for x in xs do join y in xs on (a = b); select x }\n";
-    let (mut state, uri) = orphan_state(src);
+    let (mut state, uri) = crate::common::complete_empty_project_state(src);
 
     let locs = run(&mut state, &uri, 3, 4, true);
     assert_eq!(
@@ -299,10 +311,15 @@ fn query_join_equality_is_not_an_argument_label() {
 
 #[test]
 fn query_join_direct_rhs_call_still_defers_argument_labels() {
-    // The builder is the file's own, with no custom operations
+    // The builder is the file's own, with no custom operations, in a
+    // project with a complete, empty env
     // (`query_join_equality_is_not_an_argument_label`).
-    assert_argument_label_is_deferred(
+    let (state, uri) = crate::common::complete_empty_project_state(
         "type Q() = member _.Yield(x: int) = x\nlet query = Q()\nlet x = 1\nlet result = query { join y in C.M(?x = x) }\n",
+    );
+    assert_argument_label_is_deferred_in(
+        state,
+        uri,
         Position {
             line: 2,
             character: 4,
@@ -755,4 +772,23 @@ fn an_unopened_files_byte_order_mark_moves_no_line_zero_reference() {
         "both uses on line 0 are found: {plain:?}"
     );
     assert_eq!(locations("\u{feff}"), plain);
+}
+
+/// A buffer analysed alone reads no reference, so a use of the file's own
+/// `sqrt` after an `open` that could rebind it is no reference to the
+/// file's `sqrt`: FCS binds FSharp.Core's there (#1600).
+#[test]
+fn an_orphans_own_name_after_an_open_has_no_references() {
+    let src = "let sqrt = 1\nopen Microsoft.FSharp.Core.Operators\nlet root = sqrt 4.0\n";
+    let (mut state, uri) = orphan_state(src);
+    assert_eq!(run(&mut state, &uri, 2, 12, true), Vec::new());
+}
+
+/// The near miss: with the `open` before the declaration, the use and the
+/// declaration are both references to the file's own `sqrt`.
+#[test]
+fn an_orphans_own_name_declared_after_the_open_has_its_references() {
+    let src = "open Microsoft.FSharp.Core.Operators\nlet sqrt = 1\nlet root = sqrt 4.0\n";
+    let (mut state, uri) = orphan_state(src);
+    assert_eq!(run(&mut state, &uri, 2, 12, true).len(), 2);
 }
