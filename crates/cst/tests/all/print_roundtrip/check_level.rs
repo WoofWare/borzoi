@@ -864,6 +864,48 @@ type C() =
         printing: Printing::Text("let f (None) = 1\n"),
         verdict: "differ uses definitions binders",
     },
+    // An abstract slot has a record as a member with a body does, whose
+    // parameters say how its signature groups them.
+    Pair {
+        name: "a slot's two arguments in parentheses, which make them one",
+        original: "type I =\n    abstract M : int * string -> int\n",
+        printing: Printing::Text("type I =\n    abstract M : (int * string) -> int\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a slot's second parameter in parentheses with its result",
+        original: "type I =\n    abstract M : int -> string -> int\n",
+        printing: Printing::Text("type I =\n    abstract M : int -> (string -> int)\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a slot's parameter renamed",
+        original: "type I =\n    abstract M : a: int -> int\n",
+        printing: Printing::Text("type I =\n    abstract M : b: int -> int\n"),
+        verdict: "differ uses definitions",
+    },
+    Pair {
+        name: "a class's slot whose arguments are in parentheses",
+        original: "[<AbstractClass>]\ntype C() =\n    abstract M : int * string -> int\n    abstract N : int\n    default _.N = 1\n",
+        printing: Printing::Text(
+            "[<AbstractClass>]\ntype C() =\n    abstract M : (int * string) -> int\n    abstract N : int\n    default _.N = 1\n",
+        ),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a delegate's arguments in parentheses",
+        original: "type D = delegate of int * string -> int\n",
+        printing: Printing::Text("type D = delegate of (int * string) -> int\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a slot's types, each in parentheses",
+        original: "type I =\n    abstract M : int * string -> int -> unit\n",
+        printing: Printing::Text(
+            "type I =\n    abstract M : (int) * (string) -> (int) -> (unit)\n",
+        ),
+        verdict: "same",
+    },
     // A list of type parameters that declares none is not the absence of one.
     Pair {
         name: "a function's empty list of type parameters removed",
