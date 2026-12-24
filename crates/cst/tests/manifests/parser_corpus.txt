@@ -41,6 +41,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBinding
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/E_Pathological03.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/E_Pathological05.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/E_Pathological06.fs	errors
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_DeclarePropertyTwice01.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/MethodsAndProperties/E_Properties02.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleAbbreviations/E_InvalidAbbrevName01.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleAbbreviations/E_InvalidAbbrevName02.fs	errors
@@ -68,6 +69,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExcepti
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/AsDeclarations/SanityCheck02.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/AutoProperties/E_IllegalName01.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertyInvalidGetter01.fs	errors
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/E_PropertyInvalidGetter02.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/E_NoNestedTypes.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/Misc/E_ZeroArity.fs	errors
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/E_ActivePatterns01.fs	errors
@@ -250,6 +252,7 @@ tests/fsharp/typecheck/sigs/neg104.fs	errors
 tests/fsharp/typecheck/sigs/neg114.fs	errors
 tests/fsharp/typecheck/sigs/neg115.fs	errors
 tests/fsharp/typecheck/sigs/neg135.fs	errors
+tests/fsharp/typecheck/sigs/neg19.fs	errors
 tests/fsharp/typecheck/sigs/neg25.fs	errors
 tests/fsharp/typecheck/sigs/neg27.fs	errors
 tests/fsharp/typecheck/sigs/neg27.fsi	errors
@@ -464,6 +467,7 @@ tests/service/data/SyntaxTree/Member/Field 10.fs	errors
 tests/service/data/SyntaxTree/Member/Field 11.fs	errors
 tests/service/data/SyntaxTree/Member/Field 12.fs	errors
 tests/service/data/SyntaxTree/Member/Field 13.fs	errors
+tests/service/data/SyntaxTree/Member/GetSetMember 01.fs	errors
 tests/service/data/SyntaxTree/Member/Implicit ctor - Missing type 01.fs	errors
 tests/service/data/SyntaxTree/Member/Implicit ctor - Missing type 02.fs	errors
 tests/service/data/SyntaxTree/Member/Implicit ctor - Pat - Tuple 02.fs	errors
