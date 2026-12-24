@@ -1506,12 +1506,12 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 is_static: ap.is_static(),
                 ty: ap.ty().map(|t| normalise_type(&t)),
                 prop_kind,
+                accessors: cst_with_accessors(ap.syntax()),
                 expr,
                 attributes,
                 // The *overall* access (`member val private X`), before the
-                // name — not a trailing `with private get` (which FCS homes on
-                // the per-accessor slot of the `SynValSigAccess`, leaving the
-                // overall access `None`).
+                // name — not a trailing `with private get`, which is the
+                // accessor's.
                 access: cst_access_before_name_ident(ap.syntax()),
             }
         }
@@ -1550,7 +1550,7 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 name,
                 typars: val_sig_typars(&vs),
                 is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
-                accessors: cst_slot_accessors(a.syntax()),
+                accessors: cst_with_accessors(a.syntax()),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1629,7 +1629,7 @@ fn normalise_member_sig(ms: &MemberSig) -> NormalisedMember {
         name,
         typars: val_sig_typars(&vs),
         is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
-        accessors: cst_slot_accessors(ms.syntax()),
+        accessors: cst_with_accessors(ms.syntax()),
         ty,
         leading_keyword,
         attributes,
@@ -1667,12 +1667,13 @@ fn has_token(node: &borzoi_cst::syntax::SyntaxNode, kind: SyntaxKind) -> bool {
         .any(|child| child.kind() == kind)
 }
 
-/// The accessors that the `with` clause of a slot, whose tokens the `slot`
-/// holds after its `VAL_SIG`, names, the getter first.
-fn cst_slot_accessors(slot: &borzoi_cst::syntax::SyntaxNode) -> Vec<NormalisedSlotAccessor> {
+/// The accessors that the `with` clause of `member`, a slot or an
+/// auto-property, names, the getter first. The clause's tokens are the
+/// member's own, after everything else in it.
+fn cst_with_accessors(member: &borzoi_cst::syntax::SyntaxNode) -> Vec<NormalisedWithAccessor> {
     let mut accessors = Vec::new();
     let mut access = None;
-    let clause = slot
+    let clause = member
         .children_with_tokens()
         .skip_while(|child| child.kind() != SyntaxKind::WITH_TOK);
     for child in clause {
@@ -1688,7 +1689,7 @@ fn cst_slot_accessors(slot: &borzoi_cst::syntax::SyntaxNode) -> Vec<NormalisedSl
             SyntaxKind::SET_TOK => true,
             _ => continue,
         };
-        accessors.push(NormalisedSlotAccessor {
+        accessors.push(NormalisedWithAccessor {
             is_setter,
             access: access.take(),
         });

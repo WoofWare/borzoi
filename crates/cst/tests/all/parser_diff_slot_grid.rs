@@ -4,10 +4,12 @@
 //!
 //! FCS holds all three as a `SynValSig`. Each part of one has a closed list of
 //! spellings here ([`PARTS`]), and the grid is every slot one or two spellings
-//! from a plain one, under each keyword that opens one. Our parser accepts a
-//! cell exactly where FCS does, and with its tree; and the trees of two cells
-//! of one keyword are equal exactly where [`Spelling::means`] says the two are
-//! one slot, so no part of it is one the comparison leaves out.
+//! from a plain one, under each keyword that opens one ([`OPENERS`]): FCS's
+//! `abstractMemberFlags` in either kind of file, and its `memberFlags` and
+//! `val` in a signature. Our parser accepts a cell exactly where FCS does, and
+//! with its tree; and the trees of two cells of one keyword are equal exactly
+//! where [`Spelling::means`] says the two are one slot, so no part of it is one
+//! the comparison leaves out.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -18,75 +20,55 @@ use tempfile::NamedTempFile;
 use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
 use crate::common::{fcs_ast_batch, fcs_parse_had_errors, par_map};
 
-/// What opens a slot, and the file it stands in.
-struct Opener {
+/// Where a slot stands.
+struct Home {
     is_signature: bool,
     before: &'static str,
-    /// A slot of the same kind, to stand after the cell's.
+    indent: &'static str,
+    /// Another slot, to stand after the cell's.
     next: &'static str,
 }
 
-const fn opener(is_signature: bool, before: &'static str, next: &'static str) -> Opener {
-    Opener {
-        is_signature,
-        before,
-        next,
-    }
-}
+/// A type in an implementation file.
+const IMPLEMENTATION: &Home = &Home {
+    is_signature: false,
+    before: "type I =\n",
+    indent: "    ",
+    next: "abstract Z : int",
+};
 
-const OPENERS: &[Opener] = &[
-    opener(false, "type I =\n    abstract", "    abstract Z : int\n"),
-    opener(
-        false,
-        "type I =\n    abstract member",
-        "    abstract Z : int\n",
-    ),
-    opener(
-        false,
-        "type I =\n    static abstract",
-        "    abstract Z : int\n",
-    ),
-    opener(
-        false,
-        "type I =\n    static abstract member",
-        "    abstract Z : int\n",
-    ),
-    opener(
-        true,
-        "module N\ntype I =\n    abstract",
-        "    abstract Z : int\n",
-    ),
-    opener(
-        true,
-        "module N\ntype I =\n    abstract member",
-        "    abstract Z : int\n",
-    ),
-    opener(
-        true,
-        "module N\ntype I =\n    static abstract member",
-        "    abstract Z : int\n",
-    ),
-    opener(
-        true,
-        "module N\ntype I =\n    member",
-        "    member Z : int\n",
-    ),
-    opener(
-        true,
-        "module N\ntype I =\n    static member",
-        "    member Z : int\n",
-    ),
-    opener(
-        true,
-        "module N\ntype I =\n    override",
-        "    member Z : int\n",
-    ),
-    opener(
-        true,
-        "module N\ntype I =\n    default",
-        "    member Z : int\n",
-    ),
-    opener(true, "module N\nval", "val z : int\n"),
+/// A type in a signature file.
+const SIGNATURE: &Home = &Home {
+    is_signature: true,
+    before: "module N\ntype I =\n",
+    indent: "    ",
+    next: "member Z : int",
+};
+
+/// A module in a signature file.
+const MODULE: &Home = &Home {
+    is_signature: true,
+    before: "module N\n",
+    indent: "",
+    next: "val z : int",
+};
+
+/// The keywords that open a slot, each where it does.
+const OPENERS: &[(&Home, &str)] = &[
+    (IMPLEMENTATION, "abstract"),
+    (IMPLEMENTATION, "abstract member"),
+    (IMPLEMENTATION, "static abstract"),
+    (IMPLEMENTATION, "static abstract member"),
+    (SIGNATURE, "abstract"),
+    (SIGNATURE, "abstract member"),
+    (SIGNATURE, "static abstract"),
+    (SIGNATURE, "static abstract member"),
+    (SIGNATURE, "static member"),
+    (SIGNATURE, "static"),
+    (SIGNATURE, "member"),
+    (SIGNATURE, "override"),
+    (SIGNATURE, "default"),
+    (MODULE, "val"),
 ];
 
 /// One spelling of a part.
@@ -105,9 +87,53 @@ const fn like(text: &'static str, means: &'static str) -> Spelling {
     Spelling { text, means }
 }
 
+/// A property's accessors, the plain spelling first.
+const ACCESSORS: &[Spelling] = &[
+    as_it_is(""),
+    as_it_is(" with get"),
+    as_it_is(" with set"),
+    as_it_is(" with get, set"),
+    like(" with set, get", " with get, set"),
+    like(" with ``get``", " with get"),
+    as_it_is(" with get, get"),
+    as_it_is(" with set, set"),
+    as_it_is(" with get, set, get"),
+    as_it_is(" with get and set"),
+    as_it_is(" with get,"),
+    as_it_is(" with private get"),
+    as_it_is(" with private set"),
+    as_it_is(" with internal set"),
+    as_it_is(" with get, private set"),
+    like(" with private set, get", " with get, private set"),
+    as_it_is(" with private get, set"),
+    as_it_is(" with private get, internal set"),
+    as_it_is(" with foo"),
+    as_it_is(" with get, foo"),
+    as_it_is(" with foo, set"),
+    as_it_is(" with (+)"),
+    as_it_is(" with get ()"),
+    as_it_is(" with inline get"),
+    as_it_is(" with"),
+];
+
+/// Stands in a spelling for a line break and the slot's own indentation.
+const LINE: char = '⏎';
+
 /// The parts of a slot in the order they are written, the plain spelling of
-/// each first.
+/// each first. The keyword stands after the first of them.
 const PARTS: &[&[Spelling]] = &[
+    // What stands before the keyword.
+    &[
+        as_it_is(""),
+        as_it_is("[<A>] "),
+        like("[<A>]⏎", "[<A>] "),
+        as_it_is("[<B>] "),
+        as_it_is("[<A; B>] "),
+        as_it_is("[<A>] [<B>] "),
+        as_it_is("private "),
+        as_it_is("[<A>] private "),
+        as_it_is("inline "),
+    ],
     // What stands between the keyword and the name.
     &[
         as_it_is(" "),
@@ -153,7 +179,10 @@ const PARTS: &[&[Spelling]] = &[
         like("<>", "< >"),
         as_it_is("<..>"),
         like("< .. >", "<..>"),
+        // `..>` is one token, an operator.
         as_it_is("<'a, ..>"),
+        as_it_is("<'a, .. >"),
+        as_it_is("<'b, .. >"),
         as_it_is("<'a,>"),
         as_it_is("<'a, .., 'b>"),
         as_it_is("<int>"),
@@ -177,34 +206,7 @@ const PARTS: &[&[Spelling]] = &[
         as_it_is(" :"),
         as_it_is(""),
     ],
-    // Its accessors.
-    &[
-        as_it_is(""),
-        as_it_is(" with get"),
-        as_it_is(" with set"),
-        as_it_is(" with get, set"),
-        like(" with set, get", " with get, set"),
-        like(" with ``get``", " with get"),
-        as_it_is(" with get, get"),
-        as_it_is(" with set, set"),
-        as_it_is(" with get, set, get"),
-        as_it_is(" with get and set"),
-        as_it_is(" with get,"),
-        as_it_is(" with private get"),
-        as_it_is(" with private set"),
-        as_it_is(" with internal set"),
-        as_it_is(" with get, private set"),
-        like(" with private set, get", " with get, private set"),
-        as_it_is(" with private get, set"),
-        as_it_is(" with private get, internal set"),
-        as_it_is(" with foo"),
-        as_it_is(" with get, foo"),
-        as_it_is(" with foo, set"),
-        as_it_is(" with (+)"),
-        as_it_is(" with get ()"),
-        as_it_is(" with inline get"),
-        as_it_is(" with"),
-    ],
+    ACCESSORS,
     // Its value.
     &[
         as_it_is(""),
@@ -216,14 +218,23 @@ const PARTS: &[&[Spelling]] = &[
 
 /// A slot: what opens it, and the spelling of each part.
 struct Cell {
-    opener: &'static Opener,
+    opener: &'static (&'static Home, &'static str),
     spellings: Vec<&'static Spelling>,
 }
 
 impl Cell {
     fn source(&self) -> String {
-        let slot: String = self.spellings.iter().map(|s| s.text).collect();
-        format!("{}{slot}\n{}", self.opener.before, self.opener.next)
+        let (home, keyword) = self.opener;
+        let Home {
+            before,
+            indent,
+            next,
+            ..
+        } = home;
+        let (first, rest) = self.spellings.split_first().expect("a slot has parts");
+        let first = first.text.replace(LINE, &format!("\n{indent}"));
+        let rest: String = rest.iter().map(|s| s.text).collect();
+        format!("{before}{indent}{first}{keyword}{rest}\n{indent}{next}\n")
     }
 
     fn means(&self) -> Vec<&'static str> {
@@ -276,6 +287,25 @@ fn grade(source: &str, is_signature: bool) -> (Option<NormalisedRoot>, Option<St
     (theirs, failure)
 }
 
+/// The texts of `read`, each beside what it means and FCS's tree of it, whose
+/// tree is one of another meaning's, or not its own meaning's.
+fn misread(read: &[(String, Vec<&str>, &NormalisedRoot)]) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut of_tree: BTreeMap<String, usize> = BTreeMap::new();
+    let mut of_meaning: BTreeMap<&[&str], usize> = BTreeMap::new();
+    for (i, (source, means, tree)) in read.iter().enumerate() {
+        let (first, first_means, _) = &read[*of_tree.entry(format!("{tree:?}")).or_insert(i)];
+        if first_means != means {
+            failures.push(format!("{source}reads as\n{first}"));
+        }
+        let (first, _, first_tree) = &read[*of_meaning.entry(means).or_insert(i)];
+        if first_tree != tree {
+            failures.push(format!("{source}reads unlike\n{first}"));
+        }
+    }
+    failures
+}
+
 #[test]
 fn diff_every_part_of_a_slot() {
     let slots = slots();
@@ -289,7 +319,7 @@ fn diff_every_part_of_a_slot() {
         })
         .collect();
     let graded = par_map(cells.len(), |i| {
-        grade(&cells[i].source(), cells[i].opener.is_signature)
+        grade(&cells[i].source(), cells[i].opener.0.is_signature)
     });
 
     let mut failures: Vec<String> = cells
@@ -299,28 +329,14 @@ fn diff_every_part_of_a_slot() {
         .collect();
     let mut accepted = 0;
     for opener in OPENERS {
-        // FCS's trees under this keyword, by how each prints, beside what each
-        // cell of that tree means.
-        let mut read: BTreeMap<String, (&Cell, Vec<&str>)> = BTreeMap::new();
-        let mut meant: BTreeMap<Vec<&str>, (&Cell, String)> = BTreeMap::new();
-        for (cell, (tree, _)) in cells.iter().zip(&graded) {
-            let Some(tree) = tree.as_ref().filter(|_| std::ptr::eq(cell.opener, opener)) else {
-                continue;
-            };
-            accepted += 1;
-            let tree = format!("{tree:?}");
-            let means = cell.means();
-            let (first, theirs) = read
-                .entry(tree.clone())
-                .or_insert_with(|| (cell, means.clone()));
-            if *theirs != means {
-                failures.push(format!("{}reads as\n{}", cell.source(), first.source()));
-            }
-            let (first, theirs) = meant.entry(means).or_insert_with(|| (cell, tree.clone()));
-            if *theirs != tree {
-                failures.push(format!("{}reads unlike\n{}", cell.source(), first.source()));
-            }
-        }
+        let read: Vec<(String, Vec<&str>, &NormalisedRoot)> = cells
+            .iter()
+            .zip(&graded)
+            .filter(|(cell, _)| std::ptr::eq(cell.opener, opener))
+            .filter_map(|(cell, (tree, _))| Some((cell.source(), cell.means(), tree.as_ref()?)))
+            .collect();
+        accepted += read.len();
+        failures.extend(misread(&read));
     }
     assert!(
         failures.is_empty(),
@@ -332,29 +348,39 @@ fn diff_every_part_of_a_slot() {
     assert!(accepted > 0 && accepted < cells.len());
 }
 
-/// An auto-property's accessors are written as a slot's are. Our parser accepts
-/// each spelling of them exactly where FCS does, and with its tree, which holds
-/// an accessor's own modifier for no auto-property.
+/// An auto-property's accessors are written as a slot's are, and are held to
+/// the same.
 #[test]
 fn diff_every_auto_propertys_accessors() {
-    let accessors = PARTS[4];
-    let failures: Vec<String> = [
+    let mut failures = Vec::new();
+    for head in [
         "member val P = 0",
         "member val P : int = 0",
         "member val private P = 0",
         "static member val P = 0",
-    ]
-    .iter()
-    .flat_map(|head| {
-        accessors.iter().filter_map(move |accessors| {
-            let source = format!(
-                "type C() =\n    {head}{}\n    member _.Z = 1\n",
-                accessors.text
-            );
-            let (_, failure) = grade(&source, false);
-            Some(format!("{source}{}", failure?))
-        })
-    })
-    .collect();
+    ] {
+        let graded: Vec<_> = ACCESSORS
+            .iter()
+            .map(|accessors| {
+                let text = accessors.text;
+                let source = format!("type C() =\n    {head}{text}\n    member _.Z = 1\n");
+                let (tree, failure) = grade(&source, false);
+                (source, vec![accessors.means], tree, failure)
+            })
+            .collect();
+        failures.extend(
+            graded
+                .iter()
+                .filter_map(|(source, _, _, why)| Some(format!("{source}{}", why.as_ref()?))),
+        );
+        let read: Vec<(String, Vec<&str>, &NormalisedRoot)> = graded
+            .iter()
+            .filter_map(|(source, means, tree, _)| {
+                Some((source.clone(), means.clone(), tree.as_ref()?))
+            })
+            .collect();
+        assert!(!read.is_empty());
+        failures.extend(misread(&read));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

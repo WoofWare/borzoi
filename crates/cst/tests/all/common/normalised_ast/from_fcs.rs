@@ -364,7 +364,7 @@ fn fcs_member_sig(v: &Value) -> NormalisedMember {
                 name,
                 typars: fcs_val_typar_decls(&fields(slot)[2]),
                 is_inline: fcs_bool(&fields(slot)[5]),
-                accessors: fcs_slot_accessors(&fields(slot)[8], &fields(v)[3]),
+                accessors: fcs_with_accessors(&fields(slot)[8], &fields(v)[3]),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1494,8 +1494,8 @@ fn fcs_member(v: &Value) -> NormalisedMember {
             // memberFlags, memberFlagsForSet, xmlDoc, accessibility, synExpr,
             // range, trivia)` (phase 9.9c). Fields: 0 `attributes` (phase 10.7h),
             // 1 `isStatic`, 2 `ident`, 3 `typeOpt: SynType option`, 4 `propKind:
-            // SynMemberKind`, 9 the `synExpr` initialiser. Flags/accessibility/
-            // xmlDoc elided.
+            // SynMemberKind`, 8 the `accessibility`, 9 the `synExpr` initialiser.
+            // Flags/xmlDoc elided.
             let f = fields(v);
             let is_static = f[1]
                 .as_bool()
@@ -1529,6 +1529,7 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                 is_static,
                 ty,
                 prop_kind,
+                accessors: fcs_with_accessors(&f[8], &f[11]),
                 expr,
                 attributes,
                 // `AutoProperty.accessibility` (field 8, a `SynValSigAccess`).
@@ -1554,7 +1555,7 @@ fn fcs_member(v: &Value) -> NormalisedMember {
                 name,
                 typars: fcs_val_typar_decls(&fields(slot)[2]),
                 is_inline: fcs_bool(&fields(slot)[5]),
-                accessors: fcs_slot_accessors(&fields(slot)[8], &fields(v)[3]),
+                accessors: fcs_with_accessors(&fields(slot)[8], &fields(v)[3]),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1682,13 +1683,13 @@ fn fcs_bool(v: &Value) -> bool {
     v.as_bool().expect("a JSON bool")
 }
 
-/// The accessors a slot's `with` clause names: which, from the `GetSetKeywords`
-/// of the member's `trivia`, and each one's own modifier, from the slot's
+/// The accessors the `with` clause of a slot or an auto-property names: which, from the `GetSetKeywords`
+/// of the member's `trivia`, and each one's own modifier, from its
 /// `SynValSigAccess`.
-fn fcs_slot_accessors(access: &Value, trivia: &Value) -> Vec<NormalisedSlotAccessor> {
+fn fcs_with_accessors(access: &Value, trivia: &Value) -> Vec<NormalisedWithAccessor> {
     let keywords = trivia
         .get("GetSetKeywords")
-        .expect("a slot's trivia must have GetSetKeywords");
+        .expect("the member's trivia must have GetSetKeywords");
     let Some(keywords) = fcs_opt(keywords) else {
         return Vec::new();
     };
@@ -1697,11 +1698,11 @@ fn fcs_slot_accessors(access: &Value, trivia: &Value) -> Vec<NormalisedSlotAcces
         "GetSet" => fcs_access(&fields(access)[field]),
         other => panic!("unexpected SynValSigAccess case {other:?}"),
     };
-    let get = NormalisedSlotAccessor {
+    let get = NormalisedWithAccessor {
         is_setter: false,
         access: own(1),
     };
-    let set = NormalisedSlotAccessor {
+    let set = NormalisedWithAccessor {
         is_setter: true,
         access: own(2),
     };

@@ -644,19 +644,19 @@ pub enum NormalisedMember {
     /// getter/setter shape; `expr` is the initialiser RHS (field 9);
     /// `attributes` is `AutoProperty.attributes` (phase 10.7h, FCS field 0);
     /// `access` is the *overall* modifier (`member val private X`, the
-    /// `SynValSigAccess` field-0 slot — a per-accessor `with private get` is
-    /// elided). Member flags and xmlDoc are elided.
+    /// `SynValSigAccess` field-0 slot). Member flags and xmlDoc are elided.
     AutoProperty {
         name: String,
         is_static: bool,
         ty: Option<NormalisedType>,
         prop_kind: NormalisedPropKind,
+        /// What the `with` clause names, as an [`Self::AbstractSlot`]'s are.
+        accessors: Vec<NormalisedWithAccessor>,
         expr: NormalisedExpr,
         attributes: Vec<Vec<NormalisedAttribute>>,
         /// `SynMemberDefn.AutoProperty.accessibility` (FCS field 8, a
         /// `SynValSigAccess` — the *overall* access slot). `member val private X
-        /// = …`. Per-getter/setter access on a `with get, set` clause remains
-        /// elided. See [`NormalisedAccess`].
+        /// = …`. See [`NormalisedAccess`].
         access: Option<NormalisedAccess>,
     },
     /// `SynMemberDefn.AbstractSlot` (phase 9.10c) — an abstract member slot
@@ -686,7 +686,7 @@ pub enum NormalisedMember {
         /// way they are written, as FCS keeps them. Empty for a slot with no
         /// such clause, `abstract P : int`, which is a property with a getter
         /// all the same.
-        accessors: Vec<NormalisedSlotAccessor>,
+        accessors: Vec<NormalisedWithAccessor>,
         ty: NormalisedType,
         leading_keyword: NormalisedLeadingKeyword,
         attributes: Vec<Vec<NormalisedAttribute>>,
@@ -700,11 +700,11 @@ pub enum NormalisedMember {
     },
 }
 
-/// One accessor a slot's `with` clause names (FCS's `GetSetKeywords`), with its
-/// own modifier, `with private set` (`SynValSigAccess.GetSet`), which only a
-/// signature file's member may have.
+/// One accessor the `with` clause of a slot or an auto-property names (FCS's
+/// `GetSetKeywords`), with its own modifier, `with private set`
+/// (`SynValSigAccess.GetSet`), which an abstract slot's may not have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NormalisedSlotAccessor {
+pub struct NormalisedWithAccessor {
     pub is_setter: bool,
     pub access: Option<NormalisedAccess>,
 }
