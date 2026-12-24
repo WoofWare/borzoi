@@ -3548,3 +3548,68 @@ fn try_with_is_not_try_finally() {
     assert!(t.finally_expr().is_none(), "try/with has no finally body");
     assert_eq!(t.with_clauses().count(), 1, "one handler clause");
 }
+
+/// A `|` exactly one column left of a match-clauses context whose first
+/// clause had a leading bar is FCS's "misaligned by one column" FS0058 error
+/// (`LexFilter.fs`, the CtxtMatchClauses arm: `cond1 <> cond2`), at every
+/// language version, over the `|` alone. The `|` still closes the inner
+/// match, so the tree is the one the outer `| _ -> 1` would give anyway.
+#[test]
+fn match_bar_one_column_left_of_leading_bar_clauses_is_fs0058() {
+    let source =
+        "let f x y =\n  match x with\n  | 0 ->\n   match y with\n   | 1 -> 0\n  | _ -> 1\n";
+    let last_bar = source.rfind('|').expect("bar");
+    let symbols = HashSet::new();
+    for lang in LanguageVersion::NUMBERED
+        .into_iter()
+        .chain([LanguageVersion::Preview])
+    {
+        let parse = parse_with_options(
+            source,
+            ParseOptions {
+                file_kind: FileKind::Impl,
+                symbols: &symbols,
+                lang,
+            },
+        );
+        assert_lossless(source, &parse);
+        let errors: Vec<_> = parse
+            .errors
+            .iter()
+            .map(|e| (e.message.as_str(), e.span.clone()))
+            .collect();
+        assert_eq!(
+            errors,
+            [(
+                "The '|' tokens separating rules of this pattern match are misaligned by one \
+                 column. Consider realigning your code or using further indentation.",
+                last_bar..last_bar + 1,
+            )],
+            "at {lang:?}"
+        );
+        assert!(
+            parse.warnings.is_empty(),
+            "at {lang:?}: {:?}",
+            parse.warnings
+        );
+    }
+}
+
+/// The control for the FS0058 above: the same nested match with the outer
+/// `|` two columns left, or with the inner clauses written without a leading
+/// bar, reports nothing.
+#[test]
+fn match_bar_misalignment_needs_leading_bar_and_one_column() {
+    for source in [
+        "let f x y =\n  match x with\n  | 0 ->\n    match y with\n    | 1 -> 0\n  | _ -> 1\n",
+        "let f x y =\n  match x with\n  | 0 ->\n   match y with\n    1 -> 0\n  | _ -> 1\n",
+    ] {
+        let parse = parse(source);
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+        assert!(
+            parse.warnings.is_empty(),
+            "{source:?}: {:?}",
+            parse.warnings
+        );
+    }
+}
