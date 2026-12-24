@@ -35,8 +35,8 @@ use std::sync::Arc;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
 use borzoi_sema::{
-    AssemblyEnv, InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject,
-    SyntaxRecovery, resolve_file,
+    InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery,
+    resolve_file,
 };
 use lsp_types::{Location, ReferenceParams, Uri};
 
@@ -553,7 +553,7 @@ fn single_file_references(
     let resolved = resolve_file(
         &file,
         &ProjectItems::default(),
-        &AssemblyEnv::default(),
+        &super::single_file_env(),
         &recovery,
     );
     // The serving precedence with no inference to consult: the resolver's

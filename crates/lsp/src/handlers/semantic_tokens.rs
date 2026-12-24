@@ -45,7 +45,7 @@ use borzoi_cst::lexer::{Token, lex};
 use borzoi_cst::parser::FileKind;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{AssemblyEnv, ProjectItems, SemanticClass, SyntaxRecovery, resolve_file};
+use borzoi_sema::{ProjectItems, SemanticClass, SyntaxRecovery, resolve_file};
 use lsp_types::{
     SemanticToken, SemanticTokenType, SemanticTokens, SemanticTokensLegend, SemanticTokensParams,
     SemanticTokensResult, Uri,
@@ -474,7 +474,7 @@ fn single_file_tokens(state: &mut State, uri: &Uri, text: &Arc<str>) -> Option<V
     let resolved = resolve_file(
         &file,
         &ProjectItems::default(),
-        &AssemblyEnv::default(),
+        &super::single_file_env(),
         &recovery,
     );
     let classify = resolved.token_classifier();
@@ -741,7 +741,7 @@ mod tests {
         let resolved = resolve_file(
             &file,
             &ProjectItems::default(),
-            &AssemblyEnv::default(),
+            &borzoi_sema::AssemblyEnv::default(),
             &recovery,
         );
         let toks = decode(&sema_tokens(text, resolved.token_classifier()));

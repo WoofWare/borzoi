@@ -12,9 +12,9 @@
 //!
 //! The reasons [`classify`] gives mirror sema's [`Resolution`] taxonomy
 //! one-for-one, so the classifier is a total, side-effect-free function of the
-//! resolution at the cursor. One more comes from what only the project's
-//! references know: why the env sema read was incomplete
-//! ([`DefinitionUnavailable::in_env`]). The classifier never claims
+//! resolution at the cursor. The rest come from what only the env sema read
+//! knows ([`DefinitionUnavailable::in_env`]): why a project's env was
+//! incomplete, or that a file analysed alone read no reference at all. The classifier never claims
 //! "unavailable" for a *navigable* resolution ([`Resolution::Local`] /
 //! [`Resolution::Item`] / [`Resolution::Entity`] / [`Resolution::Member`]) —
 //! those are what go-to-definition *can* answer (modulo the
@@ -35,10 +35,12 @@ use crate::semantic::{DeclinedReferences, ReferenceShortfall, ReferencesDeclined
 /// nothing for (an identifier with no occurrence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnavailableReason {
-    /// A single-segment name bound by no in-file scope
-    /// ([`DeferredReason::UnboundName`]). It may come from an `open`ed /
-    /// `AutoOpen`'d module or a referenced assembly we don't model yet — the
-    /// "unmodelled import" case, not necessarily a typo.
+    /// A single-segment name we can't bind ([`DeferredReason::UnboundName`]):
+    /// no in-file scope binds it, or one may but something unmodelled could
+    /// shadow it (a custom operation of the computation expression around it,
+    /// say). It may come from an `open`ed / `AutoOpen`'d module or a
+    /// referenced assembly we don't model yet — the "unmodelled import" case,
+    /// not necessarily a typo.
     UnboundName,
     /// The member / qualified tail of a dotted path (`a.B`, `M.N.x`)
     /// ([`DeferredReason::QualifiedAccess`]): resolving the segments after the
@@ -59,7 +61,8 @@ pub enum UnavailableReason {
     /// an `open` after it could rebind, but one of the project's referenced
     /// DLLs could not be read at all
     /// ([`DeferredReason::IncompleteAssemblies`]), so neither is provably the
-    /// right target. The user's code is fine; the
+    /// right target. A file analysed on its own gets
+    /// [`Self::OpenedOverUnread`] instead. The user's code is fine; the
     /// analyzer's view of the project is not — which is why this is worth
     /// distinguishing from an ordinary unresolved access.
     IncompleteAssemblies,
@@ -70,6 +73,12 @@ pub enum UnavailableReason {
     /// unless it writes its output elsewhere.
     /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
     ReferencesNotBuilt,
+    /// [`Self::IncompleteAssemblies`] in a file analysed on its own
+    /// ([`Analysis::SingleFile`], [`Analysis::Signature`]), whose env read
+    /// nothing: an `open` after the name's declaration may bring in another
+    /// of the same name from an assembly or file the analysis hasn't read.
+    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    OpenedOverUnread,
     /// The name resolves to nothing in any scope or import we model
     /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
     /// not produce it yet; carried so the mapping is total the day it does.
@@ -118,11 +127,18 @@ impl DefinitionUnavailable {
     /// ([`UnavailableReason::ReferencesNotBuilt`]); a file of a project whose
     /// references were not resolved at all says why, whatever the reason
     /// ([`Analysis::WithoutReferences`]), as any of its declines may be one a
-    /// reference would answer; and every other explanation stands. A
-    /// [`UnavailableReason::ShadowableType`] already names a reference among
-    /// its possible sources, so no shortfall changes it.
+    /// reference would answer; a file analysed on its own, whose env read
+    /// nothing, blames the `open` after the declaration rather than a
+    /// project's DLL ([`UnavailableReason::OpenedOverUnread`]); and every
+    /// other explanation stands. A [`UnavailableReason::ShadowableType`]
+    /// already names a reference among its possible sources, so no shortfall
+    /// changes it.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
+        let alone = matches!(self.analysis, Analysis::SingleFile | Analysis::Signature);
         let reason = match (self.reason, shortfall) {
+            (UnavailableReason::IncompleteAssemblies, _) if alone => {
+                UnavailableReason::OpenedOverUnread
+            }
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
             }
@@ -215,9 +231,9 @@ impl UnavailableReason {
     fn sentence(self) -> &'static str {
         match self {
             UnavailableReason::UnboundName => {
-                "This name isn't bound by any definition, `open`, or `AutoOpen` this analyzer \
-                 models yet — it may come from an imported module or referenced assembly whose \
-                 contents aren't resolved here."
+                "The analyzer can't tell which definition, if any, this name refers to: it may \
+                 come from an `open`, an `AutoOpen`, or a referenced assembly whose contents \
+                 aren't resolved here, or be shadowed by a name one of them supplies."
             }
             UnavailableReason::QualifiedAccess => {
                 "This is a qualified or member access (`a.B`) whose target needs the receiver's \
@@ -244,9 +260,15 @@ impl UnavailableReason {
                  because it hasn't been built yet), so any name that resolves into a referenced \
                  assembly, or that an `open` after its declaration could bring in again, could be \
                  shadowed by something that project declares — the analyzer declines all of them \
-                 rather than guess. Build the referenced projects. A project that writes its output anywhere else (for example through `OutDir`, \
+                 rather than guess. Build the referenced projects. A project that writes its \
+                 output anywhere else (for example through `OutDir`, \
                  `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts \
                  layout) is not found there even once it is built."
+            }
+            UnavailableReason::OpenedOverUnread => {
+                "An `open` after this name's declaration may bring in another of the same name \
+                 from an assembly or file this analysis hasn't read, so the analyzer declines to \
+                 guess which one it refers to."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -395,10 +417,11 @@ mod tests {
     use super::*;
     use crate::handlers::smallest_resolution_at;
     use borzoi_cst::syntax::{AstNode, ImplFile};
-    use borzoi_sema::{AssemblyEnv, ProjectItems, SyntaxRecovery, resolve_file};
+    use borzoi_sema::{ProjectItems, SyntaxRecovery, resolve_file};
     use proptest::prelude::*;
 
-    /// Parse + single-file-resolve `src`, returning the resolved file and its
+    /// Parse `src` and resolve it as the handlers do a buffer analysed alone
+    /// (against [`crate::handlers::single_file_env`]), returning the resolved file and its
     /// syntax root (owned, so it outlives the parse).
     fn resolve(src: &str) -> (ResolvedFile, SyntaxNode) {
         #[expect(
@@ -411,7 +434,7 @@ mod tests {
         let resolved = resolve_file(
             &file,
             &ProjectItems::default(),
-            &AssemblyEnv::default(),
+            &crate::handlers::single_file_env(),
             &recovery,
         );
         (resolved, file.syntax().clone())
@@ -442,6 +465,7 @@ mod tests {
         "let _ = nowhere\n",
         "module M\nopen System\nlet c = Console\n",
         "let add a b = a + b\nlet r = add 1 2\n",
+        "let sqrt = 1\nopen Microsoft.FSharp.Core.Operators\nlet root = sqrt 4.0\n",
     ];
 
     // ---- taxonomy mapping -------------------------------------------------
@@ -508,26 +532,32 @@ mod tests {
             );
         }
 
-        /// Agreement with the single-file go-to-definition handler: a position it
-        /// can locate ([`ResolvedFile::resolved_def`] is `Some`) is never
-        /// explained-away, and a `Deferred`/`Unresolved` position is always
-        /// explained and never located. (`Entity`/`Member` can't arise under the
-        /// default, assembly-less env, so the two outcomes partition cleanly.)
-        #[test]
-        fn agrees_with_single_file_definition(
-            snippet in prop::sample::select(SNIPPETS),
-            pick in any::<prop::sample::Index>(),
-        ) {
+    }
+
+    /// Agreement with the single-file go-to-definition handler, at every
+    /// offset of every snippet: a position it can locate
+    /// ([`ResolvedFile::resolved_def`] is `Some`) is never explained-away, and
+    /// a `Deferred`/`Unresolved` position is always explained and never
+    /// located. (`Entity`/`Member` can't arise under the handler's env, which
+    /// holds no assembly, so the two outcomes partition cleanly.)
+    #[test]
+    fn agrees_with_single_file_definition() {
+        for snippet in SNIPPETS {
             let (file, root) = resolve(snippet);
-            let byte = pick.index(snippet.len() + 1);
-            if let Some(res) = smallest_resolution_at(&file, byte) {
+            for byte in 0..=snippet.len() {
+                let Some(res) = smallest_resolution_at(&file, byte) else {
+                    continue;
+                };
                 let locatable = file.resolved_def(res).is_some();
-                let explained = classify(&file, None, &root, byte, Analysis::Project).is_some();
+                let explained = classify(&file, None, &root, byte, Analysis::SingleFile).is_some();
                 if locatable {
-                    prop_assert!(!explained, "a locatable definition must not be explained-away");
+                    assert!(!explained, "byte {byte} of {snippet:?} is explained away");
                 }
                 if matches!(res, Resolution::Deferred(_) | Resolution::Unresolved) {
-                    prop_assert!(explained && !locatable);
+                    assert!(
+                        explained && !locatable,
+                        "byte {byte} of {snippet:?}: {res:?}"
+                    );
                 }
             }
         }
@@ -550,6 +580,16 @@ mod tests {
         assert!(
             reasons_in("module M\nlet g = System.Console.WriteLine\n")
                 .contains(&UnavailableReason::QualifiedAccess)
+        );
+    }
+
+    #[test]
+    fn incomplete_assemblies_is_reached_and_labelled() {
+        // The handler's env read no reference, so the `open` may bring in
+        // another `sqrt` → Deferred(IncompleteAssemblies).
+        assert!(
+            reasons_in("let sqrt = 1\nopen Microsoft.FSharp.Core.Operators\nlet r = sqrt 4.0\n")
+                .contains(&UnavailableReason::IncompleteAssemblies)
         );
     }
 
@@ -613,13 +653,14 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 7] = {
+    const REASONS: [UnavailableReason; 8] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
+            UnavailableReason::OpenedOverUnread,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
         ];
@@ -629,6 +670,7 @@ mod tests {
             | UnavailableReason::ShadowableType
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
+            | UnavailableReason::OpenedOverUnread
             | UnavailableReason::Unresolved
             | UnavailableReason::UntrackedName => all,
         }
@@ -643,7 +685,8 @@ mod tests {
         })
     }
 
-    /// The env's shortfall changes these explanations and no other: an
+    /// The env's shortfall changes these explanations and no other: a file
+    /// analysed alone blames the `open` after the declaration, an
     /// incomplete env that lacks only unbuilt project references says so,
     /// and a file of a project whose references were not resolved says why,
     /// whatever the reason.
@@ -664,7 +707,11 @@ mod tests {
                 .into_iter()
                 .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
                 {
+                    let alone = matches!(analysis, Analysis::SingleFile | Analysis::Signature);
                     let want = match (reason, shortfall) {
+                        (UnavailableReason::IncompleteAssemblies, _) if alone => {
+                            UnavailableReason::OpenedOverUnread
+                        }
                         (
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),

@@ -504,8 +504,8 @@ fn a_project_files_answers_are_its_folds_records() {
     );
 
     // And the single-file analysis, which the handlers serve a file of no
-    // project from, does answer there, with the consumer's own binder: the
-    // decline above is the project's, kept.
+    // project from, declines it too: its env read nothing, so the `open`
+    // may rebind the consumer's own binder, as it does in the complete env.
     let orphans = tempfile::Builder::new()
         .prefix("project-file-answers-orphan-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
@@ -513,9 +513,10 @@ fn a_project_files_answers_are_its_folds_records() {
     let orphan = Uri::from_file_path(orphans.path().join("Orphan.fs")).expect("an orphan's URI");
     let alone = handler_answers(&mut crate::common::state(), &orphan, SOURCE);
     assert!(
-        matches!(&alone[rebound].hover, HoverAnswer::Describes(_, body) if body.contains("sqrt : int"))
-            && matches!(alone[rebound].definition, DefinitionAnswer::At(_)),
-        "the single-file analysis answers the rebound use with the local binder: {:?}",
+        matches!(&alone[rebound].hover, HoverAnswer::Explains(_, body)
+            if body.contains("An `open` after this name's declaration"))
+            && alone[rebound].definition == DefinitionAnswer::Nothing,
+        "the single-file analysis declines the rebound use: {:?}",
         alone[rebound]
     );
 }
