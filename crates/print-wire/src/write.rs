@@ -11,8 +11,8 @@ use borzoi_print::tree::{
     Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ForDirection, ForSource,
     ImplFile, LetBang, LetBindings, ListBody, MatchClause, Member, ModuleBody, ModuleDecl,
     NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, Pat, Range, RecordField,
-    StaticMember, Stmt, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
-    UseName,
+    StaticMember, Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::version::{Gate, LanguageVersion, Version};
 
@@ -689,8 +689,33 @@ impl Writer {
                 self.expr(builder)?;
                 self.comp(body)?;
             }
+            Expr::Index { expr, index } => {
+                self.tag(35);
+                self.expr(expr)?;
+                self.expr(index)?;
+            }
+            Expr::TypeApp { head, args } => {
+                self.tag(36);
+                self.type_app_head(head)?;
+                self.list(args.as_slice(), Self::ty)?;
+            }
         }
         self.leave();
+        Ok(())
+    }
+
+    fn type_app_head<V: Version>(&mut self, head: &TypeAppHead<V>) -> Written {
+        match head {
+            TypeAppHead::Name(path) => {
+                self.tag(0);
+                self.long_ident(path);
+            }
+            TypeAppHead::Member { expr, name } => {
+                self.tag(1);
+                self.expr(expr)?;
+                self.ident(name);
+            }
+        }
         Ok(())
     }
 
