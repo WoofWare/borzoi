@@ -237,10 +237,18 @@ fn decls_nodes<'a, V: Version>(decls: &'a [ModuleDecl<V>], in_rec: bool, f: Visi
             ModuleDecl::Types(defs) => {
                 for d in defs.as_slice() {
                     attributes_nodes(d.attributes(), f);
-                    if let TypeRepr::Record { fields, .. } = d.repr() {
-                        for field in fields.as_slice() {
-                            attributes_nodes(&field.attributes, f);
+                    match d.repr() {
+                        TypeRepr::Record { fields, .. } => {
+                            for field in fields.as_slice() {
+                                attributes_nodes(&field.attributes, f);
+                            }
                         }
+                        TypeRepr::Slots(slots) => {
+                            for slot in slots.as_slice() {
+                                attributes_nodes(&slot.attributes, f);
+                            }
+                        }
+                        TypeRepr::Abbrev(_) | TypeRepr::Union { .. } => {}
                     }
                 }
             }

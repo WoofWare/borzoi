@@ -32,10 +32,10 @@
 
 use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
-    Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings, ListBody,
-    MatchClause, Member, ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range, Stmt,
-    Type, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
+    AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
+    CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings,
+    ListBody, MatchClause, Member, ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range,
+    Stmt, Type, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -295,11 +295,14 @@ impl Printer {
             }
             self.out.push('>');
         }
-        self.out.push_str(" = ");
+        self.out.push_str(" =");
         match d.repr() {
-            TypeRepr::Abbrev(ty) => self.ty(ty),
+            TypeRepr::Abbrev(ty) => {
+                self.out.push(' ');
+                self.ty(ty);
+            }
             TypeRepr::Record { fields, .. } => {
-                self.out.push_str("{ ");
+                self.out.push_str(" { ");
                 for (i, f) in fields.as_slice().iter().enumerate() {
                     if i > 0 {
                         self.out.push_str("; ");
@@ -315,12 +318,16 @@ impl Printer {
                 self.out.push_str(" }");
             }
             TypeRepr::Union { cases, .. } => {
-                for (i, case) in cases.as_slice().iter().enumerate() {
-                    if i > 0 {
-                        self.out.push(' ');
-                    }
-                    self.out.push_str("| ");
+                for case in cases.as_slice() {
+                    self.out.push_str(" | ");
                     self.case(case.name().ident(), case.fields());
+                }
+            }
+            TypeRepr::Slots(slots) => {
+                for slot in slots.as_slice() {
+                    self.out.push('\n');
+                    self.indent(depth + 1);
+                    self.abstract_slot(slot);
                 }
             }
         }
@@ -336,6 +343,21 @@ impl Printer {
             self.indent(depth + 1);
             self.out.push_str("end");
         }
+    }
+
+    /// An abstract slot. Each argument of a group, and the type the slot
+    /// gives, has parentheses of its own, so that a tuple is one argument and a
+    /// function given is no further group.
+    fn abstract_slot<V: Version>(&mut self, slot: &AbstractSlot<V>) {
+        self.leading_attributes(&slot.attributes);
+        self.out.push_str("abstract ");
+        self.ident(&slot.name);
+        self.out.push_str(" : ");
+        for group in &slot.params {
+            self.separated(group.as_slice(), " * ", Self::ty);
+            self.out.push_str(" -> ");
+        }
+        self.ty(&slot.ty);
     }
 
     fn member<V: Version>(&mut self, member: &Member<V>) {

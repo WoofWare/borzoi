@@ -43,8 +43,8 @@ use borzoi_print::names::{
     UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
+    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
     ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
     ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
     ModuleDecls, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type,
@@ -3669,27 +3669,30 @@ pub fn pat_names<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
     }
 }
 
-/// A field type: a drawn type, or one of `typars`.
-fn field_type(typars: Vec<borzoi_print::names::TyparName>) -> BoxedStrategy<Type> {
+/// A type a declaration of `typars` may hold: a drawn type, or one of them.
+fn declared_type(typars: Vec<borzoi_print::names::TyparName>) -> BoxedStrategy<Type> {
     let drawn = arb_ty(1).prop_map(|t| type_of(&t));
-    // What a declaration refuses: `_`, alone or in a type (FS0715), and a
-    // type parameter it does not declare, `'c` (FS0039).
+    if typars.is_empty() {
+        return drawn.boxed();
+    }
+    prop_oneof![
+        2 => drawn,
+        1 => prop::sample::select(typars).prop_map(Type::Var),
+    ]
+    .boxed()
+}
+
+/// A field type: one its declaration may hold, or one the tree refuses there,
+/// as F# does, which are `_`, alone or in a type (FS0715), and a type parameter
+/// the declaration does not declare, `'c` (FS0039).
+fn field_type(typars: Vec<borzoi_print::names::TyparName>) -> BoxedStrategy<Type> {
     let undeclared = borzoi_print::names::TyparName::new("c").expect("a type variable");
     let refused = prop_oneof![
         Just(Type::Anon),
         Just(app("list", Type::Anon)),
         Just(Type::Var(undeclared)),
     ];
-    if typars.is_empty() {
-        prop_oneof![8 => drawn, 1 => refused].boxed()
-    } else {
-        prop_oneof![
-            8 => drawn,
-            4 => prop::sample::select(typars).prop_map(Type::Var),
-            1 => refused,
-        ]
-        .boxed()
-    }
+    prop_oneof![12 => declared_type(typars), 1 => refused].boxed()
 }
 
 fn union_field(typars: Vec<borzoi_print::names::TyparName>) -> BoxedStrategy<UnionField> {
@@ -3757,6 +3760,32 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                 .prop_map(|cs| TypeRepr::Union {
                     cases: Vec1::from_vec(cs).expect("non-empty"),
                     members: Vec::new(),
+                }),
+                prop::collection::vec(
+                    (
+                        attributes::<V>(),
+                        prop::collection::vec(
+                            prop::collection::vec(declared_type(tp.clone()), 1..=2),
+                            0..=2
+                        ),
+                        declared_type(tp.clone())
+                    ),
+                    1..=3,
+                )
+                .prop_map(|slots| {
+                    // Names of their own, and types F# takes: the tree checks
+                    // neither, and `super::slots` holds what F# makes of each.
+                    let slots = slots.into_iter().enumerate();
+                    let slots = slots.map(|(i, (attributes, params, ty))| AbstractSlot {
+                        attributes,
+                        name: ident(&format!("Slot{i}")),
+                        params: params
+                            .into_iter()
+                            .map(|group| Vec1::from_vec(group).expect("non-empty"))
+                            .collect(),
+                        ty,
+                    });
+                    TypeRepr::Slots(Vec1::from_vec(slots.collect()).expect("non-empty"))
                 }),
             ];
             (Just(on_type), Just(access), Just(typars), repr)

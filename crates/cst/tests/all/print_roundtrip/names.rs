@@ -8,8 +8,8 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Const, ExceptionDefn, ForDirection, Member, MemberParams, ModuleBody, ParamGroup, RecordField,
-    StaticMember, Type, TypeRepr, UnionCase, UnionField,
+    AbstractSlot, Const, ExceptionDefn, ForDirection, Member, MemberParams, ModuleBody, ParamGroup,
+    RecordField, StaticMember, Type, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -339,7 +339,16 @@ fn member_positions(id: &Ident) -> ImplFile {
         ),
         members: members(MemberParams::none()),
     };
-    let decls = [("T", record), ("U", union)]
+    let slots = TypeRepr::Slots(Vec1::new(
+        AbstractSlot {
+            attributes: Vec::new(),
+            name: id.clone(),
+            params: vec![Vec1::new(Type::Name(single(id)), Vec::new())],
+            ty: Type::Name(single(id)),
+        },
+        Vec::new(),
+    ));
+    let decls = [("T", record), ("U", union), ("I", slots)]
         .into_iter()
         .map(|(name, repr)| {
             let name = EntityName::new(Ident::new(name).expect("an identifier"))

@@ -25,13 +25,14 @@ use borzoi_print::names::{
     PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
-    Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
-    ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat,
-    ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams, ModuleBindings,
-    ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule,
-    ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, StaticMember,
-    Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
+    Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
+    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings,
+    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams,
+    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
+    NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
+    StaticMember, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -518,7 +519,10 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
         NormalisedTypeRepr::None => return decline("type without representation"),
         NormalisedTypeRepr::Enum(_) => return decline("enum type"),
         NormalisedTypeRepr::ObjectModel { kind, members } => {
-            return Err(object_model(*kind, members));
+            if let Some(why) = object_model(*kind, members) {
+                return Err(why);
+            }
+            TypeRepr::Slots(vec1(members, abstract_slot)?)
         }
         NormalisedTypeRepr::Delegate(_) => return decline("delegate type"),
     };
@@ -723,21 +727,107 @@ fn binding_kind(keyword: NormalisedLeadingKeyword) -> &'static str {
     }
 }
 
-/// Why a type definition that is a `kind` of `members` has no tree. One
-/// written without `class`, `struct` or `interface` is a type of abstract
-/// slots if it holds nothing else, and otherwise is dropped for its first
-/// member that is no abstract slot.
-fn object_model(kind: NormalisedTypeDefnKind, members: &[NormalisedMember]) -> Decline {
+/// An abstract slot of a type that holds nothing else.
+fn abstract_slot<V: Version>(m: &NormalisedMember) -> L<AbstractSlot<V>> {
+    // Every field by name, so that one the normalised AST gains is one this
+    // must read or decline.
+    let NormalisedMember::AbstractSlot {
+        name,
+        typars,
+        is_inline,
+        accessors,
+        ty: signature,
+        leading_keyword,
+        attributes,
+        literal,
+        access,
+    } = m
+    else {
+        return Err(member_kind(m));
+    };
+    match leading_keyword {
+        NormalisedLeadingKeyword::Abstract | NormalisedLeadingKeyword::AbstractMember => {}
+        _ => return decline("abstract slot: static"),
+    }
+    if typars.is_some() {
+        return decline("abstract slot: type parameters");
+    }
+    if *is_inline {
+        return decline("abstract slot: inline");
+    }
+    if !accessors.is_empty() {
+        return decline("abstract slot: accessors");
+    }
+    // No text F# accepts parses to a slot with either of these.
+    if literal.is_some() || access.is_some() {
+        return decline("abstract slot: value or access");
+    }
+    let name = Ident::new(name).map_err(|why| match why {
+        IdentError::OperatorLike => Decline("abstract slot: named by an operator"),
+        _ => NOT_AN_IDENTIFIER,
+    })?;
+    // The groups are those no parentheses stand around, which is what F#
+    // reads them by.
+    let mut params = Vec::new();
+    let mut rest = signature;
+    while let NormalisedType::Fun { arg, ret } = rest {
+        params.push(slot_group(arg)?);
+        rest = ret;
+    }
+    Ok(AbstractSlot {
+        attributes: attributes_of(attributes)?,
+        name,
+        params,
+        ty: slot_type(rest)?,
+    })
+}
+
+/// One group of a slot's arguments.
+fn slot_group(t: &NormalisedType) -> L<Vec1<Type>> {
+    let NormalisedType::Tuple {
+        is_struct: false,
+        path,
+    } = t
+    else {
+        return Ok(Vec1::new(slot_type(t)?, Vec::new()));
+    };
+    let mut args = Vec::new();
+    for (i, segment) in path.iter().enumerate() {
+        match (i % 2, segment) {
+            (0, NormalisedTupleSegment::Type(t)) => args.push(slot_type(t)?),
+            (1, NormalisedTupleSegment::Star) => {}
+            _ => return decline("type: measure tuple"),
+        }
+    }
+    Vec1::from_vec(args).ok_or(Decline("type: tuple arity"))
+}
+
+/// The type of a slot's argument, or of what it gives.
+fn slot_type(t: &NormalisedType) -> L<Type> {
+    match t {
+        NormalisedType::SignatureParameter { .. } => {
+            decline("abstract slot: named, optional or attributed parameter")
+        }
+        NormalisedType::WithGlobalConstraints { .. } => decline("abstract slot: constraints"),
+        t => ty(t),
+    }
+}
+
+/// Why a type definition that is a `kind` of `members` has no tree, unless it
+/// is a type of abstract slots, written without `class`, `struct` or
+/// `interface` and holding nothing else. One that holds something else is
+/// dropped for its first member that is no abstract slot.
+fn object_model(kind: NormalisedTypeDefnKind, members: &[NormalisedMember]) -> Option<Decline> {
     use NormalisedTypeDefnKind as K;
     match kind {
-        K::Augmentation => TYPE_EXTENSION,
-        K::Class => Decline("type: class … end"),
-        K::Struct => Decline("type: struct … end"),
-        K::Interface => Decline("type: interface … end"),
+        K::Augmentation => Some(TYPE_EXTENSION),
+        K::Class => Some(Decline("type: class … end")),
+        K::Struct => Some(Decline("type: struct … end")),
+        K::Interface => Some(Decline("type: interface … end")),
         K::Unspecified => members
             .iter()
             .find(|m| !matches!(m, NormalisedMember::AbstractSlot { .. }))
-            .map_or(Decline("type: abstract slots alone"), member_kind),
+            .map(member_kind),
     }
 }
 

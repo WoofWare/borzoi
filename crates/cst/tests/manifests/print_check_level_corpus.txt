@@ -119,6 +119,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbrev
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/Identity01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/PrivateTypeAbbreviation01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/ReorderingTypeVariables01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/TypeAbbreviationAfterForwardRef.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ValueRestriction/TypeInferenceVariable01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressions/Assertion/Assert_false.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressions/Assertion/Assert_true.fs	same
@@ -486,6 +487,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Int64.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/LetIfThenElse01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/ModuleWithExpression01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/NoBoxingOnDispose01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/PreserveSig.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Seq_for_all01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/TryWith_NoFilterBlocks01.fs	same
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Nullness/CustomPipe.fs	same
@@ -855,9 +857,14 @@ tests/service/data/SyntaxTree/Expression/YieldBang 04.fs	same
 tests/service/data/SyntaxTree/Lambda/MultilineLambdaHasArrowRange.fs	same
 tests/service/data/SyntaxTree/Lambda/SimpleLambdaHasArrowRange.fs	same
 tests/service/data/SyntaxTree/Lambda/TupleInLambdaHasArrowRange.fs	same
+tests/service/data/SyntaxTree/LeadingKeyword/AbstractKeyword.fs	same
+tests/service/data/SyntaxTree/LeadingKeyword/AbstractMemberKeyword.fs	same
 tests/service/data/SyntaxTree/LeadingKeyword/AndKeyword.fs	same
 tests/service/data/SyntaxTree/LeadingKeyword/LetKeyword.fs	same
 tests/service/data/SyntaxTree/LeadingKeyword/LetRecKeyword.fs	same
+tests/service/data/SyntaxTree/Member/Abstract - Method 01.fs	same
+tests/service/data/SyntaxTree/Member/Abstract - Property 01.fs	same
+tests/service/data/SyntaxTree/MemberFlag/SynMemberDefnAbstractSlotHasCorrectKeyword.fs	same
 tests/service/data/SyntaxTree/ModuleMember/Let 01.fs	same
 tests/service/data/SyntaxTree/ModuleMember/Let 06.fs	same
 tests/service/data/SyntaxTree/ModuleOrNamespace/Anon module 01.fs	same

@@ -39,6 +39,8 @@ use borzoi_print::version::{
 
 use super::check::check_text_errors;
 use super::check_level::{Check, Clean, Currency, SourceKind, check, compare};
+use super::head::Reading::{Declined, Kept};
+use super::head::{Part, Reading, hold};
 use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict};
 use super::names::operators;
 use super::{fcs_record_at, round_trips};
@@ -268,7 +270,7 @@ fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
 /// writes it: its signature, with `|` between curried groups, which a
 /// signature alone does not tell from commas. The records name each group's
 /// type variables afresh, from `'a`.
-fn compiled(of_text: &Clean, host: &Clean) -> String {
+pub(super) fn compiled(of_text: &Clean, host: &Clean) -> String {
     let members = of_text.beyond(host, Currency::Definitions);
     let [member] = members.as_slice() else {
         panic!("not one definition beyond the type's own: {members:?}")
@@ -525,27 +527,12 @@ fn an_arguments_parentheses_are_kept_or_declined() {
 
 // ---- a member's head, slot by slot ----
 
-/// What the lowering makes of a spelling in a slot of a member's head.
-#[derive(Clone, Copy)]
-enum Reading {
-    /// The tree holds it.
-    Kept,
-    /// It is declined for this reason.
-    Declined(&'static str),
-}
-
-use Reading::{Declined, Kept};
-
-/// A slot of a member's head: its spellings, the first the slot of the member
-/// the others are varied from.
-type Slot = &'static [(&'static str, Reading)];
-
 /// The slots of `static member …`, in the order they are written: those of
 /// FCS's grammar (`memberCore` and `atomicPattern`, `pars.fsy`), with every
 /// construct each admits in the small. How an argument's parentheses are read
 /// is [`argument_spellings`]' to say, and an argument here stands for its
 /// construct.
-const HEAD: [Slot; 7] = {
+const HEAD: [Part; 7] = {
     const NOT_AN_IDENTIFIER: Reading = Declined("name: not an identifier");
     const OPERATOR: Reading = Declined("static member: named by an operator");
     const ACCESS: Reading = Declined("static member: access");
@@ -645,106 +632,20 @@ const HEAD: [Slot; 7] = {
     ]
 };
 
-/// Which spelling of each slot of [`HEAD`] a member takes.
-type Spelled = [usize; HEAD.len()];
-
-/// The spelling, and its reading, of each slot.
-fn spellings(at: Spelled) -> impl Iterator<Item = (&'static str, Reading)> {
-    HEAD.iter().zip(at).map(|(slot, k)| slot[k])
-}
-
-/// Every member that takes the first spelling of all but at most two slots.
-fn heads() -> Vec<Spelled> {
-    let mut varied: Vec<Spelled> = vec![[0; HEAD.len()]];
-    for (i, slot) in HEAD.iter().enumerate() {
-        for a in 1..slot.len() {
-            let mut one = [0; HEAD.len()];
-            one[i] = a;
-            varied.push(one);
-            for (j, other) in HEAD.iter().enumerate().skip(i + 1) {
-                for b in 1..other.len() {
-                    let mut two = one;
-                    two[j] = b;
-                    varied.push(two);
-                }
-            }
-        }
-    }
-    varied
-}
-
 /// A type for each of `members`, which is its one member.
-fn types_of<'a>(members: impl IntoIterator<Item = &'a String>) -> String {
+fn types_of(members: &[&String]) -> String {
     members
-        .into_iter()
+        .iter()
         .enumerate()
         .map(|(i, member)| format!("type T{i} =\n    {{ X{i} : int }}\n    {member}"))
         .collect()
 }
 
-/// Every member of [`heads`] that FCS accepts is declined for the reason of a
-/// spelling in it, or has none and its printing checks as it does. Each
-/// spelling is in one FCS accepts.
+/// Every member one or two spellings of [`HEAD`] away from a plain one is kept
+/// whole or declined for what it holds ([`hold`]).
 #[test]
 fn a_members_head_is_kept_whole_or_declined_for_what_it_holds() {
-    let lang = DefaultVersion::LANGUAGE;
-    let heads = heads();
-    let members: Vec<String> = heads
-        .iter()
-        .map(|&at| spellings(at).map(|(text, _)| text).collect())
-        .collect();
-    let texts: Vec<String> = members.iter().map(|member| types_of([member])).collect();
-    let errors = check_text_errors(&texts, lang);
-    let accepted: Vec<usize> = (0..heads.len()).filter(|&i| errors[i].is_empty()).collect();
-    let lowered = par_map(accepted.len(), |i| {
-        lower_file_strict::<DefaultVersion>(&reading(&texts[accepted[i]], lang)).map(|_| ())
-    });
-    let mut kept = Vec::new();
-    let mut failures = Vec::new();
-    for (&i, lowered) in accepted.iter().zip(lowered) {
-        let member = &members[i];
-        let reasons: Vec<&str> = spellings(heads[i])
-            .filter_map(|(_, reading)| match reading {
-                Kept => None,
-                Declined(why) => Some(why),
-            })
-            .collect();
-        match lowered {
-            Ok(()) if reasons.is_empty() => kept.push(member),
-            Ok(()) => failures.push(format!("kept, not declined for {reasons:?}: {member}")),
-            Err(why) if reasons.contains(&why.0) => {}
-            Err(why) => failures.push(format!("declined for {why:?}, not {reasons:?}: {member}")),
-        }
-    }
-    for (k, slot) in HEAD.iter().enumerate() {
-        for (a, (spelling, _)) in slot.iter().enumerate() {
-            if !accepted.iter().any(|&i| heads[i][k] == a) {
-                failures.push(format!("FCS accepts no member with {spelling:?}"));
-            }
-        }
-    }
-    // Many members to a file, as a check costs far more than a member does;
-    // a file that differs is then taken member by member.
-    let files: Vec<&[&String]> = kept.chunks(40).collect();
-    let differ = par_map(files.len(), |i| {
-        let checks_as = |members: &[&String]| {
-            let text = types_of(members.iter().copied());
-            printing_checks_as(&text, &clean(&text))
-        };
-        let Err(of_file) = checks_as(files[i]) else {
-            return Vec::new();
-        };
-        let mut alone: Vec<String> = files[i]
-            .iter()
-            .filter_map(|member| checks_as(&[*member]).err())
-            .collect();
-        if alone.is_empty() {
-            alone.push(of_file);
-        }
-        alone
-    });
-    failures.extend(differ.into_iter().flatten());
-    report(failures);
+    hold(&HEAD, types_of);
 }
 
 /// A member an operator names, `static member (+) …`, or whose argument is

@@ -1451,6 +1451,7 @@ impl<V: Version> TypeDefn<V> {
                     }
                 }
             }
+            TypeRepr::Slots(_) => {}
         }
         Ok(TypeDefn {
             attributes,
@@ -1504,20 +1505,23 @@ pub enum TypeRepr<V: Version> {
         cases: Vec1<UnionCase>,
         members: Vec<Member<V>>,
     },
+    /// A type of abstract slots alone. F# makes it an interface, or a class if
+    /// it is marked `AbstractClass`.
+    Slots(Vec1<AbstractSlot<V>>),
 }
 
 impl<V: Version> TypeRepr<V> {
-    /// The definition's members.
+    /// The definition's members that have a body.
     pub fn members(&self) -> &[Member<V>] {
         match self {
-            TypeRepr::Abbrev(_) => &[],
+            TypeRepr::Abbrev(_) | TypeRepr::Slots(_) => &[],
             TypeRepr::Record { members, .. } | TypeRepr::Union { members, .. } => members,
         }
     }
 
     /// The type variables the definition must declare: those the fields',
-    /// cases' or abbreviated types use. F# makes one that only a member uses
-    /// the member's own.
+    /// cases' or abbreviated types use. F# makes one that only a member or a
+    /// method's slot uses its own, and reports one a property's slot uses.
     fn typars(&self) -> Vec<TyparName> {
         let mut used = Vec::new();
         match self {
@@ -1531,9 +1535,30 @@ impl<V: Version> TypeRepr<V> {
                 .iter()
                 .flat_map(|c| &c.fields)
                 .for_each(|f| f.ty.typars(&mut used)),
+            TypeRepr::Slots(_) => {}
         }
         used
     }
+}
+
+/// An abstract slot, `abstract M : a * b -> c -> t`.
+///
+/// `params` is its curried groups of arguments. With none the slot is a
+/// property, and with any a method; one group of `unit` alone is no argument.
+///
+/// How the arguments are grouped is part of what a slot compiles to, and
+/// [`Type`] does not say it: `a * b -> t` takes two arguments, `(a * b) -> t`
+/// one, `a -> b -> t` two in turn and `a -> (b -> t)` one, for a function. So
+/// `ty`, what the slot gives, is a function only if it is one the slot gives.
+///
+/// The tree checks neither the name, which F# reports if it refuses it beside
+/// another slot's, nor the types.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbstractSlot<V: Version> {
+    pub attributes: Vec<Attribute<V>>,
+    pub name: Ident,
+    pub params: Vec<Vec1<Type>>,
+    pub ty: Type,
 }
 
 /// A member of a type.

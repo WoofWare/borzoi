@@ -271,7 +271,7 @@ fn every_generated_tree_round_trips() {
 /// constructs share a reason.
 #[test]
 fn a_dropped_type_definition_is_counted_under_its_construct() {
-    let table: [(&str, &[&str]); 27] = [
+    let table: [(&str, &[&str]); 33] = [
         (
             "type extension",
             &[
@@ -386,8 +386,32 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
             &["type T =\n    interface\n        abstract A : int\n    end\n"],
         ),
         (
-            "type: abstract slots alone",
-            &["type T =\n    abstract A : int\n    abstract B : int -> int\n"],
+            "abstract slot: static",
+            &["type T =\n    abstract A : int\n    static abstract B : int -> int\n"],
+        ),
+        (
+            "abstract slot: type parameters",
+            &["type T =\n    abstract A<'a> : 'a -> int\n"],
+        ),
+        (
+            "abstract slot: inline",
+            &["type T =\n    abstract inline A : int -> int\n"],
+        ),
+        (
+            "abstract slot: accessors",
+            &["type T =\n    abstract A : int with get, set\n"],
+        ),
+        (
+            "abstract slot: named by an operator",
+            &["type T =\n    abstract (+) : int -> int\n"],
+        ),
+        (
+            "abstract slot: named, optional or attributed parameter",
+            &["type T =\n    abstract A : a: int -> int\n"],
+        ),
+        (
+            "abstract slot: constraints",
+            &["type T =\n    abstract A : 'a -> int when 'a : equality\n"],
         ),
         (
             "attribute target",
