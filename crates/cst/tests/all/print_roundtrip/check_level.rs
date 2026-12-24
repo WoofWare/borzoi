@@ -864,6 +864,48 @@ type C() =
         printing: Printing::Text("let f (None) = 1\n"),
         verdict: "differ uses definitions binders",
     },
+    // An abstract slot has a record as a member with a body does, whose
+    // parameters say how its signature groups them.
+    Pair {
+        name: "a slot's two arguments in parentheses, which make them one",
+        original: "type I =\n    abstract M : int * string -> int\n",
+        printing: Printing::Text("type I =\n    abstract M : (int * string) -> int\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a slot's second parameter in parentheses with its result",
+        original: "type I =\n    abstract M : int -> string -> int\n",
+        printing: Printing::Text("type I =\n    abstract M : int -> (string -> int)\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a slot's parameter renamed",
+        original: "type I =\n    abstract M : a: int -> int\n",
+        printing: Printing::Text("type I =\n    abstract M : b: int -> int\n"),
+        verdict: "differ uses definitions",
+    },
+    Pair {
+        name: "a class's slot whose arguments are in parentheses",
+        original: "[<AbstractClass>]\ntype C() =\n    abstract M : int * string -> int\n    abstract N : int\n    default _.N = 1\n",
+        printing: Printing::Text(
+            "[<AbstractClass>]\ntype C() =\n    abstract M : (int * string) -> int\n    abstract N : int\n    default _.N = 1\n",
+        ),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a delegate's arguments in parentheses",
+        original: "type D = delegate of int * string -> int\n",
+        printing: Printing::Text("type D = delegate of (int * string) -> int\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a slot's types, each in parentheses",
+        original: "type I =\n    abstract M : int * string -> int -> unit\n",
+        printing: Printing::Text(
+            "type I =\n    abstract M : (int) * (string) -> (int) -> (unit)\n",
+        ),
+        verdict: "same",
+    },
     // A list of type parameters that declares none is not the absence of one.
     Pair {
         name: "a function's empty list of type parameters removed",
@@ -1456,6 +1498,147 @@ fn a_text_checks_the_same_three_lines_lower() {
         .map(|(pair, verdict)| format!("{}: `{verdict}`", pair.name))
         .collect();
     assert!(moved.is_empty(), "{}", moved.join("\n"));
+}
+
+/// Texts beside the signature of each record `Definitions` holds of a value, a
+/// member or a slot, in order. A slot is of the type that declares it alone:
+/// one that inherits, implements, extends or abbreviates that type adds none.
+/// A property has a record of each accessor, an event one of each of its three
+/// methods, and a slot with a default body one of the slot and one of the
+/// body.
+const DECLARED: &[(&str, &[&str])] = &[
+    (
+        "type I =\n    abstract M : int * string -> int\n    abstract N : (int * string) -> int\n",
+        &[
+            "M:Checked.I.M(System.Int32,System.String)",
+            "M:Checked.I.N(System.Tuple{System.Int32,System.String})",
+        ],
+    ),
+    (
+        "type I =\n    abstract M : unit -> int\n    abstract M : int -> int\n",
+        &["M:Checked.I.M", "M:Checked.I.M(System.Int32)"],
+    ),
+    (
+        "type I =\n    abstract G<'a> : 'a -> 'a\n    static abstract S : int -> int\n",
+        &["M:Checked.I.G``1(``0)", "M:Checked.I.S(System.Int32)"],
+    ),
+    ("type I =\n    abstract P : int\n", &["P:Checked.I.P"]),
+    (
+        "type I =\n    abstract Q : int with get, set\n",
+        &["P:Checked.I.Q", "P:Checked.I.Q(System.Int32)"],
+    ),
+    (
+        "type I =\n    abstract Item : int -> string with get\n",
+        &["P:Checked.I.Item(System.Int32)"],
+    ),
+    (
+        "type I =\n    [<CLIEvent>]\n    abstract E : IEvent<int>\n",
+        &[
+            "E:Checked.I.E",
+            "M:Checked.I.add_E(Microsoft.FSharp.Control.FSharpHandler{System.Int32})",
+            "M:Checked.I.remove_E(Microsoft.FSharp.Control.FSharpHandler{System.Int32})",
+        ],
+    ),
+    (
+        "type I =\n    abstract M : int -> int\ntype J =\n    inherit I\n    abstract N : int -> int\n",
+        &["M:Checked.I.M(System.Int32)", "M:Checked.J.N(System.Int32)"],
+    ),
+    (
+        "type I =\n    abstract M : int -> int\n    abstract P : int\ntype A = I\n",
+        &["M:Checked.I.M(System.Int32)", "P:Checked.I.P"],
+    ),
+    (
+        "type I<'a> =\n    abstract M : 'a -> 'a\n    abstract P : 'a\ntype A = I<int>\n",
+        &["M:Checked.I`1.M(`0)", "P:Checked.I`1.P"],
+    ),
+    ("type A = System.Collections.Generic.IList<int>\n", &[]),
+    (
+        "type A = System.ComponentModel.INotifyPropertyChanged\n",
+        &[],
+    ),
+    (
+        "type D = delegate of int * string -> int\ntype A = D\n",
+        &["M:Checked.D.Invoke(System.Int32,System.String)"],
+    ),
+    (
+        "[<AbstractClass>]\ntype C() =\n    abstract M : int -> int\n    default _.M a = a\n    abstract N : int -> int\n",
+        &[
+            "M:Checked.C.#ctor",
+            "M:Checked.C.M(System.Int32)",
+            "M:Checked.C.M(System.Int32)",
+            "M:Checked.C.N(System.Int32)",
+        ],
+    ),
+    (
+        "type I =\n    abstract M : int -> int\n    abstract P : int\ntype C() =\n    interface I with\n        member _.M a = a\n        member _.P = 1\n",
+        &[
+            "M:Checked.C.#ctor",
+            "M:Checked.C.Checked.I.M(System.Int32)",
+            "M:Checked.I.M(System.Int32)",
+            "P:Checked.C.P",
+            "P:Checked.I.P",
+        ],
+    ),
+    (
+        "type C() =\n    override _.ToString() = \"\"\n",
+        &["M:Checked.C.#ctor", "M:Checked.C.ToString"],
+    ),
+    (
+        "type System.IDisposable with\n    member _.A = 1\n    member _.B () = 1\n",
+        &[
+            "M:Checked.IDisposable.B(System.IDisposable)",
+            "M:Checked.IDisposable.get_A(System.IDisposable)",
+        ],
+    ),
+    (
+        "type I =\n    abstract P : int\ntype I with\n    member _.A = 1\n    member _.B () = 1\n",
+        &[
+            "M:Checked.I.B(Checked.I)",
+            "M:Checked.I.get_A(Checked.I)",
+            "P:Checked.I.P",
+        ],
+    ),
+    (
+        "[<Interface>]\ntype I =\n    abstract P : int\n    static member A = 1\n",
+        &["P:Checked.I.A", "P:Checked.I.P"],
+    ),
+    (
+        "module M =\n    let (|A|) x = x\n    let f x = x\n",
+        &["M:Checked.M.f``1(``0)", "M:Checked.M.|A|``1(``0)"],
+    ),
+];
+
+/// `Definitions` holds a record for each slot a text declares, and for no
+/// other.
+#[test]
+fn definitions_hold_the_slots_a_text_declares() {
+    let found = par_map(DECLARED.len(), |i| {
+        let text = DECLARED[i].0;
+        let Check::Clean(clean) = check(text, SourceKind::File) else {
+            panic!("FCS reports an error in:\n{text}")
+        };
+        let mut signatures: Vec<String> = clean
+            .definitions
+            .iter()
+            .filter_map(|(record, &n)| {
+                let value: Value = serde_json::from_str(record).expect("a record is JSON");
+                // An entity's record has no parameters.
+                value.get("Parameters")?;
+                let signature = value["Signature"].as_str().expect("a signature");
+                Some(vec![signature.to_owned(); n])
+            })
+            .flatten()
+            .collect();
+        signatures.sort();
+        signatures
+    });
+    let wrong: Vec<String> = DECLARED
+        .iter()
+        .zip(&found)
+        .filter(|((_, want), got)| !got.iter().eq(want.iter()))
+        .map(|((text, want), got)| format!("{text}holds {got:?}, the table says {want:?}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A text is checked as the kind of file it is given as: a file is warned of
