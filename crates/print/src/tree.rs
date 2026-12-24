@@ -1602,7 +1602,9 @@ pub enum TypeMember<V: Version> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceImpl<V: Version> {
     pub interface: InterfaceType,
-    /// With none, `interface I`, which implements an interface of no slots.
+    /// With none, `interface I`, for an interface that needs nothing
+    /// implemented. The tree does not hold `interface I with` and no members,
+    /// which F# checks against the slots of `I` where it skips `interface I`.
     pub members: Vec<InstanceMember<V>>,
 }
 

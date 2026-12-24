@@ -245,9 +245,8 @@ open N
 
 /// What follows [`DECLARATIONS`] in a file that implements them.
 const PROGRAMS: &[&str] = &[
-    // An interface of no slots, with and without a `with`.
+    // An interface of no slots.
     "type T =\n    { X : int }\n    interface E\n",
-    "type T =\n    { X : int }\n    interface E with\n",
     "type T =\n    | A\n    interface E\n    member this.M = 1\n",
     "type T =\n    { X : int }\n    member this.M = 1\n    interface E\n    interface I with\n        member this.M a = a\nlet e (t : T) = t :> E\n",
     // How the members' arguments are grouped, by the slots.
@@ -377,19 +376,32 @@ fn one_interface_at_two_types_is_kept_from_its_version() {
     pairs_at::<Preview>();
 }
 
-/// An implementation of a static slot, which F# has from 7.0, is declined.
+/// Implementations F# accepts that the tree does not hold: one of a static slot,
+/// which F# has from 7.0; and one of no members that has a `with`, which F#
+/// checks against the interface's slots, and reads beside the type's other
+/// implementations, where it does neither with one that has no `with`.
 #[test]
-fn a_static_slots_implementation_is_declined() {
-    let implementation =
-        "type T =\n    { X : int }\n    interface S with\n        static member Z = 1\n";
-    let declared = format!("type S =\n    static abstract Z : int\n{implementation}");
-    clean(&declared);
-    let lowered =
-        lower_file_strict::<DefaultVersion>(&reading(implementation, DefaultVersion::LANGUAGE));
-    assert_eq!(
-        lowered.expect_err(implementation).0,
-        "interface implementation: static member"
-    );
+fn an_implementation_the_tree_does_not_hold_is_declined() {
+    for (slots, implementation, why) in [
+        (
+            "    static abstract Z : int\n",
+            "    interface S with\n        static member Z = 1\n",
+            "interface implementation: static member",
+        ),
+        (
+            "    interface\n    end\n",
+            "    interface S with\n",
+            "interface implementation: `with` and no members",
+        ),
+    ] {
+        let implementation = format!("type T =\n    {{ X : int }}\n{implementation}");
+        clean(&format!("type S =\n{slots}{implementation}"));
+        let lowered = lower_file_strict::<DefaultVersion>(&reading(
+            &implementation,
+            DefaultVersion::LANGUAGE,
+        ));
+        assert_eq!(lowered.expect_err(&implementation).0, why);
+    }
 }
 
 /// What F# refuses of an implementation whatever its interface is, which the

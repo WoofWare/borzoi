@@ -79,7 +79,8 @@ of one is held with the others above.
 An interface a record or a union implements (`tree::InterfaceImpl`) stands among its
 members, in the order of the text. The interface is a name applied to types or not,
 and its members are an instance's; the tree knows none of its slots, so F# reports a
-member that fits none. `print_roundtrip::interfaces` holds it to FCS: every
+member that fits none. The tree does not hold one of no members that has a `with`,
+which F# checks where it skips one that has none. `print_roundtrip::interfaces` holds it to FCS: every
 implementation one or two spellings away from a plain one, as a member's head is held;
 every small argument, with parentheses at any position, of a member of each of a list
 of slots, as F# reads its grouping against the slot's; a list of programs, to the

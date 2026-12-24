@@ -622,8 +622,12 @@ fn type_member<V: Version>(m: &NormalisedMember) -> L<TypeMember<V>> {
     else {
         return member(m).map(TypeMember::Member);
     };
-    // `interface I with` and nothing after it implements what `interface I`
-    // does.
+    // F# checks `interface I with`, of no members, against the slots of `I`, and
+    // reads it beside the type's other implementations; `interface I` it does
+    // neither with.
+    if members.as_ref().is_some_and(Vec::is_empty) {
+        return decline("interface implementation: `with` and no members");
+    }
     let members = members.iter().flatten();
     Ok(TypeMember::Interface(InterfaceImpl {
         interface: match ty(interface_type)? {
