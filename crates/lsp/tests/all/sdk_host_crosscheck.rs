@@ -245,9 +245,11 @@ enum AltRuntime {
     NamedBesideOtherReleases,
     /// A link by its name to the runtime in another directory.
     NamedByALink,
-    /// A link by its name to the runtime in a directory whose name holds a `:`,
-    /// from which no runtime starts.
-    NamedByALinkThroughAColon,
+    /// That one, beside a link by a higher patch's name to a runtime of another
+    /// version, which the host chooses.
+    NamedBesideALink,
+    /// That one, in a `shared` that is a link.
+    NamedInALinkedShared,
     /// The one the SDK names, beside a higher patch's empty directory, which the
     /// host passes over.
     NamedBesideAHollowOne,
@@ -276,12 +278,13 @@ enum AltRuntime {
     NewerMajor,
 }
 
-const ALT_RUNTIMES: [AltRuntime; 17] = [
+const ALT_RUNTIMES: [AltRuntime; 18] = [
     AltRuntime::Named,
     AltRuntime::NamedBesideANewerPatch,
     AltRuntime::NamedBesideOtherReleases,
     AltRuntime::NamedByALink,
-    AltRuntime::NamedByALinkThroughAColon,
+    AltRuntime::NamedBesideALink,
+    AltRuntime::NamedInALinkedShared,
     AltRuntime::NamedBesideAHollowOne,
     AltRuntime::NamedBesideAnOversizedOne,
     AltRuntime::NamedBesideAMisspeltOne,
@@ -298,32 +301,33 @@ const ALT_RUNTIMES: [AltRuntime; 17] = [
 
 impl AltRuntime {
     /// Whether discovery commits a pick in `alt`: where `alt` holds the runtime
-    /// the SDK names, and nothing but runtimes the host can load, by names and at
-    /// paths it is known to read and to start one from.
+    /// the SDK names, and nothing but runtimes the host can load, each a directory
+    /// by a name it is known to read.
     fn commits(self) -> bool {
         matches!(
             self,
             AltRuntime::Named
                 | AltRuntime::NamedBesideANewerPatch
                 | AltRuntime::NamedBesideOtherReleases
-                | AltRuntime::NamedByALink
         )
     }
 
     /// The version the host chooses to run the pick on, no variable that
     /// steers its choice set. Held to its trace. It cannot start one built for
-    /// another machine, or one at a path that holds a `:`.
+    /// another machine, or one of another version than its name.
     fn chosen(self) -> Option<&'static str> {
         match self {
             AltRuntime::Named
             | AltRuntime::NamedBesideOtherReleases
             | AltRuntime::NamedByALink
-            | AltRuntime::NamedByALinkThroughAColon
+            | AltRuntime::NamedInALinkedShared
             | AltRuntime::NamedBesideAHollowOne
             | AltRuntime::NamedBesideAMisspeltOne
             | AltRuntime::NamedBesideAFile
             | AltRuntime::NamedForAnotherMachine => Some(RUNTIME),
-            AltRuntime::NamedBesideANewerPatch | AltRuntime::NewerPatch => Some("10.0.6"),
+            AltRuntime::NamedBesideANewerPatch
+            | AltRuntime::NamedBesideALink
+            | AltRuntime::NewerPatch => Some("10.0.6"),
             AltRuntime::NamedBesideAnOversizedOne
             | AltRuntime::NamedUnlisted
             | AltRuntime::Absent
@@ -746,13 +750,12 @@ impl Tree {
             let holds =
                 |runtime: &str| borzoi_msbuild::test_support::install_runtime(&alt, runtime);
             let empty = |name: &str| std::fs::create_dir_all(runtimes.join(name)).unwrap();
-            let linked = |through: &str| {
-                let elsewhere = alt.join(through);
-                borzoi_msbuild::test_support::install_runtime(&elsewhere, RUNTIME);
+            let elsewhere = alt.join("elsewhere");
+            let linked = |runtime: &str, by: &str| {
+                borzoi_msbuild::test_support::install_runtime(&elsewhere, runtime);
                 std::fs::create_dir_all(&runtimes).unwrap();
-                let runtime = Path::new("shared/Microsoft.NETCore.App").join(RUNTIME);
-                std::os::unix::fs::symlink(elsewhere.join(runtime), runtimes.join(RUNTIME))
-                    .unwrap();
+                let there = elsewhere.join("shared/Microsoft.NETCore.App").join(runtime);
+                std::os::unix::fs::symlink(there, runtimes.join(by)).unwrap();
             };
             let mode = |mode| {
                 use std::os::unix::fs::PermissionsExt;
@@ -761,7 +764,7 @@ impl Tree {
             if host_fs::symlink_metadata(&runtimes).is_ok() {
                 mode(0o755);
             }
-            for placed in ["shared", "elsewhere", "else:where"] {
+            for placed in ["shared", "elsewhere"] {
                 remove(&alt.join(placed));
             }
             match value {
@@ -777,11 +780,15 @@ impl Tree {
                     holds(RUNTIME);
                     holds("11.0.0-rc.1.2");
                 }
-                AltRuntime::NamedByALink => {
-                    linked("elsewhere");
+                AltRuntime::NamedByALink => linked(RUNTIME, RUNTIME),
+                AltRuntime::NamedBesideALink => {
+                    holds(RUNTIME);
+                    linked("9.0.0", "10.0.6");
                 }
-                AltRuntime::NamedByALinkThroughAColon => {
-                    linked("else:where");
+                AltRuntime::NamedInALinkedShared => {
+                    borzoi_msbuild::test_support::install_runtime(&elsewhere, RUNTIME);
+                    std::os::unix::fs::symlink(elsewhere.join("shared"), alt.join("shared"))
+                        .unwrap();
                 }
                 AltRuntime::NamedBesideAHollowOne => {
                     holds(RUNTIME);

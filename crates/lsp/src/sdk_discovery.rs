@@ -71,8 +71,8 @@
 //! committed only where the host is seen to start it there
 //! (`starts_on_a_runtime_of`): its root holds the runtime version the SDK names,
 //! which is the one it ships with, and nothing there that the host might choose
-//! instead and not run; and the build environment sets no variable that steers
-//! that choice. What is claimed is that R's launcher, run in the project's
+//! instead and not run, the SDK and each runtime a directory of that root and no
+//! link; and the build environment sets no variable that steers that choice. What is claimed is that R's launcher, run in the project's
 //! directory, selects the pick and starts it. The processes the SDK starts in turn
 //! are not in the claim, so a restore under such a pick can still fail, and its
 //! project then goes without references. R's own runtime is not asked about: R is
@@ -1435,14 +1435,18 @@ const RUNTIME_VARIABLES: [&str; 4] = [
 /// names there, and loads that runtime into the launcher's process. So the SDK
 /// starts where:
 /// - the directory lists whole, and N is in it;
-/// - every name in it is a canonical version, which the host reads as we do, and
-///   leads to a runtime built for what `host_library` is ([`BuiltFor`]): whichever
-///   it chooses then loads;
-/// - `install`, the SDK and each runtime really lie at paths a runtime is known to
-///   start from ([`is_plainly_spelt`]).
+/// - every name in it is a canonical version, which the host reads as we do, of a
+///   runtime built for what `host_library` is ([`BuiltFor`]): whichever it chooses
+///   then loads;
+/// - the SDK and each runtime are directories of `install` itself, and no links
+///   lead to them, so each is what its name says and the host finds it by the path
+///   we do;
+/// - `install`'s path is one a runtime is known to start from
+///   ([`is_plainly_spelt`]).
 ///
-/// Any other layout declines, though the host starts the SDK on some: it passes
-/// over a stray file, say, and by default rolls forward from an absent N.
+/// Any other layout declines, though the host starts the SDK on some: it follows a
+/// link, say, passes over a stray file, and by default rolls forward from an absent
+/// N.
 ///
 /// What a version directory holds besides is trusted, as elsewhere (the
 /// install-content axiom, `borzoi_msbuild::running_sdk_dir`), and so are the rest
@@ -1456,7 +1460,15 @@ fn starts_on_a_runtime_of(
 ) -> Result<(), String> {
     use borzoi_msbuild::observed;
     is_plainly_spelt(install)?;
-    is_plainly_spelt(picked)?;
+    let sdk = picked
+        .file_name()
+        .map(|version| install.join("sdk").join(version));
+    if sdk.as_deref() != Some(picked) {
+        return Err(format!(
+            "a link leads out of it to the SDK, {}",
+            picked.display()
+        ));
+    }
     let host = BuiltFor::read(host_library, observer)?;
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
@@ -1491,8 +1503,14 @@ fn starts_on_a_runtime_of(
         }
         let real = observed::canonicalize(observer, &runtime)
             .map_err(|failure| format!("{} does not resolve: {failure}", runtime.display()))?;
-        is_plainly_spelt(&real)?;
-        let library = real.join(HOSTPOLICY_LIBRARY);
+        if real != runtime {
+            return Err(format!(
+                "a link leads to {}, from {}",
+                real.display(),
+                runtime.display()
+            ));
+        }
+        let library = runtime.join(HOSTPOLICY_LIBRARY);
         let built_for = BuiltFor::read(&library, observer)?;
         if built_for != host {
             return Err(format!(

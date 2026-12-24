@@ -86,9 +86,21 @@ fn write_root(real: &Path, at: &Path, what: Root, label: &str) {
     }
     for entry in host_fs::read_dir(real).unwrap() {
         let entry = entry.unwrap();
-        let left_out = entry.file_name() == "shared" && matches!(what, Root::WithNameNoRuntime);
-        if entry.file_name() != "sdk" && !left_out {
+        if entry.file_name() != "sdk" && entry.file_name() != "shared" {
             symlink(entry.path(), at.join(entry.file_name())).unwrap();
+        }
+    }
+    if !matches!(what, Root::WithNameNoRuntime) {
+        // Each runtime a directory of the root's own, holding links.
+        let runtimes = Path::new("shared/Microsoft.NETCore.App");
+        for runtime in host_fs::read_dir(real.join(runtimes)).unwrap() {
+            let runtime = runtime.unwrap();
+            let ours = at.join(runtimes).join(runtime.file_name());
+            std::fs::create_dir_all(&ours).unwrap();
+            for entry in host_fs::read_dir(runtime.path()).unwrap() {
+                let entry = entry.unwrap();
+                symlink(entry.path(), ours.join(entry.file_name())).unwrap();
+            }
         }
     }
     let version = highest_version(real);
@@ -243,17 +255,15 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
         }
         let theirs = built(&dotnet, &project);
         println!("{first:?}, {second:?}: ours {ours:?}, MSBuild {theirs:?}");
-        let finds_no_runtime = theirs.as_ref().is_err_and(|says| {
-            says.contains("You must install or update .NET to run this application.")
-        });
-        if finds_no_runtime != matches!(second, Root::WithNameNoRuntime) {
-            failures.push(format!(
-                "{first:?}, {second:?}: whether the host finds a runtime: {theirs:?}"
-            ));
-        }
-        if let Some(ours) = ours
-            && ours != theirs.clone().ok()
-        {
+        // What the build says, by its own words where it fails: that MSBuild finds
+        // no such SDK, or that the host finds no runtime to start it on.
+        let says = |text: &str| theirs.as_ref().is_err_and(|said| said.contains(text));
+        let agrees = match &ours {
+            Some(Some(root)) => theirs.as_ref() == Ok(root),
+            Some(None) => says("MSB4236"),
+            None => says("You must install or update .NET to run this application."),
+        };
+        if !agrees {
             failures.push(format!(
                 "{first:?}, {second:?}: we resolve {ours:?}, MSBuild {theirs:?}"
             ));

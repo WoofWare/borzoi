@@ -140,10 +140,30 @@ fn installed_versions(real: &Path) -> Vec<String> {
     versions.into_iter().map(|(_, name)| name).collect()
 }
 
+/// `at` as a directory holding a link to each entry of `real`, as each version
+/// directory of Nix's combined .NET is.
+fn directory_of_links(real: &Path, at: &Path) {
+    std::fs::create_dir_all(at).unwrap();
+    for entry in host_fs::read_dir(real).unwrap() {
+        let entry = entry.unwrap();
+        std::os::unix::fs::symlink(entry.path(), at.join(entry.file_name())).unwrap();
+    }
+}
+
 /// A runnable install at `dir` from the devshell's `real`, holding the SDK
-/// `version` if any, with `launcher` as its `dotnet`.
+/// `version` if any, with `launcher` as its `dotnet`, and its runtimes each a
+/// directory of its own.
 fn install(real: &Path, dir: &Path, version: Option<&str>, launcher: Launcher) {
     sdk_layout::link_install(real, dir);
+    std::fs::remove_file(dir.join("shared")).unwrap();
+    const RUNTIMES: &str = "shared/Microsoft.NETCore.App";
+    for runtime in host_fs::read_dir(real.join(RUNTIMES)).unwrap() {
+        let runtime = runtime.unwrap();
+        directory_of_links(
+            &runtime.path(),
+            &dir.join(RUNTIMES).join(runtime.file_name()),
+        );
+    }
     std::fs::create_dir_all(dir.join("sdk")).unwrap();
     if let Some(version) = version {
         let ours = dir.join("sdk").join(version);
@@ -265,7 +285,7 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
         let alt = dir.join("alt");
         install(&real, &alt, Some(low), case.alt_launcher);
         if !case.alt_holds_a_runtime {
-            std::fs::remove_file(alt.join("shared")).unwrap();
+            std::fs::remove_dir_all(alt.join("shared")).unwrap();
         }
         let paths = if case.host_first {
             r#"["$host$", "../alt"]"#
@@ -380,17 +400,21 @@ enum Alt {
     NoRuntime,
     /// At a path that holds a `:`.
     ColonInPath,
-    /// With its runtime a link to it through a path that holds a `:`.
-    ColonBehindRuntime,
-    /// With its SDK a link to it through a path that holds a `:`.
-    ColonBehindSdk,
+    /// With its runtime a link to it.
+    LinkedRuntime,
+    /// With the host root's runtime linked beside its own, by a higher patch's
+    /// name. The host chooses it, and starts these SDKs on it; one much older it
+    /// would not.
+    MisnamedRuntime,
+    /// With its SDK a link to it.
+    LinkedSdk,
     /// At a path longer than a runtime is known to start from.
     LongPath,
 }
 
 /// Every [`Alt`], whether discovery commits its SDK, and whether the host starts
 /// it.
-const ALTS: [(Alt, Verdict, bool); 10] = [
+const ALTS: [(Alt, Verdict, bool); 11] = [
     (Alt::Plain, Verdict::Commits, true),
     (Alt::NoLauncher, Verdict::Commits, true),
     (Alt::TwoRuntimes, Verdict::Commits, true),
@@ -398,8 +422,9 @@ const ALTS: [(Alt, Verdict, bool); 10] = [
     (Alt::OversizedRuntime, Verdict::Declines, false),
     (Alt::NoRuntime, Verdict::Declines, false),
     (Alt::ColonInPath, Verdict::Declines, false),
-    (Alt::ColonBehindRuntime, Verdict::Declines, false),
-    (Alt::ColonBehindSdk, Verdict::Declines, false),
+    (Alt::LinkedRuntime, Verdict::Declines, true),
+    (Alt::MisnamedRuntime, Verdict::Declines, true),
+    (Alt::LinkedSdk, Verdict::Declines, true),
     (Alt::LongPath, Verdict::Declines, true),
 ];
 
@@ -459,43 +484,31 @@ fn the_host_starts_the_committed_sdk_of_another_release(root: &str, major: u32) 
             _ => Launcher::Own,
         };
         install(&other, &alt, Some(&version), launcher);
-        // `alt`'s own runtime alone, in a directory that can be changed.
-        std::fs::remove_file(alt.join("shared")).unwrap();
-        std::fs::create_dir_all(alt.join(RUNTIMES)).unwrap();
-        let its_runtime = host_fs::canonicalize(other.join(RUNTIMES).join(&runtime)).unwrap();
+        // `alt`'s own runtime alone.
+        std::fs::remove_dir_all(alt.join("shared")).unwrap();
         let at = alt.join(RUNTIMES);
+        std::fs::create_dir_all(&at).unwrap();
+        let its_runtime = other.join(RUNTIMES).join(&runtime);
         match layout {
             Alt::NoRuntime => {}
-            Alt::ColonBehindRuntime => {
-                // The runtime is found by the real path of its own files, so they
-                // lie behind the `:` and are no links.
-                let behind = dir.join("a:b").join(&runtime);
-                std::fs::create_dir_all(&behind).unwrap();
-                for entry in host_fs::read_dir(&its_runtime).unwrap() {
-                    let entry = entry.unwrap();
-                    std::fs::copy(entry.path(), behind.join(entry.file_name())).unwrap();
-                }
-                link(behind, at.join(&runtime));
-            }
-            _ => link(its_runtime, at.join(&runtime)),
+            Alt::LinkedRuntime => link(its_runtime, at.join(&runtime)),
+            _ => directory_of_links(&its_runtime, &at.join(&runtime)),
         }
+        let host_runtime = real.join(RUNTIMES).join(&host_runtimes[0]);
+        let higher = at.join(format!("{major}.0.99"));
         match layout {
-            Alt::TwoRuntimes => link(
-                real.join(RUNTIMES).join(&host_runtimes[0]),
-                at.join(&host_runtimes[0]),
-            ),
-            Alt::HollowRuntime => {
-                std::fs::create_dir(at.join(format!("{major}.0.99"))).unwrap();
-            }
+            Alt::TwoRuntimes => directory_of_links(&host_runtime, &at.join(&host_runtimes[0])),
+            Alt::MisnamedRuntime => link(host_runtime, higher),
+            Alt::HollowRuntime => std::fs::create_dir(higher).unwrap(),
             Alt::OversizedRuntime => {
                 std::fs::create_dir(at.join("18446744073709551616.0.0")).unwrap();
             }
-            Alt::ColonBehindSdk => {
-                let behind = dir.join("a:b/sdk");
-                std::fs::create_dir_all(&behind).unwrap();
+            Alt::LinkedSdk => {
+                let elsewhere = dir.join("elsewhere/sdk");
+                std::fs::create_dir_all(&elsewhere).unwrap();
                 let sdk = alt.join("sdk").join(&version);
-                std::fs::rename(&sdk, behind.join(&version)).unwrap();
-                link(behind.join(&version), sdk);
+                std::fs::rename(&sdk, elsewhere.join(&version)).unwrap();
+                link(elsewhere.join(&version), sdk);
             }
             _ => {}
         }
