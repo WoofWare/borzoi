@@ -5506,6 +5506,7 @@ fn is_signature_file(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::observed::Unobserved;
     use crate::observed::host_fs::HostPath as _;
     use std::collections::HashSet;
 
@@ -5717,7 +5718,7 @@ mod tests {
         let (_, kept) = build_env_from_dll_paths(
             [unreadable.as_path(), native.as_path()].into_iter(),
             DllCache::Unused,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
             kept.is_empty(),
@@ -7117,7 +7118,7 @@ mod tests {
         let recovered = entry_ref_tfms(
             &entry,
             Some("net8.0-windows"),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let canon_cs = crate::observed::host_fs::canonicalize(&cs).unwrap();
         assert_eq!(
@@ -7129,12 +7130,8 @@ mod tests {
         // Pin the failure this closes: the base-TFM guess cannot find the
         // producer's target at all.
         assert!(
-            resolve_transitive_project_tfms(
-                &cs,
-                "net8.0",
-                &borzoi_msbuild::observed::Observer::new()
-            )
-            .is_err(),
+            resolve_transitive_project_tfms(&cs, "net8.0", &Unobserved::Harness.msbuild_observer())
+                .is_err(),
             "base-TFM lookup in the producer's own assets was expected to miss"
         );
     }
@@ -7192,7 +7189,7 @@ mod tests {
                 .map(|csproj| (csproj.clone(), "net8.0".to_string()))
                 .collect();
             let compute = || {
-                let observer = Observer::new();
+                let observer = Unobserved::Harness.msbuild_observer();
                 let recovered = BTreeMap::from([(entry.clone(), "net8.0".to_string())]);
                 let plan = plan_csharp_builds(&entry, &env, &recovered, &refs, &base, &observer);
                 (plan, observer.finish().0)
@@ -7259,7 +7256,14 @@ mod tests {
                 .filter_map(|(path, tfm)| Some((path.clone(), tfm?.to_string())))
                 .collect();
             let refs = std::slice::from_ref(&cs);
-            let plan = plan_csharp_builds(&entry, &env, &recovered, refs, &base, &Observer::new());
+            let plan = plan_csharp_builds(
+                &entry,
+                &env,
+                &recovered,
+                refs,
+                &base,
+                &Unobserved::Harness.msbuild_observer(),
+            );
             let (_, build) = plan.expect("a plan").references.remove(0);
             build.map(|build| build.tfm)
         };
@@ -7291,14 +7295,12 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let entry = tmp.path().join("Fs/Fs.fsproj");
         write(&entry, &fsproj(&[]));
-        assert!(
-            entry_ref_tfms(&entry, None, &borzoi_msbuild::observed::Observer::new()).is_empty()
-        );
+        assert!(entry_ref_tfms(&entry, None, &Unobserved::Harness.msbuild_observer()).is_empty());
         assert!(
             entry_ref_tfms(
                 &entry,
                 Some("net8.0"),
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             )
             .is_empty()
         );
@@ -7495,7 +7497,7 @@ mod tests {
                 span: 0..0,
             }],
         };
-        let targets = graph_ref_targets(&graph, entry, &borzoi_msbuild::observed::Observer::new());
+        let targets = graph_ref_targets(&graph, entry, &Unobserved::Harness.msbuild_observer());
         // The fixture paths don't exist, so canonicalisation falls back to the
         // node paths themselves. The node's TFM verdict rides along verbatim.
         assert_eq!(
@@ -7528,7 +7530,7 @@ mod tests {
             ],
             problems: Vec::new(),
         };
-        let targets = graph_ref_targets(&graph, &entry, &borzoi_msbuild::observed::Observer::new());
+        let targets = graph_ref_targets(&graph, &entry, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             targets.fsharp,
             vec![FsharpRefTarget {
@@ -7583,13 +7585,13 @@ mod tests {
 
         // Only the link target's directory holds a build: not this project's.
         write(&beside_target, "not read");
-        let got = edges(&borzoi_msbuild::observed::Observer::new());
+        let got = edges(&Unobserved::Harness.msbuild_observer());
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].outcome, ReferenceOutcome::NotBuilt, "{got:?}");
 
         // Both hold one: the link's is the build's.
         write(&beside_link, "not read");
-        let got = edges(&borzoi_msbuild::observed::Observer::new());
+        let got = edges(&Unobserved::Harness.msbuild_observer());
         assert_eq!(
             got[0].outcome,
             ReferenceOutcome::Resolved(vec![beside_link.clone()]),
@@ -7686,13 +7688,9 @@ mod tests {
     fn locate_output_dll_finds_built_dll() {
         let tmp = TempDir::new().unwrap();
         let proj = built_fsproj(tmp.path(), "Lib", "Release", "net10.0", b"stub");
-        let found = locate_fsharp_output_dll(
-            &proj,
-            None,
-            "Lib",
-            &borzoi_msbuild::observed::Observer::new(),
-        )
-        .expect_found("built DLL is located");
+        let found =
+            locate_fsharp_output_dll(&proj, None, "Lib", &Unobserved::Harness.msbuild_observer())
+                .expect_found("built DLL is located");
         assert!(found.ends_with("bin/Release/net10.0/Lib.dll"), "{found:?}");
     }
 
@@ -7703,12 +7701,7 @@ mod tests {
         write(&proj, "<Project />");
         // No bin/ at all.
         assert!(!matches!(
-            locate_fsharp_output_dll(
-                &proj,
-                None,
-                "Lib",
-                &borzoi_msbuild::observed::Observer::new()
-            ),
+            locate_fsharp_output_dll(&proj, None, "Lib", &Unobserved::Harness.msbuild_observer()),
             OutputLocation::Found(_)
         ));
     }
@@ -7723,13 +7716,9 @@ mod tests {
         write(&debug, "");
         std::fs::write(&debug, b"dbg").unwrap();
 
-        let found = locate_fsharp_output_dll(
-            &proj,
-            None,
-            "Lib",
-            &borzoi_msbuild::observed::Observer::new(),
-        )
-        .expect_found("a DLL is located");
+        let found =
+            locate_fsharp_output_dll(&proj, None, "Lib", &Unobserved::Harness.msbuild_observer())
+                .expect_found("a DLL is located");
         assert!(
             found.ends_with("bin/Debug/net10.0/Lib.dll"),
             "expected the Debug build to win, got {found:?}"
@@ -7746,12 +7735,7 @@ mod tests {
         let other = tmp.path().join("bin/Debug/net10.0/Other.dll");
         write(&other, "");
         assert!(!matches!(
-            locate_fsharp_output_dll(
-                &proj,
-                None,
-                "Lib",
-                &borzoi_msbuild::observed::Observer::new()
-            ),
+            locate_fsharp_output_dll(&proj, None, "Lib", &Unobserved::Harness.msbuild_observer()),
             OutputLocation::Found(_)
         ));
     }
@@ -7769,12 +7753,7 @@ mod tests {
 
         // Stem-based lookup misses (there is no Lib.dll)…
         assert!(!matches!(
-            locate_fsharp_output_dll(
-                &proj,
-                None,
-                "Lib",
-                &borzoi_msbuild::observed::Observer::new()
-            ),
+            locate_fsharp_output_dll(&proj, None, "Lib", &Unobserved::Harness.msbuild_observer()),
             OutputLocation::Found(_)
         ));
         // …but the recovered name finds the override's output.
@@ -7782,7 +7761,7 @@ mod tests {
             &proj,
             None,
             "Renamed",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect_found("located");
         assert!(
@@ -7803,7 +7782,7 @@ mod tests {
                 &proj,
                 None,
                 "Renamed",
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             OutputLocation::Found(_)
         ));
@@ -7827,7 +7806,7 @@ mod tests {
                     &proj,
                     None,
                     "Lib",
-                    &borzoi_msbuild::observed::Observer::new()
+                    &Unobserved::Harness.msbuild_observer()
                 ),
                 OutputLocation::Found(_)
             ),
@@ -7851,7 +7830,7 @@ mod tests {
             &proj,
             Some("net8.0"),
             "Lib",
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         )
         .expect_found("located");
         assert!(
@@ -7872,7 +7851,7 @@ mod tests {
                 &proj,
                 Some("net8.0"),
                 "Lib",
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             OutputLocation::Found(_)
         ));
@@ -7912,7 +7891,7 @@ mod tests {
         edge_dlls(&fsharp_project_ref_edges(
             project_refs,
             assembly_names,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         ))
     }
 
@@ -7924,7 +7903,7 @@ mod tests {
         let edges = fsharp_project_ref_edges(
             project_refs,
             assembly_names,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(edges.len(), 1, "helper is for a single edge");
         edges.into_iter().next().expect("one edge").outcome
@@ -8143,7 +8122,7 @@ mod tests {
         assert_eq!(
             child_dirs(
                 &tmp.path().join("nope"),
-                &borzoi_msbuild::observed::Observer::new()
+                &Unobserved::Harness.msbuild_observer()
             ),
             Some(Vec::new()),
             "an absent directory is a proven absence"
@@ -8155,7 +8134,7 @@ mod tests {
         let not_a_dir = tmp.path().join("bin");
         write(&not_a_dir, "");
         assert_eq!(
-            child_dirs(&not_a_dir, &borzoi_msbuild::observed::Observer::new()),
+            child_dirs(&not_a_dir, &Unobserved::Harness.msbuild_observer()),
             None,
             "a tree we cannot read must not read as empty"
         );
@@ -8174,7 +8153,7 @@ mod tests {
         let edges = fsharp_project_ref_edges(
             &[ref_target(proj, NodeTfm::Known("net10.0".into()))],
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let set = ReferenceSet {
             dlls: Vec::new(),
@@ -8199,7 +8178,7 @@ mod tests {
             edges: fsharp_project_ref_edges(
                 &[ref_target(stable, NodeTfm::Unresolved)],
                 &BTreeMap::new(),
-                &borzoi_msbuild::observed::Observer::new(),
+                &Unobserved::Harness.msbuild_observer(),
             ),
             retryable: false,
             unrecorded: Vec::new(),
@@ -8230,7 +8209,7 @@ mod tests {
                     &proj,
                     Some("net10.0"),
                     "Lib",
-                    &borzoi_msbuild::observed::Observer::new()
+                    &Unobserved::Harness.msbuild_observer()
                 ),
                 OutputLocation::Undecidable { .. }
             ),
@@ -8262,7 +8241,7 @@ mod tests {
                     &proj,
                     None,
                     "Lib",
-                    &borzoi_msbuild::observed::Observer::new()
+                    &Unobserved::Harness.msbuild_observer()
                 ),
                 OutputLocation::Undecidable { .. }
             ),
@@ -8309,7 +8288,7 @@ mod tests {
         let edges = fsharp_project_ref_edges(
             &refs,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             edges.len(),
@@ -8397,7 +8376,7 @@ mod tests {
             problems: Vec::new(),
         };
 
-        let targets = graph_ref_targets(&graph, entry, &borzoi_msbuild::observed::Observer::new());
+        let targets = graph_ref_targets(&graph, entry, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             targets.suppressed,
             vec![PathBuf::from(entry), PathBuf::from(dep)],
@@ -8536,7 +8515,7 @@ mod tests {
                 &inputs,
                 DllCache::Unused,
                 &PackageDirs::default(),
-                &borzoi_msbuild::observed::Observer::new(),
+                &Unobserved::Harness.msbuild_observer(),
             );
             assert_eq!(got, shortfall, "{inputs:?}");
             assert_eq!(
@@ -8566,7 +8545,7 @@ mod tests {
     /// inexact contribution) and a node whose contribution is inexact.
     #[test]
     fn a_declined_resolution_is_incomplete_for_its_cause() {
-        let observer = borzoi_msbuild::observed::Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         let reached_nothing = EnvInputs::of(&ReferenceSet {
             dlls: Vec::new(),
             edges: Vec::new(),
@@ -8681,7 +8660,7 @@ mod tests {
                 &GraphRefTargets::default(),
                 &BTreeMap::new(),
                 None,
-                &Observer::new(),
+                &Unobserved::Harness.msbuild_observer(),
             )
         };
         for why in ReferencesDeclined::ALL {
@@ -8717,7 +8696,7 @@ mod tests {
                 &EnvInputs::of(&set),
                 DllCache::Unused,
                 &PackageDirs::default(),
-                &Observer::new(),
+                &Unobserved::Harness.msbuild_observer(),
             );
             assert!(env.identities_incomplete(), "{why:?}");
             assert_eq!(
@@ -8836,7 +8815,7 @@ mod tests {
             &GraphRefTargets::default(),
             &BTreeMap::new(),
             Some(&restore_env),
-            &Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
             declined.dlls.is_empty(),
@@ -8866,7 +8845,7 @@ mod tests {
             &targets,
             &BTreeMap::new(),
             None,
-            &Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             unread.unread().count(),
@@ -8882,7 +8861,7 @@ mod tests {
             &targets,
             &BTreeMap::new(),
             None,
-            &Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
             disabled.unrecorded.is_empty(),
@@ -9288,7 +9267,7 @@ mod tests {
             dotnet_root,
             &served,
             &workspace,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             refs.edges,
@@ -9332,7 +9311,7 @@ mod tests {
             dotnet_root,
             &served,
             &workspace,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             refs.edges,
@@ -9950,7 +9929,7 @@ mod tests {
         // that poisons the env, never the "not managed" exemption.
         let missing = Path::new("/definitely/not/a/real/path/nope.dll");
         assert_eq!(
-            enumerate_dll_type_defs(missing, &borzoi_msbuild::observed::Observer::new()).err(),
+            enumerate_dll_type_defs(missing, &Unobserved::Harness.msbuild_observer()).err(),
             Some(SkipCause::UnknownIdentity)
         );
 
@@ -9961,7 +9940,7 @@ mod tests {
         let junk = tmp.path().join("junk.dll");
         write(&junk, "this is not a PE file at all");
         assert_eq!(
-            enumerate_dll_type_defs(&junk, &borzoi_msbuild::observed::Observer::new()).err(),
+            enumerate_dll_type_defs(&junk, &Unobserved::Harness.msbuild_observer()).err(),
             Some(SkipCause::UnknownIdentity)
         );
     }
@@ -10014,14 +9993,14 @@ mod tests {
             Some(ImportError::NotAManagedAssembly)
         );
         assert_eq!(
-            enumerate_dll_type_defs(&native, &borzoi_msbuild::observed::Observer::new()).err(),
+            enumerate_dll_type_defs(&native, &Unobserved::Harness.msbuild_observer()).err(),
             Some(SkipCause::NotAManagedAssembly)
         );
 
         let (env, _) = build_env_from_dll_paths(
             [native.as_path()].into_iter(),
             DllCache::Unused,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
             !env.identities_incomplete(),
@@ -10035,7 +10014,7 @@ mod tests {
         let (env, _) = build_env_from_dll_paths(
             [native.as_path(), unreadable.as_path()].into_iter(),
             DllCache::Unused,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
             env.identities_incomplete(),
@@ -10561,8 +10540,13 @@ mod tests {
             installed,
         };
         settle();
-        let cold = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
-        let observer = Observer::new();
+        let cold = enumerate_dll_type_defs_cached(
+            through(&all),
+            &dll,
+            &Unobserved::Harness.msbuild_observer(),
+        )
+        .unwrap();
+        let observer = Unobserved::Harness.msbuild_observer();
         let warm = enumerate_dll_type_defs_cached(through(&all), &dll, &observer).unwrap();
         assert_eq!(names(&warm), names(&cold));
         assert_eq!(
@@ -10590,7 +10574,7 @@ mod tests {
             value: fresh,
             stamp,
             digest,
-        } = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
+        } = enumerate_dll_type_defs(&dll, &Unobserved::Harness.msbuild_observer()).unwrap();
         assert_ne!(
             names(&fresh),
             names(&cold),
@@ -10608,14 +10592,19 @@ mod tests {
         });
         let cached = entries();
         assert_eq!(cached.len(), 1, "precondition: one entry, planted");
-        let stale = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
+        let stale = enumerate_dll_type_defs_cached(
+            through(&all),
+            &dll,
+            &Unobserved::Harness.msbuild_observer(),
+        )
+        .unwrap();
         assert_eq!(
             names(&stale),
             cold_names,
             "precondition: the cache holds an entry the rewritten DLL's stamp matches"
         );
 
-        let observer = Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         let served = enumerate_dll_type_defs_cached(through(&none), &dll, &observer).unwrap();
         assert_eq!(
             names(&served),
@@ -10657,7 +10646,7 @@ mod tests {
             .unwrap()
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
             .unwrap();
-        let stamp = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
+        let stamp = msbuild_observed::stat(&Unobserved::Harness.msbuild_observer(), &dll).unwrap();
         assert!(stamp.racy, "precondition");
         let as_settled = msbuild_observed::FileStamp {
             racy: false,
@@ -10684,7 +10673,7 @@ mod tests {
             cache: &cache,
             installed: &installed,
         };
-        let observer = Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         assert!(
             enumerate_dll_type_defs_cached(through, &dll, &observer).is_err(),
             "the DLL is no assembly, and the entry is of one"
@@ -10729,7 +10718,7 @@ mod tests {
         };
         // The letter the DLL's projection names, and how many files were opened.
         let served = |dll: &Path| {
-            let observer = Observer::new();
+            let observer = Unobserved::Harness.msbuild_observer();
             let through = DllCache::Installed {
                 cache: &cache,
                 installed: &installed,
@@ -11327,7 +11316,9 @@ mod tests {
         // Freshly written, the stamp is racy: the entry is confirmed by the
         // DLL's bytes.
         assert!(
-            msbuild_observed::stat(&Observer::new(), &dll).unwrap().racy,
+            msbuild_observed::stat(&Unobserved::Harness.msbuild_observer(), &dll)
+                .unwrap()
+                .racy,
             "precondition: the DLL's stamp is racy"
         );
         count(&mut s, &dll, Some(img.clone()));
@@ -11346,10 +11337,12 @@ mod tests {
         assert_eq!(calls.get(), 2);
 
         // A rewritten DLL is computed again.
-        let before = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
+        let before = msbuild_observed::stat(&Unobserved::Harness.msbuild_observer(), &dll).unwrap();
         write(&dll, "a rebuilt dll");
         assert_ne!(
-            msbuild_observed::stat(&Observer::new(), &dll).unwrap().len,
+            msbuild_observed::stat(&Unobserved::Harness.msbuild_observer(), &dll)
+                .unwrap()
+                .len,
             before.len,
             "precondition: the rewrite moved the stamp"
         );

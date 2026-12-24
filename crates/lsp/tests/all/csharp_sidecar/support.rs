@@ -4,6 +4,7 @@
 //! motion (helpers are unchanged beyond `pub(crate)` visibility).
 
 use crate::common::host_fs::HostPath as _;
+use borzoi::observed::Unobserved;
 pub use std::collections::{BTreeMap, HashMap};
 pub use std::path::{Path, PathBuf};
 pub use std::process::Command;
@@ -251,17 +252,13 @@ pub(crate) fn unique_nonce() -> u128 {
 /// the fixture has been `dotnet restore`d before invoking this (every
 /// call site here pairs it with a prior [`lock_fixture`] guard).
 pub(crate) fn project_tfms_for(csproj: &Path) -> BTreeMap<PathBuf, String> {
-    resolve_transitive_project_tfms(
-        csproj,
-        "net10.0",
-        &borzoi_msbuild::observed::Observer::new(),
-    )
-    .unwrap_or_else(|e| {
-        panic!(
-            "resolve closure-wide TFM map for {}: {e:?}",
-            csproj.display()
-        )
-    })
+    resolve_transitive_project_tfms(csproj, "net10.0", &Unobserved::Harness.msbuild_observer())
+        .unwrap_or_else(|e| {
+            panic!(
+                "resolve closure-wide TFM map for {}: {e:?}",
+                csproj.display()
+            )
+        })
 }
 
 /// Spawn the sidecar via [`start_bundled_sidecar`] — i.e. the DLL that

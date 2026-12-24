@@ -4400,6 +4400,7 @@ mod installed_dlls_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::observed::Unobserved;
     use proptest::prelude::*;
     use std::fs;
     use tempfile::TempDir;
@@ -5192,7 +5193,7 @@ mod tests {
             Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), extra);
 
         assert_eq!(ws.parsed_tfm_for_project(&proj), None);
-        let graph = ws.project_graph(&proj, &Observer::new());
+        let graph = ws.project_graph(&proj, &Unobserved::Harness.msbuild_observer());
         let node = graph
             .nodes
             .iter()
@@ -5242,7 +5243,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &proj,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let node = graph
             .nodes
@@ -5353,7 +5354,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &proj,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let node = graph
             .nodes
@@ -5411,7 +5412,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &proj,
             &producers,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let node = graph
             .nodes
@@ -5685,7 +5686,7 @@ mod tests {
                 let graph = ws.project_graph_with_producer_tfms(
                     &proj,
                     &BTreeMap::new(),
-                    &borzoi_msbuild::observed::Observer::new(),
+                    &Unobserved::Harness.msbuild_observer(),
                 );
                 let node = graph
                     .nodes
@@ -6203,7 +6204,7 @@ mod tests {
         let props = tmp.path().join("Lib.props");
         write_file(&dll, "not an assembly");
         write_file(&props, "<Project />");
-        let observer = Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         msbuild_observed::read_stamped(&observer, &dll).unwrap();
         msbuild_observed::read_to_string(&observer, &props).unwrap();
         msbuild_observed::read_dir(&observer, tmp.path()).unwrap();
@@ -6266,7 +6267,7 @@ mod tests {
         );
         let mut ws = Workspace::default();
         let began = ws.reads_begin();
-        let observer = Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         msbuild_observed::read_stamped(&observer, &built).unwrap();
         let (reads, _) = observer.finish();
         assert!(
@@ -6293,7 +6294,7 @@ mod tests {
         // checker would share the stamp the env's confirmation stood.
         let mut ws = Workspace::default();
         let began = ws.reads_begin();
-        let observer = Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         msbuild_observed::read_stamped(&observer, &built).unwrap();
         let (reads, _) = observer.finish();
         assert!(
@@ -6332,7 +6333,7 @@ mod tests {
         std::thread::sleep(
             msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
         );
-        let observer = Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         msbuild_observed::read_stamped(&observer, &installed).unwrap();
         msbuild_observed::read_stamped(&observer, &built).unwrap();
         let (reads, _) = observer.finish();
@@ -6666,7 +6667,7 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         assert_eq!(
@@ -6697,7 +6698,7 @@ mod tests {
         let extra = HashMap::from([("DISABLE_ARCADE".to_string(), "true".to_string())]);
 
         let ws = Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), extra);
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         assert_eq!(
@@ -6737,7 +6738,7 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let unseeded = ws.project_graph(&a, &Observer::new());
+        let unseeded = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             node_paths(&unseeded),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -6747,11 +6748,8 @@ mod tests {
             crate::observed::host_fs::canonicalize(&b).unwrap(),
             "net8.0".to_string(),
         )]);
-        let seeded = ws.project_graph_with_producer_tfms(
-            &a,
-            &tfms,
-            &borzoi_msbuild::observed::Observer::new(),
-        );
+        let seeded =
+            ws.project_graph_with_producer_tfms(&a, &tfms, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             node_paths(&seeded),
             vec![
@@ -6801,7 +6799,7 @@ mod tests {
         let seeded = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&seeded),
@@ -6812,7 +6810,7 @@ mod tests {
             ],
         );
 
-        let diagnostics_walk = ws.project_graph(&a, &Observer::new());
+        let diagnostics_walk = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             node_paths(&diagnostics_walk),
             vec![
@@ -6878,7 +6876,7 @@ mod tests {
             let graph = ws.project_graph_with_producer_tfms(
                 &a,
                 &BTreeMap::new(),
-                &borzoi_msbuild::observed::Observer::new(),
+                &Unobserved::Harness.msbuild_observer(),
             );
             let node = graph
                 .nodes
@@ -6889,7 +6887,7 @@ mod tests {
             assert_eq!(node.references_incomplete, incomplete, "{label}");
             // The declared-structure walk keeps the same intersection, but
             // only the compile closure reads completeness.
-            let declared = ws.project_graph(&a, &Observer::new());
+            let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
             let node = declared
                 .nodes
                 .iter()
@@ -6924,14 +6922,14 @@ mod tests {
         let compile = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile),
             vec![lexically_normalize(&a)],
             "the suppressed edge must not be walked for the compile closure"
         );
-        let declared = ws.project_graph(&a, &Observer::new());
+        let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             node_paths(&declared),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -6974,7 +6972,7 @@ mod tests {
         let seeded = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&seeded),
@@ -7052,7 +7050,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let name_of = |p: &Path| {
             graph
@@ -7111,7 +7109,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let node = |p: &Path| {
             graph
@@ -7172,7 +7170,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let b_node = graph
             .nodes
@@ -7222,7 +7220,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&graph),
@@ -7272,7 +7270,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         let b_node = graph
             .nodes
@@ -7309,7 +7307,7 @@ mod tests {
         );
 
         let ws = Workspace::default();
-        let observer = borzoi_msbuild::observed::Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &observer);
         let b_node = graph
             .nodes
@@ -7365,7 +7363,7 @@ mod tests {
         let unseeded = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&unseeded),
@@ -7382,11 +7380,8 @@ mod tests {
             crate::observed::host_fs::canonicalize(&b).unwrap(),
             "net8.0".to_string(),
         )]);
-        let seeded = ws.project_graph_with_producer_tfms(
-            &a,
-            &tfms,
-            &borzoi_msbuild::observed::Observer::new(),
-        );
+        let seeded =
+            ws.project_graph_with_producer_tfms(&a, &tfms, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             node_paths(&seeded),
             vec![
@@ -7432,7 +7427,7 @@ mod tests {
         let seeded = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&seeded),
@@ -7482,7 +7477,7 @@ mod tests {
         let graph = ws.project_graph_with_producer_tfms(
             &a,
             &stale,
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&graph),
@@ -7529,7 +7524,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7538,7 +7533,7 @@ mod tests {
              ExcludeAssets=compile); B and C's subtree are not"
         );
 
-        let declared = ws.project_graph(&a, &Observer::new());
+        let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
         assert_eq!(
             node_paths(&declared),
             vec![
@@ -7575,7 +7570,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7611,7 +7606,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7660,7 +7655,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7697,7 +7692,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(node_paths(&compile_closure), vec![lexically_normalize(&a)]);
     }
@@ -7731,7 +7726,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7752,7 +7747,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7789,7 +7784,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7810,7 +7805,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7829,7 +7824,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7868,7 +7863,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7890,14 +7885,14 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(node_paths(&compile_closure), vec![lexically_normalize(&a)]);
 
         // Nor does the declared-structure walk follow it: an edge the build
         // may lack closes no build cycle (#1176). The node says its list was
         // withheld, not that the project references nothing.
-        let declared = ws.project_graph(&a, &Observer::new());
+        let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
         assert_eq!(node_paths(&declared), vec![lexically_normalize(&a)]);
         assert!(
             declared.nodes[0].references_uncertain,
@@ -7938,7 +7933,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7965,7 +7960,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -7991,7 +7986,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -8031,7 +8026,7 @@ mod tests {
         let compile_closure = ws.project_graph_with_producer_tfms(
             &a,
             &BTreeMap::new(),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert_eq!(
             node_paths(&compile_closure),
@@ -8079,7 +8074,7 @@ mod tests {
             let graph = ws.project_graph_with_producer_tfms(
                 &a,
                 &BTreeMap::new(),
-                &borzoi_msbuild::observed::Observer::new(),
+                &Unobserved::Harness.msbuild_observer(),
             );
             let entry = &graph.nodes[0];
             assert_eq!(entry.path, lexically_normalize(&a), "{label}");
@@ -8350,7 +8345,7 @@ mod tests {
         write_file(&c, "<Project></Project>");
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         let csharp: Vec<_> = graph
@@ -8373,7 +8368,7 @@ mod tests {
         // C.csproj intentionally not created.
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
 
         let gone = lexically_normalize(&tmp.path().join("C/C.csproj"));
         let entry = lexically_normalize(&a);
@@ -8398,7 +8393,7 @@ mod tests {
         // Gone.fsproj intentionally not created.
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
 
         let gone = lexically_normalize(&tmp.path().join("Gone/Gone.fsproj"));
         let entry = lexically_normalize(&a);
@@ -8425,7 +8420,7 @@ mod tests {
         write_file(&b, &fsproj_with_refs(&["../A/A.fsproj"]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
 
         let cycles = graph
             .problems
@@ -8450,7 +8445,7 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         let d_norm = lexically_normalize(&d);
@@ -8476,7 +8471,7 @@ mod tests {
 
         let mut ws = Workspace::default();
         // Walking the graph visits and evaluates B (A's reference).
-        let graph = ws.project_graph(&a, &Observer::new());
+        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
         assert_eq!(graph.nodes.len(), 2, "{:?}", graph.nodes);
 
         // B changes on disk (e.g. the user saves a new define), no watcher event.
@@ -9389,8 +9384,11 @@ mod tests {
                     "{project}"
                 );
             }
-            let launcher =
-                crate::sdk_discovery::HostLauncher::find(&env, &Observer::new()).unwrap();
+            let launcher = crate::sdk_discovery::HostLauncher::find(
+                &env,
+                &Unobserved::Harness.msbuild_observer(),
+            )
+            .unwrap();
             assert_eq!(launcher.install(), dotnet);
         }
 
@@ -9444,9 +9442,10 @@ mod tests {
                 (dotnet, proj)
             };
             let declines = |env: SdkDiscoveryEnv, proj: &Path, why: &str| {
-                let resolved = SdkDiscovery::for_project(proj, &env, &Observer::new())
-                    .expect("discovery")
-                    .resolve("Microsoft.NET.Sdk", &Observer::new());
+                let resolved =
+                    SdkDiscovery::for_project(proj, &env, &Unobserved::Harness.msbuild_observer())
+                        .expect("discovery")
+                        .resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer());
                 assert!(
                     matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
                         if reason.contains(why)),
@@ -9882,7 +9881,7 @@ mod tests {
             let nuget = root.join("nuget");
             let version = nuget.join("pkg/1.0.0");
             write_file(&version.join("Sdk/Sdk.props"), "<Project />");
-            let observer = Observer::new();
+            let observer = Unobserved::Harness.msbuild_observer();
             let _ = msbuild_observed::read_to_string(&observer, &version.join("Sdk/Sdk.props"));
             let _ = msbuild_observed::kind(&observer, &version.join("Sdk/Sdk.targets"));
             let evaluation = Evaluation {
@@ -10845,14 +10844,24 @@ mod tests {
             let mut ws = Workspace::default();
             ws.begin_generation(Nanos(i128::MAX / 2));
             assert!(ws.project(&a).is_some());
-            assert_eq!(ws.project_graph(&a, &Observer::new()).nodes.len(), 1);
+            assert_eq!(
+                ws.project_graph(&a, &Unobserved::Harness.msbuild_observer())
+                    .nodes
+                    .len(),
+                1
+            );
             ws.end_generation();
             write_file(
                 &a,
                 r#"<Project><ItemGroup><ProjectReference Include="../B/B.fsproj" /></ItemGroup></Project>"#,
             );
             ws.begin_generation(Nanos(i128::MAX / 2 + 1));
-            assert_eq!(ws.project_graph(&a, &Observer::new()).nodes.len(), 2);
+            assert_eq!(
+                ws.project_graph(&a, &Unobserved::Harness.msbuild_observer())
+                    .nodes
+                    .len(),
+                2
+            );
             ws.end_generation();
         }
 
@@ -10875,7 +10884,7 @@ mod tests {
             ws.begin_generation(Nanos(i128::MAX / 2));
             assert!(ws.project(&a).is_some());
             let evaluated_before = ws.evaluated.get();
-            let observer = Observer::new();
+            let observer = Unobserved::Harness.msbuild_observer();
             let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &observer);
             assert_eq!(graph.nodes.len(), 2);
             assert_eq!(

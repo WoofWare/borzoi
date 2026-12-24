@@ -37,6 +37,7 @@
 //! both.
 
 use crate::common::host_fs::HostPath as _;
+use borzoi::observed::Unobserved;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -606,7 +607,7 @@ fn shadow_of(project: &Path, env: &SdkDiscoveryEnv) -> borzoi::restore::ShadowRu
         &dotnet_root(),
         &served,
         Some(env),
-        &borzoi_msbuild::observed::Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     )
     .shadow
     .unwrap_or_else(|| panic!("{}: the restore wrote no spec", project.display()))
@@ -809,7 +810,7 @@ fn the_on_demand_restore_runs_b1_in_shadow() {
             &dotnet_root(),
             &served,
             Some(&env),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
             matches!(restored.outcome, RestoreOutcome::Resolved(_)),
@@ -939,7 +940,7 @@ fn the_shadow_judges_nugets_restore_not_the_commands() {
             &dotnet_root(),
             &served,
             Some(&env),
-            &borzoi_msbuild::observed::Observer::new(),
+            &Unobserved::Harness.msbuild_observer(),
         );
         assert!(
             matches!(restored.outcome, RestoreOutcome::Declined),

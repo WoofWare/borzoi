@@ -21,12 +21,12 @@
 //! another .NET release in `alt`, with a runtime the host root lacks.
 #![cfg(unix)]
 
+use borzoi::observed::Unobserved;
 use std::path::{Path, PathBuf};
 
 use borzoi::restore::nuget_identity::nuget_commands_identity;
 use borzoi::restore::restore_to_scratch;
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
-use borzoi_msbuild::observed::Observer;
 use borzoi_msbuild::{SdkResolution, SdkResolveError, SdkVersion};
 use borzoi_oracle_harness::sdk_layout;
 
@@ -326,9 +326,10 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
             ));
         }
         if verdict == Verdict::Declines {
-            let resolved = SdkDiscovery::for_project(&project, &env, &Observer::new())
-                .expect("discovery")
-                .resolve("Microsoft.NET.Sdk", &Observer::new());
+            let resolved =
+                SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+                    .expect("discovery")
+                    .resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer());
             if !matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
                 if reason.contains("runs on the runtime"))
             {
@@ -351,10 +352,16 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
         }
         if let (Some(committed), Some(root)) = (&committed, &root) {
             let served = workspace.served_tfm_for_project(&project);
-            let ran = restore_to_scratch(&project, root, &served, Some(&env), &Observer::new())
-                .shadow
-                .and_then(|shadow| shadow.identity)
-                .map(|identity| identity.as_str().to_owned());
+            let ran = restore_to_scratch(
+                &project,
+                root,
+                &served,
+                Some(&env),
+                &Unobserved::Harness.msbuild_observer(),
+            )
+            .shadow
+            .and_then(|shadow| shadow.identity)
+            .map(|identity| identity.as_str().to_owned());
             let expected = nuget_of(committed);
             if ran.as_deref() != Some(expected.as_str()) {
                 failures.push(format!(
@@ -373,7 +380,7 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                     root,
                     &served,
                     Some(&devshell_env),
-                    &Observer::new(),
+                    &Unobserved::Harness.msbuild_observer(),
                 )
                 .shadow
                 .and_then(|shadow| shadow.identity)
@@ -529,9 +536,10 @@ fn the_host_starts_the_committed_sdk_of_another_release(root: &str, major: u32) 
         let project = write_project(&dir, &paths, &format!("net{major}.0"));
 
         let env = crate::common::hostfxr::checked(env(&host));
-        let resolved = SdkDiscovery::for_project(&project, &env, &Observer::new())
-            .expect("discovery")
-            .resolve("Microsoft.NET.Sdk", &Observer::new());
+        let resolved =
+            SdkDiscovery::for_project(&project, &env, &Unobserved::Harness.msbuild_observer())
+                .expect("discovery")
+                .resolve("Microsoft.NET.Sdk", &Unobserved::Harness.msbuild_observer());
         let picked = host_fs::canonicalize(alt.join("sdk").join(&version)).unwrap();
         let as_pinned = match (verdict, &resolved) {
             (Verdict::Commits, Ok(SdkResolution::Single(paths))) => paths.root.starts_with(&picked),
@@ -549,10 +557,16 @@ fn the_host_starts_the_committed_sdk_of_another_release(root: &str, major: u32) 
         }
         if resolved.is_ok() {
             let served = crate::common::workspace(env.clone()).served_tfm_for_project(&project);
-            let ran = restore_to_scratch(&project, &alt, &served, Some(&env), &Observer::new())
-                .shadow
-                .and_then(|shadow| shadow.identity)
-                .map(|identity| identity.as_str().to_owned());
+            let ran = restore_to_scratch(
+                &project,
+                &alt,
+                &served,
+                Some(&env),
+                &Unobserved::Harness.msbuild_observer(),
+            )
+            .shadow
+            .and_then(|shadow| shadow.identity)
+            .map(|identity| identity.as_str().to_owned());
             if ran.as_deref() != Some(theirs.as_str()) {
                 failures.push(format!("{layout:?}: the restore ran NuGet {ran:?}"));
             }

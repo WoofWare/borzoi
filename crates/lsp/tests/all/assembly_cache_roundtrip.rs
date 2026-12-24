@@ -15,11 +15,11 @@
 // against a disabled cache on a non-POSIX host.
 #![cfg(unix)]
 
+use borzoi::observed::Unobserved;
 use std::time::Instant;
 
 use borzoi::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity};
-use borzoi_msbuild::observed::Observer;
 
 #[test]
 #[ignore = "times a cache read against a parse; run with --ignored --nocapture"]
@@ -43,7 +43,8 @@ fn projection_survives_cache_round_trip_and_warm_is_faster() {
     let cache = AssemblyCache::at(tmp.path().to_path_buf());
 
     // Miss, then populate.
-    let stamp = borzoi_msbuild::observed::stat(&Observer::new(), &dll).unwrap();
+    let stamp =
+        borzoi_msbuild::observed::stat(&Unobserved::Harness.msbuild_observer(), &dll).unwrap();
     let settled = SettledStamp::of(&stamp).expect("precondition: the DLL has settled");
     let missed = cache.get_or_populate(&dll, settled, || {
         Some(ComputedFrom {

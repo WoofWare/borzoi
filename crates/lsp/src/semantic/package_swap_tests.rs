@@ -20,6 +20,7 @@
 //! reads are trusted by one look at the commit marker, after them (#1800). Each
 //! such cell is named in a manifest.
 
+use crate::observed::Unobserved;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1000,7 +1001,7 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
         let began = workspace.reads_begin();
         let installed = workspace.installed_dlls(&project, Some(&dotnet), folders, &dlls);
         let packages = workspace.package_dirs(&project, Some(&dotnet), folders, &dlls, began);
-        let observer = borzoi_msbuild::observed::Observer::new();
+        let observer = Unobserved::Harness.msbuild_observer();
         let (.., through) = super::build_env_through(
             dlls.iter().map(PathBuf::as_path),
             super::DllCache::Unused,

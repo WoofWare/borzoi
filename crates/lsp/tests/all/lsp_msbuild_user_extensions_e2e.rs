@@ -24,6 +24,7 @@
 //! module-tree guard requires that — and gated here.
 #![cfg(unix)]
 
+use borzoi::observed::Unobserved;
 use std::collections::HashMap;
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -124,7 +125,7 @@ fn plain_net10_reaches_certainty_through_the_server_environment() {
         borzoi_msbuild::escape(&extensions.path().to_string_lossy()),
     );
 
-    let disc = SdkDiscovery::for_project(&fsproj, &env, &borzoi_msbuild::observed::Observer::new())
+    let disc = SdkDiscovery::for_project(&fsproj, &env, &Unobserved::Harness.msbuild_observer())
         .expect("SDK discovery");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
     let glob: &GlobResolver<'_> = &glob_resolver::resolve;

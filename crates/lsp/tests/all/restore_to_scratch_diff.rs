@@ -15,6 +15,7 @@
 //! both.
 
 use crate::common::host_fs::HostPath as _;
+use borzoi::observed::Unobserved;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -64,7 +65,7 @@ fn obj_assemblies(project: &Path, root: &Path, tfm: &str) -> ResolvedAssemblies 
         &AssetsFile::under_obj(project_dir),
         root,
         tfm,
-        &borzoi_msbuild::observed::Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     )
     .expect("restored project.assets.json resolves")
 }
@@ -133,7 +134,7 @@ fn assert_scratch_matches_obj(project: &Path, references: &[PathBuf]) {
         &root,
         &served,
         Some(workspace.env()),
-        &borzoi_msbuild::observed::Observer::new(),
+        &Unobserved::Harness.msbuild_observer(),
     );
     // B₁ runs in shadow on every restore. Under the host's own environment it
     // may decline (its user config, say) or not be asked (a CLI language
