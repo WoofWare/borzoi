@@ -568,7 +568,8 @@ pub struct SdkDiscovery {
     workload_overrides_present: bool,
     /// What MSBuild's workload manifest provider reads of the discovered
     /// `global.json` (`GlobalJson::workloads`): MSBuild hands it the same
-    /// file, where `sdk.workloadVersion` selects a workload set and
+    /// file where the evaluated `SolutionPath` is unset (the walk declines a
+    /// workload locator import where it may be set), where `sdk.workloadVersion` selects a workload set and
     /// `sdk.workloads-update-mode` opts in or out of the default one.
     /// Silent when no `global.json` was found.
     global_json_workloads: borzoi_msbuild::GlobalJsonWorkloads,

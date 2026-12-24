@@ -102,7 +102,7 @@ use item_pass::{
     CapturedPackageReference, CurrentFile, DeferredGroupKind, DeferredItemGroup,
     RetainedImportedFile, item_key, replay_deferred_item_groups,
 };
-use property_reads::PropertyRead;
+use property_reads::{InexactUnset, PropertyRead};
 #[cfg(any(test, feature = "test-support"))]
 use reads::{EvaluationReads, ReadProbe};
 #[cfg(any(test, feature = "test-support"))]
@@ -6582,6 +6582,43 @@ fn follow_explicit_import(node: Node<'_, '_>, current_file_dir: &Path, state: &m
     state.taken_import_path_certain = saved_path_certain;
 }
 
+/// Whether an `<Import Sdk=...>` of `sdk_name` is one of the two workload
+/// locators and `SolutionPath`, as evaluated here, may hold a solution.
+///
+/// MSBuild hands the workload resolver the evaluated `SolutionPath` (unless
+/// it reads `*Undefined*`; Evaluator.cs), and the resolver then looks for
+/// `global.json` from that solution's directory rather than the project's
+/// (`WorkloadSdkResolver.GetGlobalJsonStartDir`). The resolver the walk asks
+/// takes a name alone and looks from the project's directory, so its answer is
+/// the build's only where `SolutionPath` is certainly unset, empty or
+/// `*Undefined*`. Inferred from the two sources, not run against MSBuild; a
+/// value of whitespace alone declines, as the resolver's own test of it is not
+/// confirmed.
+///
+/// Two cases follow the import as though the name were unset. A walk that has
+/// noted a possible rejection withdraws every answer already (and reads every
+/// unbound name as inexact). A walk already opaque that holds no value for the
+/// name follows it too, which is a known gap: the hidden content may have set
+/// `SolutionPath`, and what the followed files bind is published as though it
+/// had not. So is a locator import under an undecided gate, which
+/// [`rejection`] resolves by name alone to judge whether it may load
+/// nothing.
+///
+/// Not claimed: a build of a solution that leaves no trace in the evaluation.
+/// The walk evaluates the project alone, as `dotnet build` of the project
+/// does; declining wherever some solution could exist would decline every
+/// project.
+fn locator_may_read_a_solution(sdk_name: &str, state: &State<'_>) -> bool {
+    if !crate::sdk_resolver::workloads::is_workload_locator(sdk_name) || state.rejection.is_some() {
+        return false;
+    }
+    match state.read_property("SolutionPath") {
+        PropertyRead::Unset | PropertyRead::UnsetInexact(InexactUnset::Opaque(_)) => false,
+        PropertyRead::Value(value) => !(value.is_empty() || value == "*Undefined*"),
+        PropertyRead::Untrusted(_) | PropertyRead::UnsetInexact(_) => true,
+    }
+}
+
 /// [`follow_explicit_import`] once the import's own gate has let it through.
 fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
     // `<Import Sdk="Microsoft.NET.Sdk" Project="Sdk.props" />` (or
@@ -6621,6 +6658,18 @@ fn follow_import_after_gate(node: Node<'_, '_>, current_file_dir: &Path, state: 
             );
             return;
         };
+        if locator_may_read_a_solution(sdk_name, state) {
+            state.push(
+                DiagnosticKind::SdkResolutionUnsupported {
+                    name: sdk_name.to_string(),
+                    reason: "the workload resolver looks for global.json from the \
+                             directory of the evaluated SolutionPath, which may be set"
+                        .to_string(),
+                },
+                node.range(),
+            );
+            return;
+        }
         let resolution = match resolver(sdk_name, state.observer) {
             Ok(resolution) => resolution,
             Err(err) => {
