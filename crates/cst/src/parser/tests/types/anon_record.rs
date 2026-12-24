@@ -208,13 +208,9 @@ fn anon_recd_type_under_array() {
 /// Phase 7.9 regression — a `struct` at a type position that opens
 /// *neither* an anon record (`struct {|`) *nor* a struct tuple
 /// (`struct (`) must recover (push an "expected type" error) rather
-/// than panic. The earlier free predicate `raw_starts_anon_recd_type`
-/// accepted every `struct` token unconditionally, which made the
-/// three recovery gates (in `parse_type`, `parse_tuple_type` after
-/// `*`, `parse_atomic_type`'s LPAREN body) admit a bare `struct`,
-/// then the dispatch in `parse_app_type` failed to find a matching
-/// arm and tripped `parse_atomic_type`'s `unreachable!`. The fix is
-/// to gate on the parser-level `peek_starts_type_or_anon_recd`, which
+/// than panic: the recovery gates (in `parse_type`, `parse_tuple_type` after
+/// `*`, `parse_atomic_type`'s LPAREN body) must not admit a bare `struct`,
+/// which no arm below them can consume. `peek_starts_type_or_anon_recd`
 /// performs the two-token `struct → {|` / `struct → (` lookahead.
 /// Pins both that the parse does not panic and that the bare `struct`
 /// (here followed by an ident, or end-of-annotation) does not

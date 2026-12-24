@@ -304,7 +304,7 @@ struct Failure {
 
 /// What a run of [`probe`] observed.
 #[derive(Default)]
-struct Census {
+pub(crate) struct Census {
     /// (source, file kind, version) triples parsed.
     checked: usize,
     /// Parses that reported at least one error. This sweep asserts an
@@ -326,7 +326,7 @@ struct Census {
 const CONST_RECOVERY_MESSAGE: &str = "expected a constant literal";
 
 /// Parse `src` under every setting, folding what happened into `census`.
-fn probe(src: &str, census: &mut Census) {
+pub(crate) fn probe(src: &str, census: &mut Census) {
     for (file_kind, lang) in every_parse_setting() {
         census.checked += 1;
         let symbols = HashSet::new();
@@ -383,7 +383,7 @@ fn probe(src: &str, census: &mut Census) {
 /// stopped at case one would need as many runs as there are defects, and the
 /// count is the number a reader needs to judge whether a change made things
 /// better or worse.
-fn assert_no_failures(what: &str, census: &Census) {
+pub(crate) fn assert_no_failures(what: &str, census: &Census) {
     assert!(census.checked > 0, "{what}: nothing was parsed");
     assert!(
         census.with_errors > 0,

@@ -57,14 +57,17 @@ impl<'src> Parser<'src> {
                 span: 0..self.source.len(),
             });
         }
-        if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Colon)) {
+        if matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Colon))
+            && self.next_tokens_unbroken(1)
+        {
             self.bump_into(SyntaxKind::COLON_TOK);
             // FCS's `ident` is its `IDENT` token, which its lexer also yields
             // for a backtick-quoted identifier (`{x:``ab``}`), unquoted.
             if matches!(
                 self.next_non_trivia_raw_at_pos(),
                 Some(Token::Ident(_) | Token::QuotedIdent(_))
-            ) {
+            ) && self.next_tokens_unbroken(1)
+            {
                 self.bump_into(SyntaxKind::IDENT_TOK);
             } else if let Some((_, span)) = self.peek().cloned() {
                 self.errors.push(ParseError {

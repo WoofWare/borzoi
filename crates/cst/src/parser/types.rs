@@ -1616,20 +1616,32 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// `true` if the cursor is positioned at the start of an
-    /// anon-record type — `{|` (reference variant) or `struct` whose
-    /// next non-trivia raw token is `{|` (struct variant). The `Struct`
-    /// arm lookahead is what distinguishes phase 7.9's
-    /// `struct {| F : int |}` from later phases' `struct (T * U)` /
-    /// struct-defn surfaces; without it the dispatch would commit on
-    /// any bare `struct` and then fail to find `{|` inside
-    /// [`Parser::parse_anon_recd_type`].
+    /// `true` if the cursor is positioned at the start of an anon-record type —
+    /// `{|` (reference variant) or `struct` whose next non-trivia raw token is
+    /// `{|` (struct variant). The lookahead past `struct` is what distinguishes
+    /// `struct {| F : int |}` from the struct tuple `struct (T * U)` and from a
+    /// struct type-definition.
+    ///
+    /// Both the type-start gate ([`Self::peek_starts_type_or_anon_recd`]) and
+    /// the dispatch ([`Self::parse_atom_type_or_anon_recd_type`]) ask this, so
+    /// neither can admit an opener that [`Self::parse_anon_recd_type`] cannot
+    /// consume. Gated on both streams, like
+    /// [`Self::peek_starts_struct_tuple_type`]: the raw checks stop at a
+    /// LexFilter-swallowed closer, and [`Self::next_tokens_unbroken`] at a
+    /// layout virtual before the `{|` (`struct⏎{|`).
     pub(super) fn peek_starts_anon_recd_type(&self) -> bool {
         match self.peek() {
-            Some((Ok(FilteredToken::Raw(Token::LBraceBar)), _)) => true,
-            Some((Ok(FilteredToken::Raw(Token::Struct)), span)) => self
-                .next_non_trivia_raw_after(span.end)
-                .is_some_and(|t| matches!(t, Token::LBraceBar)),
+            Some((Ok(FilteredToken::Raw(Token::LBraceBar)), _)) => {
+                matches!(self.next_non_trivia_raw_at_pos(), Some(Token::LBraceBar))
+            }
+            Some((Ok(FilteredToken::Raw(Token::Struct)), span)) => {
+                matches!(self.next_non_trivia_raw_at_pos(), Some(Token::Struct))
+                    && matches!(
+                        self.next_non_trivia_raw_after(span.end),
+                        Some(Token::LBraceBar)
+                    )
+                    && self.next_tokens_unbroken(2)
+            }
             _ => false,
         }
     }
@@ -2372,26 +2384,7 @@ impl<'src> Parser<'src> {
         // half (incl. the phase-10.9 sign-folded `StaticConstant`) lives in the
         // shared [`Parser::peek_starts_atomic_type`]; this adds the anon-record
         // half (`{|` / `struct {|`).
-        if self.peek_starts_atomic_type() {
-            return true;
-        }
-        let Some((tok, span)) = self.next_non_trivia_raw_at_pos_with_span() else {
-            return false;
-        };
-        if raw_starts_anon_recd_type(&tok) {
-            return true;
-        }
-        if matches!(tok, Token::Struct) {
-            // `struct {|` — the anon-record struct variant. (The `struct (`
-            // struct-tuple form is admitted above via `peek_starts_atomic_type`,
-            // as it is an `atomType`; a bare `struct` before anything else is not
-            // a type start.)
-            return matches!(
-                self.next_non_trivia_raw_after(span.end),
-                Some(Token::LBraceBar)
-            );
-        }
-        false
+        self.peek_starts_atomic_type() || self.peek_starts_anon_recd_type()
     }
 
     /// `true` if the cursor opens an FCS `atomType` (`pars.fsy:6534-6589`):
