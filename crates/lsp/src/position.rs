@@ -67,15 +67,32 @@ pub fn is_cursor_offset(text: &str, offset: usize) -> bool {
 /// Finding an offset's line means counting the line breaks before it, which
 /// [`offset_to_position`] does by scanning the text from its start, so a
 /// caller converting every occurrence in a file pays for the file once per
-/// occurrence. The index records where each line starts once, finds an
-/// offset's line by binary search, and scans only that line up to the offset
-/// for its UTF-16 column. It answers exactly what [`offset_to_position`] does,
-/// snapping included.
+/// occurrence. The index records once where each line starts and how many
+/// UTF-16 units precede every `STRIDE`th byte. It finds an offset's line by
+/// binary search and its column by scanning under two strides, however long
+/// the line. It answers exactly what [`offset_to_position`] does, snapping
+/// included.
 pub struct LineIndex<'a> {
     text: &'a str,
+    /// The UTF-16 units of the characters that start before each multiple of
+    /// [`STRIDE`] bytes, from `0` up to at most the text's length.
+    units_before_stride: Vec<usize>,
     /// The byte offset each line starts at, ascending: `0`, then the offset
     /// just past every line break (`\n`, a lone `\r`, or a `\r\n` pair).
     line_starts: Vec<usize>,
+}
+
+/// How many bytes apart [`LineIndex`] records its UTF-16 counts.
+const STRIDE: usize = 64;
+
+/// The UTF-16 units of the characters whose first byte is in `bytes`, a piece
+/// of UTF-8 text cut anywhere: none for a continuation byte (`10xxxxxx`), two
+/// for the first byte of a four-byte character (`11110xxx`), else one.
+fn utf16_units(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .map(|&byte| usize::from(byte & 0xC0 != 0x80) + usize::from(byte >= 0xF0))
+        .sum()
 }
 
 impl<'a> LineIndex<'a> {
@@ -96,7 +113,27 @@ impl<'a> LineIndex<'a> {
                 _ => i += 1,
             }
         }
-        LineIndex { text, line_starts }
+        let mut units = 0;
+        let mut units_before_stride = vec![0];
+        for stride in bytes.as_chunks::<STRIDE>().0 {
+            units += utf16_units(stride);
+            units_before_stride.push(units);
+        }
+        LineIndex {
+            text,
+            units_before_stride,
+            line_starts,
+        }
+    }
+
+    /// The UTF-16 units of the text before byte `offset`, a char boundary.
+    fn units_before(&self, offset: usize) -> usize {
+        debug_assert!(self.text.is_char_boundary(offset));
+        let stride = offset / STRIDE;
+        let rest = &self.text.as_bytes()[stride * STRIDE..offset];
+        #[cfg(test)]
+        crate::work::Search::Column.add(rest.len());
+        self.units_before_stride[stride] + utf16_units(rest)
     }
 
     /// Byte `offset` of the indexed text as an LSP `Position`, as
@@ -108,13 +145,10 @@ impl<'a> LineIndex<'a> {
         let start = self.line_starts[line];
         // `offset` is short of the next line's start and not inside a `\r\n`
         // pair, so no line break lies between the two.
-        let character = self.text[start..offset]
-            .chars()
-            .map(|c| c.len_utf16() as u32)
-            .sum();
+        let character = self.units_before(offset) - self.units_before(start);
         Position {
             line: u32::try_from(line).expect("more than u32::MAX lines"),
-            character,
+            character: u32::try_from(character).expect("a line of more than u32::MAX units"),
         }
     }
 }
@@ -478,6 +512,40 @@ mod tests {
         .prop_map(|chars| chars.into_iter().collect())
     }
 
+    /// Lines longer than [`position_text`]'s, so that an offset's column is
+    /// counted across many characters of every width.
+    fn long_line_text() -> impl proptest::strategy::Strategy<Value = String> {
+        use proptest::prelude::*;
+        proptest::collection::vec(
+            prop_oneof![
+                8 => Just("a"),
+                8 => Just("À"),
+                8 => Just("€"),
+                8 => Just("🦀"),
+                1 => Just("\r\n"),
+                1 => Just("\n"),
+                1 => Just("\r"),
+            ],
+            0..200,
+        )
+        .prop_map(|tokens| tokens.concat())
+    }
+
+    /// Finding a column takes a bounded number of steps, however far along its
+    /// line the offset is.
+    #[test]
+    fn a_column_costs_the_same_anywhere_on_its_line() {
+        let text = "aÀ€🦀".repeat(10_000);
+        let index = LineIndex::new(&text);
+        for offset in [text.len() / 2, text.len()] {
+            let (steps, _) = crate::work::Search::Column.steps_of(|| index.position(offset));
+            assert!(
+                (1..=256).contains(&steps),
+                "{steps} steps for offset {offset}"
+            );
+        }
+    }
+
     #[test]
     fn line_index_of_empty_text() {
         let index = LineIndex::new("");
@@ -491,6 +559,19 @@ mod tests {
         /// from its start puts it.
         #[test]
         fn line_index_agrees_with_a_scan_from_the_start(text in position_text()) {
+            let index = LineIndex::new(&text);
+            for offset in 0..=text.len() + 2 {
+                proptest::prop_assert_eq!(
+                    index.position(offset),
+                    scanned_position(&text, offset),
+                    "offset {} of {:?}", offset, text
+                );
+            }
+        }
+
+        /// The same on long lines.
+        #[test]
+        fn line_index_agrees_with_a_scan_on_long_lines(text in long_line_text()) {
             let index = LineIndex::new(&text);
             for offset in 0..=text.len() + 2 {
                 proptest::prop_assert_eq!(

@@ -39,6 +39,8 @@ pub mod xml_doc;
 mod test_subscriber;
 #[cfg(test)]
 mod test_trace;
+#[cfg(test)]
+mod work;
 
 /// The `$(Configuration)` the LSP serves everything under
 /// (`docs/completed/fsproj-tfm-selection-plan.md` E4). One policy value, four
