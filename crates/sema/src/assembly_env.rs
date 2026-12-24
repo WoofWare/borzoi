@@ -652,7 +652,7 @@ impl OpenFoldName {
     }
 
     /// Whether this entry is a value: neither a case nor a type's name.
-    fn is_value(&self) -> bool {
+    pub(crate) fn is_value(&self) -> bool {
         !self.is_case && self.from_type.is_none()
     }
 }

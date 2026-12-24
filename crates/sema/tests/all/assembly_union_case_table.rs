@@ -45,9 +45,10 @@ use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    FileUses, NormalisedProjectUse, ensure_fsharp_core_dll,
-    ensure_union_case_autoopen_fixture_built, ensure_union_case_shadow_fixture_built, fixture_file,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    FileUses, NormalisedProjectUse, ensure_abbrev_fixture_built, ensure_autoopen_fixture_built,
+    ensure_fsharp_core_dll, ensure_union_case_autoopen_fixture_built,
+    ensure_union_case_shadow_fixture_built, fixture_file, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -1628,6 +1629,259 @@ const IMPLICIT: &[Row] = &[
             ),
         ],
     },
+    Row {
+        label: "a dotted head that is a case of two implicit surfaces is left to the type",
+        decls: &[],
+        src: "module UcI14\n\
+              type Ok = | Length | Other\n\
+              let a = Ok.Length\n",
+        probes: &[
+            commit("Ok.", 0, "proj:UcI14.Ok:type"),
+            commit("Ok.Length", 0, "proj:UcI14.Ok.Length:unioncase"),
+        ],
+    },
+];
+
+/// Rows graded with two libraries that declare one path, as a namespace in one
+/// and a module in the other (the `Demo.NsFold` shapes of the namespace-fold
+/// matrix's fixtures). An `open` of the path folds both, in reference order.
+/// The project's own type of a case's name shows whether a dotted head was
+/// taken for the case, and so left to the type.
+const TWO_HALVES: &[Row] = &[
+    Row {
+        label: "Union: a dotted head that is a case of one half and a value of the other, the file's type after the open",
+        decls: &[],
+        src: "module UcH01\n\
+              open Demo.NsFold.Union\n\
+              type UCaseA = | Length | Other\n\
+              let a = UCaseA.Length\n",
+        probes: &[
+            defer(
+                "UCaseA.",
+                0,
+                "proj:UcH01.UCaseA:type",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "UCaseA.Length",
+                0,
+                "proj:UcH01.UCaseA.Length:unioncase",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+        ],
+    },
+    Row {
+        label: "Union: a dotted head that is a case of one half and a value of the other, the file's type before the open",
+        decls: &[],
+        src: "module UcH02\n\
+              type UCaseA = | Length | Other\n\
+              open Demo.NsFold.Union\n\
+              let a = UCaseA.Length\n",
+        probes: &[
+            defer(
+                "UCaseA.",
+                0,
+                "proj:UcH02.UCaseA:type",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "UCaseA.Length",
+                0,
+                "proj:UcH02.UCaseA.Length:unioncase",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+        ],
+    },
+    Row {
+        label: "Union: a dotted head that is a case of one half alone, the file's type after the open",
+        decls: &[],
+        src: "module UcH03\n\
+              open Demo.NsFold.Union\n\
+              type UCaseB = | Length | Other\n\
+              let a = UCaseB.Length\n",
+        probes: &[
+            commit("UCaseB.", 0, "proj:UcH03.UCaseB:type"),
+            commit("UCaseB.Length", 0, "proj:UcH03.UCaseB.Length:unioncase"),
+        ],
+    },
+    Row {
+        label: "Union: a dotted head that is a case of one half alone, the file's type before the open",
+        decls: &[],
+        src: "module UcH04\n\
+              type UCaseB = | Length | Other\n\
+              open Demo.NsFold.Union\n\
+              let a = UCaseB.Length\n",
+        probes: &[
+            commit("UCaseB.", 0, "proj:UcH04.UCaseB:type"),
+            commit("UCaseB.Length", 0, "proj:UcH04.UCaseB.Length:unioncase"),
+        ],
+    },
+    Row {
+        label: "UnionBeneath: a dotted head that is a case of one half and a value of the other, the file's type after the open",
+        decls: &[],
+        src: "module UcH05\n\
+              open Demo.NsFold.UnionBeneath\n\
+              type BeneathA = | Length | Other\n\
+              let a = BeneathA.Length\n",
+        probes: &[
+            defer(
+                "BeneathA.",
+                0,
+                "SemaFSharpAbbrevFixture:Demo.NsFold.UnionBeneath.BeneathA:member",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "BeneathA.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+        ],
+    },
+    Row {
+        label: "UnionBeneath: a dotted head that is a case of one half and a value of the other, the file's type before the open",
+        decls: &[],
+        src: "module UcH06\n\
+              type BeneathA = | Length | Other\n\
+              open Demo.NsFold.UnionBeneath\n\
+              let a = BeneathA.Length\n",
+        probes: &[
+            defer(
+                "BeneathA.",
+                0,
+                "SemaFSharpAbbrevFixture:Demo.NsFold.UnionBeneath.BeneathA:member",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "BeneathA.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+        ],
+    },
+    Row {
+        label: "UnionBeneath: a dotted head that is a case of one half alone, the file's type after the open",
+        decls: &[],
+        src: "module UcH07\n\
+              open Demo.NsFold.UnionBeneath\n\
+              type BeneathB = | Length | Other\n\
+              let a = BeneathB.Length\n",
+        probes: &[
+            commit("BeneathB.", 0, "proj:UcH07.BeneathB:type"),
+            commit("BeneathB.Length", 0, "proj:UcH07.BeneathB.Length:unioncase"),
+        ],
+    },
+    Row {
+        label: "UnionBeneath: a dotted head that is a case of one half alone, the file's type before the open",
+        decls: &[],
+        src: "module UcH08\n\
+              type BeneathB = | Length | Other\n\
+              open Demo.NsFold.UnionBeneath\n\
+              let a = BeneathB.Length\n",
+        probes: &[
+            commit("BeneathB.", 0, "proj:UcH08.BeneathB:type"),
+            commit("BeneathB.Length", 0, "proj:UcH08.BeneathB.Length:unioncase"),
+        ],
+    },
+    Row {
+        label: "Exn: a dotted head that is a case of one half and a value of the other, the file's type after the open",
+        decls: &[],
+        src: "module UcH09\n\
+              open Demo.NsFold.Exn\n\
+              type NsExn = | Length | Other\n\
+              let a = NsExn.Length\n",
+        probes: &[
+            defer(
+                "NsExn.",
+                0,
+                "proj:UcH09.NsExn:type",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "NsExn.Length",
+                0,
+                "proj:UcH09.NsExn.Length:unioncase",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+        ],
+    },
+    Row {
+        label: "Exn: a dotted head that is a case of one half and a value of the other, the file's type before the open",
+        decls: &[],
+        src: "module UcH10\n\
+              type NsExn = | Length | Other\n\
+              open Demo.NsFold.Exn\n\
+              let a = NsExn.Length\n",
+        probes: &[
+            defer(
+                "NsExn.",
+                0,
+                "proj:UcH10.NsExn:type",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+            defer(
+                "NsExn.Length",
+                0,
+                "proj:UcH10.NsExn.Length:unioncase",
+                "the name is a case of one half and a value of the other, in reference order",
+            ),
+        ],
+    },
+    Row {
+        label: "Exn: a dotted head that is a case of one half alone, the file's type after the open",
+        decls: &[],
+        src: "module UcH11\n\
+              open Demo.NsFold.Exn\n\
+              type NsExnSolo = | Length | Other\n\
+              let a = NsExnSolo.Length\n",
+        probes: &[
+            commit("NsExnSolo.", 0, "proj:UcH11.NsExnSolo:type"),
+            commit(
+                "NsExnSolo.Length",
+                0,
+                "proj:UcH11.NsExnSolo.Length:unioncase",
+            ),
+        ],
+    },
+    Row {
+        label: "Exn: a dotted head that is a case of one half alone, the file's type before the open",
+        decls: &[],
+        src: "module UcH12\n\
+              type NsExnSolo = | Length | Other\n\
+              open Demo.NsFold.Exn\n\
+              let a = NsExnSolo.Length\n",
+        probes: &[
+            defer(
+                "NsExnSolo.",
+                0,
+                "proj:UcH12.NsExnSolo:type",
+                "an exception an `open` after the type brings in holds the head, and is not followed to the type",
+            ),
+            defer(
+                "NsExnSolo.Length",
+                0,
+                "proj:UcH12.NsExnSolo.Length:unioncase",
+                "an exception an `open` after the type brings in holds the head, and is not followed to the type",
+            ),
+        ],
+    },
+    Row {
+        label: "TwoUnions: a dotted head that is a case of both halves, the file's type after the open",
+        decls: &[],
+        src: "module UcH13\n\
+              open Demo.NsFold.TwoUnions\n\
+              type CaseTwice = | Length | Other\n\
+              let a = CaseTwice.Length\n",
+        probes: &[
+            commit("CaseTwice.", 0, "proj:UcH13.CaseTwice:type"),
+            commit(
+                "CaseTwice.Length",
+                0,
+                "proj:UcH13.CaseTwice.Length:unioncase",
+            ),
+        ],
+    },
 ];
 
 /// The span of the `nth` occurrence of `needle` in `src` that sits at
@@ -1816,7 +2070,7 @@ fn impl_file(src: &str, recovered: bool) -> ImplFile {
 
 #[test]
 fn every_union_case_spelling_agrees_with_fcs() {
-    run_table(ROWS, false, ensure_union_case_shadow_fixture_built());
+    run_table(ROWS, false, &[ensure_union_case_shadow_fixture_built()]);
 }
 
 /// The same grading over **recovered** input — a file mid-edit, which is the
@@ -1825,7 +2079,7 @@ fn every_union_case_spelling_agrees_with_fcs() {
 /// exactly as for a clean row; only the clean-check requirement is lifted.
 #[test]
 fn every_recovered_union_case_spelling_agrees_with_fcs() {
-    run_table(RECOVERED, true, ensure_union_case_shadow_fixture_built());
+    run_table(RECOVERED, true, &[ensure_union_case_shadow_fixture_built()]);
 }
 
 /// The same grading with a second assembly auto-opening a namespace into every
@@ -1834,14 +2088,35 @@ fn every_recovered_union_case_spelling_agrees_with_fcs() {
 /// meets.
 #[test]
 fn every_implicitly_contested_union_case_agrees_with_fcs() {
-    run_table(IMPLICIT, false, ensure_union_case_autoopen_fixture_built());
+    run_table(
+        IMPLICIT,
+        false,
+        &[ensure_union_case_autoopen_fixture_built()],
+    );
 }
 
-/// Grade `rows` against FCS, with `fixture` referenced beside FSharp.Core on
-/// both sides.
-fn run_table(rows: &[Row], recovered: bool, fixture: &Path) {
+/// The same grading over an `open` that folds a namespace of one library and a
+/// module of another ([`TWO_HALVES`]).
+#[test]
+fn every_case_contested_across_an_opens_halves_agrees_with_fcs() {
+    run_table(
+        TWO_HALVES,
+        false,
+        &[
+            ensure_autoopen_fixture_built(),
+            ensure_abbrev_fixture_built(),
+        ],
+    );
+}
+
+/// Grade `rows` against FCS, with `fixtures` referenced beside FSharp.Core on
+/// both sides, in that order.
+fn run_table(rows: &[Row], recovered: bool, fixtures: &[&Path]) {
     let fsharp_core = ensure_fsharp_core_dll();
-    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    let assemblies: Vec<&Path> = std::iter::once(fsharp_core.as_path())
+        .chain(fixtures.iter().copied())
+        .collect();
+    let env = env_of(&assemblies);
 
     // One FCS project: every decl file first, then every row. Rows are
     // isolated by their module / namespace names.
@@ -1866,7 +2141,7 @@ fn run_table(rows: &[Row], recovered: bool, fixture: &Path) {
             .map(|(row, p)| (p.clone(), row.src.to_string())),
     );
     let paths: Vec<&Path> = sources.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let json = invoke_fcs_dump_project_with_refs(&paths, fixtures);
     let fcs = parse_fcs_uses_project(&json, &sources);
 
     let mut failures: Vec<String> = Vec::new();
