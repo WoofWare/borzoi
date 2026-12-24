@@ -82,7 +82,15 @@ const REACH: usize = MAX_TREE_HEIGHT - 128;
 
 fn parse_kind(kind: Kind, src: &str) -> Parse {
     match kind {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's parse of its own fixture"
+        )]
         Kind::Impl => parse(src),
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's parse of its own fixture"
+        )]
         Kind::Sig => parse_sig(src),
     }
 }

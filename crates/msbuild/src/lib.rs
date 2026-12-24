@@ -906,7 +906,6 @@ pub struct ParsedProject {
     /// A write in an SDK's own files counts as a project's does: one whose gate
     /// or value the walk cannot pin raises this. So the
     /// configuration's symbol (`DEBUG`) is in the list, or the list is doubted.
-    ///
     /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
     /// it as well, and so does a symbol that holds a line break, which fsc
     /// reads as the end of an argument.

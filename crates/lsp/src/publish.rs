@@ -9,7 +9,7 @@
 //! producing it.
 //!
 //! [`PublishState`] turns the per-file [`FileDiagnostics`] partition
-//! ([`crate::diagnostics::grouped_diagnostics`]) into the exact list of
+//! ([`crate::diagnostics::syntactic_diagnostics`]) into the exact list of
 //! notifications to send, keeping enough state to clear targets that drop out
 //! and to publish the *union* when several documents target one file. It is a
 //! pure state machine: given the changed document's URI and its groups, it

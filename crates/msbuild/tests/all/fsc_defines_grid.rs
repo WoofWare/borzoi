@@ -402,6 +402,16 @@ fn switch_cases() -> Vec<Case> {
              <DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>\
              </PropertyGroup>",
         ),
+        // The configuration's own symbol is the one taken out.
+        Case {
+            configuration: Some("Trace"),
+            ..ten(
+                "switch: DisableDiagnosticTracing in a configuration named Trace",
+                "<PropertyGroup><DisableDiagnosticTracing>true</DisableDiagnosticTracing>\
+                 <DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>\
+                 </PropertyGroup>",
+            )
+        },
     ]
 }
 

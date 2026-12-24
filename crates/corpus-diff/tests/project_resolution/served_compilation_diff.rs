@@ -279,6 +279,7 @@ fn a_fault_in_the_served_compilation_is_unclassified() {
             file: parses.files()[i].clone(),
             path: parses.paths()[i].clone(),
             text: parses.texts()[i].clone(),
+            source: parses.sources()[i].clone(),
         })
         .collect();
     items.swap(0, 1);
@@ -333,6 +334,7 @@ fn a_fault_in_the_served_compilation_is_unclassified() {
             file: parses.files()[i].clone(),
             path: parses.paths()[i].clone(),
             text: parses.texts()[i].clone(),
+            source: parses.sources()[i].clone(),
         })
         .collect();
     items[0].path = PathBuf::from("A.fs");

@@ -133,11 +133,12 @@ review found another way it differed from a real one.
      write of the list in the SDK's files whose gate or value is doubted makes
      the list uncertain. `fsc_defines_grid` shows that ordinary projects on
      SDK 8 and SDK 10, and a multi-targeted one's inner builds, reach those
-     writes undoubted. This is the first change after
+     writes undoubted. `DisableDiagnosticTracing` declines, since the symbol it
+     takes out may be the configuration's. This is the first change after
      which `#if DEBUG` is read correctly in an ordinary project.
 3. **The evaluated list is MSBuild's** (done). An absent `$(DefineConstants)`
    is a fact where any other name's absence is, so 2a's rule is gone and
-   functions of the list are exact. `DisableDiagnosticTracing` declines.
+   functions of the list are exact.
 4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
    could define a symbol declines.
 5. **What the targets add.** The model above. No line of the grid is `wrong`

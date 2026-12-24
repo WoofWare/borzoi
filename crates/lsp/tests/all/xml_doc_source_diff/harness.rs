@@ -232,6 +232,10 @@ impl OurProject {
         let mut recoveries = Vec::new();
         for (path, text) in paths.iter().zip(&texts) {
             let sig = path.extension().is_some_and(|e| e == "fsi");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a test's parse of its own fixture"
+            )]
             let parse = parse_with_options(
                 text,
                 ParseOptions {
