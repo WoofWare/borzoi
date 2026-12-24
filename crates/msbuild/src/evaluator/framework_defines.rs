@@ -17,6 +17,8 @@
 //!   ([`TOUCHED`]). A property whose *name* is only worked out during the build
 //!   is not looked for: `Nerdbank.GitVersioning` sets its own that way, and a
 //!   package that set one of these so could make the answer wrong.
+//! - From SDK 9 on, no compile may start before those targets run
+//!   ([`super::target_order`]).
 //! - The framework is `.NETCoreApp`, `.NETStandard` or `.NETFramework` at a
 //!   plain version, for no platform (`net8.0-windows`), and each value read is
 //!   one the walk vouches for.
@@ -25,9 +27,9 @@ use std::sync::LazyLock;
 
 use roxmltree::Node;
 
-use super::State;
 use super::item_pass::item_list_view;
 use super::property_reads::{PropertyRead, PropertyReads};
+use super::{State, is_msbuild_true};
 use crate::DefineConstantsUncertaintyCauseKind as Doubt;
 use crate::document::attribute;
 use crate::{ForeignDefinitions, FrameworkDefinesUnknown};
@@ -44,14 +46,6 @@ const TARGETS: [&str; 6] = [
 
 /// Targets whose replacement would keep [`TARGETS`] from running.
 const SCHEDULING_TARGETS: [&str; 2] = ["Build", "CoreBuild"];
-
-/// The properties through which a build reaches `PrepareForBuild`, which
-/// `AddImplicitDefineConstants` runs after from SDK 9 on, each with the target its value
-/// must name for that.
-const SCHEDULE: [(&str, &str); 2] = [
-    ("BuildDependsOn", "CoreBuild"),
-    ("CoreBuildDependsOn", "PrepareForBuild"),
-];
 
 /// A name [`TARGETS`] read or write, and what a document outside the SDK does
 /// by naming it.
@@ -116,7 +110,14 @@ type Texts = [Option<String>; 6];
 /// around the elements of a group. What no graded text holds, an attribute in a
 /// namespace or text that cannot be read, is kept as itself, so it matches none.
 fn content(node: Node<'_, '_>) -> String {
-    fn write(node: Node<'_, '_>, out: &mut String) {
+    // On a stack of its own: a project's target may nest without bound.
+    let mut out = String::new();
+    let mut open = vec![Some(node)];
+    while let Some(next) = open.pop() {
+        let Some(node) = next else {
+            out.push_str("</>");
+            continue;
+        };
         out.push('<');
         out.push_str(node.tag_name().name());
         let mut attributes: Vec<_> = node
@@ -136,22 +137,25 @@ fn content(node: Node<'_, '_>) -> String {
             .filter(|child| child.is_text())
             .map(crate::document::text)
             .collect();
+        open.push(None);
         let Some(texts) = texts else {
-            out.push_str("<unreadable/></>");
-            return;
+            out.push_str("<unreadable/>");
+            continue;
         };
         let text = texts.concat();
         let has_elements = node.children().any(|child| child.is_element());
         if !(has_elements && text.trim().is_empty()) {
             out.push_str(&format!("{text:?}"));
         }
-        for child in node.children().filter(Node::is_element) {
-            write(child, out);
-        }
-        out.push_str("</>");
+        open.extend(
+            node.children()
+                .filter(Node::is_element)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .map(Some),
+        );
     }
-    let mut out = String::new();
-    write(node, &mut out);
     out
 }
 
@@ -161,8 +165,8 @@ struct Graded {
     /// Whether the targets add the plain names (`NET8_0`), which are otherwise
     /// the evaluation's.
     adds_plain_names: bool,
-    /// Whether the targets run after `PrepareForBuild` ([`SCHEDULE`]), and
-    /// otherwise before `CoreCompile`.
+    /// Whether the targets run after `PrepareForBuild`, where a compile may
+    /// come first ([`super::target_order`]). Otherwise they run before `CoreCompile`.
     after_prepare_for_build: bool,
     /// The item type that lists the versions of `.NETCoreApp`.
     net_core_app_versions: &'static str,
@@ -250,7 +254,11 @@ impl State<'_> {
             let items = item_list_view(item_type, self)?;
             Some(items.into_iter().map(|item| item.identity).collect())
         };
-        added(&self.define_targets, outside, reads, list)
+        let compiled_first = || {
+            self.target_order
+                .may_compile_before("AddImplicitDefineConstants", outside, reads)
+        };
+        added(&self.define_targets, outside, reads, list, compiled_first)
     }
 }
 
@@ -259,6 +267,7 @@ fn added(
     outside: [&ForeignDefinitions; 2],
     reads: &PropertyReads,
     list: impl Fn(&str) -> Option<Vec<String>>,
+    compiled_first: impl Fn() -> bool,
 ) -> FrameworkDefines {
     if targets.last.iter().all(Option::is_none) {
         return FrameworkDefines::Added(Vec::new());
@@ -275,6 +284,9 @@ fn added(
             name: name.to_string(),
         });
     }
+    if graded.after_prepare_for_build && compiled_first() {
+        return FrameworkDefines::Unknown(FrameworkDefinesUnknown::CompileOrder);
+    }
     match symbols(graded, reads, list) {
         Ok(symbols) => FrameworkDefines::Added(symbols),
         Err(why) => FrameworkDefines::Unknown(why),
@@ -289,12 +301,6 @@ fn touched_outside(outside: [&ForeignDefinitions; 2]) -> Option<&'static str> {
         .into_iter()
         .chain(SCHEDULING_TARGETS)
         .find(|name| any(&|of| of.defines_target(name)))
-        .or_else(|| {
-            SCHEDULE
-                .into_iter()
-                .map(|(name, _)| name)
-                .find(|name| any(&|of| of.names_property_at_build_time(name)))
-        })
         .or_else(|| {
             TOUCHED
                 .into_iter()
@@ -352,17 +358,7 @@ fn symbols(
         PropertyRead::Value(value) => Ok(value),
         _ => Err(undecided(name)),
     };
-    if graded.after_prepare_for_build {
-        for (property, target) in SCHEDULE {
-            let runs = input(property)?
-                .split(';')
-                .any(|named| named.trim().eq_ignore_ascii_case(target));
-            if !runs {
-                return Err(undecided(property));
-            }
-        }
-    }
-    if input("DisableImplicitFrameworkDefines")?.eq_ignore_ascii_case("true") {
+    if is_msbuild_true(&input("DisableImplicitFrameworkDefines")?) {
         return Ok(Vec::new());
     }
     let (family, list_type) = match input("TargetFrameworkIdentifier")?.as_str() {

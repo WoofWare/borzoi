@@ -464,6 +464,34 @@ fn user_target_cases() -> Vec<Case> {
              <Target Name=\"PrepareForBuild\"><MakeDir \
              Directories=\"$(IntermediateOutputPath);$(OutDir)\" /></Target>",
         ),
+        // The next four run before the SDK adds its symbols, and the first two
+        // compile then. None compiles before `PrepareForBuild`: the SDK's
+        // compile depends on it, so MSBuild refuses that as a cycle.
+        ten(
+            "order: a target after PrepareForBuild compiles",
+            "<Target Name=\"Mine\" AfterTargets=\"PrepareForBuild\" \
+             DependsOnTargets=\"ResolveReferences;Compile\" />",
+        ),
+        ten(
+            "order: a target after PrepareForBuild calls the compile",
+            "<Target Name=\"Mine\" AfterTargets=\"PrepareForBuild\">\
+             <CallTarget Targets=\"ResolveReferences;Compile\" /></Target>",
+        ),
+        ten(
+            "order: targets of the project's own before PrepareForBuild",
+            "<PropertyGroup><DefineConstants>MINE</DefineConstants></PropertyGroup>\
+             <Target Name=\"Mine\" BeforeTargets=\"PrepareForBuild\" \
+             DependsOnTargets=\"Other\" /><Target Name=\"Other\" />",
+        ),
+        // As `Nerdbank.GitVersioning` does.
+        ten(
+            "order: a list extended from a target, which calls its own",
+            "<PropertyGroup><DefineConstants>MINE</DefineConstants></PropertyGroup>\
+             <Target Name=\"Extend\" BeforeTargets=\"Build\"><PropertyGroup>\
+             <PrepareForBuildDependsOn>Mine;$(PrepareForBuildDependsOn)</PrepareForBuildDependsOn>\
+             </PropertyGroup></Target><Target Name=\"Mine\">\
+             <CallTarget Targets=\"Other\" /></Target><Target Name=\"Other\" />",
+        ),
         ten(
             "target: touches nothing fsc reads",
             "<Target Name=\"Mine\" AfterTargets=\"Build\">\
