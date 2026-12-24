@@ -110,6 +110,24 @@ impl Install {
     }
 }
 
+impl Install {
+    /// The text of the SDK's `CoreCompile` target for F#.
+    fn core_compile(&self) -> String {
+        let file = self
+            .root
+            .join("sdk")
+            .join(&self.version)
+            .join("FSharp/Microsoft.FSharp.Targets");
+        let text = host_fs::read_to_string(&file).expect("the SDK's F# targets read");
+        let named = text
+            .find("Name=\"CoreCompile\"")
+            .expect("they hold CoreCompile");
+        let start = text[..named].rfind("<Target").expect("in a target");
+        let end = named + text[named..].find("</Target>").expect("which ends");
+        text[start..end].to_string() + "</Target>"
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Case {
     name: &'static str,
@@ -122,6 +140,9 @@ struct Case {
     props: &'static str,
     /// `Directory.Build.targets`' elements, after the project.
     targets: &'static str,
+    /// The SDK's `CoreCompile`, copied to the end of `Directory.Build.targets`
+    /// with the first string, which it holds, replaced by the second.
+    core_compile: Option<(&'static str, &'static str)>,
     /// Global properties beside [`Case::configuration`].
     globals: &'static [(&'static str, &'static str)],
     /// The `Configuration` global: `Debug`, which the LSP sets, or another,
@@ -141,6 +162,7 @@ fn ten(name: &'static str, body: &'static str) -> Case {
         body,
         props: "",
         targets: "",
+        core_compile: None,
         globals: &[],
         configuration: Some("Debug"),
     }
@@ -464,6 +486,13 @@ fn user_target_cases() -> Vec<Case> {
              <_ImplicitDefineConstant Include=\"TARGET\" /></ItemGroup></Target>",
         ),
         ten(
+            "target: sets a property whose name it computes",
+            "<ItemGroup><Named Include=\"DefineConstants\" /></ItemGroup>\
+             <Target Name=\"Mine\" BeforeTargets=\"CoreCompile\">\
+             <CreateProperty Value=\"$(DefineConstants);TARGET\"><Output TaskParameter=\"Value\" \
+             PropertyName=\"%(Named.Identity)\" /></CreateProperty></Target>",
+        ),
+        ten(
             "target: sets Nullable before CoreCompile",
             "<Target Name=\"Mine\" BeforeTargets=\"CoreCompile\"><PropertyGroup>\
              <Nullable>enable</Nullable></PropertyGroup></Target>",
@@ -480,6 +509,37 @@ fn user_target_cases() -> Vec<Case> {
              <Message Text=\"built\" /></Target>",
         ),
     ];
+    // The SDK's own `CoreCompile`, copied into the project and changed once.
+    for (name, change) in [
+        (
+            "target: CoreCompile copied, its task handed `nullable`",
+            (" Nullable=\"$(Nullable)\"", " nullable=\"$(Nullable)\""),
+        ),
+        (
+            "target: CoreCompile copied, a task resetting Nullable first",
+            (
+                "<Fsc ",
+                "<CreateProperty Value=\"disable\"><Output TaskParameter=\"Value\" \
+                 PropertyName=\"Nullable\" /></CreateProperty><Fsc ",
+            ),
+        ),
+        (
+            "target: CoreCompile copied, never writing FscOtherFlags",
+            (
+                "<FscOtherFlags Condition=\"'$(SimpleResolution)' == 'true'\">",
+                "<FscOtherFlags Condition=\"false\">",
+            ),
+        ),
+    ] {
+        cases.push(Case {
+            core_compile: Some(change),
+            ..ten(
+                name,
+                "<PropertyGroup><Nullable>enable</Nullable>\
+                 <FscOtherFlags>--define:FLAGGED</FscOtherFlags></PropertyGroup>",
+            )
+        });
+    }
     cases.push(Case {
         targets: "<Target Name=\"AddImplicitDefineConstants\" />",
         ..ten("target: replaces AddImplicitDefineConstants", "")
@@ -537,7 +597,15 @@ impl Case {
             ),
         );
         write("Directory.Build.props", document(self.props));
-        write("Directory.Build.targets", document(self.targets));
+        let core_compile = self.core_compile.map(|(from, to)| {
+            let copied = install.core_compile();
+            assert!(copied.contains(from), "the SDK's CoreCompile holds {from}");
+            copied.replacen(from, to, 1)
+        });
+        write(
+            "Directory.Build.targets",
+            document(&(self.targets.to_string() + core_compile.as_deref().unwrap_or(""))),
+        );
         write("Listed.txt", String::new());
         write("A.fs", "module A\nlet x = 1\n".to_string());
         write(

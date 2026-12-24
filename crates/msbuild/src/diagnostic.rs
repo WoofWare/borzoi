@@ -674,9 +674,13 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// A symbol of the list holds a line break (written `%0A`), where fsc reads
     /// its arguments a line each: it is handed two arguments, not one symbol.
     LineBreakInSymbol,
-    /// The target that runs the F# compiler, `CoreCompile`, does not invoke it
-    /// as the SDK's does, so what symbols it is handed is not known.
+    /// A document outside the SDK defines `CoreCompile`, the target that runs
+    /// the F# compiler, or its task, `Fsc`; or the SDK's own is not as every
+    /// SDK read so far has it. What symbols fsc is handed is not known.
     CompilerTaskUnread,
+    /// A target outside the SDK writes a property the compiler's invocation
+    /// reads, which the walk, running no target, does not see.
+    CompilerInputWrittenByTarget { name: String },
     /// A property the compiler's invocation reads, whose value the walk does
     /// not vouch for.
     CompilerInputUndecided { name: String },

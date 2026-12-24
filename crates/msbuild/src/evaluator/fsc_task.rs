@@ -9,29 +9,46 @@
 //!   match is case-sensitive (`FSharp.Build/Fsc.fs`).
 //! - `OtherFlags`, which it passes on as it is, and which may hold any option.
 //!
-//! Which inputs it is handed is read off the target the build runs, the last
-//! `CoreCompile` the walk met, not told from the SDK's version. A target that
-//! is not of the shape read here declines, and so does an input the walk does
-//! not vouch for. `fsc_defines_grid` holds both to real builds.
+//! Which inputs it is handed is read off the text of the SDK's own
+//! `CoreCompile`, not told from the SDK's version. Only the SDK's is read: what
+//! a target of the project's does before it invokes the compiler, and how, has
+//! no end. So where a document outside the SDK may define that target or the
+//! task, or writes one of the task's inputs from a target
+//! ([`crate::ForeignDefinitions`]), the list declines, as it does for an input
+//! the walk does not vouch for. `fsc_defines_grid` holds this to real builds.
 
-use roxmltree::Node;
-
-use super::collect_element_text;
 use super::property_reads::{PropertyRead, PropertyReads};
 use crate::DefineConstantsUncertaintyCauseKind as Cause;
+use crate::ForeignDefinitions;
 use crate::document::attribute;
 
-/// The symbols the task adds, where `core_compile` is the text of the
-/// `<Target>` the build compiles by, or why they are not known. A project
-/// without one compiles nothing the walk knows of, and is added nothing.
+/// The properties by which fsc comes to define a symbol. `FscOtherFlags` is
+/// `OtherFlags` as `CoreCompile` hands it on.
+const INPUTS: [&str; 4] = ["DefineConstants", "Nullable", "OtherFlags", "FscOtherFlags"];
+
+/// The symbols the task adds, or why they are not known. `core_compile` is the
+/// text of the last `CoreCompile` the walk met; a project without one compiles
+/// nothing the walk knows of, and is added nothing.
 pub(super) fn added_defines(
     core_compile: Option<&str>,
+    foreign: &ForeignDefinitions,
     reads: &PropertyReads,
 ) -> Result<Vec<String>, Cause> {
+    if foreign.defines_target("CoreCompile") || foreign.defines_task("Fsc") {
+        return Err(Cause::CompilerTaskUnread);
+    }
+    if let Some(name) = INPUTS
+        .into_iter()
+        .find(|name| foreign.writes_compiler_input_at_build_time(name))
+    {
+        return Err(Cause::CompilerInputWrittenByTarget {
+            name: name.to_string(),
+        });
+    }
     let Some(core_compile) = core_compile else {
         return Ok(Vec::new());
     };
-    let inputs = TaskInputs::read(core_compile).ok_or(Cause::CompilerTaskUnread)?;
+    let passes_nullable = passes_nullable(core_compile).ok_or(Cause::CompilerTaskUnread)?;
     let input = |name: &str| match reads.read(name) {
         PropertyRead::Unset => Ok(String::new()),
         PropertyRead::Value(value) => Ok(value),
@@ -42,65 +59,32 @@ pub(super) fn added_defines(
     if may_define(&input("OtherFlags")?) {
         return Err(Cause::OtherFlagsMayDefine);
     }
-    Ok(
-        if inputs.passes_nullable && input("Nullable")? == "enable" {
-            vec!["NULLABLE".to_string()]
-        } else {
-            Vec::new()
-        },
-    )
+    Ok(if passes_nullable && input("Nullable")? == "enable" {
+        vec!["NULLABLE".to_string()]
+    } else {
+        Vec::new()
+    })
 }
 
-/// How `CoreCompile` invokes the task.
-struct TaskInputs {
-    passes_nullable: bool,
-}
-
-impl TaskInputs {
-    /// Read off the target's text; `None` where it is not the SDK's shape: one
-    /// `<Fsc>`, handed `$(DefineConstants)` and `$(FscOtherFlags)`, which the
-    /// target writes from `$(OtherFlags)` alone.
-    fn read(core_compile: &str) -> Option<TaskInputs> {
-        let document = crate::document::parse(core_compile).ok()?;
-        let named = |name: &'static str| {
-            document.descendants().filter(move |node: &Node<'_, '_>| {
-                node.is_element() && node.tag_name().name() == name
-            })
-        };
-        let mut tasks = named("Fsc");
-        let task = tasks.next()?;
-        if tasks.next().is_some()
-            || attribute(task, "DefineConstants").as_deref() != Some("$(DefineConstants)")
-            || attribute(task, "OtherFlags").as_deref() != Some("$(FscOtherFlags)")
-        {
-            return None;
-        }
-        let mut flags = named("FscOtherFlags").peekable();
-        flags.peek()?;
-        if !flags.all(|write| {
-            matches!(
-                collect_element_text(write).as_deref().map(str::trim),
-                Some("$(OtherFlags)" | "--simpleresolution $(OtherFlags)")
-            )
-        }) {
-            return None;
-        }
-        // Neither is an input a build may take from elsewhere in the target.
-        if ["DefineConstants", "OtherFlags", "Nullable"]
-            .into_iter()
-            .any(|name| named(name).next().is_some())
-        {
-            return None;
-        }
-        match attribute(task, "Nullable").as_deref() {
-            None => Some(TaskInputs {
-                passes_nullable: false,
-            }),
-            Some("$(Nullable)") => Some(TaskInputs {
-                passes_nullable: true,
-            }),
-            Some(_) => None,
-        }
+/// Whether the SDK's `CoreCompile` passes `$(Nullable)` to its one `<Fsc>`;
+/// `None` where its text is not as every SDK read so far has it.
+fn passes_nullable(core_compile: &str) -> Option<bool> {
+    let document = crate::document::parse(core_compile).ok()?;
+    let mut tasks = document
+        .descendants()
+        .filter(|node| node.is_element() && node.tag_name().name() == "Fsc");
+    let task = tasks.next()?;
+    let passes = |name: &str, value: &str| attribute(task, name).as_deref() == Some(value);
+    if tasks.next().is_some()
+        || !passes("DefineConstants", "$(DefineConstants)")
+        || !passes("OtherFlags", "$(FscOtherFlags)")
+    {
+        return None;
+    }
+    match attribute(task, "Nullable").as_deref() {
+        None => Some(false),
+        Some("$(Nullable)") => Some(true),
+        Some(_) => None,
     }
 }
 
@@ -126,7 +110,9 @@ fn may_define(flags: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{TaskInputs, may_define};
+    use std::path::Path;
+
+    use super::{may_define, passes_nullable};
 
     #[test]
     fn flags_that_may_define_a_symbol() {
@@ -159,46 +145,64 @@ mod tests {
         }
     }
 
-    /// Only the SDK's own way of invoking the task is read.
     #[test]
-    fn a_target_of_another_shape_is_not_read() {
-        const TARGET: &str = r#"<Target Name="CoreCompile"><PropertyGroup>
-            <FscOtherFlags Condition="'$(SimpleResolution)' != 'true'">$(OtherFlags)</FscOtherFlags>
-          </PropertyGroup><Fsc DefineConstants="$(DefineConstants)" OtherFlags="$(FscOtherFlags)"
+    fn the_sdk_s_invocation_says_whether_it_passes_nullable() {
+        const TARGET: &str = r#"<Target Name="CoreCompile"><Fsc
+            DefineConstants="$(DefineConstants)" OtherFlags="$(FscOtherFlags)"
             Nullable="$(Nullable)"><Output TaskParameter="X" ItemName="Y" /></Fsc></Target>"#;
-        let passes = |xml: &str| TaskInputs::read(xml).map(|inputs| inputs.passes_nullable);
-        assert_eq!(passes(TARGET), Some(true));
-        assert_eq!(
-            passes(&TARGET.replace("Nullable=\"$(Nullable)\"", "")),
-            Some(false)
-        );
+        assert_eq!(passes_nullable(TARGET), Some(true));
+        let without = TARGET.replace("Nullable=\"$(Nullable)\"", "");
+        assert_eq!(passes_nullable(&without), Some(false));
         for (from, to) in [
             ("Nullable=\"$(Nullable)\"", "Nullable=\"enable\""),
-            (
-                "DefineConstants=\"$(DefineConstants)\"",
-                "DefineConstants=\"$(DefineConstants);X\"",
-            ),
-            ("DefineConstants=\"$(DefineConstants)\"", ""),
-            (
-                "OtherFlags=\"$(FscOtherFlags)\"",
-                "OtherFlags=\"$(OtherFlags)\"",
-            ),
-            (">$(OtherFlags)<", ">$(OtherFlags) --define:X<"),
-            (
-                "</PropertyGroup>",
-                "<Nullable>enable</Nullable></PropertyGroup>",
-            ),
-            (
-                "</PropertyGroup>",
-                "<DefineConstants>X</DefineConstants></PropertyGroup>",
-            ),
+            ("\"$(DefineConstants)\"", "\"$(DefineConstants);X\""),
+            ("\"$(FscOtherFlags)\"", "\"$(OtherFlags)\""),
             ("</Fsc>", "</Fsc><Fsc />"),
         ] {
             let other = TARGET.replacen(from, to, 1);
             assert_ne!(other, TARGET);
-            assert_eq!(passes(&other), None, "{other}");
+            assert_eq!(passes_nullable(&other), None, "{other}");
         }
-        assert_eq!(passes("<Target Name=\"CoreCompile\" />"), None);
-        assert_eq!(passes("not xml"), None);
+        assert_eq!(passes_nullable("<Target Name=\"CoreCompile\" />"), None);
+    }
+
+    /// A target that writes a property under a computed name may write any of
+    /// the compiler's inputs, but for the names Nerdbank.GitVersioning computes
+    /// in its own files.
+    #[test]
+    fn a_computed_name_may_be_an_input() {
+        let writes = |file: &str, name: &str| {
+            let xml = format!(
+                "<Project><Target Name=\"T\"><CreateProperty Value=\"x\">\
+                 <Output TaskParameter=\"Value\" PropertyName=\"{name}\" />\
+                 </CreateProperty></Target></Project>"
+            );
+            let document = crate::document::parse(&xml).expect("well-formed XML");
+            let mut foreign = crate::ForeignDefinitions::default();
+            foreign.record_document(document.root_element(), Path::new(file));
+            foreign.writes_compiler_input_at_build_time("DefineConstants")
+        };
+        let package = "/packages/nerdbank.gitversioning/3.10.94/build/a.targets";
+        let named = "%(NBGV_PropertyItems.Identity)";
+        assert!(!writes(package, named));
+        assert!(!writes(
+            "/p/Nerdbank.GitVersioning/3.8.118/build/a.targets",
+            named
+        ));
+        assert!(!writes(package, "%(_MSBuildPropertyUpdates_Vars.Identity)"));
+        assert!(!writes(package, "BuildVersion"));
+        for (file, name) in [
+            // Another file's use of the name, and the package's of another.
+            ("/repo/Directory.Build.targets", named),
+            (
+                "/packages/nerdbank.gitversioning.fork/1.0/build/a.targets",
+                named,
+            ),
+            (package, "%(Other.Identity)"),
+            (package, "$(Name)"),
+            (package, "defineconstants"),
+        ] {
+            assert!(writes(file, name), "{file} {name}");
+        }
     }
 }

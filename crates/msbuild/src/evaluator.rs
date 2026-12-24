@@ -2689,7 +2689,11 @@ impl<'r> State<'r> {
         let evaluated_define_constants = define_constants.clone();
         let mut define_constants = define_constants;
         if rejection.is_none() {
-            match fsc_task::added_defines(core_compile.as_deref(), &property_reads) {
+            match fsc_task::added_defines(
+                core_compile.as_deref(),
+                &foreign_definitions,
+                &property_reads,
+            ) {
                 Ok(added) => {
                     for symbol in added {
                         if !define_constants.contains(&symbol) {

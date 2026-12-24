@@ -1089,8 +1089,12 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
                 .to_string()
         }
         DefineConstantsUncertaintyCauseKind::CompilerTaskUnread => {
-            "the project's `CoreCompile` target doesn't run the F# compiler the way the SDK's does"
+            "something outside the SDK defines `CoreCompile` or the `Fsc` task, which run the F# \
+             compiler"
                 .to_string()
+        }
+        DefineConstantsUncertaintyCauseKind::CompilerInputWrittenByTarget { name } => {
+            format!("a target outside the SDK sets `$({name})` during the build, which I don't run")
         }
         DefineConstantsUncertaintyCauseKind::CompilerInputUndecided { name } => {
             format!("the compiler is handed `$({name})`, whose value I couldn't work out")

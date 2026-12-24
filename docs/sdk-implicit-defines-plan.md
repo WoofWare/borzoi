@@ -140,8 +140,9 @@ review found another way it differed from a real one.
    functions of the list are exact. `DisableDiagnosticTracing` declines.
 4. **What the `Fsc` task adds** (done). `NULLABLE` is modelled, where the
    `CoreCompile` the project runs passes `Nullable`, which is read off that
-   target's text. An `OtherFlags` that could define a symbol declines, and so
-   does a `CoreCompile` that does not invoke the task as the SDK's does.
+   target's text. An `OtherFlags` that could define a symbol declines. So does a
+   `CoreCompile` or `Fsc` defined outside the SDK, and a target outside it that
+   writes one of the task's inputs.
 5. **What the targets add.** The model above. No line of the grid is `wrong`
    any more, and the test asserts that from then on. A generated sweep of
    combinations joins the table under the same assertion. The cost of the

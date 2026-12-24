@@ -917,8 +917,8 @@ pub struct ParsedProject {
     /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
     /// it as well, and so does a symbol that holds a line break, which fsc
     /// reads as the end of an argument. So do `OtherFlags` that may define a
-    /// symbol, and a `CoreCompile` that does not run the compiler as the SDK's
-    /// does.
+    /// symbol, a target outside the SDK that writes an input of the compiler's,
+    /// and a `CoreCompile` or `Fsc` defined outside the SDK.
     ///
     /// **Not in the list, and not flagged** (#1250,
     /// `docs/sdk-implicit-defines-plan.md`): the framework's symbols (`NET8_0`,
@@ -1230,6 +1230,32 @@ const ITEM_ATTRIBUTES: &[&str] = &[
     "matchonmetadataoptions",
 ];
 
+/// The computed names under which Nerdbank.GitVersioning's targets set
+/// properties, lowercased: each is the identity of an item its own task made.
+/// Those are the version, git and assembly-attribute properties the task holds
+/// as literals (`Nerdbank.GitVersioning.Tasks.dll`, read in 3.10.94: no
+/// `DefineConstants`, `Nullable` or `OtherFlags` is in it), and variables named
+/// for a cloud build. Very many projects use the package, and a build of any
+/// other computed name may write anything.
+const GIT_VERSIONING_NAMES: [&str; 3] = [
+    "%(nbgv_propertyitems.identity)",
+    "%(_msbuildpropertyupdates_vars.identity)",
+    "%(_msbuildpropertyupdates_buildnumber.identity)",
+];
+
+/// Whether `name` is one of [`GIT_VERSIONING_NAMES`], written by that package's
+/// files alone: those in a directory of its id, as NuGet lays a package out.
+fn computed_by_git_versioning(name: &str, files: &BTreeSet<PathBuf>) -> bool {
+    GIT_VERSIONING_NAMES.contains(&name)
+        && files.iter().all(|file| {
+            file.components().any(|component| {
+                component
+                    .as_os_str()
+                    .eq_ignore_ascii_case("nerdbank.gitversioning")
+            })
+        })
+}
+
 /// Whether a recorded name may stand for a name other than its spelling: one
 /// the build computes (`$(…)`, `@(…)`, `%(…)`), or one carrying an escape
 /// (`%56`), which MSBuild decodes. Either may be any name.
@@ -1262,6 +1288,16 @@ impl ForeignDefinitions {
     /// time, from a target.
     pub fn writes_property_at_build_time(&self, name: &str) -> bool {
         Self::matches(&self.build_time_properties, name, |key, name| key == name)
+    }
+
+    /// [`Self::writes_property_at_build_time`], but that the names one package
+    /// computes are known ([`GIT_VERSIONING_NAMES`]) and are none of the
+    /// compiler's inputs. For `name` one of those only.
+    pub(crate) fn writes_compiler_input_at_build_time(&self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        self.build_time_properties.iter().any(|(key, files)| {
+            *key == name || (computed_name(key) && !computed_by_git_versioning(key, files))
+        })
     }
 
     /// Whether a document outside the SDK writes property `name` from a target,
