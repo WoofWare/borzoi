@@ -3,6 +3,23 @@
 
 use super::*;
 
+/// Whether `token` starts what stands between a member's keyword and its `:`
+/// in a signature: its name, or a modifier before that. After `static` it tells
+/// a member that keyword opens alone, `static M : int`, from the others it may.
+fn opens_member_name(token: &Token<'_>) -> bool {
+    matches!(
+        token,
+        Token::Ident(_)
+            | Token::QuotedIdent(_)
+            | Token::LParen
+            | Token::LParenStarRParen
+            | Token::Inline
+            | Token::Internal
+            | Token::Private
+            | Token::Public
+    )
+}
+
 impl<'src> Parser<'src> {
     /// Parse a signature-file `val` specification (phase 10.12a) into a
     /// [`SyntaxKind::VAL_DECL`] node — FCS's `valSpfn` (`pars.fsy:745`) yields
@@ -747,8 +764,9 @@ impl<'src> Parser<'src> {
     /// `static member`, or `static abstract [member]` keyword run (slice 3a), or a
     /// `new` constructor sig (slice 3e), optionally preceded by a leading
     /// accessibility modifier on the `new` form (slice V2). A leading `static`
-    /// counts only when a `member` or `abstract` follows — `static val` / `static
-    /// type` (a static field / nested type) are later slices.
+    /// counts when a `member` or `abstract` follows, or the name of a member it
+    /// opens alone (`static M : int`) — `static val` / `static type` (a static
+    /// field / nested type) are later slices.
     fn peek_is_member_sig_start(&self) -> bool {
         match self.peek() {
             Some((
@@ -757,10 +775,15 @@ impl<'src> Parser<'src> {
                 )),
                 _,
             )) => true,
-            Some((Ok(FilteredToken::Raw(Token::Static)), _)) => matches!(
-                self.nth_significant_raw_at_pos(1),
-                Some(Token::Member | Token::Abstract)
-            ),
+            Some((Ok(FilteredToken::Raw(Token::Static)), _)) => {
+                matches!(
+                    self.nth_significant_raw_at_pos(1),
+                    Some(Token::Member | Token::Abstract)
+                ) || matches!(
+                    self.next_non_trivia_filtered_after_pos(),
+                    Some(FilteredToken::Raw(token)) if opens_member_name(&token)
+                )
+            }
             // A leading accessibility modifier starts a member sig only when a `new`
             // ctor follows (slice V2): FCS accepts `opt_access NEW` (`pars.fsy:1040`)
             // but rejects a leading modifier before any other member keyword (it must
@@ -953,9 +976,17 @@ impl<'src> Parser<'src> {
                 // (`val`/`member`) sits across an `OBLOCKEND` would let the downstream
                 // raw classifier read `static val` past the block close and swallow a
                 // dedented sibling. Consume `static` and loop — the next significant
-                // token must then be `member`/`abstract`/`val` (else the `_` /
-                // `BlockEnd` arm returns false).
-                FilteredToken::Raw(Token::Static) => i += 1,
+                // token must then be `member`/`abstract`/`val`, or the name of a
+                // member `static` opens alone (else the `_` / `BlockEnd` arm returns
+                // false).
+                FilteredToken::Raw(Token::Static) => {
+                    i += 1;
+                    if let Some((Ok(FilteredToken::Raw(token)), _)) = toks.get(i)
+                        && opens_member_name(&token)
+                    {
+                        return true;
+                    }
+                }
                 // The introducer — a supported member-sig start. `interface` in
                 // member position is LexFilter-relabelled to
                 // `Virtual::InterfaceMember`, so accept that virtual too.
