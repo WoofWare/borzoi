@@ -37,9 +37,19 @@ the root's real directory): the muxer finds its install from its own real
 path, so discovery declines every pick of a root whose launcher links to
 another install's (#1620). Every build the LSP runs is started with that
 launcher or not at all (`sdk_discovery::HostLauncher`), whichever root the
-project's reference packs are read from (#1622). Discovery also declines
-every pick outside the host root, one from another `sdk.paths` root, though
-that launcher would run it (#1664).
+project's reference packs are read from (#1622). A pick in another
+`sdk.paths` root is committed too, as that launcher runs it (#1664), but only
+where the host is seen to start it: it runs the SDK on a runtime of the root it
+was picked in, never on the host root's (#1295), so that root's
+`shared/Microsoft.NETCore.App` must hold the version the SDK names, every name
+there must be a canonical version of a runtime built for what the host is, and
+every path must be plainly spelt (`sdk_discovery::starts_on_a_runtime_of`).
+Anything else there declines, though the host may start the SDK all the same,
+and so does any such pick while a variable that steers the host's choice of
+runtime is set (`RUNTIME_VARIABLES`). The claim ends where the SDK has started.
+What a version directory holds, and the processes the SDK starts in turn
+(MSBuild's worker nodes, a task host, a compiler), are outside it: a restore that
+then fails is a missing answer, not a wrong one.
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

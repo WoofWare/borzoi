@@ -111,6 +111,14 @@ pub const HOSTFXR_LIBRARY: &str = if cfg!(target_os = "macos") {
     "libhostfxr.so"
 };
 
+/// The file name on this platform of the library the host loads from a .NET
+/// runtime to run anything on it.
+pub(crate) const HOSTPOLICY_LIBRARY: &str = if cfg!(target_os = "macos") {
+    "libhostpolicy.dylib"
+} else {
+    "libhostpolicy.so"
+};
+
 /// Call `library`'s `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` in the
 /// helper at `helper`, and return what it handed back ([`HostfxrAnswer`]);
 /// or why not.
@@ -192,6 +200,12 @@ pub fn choose_hostfxr<'a>(
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(_, name)| name)
         .ok_or_else(|| "no canonical version is listed".to_owned())
+}
+
+/// Whether `name` is a canonical version (`canonical_version`): one the host
+/// parses, and as the version its spelling says.
+pub(crate) fn is_canonical_version(name: &OsStr) -> bool {
+    name.to_str().and_then(canonical_version).is_some()
 }
 
 /// A canonical version's precedence: its numeric core, then whether it is

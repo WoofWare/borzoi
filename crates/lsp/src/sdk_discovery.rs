@@ -64,11 +64,19 @@
 //! read from, nor with one on `PATH`, either of which may run another
 //! install's SDKs (#1622). So hostfxr's answer is those builds' too.
 //!
-//! The cross-check also declines every pick whose root is not R, one from
-//! another root a `global.json`'s `sdk.paths` lists, though R's launcher would
-//! run it (#1664). A root spelt as R is R, with no read; any other is compared
-//! with R by real path, read through the observer. So every pick discovery
-//! commits lies in R, whose launcher runs from R.
+//! The pick may lie in another root than R, one a `global.json`'s `sdk.paths`
+//! lists, and R's launcher runs it all the same (#1664), but on that root's own
+//! .NET runtime: the host takes the runtime from the directory two levels above
+//! the SDK it resolves (#1295). A root without one runs no build. So such a pick is
+//! committed only where the host is seen to start it there
+//! (`starts_on_a_runtime_of`): its root holds the runtime version the SDK names,
+//! which is the one it ships with, and nothing there that the host might choose
+//! instead and not run; and the build environment sets no variable that steers
+//! that choice. What is claimed is that R's launcher, run in the project's
+//! directory, selects the pick and starts it. The processes the SDK starts in turn
+//! are not in the claim, so a restore under such a pick can still fail, and its
+//! project then goes without references. R's own runtime is not asked about: R is
+//! the install the user's own `dotnet` runs from.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -130,7 +138,10 @@ use borzoi_nuget::settings::{
     GlobalPackagesFolderDecline, SettingsFs, global_packages_folder_with,
 };
 
-use crate::sdk_host::{HOSTFXR_LIBRARY, HostfxrAsker, HostfxrPath, choose_hostfxr};
+use crate::sdk_host::{
+    HOSTFXR_LIBRARY, HOSTPOLICY_LIBRARY, HostfxrAsker, HostfxrPath, choose_hostfxr,
+    is_canonical_version,
+};
 
 /// NuGet's settings loading, asking through an [`Observer`]: each query is
 /// recorded with its answer, as an evaluation's own are.
@@ -598,7 +609,12 @@ pub struct SdkDiscovery {
     /// every listed name is unset or empty — MSBuild treats an empty value
     /// as unset (probed for `MSBuildSDKsPath`: it computes its own directory
     /// and resolution succeeds).
-    unmodelled_toolset_override: Option<ToolsetOverride>,
+    unmodelled_toolset_override: Option<SetVariable>,
+    /// A non-empty build-environment variable, one of
+    /// [`RUNTIME_VARIABLES`]: the host then may not start an SDK on a
+    /// runtime its install holds, so a pick outside the host's install
+    /// declines ([`Self::confirm`]).
+    runtime_variable: Option<SetVariable>,
     /// The project's directory, as discovery was handed it, whose real path
     /// the host cross-check asks hostfxr about.
     project_dir: PathBuf,
@@ -746,6 +762,7 @@ impl SdkDiscovery {
                 .map(|home| home.join(".dotnet")),
             workload_overrides_present: env.workload_overrides_present,
             unmodelled_toolset_override: build_env_toolset_override(&env.build_environment),
+            runtime_variable: first_set(&RUNTIME_VARIABLES, &env.build_environment),
             project_dir: project_path.parent().unwrap_or(&walk_start).to_path_buf(),
             hostfxr_helper: env.hostfxr_helper.clone(),
         })
@@ -770,10 +787,11 @@ impl SdkDiscovery {
     /// admits none of, in which case it is `VersionNotSatisfied` with the
     /// dedup-sorted union of their versions.
     ///
-    /// The root's pick is committed only where the root is the host root,
-    /// the host's launcher runs from it, and the host's hostfxr resolves the
-    /// pick (`Self::confirm`, the module's host cross-check); otherwise the
-    /// name declines. Under [`HostfxrHelper::Unset`] a pick panics there.
+    /// The root's pick is committed only where the host's launcher runs from
+    /// the host root, the host's hostfxr resolves the pick, and a pick in
+    /// another root has a runtime there to run on (`Self::confirm`, the
+    /// module's host cross-check); otherwise the name declines. Under
+    /// [`HostfxrHelper::Unset`] a pick panics there.
     ///
     /// Every file-system query goes through `observer`, the evaluation's
     /// (see [`borzoi_msbuild::SdkResolver`]), and so does hostfxr's answer.
@@ -829,7 +847,7 @@ impl SdkDiscovery {
         // resolve independently rather than risk committing a resolution the
         // override changes (correctness over availability; declining is always
         // sound — the walker degrades).
-        if let Some(ToolsetOverride { name, value }) = &self.unmodelled_toolset_override {
+        if let Some(SetVariable { name, value }) = &self.unmodelled_toolset_override {
             return Err(SdkResolveError::UnsupportedLayout {
                 reason: format!(
                     "the build environment sets {name}={value}, which moves the SDKs or the \
@@ -938,14 +956,15 @@ impl SdkDiscovery {
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
     /// discovery picked in `root` ([`running_sdk_dir`]: its real path, which
     /// keeps the name hostfxr selects it by), for the project's directory:
-    /// `Ok` where `root` is the host root ([`is_the_host_root`]), the host
-    /// root's launcher runs from it ([`launcher_runs_from`]) and hostfxr's
-    /// answer is a success naming exactly
-    /// `realpath(root/sdk)/<picked's name>`, once;
-    /// otherwise `UnsupportedLayout`, logged with the reason. The answer is
-    /// asked through `observer`, which records it with the question, as are
-    /// the reads that choose the question, those that compare the roots and
-    /// those of the launcher.
+    /// `Ok` where the host root's launcher runs from it
+    /// ([`launcher_runs_from`]), hostfxr's answer is a success naming exactly
+    /// `realpath(root/sdk)/<picked's name>`, once, and, where `root` is
+    /// another install than the host's, it holds the runtime the SDK runs on
+    /// ([`starts_on_a_runtime_of`]) and the build environment sets none of
+    /// [`RUNTIME_VARIABLES`]; otherwise `UnsupportedLayout`, logged with
+    /// the reason. The answer is asked through `observer`, which records it
+    /// with the question, as are the reads that choose the question, those of
+    /// the launcher and those of the runtime.
     ///
     /// # Panics
     ///
@@ -967,45 +986,32 @@ impl SdkDiscovery {
                 picked.display()
             );
         };
-        // Only the host root's picks are committed. A build is started with
-        // R's launcher whichever root the pick lies in, and would run one from
-        // another root, so this declines more than it must (#1664). With no
-        // host root, `ask_hostfxr` declines.
-        if let Some(host) = self.host_root.as_deref()
-            && let Err(why) = is_the_host_root(root, host, observer)
-        {
-            crate::log_warn!(
-                "SDK discovery declines its pick: it lies outside the host's install",
-                picked = picked.display(),
-                reason = why
-            );
-            return Err(SdkResolveError::UnsupportedLayout {
-                reason: format!(
-                    "the SDK {} lies outside the .NET host's install, and only that \
-                     install's own SDKs are served: {why}",
-                    picked.display()
-                ),
-            });
-        }
         // A build is started with `R/dotnet`, which asks the hostfxr of its
         // own install: hostfxr's answer about R is the build's only where that
-        // launcher runs from R (#1620).
-        if let Some(root) = self.host_root.as_deref()
-            && let Err(why) = launcher_runs_from(root, observer)
+        // launcher runs from R (#1620). With no host root, `ask_hostfxr`
+        // declines.
+        let host_install = match self
+            .host_root
+            .as_deref()
+            .map(|host| launcher_runs_from(host, observer))
+            .transpose()
         {
-            crate::log_warn!(
-                "SDK discovery declines its pick: a build started with the install's `dotnet` would not run it",
-                picked = picked.display(),
-                reason = why
-            );
-            return Err(SdkResolveError::UnsupportedLayout {
-                reason: format!(
-                    "a build started with the .NET install's `dotnet` would not run the SDK \
-                     {}: {why}",
-                    picked.display()
-                ),
-            });
-        }
+            Ok(install) => install,
+            Err(why) => {
+                crate::log_warn!(
+                    "SDK discovery declines its pick: a build started with the install's `dotnet` would not run it",
+                    picked = picked.display(),
+                    reason = why
+                );
+                return Err(SdkResolveError::UnsupportedLayout {
+                    reason: format!(
+                        "a build started with the .NET install's `dotnet` would not run the SDK \
+                         {}: {why}",
+                        picked.display()
+                    ),
+                });
+            }
+        };
         let decline = |why: String| {
             crate::log_warn!(
                 "SDK discovery declines its pick: the install's hostfxr was not seen to resolve it",
@@ -1025,31 +1031,61 @@ impl SdkDiscovery {
             Ok(None) => return decline("hostfxr gave no answer".to_owned()),
             Err(why) => return decline(why),
         };
-        let expected = match (
-            borzoi_msbuild::observed::canonicalize(observer, &root.join("sdk")),
-            picked.file_name(),
-        ) {
-            (Ok(sdk), Some(name)) => sdk.join(name),
-            _ => return decline(format!("{}/sdk does not resolve", root.display())),
+        let sdks = borzoi_msbuild::observed::canonicalize(observer, &root.join("sdk"));
+        let Some((expected, install)) = sdks
+            .as_ref()
+            .ok()
+            .zip(picked.file_name())
+            .and_then(|(sdks, name)| Some((sdks.join(name), sdks.parent()?)))
+        else {
+            return decline(format!("{}/sdk does not resolve", root.display()));
         };
         // hostfxr 10 spells the directory through `realpath(root/sdk)`; an
         // older one that spells a linked `sdk` unresolved names the same
         // entry, and declines here (#1447).
-        if answer.returned == 0
-            && answer.resolved_sdk_dirs == [expected.as_os_str().as_encoded_bytes()]
+        if answer.returned != 0
+            || answer.resolved_sdk_dirs != [expected.as_os_str().as_encoded_bytes()]
         {
+            return decline(format!(
+                "it resolves {:?} with return code {:#x}, not {}",
+                answer
+                    .resolved_sdk_dirs
+                    .iter()
+                    .map(|value| String::from_utf8_lossy(value))
+                    .collect::<Vec<_>>(),
+                answer.returned,
+                expected.display()
+            ));
+        }
+        // The host runs the SDK on a runtime of the directory two levels above
+        // it, which is another install than R's where `sdk.paths` lists one.
+        if host_install.as_deref() == Some(install) {
             return Ok(());
         }
-        decline(format!(
-            "it resolves {:?} with return code {:#x}, not {}",
-            answer
-                .resolved_sdk_dirs
-                .iter()
-                .map(|value| String::from_utf8_lossy(value))
-                .collect::<Vec<_>>(),
-            answer.returned,
-            expected.display()
-        ))
+        let starts = match &self.runtime_variable {
+            Some(SetVariable { name, value }) => Err(format!(
+                "the build environment sets {name}={value}, by which the host may choose \
+                 another, or none"
+            )),
+            None => self
+                .hostfxr_library(observer)
+                .and_then(|library| starts_on_a_runtime_of(install, picked, &library, observer)),
+        };
+        starts.map_err(|why| {
+            crate::log_warn!(
+                "SDK discovery declines its pick: no build of it was seen to start",
+                picked = picked.display(),
+                reason = why
+            );
+            SdkResolveError::UnsupportedLayout {
+                reason: format!(
+                    "a build of the SDK {} runs on the runtime of the .NET install it was picked \
+                     in, {}, and {why}",
+                    picked.display(),
+                    install.display()
+                ),
+            }
+        })
     }
 
     /// What the host root's hostfxr answers for it and the project
@@ -1066,19 +1102,8 @@ impl SdkDiscovery {
         use borzoi_msbuild::observed;
         // A `global.json` whose `sdk.paths` does not list `$host$` leaves the
         // host root unnamed, and its pick declines here (#1509).
-        let root = self
-            .host_root
-            .as_deref()
-            .ok_or("discovery named no install root whose hostfxr to ask")?;
-        let fxr = root.join("host").join("fxr");
-        let entries = observed::read_dir(observer, &fxr)
-            .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
-        let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
-            .map_err(|why| format!("{}: {why}", fxr.display()))?;
-        let library = fxr.join(chosen).join(HOSTFXR_LIBRARY);
+        let root = self.host_root_named()?;
+        let library = self.hostfxr_library(observer)?;
         let working_dir =
             observed::canonicalize(observer, &self.project_dir).map_err(|failure| {
                 format!("{} does not resolve: {failure}", self.project_dir.display())
@@ -1099,6 +1124,29 @@ impl SdkDiscovery {
             &working_dir,
             || asker.ask(&library_path, &exe_dir, &working),
         ))
+    }
+
+    /// The host root, or why no hostfxr is asked: discovery named none.
+    fn host_root_named(&self) -> Result<&Path, String> {
+        self.host_root
+            .as_deref()
+            .ok_or_else(|| "discovery named no install root whose hostfxr to ask".to_owned())
+    }
+
+    /// The host root's hostfxr library, the highest version's among `host/fxr`'s
+    /// entries ([`choose_hostfxr`]), whether or not it is there; or why none is
+    /// chosen.
+    fn hostfxr_library(&self, observer: &Observer) -> Result<PathBuf, String> {
+        use borzoi_msbuild::observed;
+        let fxr = self.host_root_named()?.join("host").join("fxr");
+        let entries = observed::read_dir(observer, &fxr)
+            .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
+        let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
+            .map_err(|why| format!("{}: {why}", fxr.display()))?;
+        Ok(fxr.join(chosen).join(HOSTFXR_LIBRARY))
     }
 
     /// The ordered list of SDK install roots [`Self::resolve`] consults.
@@ -1304,34 +1352,6 @@ impl HostLauncher {
     }
 }
 
-/// `Ok` where `root`, an `sdk.paths` root discovery picked an SDK in, is the
-/// host root `host`: the same spelling, or, read through `observer`, the
-/// same real path. Otherwise why it is not, or why that cannot be said.
-fn is_the_host_root(root: &Path, host: &Path, observer: &Observer) -> Result<(), String> {
-    use borzoi_msbuild::observed;
-    if root == host {
-        return Ok(());
-    }
-    let real = |path: &Path| {
-        observed::canonicalize(observer, path).map_err(|failure| {
-            format!(
-                "the real path of {} cannot be read: {failure}",
-                path.display()
-            )
-        })
-    };
-    let (real_root, real_host) = (real(root)?, real(host)?);
-    if real_root == real_host {
-        Ok(())
-    } else {
-        Err(format!(
-            "it lies in {}, which `sdk.paths` lists, not in the host's install {}",
-            real_root.display(),
-            real_host.display()
-        ))
-    }
-}
-
 /// The real path of the host root `root`, where the launcher it names,
 /// `root/dotnet`, runs from it; otherwise why it does not, or why that cannot
 /// be said.
@@ -1389,6 +1409,206 @@ fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<PathBuf, Strin
         ));
     }
     Ok(real_root)
+}
+
+/// The shared framework an SDK runs on, as its `dotnet.runtimeconfig.json` and
+/// the install's `shared` directory name it.
+const NETCORE_APP: &str = "Microsoft.NETCore.App";
+
+/// The environment variables by which the host chooses among an install's
+/// runtimes: every one its framework resolver and its reader of
+/// `runtimeconfig.json` read.
+const RUNTIME_VARIABLES: [&str; 4] = [
+    "DOTNET_DISABLE_RUNTIME_VERSIONS",
+    "DOTNET_ROLL_FORWARD",
+    "DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX",
+    "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
+];
+
+/// `Ok` where the host root's launcher, none of [`RUNTIME_VARIABLES`] set, starts
+/// the SDK `picked`; otherwise why that was not seen. `install` is the root it was
+/// picked in, another install than the host's, by its real path, and
+/// `host_library` the host's own hostfxr, which that launcher loads.
+///
+/// The host reads the version N from the SDK's `dotnet.runtimeconfig.json`, lists
+/// `install/shared/Microsoft.NETCore.App`, chooses N or a newer version from the
+/// names there, and loads that runtime into the launcher's process. So the SDK
+/// starts where:
+/// - the directory lists whole, and N is in it;
+/// - every name in it is a canonical version, which the host reads as we do, and
+///   leads to a runtime built for what `host_library` is ([`BuiltFor`]): whichever
+///   it chooses then loads;
+/// - `install`, the SDK and each runtime really lie at paths a runtime is known to
+///   start from ([`is_plainly_spelt`]).
+///
+/// Any other layout declines, though the host starts the SDK on some: it passes
+/// over a stray file, say, and by default rolls forward from an absent N.
+///
+/// What a version directory holds besides is trusted, as elsewhere (the
+/// install-content axiom, `borzoi_msbuild::running_sdk_dir`), and so are the rest
+/// of the environment (#1304) and what the system lets run. Nothing is said of the
+/// processes the SDK starts in turn, MSBuild's worker nodes or a compiler.
+fn starts_on_a_runtime_of(
+    install: &Path,
+    picked: &Path,
+    host_library: &Path,
+    observer: &Observer,
+) -> Result<(), String> {
+    use borzoi_msbuild::observed;
+    is_plainly_spelt(install)?;
+    is_plainly_spelt(picked)?;
+    let host = BuiltFor::read(host_library, observer)?;
+    let config = picked.join("dotnet.runtimeconfig.json");
+    let text = observed::read_to_string(observer, &config).map_err(|failure| {
+        format!(
+            "which version it needs cannot be said: {} cannot be read: {failure}",
+            config.display()
+        )
+    })?;
+    let needed = named_runtime(&text).ok_or_else(|| {
+        format!(
+            "which version it needs cannot be said: {} does not name one of {NETCORE_APP}",
+            config.display()
+        )
+    })?;
+    let runtimes = install.join("shared").join(NETCORE_APP);
+    let listed = observed::read_dir(observer, &runtimes)
+        .and_then(|entries| entries.into_iter().collect::<Result<Vec<_>, _>>())
+        .map_err(|failure| {
+            format!(
+                "it needs the version {needed}, which was not seen there: {} cannot be listed: \
+                 {failure}",
+                runtimes.display()
+            )
+        })?;
+    for entry in &listed {
+        let runtime = runtimes.join(&entry.name);
+        if !is_canonical_version(&entry.name) {
+            return Err(format!(
+                "which one it runs on cannot be said: {} is not named as a version",
+                runtime.display()
+            ));
+        }
+        let real = observed::canonicalize(observer, &runtime)
+            .map_err(|failure| format!("{} does not resolve: {failure}", runtime.display()))?;
+        is_plainly_spelt(&real)?;
+        let library = real.join(HOSTPOLICY_LIBRARY);
+        let built_for = BuiltFor::read(&library, observer)?;
+        if built_for != host {
+            return Err(format!(
+                "{} is built for {built_for}, and the host's `dotnet` for {host}",
+                library.display()
+            ));
+        }
+    }
+    if listed.iter().any(|entry| entry.name == needed.as_str()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "it needs the version {needed}, which was not seen there: {} does not hold it",
+            runtimes.display()
+        ))
+    }
+}
+
+/// The version of [`NETCORE_APP`] that `config`, an SDK's
+/// `dotnet.runtimeconfig.json`, says it runs on: where it names that framework
+/// alone, by a canonical version.
+fn named_runtime(config: &str) -> Option<String> {
+    let config: serde_json::Value = serde_json::from_str(config).ok()?;
+    let options = config.get("runtimeOptions")?;
+    if options.get("frameworks").is_some() || options.get("includedFrameworks").is_some() {
+        return None;
+    }
+    let framework = options.get("framework")?;
+    if framework.get("name")?.as_str()? != NETCORE_APP {
+        return None;
+    }
+    let version = framework.get("version")?.as_str()?;
+    is_canonical_version(version.as_ref()).then(|| version.to_owned())
+}
+
+/// `Ok` where `path`, a real path, is one a runtime is known to start from: ASCII
+/// letters and digits, a space and `/._-+~`, in at most [`PLAIN_PATH_BYTES`].
+/// Others do not all start one: `:` separates the files the host hands a runtime,
+/// and a runtime at a path near the system's limit does not start. Which of the
+/// rest do is not said.
+fn is_plainly_spelt(path: &Path) -> Result<(), String> {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b" /._-+~".contains(byte);
+    if bytes.iter().all(plain) && bytes.len() <= PLAIN_PATH_BYTES {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not a path a runtime is known to start from: ASCII letters, digits, spaces \
+             and `/._-+~`, in at most {PLAIN_PATH_BYTES} bytes",
+            path.display()
+        ))
+    }
+}
+
+/// See [`is_plainly_spelt`].
+const PLAIN_PATH_BYTES: usize = 512;
+
+/// What a library of the .NET host is built for: what decides whether a process
+/// that has loaded one of them can load another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BuiltFor {
+    architecture: workloads::ProcessArchitecture,
+    /// The C library it is linked to, where the platform has more than one: of an
+    /// ELF file.
+    c_library: Option<CLibrary>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CLibrary {
+    Glibc,
+    Musl,
+}
+
+impl BuiltFor {
+    /// How much of a library is read: several times the size of any, each being a
+    /// few hundred kilobytes.
+    const BYTES: u64 = 4 << 20;
+
+    fn read(library: &Path, observer: &Observer) -> Result<Self, String> {
+        let bytes = borzoi_msbuild::observed::read_prefix(observer, library, Self::BYTES)
+            .map_err(|failure| format!("{} cannot be read: {failure}", library.display()))?;
+        Self::of(&bytes)
+            .ok_or_else(|| format!("{} does not say what it is built for", library.display()))
+    }
+
+    /// By a genuine library's bytes, where they settle it. An ELF one holds, among
+    /// the names of the libraries it needs, the C library's: `libc.so.6` for
+    /// glibc, and `libc.musl-<architecture>.so.1` for musl.
+    fn of(library: &[u8]) -> Option<Self> {
+        let architecture = workloads::ProcessArchitecture::of_executable(library)?;
+        let c_library = if library.starts_with(b"\x7fELF") {
+            let names = |name: &[u8]| library.windows(name.len()).any(|bytes| bytes == name);
+            match (names(b"libc.so.6"), names(b"libc.musl-")) {
+                (true, false) => Some(CLibrary::Glibc),
+                (false, true) => Some(CLibrary::Musl),
+                (true, true) | (false, false) => return None,
+            }
+        } else {
+            None
+        };
+        Some(Self {
+            architecture,
+            c_library,
+        })
+    }
+}
+
+impl std::fmt::Display for BuiltFor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.architecture.name())?;
+        match self.c_library {
+            None => Ok(()),
+            Some(CLibrary::Glibc) => f.write_str(" with glibc"),
+            Some(CLibrary::Musl) => f.write_str(" with musl"),
+        }
+    }
 }
 
 /// Lexical normalisation: drop `.`, pop on `..`, preserve everything
@@ -1469,10 +1689,10 @@ fn resolve_across_roots(
 /// not on it is not claimed to leave the toolset alone, only not modelled.
 const TOOLSET_OVERRIDES: [&str; 2] = ["MSBuildSDKsPath", "MSBUILD_EXE_PATH"];
 
-/// A non-empty build-environment variable from [`TOOLSET_OVERRIDES`]: its
-/// listed name and the value it carried.
+/// A non-empty build-environment variable: the name it was looked for by
+/// ([`first_set`]) and the value it carried.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ToolsetOverride {
+struct SetVariable {
     name: &'static str,
     value: String,
 }
@@ -1480,6 +1700,11 @@ struct ToolsetOverride {
 /// The first name of [`TOOLSET_OVERRIDES`] a build environment sets to a
 /// non-empty value, if any (see
 /// [`SdkDiscovery::unmodelled_toolset_override`]).
+fn build_env_toolset_override(build_environment: &HashMap<String, String>) -> Option<SetVariable> {
+    first_set(&TOOLSET_OVERRIDES, build_environment)
+}
+
+/// The first of `names` a build environment sets to a non-empty value, if any.
 ///
 /// Matched case-insensitively on the key: on Unix the real build reads the
 /// exact-case variable, so a variant spelling matching here can only make us
@@ -1492,16 +1717,17 @@ struct ToolsetOverride {
 /// rather than an arbitrary one: on Unix an exact non-empty variable can
 /// coexist with an empty case variant, and picking the empty one would miss
 /// the real override that MSBuild does read.
-fn build_env_toolset_override(
+fn first_set(
+    names: &[&'static str],
     build_environment: &HashMap<String, String>,
-) -> Option<ToolsetOverride> {
-    TOOLSET_OVERRIDES.into_iter().find_map(|listed| {
+) -> Option<SetVariable> {
+    names.iter().find_map(|listed| {
         build_environment
             .iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case(listed))
             .map(|(_, value)| value)
             .find(|value| !value.is_empty())
-            .map(|value| ToolsetOverride {
+            .map(|value| SetVariable {
                 name: listed,
                 value: value.clone(),
             })
