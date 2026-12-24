@@ -9,7 +9,8 @@
 //! be gated.
 //!
 //! The evaluation does not model the symbols the SDK adds, so what it commits
-//! to is held to MSBuild's list without them ([`SDK_SYMBOLS`]): as sets, equal.
+//! to is held to MSBuild's list but for them ([`SDK_SYMBOLS`]): as sets, every
+//! symbol of ours is MSBuild's, and any of MSBuild's we lack is one of them.
 //! A symbol MSBuild makes out of one of them (`TRACEA`, from
 //! `$(DefineConstants)A`) is not one of them, so a list that lost the
 //! difference fails. No generated symbol is spelled as the SDK's are.
@@ -216,13 +217,38 @@ fn ours(project: &Path, xml: &str) -> Option<Vec<String>> {
     }
 }
 
-/// A list's symbols, each split at any `;` it holds, without the SDK's.
-fn without_sdk<'a>(symbols: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
-    symbols
-        .flat_map(|symbol| symbol.split(';'))
+/// A list's symbols, each split at any `;` it holds.
+fn symbols<'a>(list: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
+    list.flat_map(|symbol| symbol.split(';'))
         .map(str::trim)
-        .filter(|symbol| !symbol.is_empty() && !SDK_SYMBOLS.contains(symbol))
+        .filter(|symbol| !symbol.is_empty())
         .collect()
+}
+
+/// Whether we may commit to `ours` where MSBuild evaluates `theirs`: we may
+/// lack a symbol of the SDK's, and add nothing.
+fn agrees(ours: &BTreeSet<&str>, theirs: &BTreeSet<&str>) -> bool {
+    ours.is_subset(theirs)
+        && theirs
+            .difference(ours)
+            .all(|symbol| SDK_SYMBOLS.contains(symbol))
+}
+
+#[test]
+fn only_a_symbol_of_the_sdk_s_may_be_missing() {
+    let of = |ours: &[&str], theirs: &str| {
+        agrees(
+            &symbols(ours.iter().copied()),
+            &symbols(std::iter::once(theirs)),
+        )
+    };
+    assert!(of(&["A"], "TRACE;A;DEBUG"));
+    assert!(of(&["A", "TRACE"], "TRACE; A ;DEBUG"));
+    assert!(of(&[], ""));
+    // Another missing, one invented (the SDK's too), one built from the SDK's.
+    assert!(!of(&["A"], "TRACE;A;B"));
+    assert!(!of(&["A", "TRACE"], "A;DEBUG"));
+    assert!(!of(&["A"], "TRACEA;DEBUG"));
 }
 
 /// Grade one case: whether we commit, or what is wrong.
@@ -248,11 +274,10 @@ fn grade(oracle: &mut Oracle, case: &Case) -> Result<bool, String> {
         )
         .unwrap_or_else(|| panic!("MSBuild evaluates {case:#?}"));
     let theirs = theirs.get("DefineConstants").map_or("", String::as_str);
-    let (left, right) = (
-        without_sdk(committed.iter().map(String::as_str)),
-        without_sdk(std::iter::once(theirs)),
-    );
-    if left == right {
+    if agrees(
+        &symbols(committed.iter().map(String::as_str)),
+        &symbols(std::iter::once(theirs)),
+    ) {
         Ok(true)
     } else {
         Err(format!(
