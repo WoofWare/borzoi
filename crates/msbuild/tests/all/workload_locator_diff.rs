@@ -2611,12 +2611,6 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
                 in_domain = false;
                 format!("{{\"{sdk}\": null}}")
             }
-            // A form feed, which the host-side parse skips and the workload
-            // reader throws on.
-            1 => {
-                in_domain = false;
-                format!("{{\u{c}\"{sdk}\": {{{}}}}}", members.join(", "))
-            }
             _ => format!("{{\"{sdk}\": {{{}}}}}", members.join(", ")),
         };
         write(&path, &body);

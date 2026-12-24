@@ -1430,27 +1430,13 @@ fn every_sdk_block_is_read_in_order() {
     assert_eq!(parsed.workloads, reads(Some("10.0.201"), None));
 }
 
-/// The workload reader parses the whole document as `System.Text.Json` does,
-/// so a document it throws on is unmodelled even where the host-side parse
-/// takes it, and even when it names no workload setting.
+/// The workload reader takes a trailing comma, where the host-side parse
+/// refuses the document.
 #[test]
-fn a_document_the_workload_reader_throws_on_is_unmodelled() {
-    for text in [
-        "{\"sdk\": {\"workloadVersion\": \"10.0.201\"}}\u{c}",
-        "{\u{c}\"sdk\": {}}",
-    ] {
-        if let Ok(parsed) = parse_global_json(text) {
-            assert_eq!(
-                parsed.workloads,
-                GlobalJsonWorkloads::Unmodelled,
-                "{text:?}"
-            );
-        }
-    }
+fn a_trailing_comma_is_read_by_the_workload_reader() {
     let text = "{\"sdk\": {\"workloadVersion\": \"10.0.201\",},}";
-    if let Ok(parsed) = parse_global_json(text) {
-        assert_eq!(parsed.workloads, reads(Some("10.0.201"), None));
-    }
+    assert!(parse_global_json(text).is_err());
+    assert_eq!(read_workload_settings(text), reads(Some("10.0.201"), None));
 }
 
 /// The workload reader ends a `//` comment at a lone `\r`, where the host-side
@@ -1826,4 +1812,82 @@ fn the_refusal_of_a_pin_states_the_ascii_digit_rule() {
     assert_eq!(err, GlobalJsonError::UnmodelledVersion(version.to_owned()));
     let message = err.to_string();
     assert!(message.contains("each number ASCII digits"), "{message}");
+}
+
+// ============================================================
+// Documents rapidjson refuses (#1311)
+// ============================================================
+
+/// `extra` as one more member of a document that pins `10.0.112`.
+fn pinned_beside(extra: &str) -> String {
+    format!(r#"{{"sdk":{{"version":"10.0.112","rollForward":"disable"}},"x":{extra}}}"#)
+}
+
+#[test]
+fn a_number_rapidjson_refuses_is_a_syntax_error() {
+    // The host discards the whole file where rapidjson refuses a number in
+    // it (measured for `1e400`: `dotnet msbuild` runs its default SDK), so
+    // the pin beside it is no pin.
+    let past_bound = [
+        "1e400".to_owned(),
+        "0e400".to_owned(),
+        "1E+400".to_owned(),
+        "-1e400".to_owned(),
+        "1".repeat(400),
+        "1".repeat(301),
+        "10e299".to_owned(),
+        "1.5e300".to_owned(),
+        "1e99999999999999999999999".to_owned(),
+    ];
+    for number in &past_bound {
+        let text = pinned_beside(number);
+        assert!(
+            matches!(
+                parse_global_json(&text),
+                Err(GlobalJsonError::Syntax { .. })
+            ),
+            "{text} parses"
+        );
+    }
+    let within = [
+        "1e299".to_owned(),
+        "9E+299".to_owned(),
+        "-1e299".to_owned(),
+        "1".repeat(300),
+        "1e-400".to_owned(),
+        "0.5e-99999999999999999999".to_owned(),
+        format!("0.{}", "1".repeat(400)),
+    ];
+    for number in &within {
+        let text = pinned_beside(number);
+        let pin = parse_global_json(&text)
+            .unwrap_or_else(|err| panic!("{text} is refused: {err}"))
+            .sdk
+            .and_then(|sdk| sdk.version);
+        assert_eq!(pin, SdkVersion::parse("10.0.112"), "{text}");
+    }
+}
+
+#[test]
+fn a_form_feed_or_a_nul_anywhere_is_a_syntax_error() {
+    // rapidjson skips only space, tab, line feed and carriage return.
+    for text in [
+        "{\u{c}\"sdk\":{\"version\":\"10.0.112\"}}".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}}\u{c}".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}} // \u{c}".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}}\0".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"}} /* \0 */".to_owned(),
+        "{\"sdk\":{\"version\":\"10.0.112\"},\"x\":\"\0\"}".to_owned(),
+    ] {
+        assert!(
+            matches!(
+                parse_global_json(&text),
+                Err(GlobalJsonError::Syntax { .. })
+            ),
+            "{text:?} parses"
+        );
+    }
+    // The escapes are text the parser decodes, not the raw characters.
+    let escaped = r#"{"sdk":{"version":"10.0.112"},"x":"\f\u0000"}"#;
+    assert!(parse_global_json(escaped).is_ok());
 }
