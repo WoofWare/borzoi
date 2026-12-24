@@ -292,14 +292,13 @@ fn diff_sig_val_fun() {
     assert_sig_asts_match("module M\nval f : int -> string\n");
 }
 
-/// `val mutable x : int` — `SynValSig.isMutable` (elided, but the `mutable`
-/// keyword must be consumed for the shape to match).
+/// `val mutable x : int` — `SynValSig.isMutable`.
 #[test]
 fn diff_sig_val_mutable() {
     assert_sig_asts_match("module M\nval mutable x : int\n");
 }
 
-/// `val inline f : int -> int` — `SynValSig.isInline` (elided). The bare
+/// `val inline f : int -> int` — `SynValSig.isInline`. The bare
 /// inline form has no typars/constraints, so it parses here.
 #[test]
 fn diff_sig_val_inline() {
@@ -1105,10 +1104,9 @@ fn diff_sig_member_all_keyword_forms() {
 //
 // FCS's `classMemberSpfn` carries `opt_inline` between the member keyword(s)
 // and the name (`[static] member [inline] opt_access nameop`), setting
-// `SynValSig.isInline`. The flag is elided by the normaliser, so consuming the
-// `inline` keyword for the shape to match is all that is needed. Motivated by
-// FSharp.Core's builder sigs (`async.fsi` / `tasks.fsi` / `illib.fsi` /
-// `Cancellable.fsi`), which are dense with `member inline`.
+// `SynValSig.isInline`. Motivated by FSharp.Core's builder sigs (`async.fsi` /
+// `tasks.fsi` / `illib.fsi` / `Cancellable.fsi`), which are dense with `member
+// inline`.
 
 /// A concrete `member inline` signature — the FSharp.Core builder shape.
 #[test]
@@ -1148,9 +1146,7 @@ fn diff_sig_member_inline_operator() {
 // FCS's `classMemberSpfn` carries `opt_explicitValTyparDecls` between the name
 // and the `:` (`[static] member [inline] nameop <'U …> : …`), homed in
 // `SynValSig.explicitTypeParams` — the same `SynValTyparDecls` a `val f<'T>` /
-// `abstract M<'U>` sig carries. The typars (and any inside-`<>` `when`
-// constraints) are elided by the `AbstractSlot` projection, so consuming the
-// postfix `<…>` is all that is needed. An after-type `when` clause (plain or an
+// `abstract M<'U>` sig carries. An after-type `when` clause (plain or an
 // SRTP `(member …)` support constraint) folds into the signature type via the
 // existing `topType` wrapper. Motivated by `tasks.fsi`, whose builder sigs are
 // dense with generic `member inline`s.
@@ -1176,7 +1172,7 @@ fn diff_sig_member_inline_generic() {
 
 /// An inside-`<>` `when` constraint on the typars — the `Using` shape
 /// (`member inline Using<'R, 'T when 'R :> System.IDisposable> : …`). The
-/// constraint folds into the `TYPAR_DECLS` postfix list (elided), like a
+/// constraint folds into the `TYPAR_DECLS` postfix list, like a
 /// `val f<'T when …>`.
 #[test]
 fn diff_sig_member_generic_inside_constraint() {
@@ -1650,10 +1646,23 @@ fn diff_sig_kind_in_nested_module() {
 //
 // The remaining `SynMemberSig.Member` sub-forms inside a type body: a property
 // signature with `with get[, set]` accessors, and a `new : … -> T` constructor
-// sig. Both project to the shared `AbstractSlot` (the property kind is in FCS's
-// `flags`, elided; the ctor's leading keyword is `New`, name "new"), so the
-// normaliser is largely reused — property get/set needs no FCS-side change, and
-// the ctor reuses `fcs_member_sig`'s `Member` arm.
+// sig. Both project to the shared `AbstractSlot`: the property's accessors are
+// the slot's, and the ctor's leading keyword is `New`, its name "new".
+
+/// A modifier on an abstract slot's accessor is refused, and the slot built
+/// with it.
+#[test]
+fn diff_sig_abstract_property_accessor_access() {
+    for accessors in [
+        "private get",
+        "get, private set",
+        "private set, internal get",
+    ] {
+        assert_sig_asts_match_allow_errors(&format!(
+            "module M\ntype T =\n  abstract Bar : int with {accessors}\n"
+        ));
+    }
+}
 
 /// An abstract property with a `get` accessor.
 #[test]

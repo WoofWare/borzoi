@@ -2474,7 +2474,7 @@ fn diff_ast_new_ctor_internal() {
 // *signature* with no `= expr` body (`abstractMemberFlags`, `pars.fsy:1973`).
 // We model it as `ABSTRACT_SLOT > [ABSTRACT_TOK, MEMBER_TOK?, VAL_SIG]`; the
 // `VAL_SIG` (ident `:` type) is shared with phase 10.12. The leading keyword
-// `Abstract` / `AbstractMember` is pinned; arity / flags / typars are elided.
+// `Abstract` / `AbstractMember` is pinned; arity and flags are elided.
 // No `= expr` RHS → the no-RHS-block terminator (like `val` fields).
 
 /// Phase 9.10c — the canonical abstract method (`abstract M : int -> int`),
@@ -2528,7 +2528,7 @@ fn diff_ast_abstract_then_member() {
 }
 
 /// Phase 9.10c — an `inline` abstract slot (`abstract inline X : …`, FCS's
-/// `opt_inline` before the name; `SynValSig.isInline = true`, elided).
+/// `opt_inline` before the name; `SynValSig.isInline = true`).
 #[test]
 fn diff_ast_abstract_inline() {
     assert_asts_match("type T =\n  abstract inline X : int -> int\n");
@@ -2584,8 +2584,8 @@ fn diff_ast_static_abstract_member_inline() {
 }
 
 /// Phase 9.10c — a *generic* abstract member (`abstract M<'U> : 'U -> 'U`), FCS's
-/// `opt_explicitValTyparDecls` after the name (`SynValSig.explicitTypeParams`,
-/// elided). The typar decls reuse the type-header postfix `< … >` parser.
+/// `opt_explicitValTyparDecls` after the name (`SynValSig.explicitTypeParams`).
+/// The typar decls reuse the type-header postfix `< … >` parser.
 #[test]
 fn diff_ast_abstract_generic() {
     assert_asts_match("type T =\n  abstract M<'U> : 'U -> 'U\n");
@@ -2610,12 +2610,24 @@ fn diff_ast_abstract_member_private_recovers() {
 
 /// A property-shaped abstract slot with an explicit `with get, set` accessor
 /// clause (FCS's `classMemberSpfnGetSet` → `PropertyGetSet`, `pars.fsy:2060`).
-/// The `with`/`get`/`set` keywords drive only the slot's `SynMemberKind` flags
-/// and trivia, both elided by the normaliser, so the projection is the plain
-/// `AbstractSlot { name = "Bar", ty = int }` regardless of the accessor clause.
 #[test]
 fn diff_ast_abstract_property_get_set() {
     assert_asts_match("type T =\n  abstract Bar : int with get, set\n");
+}
+
+/// A modifier on an abstract slot's accessor is refused, and the slot built
+/// without it.
+#[test]
+fn diff_ast_abstract_property_accessor_access() {
+    for accessors in [
+        "private get",
+        "get, private set",
+        "private set, internal get",
+    ] {
+        assert_asts_match_allow_errors(&format!(
+            "type T =\n  abstract Bar : int with {accessors}\n"
+        ));
+    }
 }
 
 /// `abstract … with get` (FCS's `PropertyGet`) — a single accessor.
@@ -2631,7 +2643,7 @@ fn diff_ast_abstract_property_set_only() {
 }
 
 /// `abstract … with set, get` — the accessors in the reversed order (still
-/// `PropertyGetSet`; FCS canonicalises the order, elided here).
+/// `PropertyGetSet`; FCS keeps no order).
 #[test]
 fn diff_ast_abstract_property_set_then_get() {
     assert_asts_match("type T =\n  abstract Bar : int with set, get\n");
@@ -2764,7 +2776,7 @@ fn diff_ast_abstract_when_subtype() {
 }
 
 /// An *explicitly* generic abstract member (`abstract M<'U> : …`) with a trailing
-/// `when` constraint — the explicit typar decls (elided) and the global
+/// `when` constraint — the explicit typar decls and the global
 /// constraint coexist.
 #[test]
 fn diff_ast_abstract_generic_when_constraint() {

@@ -55,24 +55,28 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::VAL_SIG);
         // The `opt_inline opt_mutable opt_access` run after `val` (FCS's
         // `valSpfn`, `pars.fsy:746`). `inline` → `SynValSig.isInline`,
-        // `mutable` → `isMutable`, an access modifier → `accessibility`; all
-        // elided by the normaliser, so a lenient run of any of them is consumed.
-        loop {
-            match self.peek() {
-                Some((Ok(FilteredToken::Raw(Token::Inline)), _)) => {
-                    self.bump_into(SyntaxKind::INLINE_TOK);
-                }
-                Some((Ok(FilteredToken::Raw(Token::Mutable)), _)) => {
-                    self.bump_into(SyntaxKind::MUTABLE_TOK);
-                }
-                Some((
-                    Ok(FilteredToken::Raw(Token::Internal | Token::Private | Token::Public)),
-                    _,
-                )) => {
-                    self.bump_into(SyntaxKind::ACCESS_TOK);
-                }
+        // `mutable` → `isMutable`, an access modifier → `accessibility`. One
+        // that repeats another or stands after one it must precede is consumed
+        // and reported.
+        let mut place = 0;
+        while let Some((Ok(FilteredToken::Raw(token)), span)) = self.peek() {
+            let (own_place, kind) = match token {
+                Token::Inline => (1, SyntaxKind::INLINE_TOK),
+                Token::Mutable => (2, SyntaxKind::MUTABLE_TOK),
+                Token::Internal | Token::Private | Token::Public => (3, SyntaxKind::ACCESS_TOK),
                 _ => break,
+            };
+            if own_place <= place {
+                let span = span.clone();
+                self.errors.push(ParseError {
+                    message: "a `val` takes one each of `inline`, `mutable` and an access \
+                              modifier, in that order"
+                        .to_string(),
+                    span,
+                });
             }
+            place = place.max(own_place);
+            self.bump_into(kind);
         }
         // The value name. FCS's `valSpfn` names the value through `opName`
         // (`pars.fsy`), which — beyond a plain identifier — admits a
@@ -1475,9 +1479,8 @@ impl<'src> Parser<'src> {
         self.builder.start_node(SyntaxKind::VAL_SIG);
         // A name-position `inline` modifier — FCS's `classMemberSpfn` `opt_inline`
         // before `opt_access` (`[static] member [inline] opt_access nameop`,
-        // `pars.fsy:969`), setting `SynValSig.isInline`. The flag is elided by the
-        // normaliser, so consuming the `INLINE_TOK` is all that is needed for the
-        // shape to match (`member inline Bind : …`, the FSharp.Core builder sigs).
+        // `pars.fsy:969`), setting `SynValSig.isInline`
+        // (`member inline Bind : …`, the FSharp.Core builder sigs).
         // A `new`-ctor takes no `inline`. (`inline` is parse-accepted on an
         // `abstract` member too — the abstract-slot path is likewise lenient — and
         // rejected only in a later phase, so it is not flagged here.)
@@ -1513,11 +1516,8 @@ impl<'src> Parser<'src> {
                     .peek()
                     .map(|(_, s)| s.clone())
                     .unwrap_or_else(|| self.source.len()..self.source.len());
-                self.errors.push(ParseError {
-                    message: "accessibility modifiers are not permitted on abstract members"
-                        .to_string(),
-                    span,
-                });
+                self.errors
+                    .push(super::decls_member::abstract_member_access(span));
             }
             self.bump_into(SyntaxKind::ACCESS_TOK);
         }
@@ -1576,9 +1576,7 @@ impl<'src> Parser<'src> {
         // / `abstract M<'U>` sig carries). Reuse the shared postfix-typar parser
         // into the open `VAL_SIG`; an inside-`<>` `when` constraint folds into the
         // `TYPAR_DECLS` `PostfixList` exactly as the `val`-sig / type-header forms
-        // do. The typars and their inside-`<>` constraints are elided by the
-        // `AbstractSlot` projection (as for an `abstract M<'U>` slot), so consuming
-        // them is all that is needed; the *after-type* `when` clause (plain or an
+        // do; the *after-type* `when` clause (plain or an
         // SRTP `(member …)` support constraint) is handled by the `topType` wrapper
         // below. The `<` is adjacent (the `HighPrecedenceTyApp` virtual) or spaced
         // (a bare `Less`); right after the member name a `<` can only open type
@@ -1646,8 +1644,7 @@ impl<'src> Parser<'src> {
         };
         self.builder.finish_node(); // VAL_SIG
         // An optional `with get[, set]` property-accessor clause (slice 3e) —
-        // FCS records the `PropertyGet`/`Set`/`GetSet` kind in `flags` (elided by
-        // the normaliser), so this is consumed only so it is not left to leak. The
+        // FCS records the `PropertyGet`/`Set`/`GetSet` kind in `flags`. The
         // `with` is the relabelled `Virtual::With` (`OWITH`); reuse the shared
         // [`Self::parse_member_sig_get_set_clause`] (also used by abstract slots).
         if matches!(
@@ -1669,7 +1666,7 @@ impl<'src> Parser<'src> {
                     span,
                 });
             }
-            self.parse_member_sig_get_set_clause();
+            self.parse_member_sig_get_set_clause(is_abstract);
         }
         self.builder.finish_node(); // MEMBER_SIG
         had_literal_rhs
