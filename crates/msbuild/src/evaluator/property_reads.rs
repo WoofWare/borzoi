@@ -72,6 +72,10 @@ pub enum InexactUnset {
     /// MSBuild rejects the whole project, so no name has a value in it
     /// ([`crate::ParsedProject::rejection`]).
     Rejected(Box<crate::Rejection>),
+    /// An `MSBuildThisFile*` name: each file reads its own while it is
+    /// evaluated, and a target the file that defines it, so no value is the
+    /// evaluation's (MSBuild's evaluated property table holds none of them).
+    ThisFile,
 }
 
 impl InexactUnset {
@@ -86,9 +90,10 @@ impl InexactUnset {
             InexactUnset::Refused => UntrustedCause::Refused { name: name.into() },
             InexactUnset::Opaque(cause) => undefined(Some(cause)),
             InexactUnset::Rejected(rejection) => UntrustedCause::Rejected(rejection.clone()),
-            InexactUnset::Environment | InexactUnset::Toolset | InexactUnset::ConsumerCarveOut => {
-                undefined(None)
-            }
+            InexactUnset::Environment
+            | InexactUnset::Toolset
+            | InexactUnset::ConsumerCarveOut
+            | InexactUnset::ThisFile => undefined(None),
         }
     }
 }
@@ -140,6 +145,11 @@ impl PropertyReads {
 impl State<'_> {
     /// What a read of `name` sees at the end of the walk.
     pub(super) fn read_property(&self, name: &str) -> PropertyRead {
+        // Bound to the entry project at the end of the walk, but each file's
+        // own while it is walked.
+        if crate::properties::is_this_file_name(name) {
+            return PropertyRead::UnsetInexact(InexactUnset::ThisFile);
+        }
         // MSBuild may hold no value for anything (`ParsedProject::rejection`).
         if let Some(rejection) = &self.rejection {
             let rejection = Box::new(rejection.clone());
