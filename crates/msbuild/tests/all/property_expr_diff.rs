@@ -1387,6 +1387,7 @@ fn functions_over_edge_arguments_are_msbuilds() {
         ".ToUpper()",
         ".ToLowerInvariant()",
         ".IndexOf('/')",
+        ".LastIndexOf('/')",
         "[0]",
         "[1]",
         ".ToString()",

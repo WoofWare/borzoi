@@ -4595,7 +4595,7 @@ mod tests {
             r#"<Project>
   <PropertyGroup>
     <Tfms>net8.0;net10.0</Tfms>
-    <TargetFrameworks>$(Tfms.Substring(0))</TargetFrameworks>
+    <TargetFrameworks>$([System.String]::Copy('$(Tfms)'))</TargetFrameworks>
   </PropertyGroup>
   <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'"><DefineConstants>EIGHT</DefineConstants></PropertyGroup>
   <ItemGroup><Compile Include="A.fs" Condition="'$(TargetFramework)' == 'net8.0'" /></ItemGroup>
@@ -4639,7 +4639,7 @@ mod tests {
   <ItemGroup><Compile Include="Outer.fs" Condition="'$(TargetFramework)' == ''" /></ItemGroup>
   <PropertyGroup>
     <Blank></Blank>
-    <TargetFramework>$(Blank.Substring(0))</TargetFramework>
+    <TargetFramework>$([System.String]::Copy('$(Blank)'))</TargetFramework>
   </PropertyGroup>
 </Project>"#,
         );
@@ -7066,7 +7066,7 @@ mod tests {
             &b,
             r#"<Project>
               <PropertyGroup>
-                <TargetFramework>$(Configuration.Substring(0,1))</TargetFramework>
+                <TargetFramework>$([System.String]::Copy('$(Configuration)'))</TargetFramework>
               </PropertyGroup>
             </Project>"#,
         );

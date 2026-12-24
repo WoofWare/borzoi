@@ -2473,16 +2473,17 @@ mod tests {
         let mut props = PropertyMap::new();
         props.insert("Pct", "100%");
 
-        // (`Substring` is not in our dispatch table, so it declines for an
-        // unrelated reason; the escape rule is exercised on the members we do
-        // model.)
-        for inner in ["$(Pct.ToString())20b", "$(Pct.Split('z')[0])20b"] {
+        for (inner, expected) in [
+            ("$(Pct.ToString())20b", "100%20b"),
+            ("$(Pct.Substring(3))20b", "%20b"),
+            ("$(Pct.Split('z')[0])20b", "100%20b"),
+        ] {
             let (out, issues) = substitute(inner, &props);
             assert!(
                 issues.is_empty(),
                 "{inner}: a function result's percent is inert: {issues:?}"
             );
-            assert_eq!(out, "100%20b", "{inner}");
+            assert_eq!(out, expected, "{inner}");
         }
 
         // The indexer's `Char` is raw, so it *does* compose an escape — and the
