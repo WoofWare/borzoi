@@ -225,9 +225,7 @@ pub(crate) fn check(
 ///
 /// A signature is not commented: the exports it stashes carry their
 /// positions, which its implementation's surface stores, so moving them
-/// refolds the implementation and every file after it. Nor is the
-/// implementation a signature precedes: moving its text refolds every later
-/// file (#1525).
+/// refolds the implementation and every file after it.
 fn check_body_edit_reuses_all_others(
     paths: &[PathBuf],
     base: &[String],
@@ -239,7 +237,7 @@ fn check_body_edit_reuses_all_others(
     for i in 0..base.len() {
         let signed =
             |j: usize| matches!(base_files.get(j).map(|f| &f.file), Some(SourceFile::Sig(_)));
-        if signed(i) || (i > 0 && signed(i - 1)) {
+        if signed(i) {
             continue;
         }
         let mut edited = base.to_vec();
@@ -609,6 +607,41 @@ fn body_only_edit_reuses_the_suffix() {
         incr,
         resolve_project(&new_files, &env),
         "and the reused result still equals a cold fold"
+    );
+}
+
+/// Moving the text of an implementation a signature pairs, without reordering
+/// or changing its declarations, refolds that implementation alone: its
+/// declarations are ranked among themselves, not on one scale with the
+/// signature-derived ones its slot appends, whose positions are the `.fsi`'s
+/// (#1525).
+#[test]
+fn moving_a_signatured_implementation_reuses_the_suffix() {
+    let env = AssemblyEnv::default();
+    let paths: Vec<PathBuf> = ["/p/A.fsi", "/p/A.fs", "/p/B.fs"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let a = "module A\ntype U = X | Y\n";
+    let base: Vec<String> = [a, a, "module B\nlet c = A.X\n"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let base_files = compile_list(&paths, &base, None);
+    let prev = resolve_project_files(&base_files, &env);
+
+    let mut edited = base.clone();
+    edited[1] = format!("// edit\n{a}");
+    let new_files = compile_list(&paths, &edited, Some((&base, &base_files)));
+    let (incr, reused) = resolve_project_files_incremental(&base_files, &prev, &new_files, &env);
+    assert!(
+        incr == resolve_project_files(&new_files, &env),
+        "the incremental fold equals the cold fold"
+    );
+    assert_eq!(
+        reused,
+        vec![true, false, true],
+        "only the moved implementation refolds"
     );
 }
 
