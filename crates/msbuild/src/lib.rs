@@ -904,21 +904,16 @@ pub struct ParsedProject {
     /// wrong branches would otherwise be taken.
     ///
     /// A write in an SDK's own files counts as a project's does: one whose gate
-    /// or value the walk cannot pin raises this, but for the write of `TRACE`
-    /// below. So the
+    /// or value the walk cannot pin raises this. So the
     /// configuration's symbol (`DEBUG`) is in the list, or the list is doubted.
     ///
+    /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
+    /// it as well.
+    ///
     /// **Not in the list, and not flagged** (#1250,
-    /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
-    /// `<Choose>` the walk leaves undecided, and the framework's symbols
-    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add. Flagging them
-    /// would doubt every SDK project. So the list is MSBuild's without the
-    /// SDK's symbols, and a `$(DefineConstants)` append's own read is that view
-    /// too, unless the walk has hidden content that may have written it. Only a
-    /// read of the list as a whole `;`-separated fragment is an append. Text
-    /// beside the reference (`$(DefineConstants)MINE`), or a function of the
-    /// list, builds a symbol out of the SDK's, which the view lacks, and doubts
-    /// the list.
+    /// `docs/sdk-implicit-defines-plan.md`): the framework's symbols (`NET8_0`,
+    /// `NET8_0_OR_GREATER`), which the SDK's targets add. Flagging them would
+    /// doubt every SDK project.
     pub(crate) define_constants_uncertain: bool,
     /// Concrete events that made [`Self::define_constants_uncertain`] true —
     /// the define-axis twin of [`Self::compile_item_uncertainties`], and the
@@ -1495,8 +1490,7 @@ impl ParsedProject {
     /// documents gives `$(DefineConstants)`, split on the escaped value's
     /// semicolons, globals and the environment included. **Not** the symbols
     /// the SDK's targets add at build time (the `NET6_0` family), which the
-    /// walk does not run, nor `TRACE`, which it leaves undecided; it does not
-    /// doubt the list for either, so a symbol missing from a `Certain` list is
+    /// walk does not run and does not doubt the list for, so a symbol missing from a `Certain` list is
     /// not proof that the compiler leaves it undefined. `Unknown` covers a
     /// write (or its gate), the project's or the SDK's, leaning on a value the
     /// walk cannot pin, content the walk
@@ -1576,7 +1570,10 @@ pub(crate) fn define_constants_from_escaped(
 ) -> Vec<String> {
     value
         .split_list()
-        .map(|fragment| fragment.unescape().trim().to_string())
+        // Whitespace written as an escape is part of the symbol, but for what
+        // ends it: fsc reads its arguments a line each, trimmed, so
+        // `%20MINE%20` reaches it as ` MINE`.
+        .map(|fragment| fragment.unescape().trim_end().to_string())
         .filter(|s| !s.is_empty())
         .collect()
 }

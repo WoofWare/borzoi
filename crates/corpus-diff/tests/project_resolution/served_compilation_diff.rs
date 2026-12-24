@@ -81,19 +81,9 @@ struct Fixture {
 const SDK_DEFINE: &str = "added by the SDK's targets at build time, which the evaluation \
                           the LSP serves does not run (#1250, docs/sdk-implicit-defines-plan.md)";
 
-const SDK_EVALUATION_DEFINE: &str = "set at evaluation by the SDK's props, behind a gate on \
-                                     $(DefineConstants) the LSP's evaluation leaves undecided \
-                                     (#1250, docs/sdk-implicit-defines-plan.md)";
-
 /// The defines the SDK hands fsc for a Debug net10.0 build that the LSP does
 /// not serve.
 fn sdk_defines() -> Vec<(Difference, &'static str)> {
-    let evaluated = ["TRACE"].into_iter().map(|d| {
-        (
-            Difference::DefineOnlyBuilt(d.to_string()),
-            SDK_EVALUATION_DEFINE,
-        )
-    });
     let mut names = vec!["NET", "NET10_0", "NETCOREAPP"];
     names.extend([
         "NET5_0_OR_GREATER",
@@ -110,12 +100,9 @@ fn sdk_defines() -> Vec<(Difference, &'static str)> {
         "NETCOREAPP3_0_OR_GREATER",
         "NETCOREAPP3_1_OR_GREATER",
     ]);
-    evaluated
-        .chain(
-            names
-                .into_iter()
-                .map(|d| (Difference::DefineOnlyBuilt(d.to_string()), SDK_DEFINE)),
-        )
+    names
+        .into_iter()
+        .map(|d| (Difference::DefineOnlyBuilt(d.to_string()), SDK_DEFINE))
         .collect()
 }
 

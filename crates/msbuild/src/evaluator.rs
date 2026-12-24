@@ -1280,21 +1280,9 @@ struct State<'r> {
     /// SDK's. A diagnostic
     /// [`Self::push`]ed here means the evaluated `$(DefineConstants)` may
     /// diverge from MSBuild, so files would parse under the wrong `#if`
-    /// branches. The one write tolerated is the SDK's of `TRACE`, in a
-    /// `<Choose>` the walk leaves undecided ([`is_the_sdk_choose_of_trace`]).
-    /// Content the
-    /// walk did not enter is not: [`Self::latch_walk_opaque`] withdraws the set
-    /// for it.
+    /// branches. Content the walk did not enter withdraws the set too, in
+    /// [`Self::latch_walk_opaque`].
     define_context: bool,
-    /// `true` only while expanding a `<DefineConstants>` *value* (not its
-    /// condition) that reads the list only as whole fragments
-    /// ([`reads_list_as_whole_fragments`]). The `$(DefineConstants)`
-    /// self-reference exemptions apply only here, and only to the value's own
-    /// read, of the list while undefined ([`Self::push_undefined_read`]) and
-    /// once written ([`Self::expand_inner`]) — the append idiom is a value
-    /// construct; a *condition* referencing `$(DefineConstants)` is a genuine
-    /// branch decision that must still flag.
-    in_define_value: bool,
     /// Accumulates into [`ParsedProject::define_constants_uncertain`].
     define_constants_uncertain: bool,
     /// Accumulates into [`ParsedProject::define_constants_uncertainties`], at
@@ -1970,7 +1958,6 @@ impl<'r> State<'r> {
             items_uncertain: false,
             define_constants_uncertainties: Vec::new(),
             define_context: false,
-            in_define_value: false,
             define_constants_uncertain: false,
             import_gate_context: false,
             package_import_gate_context: false,
@@ -2030,13 +2017,6 @@ impl<'r> State<'r> {
     /// `name`'s absence would be a fact had the walk seen every write.
     fn undefined_read_is_exact_but_for_opacity(&self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
-        // A consumer-contract carve-out, not an exactness fact: the define
-        // machinery treats an undefined `$(DefineConstants)` as "the SDK
-        // may set DEBUG/TRACE" (its uncertainty axis feeds the LSP's
-        // `#if` handling).
-        if lower == "defineconstants" {
-            return false;
-        }
         !self.env_property_names.contains(&lower)
             && self.trust_of(name).is_certain()
             && !is_toolset_initial_property_name(&lower)
@@ -2485,7 +2465,6 @@ impl<'r> State<'r> {
             sdk_tolerance_roots: _,
             items_uncertain,
             define_context: _,
-            in_define_value: _,
             define_constants_uncertain,
             define_constants_uncertainties,
             import_gate_context: _,
@@ -2591,6 +2570,25 @@ impl<'r> State<'r> {
         let mut define_constants_uncertainties = define_constants_uncertainties;
         let mut project_references_uncertain = project_references_uncertain;
         let mut hidden_content = hidden_content;
+        // `_DisableDiagnosticTracing` rewrites the list before the compile where
+        // this is on, through an item include and a `Remove` of `TRACE` in any
+        // case: a wildcard in the list becomes the files it matches. The walk
+        // runs no target, so what it holds is not what fsc is handed.
+        let rewritten = match property_reads.read("DisableDiagnosticTracing") {
+            PropertyRead::Unset => false,
+            PropertyRead::Value(value) => is_msbuild_true(&value),
+            // What keeps the switch from being read has mostly doubted the
+            // list already, by its own name.
+            _ => !define_constants_uncertain,
+        };
+        if rewritten {
+            define_constants_uncertain = true;
+            define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                kind: DefineConstantsUncertaintyCauseKind::DiagnosticTracingDisabled,
+                span: 0..0,
+                origin: DiagnosticOrigin::Buffer,
+            });
+        }
         if let Some(rejection) = &rejection {
             let kind = rejection.diagnostic_kind();
             let (span, origin) = (rejection.span.clone(), rejection.origin.clone());
@@ -2860,18 +2858,6 @@ impl<'r> State<'r> {
     }
 
     fn push(&mut self, kind: DiagnosticKind, span: Range<usize>) {
-        self.push_on_define_axis(kind, span, DefineAxis::Doubts);
-    }
-
-    /// [`Self::push`], with the diagnostic's effect on the define axis chosen
-    /// by the caller. Only [`Self::push_undefined_read`] chooses
-    /// [`DefineAxis::SelfAppend`], for the one read it can see is the idiom.
-    fn push_on_define_axis(
-        &mut self,
-        kind: DiagnosticKind,
-        span: Range<usize>,
-        define_axis: DefineAxis,
-    ) {
         // An import that did not load fails MSBuild's evaluation (#845), but
         // for the walk's own depth limit, which MSBuild does not have. Judged
         // before the failure latches the walk opaque below: what it hides
@@ -2922,14 +2908,11 @@ impl<'r> State<'r> {
         if compile_uncertain {
             self.items_uncertain = true;
         }
-        // The preprocessor-symbol analogue: uncertainty while resolving a user
-        // `<DefineConstants>` write (or its gating condition) means the `#if`
-        // symbol set may be wrong. `define_context` is only set outside the SDK
-        // tree, so no further provenance check. The one exception is the
-        // `$(DefineConstants);FOO` append idiom's own read, which the caller
-        // names. (Hidden content withdraws the set where it is latched,
-        // [`Self::latch_walk_opaque`].)
-        let define_uncertain = self.define_context && define_axis == DefineAxis::Doubts;
+        // The preprocessor-symbol analogue: uncertainty while resolving a
+        // `<DefineConstants>` write (or its gating condition), the project's or
+        // the SDK's, means the `#if` symbol set may be wrong. (Hidden content
+        // withdraws the set where it is latched, [`Self::latch_walk_opaque`].)
+        let define_uncertain = self.define_context;
         if define_uncertain {
             self.define_constants_uncertain = true;
         }
@@ -3707,45 +3690,12 @@ impl<'r> State<'r> {
     }
 
     /// Surface a read of `name` while undefined, remembering the root in force
-    /// now. Says what the diagnostic did to the define axis.
-    fn push_undefined_read(&mut self, name: String, span: Range<usize>) -> DefineAxis {
+    /// now.
+    fn push_undefined_read(&mut self, name: String, span: Range<usize>) {
         let root = self.root_for_undefined_read(&name);
         let index = self.diagnostics.len();
-        // A `<DefineConstants>` value reading `$(DefineConstants)` itself is
-        // the append idiom ([`is_define_self_reference`]). The exemption is
-        // decided here, on the name this read substituted, and nowhere else:
-        // a root re-surfaced from another property ([`Self::push_root`]) is one
-        // witness of that value's doubt, and an independent cause may have
-        // lost the race to be it. It holds only while the read is undefined
-        // for want of the SDK's own defines alone
-        // ([`Self::self_append_reads_the_sdk_free_view`]).
-        let define_axis = if self.in_define_value
-            && is_define_self_reference(&name)
-            && self.self_append_reads_the_sdk_free_view()
-        {
-            DefineAxis::SelfAppend
-        } else {
-            DefineAxis::Doubts
-        };
-        self.push_on_define_axis(
-            DiagnosticKind::UndefinedProperty { name },
-            span,
-            define_axis,
-        );
+        self.push(DiagnosticKind::UndefinedProperty { name }, span);
         self.diagnostic_roots.insert(index, root);
-        define_axis
-    }
-
-    /// Whether an undefined `$(DefineConstants)` read is undefined only in
-    /// the view the define set is published in: the project's own, without
-    /// the defines the SDK adds ([`crate::ParsedProject::define_constants_uncertain`]).
-    /// Not once the walk has passed content it did not see, which may have
-    /// written it (#843), nor when the environment names it in spellings
-    /// promotion skipped, where MSBuild holds one of their values. A write the
-    /// walk refused does not end the view: in a user's file that write raised
-    /// the flag itself, and in an SDK file it is the SDK's own define.
-    fn self_append_reads_the_sdk_free_view(&self) -> bool {
-        self.walk_opaque.is_none() && !self.env_property_names.contains("defineconstants")
     }
 
     fn note_package_uncertain_from_sdk_property_taint(&mut self, raw: &str) {
@@ -3818,10 +3768,6 @@ impl<'r> State<'r> {
         let mut had_unsupported = false;
         let throws = rejection::throws_in(&issues);
         let mut direct_undefined: Vec<String> = Vec::new();
-        // The direct reads whose diagnostic doubted on every axis: the self-
-        // append's own read did not doubt the define axis, so a root naming
-        // `DefineConstants` is not already reported by it.
-        let mut direct_doubted: Vec<String> = Vec::new();
         for issue in issues {
             let kind = match issue {
                 Issue::Undefined { name } => {
@@ -3834,9 +3780,7 @@ impl<'r> State<'r> {
                     }
                     had_undefined = true;
                     direct_undefined.push(name.clone());
-                    if self.push_undefined_read(name.clone(), span.clone()) == DefineAxis::Doubts {
-                        direct_doubted.push(name);
-                    }
+                    self.push_undefined_read(name, span.clone());
                     continue;
                 }
                 Issue::Unsupported { expression }
@@ -3874,20 +3818,20 @@ impl<'r> State<'r> {
             if writing_property.is_some_and(|dest| dest.eq_ignore_ascii_case(reference)) {
                 // Self-append accumulator idiom: propagate the pin state
                 // (done just above) without re-reporting the root at every
-                // hop. The define list's root was reported nowhere if an
-                // append was exempt from it, and what the walk holds of the
-                // list lacks the SDK's symbols, so there only a value that
-                // reads it as whole fragments is that idiom. One report is
-                // enough: a root can be long, and a list written many times.
-                if !(self.define_context && is_define_self_reference(reference))
-                    || self.in_define_value
+                // hop. But the define list publishes its doubt apart from the
+                // property's, so there the root is reported until the list is
+                // doubted: once, since a root can be long, and a list written
+                // many times.
+                if !(self.define_context && reference.eq_ignore_ascii_case("DefineConstants"))
                     || self.define_constants_uncertain
                 {
                     continue;
                 }
             }
             if let Some(name) = root.undefined_name()
-                && direct_doubted.iter().any(|n| n.eq_ignore_ascii_case(name))
+                && direct_undefined
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(name))
             {
                 // The same diagnostic already surfaced as a direct issue above.
                 continue;
@@ -4529,11 +4473,6 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
         suffix
     };
     let defines_still_possible = writes_after(&property_group_writes_define_constants);
-    // The SDK adds `TRACE` in a `<Choose>` on whether the list is empty, which
-    // the walk leaves undecided in every project: the list it publishes is
-    // without that symbol, not in doubt for it
-    // ([`crate::ParsedProject::define_constants_uncertain`]).
-    let adds_trace = state.in_sdk_subtree && is_the_sdk_choose_of_trace(node);
     let cpm_still_possible = writes_after(&property_group_writes_cpm_flag);
     let prev_define = state.define_context;
     let prev_package = state.package_context;
@@ -4556,7 +4495,7 @@ fn handle_choose(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
             choice_stale = attribute(*when, "Condition")
                 .and_then(|condition| state.trust_for_raw(&condition).stale().cloned());
         }
-        state.define_context = prev_define || (defines_still_possible[index] && !adds_trace);
+        state.define_context = prev_define || defines_still_possible[index];
         state.package_context = prev_package || cpm_still_possible[index];
         if cpm_still_possible[index] {
             state.note_package_uncertain_if_condition_uses_sdk_taint(*when);
@@ -4852,49 +4791,6 @@ fn choose_branch_writes(branch: Node<'_, '_>, pred: &dyn Fn(Node<'_, '_>) -> boo
         })
 }
 
-/// Whether `choose` is the F# SDK's write of `TRACE`
-/// (`Microsoft.FSharp.NetSdk.props`), told by all it holds:
-///
-/// ```xml
-/// <Choose>
-///   <When Condition="'$(DefineConstants)' == '' ">
-///     <PropertyGroup><DefineConstants>TRACE</DefineConstants></PropertyGroup>
-///   </When>
-///   <Otherwise>
-///     <PropertyGroup><DefineConstants>$(DefineConstants);TRACE</DefineConstants></PropertyGroup>
-///   </Otherwise>
-/// </Choose>
-/// ```
-///
-/// Whichever branch MSBuild takes, the list gains `TRACE` and nothing else.
-fn is_the_sdk_choose_of_trace(choose: Node<'_, '_>) -> bool {
-    /// The one child element of `node`, if it is a `name`.
-    fn only_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
-        let mut children = node.children().filter(Node::is_element);
-        let child = children.next()?;
-        (children.next().is_none() && child.tag_name().name() == name).then_some(child)
-    }
-    let writes = |branch: Node<'_, '_>, value: &str| {
-        only_child(branch, "PropertyGroup")
-            .filter(|group| group.attributes().next().is_none())
-            .and_then(|group| only_child(group, "DefineConstants"))
-            .filter(|write| write.attributes().next().is_none())
-            .and_then(collect_element_text)
-            .is_some_and(|text| text == value)
-    };
-    let branches: Vec<Node<'_, '_>> = choose.children().filter(Node::is_element).collect();
-    let [when, otherwise] = branches[..] else {
-        return false;
-    };
-    when.tag_name().name() == "When"
-        && otherwise.tag_name().name() == "Otherwise"
-        && when.attributes().len() == 1
-        && attribute(when, "Condition")
-            .is_some_and(|condition| condition.trim() == "'$(DefineConstants)' == ''")
-        && writes(when, "TRACE")
-        && writes(otherwise, "$(DefineConstants);TRACE")
-}
-
 /// Taint every property write in an undecided `<Choose>` branch (the
 /// write may or may not land in a real build, so its stored value — and
 /// its absence — are both untrustworthy) and record in `items` what its
@@ -4951,9 +4847,9 @@ fn walk_property_child(
     // A `<DefineConstants>` write feeds the `#if` symbol set, via both its
     // condition (which branch applies) and its value. Scope `define_context` to
     // the whole element, in the SDK's files too; `push` then flags any
-    // uncertainty here — an unresolvable condition, an unsupported/item/metadata
-    // value reference — except the `$(DefineConstants)` self-append, which
-    // matches MSBuild (see `is_define_self_reference`). Single restore.
+    // uncertainty here: an unresolvable condition, an unsupported, item or
+    // metadata value reference, a read of a name the walk does not vouch for.
+    // Single restore.
     let prev_define = state.define_context;
     state.define_context = prev_define || lower == "defineconstants";
     // A CPM flag's own Condition and value are package-affecting for the same
@@ -5146,21 +5042,8 @@ fn walk_property_child_inner(
         );
         return;
     };
-    // While `define_context` is set (a user `<DefineConstants>` write), any
-    // uncertainty `state.expand`/`push` raises here flags
-    // `define_constants_uncertain` — except the value's own undefined read of
-    // `$(DefineConstants)` (see `is_define_self_reference`), which is
-    // recognised only because `in_define_value` is set, for a value that reads
-    // the list as whole fragments: an unsupported
-    // expression / item / metadata ref diverges (residual/refused), an
-    // undefined non-self ref may be set in the real build, a property that
-    // copied `$(DefineConstants)` may carry another doubt behind that root, and
-    // an undefined self-ref matches the define set's view.
-    let prev_in_value = state.in_define_value;
-    state.in_define_value = is_define_self_reference(&name) && reads_list_as_whole_fragments(&raw);
     let value_uses_sdk_taint = state.raw_uses_sdk_package_taint(&raw);
     let expansion = state.expand_property_pass_value(&raw, node.range(), &name);
-    state.in_define_value = prev_in_value;
     if !expansion.throws.is_empty() {
         let reached = rejection::reach_is_certain(state) && own_gate(state) == Some(true);
         let expressions = expansion.throws.clone();
@@ -5447,21 +5330,15 @@ fn evaluate_condition_with_exemptions(
     // The undefined names the evaluation visited, before the exemptions below
     // vouch for some of them.
     let visited_undefined = eval.undefined_properties.clone();
-    // Two carve-outs from the exemption. `DefineConstants`: the define
-    // machinery deliberately does not model the SDK's own define
-    // manipulation, so an undefined `$(DefineConstants)` here does NOT
-    // mean "empty in a real build" (the SDK sets e.g. DEBUG) — see
-    // `define_constants_self_reference_in_a_condition_is_uncertain`.
-    // And any occurrence *outside* an empty-literal comparison
+    // One carve-out from the exemption: any occurrence *outside* an empty-literal comparison
     // (`'$(X)' != 'bar'`, `Exists('$(X)')`, …): only the is-it-set shape
     // is the default-fill idiom; everything else is a genuine branch
     // decision on the unknown value.
     let outside_empty_comparison = eval.undefined_outside_empty_comparison.clone();
     eval.undefined_properties.retain(|name| {
-        name.eq_ignore_ascii_case("DefineConstants")
-            || outside_empty_comparison
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(name))
+        outside_empty_comparison
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name))
             || !self_default_names
                 .iter()
                 .any(|written| written.eq_ignore_ascii_case(name))
@@ -5471,8 +5348,7 @@ fn evaluate_condition_with_exemptions(
     // real build too substitutes to exactly the "" the evaluation used —
     // the True/False outcome is exact, not a divergence. Drop such names
     // before the carve-outs and diagnostics below so the gate reads as
-    // trusted. (`DefineConstants` and `TargetFramework` never pass the
-    // guard — see `undefined_read_is_exact`'s carve-outs.)
+    // trusted.
     eval.undefined_properties
         .retain(|name| !state.undefined_read_is_exact(name));
     // A condition reading an *unpinned* property (see [`Trust::unpinned`])
@@ -6177,72 +6053,6 @@ pub(crate) fn dotnet_sdk_version_dir(root: &Path) -> Option<&Path> {
         return None;
     }
     Some(version_dir)
-}
-
-/// What a diagnostic does to [`State::define_constants_uncertain`] while in
-/// [`State::define_context`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefineAxis {
-    /// It raises the flag.
-    Doubts,
-    /// It is a `<DefineConstants>` value's own read of `$(DefineConstants)`
-    /// while undefined, which leaves the flag alone.
-    SelfAppend,
-}
-
-/// Whether an undefined read of `name`, made by a `<DefineConstants>` value, is
-/// the accumulator append idiom (`$(DefineConstants);FOO`). The define set is
-/// the project's own view, without the defines the SDK adds in targets
-/// ([`crate::ParsedProject::define_constants_uncertain`]), so the read is ""
-/// in that view and must not flag [`State::define_constants_uncertain`],
-/// while nothing else may have written it
-/// ([`State::self_append_reads_the_sdk_free_view`]).
-///
-/// Every *other* undefined/unsupported reference in a define value or condition
-/// is a genuine divergence (the referenced property may be set in the real
-/// build, or the expression evaluated). So is a read of a property that copied
-/// `$(DefineConstants)`: the root that copy carries is a single witness, and
-/// may stand in for an independent cause it does not name (a gate on the
-/// copy's write, say).
-fn is_define_self_reference(name: &str) -> bool {
-    name.eq_ignore_ascii_case("DefineConstants")
-}
-
-/// Whether `value`, written to `<DefineConstants>`, reads the list only as
-/// whole fragments of the new one: of its `;`-separated fragments, each that
-/// mentions `$(DefineConstants)` is that reference and nothing else, whitespace
-/// aside. The list the walk holds is MSBuild's without the SDK's symbols, and
-/// joining whole fragments is what keeps it so. Text beside the reference
-/// (`$(DefineConstants)MINE`, a `,` or an escaped `%3b` for the `;`) joins one
-/// of the SDK's symbols to it, and a function of the list may turn one into a
-/// symbol of the user's.
-fn reads_list_as_whole_fragments(value: &str) -> bool {
-    const PADDING: [char; 4] = [' ', '\t', '\r', '\n'];
-    let mentions = |text: &str| properties::property_references(text).any(is_define_self_reference);
-    // A `;` inside an expression separates nothing, so each expression is
-    // passed over whole, and only what lies on either side of it is read.
-    let mut before = "";
-    let mut rest = value;
-    for expression in properties::expression_texts(value) {
-        let at = rest
-            .find(expression)
-            .expect("an expression of the value lies in what follows the last");
-        let after = &rest[at + expression.len()..];
-        // What precedes the reference in its fragment: this gap, after the
-        // expression before it, if any.
-        let gap = rest[..at].trim_end_matches(PADDING);
-        let starts = gap.ends_with(';') || (gap.is_empty() && before.is_empty());
-        let after_padding = after.trim_start_matches(PADDING);
-        let ends = after_padding.is_empty() || after_padding.starts_with(';');
-        let whole = expression.eq_ignore_ascii_case("$(DefineConstants)") && starts && ends;
-        if !whole && mentions(expression) {
-            return false;
-        }
-        before = expression;
-        rest = after;
-    }
-    // Past the last expression only an opener nothing closes can mention it.
-    !mentions(rest)
 }
 
 /// Whether a `<PropertyGroup>` writes `<DefineConstants>` — the trigger for

@@ -1736,7 +1736,7 @@ mod tests {
                     // invisible to pass 1 *and* unproven in pass 2.
                     if untrusted_gate {
                         format!(
-                            "  </PropertyGroup>\n  <PropertyGroup Condition=\"'$(DefineConstants)' == ''\">\n    {write}\n"
+                            "  </PropertyGroup>\n  <PropertyGroup Condition=\"'$(MSBuildUndecided)' == ''\">\n    {write}\n"
                         )
                     } else {
                         format!("    {write}\n")

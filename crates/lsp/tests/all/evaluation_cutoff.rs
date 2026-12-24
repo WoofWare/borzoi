@@ -717,7 +717,7 @@ fn a_change_of_language_version_provenance_alone_reaches_the_fold() {
     let project = root.join("P/P.fsproj");
     let render = |gated: bool| {
         let condition = if gated {
-            " Condition=\"'$(DefineConstants)' == ''\""
+            " Condition=\"'$(MSBuildUndecided)' == ''\""
         } else {
             ""
         };

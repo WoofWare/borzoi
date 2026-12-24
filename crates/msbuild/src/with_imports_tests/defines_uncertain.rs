@@ -283,64 +283,6 @@ fn the_append_idiom_stays_certain_when_nothing_is_hidden() {
     assert_eq!(parsed.define_constants, vec!["B".to_string()]);
 }
 
-/// A list that reads itself is certain only where each read is a whole
-/// `;`-separated fragment of the new one: while the list is undefined, and
-/// again once an append has written it. What the walk holds lacks the SDK's
-/// symbols, so anything else may build a wrong symbol from what is missing.
-/// `define_list_generative_diff` holds the rule to MSBuild over the real SDK,
-/// and `fsc_defines_grid` to real builds.
-#[test]
-fn a_list_reads_itself_only_as_whole_fragments() {
-    let certain = |writes: &[&str]| {
-        let writes: String = writes
-            .iter()
-            .map(|value| format!("<DefineConstants>{value}</DefineConstants>"))
-            .collect();
-        let body = format!("<PropertyGroup>{writes}</PropertyGroup>");
-        !parse_project("<Project/>", "<Project/>", &[], &[], &body).define_constants_uncertain
-    };
-    for (value, whole) in [
-        ("$(DefineConstants);FOO", true),
-        ("FOO;$(defineconstants)", true),
-        ("FOO; $(DefineConstants)\n;BAR", true),
-        ("$(DefineConstants);$(DefineConstants)", true),
-        ("$(DefineConstants)", true),
-        ("FOO", true),
-        ("", true),
-        ("$(DefineConstants)FOO", false),
-        ("FOO$(DefineConstants)", false),
-        ("$(DefineConstants),FOO", false),
-        ("$(DefineConstants) FOO", false),
-        ("$(DefineConstants)%3bFOO", false),
-        ("$(DefineConstants)%20;FOO", false),
-        ("$(DefineConstants)$(DefineConstants)", false),
-        ("$( DefineConstants );FOO", false),
-        ("$(DefineConstants);$(DefineConstants)FOO", false),
-        ("$(DefineConstants.TrimStart(';'));FOO", false),
-        ("$(DefineConstants.Split(';')[0])", false),
-        (
-            "$([MSBuild]::ValueOrDefault('$(DefineConstants)', 'FOO'))",
-            false,
-        ),
-        (
-            "$([MSBuild]::ValueOrDefault(';$(DefineConstants);', 'FOO'))",
-            false,
-        ),
-    ] {
-        assert_eq!(certain(&[value]), whole, "{value}");
-        assert_eq!(
-            certain(&["$(DefineConstants);MINE", value]),
-            whole,
-            "after an append: {value}"
-        );
-        // A list the project set outright holds nothing of the SDK's. (A
-        // padded reference the walk does not read at all.)
-        if !value.contains("$( ") {
-            assert!(certain(&["MINE", value]), "after an overwrite: {value}");
-        }
-    }
-}
-
 /// A list doubted once is not reported again at each later write that reads
 /// it: the root repeated would be as long as the condition it names.
 #[test]
@@ -362,92 +304,86 @@ fn a_doubted_list_is_reported_once_however_often_it_is_read() {
     assert_eq!(causes(2), causes(200));
 }
 
-/// The one undecided write of the list an SDK may make without doubting it is
-/// the F# SDK's of `TRACE`, told by its whole shape. Any other `<Choose>` that
-/// may write the list, in an SDK's files as in a project's, doubts it: MSBuild
-/// may add a symbol the walk does not hold.
+/// The F# SDK's write of `TRACE` is decided whichever way the list stands, and
+/// any `<Choose>` the walk cannot decide that may write the list doubts it, in
+/// an SDK's files as in a project's.
 #[test]
-fn only_the_sdk_s_own_choose_of_trace_leaves_the_list_certain() {
-    // Verbatim from `Microsoft.FSharp.NetSdk.props`, SDK 10.0.401.
-    const TRACE: &str = r#"<Choose>
-    <When Condition="'$(DefineConstants)' == '' ">
-      <PropertyGroup>
-        <DefineConstants>TRACE</DefineConstants>
-      </PropertyGroup>
-    </When>
-    <Otherwise>
-      <PropertyGroup>
-        <DefineConstants>$(DefineConstants);TRACE</DefineConstants>
-      </PropertyGroup>
-    </Otherwise>
-  </Choose>"#;
-    let otherwise = "<DefineConstants>$(DefineConstants);TRACE</DefineConstants>";
-    let gate = "'$(DefineConstants)' == '' ";
-    let variants = [
-        (TRACE.to_string(), true),
-        // Another symbol, in either branch.
-        (TRACE.replace(">TRACE<", ">CHECKED<"), false),
-        (TRACE.replace(";TRACE<", ";CHECKED<"), false),
-        (TRACE.replace(";TRACE<", ";TRACE;CHECKED<"), false),
-        // The list dropped, or another write beside it.
-        (TRACE.replace("$(DefineConstants);TRACE", "TRACE"), false),
+fn a_choose_that_writes_the_list_is_decided_or_doubts_it() {
+    let choose = |gate: &str| {
+        format!(
+            "<Choose><When Condition=\"{gate}\"><PropertyGroup><DefineConstants>TRACE\
+             </DefineConstants></PropertyGroup></When><Otherwise><PropertyGroup>\
+             <DefineConstants>$(DefineConstants);TRACE</DefineConstants></PropertyGroup>\
+             </Otherwise></Choose>"
+        )
+    };
+    let append = "<PropertyGroup><DefineConstants>$(DefineConstants);MINE</DefineConstants>\
+                  </PropertyGroup>";
+    let of = |props: &str, targets: &str, body: &str| {
+        let parsed = parse_project(
+            &format!("<Project>{props}</Project>"),
+            &format!("<Project>{targets}</Project>"),
+            &[],
+            &[],
+            body,
+        );
+        (!parsed.define_constants_uncertain).then(|| parsed.define_constants.clone())
+    };
+    let empty = choose("'$(DefineConstants)' == '' ");
+    let list = |symbols: &[&str]| Some(symbols.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(of(&empty, "", append), list(&["TRACE", "MINE"]));
+    assert_eq!(of("", &empty, append), list(&["MINE", "TRACE"]));
+    assert_eq!(
+        of("", "", &format!("{append}{empty}")),
+        list(&["MINE", "TRACE"])
+    );
+    let undecided = choose(UNDECIDED);
+    assert_eq!(of(&undecided, "", append), None);
+    assert_eq!(of("", &undecided, append), None);
+    assert_eq!(of("", "", &format!("{append}{undecided}")), None);
+}
+
+/// With `DisableDiagnosticTracing` on, a target rewrites the list before the
+/// compile, so what the evaluation holds is withdrawn; off, unset or empty, it
+/// stands. MSBuild compares the switch to `true` as a boolean.
+#[test]
+fn a_list_diagnostic_tracing_is_taken_out_of_is_doubted() {
+    for (switch, certain) in [
+        ("", true),
         (
-            TRACE.replace(otherwise, &format!("{otherwise}<Other>x</Other>")),
+            "<DisableDiagnosticTracing>false</DisableDiagnosticTracing>",
+            true,
+        ),
+        (
+            "<DisableDiagnosticTracing></DisableDiagnosticTracing>",
+            true,
+        ),
+        (
+            "<DisableDiagnosticTracing>true</DisableDiagnosticTracing>",
             false,
         ),
         (
-            TRACE.replace(otherwise, &format!("{otherwise}{otherwise}")),
-            false,
-        ),
-        // Another gate, on the group, the write or the branch, or another
-        // branch.
-        (
-            TRACE.replace(gate, "$(DefineConstants.Contains('DEBUG'))"),
+            "<DisableDiagnosticTracing>True</DisableDiagnosticTracing>",
             false,
         ),
         (
-            TRACE.replacen(
-                "<PropertyGroup>",
-                "<PropertyGroup Condition=\"'$(Configuration)' == 'Debug'\">",
-                1,
+            "<DisableDiagnosticTracing>on</DisableDiagnosticTracing>",
+            false,
+        ),
+        (
+            "<DisableDiagnosticTracing>!false</DisableDiagnosticTracing>",
+            false,
+        ),
+    ] {
+        let parsed = parse_project(
+            "<Project/>",
+            "<Project/>",
+            &[],
+            &[],
+            &format!(
+                "<PropertyGroup>{switch}<DefineConstants>MINE</DefineConstants></PropertyGroup>"
             ),
-            false,
-        ),
-        (
-            TRACE.replace(
-                "<DefineConstants>TRACE",
-                "<DefineConstants Condition=\"'$(Configuration)' == 'Debug'\">TRACE",
-            ),
-            false,
-        ),
-        (
-            TRACE.replace(
-                "<Otherwise>",
-                "<When Condition=\"'$(Configuration)' == 'Debug'\"><PropertyGroup>\
-                 <DefineConstants>CHECKED</DefineConstants></PropertyGroup></When><Otherwise>",
-            ),
-            false,
-        ),
-        (
-            TRACE[..TRACE.find("<Otherwise>").expect("the block has one")].to_string()
-                + "</Choose>",
-            false,
-        ),
-    ];
-    for (choose, certain) in &variants {
-        for (props, targets) in [(choose.as_str(), ""), ("", choose.as_str())] {
-            let parsed = parse_project(
-                &format!("<Project>{props}</Project>"),
-                &format!("<Project>{targets}</Project>"),
-                &[],
-                &[],
-                "<PropertyGroup><DefineConstants>$(DefineConstants);MINE</DefineConstants>\
-                 </PropertyGroup>",
-            );
-            assert_eq!(!parsed.define_constants_uncertain, *certain, "{choose}");
-        }
+        );
+        assert_eq!(!parsed.define_constants_uncertain, certain, "{switch}");
     }
-    // The same block of the project's own is a write of the project's.
-    let parsed = parse_project("<Project/>", "<Project/>", &[], &[], TRACE);
-    assert!(parsed.define_constants_uncertain);
 }

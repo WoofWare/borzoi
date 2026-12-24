@@ -10,14 +10,9 @@
 //! may come with a write of `DisableImplicitConfigurationDefines`, the switch
 //! the SDK's own `DEBUG` is under.
 //!
-//! The evaluation does not model the symbols the SDK adds, so what it commits
-//! to is held to MSBuild's list without them ([`SDK_SYMBOLS`]): as sets, equal.
-//! A symbol MSBuild makes out of one of them (`TRACEA`, from
-//! `$(DefineConstants)A`) is not one of them, so a list that lost the
-//! difference fails. No generated symbol is spelled as the SDK's are.
-//!
-//! Half the cases only join whole fragments with `;`, ungated, and every one of
-//! those must commit.
+//! Every list must commit, and be MSBuild's, as a set. Half the cases only join
+//! whole fragments with `;`, ungated, as projects do; the rest splice pieces
+//! of any kind.
 //!
 //! Not covered: whether a `;` separates or is escaped, which the oracle's
 //! decoded value does not tell (a method's result holds its `;` escaped, so
@@ -33,10 +28,6 @@ use borzoi_msbuild::{ProjectFile, SdkResolver, resolve_sdk, workloads};
 use borzoi_verdict::Verdict;
 
 use crate::common::{self, Oracle, SplitMix64, soak_parameters};
-
-/// The symbols the SDK's evaluation adds to a debug build's list, which ours
-/// does not hold (`docs/sdk-implicit-defines-plan.md`).
-const SDK_SYMBOLS: [&str; 1] = ["TRACE"];
 
 /// Evaluations side by side, each with an oracle of its own.
 const WORKERS: usize = 4;
@@ -65,7 +56,6 @@ struct Write {
 #[derive(Clone, Debug)]
 struct Case {
     writes: Vec<Write>,
-    must_commit: bool,
 }
 
 const PLACES: &[Place] = &[Place::Props, Place::Project, Place::Targets];
@@ -136,14 +126,15 @@ impl Case {
             "<DisableImplicitConfigurationDefines Condition=\"'$(DefineConstants)' == ''\">\
              true</DisableImplicitConfigurationDefines>",
         ];
-        let must_commit = rng.below(2) == 0;
+        // Plain joins, as projects write, or anything at all.
+        let plain = rng.below(2) == 0;
         let mut writes: Vec<Write> = (0..=rng.below(3))
             .map(|_| Write {
                 place: *rng.pick(PLACES),
-                gate: if must_commit { "" } else { rng.pick(GATES) },
-                copied: !must_commit && rng.below(3) == 0,
-                switch: if must_commit { "" } else { rng.pick(SWITCHES) },
-                value: if must_commit {
+                gate: if plain { "" } else { rng.pick(GATES) },
+                copied: !plain && rng.below(3) == 0,
+                switch: if plain { "" } else { rng.pick(SWITCHES) },
+                value: if plain {
                     joined_value(rng)
                 } else {
                     spliced_value(rng)
@@ -151,10 +142,7 @@ impl Case {
             })
             .collect();
         writes.sort_by_key(|write| write.place as usize);
-        Case {
-            writes,
-            must_commit,
-        }
+        Case { writes }
     }
 
     /// The document elements of the writes at `place`, in order.
@@ -236,28 +224,23 @@ fn ours(project: &Path, xml: &str) -> Option<Vec<String>> {
     }
 }
 
-/// A list's symbols, each split at any `;` it holds, without the SDK's.
-fn without_sdk<'a>(symbols: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
-    symbols
-        .flat_map(|symbol| symbol.split(';'))
+/// A list's symbols, each split at any `;` it holds.
+fn symbols<'a>(list: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
+    list.flat_map(|symbol| symbol.split(';'))
         .map(str::trim)
-        .filter(|symbol| !symbol.is_empty() && !SDK_SYMBOLS.contains(symbol))
+        .filter(|symbol| !symbol.is_empty())
         .collect()
 }
 
-/// Grade one case: whether we commit, or what is wrong.
-fn grade(oracle: &mut Oracle, case: &Case) -> Result<bool, String> {
+/// Grade one case: what is wrong, if anything.
+fn grade(oracle: &mut Oracle, case: &Case) -> Result<(), String> {
     let dir = tempfile::tempdir().expect("a directory for the case");
     let root = host_fs::canonicalize(dir.path()).expect("the directory's real path");
     let xml = case.write(&root);
     let project = root.join("Demo.fsproj");
     std::fs::write(&project, &xml).expect("the project is written");
     let Some(committed) = ours(&project, &xml) else {
-        return if case.must_commit {
-            Err(format!("declined, and must commit: {:#?}", case.writes))
-        } else {
-            Ok(false)
-        };
+        return Err(format!("we decline {:#?}", case.writes));
     };
     let theirs = oracle
         .project(
@@ -269,11 +252,11 @@ fn grade(oracle: &mut Oracle, case: &Case) -> Result<bool, String> {
         .unwrap_or_else(|| panic!("MSBuild evaluates {case:#?}"));
     let theirs = theirs.get("DefineConstants").map_or("", String::as_str);
     let (left, right) = (
-        without_sdk(committed.iter().map(String::as_str)),
-        without_sdk(std::iter::once(theirs)),
+        symbols(committed.iter().map(String::as_str)),
+        symbols(std::iter::once(theirs)),
     );
     if left == right {
-        Ok(true)
+        Ok(())
     } else {
         Err(format!(
             "we commit {committed:?}, MSBuild evaluates {theirs:?}: {:#?}",
@@ -286,17 +269,14 @@ fn sweep(seed: u64, cases: usize) {
     let mut rng = SplitMix64(seed);
     let cases: Vec<Case> = (0..cases).map(|_| Case::generate(&mut rng)).collect();
     let next = AtomicUsize::new(0);
-    let outcomes: Vec<(usize, Result<bool, String>)> = std::thread::scope(|scope| {
+    let outcomes: Vec<Result<(), String>> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..WORKERS)
             .map(|_| {
                 scope.spawn(|| {
                     let mut oracle = Oracle::spawn();
                     let mut outcomes = Vec::new();
-                    while let Some((at, case)) = {
-                        let at = next.fetch_add(1, Ordering::Relaxed);
-                        cases.get(at).map(|case| (at, case))
-                    } {
-                        outcomes.push((at, grade(&mut oracle, case)));
+                    while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        outcomes.push(grade(&mut oracle, case));
                     }
                     outcomes
                 })
@@ -312,20 +292,10 @@ fn sweep(seed: u64, cases: usize) {
             .collect()
     });
     assert_eq!(outcomes.len(), cases.len(), "every case has an outcome");
-    let spliced_commits = outcomes
-        .iter()
-        .filter(|(at, outcome)| !cases[*at].must_commit && matches!(outcome, Ok(true)))
-        .count();
-    let spliced = cases.iter().filter(|case| !case.must_commit).count();
     let failures: Vec<&String> = outcomes
         .iter()
-        .filter_map(|(_, outcome)| outcome.as_ref().err())
+        .filter_map(|outcome| outcome.as_ref().err())
         .collect();
-    eprintln!(
-        "define lists: {} cases, {spliced} spliced, of which {spliced_commits} commit; {} wrong",
-        cases.len(),
-        failures.len()
-    );
     assert!(
         failures.is_empty(),
         "{} of {} wrong (seed {seed:#x}):\n{}",
@@ -338,9 +308,6 @@ fn sweep(seed: u64, cases: usize) {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    // The spliced half is not all declined, or it would test nothing.
-    assert!(spliced_commits > 0, "no spliced case commits");
-    assert!(spliced_commits < spliced, "no spliced case declines");
 }
 
 #[test]

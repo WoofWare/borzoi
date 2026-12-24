@@ -7371,19 +7371,21 @@ fn define_constants_value_with_unsupported_expression_is_uncertain() {
 }
 
 #[test]
-fn define_constants_self_reference_in_a_condition_is_uncertain() {
-    // The "default if not already set" idiom: a *condition* on
-    // `$(DefineConstants)`. Unlike the value self-append, a condition is a real
-    // branch decision — if the real build set DefineConstants (e.g. DEBUG via
-    // the SDK), the group wouldn't run and our defines diverge. Must flag.
+fn define_constants_unset_is_a_fact_in_a_condition() {
+    // The "default if not already set" idiom. The walk evaluates every write
+    // the SDK makes of the list, so one it never saw written is empty.
     let p = parse(
         r#"<Project>
   <PropertyGroup Condition="'$(DefineConstants)' == ''">
     <DefineConstants>FOO</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DefineConstants)' == ''">
+    <DefineConstants>BAR</DefineConstants>
+  </PropertyGroup>
 </Project>"#,
     );
-    assert!(p.define_constants_uncertain);
+    assert!(!p.define_constants_uncertain);
+    assert_eq!(p.define_constants, vec!["FOO"]);
 }
 
 #[test]
@@ -7418,21 +7420,23 @@ fn define_constants_chained_self_appends_are_not_uncertain() {
 }
 
 #[test]
-fn define_constants_appended_to_a_copy_is_uncertain() {
-    // `Base` copies an undefined `$(DefineConstants)`, so its root names
-    // `DefineConstants`. That root is the only one `Base` keeps, and an
-    // independent cause (a gate on `Base`'s write) could sit behind it, so a
-    // value reading `Base` declines rather than taking the root for the
-    // self-append (#782).
-    let p = parse(
-        r#"<Project>
+fn define_constants_appended_to_a_copy_carries_the_copy_s_doubt() {
+    // `Base` copies the list. Unset, that is a fact, and the append is exact.
+    // A cause of `Base`'s own (a gate on its write the walk cannot decide)
+    // doubts the list that reads it (#782).
+    let of = |gate: &str| {
+        let p = parse(&format!(
+            r#"<Project>
   <PropertyGroup>
-    <Base>$(DefineConstants)</Base>
+    <Base{gate}>$(DefineConstants)</Base>
     <DefineConstants>$(Base);FOO</DefineConstants>
   </PropertyGroup>
-</Project>"#,
-    );
-    assert!(p.define_constants_uncertain);
+</Project>"#
+        ));
+        (!p.define_constants_uncertain).then(|| p.define_constants.clone())
+    };
+    assert_eq!(of(""), Some(vec!["FOO".to_string()]));
+    assert_eq!(of(" Condition=\"'$(MSBuildUndecided)' == ''\""), None);
 }
 
 #[test]
@@ -11582,16 +11586,14 @@ fn after_an_undecided_import_no_value_settles_an_untrusted_operand() {
     }
 }
 
-/// A value resting on an unknown `DefineConstants`-derived read is not the
-/// `$(DefineConstants)` self-append: the exemption for that idiom is keyed on
-/// the name a value *reads*, and an explanation carried with a root must not
-/// turn an indirect read (`DefineConstants=$(B)`, `B=$(A)`, `A` gated on an
-/// unknown) into one.
+/// A list resting on an unknown through two copies (`DefineConstants=$(B)`,
+/// `B=$(A)`, `A` gated on an unknown) is in doubt for it: the explanation
+/// carried with the root reaches the list.
 #[test]
-fn an_indirect_define_read_is_not_the_self_append() {
+fn an_indirect_define_read_carries_its_doubt() {
     let src = r#"<Project>
   <PropertyGroup>
-    <A Condition="'$(DefineConstants)' == '1'">SELECTED</A>
+    <A Condition="'$(MSBuildUndecided)' == '1'">SELECTED</A>
     <B>$(A)</B>
     <DefineConstants>$(B)</DefineConstants>
   </PropertyGroup>
@@ -11599,7 +11601,7 @@ fn an_indirect_define_read_is_not_the_self_append() {
     let p = parse(src);
     assert!(
         p.define_constants_uncertain,
-        "a real build may supply DefineConstants=1 and so SELECTED; an empty \
+        "a real build may supply MSBuildUndecided=1 and so SELECTED; an empty \
          define set must not be certain"
     );
 }

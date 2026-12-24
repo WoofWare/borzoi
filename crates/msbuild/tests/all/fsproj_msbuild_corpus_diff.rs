@@ -28,10 +28,6 @@
 //!   *declined* project as visible as a newly diverging one, and a newly
 //!   committed one as visible as either.
 //!
-//! The `define_constants` facet is compared (a divergence still fails) but not
-//! recorded in the manifest: its contract is being reworked separately
-//! (`docs/sdk-implicit-defines-plan.md`).
-//!
 //! ## Knobs
 //!
 //! - `BORZOI_UPDATE_MANIFESTS=1` rewrites the manifest from this run instead
@@ -54,10 +50,8 @@
 //! A skipped or declined facet is not evidence of correctness: it means the
 //! parser reported uncertainty specific to that output (`items_uncertain`,
 //! `package_references_uncertain`, `define_constants_uncertain`) or the
-//! comparison would be unfair. For `DefineConstants`, the only matched
-//! mismatch is MSBuild having extra well-known SDK-injected symbols (`DEBUG`,
-//! `TRACE`, and TFM/platform symbols) after every parser-reported symbol has
-//! been accounted for.
+//! comparison would be unfair. `DefineConstants` is the evaluated list, which
+//! the symbols the SDK's targets add (`NET8_0`) are not in on either side.
 
 use borzoi_msbuild::observed::host_fs;
 use borzoi_verdict::Verdict;
@@ -813,15 +807,6 @@ fn compare_define_constants(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> 
     if ours == theirs {
         return FacetReport::matched("define_constants", format!("{} symbol(s)", ours.len()));
     }
-    if let Some(extra) = sdk_injected_define_constants_extra(&ours, &theirs) {
-        return FacetReport::matched(
-            "define_constants",
-            format!(
-                "MSBuild has {} SDK-injected extra symbol(s): {extra:?}",
-                extra.len(),
-            ),
-        );
-    }
     FacetReport::diverged(
         "define_constants",
         format!("ours={ours:?}; msbuild={theirs:?}"),
@@ -1134,83 +1119,6 @@ fn split_msbuild_list(raw: &str) -> Vec<String> {
         .map(String::from)
         .collect()
 }
-
-fn sdk_injected_define_constants_extra(ours: &[String], theirs: &[String]) -> Option<Vec<String>> {
-    let mut remaining = theirs.to_vec();
-    for item in ours {
-        let pos = remaining.iter().position(|candidate| candidate == item)?;
-        remaining.remove(pos);
-    }
-    remaining
-        .iter()
-        .all(|symbol| is_known_sdk_injected_define_constant(symbol))
-        .then_some(remaining)
-}
-
-fn is_known_sdk_injected_define_constant(symbol: &str) -> bool {
-    matches!(symbol, "DEBUG" | "TRACE") || is_known_tfm_or_platform_define_constant(symbol)
-}
-
-fn is_known_tfm_or_platform_define_constant(symbol: &str) -> bool {
-    let base = symbol.strip_suffix("_OR_GREATER").unwrap_or(symbol);
-    is_framework_define_base(base)
-        || is_platform_define_base(base)
-        || is_framework_platform_define_base(base)
-}
-
-fn is_framework_platform_define_base(symbol: &str) -> bool {
-    TARGET_PLATFORM_DEFINE_PREFIXES.iter().any(|platform| {
-        let needle = format!("_{platform}");
-        let Some(index) = symbol.find(&needle) else {
-            return false;
-        };
-        let framework = &symbol[..index];
-        let platform = &symbol[index + 1..];
-        is_framework_define_base(framework) && is_platform_define_base(platform)
-    })
-}
-
-fn is_framework_define_base(symbol: &str) -> bool {
-    matches!(
-        symbol,
-        "NET" | "NETCOREAPP" | "NETSTANDARD" | "NETFRAMEWORK"
-    ) || has_version_after_prefix(symbol, "NET")
-        || has_version_after_prefix(symbol, "NETCOREAPP")
-        || has_version_after_prefix(symbol, "NETSTANDARD")
-        || has_version_after_prefix(symbol, "NETFRAMEWORK")
-}
-
-fn is_platform_define_base(symbol: &str) -> bool {
-    TARGET_PLATFORM_DEFINE_PREFIXES.iter().any(|prefix| {
-        symbol == *prefix
-            || symbol
-                .strip_prefix(prefix)
-                .is_some_and(is_define_version_suffix)
-    })
-}
-
-fn has_version_after_prefix(symbol: &str, prefix: &str) -> bool {
-    symbol
-        .strip_prefix(prefix)
-        .is_some_and(is_define_version_suffix)
-}
-
-fn is_define_version_suffix(suffix: &str) -> bool {
-    !suffix.is_empty()
-        && suffix
-            .split('_')
-            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
-}
-
-const TARGET_PLATFORM_DEFINE_PREFIXES: &[&str] = &[
-    "ANDROID",
-    "BROWSER",
-    "IOS",
-    "MACCATALYST",
-    "MACOS",
-    "TVOS",
-    "WINDOWS",
-];
 
 fn is_compile_kind(kind: ItemKind) -> bool {
     matches!(
@@ -1593,8 +1501,7 @@ struct ProjectReport {
     walk: Option<WalkCensus>,
 }
 
-/// The facets the manifest records. `define_constants` is compared but left
-/// out: its contract is being reworked separately.
+/// The facets the manifest records: every one compared.
 const MANIFEST_FACETS: &[&str] = &[
     "compile",
     "project_references",
@@ -1602,6 +1509,7 @@ const MANIFEST_FACETS: &[&str] = &[
     "framework_references",
     "target_frameworks",
     "lang_version",
+    "define_constants",
 ];
 
 impl ProjectReport {
@@ -1753,24 +1661,6 @@ mod tests {
     }
 
     #[test]
-    fn sdk_define_extra_consumes_ours_before_filtering_known_symbols() {
-        assert_eq!(
-            sdk_injected_define_constants_extra(
-                &["NET6_0".to_string()],
-                &["NET6_0".to_string(), "NET6_0_OR_GREATER".to_string()],
-            ),
-            Some(vec!["NET6_0_OR_GREATER".to_string()])
-        );
-        assert_eq!(
-            sdk_injected_define_constants_extra(
-                &["NET6_0".to_string(), "NET6_0".to_string()],
-                &["NET6_0".to_string(), "NET6_0_OR_GREATER".to_string()],
-            ),
-            None
-        );
-    }
-
-    #[test]
     fn split_msbuild_list_trims_and_drops_empty_entries() {
         assert_eq!(
             split_msbuild_list(" A ; ;B; "),
@@ -1779,7 +1669,7 @@ mod tests {
     }
 
     #[test]
-    fn define_constants_subset_does_not_match_unknown_msbuild_extra() {
+    fn define_constants_msbuild_has_and_we_lack_diverge() {
         let parsed = parsed_with_define_constants(&["PROJECT"]);
         let msbuild = msbuild_with_define_constants(&["PROJECT", "DROPPED"]);
 
@@ -1788,24 +1678,21 @@ mod tests {
         assert_eq!(report.status, FacetStatus::Diverged);
     }
 
+    /// The SDK's symbols are no exception: the evaluation makes those of its
+    /// props and shim, and the framework's are its targets', which run later.
     #[test]
-    fn define_constants_match_with_sdk_injected_msbuild_extras() {
-        let parsed = parsed_with_define_constants(&["PROJECT"]);
-        let msbuild = msbuild_with_define_constants(&[
-            "PROJECT",
-            "DEBUG",
-            "TRACE",
-            "NET",
-            "NET10_0",
-            "NET10_0_OR_GREATER",
-            "NETCOREAPP",
-            "NETCOREAPP3_1_OR_GREATER",
-            "WINDOWS",
-            "WINDOWS7_0_OR_GREATER",
-        ]);
-
-        let report = compare_define_constants(&parsed, &msbuild);
-
+    fn define_constants_lacking_an_sdk_symbol_diverge() {
+        for symbol in ["TRACE", "DEBUG", "NET10_0"] {
+            let report = compare_define_constants(
+                &parsed_with_define_constants(&["PROJECT"]),
+                &msbuild_with_define_constants(&["PROJECT", symbol]),
+            );
+            assert_eq!(report.status, FacetStatus::Diverged, "{symbol}");
+        }
+        let report = compare_define_constants(
+            &parsed_with_define_constants(&["TRACE", "PROJECT", "DEBUG"]),
+            &msbuild_with_define_constants(&["TRACE", "PROJECT", "DEBUG"]),
+        );
         assert_eq!(report.status, FacetStatus::Matched);
     }
 

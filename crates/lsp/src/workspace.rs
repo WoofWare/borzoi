@@ -4531,7 +4531,7 @@ mod tests {
         write_file(
             &proj,
             r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <LangVersion>5.0</LangVersion>
               </PropertyGroup>
             </Project>"#,
@@ -4864,7 +4864,7 @@ mod tests {
         write_file(
             &proj,
             r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <TargetFramework>net8.0</TargetFramework>
               </PropertyGroup>
             </Project>"#,
@@ -4890,7 +4890,7 @@ mod tests {
         write_file(
             &proj,
             r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <TargetFramework></TargetFramework>
               </PropertyGroup>
               <PropertyGroup>
@@ -4917,7 +4917,7 @@ mod tests {
         write_file(
             &proj,
             r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <TargetFramework></TargetFramework>
               </PropertyGroup>
               <PropertyGroup>
@@ -4954,7 +4954,7 @@ mod tests {
         write_file(
             &proj,
             r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <TargetFramework>net8.0</TargetFramework>
               </PropertyGroup>
             </Project>"#,
@@ -5340,7 +5340,7 @@ mod tests {
     fn fsproj_pass2_override(declared: &str, outer_gate: bool, value: &str) -> String {
         let (open, close) = if outer_gate {
             (
-                "<PropertyGroup Condition=\"'$(DefineConstants)' == ''\">",
+                "<PropertyGroup Condition=\"'$(MSBuildUndecided)' == ''\">",
                 "</PropertyGroup>",
             )
         } else {
@@ -5541,7 +5541,7 @@ mod tests {
             gated in proptest::bool::ANY,
         ) {
             let group = if gated {
-                r#"<PropertyGroup Condition="'$(DefineConstants)' == ''">"#
+                r#"<PropertyGroup Condition="'$(MSBuildUndecided)' == ''">"#
             } else {
                 "<PropertyGroup>"
             };
@@ -6836,7 +6836,7 @@ mod tests {
         write_file(
             &gated,
             r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <AssemblyName>MaybeRenamed</AssemblyName>
               </PropertyGroup>
             </Project>"#,
@@ -7002,7 +7002,7 @@ mod tests {
         write_file(
             &b,
             r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <TargetFramework>net8.0</TargetFramework>
               </PropertyGroup>
               <ItemGroup>

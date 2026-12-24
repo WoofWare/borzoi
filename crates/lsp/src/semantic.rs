@@ -6555,7 +6555,7 @@ mod tests {
     /// share: the write may not run in a real build, so the value is not
     /// current truth.
     const UNTRUSTED_TFM_FSPROJ: &str = r#"<Project>
-      <PropertyGroup Condition="'$(DefineConstants)' == ''">
+      <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
         <TargetFramework>net8.0</TargetFramework>
       </PropertyGroup>
     </Project>"#;
@@ -6660,7 +6660,7 @@ mod tests {
         let gated_lang_version = |body: &str| {
             format!(
                 r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <LangVersion>7.0</LangVersion>
               </PropertyGroup>
               {body}
@@ -6749,7 +6749,7 @@ mod tests {
         let gated = |flags: &str| {
             format!(
                 r#"<Project>
-              <PropertyGroup Condition="'$(DefineConstants)' == ''">
+              <PropertyGroup Condition="'$(MSBuildUndecided)' == ''">
                 <LangVersion>7.0</LangVersion>
               </PropertyGroup>
               <PropertyGroup>{flags}</PropertyGroup>

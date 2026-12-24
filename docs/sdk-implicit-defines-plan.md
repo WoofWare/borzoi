@@ -19,8 +19,8 @@ before the stages below:
 
 So `#if DEBUG` and `#if NET8_0_OR_GREATER` were read as false in every SDK
 project, and the list was published as certain. The wrong branch was parsed,
-diagnosed and resolved. Stage 2 corrected `DEBUG`. `TRACE` and the framework
-names are still missing. In the project corpus the only symbol any source file
+diagnosed and resolved. Stage 2 corrected `DEBUG`, and stage 3 `TRACE`. The
+framework names are still missing. In the project corpus the only symbol any source file
 reads is `DEBUG`, in 10 files.
 
 The answer is to model the symbols. Withholding answers from the files that
@@ -55,22 +55,23 @@ Two things stopped it, found by turning each off alone:
 - **`DEBUG`**: the evaluator implemented neither `ToUpperInvariant` nor
   `Replace` (`eval_string_member`, `crates/msbuild/src/properties/expr.rs`).
   Stage 2b implements both.
-- **`TRACE`**: the evaluator never takes an absent `$(DefineConstants)` for a
+- **`TRACE`**: the evaluator never took an absent `$(DefineConstants)` for a
   fact (`undefined_read_is_exact_but_for_opacity`,
-  `crates/msbuild/src/evaluator.rs`), so the `<Choose>` stays undecided and
-  neither branch is written.
+  `crates/msbuild/src/evaluator.rs`), so the `<Choose>` stayed undecided and
+  neither branch was written. Stage 3 takes it for one.
 
 With both gone, the evaluated value is MSBuild's, `TRACE;MINE;DEBUG`.
 
 Behind them lie two traps, and a defect of its own:
 
-- A project that sets `DisableDiagnosticTracing` then gets a certain `TRACE`
-  that fsc is not handed.
+- A project that sets `DisableDiagnosticTracing` would then get a certain
+  `TRACE` that fsc is not handed. Stage 3 declines it.
 - The verdict stayed `Certain` when a write in the SDK's own files was
   refused, so an SDK write the evaluator could not read was a wrong answer, not
-  a decline. Stage 2b declines it, `TRACE`'s `<Choose>` aside.
-- `define_constants_from_escaped` trims each symbol after decoding it. For
-  `%20MINE%20` fsc is handed ` MINE`, which is not the `MINE` we publish.
+  a decline. Stages 2b and 3 decline it.
+- `define_constants_from_escaped` trimmed each symbol after decoding it. For
+  `%20MINE%20` fsc is handed ` MINE`, which is not the `MINE` we published.
+  Stage 3 keeps the leading space.
 
 ## Design
 
@@ -105,11 +106,12 @@ cross-file answers at all.
   or wrong with the symbols concerned.
 - `served_compilation_diff` (`crates/corpus-diff`) compares what the LSP serves
   with a real build, over three fixtures.
-- `fsproj_msbuild_corpus_diff` compares evaluated lists on the pinned corpus.
-  It lets MSBuild's list hold extra SDK symbols
-  (`sdk_injected_define_constants_extra`), so it cannot see this defect.
+- `define_list_generative_diff` (`crates/msbuild/tests/all/`) holds the
+  evaluated list of generated projects to MSBuild's, over the real SDK.
+- `fsproj_msbuild_corpus_diff` compares evaluated lists on the pinned corpus,
+  exactly, and records each project's outcome.
 
-All three read what a build does through `msbuild_oracle::fsc_args` or MSBuild
+They read what a build does through `msbuild_oracle::fsc_args` or MSBuild
 itself. An in-process imitation of the build (#288) was tried and closed: every
 review found another way it differed from a real one.
 
@@ -133,12 +135,9 @@ review found another way it differed from a real one.
      SDK 8 and SDK 10, and a multi-targeted one's inner builds, reach those
      writes undoubted. This is the first change after
      which `#if DEBUG` is read correctly in an ordinary project.
-3. **The evaluated list is MSBuild's.** An absent `$(DefineConstants)` is a
-   fact where any other name's absence is, so 2a's rule goes, functions of the
-   list are exact, and the generated sweep asserts equality.
-   `DisableDiagnosticTracing` declines. A symbol's escaped whitespace is kept
-   as fsc is handed it, or declines. `sdk_injected_define_constants_extra`
-   stops accepting `DEBUG` and `TRACE`.
+3. **The evaluated list is MSBuild's** (done). An absent `$(DefineConstants)`
+   is a fact where any other name's absence is, so 2a's rule is gone and
+   functions of the list are exact. `DisableDiagnosticTracing` declines.
 4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
    could define a symbol declines.
 5. **What the targets add.** The model above. No line of the grid is `wrong`
