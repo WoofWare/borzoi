@@ -424,6 +424,7 @@ crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3
 crates/sema/tests/all/module_open_matrix.rs	pending	3
+crates/sema/tests/all/name_env_grid.rs	not-applicable	a closed table of five programs (a plain module, a namespace a reference also declares, a namespace holding project modules named List, Map, Option and Result, open System, and the tier fixtures' enclosing namespace under an explicit open), each probed with every name FCS's completion lists at its end, written bare as an expression and as a type and held to FCS's uses; the names are FCS's own list, and a name that is not a plain identifier is left out rather than written, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/namespace_block_type_grid.rs	pending	3
 crates/sema/tests/all/namespace_fold_matrix.rs	pending	3
 crates/sema/tests/all/namespace_value_grid.rs	pending	3
