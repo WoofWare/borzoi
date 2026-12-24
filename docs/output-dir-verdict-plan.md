@@ -163,3 +163,11 @@ answered nothing out of its referenced assemblies — which is the failure mode
 the whole env fold is built around tolerating, and the same one an unbuilt
 producer produces. Nobody is served a wrong answer, which is why a mechanism
 that can serve one is a bad trade for this much coverage.
+
+What the user is told in the meantime says so: the hover over a name this
+declines (`UnavailableReason::ReferencesNotBuilt`) and the server's log line
+naming the unbuilt references both say the output is looked for in
+`bin/<configuration>/<target framework>/` beside the referenced project, and
+that a project writing it anywhere else (for example through `OutDir`,
+`OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts
+layout) is not found there even once built (#1611).

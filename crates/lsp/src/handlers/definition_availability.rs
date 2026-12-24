@@ -64,7 +64,9 @@ pub enum UnavailableReason {
     IncompleteAssemblies,
     /// [`Self::IncompleteAssemblies`] where nothing went unread and what is
     /// missing is the output of a project the project references
-    /// ([`ReferenceShortfall::NotBuilt`]): building it is what clears this.
+    /// ([`ReferenceShortfall::NotBuilt`]): no output in the standard layout
+    /// (`bin/<configuration>/<target framework>/`), which building it clears
+    /// unless it writes its output elsewhere.
     /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
     ReferencesNotBuilt,
     /// The name resolves to nothing in any scope or import we model
@@ -236,9 +238,13 @@ impl UnavailableReason {
             }
             UnavailableReason::ReferencesNotBuilt => {
                 "A project this one references has no built output where the analyzer looks for \
-                 it (usually because it hasn't been built yet), so any name that resolves into a \
-                 referenced assembly could be shadowed by something that project declares — the \
-                 analyzer declines all of them rather than guess. Build the referenced projects."
+                 it, `bin/<configuration>/<target framework>/` beside that project (usually \
+                 because it hasn't been built yet), so any name that resolves into a referenced \
+                 assembly could be shadowed by something that project declares — the analyzer \
+                 declines all of them rather than guess. Build the referenced projects. A project \
+                 that writes its output anywhere else (for example through `OutDir`, \
+                 `OutputPath`, `BaseOutputPath`, a `RuntimeIdentifier` folder, or the artifacts \
+                 layout) is not found there even once it is built."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -778,12 +784,27 @@ mod tests {
         }
     }
 
-    /// The unbuilt explanation names the remedy, and does not say a reference
-    /// could not be read, which is the other cause's text.
+    /// The unbuilt explanation names the remedy and where the output is
+    /// looked for, says that output written elsewhere is not found there, and
+    /// does not say a reference could not be read, which is the other cause's
+    /// text.
     #[test]
     fn the_unbuilt_explanation_says_to_build_and_not_that_a_read_failed() {
         let unbuilt = UnavailableReason::ReferencesNotBuilt.sentence();
         assert!(unbuilt.contains("no built output"), "{unbuilt}");
+        assert!(
+            unbuilt.contains("`bin/<configuration>/<target framework>/`"),
+            "{unbuilt}"
+        );
+        for elsewhere in [
+            "`OutDir`",
+            "`OutputPath`",
+            "`BaseOutputPath`",
+            "`RuntimeIdentifier`",
+            "artifacts layout",
+        ] {
+            assert!(unbuilt.contains(elsewhere), "{elsewhere}: {unbuilt}");
+        }
         assert!(
             unbuilt.contains("Build the referenced projects"),
             "{unbuilt}"
