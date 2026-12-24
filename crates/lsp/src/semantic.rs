@@ -33,6 +33,7 @@ use borzoi_sema::{
 
 use crate::assembly_cache::{AssemblyCache, Served};
 use crate::paths::{lexically_normalize, paths_equal};
+use crate::project_assets::tfm::split_platform;
 use crate::project_assets::{
     resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
 };
@@ -4272,8 +4273,9 @@ fn csharp_project_ref_edges(
 /// / `project_ref_assembly_names`.
 ///
 /// Best-effort: empty when the entry's TFM is unknown (no `chosen_tfm`) or
-/// the resolve fails (partial restore, stale assets) — the caller falls back
-/// to the base TFM per ref, so this is never worse than the status quo (D5).
+/// the resolve fails (partial restore, stale assets) — the caller then builds
+/// the recorded base TFM per ref only where that is the producer's variant
+/// for certain ([`plan_csharp_builds`]).
 ///
 /// Why not `resolve_transitive_project_tfms(csproj, entry_tfm)`: the second
 /// argument is looked up in the *first* argument's own assets targets, which
@@ -4324,7 +4326,8 @@ fn entry_ref_tfms(
                 project = %entry_project.display(),
                 tfm,
                 error = %err,
-                "entry-rooted producer-TFM recovery unavailable; C# refs fall back to base TFMs"
+                "entry-rooted producer-TFM recovery unavailable; C# refs fall back to base TFMs \
+                 where the entry targets no platform"
             );
             BTreeMap::new()
         }
@@ -4351,7 +4354,10 @@ struct CsharpBuild {
 }
 
 /// [`CsharpPlan`] for `csproj_refs` under `env`, each producer's TFM taken
-/// from `recovered`, else from `base_tfms`. Every file-system query deciding it
+/// from `recovered` ([`env_ref_tfms`], which holds the entry's own too), else
+/// from `base_tfms`, which the entry's assets record without a platform: only
+/// for an entry known to target no platform is that the variant MSBuild
+/// builds. Every file-system query deciding it
 /// is asked through `observer`, so an env built from it confirms the
 /// decision; what the sidecar reads once asked is not (the `CSharpSources`
 /// input class, unwitnessed by design). `Err` when no reference can be
@@ -4377,10 +4383,17 @@ fn plan_csharp_builds(
         );
         "there is no .NET install whose own `dotnet` could start the C# sidecar"
     })?;
+    let base_is_exact = recovered
+        .get(&canonicalise(project, observer))
+        .is_some_and(|tfm| split_platform(tfm).1.is_none());
     let references = csproj_refs
         .iter()
         .map(|csproj| {
-            let build = match recovered.get(csproj).or_else(|| base_tfms.get(csproj)) {
+            let base = base_tfms.get(csproj);
+            let build = match recovered
+                .get(csproj)
+                .or_else(|| base.filter(|_| base_is_exact))
+            {
                 Some(tfm) => Ok(CsharpBuild {
                     tfm: tfm.clone(),
                     // Best-effort: a partial restore (the ref's own
@@ -4389,6 +4402,9 @@ fn plan_csharp_builds(
                     project_tfms: resolve_transitive_project_tfms(csproj, tfm, observer)
                         .unwrap_or_default(),
                 }),
+                None if base.is_some() => {
+                    Err("which of its platforms the producer is built for is not known")
+                }
                 None => Err("no producer TFM known"),
             };
             (csproj.clone(), build)
@@ -7124,8 +7140,8 @@ mod tests {
                 .collect();
             let compute = || {
                 let observer = Observer::new();
-                let plan =
-                    plan_csharp_builds(&entry, &env, &BTreeMap::new(), &refs, &base, &observer);
+                let recovered = BTreeMap::from([(entry.clone(), "net8.0".to_string())]);
+                let plan = plan_csharp_builds(&entry, &env, &recovered, &refs, &base, &observer);
                 (plan, observer.finish().0)
             };
             let extras = [
@@ -7164,9 +7180,60 @@ mod tests {
         }
     }
 
+    /// An assets file records a producer's framework without its platform. So
+    /// where the producer's own list did not settle the platform, the recorded
+    /// framework is the one to build only for an entry known to target no
+    /// platform: a platform's own variant of the producer may be the one
+    /// MSBuild builds for an entry that targets one.
+    #[test]
+    fn a_recorded_framework_is_built_only_for_an_entry_with_no_platform() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let entry = root.join("Fs/Fs.fsproj");
+        let cs = root.join("Cs/Cs.csproj");
+        write(&entry, &fsproj(&[]));
+        write(&cs, "<Project></Project>");
+        let dotnet_root = root.join("dotnet");
+        write(&dotnet_root.join("dotnet"), "#!/bin/sh\n");
+        let env = SdkDiscoveryEnv {
+            dotnet_root: Some(dotnet_root),
+            ..SdkDiscoveryEnv::default()
+        };
+        let base = BTreeMap::from([(cs.clone(), "net10.0".to_string())]);
+        let planned = |entry_tfm: Option<&str>, producer: Option<&str>| {
+            let recovered = [(&entry, entry_tfm), (&cs, producer)]
+                .into_iter()
+                .filter_map(|(path, tfm)| Some((path.clone(), tfm?.to_string())))
+                .collect();
+            let refs = std::slice::from_ref(&cs);
+            let plan = plan_csharp_builds(&entry, &env, &recovered, refs, &base, &Observer::new());
+            let (_, build) = plan.expect("a plan").references.remove(0);
+            build.map(|build| build.tfm)
+        };
+        for (entry_tfm, producer, built) in [
+            (Some("net10.0"), None, Some("net10.0")),
+            (Some("net10.0-windows7.0"), None, None),
+            (None, None, None),
+            // The producer's own list settled it, whatever the entry targets.
+            (Some("net10.0"), Some("net10.0"), Some("net10.0")),
+            (
+                Some("net10.0-windows7.0"),
+                Some("net10.0-windows"),
+                Some("net10.0-windows"),
+            ),
+            (Some("net10.0-windows7.0"), Some("net10.0"), Some("net10.0")),
+        ] {
+            assert_eq!(
+                planned(entry_tfm, producer).ok().as_deref(),
+                built,
+                "an entry for {entry_tfm:?}, the producer settled as {producer:?}"
+            );
+        }
+    }
+
     #[test]
     fn entry_ref_tfms_without_entry_tfm_or_assets_is_empty() {
-        // No chosen TFM → no recovery (callers fall back to the base TFM);
+        // No chosen TFM → no recovery;
         // same for a missing/unreadable entry assets file (partial restore).
         let tmp = TempDir::new().unwrap();
         let entry = tmp.path().join("Fs/Fs.fsproj");
@@ -9197,10 +9264,10 @@ mod tests {
         let (tmp, app, workspace, sentinel) = csharp_ref_fixture_with_stub_dotnet();
         let dotnet_root = workspace.env().dotnet_root.as_deref();
 
+        let served = ServedTfm::Tfm("net10.0".to_string());
         let mut sema = SemanticState::new();
         sema.set_csharp_project_references_enabled(true);
-        let env =
-            sema.assembly_env_for_project(&app, dotnet_root, &ServedTfm::NoneDeclared, &workspace);
+        let env = sema.assembly_env_for_project(&app, dotnet_root, &served, &workspace);
 
         assert!(
             sentinel.host_exists(),
@@ -9210,7 +9277,7 @@ mod tests {
         let refs = sema.reference_set_for_project(
             &app,
             dotnet_root,
-            &ServedTfm::NoneDeclared,
+            &served,
             &workspace,
             &borzoi_msbuild::observed::Observer::new(),
         );
@@ -9235,14 +9302,13 @@ mod tests {
         let (_tmp, app, workspace, sentinel) = csharp_ref_fixture_with_stub_dotnet();
         let dotnet_root = workspace.env().dotnet_root.as_deref();
 
+        let served = ServedTfm::Tfm("net10.0".to_string());
         let mut sema = SemanticState::new();
-        let off =
-            sema.assembly_env_for_project(&app, dotnet_root, &ServedTfm::NoneDeclared, &workspace);
+        let off = sema.assembly_env_for_project(&app, dotnet_root, &served, &workspace);
         assert!(!sentinel.host_exists());
 
         sema.set_csharp_project_references_enabled(true);
-        let on =
-            sema.assembly_env_for_project(&app, dotnet_root, &ServedTfm::NoneDeclared, &workspace);
+        let on = sema.assembly_env_for_project(&app, dotnet_root, &served, &workspace);
         assert!(
             !Arc::ptr_eq(&off, &on),
             "the env built with C# references off was served after turning them on"

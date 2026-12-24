@@ -127,7 +127,10 @@ fn projects(root: &Path) -> (PathBuf, PathBuf) {
     let referencing = root.join("work/referencing/App.fsproj");
     write(
         &referencing,
-        r#"<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup></Project>"#,
+        r#"<Project>
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup>
+</Project>"#,
     );
     write(&root.join("work/Lib/Lib.csproj"), "<Project />");
     let packages = root.join("packages");
