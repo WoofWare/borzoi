@@ -520,8 +520,9 @@ fn cases() -> Vec<Case> {
             });
         }
     }
-    // A property MSBuild sets from its command line, which the walk takes for
-    // unset, read by a name the build hands fsc.
+    // A variable the build process sets in its own environment, read by a
+    // name the build hands fsc. The walk's list of such variables is not
+    // proved complete, so an expansion outside the install declines.
     cases.push(Case {
         place: Place::Body,
         name: "AssemblyName",
