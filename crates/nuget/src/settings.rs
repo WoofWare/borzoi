@@ -45,8 +45,8 @@
 //!
 //! - **Host.** Unix. On Windows NuGet finds the user folder through `APPDATA`.
 //! - **Root.** An absolute, lexically normal path in UTF-8.
-//! - **Environment.** The home variable that decides is an absolute path
-//!   (and `HOME` a folder that can be read);
+//! - **Environment.** The home variable that decides is an absolute,
+//!   lexically normal path (and `HOME` a folder that can be read);
 //!   `NUGET_PACKAGES`, if set non-empty, is absolute; on Linux
 //!   `NUGET_COMMON_APPLICATION_DATA`, which moves the machine-wide folder, is
 //!   absolute if set non-empty.
@@ -57,9 +57,16 @@
 //! - **Which files.** NuGet decides which spelling of `nuget.config` it loads
 //!   from what it believes of the file system's case sensitivity, a belief it
 //!   probes once per process. A folder holding a config file is admitted only
-//!   where that belief cannot matter: on macOS every spelling must name one
-//!   file (a case-insensitive volume), and on Linux the spellings present must
-//!   be distinct files. A spelling is present as NuGet's `File.Exists` says:
+//!   where that belief cannot matter. On macOS every spelling must name one
+//!   file (a case-insensitive volume): the file committed to is then the one
+//!   NuGet loads, but its spelling (in [`GlobalPackagesFolder::config_files`]
+//!   and [`FolderOrigin::Config`]) is `NuGet.Config` whatever NuGet believes,
+//!   and is no claim. On Linux the spellings present must be distinct files,
+//!   and either `NuGet.Config` is the only one, which NuGet loads under
+//!   either belief, or NuGet's belief is proved 'sensitive': one of the
+//!   all-lower-case and all-upper-case spellings of `<home>/.nuget` is not
+//!   there, which alone makes NuGet's probe answer so. A spelling is present
+//!   as NuGet's `File.Exists` says:
 //!   anything that is not a directory, a link to nothing included, so a
 //!   present spelling that is no regular file is loaded, and declines. In the
 //!   two folders NuGet lists, every candidate (a
@@ -600,9 +607,9 @@ pub enum GlobalPackagesFolderDecline {
     WindowsHost,
     /// The root is not an absolute, lexically normal UTF-8 path.
     Root { root: PathBuf },
-    /// The home variable that decides is empty or not an absolute path, or
-    /// `HOME` names a folder that cannot be read, or
-    /// neither is set.
+    /// The home variable that decides is empty or not an absolute, lexically
+    /// normal path, or `HOME` names a folder that cannot be read, or neither
+    /// is set.
     HomeUnknown,
     /// An environment variable NuGet reads holds a value outside the domain.
     Environment { name: &'static str },
@@ -631,7 +638,10 @@ impl fmt::Display for GlobalPackagesFolderDecline {
                 write!(f, "{} is not an absolute, normal path", root.display())
             }
             GlobalPackagesFolderDecline::HomeUnknown => {
-                write!(f, "the environment does not locate the home folder")
+                write!(
+                    f,
+                    "the environment does not locate the home folder at an absolute, normal path"
+                )
             }
             GlobalPackagesFolderDecline::Environment { name } => {
                 write!(f, "{name} holds a value outside the modelled domain")
@@ -723,6 +733,12 @@ pub fn global_packages_folder_with(
         });
     }
     let home = nuget_home_with(environment, fs).ok_or(GlobalPackagesFolderDecline::HomeUnknown)?;
+    // NuGet takes the full path of each file under the home by its text,
+    // where the kernel resolves a `..` through whatever the segment before it
+    // names: the two agree only for a lexically normal home.
+    if normalise(&home) != home {
+        return Err(GlobalPackagesFolderDecline::HomeUnknown);
+    }
     let files = config_files(root, &home, environment, fs)?;
     let mut parsed = Vec::with_capacity(files.len());
     for file in &files {
@@ -813,8 +829,10 @@ fn config_files(
     fs: &dyn SettingsFs,
 ) -> Result<Vec<ConfigFileRef>, GlobalPackagesFolderDecline> {
     let mut files = Vec::new();
+    let sensitive = std::cell::OnceCell::new();
+    let proved_sensitive = || *sensitive.get_or_init(|| proves_case_sensitive(home, fs));
     for folder in root.ancestors() {
-        if let Some(path) = walk_config_file(folder, fs)? {
+        if let Some(path) = walk_config_file(folder, fs, Platform::host(), &proved_sensitive)? {
             files.push(ConfigFileRef {
                 path,
                 folder: folder.to_owned(),
@@ -885,12 +903,64 @@ fn file_exists(path: &Path, fs: &dyn SettingsFs) -> bool {
     }
 }
 
-/// The config file NuGet loads from `folder` in its walk up from the root.
+/// The platform whose NuGet loads the settings, as far as the walk's spelling
+/// depends on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    MacOs,
+    /// Linux, and any other Unix NuGet treats as Linux.
+    Linux,
+}
+
+impl Platform {
+    fn host() -> Self {
+        if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else {
+            Platform::Linux
+        }
+    }
+}
+
+/// Whether NuGet's probe of the file system's case sensitivity is proved to
+/// answer 'sensitive' for the NuGet home `home`.
+///
+/// NuGet believes the file system case-insensitive only where, for each of
+/// three folders (the NuGet home `<home>/.nuget`, the temporary folder and
+/// the working folder), `Directory.Exists` holds of both the
+/// `ToLowerInvariant` and the `ToUpperInvariant` spelling of its full path.
+/// So one spelling of `<home>/.nuget` that is not there decides the belief,
+/// whatever the other two folders say. NuGet probes the nearest existing
+/// ancestor of each folder; the model declines without a user config inside
+/// `<home>/.nuget`, and for a home that is not lexically normal, so wherever
+/// the belief matters that folder exists and is the one probed.
+///
+/// Only a not-found answer proves a spelling absent. A home that is not ASCII
+/// is never proved: .NET's invariant casing differs from Rust's for some
+/// letters.
+fn proves_case_sensitive(home: &Path, fs: &dyn SettingsFs) -> bool {
+    let nuget = home.join(".nuget");
+    let Some(nuget) = nuget.to_str().filter(|path| path.is_ascii()) else {
+        return false;
+    };
+    [nuget.to_ascii_lowercase(), nuget.to_ascii_uppercase()]
+        .iter()
+        .any(|spelling| {
+            fs.metadata(Path::new(spelling))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        })
+}
+
+/// The config file NuGet loads from `folder` in its walk up from the root,
+/// on `platform`, where `proved_sensitive` says whether NuGet's belief about
+/// the file system's case is proved 'sensitive' ([`proves_case_sensitive`]).
 /// A spelling NuGet takes for one and that is no regular file is still the
 /// one it loads: reading it then declines.
 fn walk_config_file(
     folder: &Path,
     fs: &dyn SettingsFs,
+    platform: Platform,
+    proved_sensitive: &dyn Fn() -> bool,
 ) -> Result<Option<PathBuf>, GlobalPackagesFolderDecline> {
     let present: Vec<usize> = WALK_FILE_NAMES
         .iter()
@@ -909,7 +979,7 @@ fn walk_config_file(
             .map(|index| fs.identity(&folder.join(WALK_FILE_NAMES[*index])).ok())
             .collect::<Option<Vec<_>>>()
     };
-    match walk_spelling(cfg!(target_os = "macos"), &present, identities) {
+    match walk_spelling(platform, &present, identities, proved_sensitive) {
         Some(name) => Ok(Some(folder.join(name))),
         None => Err(GlobalPackagesFolderDecline::Folder {
             folder: folder.to_owned(),
@@ -920,15 +990,17 @@ fn walk_config_file(
 /// The spelling NuGet loads from a folder of the walk, whatever it believes
 /// of the file system's case sensitivity, or `None` where that belief
 /// decides. `present` holds the indices into [`WALK_FILE_NAMES`] of the
-/// spellings NuGet takes for a config file there, at least one, and
+/// spellings NuGet takes for a config file there, at least one,
 /// `identities` answers with the identity of each in that order, or `None`
-/// where one cannot be had. It is asked only where the answer needs it.
+/// where one cannot be had, and `proved_sensitive` whether NuGet's belief is
+/// proved 'sensitive'. Each is asked only where the answer needs it.
 fn walk_spelling(
-    macos: bool,
+    platform: Platform,
     present: &[usize],
     identities: impl FnOnce() -> Option<Vec<(u64, u64)>>,
+    proved_sensitive: impl FnOnce() -> bool,
 ) -> Option<&'static str> {
-    if macos {
+    if platform == Platform::MacOs {
         // NuGet believes a macOS volume case-insensitive and looks for
         // `NuGet.Config` alone; that agrees with every belief only where all
         // three spellings name one file.
@@ -941,12 +1013,18 @@ fn walk_spelling(
             .all(|pair| pair[0] == pair[1])
             .then_some(DEFAULT_FILE_NAME)
     } else {
-        // NuGet believes a Linux volume case-sensitive and takes the first
-        // spelling present; on a case-insensitive one every spelling is
-        // present and names one file, and the belief may differ. Two
-        // spellings of one file are outside the domain however many are
-        // present: a third that is another file does not say which of the
-        // two a NuGet of another belief opens.
+        // A NuGet that believes the volume case-sensitive takes the first
+        // spelling present; one that believes it case-insensitive looks for
+        // `NuGet.Config` alone. They agree where that is the only spelling
+        // present, and otherwise the belief must be proved 'sensitive'.
+        let lone_default = present.len() == 1 && WALK_FILE_NAMES[present[0]] == DEFAULT_FILE_NAME;
+        if !lone_default && !proved_sensitive() {
+            return None;
+        }
+        // On a case-insensitive volume every spelling is present and names
+        // one file. Two spellings of one file are outside the domain however
+        // many are present: a third that is another file does not say which
+        // of the two a NuGet of another belief opens.
         if present.len() > 1 {
             let identities = identities()?;
             let repeated = identities
@@ -1142,11 +1220,34 @@ mod tests {
 mod walk_spelling_tests {
     use super::*;
 
+    /// What NuGet believes of the file system's case.
+    #[derive(Clone, Copy, Debug)]
+    enum Belief {
+        Sensitive,
+        Insensitive,
+    }
+
+    /// The spelling a NuGet of `belief` loads from a folder whose spellings
+    /// are `files` (absent, 0, or one of three files), as its source reads:
+    /// under 'insensitive' `NuGet.Config` if it is there, and otherwise the
+    /// first spelling present.
+    fn nuget_loads(belief: Belief, files: [usize; 3]) -> Option<&'static str> {
+        match belief {
+            Belief::Insensitive => (files[2] != 0).then_some(DEFAULT_FILE_NAME),
+            Belief::Sensitive => (0..3)
+                .find(|index| files[*index] != 0)
+                .map(|index| WALK_FILE_NAMES[index]),
+        }
+    }
+
     /// Every folder of the walk, as the spellings present in it and which of
-    /// them name one file, on both platforms. The model commits to a spelling
-    /// only inside its stated domain: on macOS all three spellings name one
-    /// file, and it is `NuGet.Config`; on Linux no two spellings present name
-    /// one file, and it is the first present.
+    /// them name one file, on both platforms, with NuGet's belief proved
+    /// 'sensitive' or not. A commit must be what NuGet loads under every
+    /// belief the facts leave open. Beyond that, the model commits only
+    /// inside its stated domain: on macOS all three spellings name one file,
+    /// and it is `NuGet.Config` (whose spelling is no claim); on Linux no two
+    /// spellings present name one file, and either `NuGet.Config` is the only
+    /// one or the belief is proved.
     #[test]
     fn the_walk_commits_to_a_spelling_only_in_its_domain() {
         // Each spelling is absent (0) or one of three files.
@@ -1167,25 +1268,336 @@ mod walk_spelling_tests {
             });
             let one_file =
                 present.len() == 3 && present.iter().all(|index| files[*index] == files[0]);
-            for macos in [false, true] {
-                let expected = if macos {
-                    one_file.then_some(DEFAULT_FILE_NAME)
-                } else {
-                    distinct.then(|| WALK_FILE_NAMES[present[0]])
-                };
-                assert_eq!(
-                    walk_spelling(macos, &present, || Some(identities.clone())),
-                    expected,
-                    "macos {macos}, spellings {files:?}"
-                );
-                // With no identity to be had, a commit is one that needed none.
-                let blind = walk_spelling(macos, &present, || None);
-                assert!(
-                    blind.is_none() || (blind == expected && !macos && present.len() == 1),
-                    "macos {macos}, spellings {files:?}: {blind:?} with no identity"
-                );
+            for platform in [Platform::Linux, Platform::MacOs] {
+                for proved in [false, true] {
+                    let beliefs: &[Belief] = if proved {
+                        &[Belief::Sensitive]
+                    } else {
+                        &[Belief::Sensitive, Belief::Insensitive]
+                    };
+                    let answers: Vec<Option<&str>> = beliefs
+                        .iter()
+                        .map(|belief| nuget_loads(*belief, files))
+                        .collect();
+                    let agreed = answers
+                        .windows(2)
+                        .all(|pair| pair[0] == pair[1])
+                        .then_some(answers[0])
+                        .flatten();
+                    let expected = match platform {
+                        Platform::MacOs => one_file.then_some(DEFAULT_FILE_NAME),
+                        Platform::Linux => agreed.filter(|_| distinct),
+                    };
+                    let asked = std::cell::Cell::new(false);
+                    let got = walk_spelling(
+                        platform,
+                        &present,
+                        || Some(identities.clone()),
+                        || {
+                            asked.set(true);
+                            proved
+                        },
+                    );
+                    let case = format!("{platform:?}, proved {proved}, spellings {files:?}");
+                    assert_eq!(got, expected, "{case}");
+                    if platform == Platform::Linux {
+                        assert_eq!(got, agreed.filter(|_| got.is_some()), "{case}");
+                    } else if let Some(got) = got {
+                        // The one file is the one every belief loads.
+                        assert!(
+                            answers.iter().all(|answer| answer.is_some()),
+                            "{case}: {got}"
+                        );
+                    }
+                    // The probe is made only where a spelling other than a
+                    // lone `NuGet.Config` is present, and never on macOS.
+                    let lone_default = present == [2];
+                    assert_eq!(
+                        asked.get(),
+                        platform == Platform::Linux && !lone_default,
+                        "{case}: probe asked"
+                    );
+                    // With no identity to be had, a commit is one that needed
+                    // none.
+                    let blind = walk_spelling(platform, &present, || None, || proved);
+                    assert!(
+                        blind.is_none()
+                            || (blind == expected
+                                && platform == Platform::Linux
+                                && present.len() == 1),
+                        "{case}: {blind:?} with no identity"
+                    );
+                }
             }
         }
+    }
+}
+
+/// The walk under NuGet's belief about case, through a fake file system,
+/// so that the home's spellings can be what no test host's are. Linux only:
+/// the machine-wide folder and the walk's platform are the host's.
+#[cfg(all(test, target_os = "linux"))]
+mod case_belief_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// A file system of directories and files at exact paths; everything
+    /// else is not found. Every query is logged.
+    struct FakeFs {
+        dirs: BTreeSet<PathBuf>,
+        files: BTreeMap<PathBuf, (u64, Vec<u8>)>,
+        asked: std::cell::RefCell<Vec<PathBuf>>,
+    }
+
+    impl FakeFs {
+        fn kind(&self, path: &Path) -> std::io::Result<Metadata> {
+            self.asked.borrow_mut().push(path.to_owned());
+            if self.dirs.contains(path) {
+                Ok(Metadata {
+                    is_file: false,
+                    is_dir: true,
+                })
+            } else if self.files.contains_key(path) {
+                Ok(Metadata {
+                    is_file: true,
+                    is_dir: false,
+                })
+            } else {
+                Err(std::io::ErrorKind::NotFound.into())
+            }
+        }
+    }
+
+    impl SettingsFs for FakeFs {
+        fn metadata(&self, path: &Path) -> std::io::Result<Metadata> {
+            self.kind(path)
+        }
+        fn link_metadata(&self, path: &Path) -> std::io::Result<Metadata> {
+            self.kind(path)
+        }
+        fn identity(&self, path: &Path) -> std::io::Result<(u64, u64)> {
+            self.asked.borrow_mut().push(path.to_owned());
+            self.files
+                .get(path)
+                .map(|(id, _)| (0, *id))
+                .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+        }
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            self.asked.borrow_mut().push(path.to_owned());
+            self.files
+                .get(path)
+                .map(|(_, bytes)| bytes.clone())
+                .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+        }
+        fn read_dir(&self, path: &Path) -> std::io::Result<Vec<std::io::Result<DirEntry>>> {
+            self.asked.borrow_mut().push(path.to_owned());
+            if !self.dirs.contains(path) {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            let children = self
+                .dirs
+                .iter()
+                .map(|dir| (dir, EntryKind::Dir))
+                .chain(self.files.keys().map(|file| (file, EntryKind::File)))
+                .filter(|(child, _)| child.parent() == Some(path))
+                .map(|(child, kind)| {
+                    Ok(DirEntry {
+                        name: child.file_name().unwrap().to_owned(),
+                        kind: Ok(kind),
+                    })
+                })
+                .collect();
+            Ok(children)
+        }
+    }
+
+    fn config(folder: &str) -> Vec<u8> {
+        format!(
+            r#"<configuration><config><add key="globalPackagesFolder" value="{folder}" /></config></configuration>"#
+        )
+        .into_bytes()
+    }
+
+    /// A home, every spelling of `<home>/.nuget` in `nuget_spellings` as a
+    /// directory, the user config, an empty machine-wide folder, and the
+    /// project folder `/cs/project` holding `walk` (name, contents).
+    fn world(home: &str, nuget_spellings: &[&str], walk: &[(&str, Vec<u8>)]) -> FakeFs {
+        let mut dirs: BTreeSet<PathBuf> = ["/", "/cs", "/cs/project", home]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        for spelling in nuget_spellings {
+            dirs.insert(PathBuf::from(spelling));
+        }
+        let user = Path::new(home).join(".nuget").join("NuGet");
+        dirs.insert(user.clone());
+        dirs.insert(PathBuf::from("/etc/opt/NuGet/Config"));
+        let mut files = BTreeMap::new();
+        files.insert(
+            user.join(DEFAULT_FILE_NAME),
+            (1, b"<configuration />".to_vec()),
+        );
+        for (at, (name, bytes)) in walk.iter().enumerate() {
+            files.insert(
+                Path::new("/cs/project").join(name),
+                (10 + at as u64, bytes.clone()),
+            );
+        }
+        FakeFs {
+            dirs,
+            files,
+            asked: Default::default(),
+        }
+    }
+
+    fn environment(home: &str) -> BTreeMap<OsString, OsString> {
+        [(OsString::from("HOME"), OsString::from(home))]
+            .into_iter()
+            .collect()
+    }
+
+    /// Every case-spelling of `/ci/home/.nuget` answers as a directory, so a
+    /// NuGet whose temporary and working folders are on that volume too
+    /// believes it case-insensitive and loads `NuGet.Config` alone, while
+    /// one that believes it sensitive loads `nuget.config`: the folder
+    /// declines.
+    #[test]
+    fn distinct_spellings_under_an_unproved_belief_decline() {
+        let fs = world(
+            "/ci/home",
+            &["/ci/home/.nuget", "/ci/home/.NUGET", "/CI/HOME/.NUGET"],
+            &[
+                ("nuget.config", config("/lower")),
+                ("NuGet.Config", config("/upper")),
+            ],
+        );
+        assert_eq!(
+            global_packages_folder_with(Path::new("/cs/project"), &environment("/ci/home"), &fs),
+            Err(GlobalPackagesFolderDecline::Folder {
+                folder: PathBuf::from("/cs/project")
+            })
+        );
+    }
+
+    /// The ordinary Linux host: `/HOME/U/.NUGET` is not there, so NuGet
+    /// believes the volume sensitive and loads the first spelling present.
+    /// The probe asked is the one that proved it, and it is asked once
+    /// however many folders of the walk need it.
+    #[test]
+    fn a_lone_lower_case_spelling_commits_where_the_belief_is_proved() {
+        let mut fs = world(
+            "/home/u",
+            &["/home/u/.nuget"],
+            &[("nuget.config", config("/lower"))],
+        );
+        fs.files
+            .insert(PathBuf::from("/cs/nuget.config"), (2, config("/parent")));
+        let answer =
+            global_packages_folder_with(Path::new("/cs/project"), &environment("/home/u"), &fs)
+                .unwrap();
+        assert_eq!(answer.folder, PathBuf::from("/lower"));
+        assert_eq!(
+            answer.config_files[..2],
+            [
+                PathBuf::from("/cs/project/nuget.config"),
+                PathBuf::from("/cs/nuget.config")
+            ]
+        );
+        let asked = fs.asked.borrow();
+        let probes = asked
+            .iter()
+            .filter(|path| *path == Path::new("/HOME/U/.NUGET"))
+            .count();
+        assert_eq!(probes, 1, "{asked:?}");
+    }
+
+    /// A home that is not lexically normal declines. Under `/s/X/../home`,
+    /// with `/s/X` a link to `/t/deep`, the kernel finds the user config
+    /// through the link, at `/t/home`, while NuGet takes the full path of the
+    /// home by its text, `/s/home`: the user config it opens is another
+    /// file, and where `/s/home/.nuget` is not there it probes the case of
+    /// `/s` instead, which may answer 'insensitive'. The fake file system
+    /// answers for the unnormalised spellings as the kernel would through
+    /// the link, and nothing under `/s/home`.
+    #[test]
+    fn a_home_that_is_not_lexically_normal_declines() {
+        let home = "/s/X/../home";
+        let fs = world(
+            home,
+            &["/s/X/../home/.nuget"],
+            &[
+                ("nuget.config", config("/lower")),
+                ("NuGet.Config", config("/upper")),
+            ],
+        );
+        let environment: BTreeMap<OsString, OsString> =
+            [(OsString::from("DOTNET_CLI_HOME"), OsString::from(home))]
+                .into_iter()
+                .collect();
+        assert_eq!(
+            global_packages_folder_with(Path::new("/cs/project"), &environment, &fs),
+            Err(GlobalPackagesFolderDecline::HomeUnknown)
+        );
+    }
+
+    /// Where both spellings of the home's `.nuget` answer, a lone
+    /// `nuget.config` still declines: a NuGet that believes the volume
+    /// insensitive loads no file from the folder.
+    #[test]
+    fn a_lone_lower_case_spelling_under_an_unproved_belief_declines() {
+        let fs = world(
+            "/ci/home",
+            &["/ci/home/.nuget", "/CI/HOME/.NUGET"],
+            &[("nuget.config", config("/lower"))],
+        );
+        assert_eq!(
+            global_packages_folder_with(Path::new("/cs/project"), &environment("/ci/home"), &fs),
+            Err(GlobalPackagesFolderDecline::Folder {
+                folder: PathBuf::from("/cs/project")
+            })
+        );
+    }
+
+    /// A lone `NuGet.Config` is what NuGet loads under either belief, so it
+    /// commits without the probe.
+    #[test]
+    fn a_lone_default_spelling_commits_without_the_probe() {
+        let fs = world(
+            "/ci/home",
+            &["/ci/home/.nuget", "/CI/HOME/.NUGET"],
+            &[("NuGet.Config", config("/upper"))],
+        );
+        let answer =
+            global_packages_folder_with(Path::new("/cs/project"), &environment("/ci/home"), &fs)
+                .unwrap();
+        assert_eq!(answer.folder, PathBuf::from("/upper"));
+        let asked = fs.asked.borrow();
+        assert!(
+            !asked.contains(&PathBuf::from("/CI/HOME/.NUGET"))
+                && !asked.contains(&PathBuf::from("/ci/home/.nuget")),
+            "{asked:?}"
+        );
+    }
+
+    /// A home that is not ASCII is never proved sensitive, even where one
+    /// spelling is plainly missing: .NET's casing of it is not Rust's.
+    #[test]
+    fn a_home_that_is_not_ascii_is_not_proved() {
+        let fs = world(
+            "/home/\u{e9}",
+            &["/home/\u{e9}/.nuget"],
+            &[("nuget.config", config("/lower"))],
+        );
+        assert_eq!(
+            global_packages_folder_with(
+                Path::new("/cs/project"),
+                &environment("/home/\u{e9}"),
+                &fs
+            ),
+            Err(GlobalPackagesFolderDecline::Folder {
+                folder: PathBuf::from("/cs/project")
+            })
+        );
     }
 }
 
@@ -1274,10 +1686,11 @@ mod fifo_tests {
         }
         within_deadline("loading settings beside a FIFO", move || {
             for (kind, folder) in folders {
-                let loaded = walk_config_file(&folder, &HostFs).and_then(|file| {
-                    file.map(|file| read_config_file(&file, &HostFs))
-                        .transpose()
-                });
+                let loaded = walk_config_file(&folder, &HostFs, Platform::host(), &|| false)
+                    .and_then(|file| {
+                        file.map(|file| read_config_file(&file, &HostFs))
+                            .transpose()
+                    });
                 match loaded {
                     Err(GlobalPackagesFolderDecline::Folder { folder: declined })
                         if declined == folder => {}
