@@ -2194,10 +2194,9 @@ impl<'src> Parser<'src> {
     /// [`BraceBody::AppExprHead`]. A `new` head is handled earlier by
     /// [`Self::parse_obj_or_computation_brace`] and never reaches here.
     ///
-    /// **Known limitation:** an `appExpr` copy source is recognised only when it
-    /// starts with a longident head; a source starting with a non-ident atom
-    /// (`{ (f x) with … }`) is still misclassified as a CE — FCS's `appExpr WITH`
-    /// accepts it, but it is rare. `inherit`/`_` records are likewise deferred.
+    /// A head that is not a longident but starts an `appExpr` (`{ (f x) with … }`,
+    /// `{ { r with A = 1 } with … }`) is deferred the same way. `_` records are
+    /// not modelled and stay computation expressions.
     fn classify_brace_body(&self) -> BraceBody {
         // Empty braces `{}` / `{ }` are an *empty record* (FCS's `LBRACE rbrace`
         // arm → `SynExpr.Record(None, None, [], _)`), even with a builder prefix
@@ -2264,24 +2263,24 @@ impl<'src> Parser<'src> {
             // leading source is parsed for real and copy-update-vs-CE is decided
             // by whether a `with` follows ([`Self::parse_app_head_brace`]).
             //
-            // Three guards keep this from routing a head `parse_app_expr` can't
+            // Two guards keep this from routing a head `parse_app_expr` can't
             // handle: (1) the head must start an *atomic* expr, so the
             // computation-expression keyword heads (`yield`/`return`/`let!`/`if`/
-            // `match`/`do!`/… — not atomic) and the deferred `inherit`/`_` records
-            // stay on the CE path; (2) [`Self::is_expr_start_at`] must agree the
+            // `match`/`do!`/… — not atomic) and the unmodelled `_` records stay
+            // on the CE path; (2) [`Self::is_expr_start_at`] must agree the
             // head is a parseable start — notably its `(`-arm applies
             // `raw_after_lparen_starts_expr`, so a `(` opening an unsupported body
             // (`{ (let! …) }`) is *not* routed (it would otherwise reach
             // `parse_atomic_expr`'s `(` `unreachable!`); it stays a CE and errors
-            // gracefully); (3) the nested-brace `{` head is excluded to avoid
-            // recursing the brace disambiguation. A PREFIX_OP head (`!anchor`,
-            // FCS's `PREFIX_OP atomicExpr`, an `appExpr`) is routed separately —
-            // it is not in `raw_starts_atomic_expr`.
+            // gracefully). A nested-brace `{` head is routed too: the inner brace
+            // is an `atomicExpr`, so it can be a copy source (`{ { r with A = 1 }
+            // with A = 2 }`), and `parse_brace_expr`'s depth guard bounds the
+            // recursion through it. A PREFIX_OP head (`!anchor`, FCS's
+            // `PREFIX_OP atomicExpr`, an `appExpr`) is routed separately — it is
+            // not in `raw_starts_atomic_expr`.
             return match self.filtered.tokens().get(i) {
                 Some((Ok(FilteredToken::Raw(t)), _))
-                    if raw_starts_atomic_expr(&t)
-                        && !matches!(t, Token::LBrace)
-                        && self.is_expr_start_at(i) =>
+                    if raw_starts_atomic_expr(&t) && self.is_expr_start_at(i) =>
                 {
                     BraceBody::AppExprHead
                 }
