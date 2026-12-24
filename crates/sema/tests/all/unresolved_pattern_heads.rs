@@ -39,11 +39,13 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    census_oracle_binders, census_oracle_uses, fixture_file, fixture_tree, full_bcl_env,
-    invoke_fcs_dump_census, invoke_fcs_dump_project_with_refs, parse_census_jsonl,
-    parse_fcs_uses_project, project_oracle_binders, unmodelled_project_binder_failures,
+    census_oracle_binders, census_oracle_uses, ensure_fsharp_core_dll, ensure_tier_corpus_built,
+    fixture_file, fixture_tree, full_bcl_env, invoke_fcs_dump_census,
+    invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project,
+    project_oracle_binders, unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
+use crate::unmodelled_contributor_grid::env_of;
 
 /// What FCS and the walk do at a marked binder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -851,4 +853,123 @@ fn indent(decl: &str) -> String {
         .map(|l| format!("    {l}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Names the tier corpus's assemblies put in bare scope without a source
+/// `open`: a type's static member and two module functions. No case has any of
+/// them, so FCS binds each as a variable where a pattern is one.
+const IMPLICIT_SURFACE_NAMES: [&str; 3] = ["SMoP", "GMo", "FEnMo"];
+
+/// A name nothing in scope has.
+const FREE_NAME: &str = "Zed";
+
+/// What encloses the pattern and gives its name a value: a label, and the
+/// function's parameter and first line.
+const OUTER_VALUES: [(&str, &str, &str); 4] = [
+    ("no_outer", "()", ""),
+    ("outer_let", "()", "        let NAME = 1\n"),
+    ("outer_parameter", "(NAME: int)", ""),
+    ("outer_lambda_let", "()", "        let NAME = fun () -> 1\n"),
+];
+
+/// Where a pattern that is only a name sits, with one use in its scope.
+const HEAD_SITES: [(&str, &str); 6] = [
+    ("clause", "        match 0 with\n        | NAME -> NAME\n"),
+    (
+        "guard",
+        "        match 0 with\n        | NAME when NAME = 0 -> 0\n        | _ -> 1\n",
+    ),
+    ("lambda", "        (fun NAME -> NAME) 0\n"),
+    (
+        "local_function",
+        "        let inner NAME = NAME\n        inner 0\n",
+    ),
+    (
+        "tuple_let",
+        "        let (NAME, _) = (0, 0)\n        NAME\n",
+    ),
+    (
+        "for_in",
+        "        for NAME in [ 0 ] do\n            ignore NAME\n",
+    ),
+];
+
+/// A pattern that is only a name, of a value a reference opens without a
+/// source `open`, is a variable to FCS and hides an outer value of its name,
+/// whatever encloses it and wherever the pattern sits. The walk cannot tell it
+/// from a case of that surface, so it declines the uses, and never answers
+/// with the outer value.
+#[test]
+fn a_head_named_by_an_implicit_surface_hides_the_outer_value() {
+    let (contributor, decoy) = ensure_tier_corpus_built();
+    let fixtures: Vec<&Path> = vec![contributor, decoy];
+    let names = || IMPLICIT_SURFACE_NAMES.into_iter().chain([FREE_NAME]);
+    let mut src = String::from("module Heads\n\nmodule Probe =\n");
+    let mut cells = Vec::new();
+    for name in names() {
+        for (outer, parameter, line) in OUTER_VALUES {
+            for (site, body) in HEAD_SITES {
+                let id = format!("{name}/{outer}/{site}");
+                src.push_str(&format!(
+                    "    let f{} {} =\n{}",
+                    cells.len(),
+                    parameter.replace("NAME", name),
+                    line.replace("NAME", name)
+                ));
+                let start = src.len();
+                let body = body.replace("NAME", name);
+                let binder = start + body.find(name).expect("the pattern");
+                let use_at = start + body.rfind(name).expect("the use");
+                src.push_str(&body);
+                cells.push((id, binder, use_at, name.len()));
+            }
+        }
+    }
+    let files = [("Heads.fs", src.as_str())];
+    let (_, written) = fixture_tree("implicit_surface_heads", &files);
+    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let json = invoke_fcs_dump_project_with_refs(&paths, &fixtures);
+    let fcs = parse_fcs_uses_project(&json, &written);
+    assert!(fcs[0].errors.is_empty(), "FCS rejects: {:?}", fcs[0].errors);
+    let core = ensure_fsharp_core_dll();
+    let dlls: Vec<&Path> = std::iter::once(core.as_path()).chain(fixtures).collect();
+    let env = env_of(&dlls);
+    let proj = resolve_project_files(&project(&files), &env);
+    let rf = proj.file(0);
+
+    let mut failures =
+        unmodelled_project_binder_failures("implicit_surface_heads", &proj, &written, &fcs);
+    for (id, binder, use_at, len) in cells {
+        let (binder, use_at) = (
+            range_of(binder, binder + len),
+            range_of(use_at, use_at + len),
+        );
+        let declared: Vec<TextRange> = fcs[0]
+            .uses
+            .iter()
+            .filter(|u| range_of(u.start, u.end) == use_at && !u.is_from_definition)
+            .filter_map(|u| u.decl.as_ref().map(|d| range_of(d.start, d.end)))
+            .collect();
+        if declared != [binder] {
+            failures.push(format!(
+                "{id}: FCS reads the use as {declared:?}, not {binder:?}"
+            ));
+        }
+        let ours = rf.resolution_at(use_at);
+        let agrees = match ours {
+            None | Some(Resolution::Deferred(_)) => true,
+            Some(res) => rf.resolved_def(res).is_some_and(|d| d.range == binder),
+        };
+        if !agrees {
+            failures.push(format!(
+                "{id}: FCS binds the use to the pattern, we answer {ours:?}"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
