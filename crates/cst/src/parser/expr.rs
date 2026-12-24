@@ -1567,7 +1567,15 @@ impl<'src> Parser<'src> {
     /// genuinely paren-*wrapped* operator-value (`new C((+))`) is still
     /// admitted: its head token is the outer `(`, and `at_paren_op_value` only
     /// fires on the operator-immediately-`)` shape.
+    ///
+    /// A type that ends its brace, `{ new T }` or `{ inherit T }`, has no
+    /// argument whatever follows: the filtered stream skips the swallowed `}`,
+    /// so in `f { new T } 1` it shows the `1` that is `f`'s
+    /// ([`Self::at_swallowed_seq_closer`]).
     pub(super) fn peek_starts_aftertype_arg(&self) -> bool {
+        if self.at_swallowed_seq_closer() {
+            return false;
+        }
         match self.peek() {
             Some((Ok(FilteredToken::Raw(Token::LParen)), _)) => {
                 // An active-pattern name `(|Foo|_|)` is an `identExpr: opName`,

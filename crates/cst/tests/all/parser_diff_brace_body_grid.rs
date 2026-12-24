@@ -7,9 +7,11 @@
 //! and any `)` around it, so in the filtered stream the token after `{ a` may
 //! be an `=` or `with` that belongs to an enclosing expression:
 //! `((builder { a }) = b)` is an equality whose left operand is a
-//! computation expression, not a record with a field `a`. The grid puts brace
-//! bodies of each shape into contexts where such a token follows their closer,
-//! swallowed or emitted, and FCS decides every cell.
+//! computation expression, not a record with a field `a`. Likewise the token
+//! after `{ new T` or `{ inherit T`, which is `T`'s argument where it can start
+//! one, may be an argument of the whole brace: `{ new T } 1`. The grid puts
+//! brace bodies of each shape into contexts where such a token follows their
+//! closer, swallowed or emitted, and FCS decides every cell.
 //!
 //! Each cell goes to [`grade_cell`]: a cell we wrongly reject, wrongly accept
 //! or accept with a divergent tree fails. A cell both reject is followed by a
@@ -253,6 +255,85 @@ const CONTEXTS: &[&str] = &[
     "let x =\n    (@)\n    = b\n",
 ];
 
+/// Braces that open with a constructed type, `new T` or `inherit T`, which has
+/// an argument or not: a name, a type application, one in parentheses, and one
+/// on a line of its own.
+const TYPE_SHAPES: &[&str] = &[
+    "{ new T }",
+    "{ new G<int> }",
+    "{ new (T) }",
+    "{ new T; }",
+    "{\n        new T\n    }",
+    "{ new T () }",
+    "{ new T(a) }",
+    "{ new T 1 }",
+    "{ new T with member _.M = 1 }",
+    "{ new T () as b with member _.M = 1 }",
+    "{ new T interface I }",
+    "builder { new T }",
+    "builder { new T () }",
+    "{ inherit T }",
+    "{ inherit G<int> }",
+    "{ inherit T () }",
+    "{ inherit T; A = 1 }",
+    "{ inherit T(); A = 1 }",
+];
+
+/// What follows a [`TYPE_SHAPES`] brace: every way to start the argument of a
+/// constructed type, adjacent or not, and tokens that start none.
+const AFTER_TYPE_SHAPE: &[&str] = &[
+    "",
+    " ()",
+    "()",
+    " (b)",
+    "(b)",
+    " (-b)",
+    " (+)",
+    " 1",
+    " -1",
+    " \"b\"",
+    " $\"b\"",
+    " 'b'",
+    " true",
+    " null",
+    " b",
+    " [ b ]",
+    "[b]",
+    " [| b |]",
+    " { A = 1 }",
+    " { new T }",
+    " <@ b @>",
+    " begin b end",
+    " struct (b, c)",
+    " __LINE__",
+    " typeof<int>",
+    " !b",
+    " with",
+    " as b",
+    ".M",
+    ".M 1",
+    ", b",
+    " = b",
+    " :> b",
+    " |> b",
+    "\n    b",
+    "\n    |> b",
+];
+
+/// Where a [`TYPE_SHAPES`] brace sits: what stands before it, between it and
+/// what follows it, and after that. The builder's body starts with `yield`, as
+/// one that starts with the brace is [`KNOWN_CONTEXT`]'s.
+const TYPE_CONTEXTS: &[[&str; 3]] = &[
+    ["let x = ", "", "\n"],
+    ["let x = (", ")", "\n"],
+    ["let x = (", "", ")\n"],
+    ["let x = ((", ")", ")\n"],
+    ["let x = f ", "", "\n"],
+    ["let x = f ((", "))", "\n"],
+    ["let x = [ (", ")", " ]\n"],
+    ["let x = builder { yield (", ")", " }\n"],
+];
+
 /// The context whose every cell is a known divergence: each shape is an
 /// `appExpr` other than a long identifier, directly followed by the `=`, so
 /// FCS shifts the `=` into a record field binding and reports FS0609, while we
@@ -264,4 +345,18 @@ const KNOWN_CONTEXT: &str = "let x = seq { @ = b }\n";
 fn diff_brace_body_followed_by_a_classifying_token() {
     let known: Vec<String> = cross(&[KNOWN_CONTEXT], BRACE_SHAPES).collect();
     sweep("brace-body", cross(CONTEXTS, BRACE_SHAPES), &known);
+}
+
+/// Every brace that opens with a constructed type, followed by each of
+/// [`AFTER_TYPE_SHAPE`], in each context.
+#[test]
+fn a_constructed_type_takes_no_argument_from_past_its_brace() {
+    let cells = TYPE_CONTEXTS.iter().flat_map(|[before, close, end]| {
+        TYPE_SHAPES.iter().flat_map(move |brace| {
+            AFTER_TYPE_SHAPE
+                .iter()
+                .map(move |after| format!("{before}{brace}{close}{after}{end}"))
+        })
+    });
+    sweep("constructed-type", cells, &[]);
 }
