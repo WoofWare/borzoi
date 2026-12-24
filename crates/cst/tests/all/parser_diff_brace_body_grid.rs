@@ -238,6 +238,7 @@ const CONTEXTS: &[&str] = &[
     "let x = { r with R = (@) = b }\n",
     "let x = { f (@) with R = 1 }\n",
     "let x = { (@) with R = 1 }\n",
+    "let x = { @ with R = 1 }\n",
     "let x = (@) <> b\n",
     "let x = (@) b\n",
     "let x = (@).M\n",
