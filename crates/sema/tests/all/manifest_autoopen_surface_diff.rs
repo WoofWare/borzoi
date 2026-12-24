@@ -378,7 +378,7 @@ fn bare_constructor_fallback_is_sound_over_every_bare_value_surface() {
         if plain_ident(source_name(e)) {
             names.insert(source_name(e).to_string());
         }
-        if let UnionCases::Known(cases) = &e.union_cases {
+        if let UnionCases::Known { cases, .. } = &e.union_cases {
             for case in cases.iter().filter(|c| plain_ident(&c.name)) {
                 names.insert(case.name.clone());
             }
