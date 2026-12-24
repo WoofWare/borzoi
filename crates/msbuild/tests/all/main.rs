@@ -94,6 +94,7 @@ mod startup_directory_diff;
 mod stock_root_diff;
 mod string_position_diff;
 mod taint_closure_metamorphic;
+mod target_order_diff;
 mod toolset_predefined_names_diff;
 mod toolset_seed_provenance;
 mod toolset_visual_studio_version_diff;
