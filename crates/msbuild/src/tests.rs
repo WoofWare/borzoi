@@ -6842,6 +6842,128 @@ fn undefined_read_of_toolset_initial_name_stays_conservative() {
     }
 }
 
+/// The build process writes these into its own environment before MSBuild
+/// evaluates (#1060): MSBuild's command line sets `_MSBUILDTLENABLED` to `0`
+/// or `1` (dotnet 10.0.401 reads `[0]` for this project with an empty
+/// environment), `MSBuildLoadMicrosoftTargetsReadOnly` and
+/// `MSBUILDLOADALLFILESASWRITEABLE`, and the `dotnet` CLI the others. So an
+/// undefined read is not
+/// exactly empty, an inherited value is not the build's, and a self-default
+/// write does not take the absence for a fact. A project's own write still
+/// commits.
+#[test]
+fn names_the_build_process_sets_in_its_environment_are_never_committed() {
+    for name in [
+        "_MSBUILDTLENABLED",
+        "_msbuildtlenabled",
+        "MSBuildLoadMicrosoftTargetsReadOnly",
+        "MSBUILDLOADALLFILESASWRITEABLE",
+        "MSBUILDUSESERVER",
+        "MSBUILDFAILONDRIVEENUMERATINGWILDCARD",
+        "DOTNET_HOST_PATH",
+        "DOTNET_CLI_TELEMETRY_SESSIONID",
+        "DOTNET_NUGET_SIGNATURE_VERIFICATION",
+        "DOTNET_PERFLOG_DIR",
+    ] {
+        let read = format!(
+            r#"<Project>
+  <PropertyGroup>
+    <R>[$({name})]</R>
+  </PropertyGroup>
+</Project>"#
+        );
+        let empty = parse(&read);
+        assert!(
+            empty.diagnostics.iter().any(|d| matches!(
+                &d.kind,
+                DiagnosticKind::UndefinedProperty { name: n } if n == name
+            )),
+            "{name}: an undefined read is not exactly empty: {:?}",
+            empty.diagnostics
+        );
+        assert!(
+            !empty.property(name).is_exact(),
+            "{name}: {:?}",
+            empty.property(name)
+        );
+        assert!(
+            !empty.property("R").is_exact(),
+            "{name}: {:?}",
+            empty.property("R")
+        );
+        assert!(
+            matches!(
+                empty.property(name),
+                crate::PropertyRead::UnsetInexact(
+                    crate::InexactUnset::Environment | crate::InexactUnset::Toolset
+                )
+            ),
+            "{name}: the environment or the toolset defines it: {:?}",
+            empty.property(name)
+        );
+        let defaulted = parse(&format!(
+            r#"<Project>
+  <PropertyGroup>
+    <{name} Condition="'$({name})' == ''">x</{name}>
+  </PropertyGroup>
+</Project>"#
+        ));
+        assert!(
+            !defaulted.property(name).is_exact(),
+            "{name}: the self-default took the absence for a fact: {:?}",
+            defaulted.property(name)
+        );
+        // The read probe asks the walk's own reader, which must agree.
+        let (probed, reads) = crate::test_support::parse_fsproj_reads(
+            &crate::ProjectFile::buffer(Path::new("/repo/proj/Demo.fsproj"), read.as_str())
+                .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            &crate::test_support::ReadProbe {
+                properties: vec![name.to_string()],
+                ..Default::default()
+            },
+        )
+        .expect("well-formed XML parses");
+        assert_eq!(
+            reads.properties.get(name),
+            Some(&probed.property(name)),
+            "{name}: the read probe and the published read disagree"
+        );
+
+        let environment: HashMap<String, String> =
+            [(name.to_string(), "1".to_string())].into_iter().collect();
+        let inherited = parse_with_environment(&read, &environment);
+        assert!(
+            !inherited.property(name).is_exact(),
+            "{name}: the inherited value is not the build's: {:?}",
+            inherited.property(name)
+        );
+        assert!(
+            !inherited.property("R").is_exact(),
+            "{name}: {:?}",
+            inherited.property("R")
+        );
+
+        let written = parse(&format!(
+            r#"<Project>
+  <PropertyGroup>
+    <{name}>own</{name}>
+    <R>[$({name})]</R>
+  </PropertyGroup>
+</Project>"#
+        ));
+        assert_eq!(
+            written.property("R"),
+            crate::PropertyRead::Value("[own]".to_string()),
+            "{name}: the project's own write wins"
+        );
+    }
+}
+
 #[test]
 fn msbuild_is_restoring_reads_exactly_empty_at_build_time() {
     // Probed: `[$(MSBuildIsRestoring)]` is empty on the build /
