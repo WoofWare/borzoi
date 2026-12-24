@@ -1,5 +1,5 @@
-//! Panic-freedom under layout damage: break a corpus file's line before one
-//! of its tokens and reparse.
+//! Panic-freedom under layout damage: break a source's line before one of its
+//! tokens and reparse.
 //!
 //! `bump_into` refuses to stamp a real token's kind onto a layout virtual
 //! (debug builds panic), and the class of production that does so is one that
@@ -8,11 +8,13 @@
 //! come from line breaks: a token pushed to column 0 is offside of nearly
 //! every context, so LexFilter closes blocks or separates statements right
 //! before it. The token-soup sweeps (`parser_panic_sweep`) reach that state
-//! only by chance; real files put every production in front of it.
+//! only by chance; real F# puts every production in front of it. Two sweeps
+//! supply that F#.
 //!
-//! So: for every corpus file, at [`POSITIONS_PER_FILE`] token starts drawn
-//! evenly through it, break the line there — the token landing at column 0,
-//! column 1, or one column past its own line's indentation ([`line_breaks`]:
+//! **Corpus files, sparsely.** For every corpus file, at
+//! [`POSITIONS_PER_FILE`] token starts drawn evenly through it, break the line
+//! there — the token landing at column 0, column 1, or one column past its own
+//! line's indentation ([`line_breaks`]:
 //! offside of nearly everything, of all but the outermost context, or of only
 //! the innermost ones) — and parse at the oldest and the newest
 //! language versions (the offside rules differ across them). No parse may
@@ -20,23 +22,39 @@
 //! first witness: the file, the byte offset of the inserted newline, and the
 //! version.
 //!
-//! `#[ignore]`d: it walks the pinned corpus (`BORZOI_CORPUS`, set under
-//! `nix develop`). Run it with `--profile gate`, which keeps the debug
-//! assertions it exists to trip: about a minute and a half, against ten in the
-//! unoptimised dev profile.
+//! **Snippets, densely.** A corpus file has thousands of token gaps, so the
+//! sweep above misses a production that breaks at only one of its own. The
+//! crate's own tests spell nearly every construct in a line or two, which is
+//! short enough to damage at *every* gap: for each string literal of
+//! [`SNIPPET_DIRS`] of up to [`MAX_SNIPPET_LEN`] bytes, before each token,
+//! insert each of [`GAP_FILLS`] and parse at every one of
+//! [`snippet_settings`]. The literals are read out of the sources with rustc's
+//! lexer when the sweep runs, so a new test's sources are swept without being
+//! listed anywhere. They include the tests' assertion messages, which are as
+//! fair an input as any: no text may panic the parser. What the snippets must
+//! not do is quietly stop covering a construct, so
+//! [`the_snippets_hold_every_syntax_kind`] requires each [`SyntaxKind`] the
+//! parser emits to be in the tree of one of them.
+//!
+//! `#[ignore]`d: the first walks the pinned corpus (`BORZOI_CORPUS`, set under
+//! `nix develop`), and the second is millions of parses. Run them with
+//! `--profile gate`, which keeps the debug assertions they exist to trip.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use borzoi_cst::language_version::LanguageVersion;
-use borzoi_cst::lexer::lex;
+use borzoi_cst::lexer::{Token, lex};
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
+use borzoi_cst::syntax::SyntaxKind;
 use borzoi_oracle_harness::panic_silence::take_silenced_panic;
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
 use crate::common::{
-    catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, read_corpus_source,
+    catch_unwind_silent, collect_fsharp_corpus_files, corpus_root, par_map, read_corpus_source,
 };
+use crate::parser_panic_sweep::{Census, assert_no_failures, probe_at};
 
 /// Newline insertion points per file, spread evenly over its tokens.
 const POSITIONS_PER_FILE: usize = 8;
@@ -187,4 +205,184 @@ fn a_line_break_before_any_token_parses_without_panicking() {
         files.len(),
         report.join("\n")
     );
+}
+
+/// Where the snippets are written, from the crate's directory: the string
+/// literals of every `.rs` file at any depth.
+const SNIPPET_DIRS: [&str; 2] = ["tests/all", "src/parser/tests"];
+
+/// The longest literal, in bytes, taken as a snippet: the parses a snippet
+/// costs grow with its gaps and each parse with its length, and nearly all of
+/// the literals are shorter than this.
+const MAX_SNIPPET_LEN: usize = 160;
+
+/// What is inserted before a token: a line break to a column on each side of
+/// those a short snippet's contexts open, a closer LexFilter may swallow, and
+/// trivia the raw lookaheads must see through.
+const GAP_FILLS: [&str; 8] = [
+    "\n",
+    "\n ",
+    "\n   ",
+    "\n     ",
+    "\n         ",
+    " ) ",
+    " } ",
+    " (* c *) ",
+];
+
+/// Every setting a damaged snippet is parsed at: both file kinds, at the ends
+/// of the version range and at F# 6, where the offside rules change between
+/// them.
+fn snippet_settings() -> impl Iterator<Item = (FileKind, LanguageVersion)> {
+    [FileKind::Impl, FileKind::Sig]
+        .into_iter()
+        .flat_map(|kind| {
+            [
+                LanguageVersion::MIN,
+                LanguageVersion::V6_0,
+                LanguageVersion::MAX,
+            ]
+            .map(|lang| (kind, lang))
+        })
+}
+
+/// Whether `group` is the `[doc = "…"]` that a doc comment is lexed as.
+fn is_doc_attribute(group: &Group) -> bool {
+    let mut tokens = group.stream().into_iter();
+    group.delimiter() == Delimiter::Bracket
+        && matches!(tokens.next(), Some(TokenTree::Ident(name)) if name == "doc")
+        && matches!(tokens.next(), Some(TokenTree::Punct(equals)) if equals.as_char() == '=')
+}
+
+/// The values of the string literals in `tokens`, at any depth of nesting, and
+/// so inside macro calls too, but not the text of doc comments.
+fn string_literals(tokens: TokenStream, out: &mut BTreeSet<String>) {
+    for token in tokens {
+        match token {
+            TokenTree::Group(group) if is_doc_attribute(&group) => {}
+            TokenTree::Group(group) => string_literals(group.stream(), out),
+            TokenTree::Literal(literal) => {
+                if let syn::Lit::Str(string) = syn::Lit::new(literal) {
+                    out.insert(string.value());
+                }
+            }
+            TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+        }
+    }
+}
+
+/// Every distinct snippet in [`SNIPPET_DIRS`].
+fn snippets() -> Vec<String> {
+    fn visit(dir: &Path, out: &mut BTreeSet<String>) {
+        let entries =
+            std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("read a directory entry").path();
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                let tokens = text
+                    .parse()
+                    .unwrap_or_else(|e| panic!("{} does not lex: {e}", path.display()));
+                string_literals(tokens, out);
+            }
+        }
+    }
+    let mut literals = BTreeSet::new();
+    for dir in SNIPPET_DIRS {
+        visit(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join(dir),
+            &mut literals,
+        );
+    }
+    literals.retain(|literal| literal.len() <= MAX_SNIPPET_LEN);
+    literals.into_iter().collect()
+}
+
+/// The start of every token of `src` past its first byte. Whitespace is not a
+/// token here: a gap filled before it differs from one filled after it only in
+/// what trails the line or leads the token.
+fn gaps(src: &str) -> Vec<usize> {
+    lex(src)
+        .filter(|(token, _)| !matches!(token, Ok(Token::Whitespace | Token::Newline)))
+        .map(|(_, span)| span.start)
+        .filter(|&start| start > 0)
+        .collect()
+}
+
+#[test]
+fn string_literals_are_read_as_rust_reads_them() {
+    let source = r##"
+        /// A doc comment with a "quoted" word.
+        #[ignore = "an attribute"]
+        fn f() {
+            // "a comment"
+            check("escaped \"quote\"\n", 'c', b"bytes", 1);
+            nested!([(r#"raw "quote"\n"#, "continued \
+                over a line")]);
+            check(doc, "beside a name");
+            check([doc, "in an array"]);
+        }
+    "##;
+    let mut found = BTreeSet::new();
+    string_literals(source.parse().expect("lexes"), &mut found);
+    let expected = [
+        "an attribute",
+        "beside a name",
+        "continued over a line",
+        "escaped \"quote\"\n",
+        "in an array",
+        "raw \"quote\"\\n",
+    ];
+    assert_eq!(found, expected.map(str::to_string).into());
+}
+
+#[test]
+#[ignore = "parses every snippet; run with `--profile gate`"]
+fn the_snippets_hold_every_syntax_kind() {
+    let snippets = snippets();
+    let symbols = HashSet::new();
+    let mut held = BTreeSet::new();
+    for snippet in &snippets {
+        for (file_kind, lang) in snippet_settings() {
+            let options = ParseOptions {
+                file_kind,
+                symbols: &symbols,
+                lang,
+            };
+            let root = parse_with_options(snippet, options).root;
+            held.extend(root.descendants_with_tokens().map(|e| e.kind()));
+        }
+    }
+    let missing: Vec<SyntaxKind> = (0..)
+        .map_while(SyntaxKind::from_raw)
+        .filter(|kind| !held.contains(kind))
+        .collect();
+    // Reserved in the enum; no production emits it.
+    assert_eq!(missing, [SyntaxKind::WITH_GLOBAL_CONSTRAINTS_TYPE]);
+}
+
+#[test]
+#[ignore = "millions of parses; run with `--profile gate`"]
+fn damage_at_every_gap_of_a_snippet_parses_without_panicking() {
+    let snippets = snippets();
+    let censuses = par_map(snippets.len(), |i| {
+        let snippet = &snippets[i];
+        let mut census = Census::default();
+        for gap in gaps(snippet) {
+            let (before, after) = snippet.split_at(gap);
+            for fill in GAP_FILLS {
+                let damaged = format!("{before}{fill}{after}");
+                probe_at(&damaged, snippet_settings(), &mut census);
+            }
+        }
+        census
+    });
+    let mut census = Census::default();
+    for one in censuses {
+        census.absorb(one);
+    }
+    assert_no_failures("snippet gaps", &census);
 }
