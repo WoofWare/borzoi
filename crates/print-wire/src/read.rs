@@ -212,6 +212,9 @@ impl std::error::Error for ReadError {}
 
 /// The tree `bytes` hold.
 ///
+/// Call it on a stack of [`STACK_BYTES`](crate::STACK_BYTES): on a smaller one,
+/// bytes that nest deep enough overflow it and abort the process.
+///
 /// # Errors
 ///
 /// If `bytes` are no wire of a tree: the reason, and the value it is of.

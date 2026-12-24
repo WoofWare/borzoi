@@ -1,8 +1,9 @@
 //! Writing a tree, in the order `docs/print-wire.md` gives.
 //!
-//! Each function writes one type of the schema. It takes the value apart by
-//! naming every field and matches every variant, so a tree form with no place on
-//! the wire does not compile.
+//! Each function writes one type of the schema. It matches every variant, and
+//! names every field that is public, so a tree form with no place on the wire
+//! does not compile. A type whose fields are private is read through its
+//! accessors here; what its constructor comes to take, the reader must pass.
 
 use borzoi_print::names::{EntityPath, Ident, LongIdent, ValueName};
 use borzoi_print::tree::{
@@ -30,6 +31,9 @@ impl std::fmt::Display for TooDeep {
 impl std::error::Error for TooDeep {}
 
 /// `file` as bytes that [`read()`](crate::read()) reads back as `file`.
+///
+/// A tree of [`MAX_DEPTH`] levels needs a stack of
+/// [`STACK_BYTES`](crate::STACK_BYTES), as any walk over it does.
 ///
 /// # Errors
 ///

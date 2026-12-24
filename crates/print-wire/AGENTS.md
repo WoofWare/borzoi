@@ -15,12 +15,13 @@ its shape.
   for byte, so a wire can be compared and hashed for its tree.
 - **Any bytes are answered**: nesting is bounded (`MAX_DEPTH`, on a stack of
   `STACK_BYTES`), and nothing is allocated for a length before its elements are
-  read. A `match` in a type that holds itself reads each arm in a frame of its
+  read. Both functions need that stack from their caller. What the tree's
+  constructors cost is theirs (#1986 has the ones out of proportion). A `match` in a type that holds itself reads each arm in a frame of its
   own (`Reader::arm`), or an unoptimised build's stack for a level is the sum of
   the arms'.
 - **The document is the authority, and it is not promised.** `SCHEMA` is a
-  digest of its grammar, so every change to the grammar is another schema and no
-  older one is read. When the format is promised (#1742), that rule changes
+  digest of its table of values and its grammar, so every change to either is
+  another schema and no older one is read. When the format is promised (#1742), that rule changes
   first.
 
 ## Changing the format
@@ -36,8 +37,9 @@ They are in `borzoi-cst`'s test binary, `print_roundtrip::wire`, beside the
 generator over the whole tree that they need. None of them asks FCS anything.
 This crate has none of its own, and CI's job for `cst` runs them.
 `schema.rs` there reads the grammar out of the document and encodes, decodes and
-draws from it with no type of this crate, so the document cannot drift from the
-code. `mod.rs` states the properties.
+draws from it with no type of this crate, so the grammar cannot drift from the
+code. The table of values is prose and is written out again there, so a change to
+a row fails only the digest. `mod.rs` states the properties.
 
 ```sh
 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::wire::
