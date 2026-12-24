@@ -1320,14 +1320,14 @@ fn copied<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
 
 /// What an annotation annotates, `e` in `e : t`.
 ///
-/// One in parentheses is refused where it is a name or an operator's value,
-/// which the printer writes bare: F#'s checker finds the name of `nameof (x :
+/// One in parentheses is refused where it is a name, an operator's value, or a
+/// type application or a member of one, which the printer writes bare: F#'s checker finds the name of `nameof (x :
 /// t)` and none in `nameof ((x) : t)`, and the parse is all the oracle sees of
 /// that. The parentheses `( * )` is spelled with ([`is_star`]) are not such.
 fn annotated<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     let read = expr(e)?;
     if matches!(e, NormalisedExpr::Paren(inner) if !is_star(inner))
-        && matches!(read, Expr::Name(_) | Expr::OpValue(_))
+        && (matches!(read, Expr::Name(_) | Expr::OpValue(_)) || read.starts_with_type_app())
     {
         return decline("expr: annotation of a parenthesised name");
     }

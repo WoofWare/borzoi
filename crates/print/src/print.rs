@@ -692,28 +692,46 @@ impl Printer {
         }
     }
 
-    /// What an annotation annotates. A name or an operator's value is bare:
-    /// F#'s checker looks for the name `nameof (x : t)` gives through
-    /// parentheses only until it meets the annotation, so `nameof ((x) : t)`
-    /// has none. Each is atomic, an operator's value in its own parentheses.
+    /// What an annotation annotates. A name, an operator's value, a type
+    /// application or a member of one is bare: F#'s checker looks for the name
+    /// `nameof (x : t)` gives through parentheses only until it meets the
+    /// annotation, so `nameof ((x) : t)` has none. Each is atomic, an
+    /// operator's value in its own parentheses.
     fn annotated<V: Version>(&mut self, e: &Expr<V>) {
         match e {
             Expr::Name(_) | Expr::OpValue(_) => self.expr_bare(e),
+            _ if e.starts_with_type_app() => self.expr_bare(e),
             _ => self.expr(e),
         }
     }
 
     /// `(e).name`. A type application, and a member of one, is bare: in
     /// parentheses it is a value, and `C<(int)>` may be a type, whose member
-    /// this is, or `C<(int)>.A` one nested in it.
+    /// this is, or `C<(int)>.A` one nested in it. Which it is is by the root of
+    /// the whole chain `((r).a).b`, so the chain is written in one go.
     fn member_of<V: Version>(&mut self, e: &Expr<V>, name: &Ident) {
-        if e.starts_with_type_app() {
-            self.expr_bare(e);
-        } else {
-            self.expr(e);
+        let mut root = e;
+        let mut names = vec![name];
+        while let Expr::FieldGet { expr, field } = root {
+            root = expr;
+            names.push(field);
         }
-        self.out.push('.');
-        self.ident(name);
+        let bare = matches!(root, Expr::TypeApp { .. });
+        if bare {
+            self.expr_bare(root);
+        } else {
+            for _ in 1..names.len() {
+                self.out.push('(');
+            }
+            self.expr(root);
+        }
+        for (i, name) in names.into_iter().rev().enumerate() {
+            if i > 0 && !bare {
+                self.out.push(')');
+            }
+            self.out.push('.');
+            self.ident(name);
+        }
     }
 
     /// A type argument of an expression. A variable is bare: F# takes `'T` in

@@ -18,7 +18,8 @@
 //! version.
 
 use borzoi_print::version::{
-    DefaultVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
+    DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
+    V11_0, Version,
 };
 
 use super::head::Reading::{Declined, Kept};
@@ -159,8 +160,12 @@ const DECLARATIONS: &str = "\
 [<Measure>] type kg
 type TypeAttribute (t : System.Type) =
     inherit System.Attribute ()
+type R = { A : int; B : int }
+type Builder () =
+    member this.Return x = x
 type C<'T> () =
     static member S = 1
+    static member R = { A = 1; B = 2 }
     static member Sl : 'T list = []
     static member F (x : 'T) = x
     static member F (x : 'T, y : int) = \"\"
@@ -186,6 +191,7 @@ module M =
     let e<'T> : 'T list = []
     let h<'T, 'U> (x : 'T) (y : 'U) = x
     let u<'T> () = Unchecked.defaultof<'T>
+    let b<'T> = Builder ()
 ";
 
 /// Each a file's declarations after [`DECLARATIONS`].
@@ -232,6 +238,9 @@ const USES: &[&str] = &[
     "let v = U<int>.Case 1\n",
     "let v = U<int>.Empty\n",
     "let v = List.map U<int>.Case [ 1 ]\n",
+    "let v = { C<int>.R with A = 3 }\n",
+    "let v = M.b<int> { return 1 }\n",
+    "let v = (M.f<int> : int -> int)\n",
     "let v = typeof<int>\n",
     "let v = typeof<int>.Name\n",
     "let v = string typeof<int>\n",
@@ -248,14 +257,37 @@ const USES: &[&str] = &[
      .ManagedToUnmanagedIn.BufferSize\n",
 ];
 
-/// Uses only later versions have.
+/// `nameof` of an annotated type application, or of a member of one, whose name
+/// F# finds only where the annotation is straight on it.
+const USES_FROM_5: &[&str] = &[
+    "let v = nameof M.f<int>\n",
+    "let v = nameof (M.f<int> : int -> int)\n",
+    "let v = nameof (C<int>.S : int)\n",
+    "let v = nameof (M.e<int>.Length : int)\n",
+    "let v = nameof (C<int>.G<string> : string -> string)\n",
+    "let v (c : C<int>) = nameof (c.M<string> : string -> string)\n",
+];
+
+/// `nameof` of a type variable.
 const USES_FROM_6: &[&str] = &["let v (x : 'a) = nameof<'a>\n"];
+
+/// Each use the language has at `lang`.
+fn uses_at(lang: LanguageVersion) -> Vec<&'static str> {
+    [
+        (LanguageVersion::V4_6, USES),
+        (LanguageVersion::V5_0, USES_FROM_5),
+        (LanguageVersion::V6_0, USES_FROM_6),
+    ]
+    .into_iter()
+    .filter(|(from, _)| lang >= *from)
+    .flat_map(|(_, uses)| uses.iter().copied())
+    .collect()
+}
 
 /// Each of [`USES`]' printings checks as the use does.
 #[test]
 fn a_use_checks_as_its_printing() {
-    let uses: Vec<&str> = USES.iter().chain(USES_FROM_6).copied().collect();
-    uses_check_as_their_printings(DECLARATIONS, &uses);
+    uses_check_as_their_printings(DECLARATIONS, &uses_at(DefaultVersion::LANGUAGE));
 }
 
 /// A type application in parentheses that F# reads as a value is none the tree
@@ -264,6 +296,7 @@ fn a_use_checks_as_its_printing() {
 fn what_is_not_as_printed_is_declined() {
     const HEAD: &str = "expr: application of a parenthesised name";
     const RECEIVER: &str = "expr: member of a parenthesised type application";
+    const ANNOTATED: &str = "expr: annotation of a parenthesised name";
     const RENAMES: &str = "module: an attribute that may rename what it marks";
     let texts = [
         ("let v (c : C<int>) = (c.M<int>) 1\n", HEAD),
@@ -273,6 +306,8 @@ fn what_is_not_as_printed_is_declined() {
         ("let v = (C<int>.G<int>).ToString ()\n", RECEIVER),
         ("let v = (C<int>.Sl).Length\n", RECEIVER),
         ("let v = (M.e<int>).Length\n", RECEIVER),
+        ("let v = ((M.f<int>) : int -> int)\n", ANNOTATED),
+        ("let v = ((M.e<int>.Length) : int)\n", ANNOTATED),
         // An attribute whose argument the tree cannot read may be a
         // `CompiledName` (#1435).
         ("[<Type(typeof<int>)>]\nlet v = 1\n", RENAMES),
@@ -286,17 +321,15 @@ fn what_is_not_as_printed_is_declined() {
 }
 
 /// At `V`, FCS's checker accepts the plainest of each spelling [`APPLIED`]
-/// keeps, where it does at the default version, each of [`USES`], and every
-/// one's printing.
+/// keeps, where it does at the default version, each of [`uses_at`]' uses, and
+/// every one's printing.
 fn applied_at<V: Version>() {
     let mut files: Vec<(&str, String)> = plain_with(&APPLIED)
         .iter()
         .map(|text| ("", values_of(&[text])))
         .collect();
-    files.extend(USES.iter().map(|u| (DECLARATIONS, (*u).to_owned())));
-    if V::LANGUAGE >= V6_0::LANGUAGE {
-        files.extend(USES_FROM_6.iter().map(|u| (DECLARATIONS, (*u).to_owned())));
-    }
+    let uses = uses_at(V::LANGUAGE).into_iter();
+    files.extend(uses.map(|u| (DECLARATIONS, u.to_owned())));
     accepted_at::<V>(&files);
 }
 

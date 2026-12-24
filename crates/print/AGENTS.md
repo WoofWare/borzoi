@@ -85,10 +85,14 @@ over members that differ by whether it is read as one.
 A type application (`tree::Expr::TypeApp`), and a member of one, is bare before an
 argument or a member, where in parentheses it is a value: `(C<int>).S` reads no
 static member of `C<int>`, and `(c.M<int>) 1` calls another thing than `c.M<int>
-1`. A type variable it is given is bare too, as F# refuses `nameof<('T)>`.
+1`. It is bare before an annotation too, as a name is, for `nameof (f<int> : t)`.
+A type variable it is given is bare, as F# refuses `nameof<('T)>`.
 `print_roundtrip::type_app` holds it to FCS as `index` holds a get, by a grid of
 spellings and a list of uses, and both read a use's declarations apart from it, as
 the tree need not hold them.
+A path that starts with `global` lowers to one that starts with a name quoted as
+``` ``global`` ```, here as in every other form that holds a path, and #1562 owns
+that.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

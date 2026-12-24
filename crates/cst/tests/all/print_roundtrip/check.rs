@@ -124,17 +124,15 @@ pub fn check_errors<V: Version>(
 
 /// The errors FCS reports at `lang` in each of `texts`, in order:
 /// [`check_errors`] for text that is no tree's printing. Each is an anonymous
-/// module's declarations, checked as a tree's printing is. The errors of one
-/// FCS's parser rejects are the parser's, and it is checked with no other: FCS
-/// may recover from an unclosed bracket by dropping what follows it, and would
-/// report nothing of the texts there.
+/// module's declarations, checked as a tree's printing is. Each is parsed on
+/// its own first. The errors of one FCS's parser rejects are the parser's, and
+/// it is checked with no other: FCS may recover from an unclosed bracket by
+/// dropping what follows it, and may read the texts between two unclosed quotes
+/// as one string, and would report nothing of the texts there.
 pub fn check_text_errors(texts: &[String], lang: LanguageVersion) -> Vec<Vec<(i64, String)>> {
     let chunks: Vec<&[String]> = texts.chunks(CHECK_CHUNK).collect();
     par_map(chunks.len(), |n| {
         let all: Vec<&String> = chunks[n].iter().collect();
-        if parse_errors(&after_prelude(&all).0, lang).is_empty() {
-            return errors_of_parsed(&all, lang);
-        }
         let mut errors: Vec<Vec<(i64, String)>> =
             all.iter().map(|text| parse_errors(text, lang)).collect();
         let parsed: Vec<usize> = (0..all.len()).filter(|&i| errors[i].is_empty()).collect();
@@ -232,22 +230,35 @@ fn errors_of_parsed(texts: &[&String], lang: LanguageVersion) -> Vec<Vec<(i64, S
 }
 
 /// An ill-typed text is reported whatever its neighbours: one whose brackets do
-/// not close hides none of them.
+/// not close hides none of them, nor do two that hold the ends of one string or
+/// comment, whose modules parse together.
 #[test]
 fn an_unparsed_text_hides_no_other_texts_errors() {
     let ill = "let v () = (1 + \"a\")\n".to_owned();
     let unclosed = ["(", "((", "[", "[|", "{", "(g ", "\"", "(* ", "<@ "];
-    let texts: Vec<String> = unclosed
-        .iter()
-        .flat_map(|open| [format!("let v () = {open}1\n"), ill.clone()])
-        .collect();
-    let errors = check_text_errors(&texts, LanguageVersion::V11_0);
-    let silent: Vec<&String> = texts
-        .iter()
-        .zip(&errors)
-        .filter_map(|(text, errors)| errors.is_empty().then_some(text))
-        .collect();
-    assert!(silent.is_empty(), "FCS reports nothing of: {silent:#?}");
+    let mut files: Vec<Vec<String>> = vec![
+        unclosed
+            .iter()
+            .flat_map(|open| [format!("let v () = {open}1\n"), ill.clone()])
+            .collect(),
+    ];
+    let ends = [("\"", "\""), ("\"\"\"", "\"\"\""), ("1 (*", "*) 1")];
+    files.extend(ends.iter().map(|(open, close)| {
+        vec![
+            format!("let v () = {open}\n"),
+            ill.clone(),
+            format!("let v () = {close}\n"),
+        ]
+    }));
+    for texts in files {
+        let errors = check_text_errors(&texts, LanguageVersion::V11_0);
+        let silent: Vec<&String> = texts
+            .iter()
+            .zip(&errors)
+            .filter_map(|(text, errors)| errors.is_empty().then_some(text))
+            .collect();
+        assert!(silent.is_empty(), "FCS reports nothing of: {silent:#?}");
+    }
 }
 
 /// `failures`, grouped by error, with a few printed examples each.
