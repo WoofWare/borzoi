@@ -244,6 +244,11 @@ enum AltRuntime {
     /// That one, beside a higher patch whose `.deps.json` is a directory, which
     /// the host chooses.
     NamedBesideABrokenOne,
+    /// That one, beside a higher patch whose `.deps.json` cannot be read, which
+    /// the host chooses.
+    NamedBesideAnUnreadableOne,
+    /// That one, built for another architecture than the launcher's.
+    NamedForAnotherMachine,
     /// That one, in a directory that can be searched and not listed.
     NamedUnlisted,
     /// No `shared` at all.
@@ -259,10 +264,12 @@ enum AltRuntime {
     NewerMajor,
 }
 
-const ALT_RUNTIMES: [AltRuntime; 10] = [
+const ALT_RUNTIMES: [AltRuntime; 12] = [
     AltRuntime::Named,
     AltRuntime::NamedBesideAHollowOne,
     AltRuntime::NamedBesideABrokenOne,
+    AltRuntime::NamedBesideAnUnreadableOne,
+    AltRuntime::NamedForAnotherMachine,
     AltRuntime::NamedUnlisted,
     AltRuntime::Absent,
     AltRuntime::Hollow,
@@ -280,12 +287,17 @@ impl AltRuntime {
     }
 
     /// The version the host chooses to run the pick on, no variable that
-    /// steers its choice set. Held to its trace. It starts the SDK on each but
-    /// [`AltRuntime::NamedBesideABrokenOne`]'s, having no file there to read.
+    /// steers its choice set. Held to its trace. It cannot start the SDK on a
+    /// version whose `.deps.json` it cannot read or whose library is not of its
+    /// architecture.
     fn chosen(self) -> Option<&'static str> {
         match self {
-            AltRuntime::Named | AltRuntime::NamedBesideAHollowOne => Some(RUNTIME),
-            AltRuntime::NamedBesideABrokenOne | AltRuntime::NewerPatch => Some("10.0.6"),
+            AltRuntime::Named
+            | AltRuntime::NamedBesideAHollowOne
+            | AltRuntime::NamedForAnotherMachine => Some(RUNTIME),
+            AltRuntime::NamedBesideABrokenOne
+            | AltRuntime::NamedBesideAnUnreadableOne
+            | AltRuntime::NewerPatch => Some("10.0.6"),
             AltRuntime::NewerMinor => Some("10.1.0"),
             AltRuntime::NamedUnlisted
             | AltRuntime::Absent
@@ -469,6 +481,24 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
             .prop_map(Change::AltRuntime)
             .boxed(),
     }
+}
+
+/// Rewrite the header of the library at `path`, of this machine's architecture,
+/// to say arm64 where it says x64, and x64 where it says arm64.
+fn for_another_machine(path: &Path) {
+    let mut bytes = host_fs::read(path).unwrap();
+    // Mach-O's `cputype`, or ELF's `e_machine`, little-endian in both.
+    let (at, x64, arm64) = if cfg!(target_os = "macos") {
+        (4, 0x07, 0x0c)
+    } else {
+        (18, 0x3e, 0xb7)
+    };
+    bytes[at] = match bytes[at] {
+        byte if byte == x64 => arm64,
+        byte if byte == arm64 => x64,
+        other => panic!("{}: neither x64 nor arm64: {other:#x}", path.display()),
+    };
+    std::fs::write(path, bytes).unwrap();
 }
 
 /// One layout's scratch tree.
@@ -689,12 +719,12 @@ impl Tree {
             let holds =
                 |runtime: &str| borzoi_msbuild::test_support::install_runtime(&alt, runtime);
             let hollow = |runtime: &str| std::fs::create_dir_all(runtimes.join(runtime)).unwrap();
-            let mode = |mode| {
+            let mode = |path: &Path, mode| {
                 use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&runtimes, std::fs::Permissions::from_mode(mode)).unwrap()
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
             };
             if host_fs::symlink_metadata(&runtimes).is_ok() {
-                mode(0o755);
+                mode(&runtimes, 0o755);
             }
             remove(&alt.join("shared"));
             match value {
@@ -707,9 +737,19 @@ impl Tree {
                     holds(RUNTIME);
                     hollow("10.0.6/Microsoft.NETCore.App.deps.json");
                 }
+                AltRuntime::NamedBesideAnUnreadableOne => {
+                    holds(RUNTIME);
+                    holds("10.0.6");
+                    mode(&runtimes.join("10.0.6/Microsoft.NETCore.App.deps.json"), 0);
+                }
+                AltRuntime::NamedForAnotherMachine => {
+                    holds(RUNTIME);
+                    let library = format!("libhostpolicy.{}", std::env::consts::DLL_EXTENSION);
+                    for_another_machine(&runtimes.join(RUNTIME).join(library));
+                }
                 AltRuntime::NamedUnlisted => {
                     holds(RUNTIME);
-                    mode(0o111);
+                    mode(&runtimes, 0o111);
                 }
                 AltRuntime::Absent => {}
                 AltRuntime::Hollow => hollow(RUNTIME),
@@ -1101,11 +1141,13 @@ fn chosen_in(alt: &Path, version: Option<&str>) -> Option<PathBuf> {
 }
 
 /// A pick in `alt`, whose runtime is there, declines while the environment sets
-/// a variable that steers the host's choice of runtime, and commits where it
-/// sets it empty, as the host takes that for unset. The host's trace says why:
-/// under two of the values it chooses no runtime. Under the others it chooses
-/// the one there, and a build runs that discovery declines. A pick in the
-/// install itself commits whatever they are.
+/// a variable that can put a build on another runtime, and commits where it
+/// sets it empty, as the host takes that for unset. The host's trace says which
+/// it chooses for the SDK itself: none under two of the values, and the one
+/// there under the others, where a build may run that discovery declines
+/// (`DOTNET_CLI_RUN_MSBUILD_OUTOFPROC` moves only the build's own process:
+/// `sdk_paths_restore_launcher_e2e`). A pick in the install itself commits
+/// whatever they are.
 #[test]
 fn a_pick_in_alt_declines_while_the_environment_steers_the_runtime() {
     let asker = HostfxrAsker::new(helper().to_path_buf());
@@ -1119,6 +1161,8 @@ fn a_pick_in_alt_declines_while_the_environment_steers_the_runtime() {
         ("DOTNET_ROLL_FORWARD", "LatestMajor", here),
         ("DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX", "0", here),
         ("DOTNET_ROLL_FORWARD_TO_PRERELEASE", "1", here),
+        ("DOTNET_CLI_RUN_MSBUILD_OUTOFPROC", "1", here),
+        ("DOTNET_CLI_RUN_MSBUILD_OUTOFPROC", "", here),
         ("DOTNET_DISABLE_RUNTIME_VERSIONS", "", here),
         ("DOTNET_ROLL_FORWARD", "", here),
         ("DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX", "", here),

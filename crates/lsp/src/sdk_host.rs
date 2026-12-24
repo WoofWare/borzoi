@@ -111,6 +111,14 @@ pub const HOSTFXR_LIBRARY: &str = if cfg!(target_os = "macos") {
     "libhostfxr.so"
 };
 
+/// The file name on this platform of the library the host loads from a runtime
+/// to run anything on it.
+pub(crate) const HOSTPOLICY_LIBRARY: &str = if cfg!(target_os = "macos") {
+    "libhostpolicy.dylib"
+} else {
+    "libhostpolicy.so"
+};
+
 /// Call `library`'s `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` in the
 /// helper at `helper`, and return what it handed back ([`HostfxrAnswer`]);
 /// or why not.

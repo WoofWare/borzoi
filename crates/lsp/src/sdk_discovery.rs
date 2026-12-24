@@ -70,9 +70,9 @@
 //! above the SDK it resolves (#1295). A root without one runs no build. So such
 //! a pick is committed only where its root holds the runtime version the SDK
 //! names in its `dotnet.runtimeconfig.json`, which is the one it ships with,
-//! beside no broken one the host might choose instead (`runs_on_a_runtime_of`),
-//! and the build environment sets nothing that bears on the choice. Where the
-//! root holds only a newer version, a build may start by rolling forward, and
+//! beside none that the host might choose instead and not run
+//! (`runs_on_a_runtime_of`), and the build environment sets nothing that can put
+//! a build on another runtime. Where the root holds only a newer version, a build may start by rolling forward, and
 //! discovery declines. R's own runtime is not asked about: R is the install the
 //! user's own `dotnet` runs from.
 //!
@@ -136,7 +136,9 @@ use borzoi_nuget::settings::{
     GlobalPackagesFolderDecline, SettingsFs, global_packages_folder_with,
 };
 
-use crate::sdk_host::{HOSTFXR_LIBRARY, HostfxrAsker, HostfxrPath, choose_hostfxr};
+use crate::sdk_host::{
+    HOSTFXR_LIBRARY, HOSTPOLICY_LIBRARY, HostfxrAsker, HostfxrPath, choose_hostfxr,
+};
 
 /// NuGet's settings loading, asking through an [`Observer`]: each query is
 /// recorded with its answer, as an evaluation's own are.
@@ -606,10 +608,10 @@ pub struct SdkDiscovery {
     /// and resolution succeeds).
     unmodelled_toolset_override: Option<SetVariable>,
     /// A non-empty build-environment variable, one of
-    /// [`RUNTIME_CHOICE_VARIABLES`]: the host then may not start an SDK on a
-    /// runtime its install holds, so a pick outside the host's install
-    /// declines ([`Self::confirm`]).
-    runtime_choice_variable: Option<SetVariable>,
+    /// [`RUNTIME_VARIABLES`]: a build then may not run on a runtime its SDK's
+    /// install holds, so a pick outside the host's install declines
+    /// ([`Self::confirm`]).
+    runtime_variable: Option<SetVariable>,
     /// The project's directory, as discovery was handed it, whose real path
     /// the host cross-check asks hostfxr about.
     project_dir: PathBuf,
@@ -757,7 +759,7 @@ impl SdkDiscovery {
                 .map(|home| home.join(".dotnet")),
             workload_overrides_present: env.workload_overrides_present,
             unmodelled_toolset_override: build_env_toolset_override(&env.build_environment),
-            runtime_choice_variable: first_set(&RUNTIME_CHOICE_VARIABLES, &env.build_environment),
+            runtime_variable: first_set(&RUNTIME_VARIABLES, &env.build_environment),
             project_dir: project_path.parent().unwrap_or(&walk_start).to_path_buf(),
             hostfxr_helper: env.hostfxr_helper.clone(),
         })
@@ -956,7 +958,7 @@ impl SdkDiscovery {
     /// `realpath(root/sdk)/<picked's name>`, once, and, where `root` is
     /// another install than the host's, it holds the runtime the SDK runs on
     /// ([`runs_on_a_runtime_of`]) and the build environment sets none of
-    /// [`RUNTIME_CHOICE_VARIABLES`]; otherwise `UnsupportedLayout`, logged with
+    /// [`RUNTIME_VARIABLES`]; otherwise `UnsupportedLayout`, logged with
     /// the reason. The answer is asked through `observer`, which records it
     /// with the question, as are the reads that choose the question, those of
     /// the launcher and those of the runtime.
@@ -1057,12 +1059,17 @@ impl SdkDiscovery {
         if host_install.as_deref() == Some(install) {
             return Ok(());
         }
-        let starts = match &self.runtime_choice_variable {
+        let starts = match &self.runtime_variable {
             Some(SetVariable { name, value }) => Err(format!(
-                "the build environment sets {name}={value}, which bears on whether one there \
-                 is chosen"
+                "the build environment sets {name}={value}, which can put a build on another \
+                 runtime, or on none"
             )),
-            None => runs_on_a_runtime_of(install, picked, observer),
+            None => runs_on_a_runtime_of(
+                install,
+                picked,
+                self.build_process_architecture(observer),
+                observer,
+            ),
         };
         starts.map_err(|why| {
             crate::log_warn!(
@@ -1396,33 +1403,47 @@ fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<PathBuf, Strin
 /// the install's `shared` directory name it.
 const NETCORE_APP: &str = "Microsoft.NETCore.App";
 
-/// The environment variables by which the host chooses among an install's
-/// runtimes: every one its framework resolver and its reader of
-/// `runtimeconfig.json` read.
-const RUNTIME_CHOICE_VARIABLES: [&str; 4] = [
+/// The environment variables that can put a build on another runtime than the
+/// one [`runs_on_a_runtime_of`] finds, or on none: those by which the host
+/// chooses among an install's runtimes (every one its framework resolver and its
+/// reader of `runtimeconfig.json` read), and the one that has the CLI run
+/// MSBuild in a process of its own, which can run on the host root's runtimes.
+const RUNTIME_VARIABLES: [&str; 5] = [
+    "DOTNET_CLI_RUN_MSBUILD_OUTOFPROC",
     "DOTNET_DISABLE_RUNTIME_VERSIONS",
     "DOTNET_ROLL_FORWARD",
     "DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX",
     "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
 ];
 
-/// `Ok` where the host, none of [`RUNTIME_CHOICE_VARIABLES`] set, starts the
-/// SDK `picked` on a runtime of `install`, the .NET install it takes the SDK's
-/// runtime from; otherwise why that was not seen.
+/// `Ok` where the host, whose launcher is of `architecture` and with none of
+/// [`RUNTIME_VARIABLES`] set, starts the SDK `picked` on a runtime of `install`,
+/// the .NET install it takes the SDK's runtime from; otherwise why that was not
+/// seen.
 ///
 /// The host reads the version V from the SDK's `dotnet.runtimeconfig.json`,
 /// lists `install/shared/Microsoft.NETCore.App`, and chooses V or a newer
-/// version from the list, passing over one that has no `.deps.json`. It takes
-/// one whose `.deps.json` is anything at all, and does not start where that is
-/// no file. So the SDK starts where the directory lists whole, V is in it with
-/// its `.deps.json` a regular file, and every other entry's is one too or is
-/// not there: whichever the host chooses is then a runtime. What such a
-/// version's directory holds besides is trusted, as an SDK's is
-/// (`borzoi_msbuild::running_sdk_dir`). Without V, the host may still roll
-/// forward to a newer version, which is not modelled.
-fn runs_on_a_runtime_of(install: &Path, picked: &Path, observer: &Observer) -> Result<(), String> {
-    use borzoi_msbuild::observed::{self, EntryKind};
+/// version from the list, passing over one that has no `.deps.json`. It then
+/// reads that file and loads the version's own library into the launcher's
+/// process. So the SDK starts where the directory lists whole, V is in it, and
+/// every version in it that has a `.deps.json` has one that reads, and a library
+/// of `architecture`: whichever the host chooses then runs. The host could
+/// choose no other entry.
+///
+/// What a version's directory holds besides is trusted, as an SDK's is
+/// (`borzoi_msbuild::running_sdk_dir`), and so is that it was built for this
+/// platform's C library. Without V, the host may still roll forward to a newer
+/// version, which is not modelled.
+fn runs_on_a_runtime_of(
+    install: &Path,
+    picked: &Path,
+    architecture: Option<workloads::ProcessArchitecture>,
+    observer: &Observer,
+) -> Result<(), String> {
+    use borzoi_msbuild::observed;
     use std::io::ErrorKind;
+    let architecture =
+        architecture.ok_or("the architecture of the host's own `dotnet` cannot be said")?;
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
         format!(
@@ -1448,24 +1469,42 @@ fn runs_on_a_runtime_of(install: &Path, picked: &Path, observer: &Observer) -> R
         })?;
     let mut holds_it = false;
     for entry in listed {
-        let deps = runtimes
-            .join(&entry.name)
-            .join(format!("{NETCORE_APP}.deps.json"));
-        match observed::kind(observer, &deps) {
-            Ok(EntryKind::File) => holds_it |= entry.name == version.as_str(),
+        let runtime = runtimes.join(&entry.name);
+        let does_not_run = |why: String| {
+            Err(format!(
+                "the host may choose {}, which was not seen to run: {why}",
+                runtime.display()
+            ))
+        };
+        // One byte: that it is a regular file and can be read.
+        let deps = runtime.join(format!("{NETCORE_APP}.deps.json"));
+        match observed::read_prefix(observer, &deps, 1) {
+            Ok(_) => {}
             Err(failure)
                 if matches!(
                     failure.kind(),
                     ErrorKind::NotFound | ErrorKind::NotADirectory
-                ) => {}
-            other => {
-                return Err(format!(
-                    "the host may choose a version there that does not run: {} is not seen to \
-                     be a file ({other:?})",
-                    deps.display()
-                ));
+                ) =>
+            {
+                continue;
+            }
+            Err(failure) => {
+                return does_not_run(format!("{} cannot be read: {failure}", deps.display()));
             }
         }
+        let library = runtime.join(HOSTPOLICY_LIBRARY);
+        let built_for =
+            observed::read_prefix(observer, &library, workloads::EXECUTABLE_HEADER_BYTES)
+                .map(|header| workloads::ProcessArchitecture::of_executable(&header));
+        if built_for != Ok(Some(architecture)) {
+            return does_not_run(format!(
+                "{} is not seen to be of the architecture of the host's `dotnet`, {}: \
+                 {built_for:?}",
+                library.display(),
+                architecture.name()
+            ));
+        }
+        holds_it |= entry.name == version.as_str();
     }
     if holds_it {
         Ok(())

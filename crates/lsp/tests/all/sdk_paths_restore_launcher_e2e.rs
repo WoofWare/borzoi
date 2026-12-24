@@ -17,9 +17,12 @@
 //! the SDK the restore ran is read off it, and there a restore started with any
 //! launcher but the host root's runs another NuGet than the committed SDK's.
 //! Where `alt` is listed first, every launcher runs `alt`'s SDK.
+//!
+//! Those installs share the devshell's one runtime. A second test puts an SDK
+//! of another .NET release in `alt`, with a runtime the host root lacks.
 #![cfg(unix)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use borzoi::restore::nuget_identity::nuget_commands_identity;
 use borzoi::restore::restore_to_scratch;
@@ -29,7 +32,7 @@ use borzoi_msbuild::{SdkResolveError, SdkVersion};
 use borzoi_oracle_harness::sdk_layout;
 
 use crate::common::host_fs;
-use crate::common::hostfxr::{install_root, own_launcher};
+use crate::common::hostfxr::{install_root, install_root_of, own_launcher};
 
 /// What an install's `dotnet` is.
 #[derive(Clone, Copy, Debug)]
@@ -169,6 +172,36 @@ fn env(root: &Path) -> SdkDiscoveryEnv {
     env
 }
 
+/// A project for `tfm` in `dir/project`, whose `global.json` lists `paths`.
+fn write_project(dir: &Path, paths: &str, tfm: &str) -> PathBuf {
+    let project_dir = dir.join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(
+        project_dir.join("global.json"),
+        format!(r#"{{ "sdk": {{ "paths": {paths} }} }}"#),
+    )
+    .unwrap();
+    std::fs::write(project_dir.join("App.fs"), "module App\n").unwrap();
+    let project = project_dir.join("App.fsproj");
+    std::fs::write(
+        &project,
+        format!(
+            r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>{tfm}</TargetFramework>
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="App.fs" />
+  </ItemGroup>
+</Project>
+"#
+        ),
+    )
+    .unwrap();
+    project
+}
+
 /// What the host says where it finds no runtime to start an SDK on.
 const NO_RUNTIME_FOUND: &str = "You must install or update .NET to run this application.";
 
@@ -234,34 +267,13 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
         if !case.alt_holds_a_runtime {
             std::fs::remove_file(alt.join("shared")).unwrap();
         }
-        let project_dir = dir.join("project");
-        std::fs::create_dir_all(&project_dir).unwrap();
         let paths = if case.host_first {
             r#"["$host$", "../alt"]"#
         } else {
             r#"["../alt", "$host$"]"#
         };
-        std::fs::write(
-            project_dir.join("global.json"),
-            format!(r#"{{ "sdk": {{ "paths": {paths} }} }}"#),
-        )
-        .unwrap();
-        let project = project_dir.join("App.fsproj");
-        std::fs::write(
-            &project,
-            r#"<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
-  </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="App.fs" />
-  </ItemGroup>
-</Project>
-"#,
-        )
-        .unwrap();
-        std::fs::write(project_dir.join("App.fs"), "module App\n").unwrap();
+        let project = write_project(&dir, paths, "net10.0");
+        let project_dir = project.parent().unwrap().to_path_buf();
 
         let env = crate::common::hostfxr::checked(env(&host));
         let mut workspace = crate::common::workspace(env.clone());
@@ -346,4 +358,92 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
         let _ = std::fs::remove_dir_all(&dir);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// An SDK of another .NET release than the host root's, in `alt` with its own
+/// runtime, which the host root lacks: discovery commits it, and the on-demand
+/// restore, started with the host root's launcher, runs its NuGet. Where the
+/// environment has the CLI run MSBuild in a process of its own, discovery
+/// declines: SDK 8 starts that process on the host root's runtimes, and it finds
+/// none it can run on.
+#[test]
+fn a_restore_runs_an_sdk_of_another_release_than_the_host_s() {
+    let real = install_root();
+    let host_runtimes: Vec<_> = host_fs::read_dir(real.join("shared/Microsoft.NETCore.App"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    let scratch = tempfile::TempDir::new().unwrap();
+    let base = host_fs::canonicalize(scratch.path()).unwrap();
+    for (root, major) in [
+        ("BORZOI_DOTNET_ROOT_SDK8", 8),
+        ("BORZOI_DOTNET_ROOT_SDK11", 11),
+    ] {
+        let other = install_root_of(root);
+        let version = installed_versions(&other)
+            .into_iter()
+            .rfind(|version| version.starts_with(&format!("{major}.")))
+            .unwrap_or_else(|| panic!("{root} holds an SDK {major}"));
+        assert!(
+            !host_runtimes
+                .iter()
+                .any(|runtime| runtime.starts_with(&format!("{major}."))),
+            "the host root holds a runtime SDK {version} runs on: {host_runtimes:?}"
+        );
+        let dir = base.join(&version);
+        let host = dir.join("host");
+        install(&real, &host, None, Launcher::Own);
+        install(&other, &dir.join("alt"), Some(&version), Launcher::Absent);
+        let project = write_project(&dir, r#"["../alt", "$host$"]"#, &format!("net{major}.0"));
+
+        let env = crate::common::hostfxr::checked(env(&host));
+        let mut workspace = crate::common::workspace(env.clone());
+        let picked = dir.join("alt/sdk").join(&version);
+        assert_eq!(
+            workspace
+                .project(&project)
+                .and_then(|parsed| parsed.resolved_sdk_root.clone())
+                .map(|root| root.ancestors().nth(3).unwrap().to_path_buf())
+                .as_ref(),
+            Some(&picked)
+        );
+        let root = workspace.dotnet_root_for_project(&project).unwrap();
+        let served = workspace.served_tfm_for_project(&project);
+        let ran = restore_to_scratch(&project, &root, &served, Some(&env), &Observer::new())
+            .shadow
+            .and_then(|shadow| shadow.identity)
+            .map(|identity| identity.as_str().to_owned());
+        let theirs = nuget_commands_identity(&picked.join("NuGet.Commands.dll")).unwrap();
+        assert_eq!(ran.as_deref(), Some(theirs.as_str()), "SDK {version}");
+
+        const OUT_OF_PROCESS: &str = "DOTNET_CLI_RUN_MSBUILD_OUTOFPROC";
+        let mut out_of_process = env.clone();
+        out_of_process
+            .build_environment
+            .insert(OUT_OF_PROCESS.to_owned(), "1".to_owned());
+        let resolved = SdkDiscovery::for_project(&project, &out_of_process, &Observer::new())
+            .expect("discovery")
+            .resolve("Microsoft.NET.Sdk", &Observer::new());
+        assert!(
+            matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+                if reason.contains(OUT_OF_PROCESS)),
+            "SDK {version}: {resolved:?}"
+        );
+        if major == 8 {
+            let mut cmd = std::process::Command::new(host.join("dotnet"));
+            cmd.current_dir(project.parent().unwrap())
+                .env_remove("DOTNET_ROOT")
+                .env(OUT_OF_PROCESS, "1")
+                .args(["msbuild", "-getProperty:NETCoreSdkVersion"]);
+            let out = borzoi_spawn::BoundedCommand::new(cmd)
+                .timeout(std::time::Duration::from_secs(300))
+                .run()
+                .expect("dotnet msbuild finishes before its deadline");
+            let says = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && says.contains(NO_RUNTIME_FOUND),
+                "SDK {version}, MSBuild out of process: {says}"
+            );
+        }
+    }
 }

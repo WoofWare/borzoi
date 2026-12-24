@@ -408,8 +408,10 @@ pub fn name_sdk_runtime(version_dir: &std::path::Path, runtime: &str) {
 }
 
 /// Make `dotnet_root` hold the .NET runtime `runtime`, as far as the host's
-/// choice of one goes: the version directory, and the `.deps.json` without
-/// which the host passes it over. Nothing runs on it.
+/// choice of one goes: the version directory, the `.deps.json` without which
+/// the host passes it over, and the first bytes of a library the host would
+/// load from it, which say it is of this process's architecture. Nothing runs
+/// on it.
 pub fn install_runtime(dotnet_root: &std::path::Path, runtime: &str) {
     let dir = dotnet_root
         .join("shared/Microsoft.NETCore.App")
@@ -417,6 +419,15 @@ pub fn install_runtime(dotnet_root: &std::path::Path, runtime: &str) {
     std::fs::create_dir_all(&dir).expect("create the runtime's directory");
     std::fs::write(dir.join("Microsoft.NETCore.App.deps.json"), "{}")
         .expect("write the runtime's deps.json");
+    let this = std::env::current_exe().expect("this process names its executable");
+    let header = crate::observed::read_prefix(
+        &crate::observed::Observer::new(),
+        &this,
+        crate::workloads::EXECUTABLE_HEADER_BYTES,
+    )
+    .expect("read this process's executable");
+    let library = format!("libhostpolicy.{}", std::env::consts::DLL_EXTENSION);
+    std::fs::write(dir.join(library), header).expect("write the runtime's library");
 }
 
 /// Have the SDK at `version_dir` (`{dotnet_root}/sdk/{version}`) name a
