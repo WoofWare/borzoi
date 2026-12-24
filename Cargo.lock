@@ -229,6 +229,7 @@ dependencies = [
  "borzoi-cst",
  "borzoi-oracle-harness",
  "borzoi-print",
+ "borzoi-print-wire",
  "borzoi-stats",
  "logos",
  "proc-macro2",
@@ -292,6 +293,13 @@ version = "0.1.0"
 dependencies = [
  "borzoi-cst",
  "borzoi-oracle-harness",
+]
+
+[[package]]
+name = "borzoi-print-wire"
+version = "0.1.0"
+dependencies = [
+ "borzoi-print",
 ]
 
 [[package]]

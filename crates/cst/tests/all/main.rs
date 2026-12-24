@@ -9,6 +9,12 @@
 
 mod common;
 
+/// Counts the bytes held, for the cases that bound them
+/// (`print_roundtrip::wire::bounds`); it holds no limit until one is set.
+#[global_allocator]
+static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
+    borzoi_oracle_harness::alloc_limit::LimitedAlloc;
+
 mod accessor_audit;
 mod accessor_coverage;
 mod child_views;
