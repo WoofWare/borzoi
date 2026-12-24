@@ -614,6 +614,23 @@ fn has_culture_sensitive_control(decoded: &str) -> bool {
     decoded.chars().any(|c| c.is_control())
 }
 
+/// Whether a search of ASCII text for `needle` finds it at the same places in
+/// every culture but Thai's: it is one ASCII punctuation character other than
+/// `'`.
+///
+/// `String.IndexOf(string)` and `LastIndexOf(string)` compare by the build's
+/// culture, which we do not know. Many cultures read some run of letters as
+/// one: Czech finds no `c` in `chab`. Hausa reads `'y` so. A punctuation
+/// character is part of no such run in any culture of .NET 10 (each searched
+/// for between every pair of printable ASCII characters, in each of its 34
+/// collations outside Thai). Thai ignores punctuation, so there
+/// `'osx-arm64'.IndexOf('-')` is 0; a build under it is out of domain
+/// (`AGENTS.md`). `tests/all/string_position_diff.rs` holds the domain to
+/// MSBuild under cultures that differ just outside it.
+fn is_one_character_in_every_culture(needle: &str) -> bool {
+    matches!(needle.as_bytes(), [b] if b.is_ascii_punctuation() && *b != b'\'')
+}
+
 /// `Err(Failure::Unsupported)` when the shape is unparseable or reaches an
 /// unmodelled member or type, `Err(Failure::Throws)` when MSBuild throws on it.
 pub(super) fn evaluate(
@@ -934,6 +951,45 @@ fn eval_string_member(
             return Err(Unsupported);
         }
         return Ok(str_result(&recv.replace(&old, &new)));
+    }
+    if name.eq_ignore_ascii_case("IndexOf") || name.eq_ignore_ascii_case("LastIndexOf") {
+        let [needle] = args else {
+            return Err(Unsupported);
+        };
+        let needle = eval_string_arg(needle, props, issues, depth)?;
+        if !recv.is_ascii()
+            || has_culture_sensitive_control(recv)
+            || !is_one_character_in_every_culture(&needle)
+        {
+            return Err(Unsupported);
+        }
+        let position = if name.eq_ignore_ascii_case("IndexOf") {
+            recv.find(&needle)
+        } else {
+            recv.rfind(&needle)
+        };
+        // Where it is not found .NET gives -1, which declines ([`Value::Int`]).
+        return position.map(|at| Value::Int(at as u64)).ok_or(Unsupported);
+    }
+    if name.eq_ignore_ascii_case("Substring") {
+        // Positions count UTF-16 units, which are bytes only in ASCII text.
+        if !recv.is_ascii() {
+            return Err(Unsupported);
+        }
+        let (start, length) = match args {
+            [start] => (start, None),
+            [start, length] => (start, Some(length)),
+            _ => return Err(Unsupported),
+        };
+        let start = eval_position_arg(start, props, issues, depth)?;
+        let rest = recv.get(start..).ok_or(Unsupported)?;
+        let part = match length {
+            None => rest,
+            Some(length) => rest
+                .get(..eval_position_arg(length, props, issues, depth)?)
+                .ok_or(Unsupported)?,
+        };
+        return Ok(str_result(part));
     }
     if name.eq_ignore_ascii_case("Split") {
         let [charset] = args else {
@@ -1782,6 +1838,33 @@ impl StringBoolMethod {
 // ============================================================================
 // Argument evaluation
 // ============================================================================
+
+/// Evaluate an argument that is a position in a string: a literal of ASCII
+/// digits, or one `$(…)` that is an integer ([`Value::Int`]), as
+/// `Substring(0, $(P.LastIndexOf('-')))` writes. MSBuild also parses a quoted
+/// literal, a signed one, and a string an expansion gives; those decline.
+fn eval_position_arg(
+    arg: &str,
+    props: &Reads<'_>,
+    issues: &mut Vec<Issue>,
+    depth: usize,
+) -> Result<usize, Failure> {
+    let arg = arg.trim_matches(' ');
+    if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_digit()) {
+        return arg.parse().map_err(|_| Unsupported);
+    }
+    let after = arg.strip_prefix("$(").ok_or(Unsupported)?;
+    let interior = match find_close(after) {
+        Some(close) if after[close + 1..].is_empty() => &after[..close],
+        _ => return Err(Unsupported),
+    };
+    let expr = parse(interior).ok_or(Unsupported)?;
+    // A nested throw claims nothing ([`Failure::Throws`]).
+    match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
+        Value::Int(position) => usize::try_from(position).map_err(|_| Unsupported),
+        _ => Err(Unsupported),
+    }
+}
 
 /// Evaluate a string-typed argument: a single-quoted literal whose body is
 /// literal text interleaved with nested `$(…)` expansions, **each of which must

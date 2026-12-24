@@ -173,7 +173,7 @@ fn an_unresolved_sdk_import_makes_references_uncertain() {
         "<Project/>",
         r#"<Project>
   <PropertyGroup><Hidden>strip</Hidden></PropertyGroup>
-  <Import Project="$(MSBuildProjectDirectory)/$(Hidden.Substring(0)).targets" />
+  <Import Project="$(MSBuildProjectDirectory)/$([System.String]::Copy('$(Hidden)')).targets" />
 </Project>"#,
         &[],
         &[(

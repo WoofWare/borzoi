@@ -91,6 +91,7 @@ mod sdk_import_project_path_diff;
 mod sdk_paths_root_choice_diff;
 mod startup_directory_diff;
 mod stock_root_diff;
+mod string_position_diff;
 mod taint_closure_metamorphic;
 mod toolset_predefined_names_diff;
 mod toolset_seed_provenance;

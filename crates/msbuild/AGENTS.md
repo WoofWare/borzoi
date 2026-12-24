@@ -213,9 +213,8 @@ names.
 
 ## What is out of domain
 
-Two kinds of input have no answer to match, so nothing borzoi says of one is
-wrong, and a review finding about one needs no fix (the maintainer's rulings,
-#1779):
+Nothing borzoi says of these is wrong, and a review finding about one needs no
+fix (the maintainer's rulings). The first two have no answer to match (#1779):
 
 - **A project MSBuild rejects**, as a build evaluates it (`ProjectInstance`,
   which `dotnet build` and `dotnet restore` use). The unit is one evaluation:
@@ -226,6 +225,11 @@ wrong, and a review finding about one needs no fix (the maintainer's rulings,
 - **A workload file .NET never finishes reading**, such as a flat
   `WorkloadManifest.json` with a comment longer than the segments the SDK reads
   by.
+- **A string search in a build under a Thai culture.** .NET ignores punctuation
+  there, so `'osx-arm64'.IndexOf('-')` is 0, and the walk does not know the
+  build's culture. Every other culture is in domain: where they differ among
+  themselves, as they do on letters (Czech finds no `c` in `chab`), the walk
+  declines (`string_position_diff`).
 
 Some differentials still ask that the walk commit nothing for a project MSBuild
 rejects, which is more than this asks. Relax one when a change needs it.
