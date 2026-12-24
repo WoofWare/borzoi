@@ -1,15 +1,17 @@
 # The wire form of a print tree
 
 A source generator hands the host the file it generates as bytes: a serialised
-`borzoi_print::tree::ImplFile`. This is the format of those bytes. A program
-that writes them needs this document and nothing else of this repository.
-`crates/print-wire` reads and writes them; `docs/` holds no other description,
-and the tests build an encoder and a decoder from the grammar below and hold the
-crate to them.
+`borzoi_print::tree::ImplFile`. This is the format of those bytes, whole: a
+program can write them with no code of this repository. What each form of the
+tree means as F# is documented on the tree's types in
+`crates/print/src/tree.rs`, and "What the forms mean" below has the distinctions
+that the grammar's names do not give away. `crates/print-wire` reads and writes
+the bytes, and the tests build an encoder and a decoder from the grammar below
+and hold the crate to them.
 
 **Nothing here is promised yet.** A wire starts with the schema it is written
-to, which is a digest of the grammar below, and a reader refuses any other. So
-a change to the grammar is a new schema, not a migration. Promising the format
+to, which is a digest of the format below, and a reader refuses any other. So
+a change to the format is a new schema, not a migration. Promising the format
 to anyone outside this repository waits until the tree's forms have stopped
 moving (WoofWare/borzoi#1742, #1744).
 
@@ -33,14 +35,14 @@ in order, with nothing between or around them:
 | `[T 1]`, `[T 2]` | a `[T]` of at least one element, or at least two |
 | a record | each of its fields, in order |
 | a union | the `uint` before the variant's name, then each of the variant's fields, in order |
+| a level, a type marked `*` | as any other, and at most 1024 of them one inside another |
 
 So a value has one spelling, and so has a file.
 
 The grammar gives a record as `Name = field:type …` and a union as `Name =` and
 a line for each variant. What follows `--` is a comment.
 
-A name marked `*` is a *level*. A file nests at most 1024 of them, one inside
-another, and a reader refuses one that nests more.
+A `*` after a type's name marks it as a level, and is no part of the name.
 
 ## The grammar
 
@@ -223,7 +225,7 @@ Stmt =
   | 10 WhileBang cond:Expr body:Comp            -- in a builder's body, from F# 8.0
   | 11 For var:Ident from:Expr direction:ForDirection to:Expr body:Comp
   | 12 ForEach pat:Pat source:ForSource body:Comp
-  | 13 TryWith body:Comp clauses:[CompClause 1] -- in a list's or an array's body, from F# 8.0
+  | 13 TryWith body:Comp clauses:[CompClause 1] -- in a list's or an array's body, only from F# 8.0
   | 14 TryFinally body:Comp finally:Expr
 
 CompClause = pat:Pat guard:Expr? body:Comp
@@ -297,18 +299,52 @@ PrefixOperator = text:string                    -- as written before its operand
 
 ## What a reader refuses
 
-Bytes that are no `File`, and a `File` that is no tree: the grammar says what is
+Bytes that are no `File`, and a `File` that is no tree: the format says what is
 well formed, and the tree's own constructors say what of that F# can be given. A
 construct marked with the version it is from is refused in a file of an earlier
 one, and one marked for a builder's body is refused in a list's or an array's.
-The rest is documented at each constructor in `crates/print/src/tree.rs` and
-`crates/print/src/names.rs`, under the name the grammar gives the type. A
-refusal names the value by its fields: `AnonModule.decls[0].Let.bindings`.
+Each other refusal is documented at the constructor that makes it, in
+`crates/print/src/names.rs` for a name, under the grammar's name for it, and for
+the rest in `crates/print/src/tree.rs`:
+
+| value | constructor |
+| --- | --- |
+| `Namespace`, `TypeDefn`, `UnionCase`, `ExceptionDefn`, `Binding`, `LetBang` | of the same name |
+| the `sections` of a file | `Sections` |
+| the `decls` of a file or a module | `ModuleDecls`, and `RecDecls` for `Rec` |
+| the `LetBindings` of a declaration, and of an expression or a body | `ModuleBindings`, `LocalBindings` |
+| the `params` of a function or a lambda, and of a member | `Params`, `MemberParams` |
+| the `Pat` of a clause, a `for` or a `Pattern` binding | `LinearPat` |
+| the `exprs` of a `Pat`'s `Ctor`, and the `Pat` of an `AsAlias` | `ExprArg`, `AliasPat` |
+| the `Comp` of a `ListBody` | `ListComp` |
+| the `Expr` of a `Stmt`'s `Expr` | `StmtExpr` |
+| the `rank` of an array type | `ArrayRank` |
+
+A refusal names the value by its fields:
+`file.AnonModule.decls[0].Let.bindings`.
+
+## What the forms mean
+
+Where two forms look alike, or a name does not say enough:
+
+- `[<A>]` and `[<A()>]` are both an attribute of `Value (Const Unit)`.
+- `App` passes one argument whole, so a tuple there is one argument, `f ((a, b))`;
+  `MethodApp` passes an argument list, `f (a, b)`.
+- `Prefix` is `-x`, which applies `~-`. `App` of the `OpValue` `-` subtracts.
+- `[a; b]` is `Elements`. A `Comp` that F# would read as elements is refused.
+- `Computation`'s builder is never `seq`, whose body F# reads as a list's.
+- In a `Pat`'s `Ctor`, `exprs` are an active pattern's arguments, which F# reads
+  as expressions, and `last` is the pattern matched.
+- Each group of an `AbstractSlot`'s or a member's `params` is one parenthesised
+  list of arguments: a slot of `params` `[[a b] [c]]` and `ty` `t` is
+  `a * b -> c -> t`. No group at all is a property.
+- A `ParamGroup`'s `Unit` is `()`.
 
 ## The schema's digest
 
-`schema` is the 64-bit FNV-1a hash of the grammar's words, each followed by a
-space, with its comments left out. Neither its layout nor a comment changes it.
+`schema` is the 64-bit FNV-1a hash of the words of the table of values above,
+its header left out, and then of the grammar's, its comments left out; each word
+is followed by a space.
 
 ## Why this format
 
