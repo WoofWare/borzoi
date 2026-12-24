@@ -262,6 +262,7 @@ crates/msbuild/tests/all/define_list_generative_diff.rs	not-applicable	its subje
 crates/msbuild/tests/all/definitions_diff.rs	draws	definitions=name+xml
 crates/msbuild/tests/all/element_contents_diff.rs	draws	element_contents=name+xml
 crates/msbuild/tests/all/escaping_diff.rs	pending	2
+crates/msbuild/tests/all/framework_defines_diff.rs	not-applicable	a closed table of target frameworks and of writes of each property the define targets read, whose values sit on both sides of every test those targets make; a value outside the shapes the model reads declines whatever it holds, so a hostile one adds no case
 crates/msbuild/tests/all/fsc_args_oracle_calibration.rs	not-applicable	hand-picked fixtures, each a build MSBuild and fsc are known to answer: the calibration of fsc_args, not a search
 crates/msbuild/tests/all/fsc_defines_grid.rs	not-applicable	a closed table of projects, each one route by which a symbol reaches fsc or fails to, really built and compared with the evaluated defines; the routes are the dimension, so no value is drawn from a hostile alphabet
 crates/msbuild/tests/all/fsc_parameter_register.rs	not-applicable	it reads each verified SDK's own targets and generates no input

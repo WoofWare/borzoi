@@ -19,8 +19,8 @@ before the stages below:
 
 So `#if DEBUG` and `#if NET8_0_OR_GREATER` were read as false in every SDK
 project, and the list was published as certain. The wrong branch was parsed,
-diagnosed and resolved. Stage 2 corrected `DEBUG`. `TRACE` and the framework
-names are still missing. In the project corpus the only symbol any source file
+diagnosed and resolved. Stage 2 corrected `DEBUG`, and stage 5 the framework
+names. `TRACE` is still missing. In the project corpus the only symbol any source file
 reads is `DEBUG`, in 10 files.
 
 The answer is to model the symbols. Withholding answers from the files that
@@ -40,7 +40,9 @@ read them was considered as an interim step, and the maintainer declined it
 | anything | `$(OtherFlags)`, which the task passes on | the task |
 
 The text of the define targets is the same in SDKs 10.0.112, 10.0.401 and
-11.0.100-rc.1. SDK 9 is not in the devshell and has not been read.
+11.0.100-rc.1, and the same in 8.0.131 and 8.0.425. SDK 9.0.321's is a third:
+SDK 8's targets, run after `PrepareForBuild` as SDK 10's are. It writes the plain
+names at evaluation, as SDK 8 does.
 
 `_DisableDiagnosticTracing` puts the list through an item include and an item
 `Remove`. So it removes `TRACE` in any case, and a wildcard in the list becomes
@@ -86,17 +88,26 @@ closed domain:
 - It answers only where the text of the SDK's define targets is one it has been
   graded on. That is keyed by the text, not the SDK's version, so an SDK that
   ships the same targets needs no change.
-- It declines a target platform (`net8.0-windows`), an input the walk does not
-  trust, and a list that `_DisableDiagnosticTracing` would expand as a wildcard.
+- It declines a target platform (`net8.0-windows`) and an input the walk does not
+  trust. A project that sets `DisableDiagnosticTracing` is declined outright.
 - It declines where a target outside the SDK may change the result: one that
   writes an input or an output of the define targets or the task, or replaces
   one of those targets. `ParsedProject::foreign_definitions` records what is
   needed.
+- **Not claimed:** a property whose *name* the build works out, as
+  `Nerdbank.GitVersioning` sets its own (`PropertyName="%(X.Identity)"`). A
+  package that set `DefineConstants` that way could make the answer wrong. The
+  maintainer accepted this gap (2026-12-24): declining it would decline every
+  project that uses that package.
 
 **A decline costs only the files that ask.** Where the model declines, a file
-whose `#if`s read none of the undecided names is still answered for. Otherwise
+whose `#if`s read none of the undecided names is still answered for, and so is
+the project if none of its files reads one. Otherwise
 every `net8.0-windows` project would go from a partly wrong list to no
 cross-file answers at all.
+
+The define targets only add to the list, so where all that is unknown is what
+they add, each symbol of the evaluated list is still decided.
 
 ## Oracles
 
@@ -109,11 +120,18 @@ cross-file answers at all.
   It lets MSBuild's list hold extra SDK symbols
   (`sdk_injected_define_constants_extra`), so it cannot see this defect.
 
-All three read what a build does through `msbuild_oracle::fsc_args` or MSBuild
+- `framework_defines_diff` (`crates/msbuild/tests/all/`) runs each installed
+  SDK's define targets on generated projects, and holds what we add to it.
+
+They read what a build does through `msbuild_oracle::fsc_args` or MSBuild
 itself. An in-process imitation of the build (#288) was tried and closed: every
 review found another way it differed from a real one.
 
 ## Stages
+
+They land in the order 1, 2, 5, 3, 4, 6. Stage 3 makes certain some lists that
+stage 2 declines, so before stage 5 it would turn those declines into lists that
+lack the framework's names (agreed 2026-12-24).
 
 1. **The grid** (done). `fsc_defines_grid` lands with today's answers pinned. Tests
    only.
@@ -141,11 +159,17 @@ review found another way it differed from a real one.
    as fsc is handed it, or declines. `sdk_injected_define_constants_extra`
    stops accepting `DEBUG` and `TRACE`.
 4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
-   could define a symbol declines.
-5. **What the targets add.** The model above. No line of the grid is `wrong`
-   any more, and the test asserts that from then on. A generated sweep of
-   combinations joins the table under the same assertion. The cost of the
-   declines is measured on the project corpus.
+   could define a symbol declines. No line of the grid is `wrong` any more, and
+   the test asserts that from then on.
+5. **What the targets add**, in three parts.
+   - **5a. A decline costs only the files that ask** (done).
+   - **5b. The model above** (done): `evaluator::framework_defines`, held to the
+     targets' own work by `framework_defines_diff`, and to real builds by
+     `fsc_defines_grid`.
+   - **5c. `.NETCoreApp` before SDK 10.** SDK 8 and 9 list the newest version they
+     support under a condition on `$(MSBuildVersion)`, which the walk does not
+     know, so there 5b keeps the evaluated list and leaves the `_OR_GREATER` names
+     undecided.
 6. **End to end.** A restored project's `#if DEBUG` and `#if NET8_0_OR_GREATER`
    are read from the branch fsc compiles, by the single-file path and by the
    fold, and for each served framework of a multi-targeted project. The
@@ -158,4 +182,5 @@ review found another way it differed from a real one.
   the build a user means. It outranks a `Configuration` the project writes.
 - **Target platforms**, which decline. Modelling them is a later decision, for
   which stage 5's measurement is the input.
-- **SDKs whose define targets have not been graded**, which decline.
+- **SDKs whose define targets have not been graded**, which decline. A new text
+  is added to `evaluator/define_targets/` with its grading.
