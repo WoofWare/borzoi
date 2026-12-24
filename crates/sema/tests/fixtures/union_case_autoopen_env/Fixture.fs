@@ -36,9 +36,13 @@ type Right =
     | Both
     | OnlyRight
 
+/// A case no consumer may name, which F# puts in scope all the same.
+type Concealed = private | Hidden
+
 [<AutoOpen>]
 module Values =
     let Both = "both"
+    let Hidden = "hidden"
     let Late = "late"
 
 /// A case added after the value of its name.

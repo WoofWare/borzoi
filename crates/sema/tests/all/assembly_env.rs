@@ -1468,7 +1468,7 @@ fn a_nested_type_of_an_unenumerable_union_is_not_classified() {
 #[test]
 fn a_named_case_of_an_enumerable_union_is_still_a_union_case() {
     assert_eq!(
-        nested_class(&union_with_one_nested_type(UnionCases::Known(vec![
+        nested_class(&union_with_one_nested_type(UnionCases::accessible(vec![
             UnionCase::unread("Circle", 0)
         ]))),
         Some(SemanticClass::UnionCase),
@@ -1483,7 +1483,7 @@ fn a_named_case_of_an_enumerable_union_is_still_a_union_case() {
 #[test]
 fn an_unnamed_nested_type_of_an_enumerable_union_is_a_type() {
     assert_eq!(
-        nested_class(&union_with_one_nested_type(UnionCases::Known(vec![
+        nested_class(&union_with_one_nested_type(UnionCases::accessible(vec![
             UnionCase::unread("Square", 0)
         ]))),
         Some(SemanticClass::Type),

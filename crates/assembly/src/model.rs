@@ -819,14 +819,25 @@ pub struct AssemblyProjectionSkips {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum UnionCases {
-    /// The **complete** list of accessible case source names, in declaration
-    /// order. Only `TAccess []` (public) cases are listed.
+    /// The pickle listed the union's cases.
     ///
-    /// Possibly **empty**, which is a real observation and not a decline: a union
-    /// with a private representation (`type U = private | Hidden`) knowably
-    /// contributes no case to a cross-assembly `open`, and FCS resolves an earlier
-    /// same-named binding where a hidden entry would wrongly shadow it.
-    Known(Vec<UnionCase>),
+    /// Either list may be **empty**, which is a real observation and not a
+    /// decline. A union whose representation a signature hides (`NoRepr`)
+    /// lists neither: another assembly sees no case of it.
+    Known {
+        /// The **complete** list of accessible cases, in declaration order:
+        /// those pickled `TAccess []` (public), the ones another assembly may
+        /// name.
+        cases: Vec<UnionCase>,
+        /// The logical names of the other cases, in declaration order: those
+        /// a restricted access path hides (`type U = private | Hidden`). FCS
+        /// adds every case of a union to the name environment with no access
+        /// check (`AddUnionCases2`), so a hidden case still shadows an earlier
+        /// same-named binding where a use resolves to it, and the use is then
+        /// an access error. A consumer that names cases reads
+        /// [`cases`](Self::Known::cases) alone.
+        hidden: Vec<String>,
+    },
     /// The accessible cases could not be recovered, so nothing may be concluded
     /// from a name's absence — the union's hidden cases can shadow anything, and a
     /// name-resolution consumer folding an `open` must treat this as name-unknown
@@ -839,6 +850,17 @@ pub enum UnionCases {
     /// that key is not injective, so when two union rows share it the pickled list
     /// fits each as readily as the other; or the entity is not a union at all.
     Unknowable,
+}
+
+impl UnionCases {
+    /// A union whose cases are all accessible: [`UnionCases::Known`] with no
+    /// hidden case.
+    pub fn accessible(cases: Vec<UnionCase>) -> Self {
+        Self::Known {
+            cases,
+            hidden: Vec::new(),
+        }
+    }
 }
 
 /// One accessible case of a union whose cases the host signature pickle

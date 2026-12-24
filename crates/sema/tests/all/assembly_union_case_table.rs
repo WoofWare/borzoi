@@ -1628,6 +1628,39 @@ const IMPLICIT: &[Row] = &[
             ),
         ],
     },
+    Row {
+        label: "a value added after a hidden implicit case of its name",
+        decls: &[],
+        src: "module UcI12\n\
+              type Hidden = | Length | Other\n\
+              let a = Hidden.Length\n",
+        probes: &[
+            defer(
+                "Hidden.",
+                0,
+                "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Hidden:member",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+            defer(
+                "Hidden.Length",
+                0,
+                "System.Runtime:System.String.Length:member",
+                "an implicit value and an implicit case of the name, in an order the seed does not hold",
+            ),
+        ],
+    },
+    Row {
+        label: "a value added after a hidden implicit case of its name, bare",
+        decls: &[],
+        src: "module UcI13\n\
+              let a = Hidden\n",
+        probes: &[defer(
+            "Hidden",
+            0,
+            "SemaUnionCaseAutoOpenFixture:Shadow.Implicit.Values.Hidden:member",
+            "an implicit value and an implicit case of the name, in an order the seed does not hold",
+        )],
+    },
 ];
 
 /// The span of the `nth` occurrence of `needle` in `src` that sits at

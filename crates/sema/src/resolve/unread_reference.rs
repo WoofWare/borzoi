@@ -131,7 +131,7 @@ fn assembly_x() -> Vec<Entity> {
         },
         Entity {
             kind: EntityKind::Union,
-            union_cases: UnionCases::Known(vec![case("Foo", 0, 1), case("Bar", 1, 0)]),
+            union_cases: UnionCases::accessible(vec![case("Foo", 0, 1), case("Bar", 1, 0)]),
             ..module_entity(X, &["Ns"], "Shape")
         },
         Entity {
