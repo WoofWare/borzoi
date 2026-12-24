@@ -9,7 +9,7 @@ use borzoi_assembly::{EntityKind, UnionCases};
 use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
 use crate::assembly_env::{
-    EntityHandle, ImplicitUnionCase, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
+    EntityHandle, ImplicitUnionCase, OpenFoldName, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget,
 };
 use crate::def::{DefId, DefKind};
 use crate::hash::{HashMap, HashSet};
@@ -905,6 +905,31 @@ impl<'a> Resolver<'a> {
                 entry.opened_ap_shape = if demoted { None } else { e.ap_shape };
                 entries.push(entry);
             }
+        }
+        // A name one surface has as a case and another as a value is either,
+        // by an order not held here. Bare it declines above; a dotted head
+        // would be read as whichever entry came last, and left to a type of
+        // the name if that is the case, so a mark after both declines it. The
+        // pattern table holds no value, and a pattern head skips the mark.
+        let contested = |wanted: fn(&OpenFoldName) -> bool| -> HashSet<&str> {
+            surfaces
+                .iter()
+                .flat_map(|s| &s.entries)
+                .filter(|e| wanted(e) && collided.contains(&e.name))
+                .map(|e| e.name.as_str())
+                .collect()
+        };
+        let cases = contested(|e| e.is_case && e.space == OpenFoldSpace::Both);
+        for name in contested(OpenFoldName::is_value).intersection(&cases) {
+            let mut mark = ScopeEntry::contributor_mark(
+                self.assemblies.names(),
+                name,
+                MarkReach::Expression,
+                generation,
+                open_pos,
+            );
+            mark.decline = Some(DeclineCause::OpenFoldCollision);
+            entries.push(mark);
         }
         self.lexical.module_frame().extend(entries);
     }
