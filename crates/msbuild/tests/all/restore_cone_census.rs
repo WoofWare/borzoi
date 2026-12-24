@@ -916,7 +916,10 @@ fn reads(
         let set_word = if set { "set" } else { "unset" };
         // Expanded against the file each element came from, so no one value
         // stands for the evaluation.
-        if name.to_ascii_lowercase().starts_with("msbuildthisfile") {
+        if borzoi_msbuild::test_support::THIS_FILE_NAMES
+            .iter()
+            .any(|this_file| this_file.eq_ignore_ascii_case(name))
+        {
             out.push((
                 format!("{prefix} reads property {name}"),
                 "per file".to_owned(),
@@ -946,6 +949,7 @@ fn reads(
                     InexactUnset::Opaque(c) => format!("opacity: {}", cause(c)),
                     InexactUnset::ConsumerCarveOut => "a consumer carve-out".to_owned(),
                     InexactUnset::Rejected(_) => "MSBuild rejects the project".to_owned(),
+                    InexactUnset::ThisFile => "the current file's".to_owned(),
                 };
                 format!("unset, inexact ({why}); {set_word} in MSBuild")
             }

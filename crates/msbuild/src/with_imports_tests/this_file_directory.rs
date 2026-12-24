@@ -213,3 +213,43 @@ fn a_wildcard_import_lists_the_collapsed_directory() {
     assert_eq!(parsed.property("Q"), PropertyRead::Unset);
     assert_eq!(parsed.property("After"), PropertyRead::Value("1".into()));
 }
+
+/// The `MSBuildThisFile*` names are each file's own while it is walked, and
+/// none is the evaluation's: MSBuild's evaluated property table holds none
+/// of them (#1043, from the oracle's `project` op), and `$(Name)` in a target
+/// names the target's own file. So no read of one at the end of the walk is
+/// exact, in any casing, while `MSBuildProjectFullPath` stays a value.
+#[test]
+fn the_this_file_names_are_not_published_as_the_projects() {
+    let tmp = TempDir::new().unwrap();
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        "<Project><PropertyGroup><A>a</A></PropertyGroup></Project>",
+    );
+    let result = parse_file(&project_path);
+    for name in [
+        "MSBuildThisFile",
+        "MSBuildThisFileDirectory",
+        "MSBuildThisFileDirectoryNoRoot",
+        "MSBuildThisFileExtension",
+        "MSBuildThisFileFullPath",
+        "MSBuildThisFileName",
+        "msbuildthisfile",
+        "MSBUILDTHISFILEFULLPATH",
+    ] {
+        assert!(
+            !result.property(name).is_exact(),
+            "{name}: {:?}",
+            result.property(name)
+        );
+    }
+    assert!(
+        matches!(
+            result.property("MSBuildProjectFullPath"),
+            PropertyRead::Value(_)
+        ),
+        "{:?}",
+        result.property("MSBuildProjectFullPath")
+    );
+}
