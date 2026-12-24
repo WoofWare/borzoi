@@ -174,6 +174,12 @@ Expr* =
   | 32 Do expr:Expr
   | 33 DotLambda path:LongIdent                 -- from F# 8.0
   | 34 Computation builder:Expr body:Comp
+  | 35 Index expr:Expr index:Expr
+  | 36 TypeApp head:TypeAppHead args:[Type 1]
+
+TypeAppHead =
+  | 0 Name path:LongIdent
+  | 1 Member expr:Expr name:Ident
 
 FieldValue = name:LongIdent value:Expr
 
@@ -330,6 +336,10 @@ Where two forms look alike, or a name does not say enough:
 - `[<A>]` and `[<A()>]` are both an attribute of `Value (Const Unit)`.
 - `App` passes one argument whole, so a tuple there is one argument, `f ((a, b))`;
   `MethodApp` passes an argument list, `f (a, b)`.
+- `Index` passes one index whole, so a tuple there is one index that is a pair,
+  `e.[(a, b)]`.
+- `TypeApp` is `f<int>`, or `e.M<int>` of a `Member`. What it names may be a type,
+  as in `C<int> ()`, which is an `App` of it.
 - `Prefix` is `-x`, which applies `~-`. `App` of the `OpValue` `-` subtracts.
 - `[a; b]` is `Elements`. A `Comp` that F# would read as elements is refused.
 - `Computation`'s builder is never `seq`, whose body F# reads as a list's.

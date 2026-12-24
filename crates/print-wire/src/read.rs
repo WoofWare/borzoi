@@ -18,8 +18,8 @@ use borzoi_print::tree::{
     LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams,
     ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
     NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    StaticMember, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    StaticMember, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -1000,10 +1000,35 @@ impl<V: Version> Reader<'_, V> {
                     body: r.comp().map(Box::new).at("Computation.body")?,
                 })
             }),
+            35 => self.arm(|r| {
+                Ok(Expr::Index {
+                    expr: r.boxed().at("Index.expr")?,
+                    index: r.boxed().at("Index.index")?,
+                })
+            }),
+            36 => self.arm(|r| {
+                Ok(Expr::TypeApp {
+                    head: r.type_app_head().at("TypeApp.head")?,
+                    args: r.list1(Self::ty).at("TypeApp.args")?,
+                })
+            }),
             tag => Err(self.unknown_tag(tag)),
         }?;
         self.leave();
         Ok(expr)
+    }
+
+    fn type_app_head(&mut self) -> Read<TypeAppHead<V>> {
+        match self.uint()? {
+            0 => self.arm(|r| Ok(TypeAppHead::Name(r.long_ident().at("Name.path")?))),
+            1 => self.arm(|r| {
+                Ok(TypeAppHead::Member {
+                    expr: r.boxed().at("Member.expr")?,
+                    name: r.ident().at("Member.name")?,
+                })
+            }),
+            tag => Err(self.unknown_tag(tag)),
+        }
     }
 
     fn clauses(&mut self) -> Read<Vec1<MatchClause<V>>> {
