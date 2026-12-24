@@ -164,13 +164,16 @@ fn install(real: &Path, dir: &Path, version: Option<&str>, launcher: Launcher) {
     }
 }
 
-/// The environment a server runs under, its host root `root`, and the CLI's
-/// language English, as the restore's log is read in it.
+/// The environment a server runs under, its host root `root`, the CLI's language
+/// English, as the restore's log is read in it, and MSBuild's worker nodes not
+/// left behind for a later build.
 fn env(root: &Path) -> SdkDiscoveryEnv {
     let mut env = SdkDiscoveryEnv::from_process_env();
     env.dotnet_root = Some(root.to_path_buf());
     env.build_environment
         .insert("DOTNET_CLI_UI_LANGUAGE".to_owned(), "en".to_owned());
+    env.build_environment
+        .insert("MSBUILDDISABLENODEREUSE".to_owned(), "1".to_owned());
     env
 }
 
@@ -372,6 +375,7 @@ fn static_graph_restore(dotnet: &Path, project: &Path, no_source: &Path) -> Resu
     cmd.current_dir(project.parent().unwrap())
         .env_remove("DOTNET_ROOT")
         .env("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
+        .env("MSBUILDDISABLENODEREUSE", "1")
         .args([
             "restore",
             "-nologo",
@@ -407,10 +411,17 @@ enum Perturb {
     /// An empty directory in `host/fxr`, by a name only the muxer reads as a
     /// higher version.
     HollowFxr,
+    /// `alt` in a directory whose name holds a `:`.
+    ColonInPath,
+    /// `alt` in a directory whose name holds every kind of character a restore
+    /// is known to run from.
+    PlainPath,
+    /// An empty `dotnet.dll` beside `alt/dotnet`.
+    AppBesideLauncher,
 }
 
 /// Every [`Perturb`], with whether discovery still commits the pick.
-const PERTURBATIONS: [(Perturb, Verdict); 7] = [
+const PERTURBATIONS: [(Perturb, Verdict); 10] = [
     (Perturb::Nothing, Verdict::Commits),
     (Perturb::HollowRuntime, Verdict::Commits),
     (Perturb::FileInFxr, Verdict::Commits),
@@ -418,6 +429,9 @@ const PERTURBATIONS: [(Perturb, Verdict); 7] = [
     (Perturb::LinkedLauncher, Verdict::Declines),
     (Perturb::LauncherNotExecutable, Verdict::Declines),
     (Perturb::HollowFxr, Verdict::Declines),
+    (Perturb::ColonInPath, Verdict::Declines),
+    (Perturb::PlainPath, Verdict::Commits),
+    (Perturb::AppBesideLauncher, Verdict::Declines),
 ];
 
 /// `dir/shared/Microsoft.NETCore.App` or `dir/host/fxr`, a link to another
@@ -440,7 +454,8 @@ fn unshare(real: &Path, dir: &Path, listing: &str) {
 /// NuGet, and a restore by static graph succeeds. Each perturbation commits or
 /// declines as pinned. Where `alt/dotnet` cannot be
 /// executed, both restores are seen to fail, though the SDK itself starts: so
-/// both do start processes with it.
+/// both do start processes with it. Where `alt`'s path holds a `:`, the SDK is
+/// seen not to start.
 ///
 /// And where the environment has the CLI run MSBuild in a process of its own,
 /// discovery declines: SDK 8 starts that process on the host root's runtimes,
@@ -469,11 +484,17 @@ fn a_restore_runs_the_sdk_of_another_release(root: &str, major: u32) {
         let dir = base.join(format!("case{index}"));
         let host = dir.join("host");
         install(&real, &host, None, Launcher::Own);
-        let alt = dir.join("alt");
+        let name = match perturb {
+            Perturb::ColonInPath => "a:lt",
+            Perturb::PlainPath => "Alt 1.0_x-y+z~",
+            _ => "alt",
+        };
+        let alt = dir.join(name);
         install(&other, &alt, Some(&version), Launcher::Own);
         let launcher = alt.join("dotnet");
         match perturb {
-            Perturb::Nothing => {}
+            Perturb::Nothing | Perturb::ColonInPath | Perturb::PlainPath => {}
+            Perturb::AppBesideLauncher => std::fs::write(alt.join("dotnet.dll"), "").unwrap(),
             Perturb::HollowRuntime => {
                 let runtimes = "shared/Microsoft.NETCore.App";
                 unshare(&other, &alt, runtimes);
@@ -499,7 +520,7 @@ fn a_restore_runs_the_sdk_of_another_release(root: &str, major: u32) {
             }
         }
         let tfm = format!("net{major}.0");
-        let project = write_project(&dir, r#"["../alt", "$host$"]"#, &tfm);
+        let project = write_project(&dir, &format!(r#"["../{name}", "$host$"]"#), &tfm);
         reference_two_projects(&project, &tfm);
 
         let env = crate::common::hostfxr::checked(env(&host));
@@ -541,6 +562,12 @@ fn a_restore_runs_the_sdk_of_another_release(root: &str, major: u32) {
             let started = sdk_version_run(&host.join("dotnet"), project.parent().unwrap());
             if started.as_deref() != Ok(version.as_str()) {
                 failures.push(format!("{perturb:?}: the SDK the host starts: {started:?}"));
+            }
+        }
+        if matches!(perturb, Perturb::ColonInPath) {
+            let started = sdk_version_run(&host.join("dotnet"), project.parent().unwrap());
+            if started.is_ok() {
+                failures.push(format!("{perturb:?}: the SDK starts: {started:?}"));
             }
         }
         if matches!(perturb, Perturb::Nothing) {

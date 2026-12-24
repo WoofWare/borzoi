@@ -692,7 +692,7 @@ fn main() {
         ("listing", |o| matches!(o, Observation::Listing(_))),
         ("stamp", |o| matches!(o, Observation::Stamp(_))),
         ("identity", |o| matches!(o, Observation::Identity(_))),
-        ("mode", |o| matches!(o, Observation::Mode(_))),
+        ("executable", |o| matches!(o, Observation::Executable(_))),
     ] {
         let of_kind: Vec<_> = others
             .iter()

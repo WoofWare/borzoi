@@ -1229,33 +1229,22 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     assert_eq!(confirmed, paths);
 }
 
-/// A file is seen to be executable by whoever has read it where everyone its
-/// mode lets read it, and its owner, may execute it.
+/// Every byte is known to work in an install's path or declines, and the ones
+/// that work are these.
 #[test]
 #[cfg(unix)]
-fn a_file_is_executable_where_all_its_readers_may_execute_it() {
-    use std::os::unix::fs::PermissionsExt;
-    let tmp = TempDir::new().unwrap();
-    let file = tmp.path().join("dotnet");
-    fs::write(&file, "").unwrap();
-    for (mode, expected) in [
-        (0o755, true),
-        (0o555, true),
-        (0o700, true),
-        (0o711, true),
-        (0o750, true),
-        (0o644, false),
-        (0o744, false),
-        (0o754, false),
-        (0o655, false),
-        (0o000, false),
-    ] {
-        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
-        let seen = is_executable(&file, &Observer::new());
-        assert_eq!(seen.is_ok(), expected, "{mode:o}: {seen:?}");
-    }
-    fs::remove_file(&file).unwrap();
-    assert!(is_executable(&file, &Observer::new()).is_err());
+fn an_install_s_path_is_plain_in_exactly_the_known_characters() {
+    use std::os::unix::ffi::OsStrExt;
+    let plain: Vec<u8> = (1..=u8::MAX)
+        .filter(|byte| {
+            let path = [b"/a", std::slice::from_ref(byte)].concat();
+            is_plainly_spelt(Path::new(std::ffi::OsStr::from_bytes(&path))).is_ok()
+        })
+        .collect();
+    assert_eq!(
+        String::from_utf8(plain).unwrap(),
+        " +-./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~"
+    );
 }
 
 /// The runtime a `dotnet.runtimeconfig.json` names: the one framework, where

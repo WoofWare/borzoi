@@ -77,8 +77,9 @@
 //! build on another runtime. Where the install holds only a newer runtime, a
 //! build may run by rolling forward, and discovery declines. R's own runtime is
 //! not asked about: R is the install the user's own `dotnet` runs from. The claim
-//! is about the restore the server starts, not about compiling, which it never
-//! does and for which SDK 8 needs a runtime of R's.
+//! is about the restore the server starts and the worker processes MSBuild starts
+//! for it, not about compiling, which the server never does and for which SDK 8
+//! needs a runtime of R's, nor about a task host, for which SDK 11 needs one.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -1416,26 +1417,30 @@ const RUNTIME_VARIABLES: [&str; 5] = [
     "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
 ];
 
-/// `Ok` where a restore that the host root's launcher, of `architecture`,
-/// starts runs the SDK `picked`, and every .NET process that restore starts in
-/// turn can start, none of [`RUNTIME_VARIABLES`] set; otherwise why that was not
-/// seen. `picked_in` is the root it was picked in, another install than the
-/// host's, by its real path.
+/// `Ok` where the host root's launcher, of `architecture`, starts the SDK
+/// `picked`, and the `dotnet` of the install it lies in can start what a restore
+/// starts with it, MSBuild's worker nodes and the static-graph evaluator, none of
+/// [`RUNTIME_VARIABLES`] set; otherwise why that was not seen. `picked_in` is the
+/// root it was picked in, another install than the host's, by its real path.
 ///
-/// The host starts the SDK on a runtime of `picked_in`. The processes a restore
-/// starts in turn (MSBuild's worker nodes, a static-graph evaluation) are
-/// started with the `dotnet` two levels above the SDK's own directory, on that
-/// install's runtimes. That install is `picked_in` but where a link leads from
-/// it to the SDK. So it must be able to run the SDK by itself: its `dotnet` runs
-/// from it ([`launcher_runs_from`]) and may be executed ([`is_executable`]),
-/// beside a hostfxr ([`has_a_hostfxr`]); and both installs must hold a runtime
-/// for the SDK ([`holds_a_runtime`]). What is checked is what lies outside a
-/// version directory; what one holds is trusted (the install-content axiom).
+/// The host starts the SDK on a runtime of `picked_in`. The worker nodes and the
+/// evaluator are started with the `dotnet` two levels above the SDK's own
+/// directory, on that install's runtimes. That install is `picked_in` but where a
+/// link leads from it to the SDK. So it must be able to run the SDK by itself:
+/// its `dotnet` runs from it ([`launcher_runs_from`]) and may be executed, beside
+/// a hostfxr ([`has_a_hostfxr`]) and no `dotnet.dll`, which it would run in place
+/// of what it was asked to; and both installs must hold a runtime for the SDK
+/// ([`holds_a_runtime`]), at a path a restore runs from ([`is_plainly_spelt`]).
+/// What is checked is what lies outside a version directory; what one holds is
+/// trusted (the install-content axiom).
 ///
-/// Nothing is said of a compilation, which the server never starts: SDK 8 runs
-/// its compilers with the host root's `dotnet`, so where that root lacks a
-/// runtime for them `dotnet build` fails there, though a build started with the
-/// SDK's own `dotnet` reads the same files and succeeds.
+/// Nothing is said of the other processes a build can start:
+/// - a compiler, as the server never compiles: SDK 8 runs its compilers with the
+///   host root's `dotnet`, so where that root lacks a runtime for them `dotnet
+///   build` fails, though a build started with the SDK's own `dotnet` reads the
+///   same files and succeeds;
+/// - a task host, or whatever a target of the project's own runs. SDK 11 starts
+///   its task host by `DOTNET_ROOT`, on the host root's runtimes.
 fn runs_outside_the_host_install(
     picked_in: &Path,
     picked: &Path,
@@ -1450,10 +1455,25 @@ fn runs_outside_the_host_install(
         .nth(2)
         .ok_or("the SDK lies in no .NET install")?;
     let lies_in = launcher_runs_from(lies_in, observer)?;
+    for install in [picked_in, &lies_in] {
+        is_plainly_spelt(install)?;
+    }
     let launcher = lies_in.join(DOTNET_BIN);
     is_built_for(architecture, &launcher, observer)?;
-    is_executable(&launcher, observer)?;
+    observed::executable(observer, &launcher)
+        .map_err(|failure| format!("{} cannot be executed: {failure}", launcher.display()))?;
     has_a_hostfxr(&lies_in, architecture, observer)?;
+    let app = lies_in.join("dotnet.dll");
+    match observed::link_kind(observer, &app) {
+        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {}
+        other => {
+            return Err(format!(
+                "a launcher beside its own `dotnet.dll` runs that and nothing else, and {} is \
+                 not seen to be absent ({other:?})",
+                app.display()
+            ));
+        }
+    }
 
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
@@ -1570,6 +1590,23 @@ fn architecture_of(
         .map(|header| workloads::ProcessArchitecture::of_executable(&header))
 }
 
+/// `Ok` where `install`'s path is spelt in characters a restore is known to run
+/// from: ASCII letters and digits, a space, and `/._-+~`. Others stop one: `:`
+/// separates the files the host hands a runtime, and `"`, `\` and `@(X)` mean
+/// something to MSBuild. Which of the rest do is not said.
+fn is_plainly_spelt(install: &Path) -> Result<(), String> {
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b" /._-+~".contains(byte);
+    if install.as_os_str().as_encoded_bytes().iter().all(plain) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} holds a character other than ASCII letters, digits, spaces and `/._-+~`, and a \
+             restore is not known to run from such a path",
+            install.display()
+        ))
+    }
+}
+
 /// `Ok` where whichever hostfxr the launcher of `install` chooses is of
 /// `architecture`; otherwise why that was not seen.
 ///
@@ -1603,23 +1640,6 @@ fn has_a_hostfxr(
     choose_hostfxr(directories)
         .map(|_| ())
         .map_err(|why| format!("{}: {why}", fxr.display()))
-}
-
-/// `Ok` where this process, which has read the file at `path`, may execute it:
-/// where its owner, and everyone its mode lets read it, may. Otherwise why that
-/// was not seen.
-fn is_executable(path: &Path, observer: &Observer) -> Result<(), String> {
-    let mode = borzoi_msbuild::observed::mode(observer, path)
-        .map_err(|failure| format!("{} cannot be read: {failure}", path.display()))?;
-    let (may_read, may_execute) = (mode >> 2 & 0o111, mode & 0o111);
-    if may_execute & 0o100 != 0 && may_read & !may_execute == 0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} is not seen to be executable: its mode is {mode:o}",
-            path.display()
-        ))
-    }
 }
 
 /// The version of [`NETCORE_APP`] that `config`, an SDK's

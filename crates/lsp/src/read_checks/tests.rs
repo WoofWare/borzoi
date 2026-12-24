@@ -385,7 +385,7 @@ impl Model {
             Observation::Stamp(_) | Observation::Identity(_) => {
                 unreachable!("an evaluation records no stamps")
             }
-            Observation::Mode(_) => unreachable!("the model's evaluations read no modes"),
+            Observation::Executable(_) => unreachable!("the model's evaluations execute nothing"),
             Observation::Prefix { .. } => unreachable!("the model's evaluations read no prefixes"),
             Observation::Hostfxr { .. } => unreachable!("a checker asks hostfxr, never the disk"),
             Observation::Kind(_) => {

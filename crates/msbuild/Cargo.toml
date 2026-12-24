@@ -12,6 +12,11 @@ self_cell.workspace = true
 # open in a moment no child may be launched in (`without_spawns`).
 borzoi-spawn = { workspace = true, optional = true }
 
+# `access`, which `std` has no call for, without `unsafe`: whether a file may be
+# executed is the kernel's to say.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [features]
 # Differential-test helpers (the `test_support` module): a public window
 # onto the otherwise-private `Condition` evaluator so the integration tests

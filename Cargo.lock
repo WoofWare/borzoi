@@ -253,6 +253,7 @@ dependencies = [
  "borzoi-verdict",
  "proptest",
  "roxmltree",
+ "rustix",
  "self_cell",
  "serde",
  "serde_json",

@@ -55,7 +55,7 @@ pub fn one_query_per_read(reads: &ReadSet) -> ReadCounts {
             Observation::Kind(_)
             | Observation::LinkKind(_)
             | Observation::Identity(_)
-            | Observation::Mode(_) => {
+            | Observation::Executable(_) => {
                 counts.stats += 1;
             }
             Observation::Listing(_) => counts.listings += 1,

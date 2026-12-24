@@ -91,6 +91,7 @@ struct Memo {
     link_kinds: HashMap<OsString, Result<EntryKind, Failure>>,
     listings: HashMap<OsString, Result<Vec<Result<DirEntry, Failure>>, Failure>>,
     canonicals: HashMap<OsString, Result<PathBuf, Failure>>,
+    executables: HashMap<OsString, Result<(), Failure>>,
     /// Every leading-bytes read ([`read_prefix`]), by path and then by how
     /// many bytes it asked for.
     prefixes: HashMap<(OsString, u64), Result<Vec<u8>, Failure>>,
@@ -297,7 +298,7 @@ impl Observer {
             Observation::Kind(_)
             | Observation::LinkKind(_)
             | Observation::Identity(_)
-            | Observation::Mode(_) => {
+            | Observation::Executable(_) => {
                 counts.stats += 1;
             }
             Observation::Stamp(_) => counts.opens += 1,
@@ -506,9 +507,11 @@ pub enum Observation {
     /// symlinks (`stat`), for a reader that keeps nothing else of the file
     /// ([`identity`]).
     Identity(Result<FileId, Failure>),
-    /// The permission bits of the file the path leads to, following symlinks
-    /// (`stat`), for a reader that asks who may execute it ([`mode`]).
-    Mode(Result<u32, Failure>),
+    /// Whether this process may execute the file the path leads to, following
+    /// symlinks, or why not, as the kernel has it (`access`), whatever decides
+    /// it: the file's mode, an access control list, how it is mounted
+    /// ([`executable`]).
+    Executable(Result<(), Failure>),
     /// The file's first `limit` bytes, or all of them when it is shorter
     /// ([`read_prefix`]), for a reader of a binary header: what it learns is
     /// those bytes, so the answer is their digest. A file written again with
@@ -564,7 +567,7 @@ pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
         Observation::Canonical(_) => Observation::Canonical(canonical_of(path)),
         Observation::Stamp(_) => read_stamped_now(path),
         Observation::Identity(_) => Observation::Identity(stamp_of(path).map(|stamp| stamp.id())),
-        Observation::Mode(_) => Observation::Mode(mode_of(path)),
+        Observation::Executable(_) => Observation::Executable(executable_now(path)),
         Observation::Prefix { limit, .. } => Observation::Prefix {
             limit: *limit,
             answer: bytes_answer(&prefix_of(path, *limit)),
@@ -1028,20 +1031,16 @@ fn has_dot_or_empty_component(path: &Path) -> bool {
         .any(|component| matches!(component, b"" | b"." | b".."))
 }
 
-#[allow(clippy::disallowed_methods)]
-fn mode_of(path: &Path) -> Result<u32, Failure> {
+fn executable_now(path: &Path) -> Result<(), Failure> {
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .map(|meta| meta.permissions().mode() & 0o7777)
-            .map_err(|e| Failure::of(&e))
-    }
+    let answer =
+        rustix::fs::access(path, rustix::fs::Access::EXEC_OK).map_err(std::io::Error::from);
     #[cfg(not(unix))]
-    {
+    let answer = {
         let _ = path;
-        Err(Failure::of(&std::io::Error::from(ErrorKind::Unsupported)))
-    }
+        Err(std::io::Error::from(ErrorKind::Unsupported))
+    };
+    answer.map_err(|e| Failure::of(&e))
 }
 
 #[allow(clippy::disallowed_methods)]
@@ -1305,10 +1304,15 @@ pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
     result
 }
 
-/// The permission bits of the file at `path` ([`std::fs::metadata`]).
-pub fn mode(observer: &Observer, path: &Path) -> Result<u32, Failure> {
-    let result = mode_of(path);
-    observer.record(path, Observation::Mode(result.clone()));
+/// Whether this process may execute the file at `path`, or why not (`access`,
+/// counted as a `stat`).
+pub fn executable(observer: &Observer, path: &Path) -> Result<(), Failure> {
+    if let Some(answer) = observer.recall(|m| &m.executables, path) {
+        return answer;
+    }
+    let result = executable_now(path);
+    observer.record(path, Observation::Executable(result.clone()));
+    observer.remember(|m| &mut m.executables, path, &result);
     result
 }
 
@@ -2134,6 +2138,60 @@ mod tests {
                 Some(read.observation.clone())
             );
         }
+    }
+
+    /// Whether a file may be executed is the kernel's answer: this user's class
+    /// of its mode decides, and on macOS an access control list before it. The
+    /// read stops holding as soon as the answer moves, and an observer asks once.
+    #[test]
+    #[cfg(unix)]
+    fn a_file_is_executable_as_the_kernel_has_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("dotnet");
+        std::fs::write(&file, "").unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let ask = || {
+            let observer = Observer::new();
+            let answer = executable(&observer, &file);
+            assert_eq!(executable(&observer, &file), answer);
+            let (reads, counts) = observer.finish();
+            assert_eq!((reads.len(), counts.stats), (1, 1));
+            (answer.map_err(|failure| failure.kind()), reads)
+        };
+        const DENIED: Result<(), ErrorKind> = Err(ErrorKind::PermissionDenied);
+        for (mode, expected) in [
+            (0o755, Ok(())),
+            (0o700, Ok(())),
+            (0o744, Ok(())),
+            (0o644, DENIED),
+            (0o655, DENIED),
+            (0o000, DENIED),
+        ] {
+            set(mode);
+            assert_eq!(ask().0, expected, "{mode:o}");
+        }
+        set(0o755);
+        let (_, reads) = ask();
+        let holds = || reads.reads().iter().all(Read::still_holds);
+        assert!(holds());
+        set(0o644);
+        assert!(!holds());
+        set(0o755);
+        assert!(holds());
+        if cfg!(target_os = "macos") {
+            let mut chmod = std::process::Command::new("/bin/chmod");
+            chmod.args(["+a", "everyone deny execute"]).arg(&file);
+            borzoi_spawn::BoundedCommand::new(chmod)
+                .timeout(std::time::Duration::from_secs(60))
+                .run_ok("chmod +a");
+            assert_eq!(ask().0, DENIED, "an access control list denies it");
+            assert!(!holds());
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(ask().0, Err(ErrorKind::NotFound));
     }
 
     /// A whole-file read of a FIFO, or of a link to one, fails without

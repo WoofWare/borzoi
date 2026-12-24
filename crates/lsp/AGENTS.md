@@ -45,10 +45,12 @@ runtime of the root it was picked in, never on the host root's (#1295), and the
 processes a restore starts in turn use the `dotnet` beside the SDK. An install
 holding only a newer runtime declines, though the host may roll forward to it,
 and so does any such pick while a variable that can put a build on another
-runtime is set (`RUNTIME_VARIABLES`). The claim is that the restore the server
-starts runs the pick, not that `dotnet build` would compile the project: SDK 8
-runs its compilers on the host root's runtimes. A finding about what a version
-directory holds, or about compiling, is outside it.
+runtime is set (`RUNTIME_VARIABLES`). The claim is that the host's `dotnet`
+starts the pick, and that the pick's own can start MSBuild's worker nodes and
+the static-graph evaluator for the server's restore. A finding about what a
+version directory holds, or about any other process (a compiler, which the
+server never starts and SDK 8 runs on the host root's runtimes; a task host; what
+a project's own target runs), is outside it.
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

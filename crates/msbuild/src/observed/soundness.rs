@@ -513,7 +513,7 @@ pub fn perturbations(root: &Path, read_set: &ReadSet) -> Vec<Perturbation> {
             | Observation::Canonical(Err(failure))
             | Observation::Stamp(Err(failure))
             | Observation::Identity(Err(failure))
-            | Observation::Mode(Err(failure))
+            | Observation::Executable(Err(failure))
             | Observation::Prefix {
                 answer: Err(failure),
                 ..
