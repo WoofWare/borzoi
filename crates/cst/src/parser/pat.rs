@@ -456,8 +456,11 @@ impl<'src> Parser<'src> {
     /// `prev_permits_hpa` starts `true` (the head name) and afterwards tracks
     /// whether the last arg was a paren; an HPA where it is `false` records the
     /// diagnostic but still parses the paren.
-    pub(super) fn sweep_curried_arg_pats(&mut self) {
+    ///
+    /// Returns how many args it parsed.
+    pub(super) fn sweep_curried_arg_pats(&mut self) -> usize {
         let mut prev_permits_hpa = true;
+        let mut args = 0;
         while self
             .next_non_trivia_raw_at_pos()
             .as_ref()
@@ -489,7 +492,9 @@ impl<'src> Parser<'src> {
                 break;
             }
             prev_permits_hpa = arg_is_paren;
+            args += 1;
         }
+        args
     }
 
     /// Emit an active-pattern name binding head when the cursor is at one,
@@ -508,8 +513,14 @@ impl<'src> Parser<'src> {
     /// `let private (|Foo|Bar|) …` is reached with the modifier already
     /// consumed).
     pub(super) fn try_emit_active_pat_head(&mut self) -> bool {
+        self.emit_active_pat_head().is_some()
+    }
+
+    /// [`Self::try_emit_active_pat_head`], saying of a head it emitted whether
+    /// type parameters or arguments follow the name in it.
+    pub(super) fn emit_active_pat_head(&mut self) -> Option<bool> {
         if !self.at_active_pat_name() {
-            return false;
+            return None;
         }
         let cp = self.builder.checkpoint();
         self.parse_active_pat_name();
@@ -553,7 +564,7 @@ impl<'src> Parser<'src> {
             self.builder.start_node_at(cp, SyntaxKind::NAMED_PAT);
         }
         self.builder.finish_node();
-        true
+        Some(has_typar_decls || has_args)
     }
 
     /// `true` when the cursor sits at the start of an active-pattern name —
