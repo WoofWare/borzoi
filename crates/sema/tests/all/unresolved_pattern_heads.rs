@@ -59,8 +59,11 @@ enum Expect {
     Abandoned,
     /// FCS binds nothing here, but the walk interns it: a module value the
     /// deconstruction exports, which the walk cannot decline through every
-    /// `open` of its module (see `prepare_binding`). FCS binds it whenever the
-    /// head resolves, so the gap is confined to code that does not compile.
+    /// `open` of its module (see `prepare_binding`). Under these cells'
+    /// unresolvable qualified heads the gap is confined to code that does not
+    /// compile; under a head an unread reference withdraws it is not (the
+    /// `module_deconstruction_before_open` row of
+    /// `test_support::unread_reference_rows`).
     ExportedGap,
 }
 

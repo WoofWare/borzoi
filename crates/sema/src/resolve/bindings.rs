@@ -182,13 +182,20 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
                 // Under a qualified pattern head the walk could not resolve
-                // (`let f (Q.R x) = …`): declined, as in `pattern_locals`. Not a
+                // (`let f (Q.R x) = …`), or a head it withdrew
+                // (`Self::withheld`): declined, as in `pattern_locals`. Not a
                 // module value the deconstruction exports (`let (Q.R x) = …`),
                 // nor an alias of one: a declined export would have to decline
                 // through every `open` of its module too, which the export
                 // model cannot say, so the walk would commit an open's earlier
-                // binding of the name in its place. FCS binds it whenever the
-                // head resolves, so it is committed as before.
+                // binding of the name in its place. It is committed, and that
+                // is right wherever the head is a constructor. Under a
+                // qualified head that does not resolve FCS binds nothing, in
+                // code that does not compile; under a withdrawn head that is
+                // really a parameterised active pattern the name is an
+                // argument, so the commit is wrong in code that compiles (the
+                // `module_deconstruction_before_open` row of
+                // `test_support::unread_reference_rows` pins it).
                 let kind = match &pat_name {
                     PatternName::Binder(def) => Some(def.kind),
                     PatternName::Alias { .. } => None,

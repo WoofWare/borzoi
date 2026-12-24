@@ -3419,12 +3419,10 @@ impl<'a> Resolver<'a> {
         {
             self.record_decline(range, DeclineSite::pre_walk(cause));
         }
-        // A case behind an entity that may carry an error-level attribute
-        // ([`Self::behind_attributed_entity`]) may be out of FCS's reach, and
-        // the head a variable to it.
-        let a_variable = res.is_none_or(|r| {
-            matches!(r, Resolution::Deferred(_)) || self.behind_attributed_entity(r)
-        });
+        // A case the use may not commit to ([`Self::withheld`]) may be out of
+        // FCS's reach, and the head a variable to it.
+        let a_variable =
+            res.is_none_or(|r| matches!(r, Resolution::Deferred(_)) || self.withheld(r).is_some());
         if a_variable {
             self.out.opaque_binders.insert(range);
         }
@@ -3439,14 +3437,12 @@ impl<'a> Resolver<'a> {
     }
 
     /// Whether a nullary pattern head `name` is certainly a reference to a
-    /// case, so no binder: [`Self::case_reference`] commits, to a case not
-    /// behind an entity that may carry an error-level attribute
-    /// ([`Self::behind_attributed_entity`]), which FCS may leave out of
-    /// reach and so read the head as a variable.
+    /// case, so no binder: [`Self::case_reference`] commits, to a case the
+    /// use may commit to ([`Self::withheld`]); one it may not, FCS may leave
+    /// out of reach and so read the head as a variable.
     pub(super) fn certain_case_reference(&self, name: &str) -> bool {
-        self.case_reference(name).is_some_and(|r| {
-            !matches!(r, Resolution::Deferred(_)) && !self.behind_attributed_entity(r)
-        })
+        self.case_reference(name)
+            .is_some_and(|r| !matches!(r, Resolution::Deferred(_)) && self.withheld(r).is_none())
     }
 
     pub(super) fn case_reference(&self, name: &str) -> Option<Resolution> {

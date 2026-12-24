@@ -2504,14 +2504,19 @@ impl<'a> Resolver<'a> {
                 Some(Resolution::Deferred(DeferredReason::ShadowableType))
             }
         };
-        // An attribute type behind an entity that may carry an error-level
-        // attribute may be out of FCS's reach.
-        let verdict = match verdict {
-            Some(res) if self.behind_attributed_entity(res) => {
-                declined_at = Some(DeclineSite::pre_walk(DeclineCause::EntityAttributed));
-                Some(Resolution::Deferred(DeferredReason::ShadowableType))
+        // An attribute type the use may not commit to ([`Self::withheld`]):
+        // one behind an entity that may carry an error-level attribute may be
+        // out of FCS's reach, and one of this file that an `open` in scope
+        // follows may be an unread assembly's namesake.
+        let verdict = match verdict.map(|res| (res, self.withheld(res))) {
+            Some((_, Some((cause, reason)))) => {
+                declined_at = Some(DeclineSite::pre_walk(cause));
+                Some(Resolution::Deferred(match cause {
+                    DeclineCause::EntityAttributed => DeferredReason::ShadowableType,
+                    _ => reason,
+                }))
             }
-            verdict => verdict,
+            verdict => verdict.map(|(res, _)| res),
         };
         if let Some(res) = verdict {
             if cfg!(debug_assertions)
@@ -3491,7 +3496,7 @@ impl<'a> Resolver<'a> {
         found: FoundUnion<'_>,
     ) -> bool {
         if !self.resolves_to_plain_union_case(case_res)
-            || self.behind_attributed_entity(case_res)
+            || self.withheld(case_res).is_some()
             || self.lexical_alias_target(type_name).is_some()
         {
             return false;
@@ -3932,11 +3937,11 @@ impl<'a> Resolver<'a> {
                         // binders loop, so it is skipped here.
                         self.record(single.fcs_range(), res);
                         // A case whose attributes FCS may reject abandons the
-                        // pattern under it. A head behind an entity that may
-                        // carry an error-level attribute may be no case at all
-                        // to FCS, which reads the arguments by whatever the name
-                        // means there instead, so they are undecided too.
-                        let behind = self.behind_attributed_entity(res);
+                        // pattern under it. A head the use may not commit to
+                        // ([`Self::withheld`]) may be no case at all to FCS,
+                        // which reads the arguments by whatever the name means
+                        // there instead, so they are undecided too.
+                        let behind = self.withheld(res).is_some();
                         undecided = behind || self.case_attributes_of(res).may_abandon_pattern();
                         // When the head is an active pattern with a stored shape —
                         // same-file (`Local`) or cross-file opened (`Item`, Stage
