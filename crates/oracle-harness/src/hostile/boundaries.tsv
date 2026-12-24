@@ -405,6 +405,7 @@ crates/sema/tests/all/implicit_namespace_matrix.rs	pending	3
 crates/sema/tests/all/infer_annotation_shape_gen_diff.rs	pending	3
 crates/sema/tests/all/infer_assembly_extension_grid.rs	pending	3
 crates/sema/tests/all/infer_assembly_values_diff.rs	pending	3
+crates/sema/tests/all/infer_binder_types_diff.rs	not-applicable	closed tables of programs, one of them crossing the bodies whose types an earlier use decides with the recursive containers they can sit in; every name and type is the table's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/infer_builtin_operators_diff.rs	pending	3
 crates/sema/tests/all/infer_declared_prefix.rs	pending	3
 crates/sema/tests/all/infer_dropped_namespace_perturbation.rs	pending	3
