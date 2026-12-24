@@ -86,7 +86,8 @@ impl<'a> Gen<'a> {
         // A head that declares its variables generalises those alone: FCS
         // defaults every other variable left open to `obj`
         // (`let f<'a> (x: 'a) y` is `'a -> obj -> …`), which is not modelled.
-        if !scope.rigid_typars.is_empty() && !self.only_rigid_typars_open(scope, fn_ty) {
+        // Where they were not read, no open variable is known to be one.
+        if scope.declares_typars && !self.only_rigid_typars_open(scope, fn_ty) {
             return;
         }
         if let Some(scheme) = self.generalise(scope, fn_ty) {

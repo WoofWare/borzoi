@@ -366,6 +366,15 @@ const FORMS: &[(&str, &str)] = &[
     ("hat", "let inline f{i} (q: ^a) {params}{ret} = {body}\n"),
 ];
 
+/// Declarations whose variables inference does not read: a constraint on one,
+/// an attribute on one, one declared twice.
+const UNREAD_FORMS: &[&str] = &[
+    "let f{i}<'a when 'a : equality> {params}{ret} = {body}\n",
+    "let f{i}<'a, 'b when 'b : comparison> {params}{ret} = {body}\n",
+    "let f{i}<[<Measure>] 'u, 'a, 'b> {params}{ret} = {body}\n",
+    "let f{i}<'a, 'a> {params}{ret} = {body}\n",
+];
+
 /// One cell's outcome.
 #[derive(Debug, Default, Clone)]
 struct Tally {
@@ -391,6 +400,9 @@ struct Tally {
     /// Commits (ground, so agreeing with FCS) on a cell whose body mentions a
     /// head's name.
     same_name_committed: usize,
+    /// Cells whose function FCS types with an `obj`, as it does a variable it
+    /// does not generalise.
+    defaulted: usize,
     /// Cells FCS cannot check even alone.
     uncheckable: Vec<String>,
 }
@@ -557,6 +569,7 @@ fn check(source: &str, cells: &[(u32, String, bool, String)], tally: &mut Tally)
         let less_generic = warned.contains(&(*line, 64));
         tally.fs0064 += usize::from(less_generic);
         let fcs = fcs_binder(&dumps, source, *line, name);
+        tally.defaulted += usize::from(fcs.as_ref().is_some_and(|t| t.contains("System.Object")));
         match ours_by_name.get(&(name.clone(), *line)) {
             Some(ours) => {
                 tally.committed += 1;
@@ -734,18 +747,12 @@ fn every_head_return_and_body_agrees_with_fcs_under_declared_variables() {
 /// `n : int` beside it is withheld with the rest.
 #[test]
 fn constrained_and_attributed_declarations_decline() {
-    let forms = [
-        "let f{i}<'a when 'a : equality> {params}{ret} = {body}\n",
-        "let f{i}<'a, 'b when 'b : comparison> {params}{ret} = {body}\n",
-        "let f{i}<[<Measure>] 'u, 'a, 'b> {params}{ret} = {body}\n",
-        "let f{i}<'a, 'a> {params}{ret} = {body}\n",
-    ];
     let heads: Vec<&Head> = HEADS
         .iter()
         .filter(|h| matches!(h.id, "a" | "aa" | "ab" | "fun" | "int_n"))
         .collect();
     let mut tally = Tally::default();
-    for form in forms {
+    for form in UNREAD_FORMS {
         let before = tally.committed_generic;
         for head in &heads {
             let (src, cells) = program(head, &RETS[0], Some(form), false, BODIES);
@@ -754,6 +761,45 @@ fn constrained_and_attributed_declarations_decline() {
         assert_eq!(tally.committed_generic, before, "{form}: {tally:?}");
     }
     eprintln!("declined declarations: {tally:?}");
+}
+
+/// Parameters with no annotation, under a head that declares variables. FCS
+/// generalises the declared variables alone (`let f<'a> x = x` is
+/// `obj -> obj`), so nothing generic is committed, whether or not inference
+/// reads the declaration.
+#[test]
+fn an_unannotated_parameter_never_generalises_under_declared_variables() {
+    let head = |id, params, names| Head {
+        id,
+        params,
+        names,
+        modelled: false,
+    };
+    let heads = [
+        head("bare_x", "x", &["x"]),
+        head("bare_xy", "x y", &["x", "y"]),
+        head("bare_gx", "g x", &["g", "x"]),
+        head("bare_x_int_n", "x (n: int)", &["x", "n"]),
+    ];
+    let explicit = FORMS
+        .iter()
+        .filter(|(id, _)| id.starts_with("explicit"))
+        .map(|(_, form)| form);
+    let mut tally = Tally::default();
+    for form in UNREAD_FORMS.iter().chain(explicit) {
+        let before = (tally.committed, tally.defaulted);
+        for head in &heads {
+            let (src, cells) = program(head, &RETS[0], Some(form), false, BODIES);
+            check(&src, &cells, &mut tally);
+        }
+        assert_eq!(tally.committed_generic, 0, "{form}: {tally:?}");
+        // F# rejects a variable declared twice, and nothing is committed.
+        assert!(
+            tally.defaulted > before.1 && (tally.committed > before.0 || form.contains("<'a, 'a>")),
+            "{form} commits nothing, or FCS defaults nothing in it: {tally:?}"
+        );
+    }
+    eprintln!("unannotated parameters under declared variables: {tally:?}");
 }
 
 /// The declaration forms, over the heads with plain variables and the bodies
