@@ -253,8 +253,8 @@ fn patterns() -> Vec<Row> {
             ),
             type_defn(
                 "",
-                &format!("(Union [{{\"A\" []}}] [(Static [] \"M\" [(Args [{pat}])] - Null)])"),
-                ".repr.Union.members[0].Static.params",
+                &format!("(Union [{{\"A\" []}}] [(Static {{[] \"M\" [(Args [{pat}])] - Null}})])"),
+                ".repr.Union.members[0].Static.member.params",
                 why,
             ),
         ]);
@@ -456,6 +456,15 @@ fn gates() -> Vec<Row> {
             "Function.clauses[0].pat.As.alias.Pat.pat",
             LanguageFeature::NonVariablePatternsToRightOfAsPatterns,
         ),
+        Row {
+            language: "V4_6",
+            ..type_defn(
+                "",
+                "(Union [{\"A\" []}] [(Instance Underscore {[] \"M\" [] - Null})])",
+                ".repr.Union.members[0].Instance.self_id",
+                Refusal::Unavailable(LanguageFeature::SingleUnderscorePattern),
+            )
+        },
     ];
     let last = |stmt: &str| format!("{{[] {stmt}}}");
     let init = |item: &str| format!("{{[{item}] (Yield Null)}}");
