@@ -9,6 +9,8 @@
 //! - every generated tree, at every version, is read back from what was written
 //!   of it, and what was written is a file of the document's grammar. A tree
 //!   form that generator draws and the wire has no place for fails here;
+//! - what the document's decoder reads in a wire is what the tree holds, by the
+//!   names both give it ([`meaning`]), whether the tree was written or read;
 //! - every file of the document's grammar is either a tree, whose wire is the
 //!   file, or refused by one of the tree's constructors;
 //! - of any bytes near a wire, what the reader takes is a file of the grammar,
@@ -20,6 +22,7 @@
 //! it, and [`bounds`] the reader's stack and memory.
 
 mod bounds;
+mod meaning;
 mod refusals;
 mod schema;
 
@@ -86,19 +89,20 @@ fn path_is_of_the_grammar(error: &ReadError) -> Result<(), String> {
 /// writer, and return it.
 fn check_bytes(bytes: &[u8]) -> Result<Result<File, ReadError>, String> {
     let answer = read(bytes);
-    let of_the_grammar = decode_file(bytes).is_some();
+    let value = decode_file(bytes);
     match &answer {
         Ok(file) => {
-            if !of_the_grammar {
+            let Some(value) = value else {
                 return Err(format!("read {file:?} from no file of the grammar"));
-            }
+            };
+            meaning::check(&value, &format!("{file:?}"))?;
             if rewritten(file).as_deref() != Ok(bytes) {
                 return Err(format!("the wire of {file:?} is not what it was read from"));
             }
         }
         Err(error) => {
             path_is_of_the_grammar(error)?;
-            if matches!(error.why, Why::Malformed(_)) && of_the_grammar {
+            if matches!(error.why, Why::Malformed(_)) && value.is_some() {
                 return Err(format!("a file of the grammar is refused: {error}"));
             }
         }
@@ -119,8 +123,10 @@ fn check_tree<V: Version>(
     if value.encoded() != bytes {
         return Err("the document's encoder writes the tree otherwise".to_owned());
     }
+    let file = as_file(tree.clone());
+    meaning::check(&value, &format!("{file:?}"))?;
     match read(&bytes) {
-        Ok(file) if file == as_file(tree.clone()) => {
+        Ok(read) if read == file => {
             assert_eq!(file.language(), V::LANGUAGE);
             assert_eq!(file.print(), borzoi_print::print_impl_file(tree));
             Ok(bytes)
@@ -250,6 +256,23 @@ fn variants_in(value: &Value, ty: &Ty, seen: &mut BTreeSet<String>) {
     }
 }
 
+/// Files drawn from the grammar that the reader takes, each with its value, until
+/// `enough` says so of one.
+fn draw_until(mut enough: impl FnMut(&File, &Value) -> bool) {
+    const DRAWS: usize = 40_000;
+    let mut runner = TestRunner::deterministic();
+    for _ in 0..DRAWS {
+        let tape = tape().new_tree(&mut runner).expect("a tape").current();
+        let bytes = Draw::new(&tape).file();
+        if let Ok(file) = read(&bytes) {
+            let value = decode_file(&bytes).expect("a file of the grammar");
+            if enough(&file, &value) {
+                return;
+            }
+        }
+    }
+}
+
 /// The files drawn from the grammar are not refused before they are read: every
 /// variant of every type of the grammar is in one the reader takes.
 #[test]
@@ -265,27 +288,44 @@ fn the_files_drawn_reach_every_variant_of_the_grammar() {
         "the grammar has {} variants",
         wanted.len()
     );
-    let mut runner = TestRunner::deterministic();
     let mut seen = BTreeSet::new();
     let mut taken = 0;
-    const DRAWS: usize = 40_000;
-    for _ in 0..DRAWS {
-        let tape = tape().new_tree(&mut runner).expect("a tape").current();
-        let bytes = Draw::new(&tape).file();
-        if read(&bytes).is_ok() {
-            taken += 1;
-            let value = decode_file(&bytes).expect("a file of the grammar");
-            variants_in(&value, &Ty::Name("File".to_owned()), &mut seen);
-        }
-        if seen.len() == wanted.len() {
-            break;
-        }
-    }
+    draw_until(|_, value| {
+        taken += 1;
+        variants_in(value, &Ty::Name("File".to_owned()), &mut seen);
+        seen.len() == wanted.len()
+    });
     let missed: Vec<_> = wanted.difference(&seen).collect();
     assert!(
         missed.is_empty(),
-        "{taken} of {DRAWS} files taken, none with {missed:?}"
+        "{taken} files taken, none with {missed:?}"
     );
+}
+
+/// Were the writer and the reader to exchange two fields of one type, or the tags
+/// of two variants with the same fields, every file would still be of the grammar
+/// and read back. [`meaning::check`] tells each such exchange, wherever it is
+/// made, from what the tree holds.
+#[test]
+fn an_exchange_of_two_fields_or_two_tags_is_another_meaning() {
+    let wanted = meaning::exchangeable();
+    assert!(wanted.len() > 100, "{} exchanges", wanted.len());
+    let mut seen = BTreeSet::new();
+    draw_until(|file, value| {
+        let debug = format!("{file:?}");
+        assert_eq!(meaning::check(value, &debug), Ok(()));
+        for (pair, other) in meaning::exchanged(value, &Ty::Name("File".to_owned())) {
+            assert!(
+                meaning::check(&other, &debug).is_err(),
+                "{pair:?} exchanged in {value:?} is not told from it"
+            );
+            seen.insert(pair);
+        }
+        seen.len() == wanted.len()
+    });
+    let missed: Vec<_> = wanted.difference(&seen).collect();
+    assert!(missed.is_empty(), "never exchanged: {missed:?}");
+    assert_eq!(seen, wanted);
 }
 
 /// The crate is written to the document it is held to, and a changed grammar is
