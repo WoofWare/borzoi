@@ -36,7 +36,7 @@ fn load(dll: &Path) -> Vec<Entity> {
 /// The union's listed case names, or `None` when they are unknowable.
 fn case_names(e: &Entity) -> Option<Vec<String>> {
     match &e.union_cases {
-        UnionCases::Known(cases) => Some(cases.iter().map(|c| c.name.clone()).collect()),
+        UnionCases::Known { cases, .. } => Some(cases.iter().map(|c| c.name.clone()).collect()),
         UnionCases::Unknowable => None,
     }
 }
@@ -119,16 +119,23 @@ fn a_plain_union_in_a_module_keeps_its_cases() {
 }
 
 #[test]
-fn a_private_representation_has_knowably_zero_accessible_cases() {
+fn a_private_representation_publishes_its_case_as_hidden() {
     // `type Concealed = private | Hidden of int`: the case is pickled with a
     // restricted `TAccess`, so a cross-assembly consumer can never name it.
-    // The overlay must record the ACCESSIBLE list — here empty — and not the
-    // private name (which would wrongly shadow a same-named earlier binding),
-    // nor `Unknowable` (which forces residue).
+    // The overlay must record it as hidden: out of the accessible list, but
+    // kept by name, since FCS adds it to the name environment, where it
+    // shadows a same-named earlier binding — and not `Unknowable` (which
+    // forces residue).
     let entities = load(ensure_fs_ext_index_built());
     let concealed = entity_named(&entities, "Concealed");
     assert_eq!(concealed.kind, EntityKind::Union);
-    assert_eq!(concealed.union_cases, UnionCases::Known(Vec::new()));
+    assert_eq!(
+        concealed.union_cases,
+        UnionCases::Known {
+            cases: Vec::new(),
+            hidden: vec!["Hidden".to_string()],
+        }
+    );
 }
 
 #[test]
@@ -138,16 +145,23 @@ fn a_signature_hidden_union_has_knowably_zero_accessible_cases() {
     // signature pickle (`SignatureConformance`), so the case-name overlay's
     // union-repr walk never reaches it — yet the compiled class keeps
     // `CompilationMapping(SumType)`, so ECMA still classifies it a union. The
-    // projector must seal it to the ACCESSIBLE list — empty, since the
-    // representation is hidden — not `Unknowable` (which, via
+    // projector must seal it to no case at all, accessible or hidden, since
+    // the representation is hidden — not `Unknowable` (which, via
     // the module-open fold, deferred every dotted head after `open`ing this
     // namespace: the `TypeEquality.Teq` regression). Distinct from
-    // `Concealed` above, whose union repr IS pickled (with a private case) —
-    // this one has no union repr in the signature at all.
+    // `Concealed` above, whose union repr IS pickled (with a hidden case) —
+    // this one has no union repr in the signature at all, so FCS's name
+    // environment gets no case from it either.
     let entities = load(ensure_sig_hidden_union_built());
     let teq = entity_named(&entities, "Teq");
     assert_eq!(teq.kind, EntityKind::Union);
-    assert_eq!(teq.union_cases, UnionCases::Known(Vec::new()));
+    assert_eq!(
+        teq.union_cases,
+        UnionCases::Known {
+            cases: Vec::new(),
+            hidden: Vec::new()
+        }
+    );
 }
 
 /// Every property a union surfaces, in projection order.
@@ -201,8 +215,8 @@ fn a_union_whose_testers_are_unpublished_surfaces_none() {
 
 #[test]
 fn a_union_naming_no_accessible_case_surfaces_no_tester() {
-    // `Concealed = private | Hidden of int` seals to `Some([])` — knowably zero
-    // ACCESSIBLE cases. fsc emits no `IsHidden` for a private representation, so
+    // `Concealed = private | Hidden of int` lists no ACCESSIBLE case, only a
+    // hidden one. fsc emits no `IsHidden` for a private representation, so
     // no tester is at stake here; `Tag` is what must not survive.
     //
     // A union the pickle never claimed at all (no pickle, an undecodable one, a
@@ -211,7 +225,7 @@ fn a_union_naming_no_accessible_case_surfaces_no_tester() {
     // produce one: every F# fixture here has an authoritative host pickle.
     let entities = load(ensure_fs_ext_index_built());
     let concealed = entity_named(&entities, "Concealed");
-    assert_eq!(concealed.union_cases, UnionCases::Known(Vec::new()));
+    assert_eq!(case_names(concealed), Some(Vec::new()));
     assert_eq!(union_property_names(concealed), Vec::<&str>::new());
 }
 
