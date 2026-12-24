@@ -377,7 +377,7 @@ fn a_statement_fixes_a_parameter_before_a_later_condition() {
 }
 
 /// A condition *before* the statement is FCS's first constraint on the
-/// parameter, so the slot it grounds is right: `h : bool -> int`, with only a
+/// parameter, so the variable it grounds is right: `h : bool -> int`, with only a
 /// warning on the non-unit statement.
 #[test]
 fn a_condition_before_the_statement_still_grounds_the_parameter() {
@@ -449,7 +449,7 @@ fn a_ground_statement_keeps_the_function_generalisable() {
 }
 
 /// Tupled and wildcard parameters are typed structurally: each named element
-/// has its own slot inside the parameter's tuple, and a wildcard is a fresh
+/// has its own variable inside the parameter's tuple, and a wildcard is a fresh
 /// variable that generalises like an unused parameter.
 #[test]
 fn tupled_and_wildcard_parameters_type_the_function() {
