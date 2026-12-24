@@ -290,3 +290,126 @@ fn locator_manifest_symlinked_out_of_its_root_is_still_sdk_tolerated() {
     );
     assert!(result.compile_condition_uncertainties.is_empty());
 }
+
+/// The workload resolver MSBuild runs looks for `global.json` from the
+/// directory of the evaluated `SolutionPath` where one is set (#1016), and
+/// the resolver the walk asks looks from the project's. So a workload
+/// locator import declines wherever `SolutionPath` may hold a solution, and
+/// is followed where it is certainly unset, empty or `*Undefined*` (a
+/// document's whitespace-only value reads as empty). MSBuild
+/// would resolve the declining rows by the `global.json` found from
+/// `/elsewhere` (inferred from Evaluator.cs and WorkloadSdkResolver.cs, not
+/// run).
+#[test]
+fn a_workload_locator_import_declines_where_solution_path_may_be_set() {
+    const LOCATOR: &str = "Microsoft.NET.SDK.WorkloadManifestTargetsLocator";
+    const IMPORT: &str = r#"<Import Project="WorkloadManifest.targets" Sdk="Microsoft.NET.SDK.WorkloadManifestTargetsLocator" />"#;
+    let tmp = TempDir::new().unwrap();
+    let manifest = tmp.path().join("manifest");
+    write_at(
+        &manifest,
+        "WorkloadManifest.targets",
+        "<Project><PropertyGroup><P>from-manifest</P></PropertyGroup></Project>",
+    );
+    let declined = |result: &ParsedProject| {
+        result.diagnostics.iter().any(|d| {
+            matches!(&d.kind, DiagnosticKind::SdkResolutionUnsupported { name, .. } if name == LOCATOR)
+        })
+    };
+    let solution = |value: &str| {
+        format!("<PropertyGroup><SolutionPath>{value}</SolutionPath></PropertyGroup>")
+    };
+    let owned = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    // (label, body before the import, globals, environment, declines)
+    write_at(tmp.path(), "loads.props", "<Project/>");
+    /// Name-value pairs: globals or the environment.
+    type Pairs<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(&str, String, Pairs<'_>, Pairs<'_>, bool); 11] = [
+        ("absent", String::new(), &[], &[], false),
+        ("empty", solution(""), &[], &[], false),
+        ("blank", solution("  "), &[], &[], false),
+        ("*Undefined*", solution("*Undefined*"), &[], &[], false),
+        ("a document write", solution("/elsewhere/a.sln"), &[], &[], true),
+        (
+            "a global",
+            String::new(),
+            &[("SolutionPath", "/elsewhere/a.sln")],
+            &[],
+            true,
+        ),
+        ("a blank global", String::new(), &[("SolutionPath", " ")], &[], true),
+        (
+            "the environment",
+            String::new(),
+            &[],
+            &[("SolutionPath", "/elsewhere/a.sln")],
+            true,
+        ),
+        (
+            "an undecided write",
+            "<PropertyGroup><SolutionPath Condition=\"'É' == 'é'\">/elsewhere/a.sln</SolutionPath></PropertyGroup>".to_string(),
+            &[],
+            &[],
+            true,
+        ),
+        // Behind content the walk could not see, an unbound name is no
+        // longer exactly unset, but the evaluation is uncertain already.
+        (
+            "an opaque walk holding no value",
+            "<Import Project=\"loads.props\" Condition=\"'É' == 'é'\" />".to_string(),
+            &[],
+            &[],
+            false,
+        ),
+        // A possible rejection withdraws every answer already, and reads
+        // every unbound name as inexact: the import is followed as before.
+        (
+            "after a possible rejection",
+            "<Import Project=\"$(Nothing)\" Condition=\"'É' == 'é'\" />".to_string(),
+            &[],
+            &[],
+            false,
+        ),
+    ];
+    for (index, (label, before, globals, environment, declines)) in cases.into_iter().enumerate() {
+        let project_path = write_at(
+            tmp.path(),
+            &format!("Demo{index}.fsproj"),
+            &format!("<Project>{before}{IMPORT}</Project>"),
+        );
+        let result = parse_file_with_sdk_env(
+            &project_path,
+            roots_resolver(LOCATOR, vec![manifest.clone()]),
+            owned(globals),
+            owned(environment),
+        );
+        assert_eq!(
+            declined(&result),
+            declines,
+            "{label}: {:?}",
+            result.diagnostics
+        );
+        if declines {
+            assert!(
+                !result.property("P").is_exact(),
+                "{label}: {:?}",
+                result.property("P")
+            );
+        } else if !matches!(
+            label,
+            "after a possible rejection" | "an opaque walk holding no value"
+        ) {
+            assert_eq!(
+                result.property("P"),
+                PropertyRead::Value("from-manifest".to_string()),
+                "{label}: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+}
