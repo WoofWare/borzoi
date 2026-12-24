@@ -682,16 +682,40 @@ struct SignatureSurface {
     exports: Vec<model::SigExport>,
 }
 
-/// Whether the node carries any accessibility token (`private` / `internal` /
-/// `public`) anywhere. Gates the *type* surface: `type private T` and
-/// repr-level accessibility (`type T = private | …`) are a later Stage-3
-/// slice — a skipped decl's names stay in the screen's token set, so
-/// readings of them defer.
-fn has_access_token(node: &SyntaxNode) -> bool {
+/// Whether every accessibility token of a signature type definition
+/// restricts nothing within one project, so the type exports its cases as
+/// the same type without them would: each token spells `internal` or
+/// `public` and sits on the type, before its name (`type internal U`), or,
+/// for a union, on its representation, before the first case
+/// (`type U = internal | A`). One project is one assembly, so `internal`
+/// hides nothing a later file can see (the rule [`SigValAccess::Exported`]
+/// applies to vals). A `private`, or a token anywhere else (a member, a
+/// primary constructor, an enum's representation, which FCS rejects),
+/// gives `false`. No token at all gives `true`.
+fn sig_type_access_project_visible(defn: &TypeDefn) -> bool {
     use borzoi_cst::syntax::SyntaxKind;
-    node.tokens_where(|k| k == SyntaxKind::ACCESS_TOK)
-        .next()
-        .is_some()
+    let name_start = defn.long_id().map(|id| id.syntax().text_range().start());
+    let union = match defn.repr() {
+        Some(TypeDefnRepr::Union(u)) => Some(u),
+        _ => None,
+    };
+    let first_case = union
+        .as_ref()
+        .and_then(|u| u.cases().next())
+        .map(|c| c.syntax().text_range().start());
+    defn.syntax()
+        .tokens_where(|k| k == SyntaxKind::ACCESS_TOK)
+        .all(|tok| {
+            let start = tok.fcs_range().start();
+            let parent = tok.parent();
+            let on_type = parent.as_ref() == Some(defn.syntax())
+                && name_start.is_some_and(|name| start < name);
+            let on_repr = union
+                .as_ref()
+                .is_some_and(|u| parent.as_ref() == Some(u.syntax()))
+                && first_case.is_some_and(|case| start < case);
+            (on_type || on_repr) && matches!(tok.text(), "internal" | "public")
+        })
 }
 
 /// The accessibility classification of one signature `val` (FCS-probed
@@ -1077,10 +1101,10 @@ fn collect_sig_container_exports(
             }
             SigDecl::Types(types) => {
                 for defn in types.defns() {
-                    // Accessibility on the type or its representation
-                    // (`type private T`, `type T = private | …`) is Stage 3:
-                    // skip — the screen keeps the cases deferred.
-                    if has_access_token(defn.syntax()) {
+                    // `private` on the type or its representation, or an
+                    // access token anywhere else, is Stage 3: skip — the
+                    // screen keeps the cases deferred.
+                    if !sig_type_access_project_visible(&defn) {
                         continue;
                     }
                     let Some(type_ident) = defn.long_id().and_then(single_ident) else {
