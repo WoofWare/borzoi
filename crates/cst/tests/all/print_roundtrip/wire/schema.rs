@@ -284,6 +284,12 @@ pub fn zigzag(n: i64) -> u64 {
     }
 }
 
+/// The number that [`zigzag`] writes as `n`.
+pub fn unzigzag(n: u64) -> i64 {
+    let half = (n / 2) as i64;
+    if n.is_multiple_of(2) { half } else { -half - 1 }
+}
+
 impl Value {
     pub fn encode(&self, out: &mut Vec<u8>) {
         let all = |values: &[Value], out: &mut Vec<u8>| values.iter().for_each(|v| v.encode(out));
@@ -727,7 +733,12 @@ impl<'a> Draw<'a> {
             return Value::Uint([0, 1, 2, between, greatest - 1, greatest][choice % 6]);
         }
         if let Some(n) = fixed(name) {
-            return Value::Fixed(vec![choice as u8; n]);
+            // No two bytes alike, so that their order shows.
+            return Value::Fixed(
+                (0..n)
+                    .map(|i| (choice as u8).wrapping_add(i as u8))
+                    .collect(),
+            );
         }
         if let Some(Names { good, bad }) = names(name) {
             let pool = if choice % 64 == 63 { bad } else { good };
