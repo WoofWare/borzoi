@@ -49,6 +49,18 @@ compiled, so the check-level comparison below holds it, on pairs of texts and
 on the corpus. An eleventh, held the same way, is a lambda a `let` binds, `let
 x = fun … -> …`: in parentheses, F# makes up the name of a compiled parameter
 that is a pattern.
+A member's parameters are grouped as a function's are not (`tree::MemberParams`),
+as F# compiles `M (a, b)`, `M ((a, b))` and `M (a) (b)` to three methods with
+no diagnostic. `print_roundtrip::members` holds static members to FCS: a table
+of parameter lists, each spelled several ways, to the signature F# compiles it
+to, and it and a list of programs whose members read their type, each other
+and themselves, overloads among them, to the check-level comparison below;
+every small argument, with parentheses at any position, to that comparison or
+to being declined; every short operator as a member's name or argument to being declined;
+every head one or two spellings away from a plain one, over a table of what F#'s
+grammar admits in each slot of it, to that comparison or to being declined for
+the reason the table gives the spelling;
+and the names its parameters may bind to the checker on every list over a pool.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,
@@ -152,7 +164,8 @@ operand, an argument, nested in itself), at every version.
 
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
-pattern binds (`LinearPat`, `Params`, `LetBang`, and `Binding`, which counts a
+pattern binds (`LinearPat`, `Params`, `MemberParams`, `LetBang`,
+and `Binding`, which counts a
 pattern's names for `CompiledName`) must take, on one stack, every position of
 a pattern nested in itself one level deeper than the printer survives there.
 A holder that refuses hands its parts back, so that a deep pattern is dropped

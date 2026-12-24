@@ -1,0 +1,897 @@
+//! Static members of records and unions: what F# compiles each to, and which
+//! parameters one may take.
+//!
+//! A cell of every table here is an F# text, which FCS and our parser must
+//! read alike, and which the lowering turns into a tree or refuses. Three
+//! things are held.
+//!
+//! * **What a member is** ([`PARAMS`], [`PROGRAMS`]). F# compiles a member by
+//!   how its parameters are grouped, which only their parentheses say: `M (a,
+//!   b)` takes two arguments, `M ((a, b))` one and `M (a) (b)` is curried, and
+//!   no diagnostic tells them apart. Each parameter list, spelled several
+//!   ways, lowers to the groups written beside it, and FCS compiles the text
+//!   to the signature written beside it. Its printing, and that of a closed
+//!   list of programs whose members read their type, each other and
+//!   themselves, checks as the text does ([`super::check_level`]), at the
+//!   version the comparison is made at, and checks with no error at every
+//!   version. The same is held of every small argument with parentheses at
+//!   any of its positions ([`argument_spellings`]), and no operator that names a
+//!   member or an argument is read as an identifier of its characters.
+//! * **What its head holds** ([`HEAD`]). Each slot of a member's head, from
+//!   its attributes to its body, has every construct F#'s grammar admits there,
+//!   in the small, and what the tree makes of it: kept, or declined for a
+//!   reason of the construct's own. Over every member one or two spellings away
+//!   from a plain one that FCS accepts, the lowering declines it for a reason
+//!   one of its spellings has, or its printing checks as it does.
+//! * **Which names its parameters may bind** ([`param_lists`]). Whatever list
+//!   the tree admits, FCS's checker accepts, and the tree admits every list
+//!   that spells no name twice and none F# may make up.
+
+use std::collections::{BTreeMap, HashSet};
+
+use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
+use borzoi_print::print_impl_file;
+use borzoi_print::tree::{ImplFile, Member, ModuleDecl, ParamGroup};
+use borzoi_print::version::{
+    DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
+    V11_0, Version,
+};
+
+use super::check::check_text_errors;
+use super::check_level::{Check, Clean, Currency, SourceKind, check, compare};
+use super::lower::{ALIAS_REFUSED, MEMBER_ALIAS, lower_file_strict};
+use super::names::operators;
+use super::{fcs_record_at, round_trips};
+use crate::common::normalised_ast::{NormalisedRoot, normalise_fcs_dump, normalise_parse};
+use crate::common::{fcs_parse_had_errors, par_map};
+
+/// `text` as our parser reads it at `lang`, without error.
+fn our_reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
+    let parse = parse_with_options(
+        text,
+        ParseOptions {
+            file_kind: FileKind::Impl,
+            symbols: &HashSet::new(),
+            lang,
+        },
+    );
+    assert!(parse.errors.is_empty(), "{text}: {:?}", parse.errors);
+    normalise_parse(&parse)
+}
+
+/// `text` as FCS and our parser both read it at `lang`, without error.
+fn reading(text: &str, lang: LanguageVersion) -> NormalisedRoot {
+    let json = fcs_record_at(text, lang);
+    assert!(
+        !fcs_parse_had_errors(&json),
+        "FCS's parser rejects at {lang}:\n{text}"
+    );
+    let ours = our_reading(text, lang);
+    assert_eq!(ours, normalise_fcs_dump(&json), "at {lang}:\n{text}");
+    ours
+}
+
+/// `text`'s tree, which FCS and our parser both give, and which round-trips.
+fn tree_of<V: Version>(text: &str) -> ImplFile<V> {
+    let lang = V::LANGUAGE;
+    let tree = lower_file_strict::<V>(&reading(text, lang))
+        .unwrap_or_else(|why| panic!("does not lower at {lang}: {why:?}\n{text}"));
+    round_trips(&tree).unwrap_or_else(|why| panic!("{why}\n--- of ---\n{text}"));
+    tree
+}
+
+/// Fails with each of `texts` FCS's checker rejects at `lang`.
+fn all_check(texts: &[String], lang: LanguageVersion) {
+    let failures: Vec<String> = texts
+        .iter()
+        .zip(check_text_errors(texts, lang))
+        .filter(|(_, errors)| !errors.is_empty())
+        .map(|(text, errors)| format!("{errors:?}\n{text}"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "FCS's checker rejects {} at {lang}:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+fn clean(text: &str) -> Clean {
+    match check(text, SourceKind::File) {
+        Check::Clean(clean) => clean,
+        Check::Rejected(codes) => panic!("FCS's checker reports {codes:?} of:\n{text}"),
+    }
+}
+
+/// Fails unless FCS's check of `text`'s printing is its check of `text`.
+fn printing_checks_as(text: &str, of_text: &Clean) -> Result<(), String> {
+    let printed = print_impl_file(&tree_of::<DefaultVersion>(text));
+    let verdict = compare(of_text, &check(&printed, SourceKind::File)).to_string();
+    if verdict == "same" {
+        Ok(())
+    } else {
+        Err(format!("{verdict}:\n{text}--- printed ---\n{printed}"))
+    }
+}
+
+fn report(failures: Vec<String>) {
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+// ---- what a member is ----
+
+/// A group of parameters as the tree holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    /// `()`
+    Unit,
+    /// This many arguments.
+    Args(usize),
+}
+
+/// A parameter list as spelled, the groups the tree reads it as, and what F#
+/// compiles `static member M …` to with it: a property (`P:`) or a method
+/// (`M:`), and the types of its arguments.
+struct Param {
+    text: &'static str,
+    groups: &'static [Group],
+    compiled: &'static str,
+}
+
+const fn param(text: &'static str, groups: &'static [Group], compiled: &'static str) -> Param {
+    Param {
+        text,
+        groups,
+        compiled,
+    }
+}
+
+const PARAMS: &[Param] = {
+    use Group::{Args, Unit};
+    &[
+        param("", &[], "P:M"),
+        param("()", &[Unit], "M:M"),
+        param("(())", &[Args(1)], "M:M(unit)"),
+        param("((()))", &[Args(1)], "M:M(unit)"),
+        param("(() : unit)", &[Args(1)], "M:M(unit)"),
+        param("(a : int)", &[Args(1)], "M:M(int)"),
+        param("((a : int))", &[Args(1)], "M:M(int)"),
+        param("(_ : int)", &[Args(1)], "M:M(int)"),
+        param("a", &[Args(1)], "M:M``1('a)"),
+        param("(a)", &[Args(1)], "M:M``1('a)"),
+        param("_", &[Args(1)], "M:M``1('a)"),
+        param("((a : int) as b)", &[Args(1)], "M:M(int)"),
+        param("(a : int, b : string)", &[Args(2)], "M:M(int,string)"),
+        param("((a : int), (b : string))", &[Args(2)], "M:M(int,string)"),
+        param("(a : int, _ : string)", &[Args(2)], "M:M(int,string)"),
+        param("((), (a : int))", &[Args(2)], "M:M(unit,int)"),
+        param("(a : int, ())", &[Args(2)], "M:M(int,unit)"),
+        param(
+            "(a : int, (b : string, c : int))",
+            &[Args(2)],
+            "M:M(int,(string*int))",
+        ),
+        param("((a : int, b : string))", &[Args(1)], "M:M((int*string))"),
+        param(
+            "(((a : int), (b : string)))",
+            &[Args(1)],
+            "M:M((int*string))",
+        ),
+        param("((a, b) : int * string)", &[Args(1)], "M:M((int*string))"),
+        param(
+            "((a : int, b : string) as c)",
+            &[Args(1)],
+            "M:M((int*string))",
+        ),
+        param("(((), (a : int)))", &[Args(1)], "M:M((unit*int))"),
+        param(
+            "(a : int) (b : string)",
+            &[Args(1), Args(1)],
+            "M:M(int|string)",
+        ),
+        param("a b", &[Args(1), Args(1)], "M:M``2('a|'a)"),
+        param("() ()", &[Unit, Unit], "M:M(unit|unit)"),
+        param("() (())", &[Unit, Args(1)], "M:M(unit|unit)"),
+        param("() (a : int)", &[Unit, Args(1)], "M:M(unit|int)"),
+        param("(a : int) ()", &[Args(1), Unit], "M:M(int|unit)"),
+        param(
+            "(a : int, b : string) (c : int)",
+            &[Args(2), Args(1)],
+            "M:M(int,string|int)",
+        ),
+        param(
+            "(a : int) (b : string, c : int)",
+            &[Args(1), Args(2)],
+            "M:M(int|string,int)",
+        ),
+        param(
+            "(a : int) ((b : string, c : int))",
+            &[Args(1), Args(1)],
+            "M:M(int|(string*int))",
+        ),
+    ]
+};
+
+/// A type's head and representation, on lines of their own as F# asks of a
+/// member after them.
+const RECORD: &str = "type T =\n    { X : int }\n";
+const UNION: &str = "type T =\n    | A\n    | B of int\n";
+const GENERIC: &str = "type T<'t> =\n    { X : 't }\n";
+
+fn param_text(host: &str, param: &Param, returns: &str) -> String {
+    format!("{host}    static member M {}{returns} = 1\n", param.text)
+}
+
+fn param_texts() -> Vec<(&'static Param, String)> {
+    let mut texts = Vec::new();
+    for host in [RECORD, UNION, GENERIC] {
+        for param in PARAMS {
+            for returns in ["", " : int"] {
+                texts.push((param, param_text(host, param, returns)));
+            }
+        }
+    }
+    texts
+}
+
+/// The groups of the one member of `tree`'s one type.
+fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
+    let ImplFile::AnonModule(decls) = tree else {
+        panic!("a header: {tree:?}")
+    };
+    let [ModuleDecl::Types(defs)] = decls.decls() else {
+        panic!("not one type: {tree:?}")
+    };
+    let [def] = defs.as_slice() else {
+        panic!("not one type: {tree:?}")
+    };
+    let [Member::Static(member)] = def.repr().members() else {
+        panic!("not one member: {tree:?}")
+    };
+    member
+        .params
+        .groups()
+        .iter()
+        .map(|group| match group {
+            ParamGroup::Unit => Group::Unit,
+            ParamGroup::Args(args) => Group::Args(args.as_slice().len()),
+        })
+        .collect()
+}
+
+/// What the records of `of_text` say F# compiled `M` to, as [`Param::compiled`]
+/// writes it: its signature, with `|` between curried groups, which a
+/// signature alone does not tell from commas. The records name each group's
+/// type variables afresh, from `'a`.
+fn compiled(of_text: &Clean, host: &Clean) -> String {
+    let members = of_text.beyond(host, Currency::Definitions);
+    let [member] = members.as_slice() else {
+        panic!("not one definition beyond the type's own: {members:?}")
+    };
+    let signature = member["Signature"].as_str().expect("a signature");
+    let (kind, rest) = signature.split_once(':').expect("a kind");
+    let short = |ty: &str| {
+        ty.replace("Microsoft.FSharp.Core.Unit", "unit")
+            .replace("System.Int32", "int")
+            .replace("System.String", "string")
+            .replace(' ', "")
+    };
+    let head = rest.split('(').next().expect("a name");
+    let name = head.rsplit('.').next().expect("a name");
+    if !rest.contains('(') {
+        return format!("{kind}:{name}");
+    }
+    let groups: Vec<String> = member["Parameters"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .map(|group| {
+            let args: Vec<String> = group
+                .as_array()
+                .expect("a group")
+                .iter()
+                .map(|arg| {
+                    let ty = short(arg["Type"].as_str().expect("a type"));
+                    if ty.contains('*') {
+                        format!("({ty})")
+                    } else {
+                        ty
+                    }
+                })
+                .collect();
+            args.join(",")
+        })
+        .collect();
+    format!("{kind}:{name}({})", groups.join("|"))
+}
+
+/// Each parameter list compiles as [`PARAMS`] says, and so does its printing,
+/// which checks as the text does in every other currency too.
+#[test]
+fn a_members_parameters_compile_as_they_are_grouped() {
+    let texts = param_texts();
+    let hosts: BTreeMap<&str, Clean> = [RECORD, UNION, GENERIC].map(|h| (h, clean(h))).into();
+    let failures = par_map(texts.len(), |i| {
+        let (param, text) = &texts[i];
+        let host = hosts
+            .iter()
+            .find_map(|(h, clean)| text.starts_with(h).then_some(clean))
+            .expect("a host");
+        let of_text = clean(text);
+        let compiled = compiled(&of_text, host);
+        if compiled != param.compiled {
+            return Some(format!(
+                "compiles to {compiled}, not {}:\n{text}",
+                param.compiled
+            ));
+        }
+        printing_checks_as(text, &of_text).err()
+    });
+    report(failures.into_iter().flatten().collect());
+}
+
+/// Whole files whose members read what the tree must not lose: their type,
+/// each other and themselves, before and after F# has checked the one read; a
+/// return type, on the member and on its body; and a function in the body,
+/// with and without parentheses, which F# makes no part of a member's arity.
+const PROGRAMS: &[&str] = &[
+    "type T =\n    { X : int; Y : string -> int }\n    static member Empty : T = { X = 0; Y = (fun _ -> 1) }\n",
+    "type T =\n    { X : int; Y : string -> int }\n    static member Empty () : T = { X = 0; Y = (fun _ -> failwith \"no\") }\n",
+    "type T =\n    | A\n    | B of int\n    static member Empty = B 1\n    static member Other () = T.Empty\n",
+    "type T =\n    | A\n    | B of int\n    static member First () = T.Second 1\n    static member Second (n : int) = n\n",
+    "type T =\n    { X : int }\n    static member Fact (n : int) : int = if n = 0 then 1 else n * T.Fact (n - 1)\n",
+    "type T =\n    { X : int }\n    static member Fact (n : int) = if n = 0 then 1 else n * T.Fact (n - 1)\n",
+    "type T =\n    { X : int }\n    static member Fact (n : int) = ((if n = 0 then 1 else n * T.Fact (n - 1)) : int)\n",
+    "type T =\n    { X : int }\n    static member Fact (n : int) = (if n = 0 then 1 else n * T.Fact (n - 1)) : int\n",
+    "type T =\n    { X : int }\n    static member Id (a : 'a) : 'a = a\n    static member Both () = T.Id 1, T.Id \"s\"\n",
+    "type T =\n    { X : int }\n    static member F () = 0\n    static member F (a : int) = \"\"\n    static member F (a : string) = 'a'\n    static member F (a : int, b : int) = 1.0\n    static member F ((a : string, b : int)) = 1L\nlet a, b, c, d, e = T.F (), T.F 1, T.F \"\", T.F (1, 2), T.F ((\"\", 2))\n",
+    "type T =\n    { X : int }\n    static member op_Addition (a : T, b : T) = a\nlet f (a : T) b = a + b\n",
+    "type T =\n    { X : int }\n    [<CompiledName(\"G\")>]\n    static member F (a : int) = a\nlet x = T.F 1\n",
+    "type T =\n    { X : int }\n    static member Read (t : T) = t.X\n    static member Make x : T = { X = x }\n",
+    "type T<'a> =\n    { X : 'a }\n    static member Make (x : 'a) : T<'a> = { X = x }\n    static member Pair (x : 'a, y : 'b) : 'a * 'b = x, y\n",
+    "type T =\n    { X : int }\n    static member F = fun (z : int) -> z\n    static member G () = fun (z : int) -> z\n    static member H (a : int) = fun (z : int) -> a\n",
+    "type T =\n    { X : int }\n    static member F = (fun (z : int) -> z)\n    static member G () = (fun (z : int) -> z)\n    static member H (a : int) = (fun (z : int) -> a)\n",
+    "type T =\n    { X : int }\n    static member F = fun (1 | 2) -> 1\n    static member G () = fun (1 | 2) -> 1\n",
+    "type T =\n    { X : int }\n    static member F = (fun (1 | 2) -> 1)\n    static member G () = (fun (1 | 2) -> 1)\n",
+    "type T =\n    { X : int }\n    static member F = function | 1 -> 'a' | _ -> 'b'\n    static member G () = (function | 1 -> 'a' | _ -> 'b')\n",
+    "type T =\n    { X : int }\n    static member F : int -> int = fun z -> z\n    static member G () : int -> int = fun z -> z\n",
+    "type T =\n    { X : int }\n    static member F (1 | 2) = 1\n    static member G ((1 | 2), Some a) = a\n",
+    "type T =\n    { X : int }\n    [<System.Obsolete(\"no\")>]\n    static member F = 1\n    [<System.Obsolete>]\n    static member G (a : int) = a\n",
+    "type T =\n    { X : int }\n    static member F (a : int) =\n        let rec g x = if x = 0 then 0 else h (x - 1)\n        and h x = g x\n        g a\n    static member G = 1\n",
+    "type T =\n    { X : U }\n    static member F () = U.F ()\n    static member G = 1\nand U =\n    | A\n    static member F () : int = T.F ()\nand V =\n    { Y : T }\n    static member F () : U = U.A\n",
+    "module M =\n    type T =\n        { X : int }\n        static member F () = 1\n    let x = T.F ()\nlet y = M.T.F ()\n",
+    "module rec M =\n    let x () = T.F ()\n    type T =\n        { X : int }\n        static member F () = 1\n",
+    "type T =\n    { X : int }\n    static member ``a b`` (``c d`` : int) = ``c d``\n    static member ``type`` = 1\n",
+    "[<Struct>]\ntype T =\n    { X : int }\n    static member F (t : T) = t.X\n",
+    "type private T =\n    { X : int }\n    static member F (t : T) = t.X\n",
+];
+
+/// Each of [`PROGRAMS`]' printings checks as the program does.
+#[test]
+fn a_program_with_members_checks_as_its_printing() {
+    let failures = par_map(PROGRAMS.len(), |i| {
+        let text = PROGRAMS[i];
+        printing_checks_as(text, &clean(text)).err()
+    });
+    report(failures.into_iter().flatten().collect());
+}
+
+/// At `V`, each parameter list lowers to its groups, and FCS's checker
+/// accepts its text and its printing, and each program's.
+fn members_at<V: Version>() {
+    let params = param_texts();
+    let of_params = par_map(params.len(), |i| {
+        let (param, text) = &params[i];
+        let tree = tree_of::<V>(text);
+        assert_eq!(groups_of(&tree), param.groups, "{text}");
+        [text.clone(), print_impl_file(&tree)]
+    });
+    let of_programs = par_map(PROGRAMS.len(), |i| {
+        let text = PROGRAMS[i];
+        [text.to_owned(), print_impl_file(&tree_of::<V>(text))]
+    });
+    let texts: Vec<String> = of_params.into_iter().chain(of_programs).flatten().collect();
+    all_check(&texts, V::LANGUAGE);
+}
+
+// ---- how an argument is spelled ----
+
+/// Every spelling of an argument in the small: a leaf (a name F# binds, one it
+/// may resolve, one the tree's variables leave out, `_`, `()` or a constant),
+/// or an alias, an annotation, a pair or a constructor over leaves, or an
+/// alias, an annotation or a pair with one of those inside it; with and
+/// without parentheses at every position. F# reads some of those parentheses
+/// and no diagnostic says which.
+fn argument_spellings() -> Vec<String> {
+    /// `texts` with no parentheses of their own, and with one pair.
+    fn either(texts: &[String]) -> Vec<String> {
+        let paren = texts.iter().map(|t| format!("({t})"));
+        texts.iter().cloned().chain(paren).collect()
+    }
+    /// Every pattern of one node over `left` and `right`.
+    fn nodes(left: &[String], right: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        for l in left {
+            out.push(format!("{l} : _"));
+            for r in right {
+                out.push(format!("{l} as {r}"));
+                out.push(format!("{l}, {r}"));
+            }
+        }
+        out
+    }
+    fn owned(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|&t| t.to_owned()).collect()
+    }
+    let ctors = |args: &[String]| args.iter().map(|a| format!("Some {a}")).collect::<Vec<_>>();
+
+    let left = either(&owned(&["a", "Aa", "\u{101}", "_", "()", "1"]));
+    let right = either(&owned(&["b", "Bb", "\u{14d}", "_", "()", "1"]));
+    let mut shallow = left.clone();
+    shallow.extend(ctors(&left));
+    shallow.extend(nodes(&left, &right));
+
+    let few = either(&owned(&["a", "_"]));
+    let mut inner = nodes(&few, &either(&owned(&["b", "_"])));
+    inner.extend(ctors(&few));
+    let inner: Vec<String> = inner.iter().map(|t| format!("({t})")).collect();
+    let inner: Vec<String> = either(&inner);
+    let outer = either(&owned(&["c", "_"]));
+    let mut deep = nodes(&inner, &outer);
+    deep.extend(nodes(&outer, &inner));
+
+    let mut spellings: Vec<String> = either(&shallow).into_iter().chain(either(&deep)).collect();
+    spellings.sort();
+    spellings.dedup();
+    spellings
+}
+
+/// A type whose members take each of `arguments`, in turn.
+fn members_taking<'a>(arguments: impl IntoIterator<Item = &'a String>) -> String {
+    let mut text = RECORD.to_owned();
+    for (i, argument) in arguments.into_iter().enumerate() {
+        text += &format!("    static member M{i} ({argument}) = 1\n");
+    }
+    text
+}
+
+/// Of every argument FCS accepts, the lowering declines it for an alias or
+/// F# compiles its printing as it does the text, parameters' names included.
+#[test]
+fn an_arguments_parentheses_are_kept_or_declined() {
+    let lang = DefaultVersion::LANGUAGE;
+    let spellings = argument_spellings();
+    let texts: Vec<String> = spellings.iter().map(|s| members_taking([s])).collect();
+    let accepted: Vec<usize> = check_text_errors(&texts, lang)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, errors)| errors.is_empty().then_some(i))
+        .collect();
+    let lowered = par_map(accepted.len(), |i| {
+        lower_file_strict::<DefaultVersion>(&our_reading(&texts[accepted[i]], lang)).map(|_| ())
+    });
+    let mut kept = Vec::new();
+    let mut failures = Vec::new();
+    for (&i, lowered) in accepted.iter().zip(lowered) {
+        match lowered {
+            Ok(()) => kept.push(&spellings[i]),
+            Err(MEMBER_ALIAS | ALIAS_REFUSED) => {}
+            Err(why) => failures.push(format!("declined for {why:?}: {}", spellings[i])),
+        }
+    }
+    report(failures);
+    // Many members to a file, as a check costs far more than a member does;
+    // a file that differs is then taken member by member.
+    let files: Vec<&[&String]> = kept.chunks(40).collect();
+    let failures = par_map(files.len(), |i| {
+        let checks_as = |arguments: &[&String]| {
+            let text = members_taking(arguments.iter().copied());
+            printing_checks_as(&text, &clean(&text))
+        };
+        let Err(of_file) = checks_as(files[i]) else {
+            return Vec::new();
+        };
+        let mut alone: Vec<String> = files[i]
+            .iter()
+            .filter_map(|argument| checks_as(&[*argument]).err())
+            .collect();
+        if alone.is_empty() {
+            alone.push(of_file);
+        }
+        alone
+    });
+    report(failures.into_iter().flatten().collect());
+    // The two readings of an alias, and what neither is.
+    let is_kept = |s: &str| kept.iter().any(|k| *k == s);
+    for s in [
+        "a as b",
+        "(a as b)",
+        "a as (_)",
+        "(a as b) : _",
+        "(a), (b)",
+        "(a as (b)) as c",
+    ] {
+        assert!(is_kept(s), "{s} is not kept");
+    }
+    for s in ["a as (b)", "(a as (b)) : _", "c, (a as (b))"] {
+        assert!(!is_kept(s), "{s} is kept");
+    }
+}
+
+// ---- a member's head, slot by slot ----
+
+/// What the lowering makes of a spelling in a slot of a member's head.
+#[derive(Clone, Copy)]
+enum Reading {
+    /// The tree holds it.
+    Kept,
+    /// It is declined for this reason.
+    Declined(&'static str),
+}
+
+use Reading::{Declined, Kept};
+
+/// A slot of a member's head: its spellings, the first the slot of the member
+/// the others are varied from.
+type Slot = &'static [(&'static str, Reading)];
+
+/// The slots of `static member …`, in the order they are written: those of
+/// FCS's grammar (`memberCore` and `atomicPattern`, `pars.fsy`), with every
+/// construct each admits in the small. How an argument's parentheses are read
+/// is [`argument_spellings`]' to say, and an argument here stands for its
+/// construct.
+const HEAD: [Slot; 7] = {
+    const NOT_AN_IDENTIFIER: Reading = Declined("name: not an identifier");
+    const OPERATOR: Reading = Declined("static member: named by an operator");
+    const ACCESS: Reading = Declined("static member: access");
+    const TYPARS: Reading = Declined("static member: type parameters");
+    const TARGET: Reading = Declined("attribute target");
+    const MODIFIED: Reading = Declined("pat: access");
+    [
+        &[
+            ("", Kept),
+            ("[<System.Obsolete>] ", Kept),
+            ("[<CompiledName \"G\">] ", Kept),
+            ("[<System.Obsolete; CompiledName(\"G\")>] ", Kept),
+            ("[<System.Obsolete>] [<CompiledName(\"G\")>] ", Kept),
+            ("[<method: System.Obsolete>] ", TARGET),
+            (
+                "[<return: System.Diagnostics.CodeAnalysis.NotNull>] ",
+                TARGET,
+            ),
+        ],
+        &[
+            ("static member ", Kept),
+            ("static member inline ", Declined("static member: inline")),
+            ("static member private ", ACCESS),
+            ("static member internal ", ACCESS),
+            ("static member public ", ACCESS),
+        ],
+        &[
+            ("M", Kept),
+            ("``M``", Kept),
+            ("``a b``", Kept),
+            ("``type``", Kept),
+            ("``M.N``", Kept),
+            ("op_Addition", Kept),
+            ("``_``", NOT_AN_IDENTIFIER),
+            ("``a@b``", NOT_AN_IDENTIFIER),
+            ("``+``", OPERATOR),
+            ("(+)", OPERATOR),
+            ("(?)", OPERATOR),
+            ("( * )", OPERATOR),
+            ("(M)", Declined("static member: named arguments or no name")),
+        ],
+        &[
+            ("", Kept),
+            ("< >", TYPARS),
+            ("< .. >", TYPARS),
+            ("<'a>", TYPARS),
+            ("<'a, .. >", TYPARS),
+            ("<'a when 'a : equality>", TYPARS),
+        ],
+        &[
+            ("", Kept),
+            (" ()", Kept),
+            (" (())", Kept),
+            (" a", Kept),
+            (" (a : int)", Kept),
+            (" (a : int, b : 'c)", Kept),
+            (" ((a : int, b : 'c))", Kept),
+            (" (a : int) (b : 'c)", Kept),
+            (" (_ : int)", Kept),
+            (" (Some a)", Kept),
+            (" None", Kept),
+            (" (None)", Kept),
+            (" private a", MODIFIED),
+            (" (private a)", MODIFIED),
+            (" private None", MODIFIED),
+            (" (private None)", MODIFIED),
+            (" (a as b)", Kept),
+            (" (a as (b))", Declined(MEMBER_ALIAS.0)),
+            (" (+)", NOT_AN_IDENTIFIER),
+            (" (struct (a, b))", Declined("pat: struct tuple")),
+            (" (?a : int)", Declined("pat: optional")),
+            (
+                " ([<System.ParamArray>] a : int[])",
+                Declined("pat: attributes"),
+            ),
+        ],
+        &[
+            ("", Kept),
+            (" : int", Kept),
+            (" : (int)", Kept),
+            (" : _", Kept),
+            (
+                " : [<System.Diagnostics.CodeAnalysis.NotNull>] int",
+                Declined("type: other"),
+            ),
+            (" : int -> int", Kept),
+        ],
+        &[
+            (" = 1\n", Kept),
+            (" = (1)\n", Kept),
+            (" = (1 : int)\n", Kept),
+            (" = 1 : int\n", Kept),
+            (" = fun (1 | 2) -> 1\n", Kept),
+            (" = (fun (1 | 2) -> 1)\n", Kept),
+            (" =\n        let f x = x\n        f 1\n", Kept),
+        ],
+    ]
+};
+
+/// Which spelling of each slot of [`HEAD`] a member takes.
+type Spelled = [usize; HEAD.len()];
+
+/// The spelling, and its reading, of each slot.
+fn spellings(at: Spelled) -> impl Iterator<Item = (&'static str, Reading)> {
+    HEAD.iter().zip(at).map(|(slot, k)| slot[k])
+}
+
+/// Every member that takes the first spelling of all but at most two slots.
+fn heads() -> Vec<Spelled> {
+    let mut varied: Vec<Spelled> = vec![[0; HEAD.len()]];
+    for (i, slot) in HEAD.iter().enumerate() {
+        for a in 1..slot.len() {
+            let mut one = [0; HEAD.len()];
+            one[i] = a;
+            varied.push(one);
+            for (j, other) in HEAD.iter().enumerate().skip(i + 1) {
+                for b in 1..other.len() {
+                    let mut two = one;
+                    two[j] = b;
+                    varied.push(two);
+                }
+            }
+        }
+    }
+    varied
+}
+
+/// A type for each of `members`, which is its one member.
+fn types_of<'a>(members: impl IntoIterator<Item = &'a String>) -> String {
+    members
+        .into_iter()
+        .enumerate()
+        .map(|(i, member)| format!("type T{i} =\n    {{ X{i} : int }}\n    {member}"))
+        .collect()
+}
+
+/// Every member of [`heads`] that FCS accepts is declined for the reason of a
+/// spelling in it, or has none and its printing checks as it does. Each
+/// spelling is in one FCS accepts.
+#[test]
+fn a_members_head_is_kept_whole_or_declined_for_what_it_holds() {
+    let lang = DefaultVersion::LANGUAGE;
+    let heads = heads();
+    let members: Vec<String> = heads
+        .iter()
+        .map(|&at| spellings(at).map(|(text, _)| text).collect())
+        .collect();
+    let texts: Vec<String> = members.iter().map(|member| types_of([member])).collect();
+    let errors = check_text_errors(&texts, lang);
+    let accepted: Vec<usize> = (0..heads.len()).filter(|&i| errors[i].is_empty()).collect();
+    let lowered = par_map(accepted.len(), |i| {
+        lower_file_strict::<DefaultVersion>(&reading(&texts[accepted[i]], lang)).map(|_| ())
+    });
+    let mut kept = Vec::new();
+    let mut failures = Vec::new();
+    for (&i, lowered) in accepted.iter().zip(lowered) {
+        let member = &members[i];
+        let reasons: Vec<&str> = spellings(heads[i])
+            .filter_map(|(_, reading)| match reading {
+                Kept => None,
+                Declined(why) => Some(why),
+            })
+            .collect();
+        match lowered {
+            Ok(()) if reasons.is_empty() => kept.push(member),
+            Ok(()) => failures.push(format!("kept, not declined for {reasons:?}: {member}")),
+            Err(why) if reasons.contains(&why.0) => {}
+            Err(why) => failures.push(format!("declined for {why:?}, not {reasons:?}: {member}")),
+        }
+    }
+    for (k, slot) in HEAD.iter().enumerate() {
+        for (a, (spelling, _)) in slot.iter().enumerate() {
+            if !accepted.iter().any(|&i| heads[i][k] == a) {
+                failures.push(format!("FCS accepts no member with {spelling:?}"));
+            }
+        }
+    }
+    // Many members to a file, as a check costs far more than a member does;
+    // a file that differs is then taken member by member.
+    let files: Vec<&[&String]> = kept.chunks(40).collect();
+    let differ = par_map(files.len(), |i| {
+        let checks_as = |members: &[&String]| {
+            let text = types_of(members.iter().copied());
+            printing_checks_as(&text, &clean(&text))
+        };
+        let Err(of_file) = checks_as(files[i]) else {
+            return Vec::new();
+        };
+        let mut alone: Vec<String> = files[i]
+            .iter()
+            .filter_map(|member| checks_as(&[*member]).err())
+            .collect();
+        if alone.is_empty() {
+            alone.push(of_file);
+        }
+        alone
+    });
+    failures.extend(differ.into_iter().flatten());
+    report(failures);
+}
+
+/// A member an operator names, `static member (+) …`, or whose argument is
+/// one, is declined: F# gives it the operator's compiled name, and the tree's
+/// name is an identifier.
+#[test]
+fn a_member_or_argument_named_by_an_operator_is_declined() {
+    let lang = DefaultVersion::LANGUAGE;
+    let names = operators();
+    let read = par_map(names.len(), |i| {
+        // Spaces, as `(*` opens a comment.
+        let op = format!("( {} )", names[i]);
+        let sites = [
+            format!("{op} (a : T, b : T) = a"),
+            format!("{op} = 1"),
+            format!("M {op} = 1"),
+            format!("M (a, {op}) = 1"),
+        ];
+        sites.map(|member| {
+            let text = format!("{RECORD}    static member {member}\n");
+            let json = fcs_record_at(&text, lang);
+            if fcs_parse_had_errors(&json) {
+                return None;
+            }
+            let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
+            Some(read.is_err())
+        })
+    });
+    let admitted = names
+        .iter()
+        .zip(&read)
+        .filter(|(_, sites)| sites.contains(&Some(false)))
+        .map(|(name, sites)| format!("({name}) is read as an identifier: {sites:?}"))
+        .collect();
+    report(admitted);
+    for op in ["+", "?", "?<-", ".[]"] {
+        let i = names.iter().position(|name| name == op).expect("listed");
+        assert_eq!(read[i], [Some(true); 4], "FCS's parser refuses {op}");
+    }
+}
+
+// ---- which names its parameters may bind ----
+
+/// Whether the tree admits each of `texts` and FCS's checker accepts it, at
+/// `V`. Fails with each the tree admits and FCS refuses, and unless the tree
+/// admits one and FCS refuses one.
+fn admitted_and_accepted<V: Version>(texts: &[String]) -> Vec<(bool, bool)> {
+    let lang = V::LANGUAGE;
+    let admitted = par_map(texts.len(), |i| {
+        lower_file_strict::<V>(&our_reading(&texts[i], lang)).is_ok()
+    });
+    let errors = check_text_errors(texts, lang);
+    let holes = (0..texts.len())
+        .filter(|&i| admitted[i] && !errors[i].is_empty())
+        .map(|i| format!("at {lang}, {:?}:\n{}", errors[i], texts[i]))
+        .collect();
+    report(holes);
+    assert!(admitted.contains(&true), "the tree admits none at {lang}");
+    assert!(
+        errors.iter().any(|e| !e.is_empty()),
+        "FCS refuses none at {lang}"
+    );
+    admitted
+        .into_iter()
+        .zip(errors.iter().map(Vec::is_empty))
+        .collect()
+}
+
+/// Every list of one group of up to two of these arguments, or of two groups
+/// of up to two: `()`, a name alone, bound twice in one pattern and under a
+/// constructor, or-patterns whose sides bind alike and differently, and the
+/// names F# makes up for a parameter that is no variable.
+fn param_lists() -> Vec<String> {
+    const ARGS: &[&str] = &[
+        "x", "y", "_", "(_ as x)", "(Some x)", "(x | x)", "(x | _)", "_arg1", "unitVar0",
+    ];
+    let mut groups = vec!["()".to_owned()];
+    for a in ARGS {
+        groups.push(format!("({a})"));
+        groups.extend(ARGS.iter().map(|b| format!("({a}, {b})")));
+    }
+    let two = groups
+        .iter()
+        .flat_map(|a| groups.iter().map(move |b| format!("{a} {b}")));
+    groups.iter().cloned().chain(two).collect()
+}
+
+/// Whether `list` spells a name twice, or one F# may make up.
+fn spells_twice(list: &str) -> bool {
+    ["x", "y"].iter().any(|n| {
+        list.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|word| word == n)
+            .count()
+            > 1
+    }) || ["_arg1", "unitVar0"].iter().any(|n| list.contains(n))
+}
+
+fn params_at<V: Version>() {
+    let lists = param_lists();
+    let texts: Vec<String> = lists
+        .iter()
+        .map(|list| format!("{RECORD}    static member M {list} = 1\n"))
+        .collect();
+    let refused = lists
+        .iter()
+        .zip(admitted_and_accepted::<V>(&texts))
+        // `(x | _)` is refused for its sides (FS0018).
+        .filter(|(list, (admitted, _))| {
+            !admitted && !spells_twice(list) && !list.contains("(x | _)")
+        })
+        .map(|(list, _)| format!("the tree refuses {list} at {}", V::LANGUAGE))
+        .collect();
+    report(refused);
+}
+
+#[test]
+fn no_admitted_parameter_list_is_refused_at_the_oldest_version() {
+    params_at::<V4_6>();
+}
+
+#[test]
+fn no_admitted_parameter_list_is_refused_at_the_newest_version() {
+    params_at::<Preview>();
+}
+
+macro_rules! per_version {
+    ($($module:ident: $version:ty;)*) => {$(
+        mod $module {
+            use super::*;
+
+            #[test]
+            fn members_read_and_check() {
+                members_at::<$version>();
+            }
+        }
+    )*};
+}
+
+per_version! {
+    v4_6: V4_6;
+    v4_7: V4_7;
+    v5_0: V5_0;
+    v6_0: V6_0;
+    v7_0: V7_0;
+    v8_0: V8_0;
+    v9_0: V9_0;
+    v10_0: V10_0;
+    v11_0: V11_0;
+    preview: Preview;
+}

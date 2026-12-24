@@ -42,6 +42,7 @@ mod fantomas;
 mod gates;
 mod generate;
 mod lower;
+mod members;
 mod names;
 mod prefix_operators;
 mod reach;
