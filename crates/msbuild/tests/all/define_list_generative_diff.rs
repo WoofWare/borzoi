@@ -218,7 +218,7 @@ fn ours(project: &Path, xml: &str) -> Option<Vec<String>> {
         None,
     )
     .expect("the project parses");
-    match parsed.define_constants() {
+    match parsed.evaluated_define_constants() {
         Verdict::Certain(defines) => Some(defines.to_vec()),
         Verdict::Unknown(_) => None,
     }

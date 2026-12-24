@@ -88,6 +88,7 @@ use super::{
 mod directory_build;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod executor;
+mod fsc_task;
 #[cfg(test)]
 pub(crate) use directory_build::DirectoryBuildFile;
 mod item_pass;
@@ -1322,6 +1323,9 @@ struct State<'r> {
     /// [`Self::target_definitions`] entry of the entry project names.
     #[cfg(any(test, feature = "test-support"))]
     entry_project_path: PathBuf,
+    /// The text of the last `CoreCompile` target the walk met, which is the one
+    /// a build runs: how the project's compiler is invoked ([`fsc_task`]).
+    core_compile: Option<String>,
     /// Every `<Target>` element the walk reached, with its `Name` attribute,
     /// in the order it reached them. Only the probe reads these
     /// ([`reads`]); the walk itself runs no target.
@@ -1973,6 +1977,7 @@ impl<'r> State<'r> {
             retained_imported_files: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             entry_project_path: project_path.to_path_buf(),
+            core_compile: None,
             #[cfg(any(test, feature = "test-support"))]
             target_definitions: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -2481,6 +2486,7 @@ impl<'r> State<'r> {
             retained_imported_files: _,
             #[cfg(any(test, feature = "test-support"))]
                 entry_project_path: _,
+            core_compile,
             #[cfg(any(test, feature = "test-support"))]
                 target_definitions: _,
             #[cfg(any(test, feature = "test-support"))]
@@ -2678,6 +2684,33 @@ impl<'r> State<'r> {
                 origin: DiagnosticOrigin::Buffer,
             });
         }
+        // What the `Fsc` task adds to the list it is handed.
+        #[cfg(any(test, feature = "test-support"))]
+        let evaluated_define_constants = define_constants.clone();
+        let mut define_constants = define_constants;
+        if rejection.is_none() {
+            match fsc_task::added_defines(core_compile.as_deref(), &property_reads) {
+                Ok(added) => {
+                    for symbol in added {
+                        if !define_constants.contains(&symbol) {
+                            define_constants.push(symbol);
+                        }
+                    }
+                }
+                // What keeps an input from being read has mostly doubted the
+                // list already, by its own name.
+                Err(DefineConstantsUncertaintyCauseKind::CompilerInputUndecided { .. })
+                    if define_constants_uncertain => {}
+                Err(kind) => {
+                    define_constants_uncertain = true;
+                    define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                        kind,
+                        span: 0..0,
+                        origin: DiagnosticOrigin::Buffer,
+                    });
+                }
+            }
+        }
         // Same rule, same reason: split the escaped value, decode each fragment.
         // The plural is consumed as a declared list whose TFM-invariant
         // intersection trusts no single branch (the `msbuild-trust-audit`
@@ -2720,6 +2753,8 @@ impl<'r> State<'r> {
             framework_references,
             properties,
             define_constants,
+            #[cfg(any(test, feature = "test-support"))]
+            evaluated_define_constants,
             lang_version,
             lang_version_untrimmed,
             other_flags,
@@ -4370,6 +4405,13 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // Neither contributes to the *static* Compile item set —
             // `<Target>` items are build-time, `<UsingTask>` declares a
             // task. They flip `is_partial` only.
+            if node.tag_name().name() == "Target"
+                && attribute(node, "Name").is_some_and(|name| {
+                    properties::escaping::unescape(&name).eq_ignore_ascii_case("CoreCompile")
+                })
+            {
+                state.core_compile = Some(node.document().input_text()[node.range()].to_owned());
+            }
             #[cfg(any(test, feature = "test-support"))]
             if node.tag_name().name() == "Target" {
                 state.record_target_definition(node);

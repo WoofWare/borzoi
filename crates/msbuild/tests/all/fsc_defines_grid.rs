@@ -411,6 +411,31 @@ fn fsc_task_cases() -> Vec<Case> {
         ten("task: Nullable=enable", property!("Nullable", "enable")),
         ten("task: Nullable=Enable", property!("Nullable", "Enable")),
         ten("task: Nullable=disable", property!("Nullable", "disable")),
+        ten("task: Nullable, padded", property!("Nullable", " enable ")),
+        ten(
+            "task: Nullable, spelled through a property",
+            "<PropertyGroup><On>able</On><Nullable>en$(On)</Nullable></PropertyGroup>",
+        ),
+        ten(
+            "task: Nullable=enable, with NULLABLE in the list",
+            "<PropertyGroup><Nullable>enable</Nullable>\
+             <DefineConstants>$(DefineConstants);NULLABLE</DefineConstants></PropertyGroup>",
+        ),
+        ten(
+            "task: OtherFlags as projects write them",
+            property!(
+                "OtherFlags",
+                "$(OtherFlags) --warnon:1182 --nowarn:75 --debug:portable --test:GraphBasedChecking"
+            ),
+        ),
+        ten(
+            "task: OtherFlags --define: in quotes",
+            property!("OtherFlags", "$(OtherFlags) &quot;--define:FLAGGED&quot;"),
+        ),
+        ten(
+            "task: OtherFlags /d:",
+            property!("OtherFlags", "$(OtherFlags) /d:FLAGGED"),
+        ),
         ten(
             "task: OtherFlags with no define",
             property!("OtherFlags", "$(OtherFlags) --warnon:1182"),
@@ -490,6 +515,10 @@ fn sdk_8_cases() -> Vec<Case> {
             property!("DisableDiagnosticTracing", "true"),
         ),
         eight("sdk 8: Nullable=enable", property!("Nullable", "enable")),
+        eight(
+            "sdk 8: OtherFlags --define:",
+            property!("OtherFlags", "$(OtherFlags) --define:FLAGGED"),
+        ),
     ]
 }
 

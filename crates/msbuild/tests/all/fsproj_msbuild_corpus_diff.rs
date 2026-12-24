@@ -797,7 +797,7 @@ fn compare_target_frameworks(parsed: &ParsedProject, msbuild: &MsbuildOutput) ->
 /// trimmed as its text is: what an escape changes is not compared here
 /// (`fsc_defines_grid` builds both).
 fn compare_define_constants(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    let defines = match parsed.define_constants() {
+    let defines = match parsed.evaluated_define_constants() {
         Verdict::Certain(defines) => defines,
         Verdict::Unknown(causes) => {
             let class = causes.first().map_or_else(

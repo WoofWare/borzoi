@@ -1088,6 +1088,17 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
              argument"
                 .to_string()
         }
+        DefineConstantsUncertaintyCauseKind::CompilerTaskUnread => {
+            "the project's `CoreCompile` target doesn't run the F# compiler the way the SDK's does"
+                .to_string()
+        }
+        DefineConstantsUncertaintyCauseKind::CompilerInputUndecided { name } => {
+            format!("the compiler is handed `$({name})`, whose value I couldn't work out")
+        }
+        DefineConstantsUncertaintyCauseKind::OtherFlagsMayDefine => {
+            "`OtherFlags` may define a symbol of its own, and I don't read compiler flags"
+                .to_string()
+        }
     };
     with_origin(
         format!("the `#if` symbols may be wrong: {why}"),

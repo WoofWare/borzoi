@@ -36,7 +36,7 @@ read them was considered as an interim step, and the maintainer declined it
 | `NET`, `NET8_0`, `NETCOREAPP`, `NETSTANDARD2_0`, … | SDK 10 and 11: the target `GenerateTargetFrameworkDefineConstants`. **SDK 8: `Microsoft.NET.Sdk.FSharp.targets`** | targets on SDK 10 and 11; **evaluation on SDK 8** |
 | the `_OR_GREATER` names, platform names | targets of `Microsoft.NET.Sdk.BeforeCommon.targets`, gathered by `AddImplicitDefineConstants` unless `DisableImplicitFrameworkDefines` | targets |
 | the removal of `TRACE` | `_DisableDiagnosticTracing`, under `DisableDiagnosticTracing` | targets |
-| `NULLABLE` | the `Fsc` task, when `$(Nullable)` is exactly `enable` (its match is case-sensitive) | the task |
+| `NULLABLE` | the `Fsc` task, when `$(Nullable)` is exactly `enable` (its match is case-sensitive) and `CoreCompile` passes it: SDKs 10 and 11 do, **SDK 8 does not** | the task |
 | anything | `$(OtherFlags)`, which the task passes on | the task |
 
 The text of the define targets is the same in SDKs 10.0.112, 10.0.401 and
@@ -138,8 +138,10 @@ review found another way it differed from a real one.
 3. **The evaluated list is MSBuild's** (done). An absent `$(DefineConstants)`
    is a fact where any other name's absence is, so 2a's rule is gone and
    functions of the list are exact. `DisableDiagnosticTracing` declines.
-4. **What the `Fsc` task adds.** `NULLABLE` is modelled. An `OtherFlags` that
-   could define a symbol declines.
+4. **What the `Fsc` task adds** (done). `NULLABLE` is modelled, where the
+   `CoreCompile` the project runs passes `Nullable`, which is read off that
+   target's text. An `OtherFlags` that could define a symbol declines, and so
+   does a `CoreCompile` that does not invoke the task as the SDK's does.
 5. **What the targets add.** The model above. No line of the grid is `wrong`
    any more, and the test asserts that from then on. A generated sweep of
    combinations joins the table under the same assertion. The cost of the

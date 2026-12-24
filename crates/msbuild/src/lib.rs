@@ -601,7 +601,14 @@ pub struct ParsedProject {
     /// only what the project file itself wrote. Property-name lookup is
     /// case-insensitive (MSBuild semantics); individual segment casings
     /// are preserved (F# preprocessor symbols are case-sensitive).
+    ///
+    /// Then what the `Fsc` task adds to the list it is handed: `NULLABLE`,
+    /// where `$(Nullable)` is `enable` and the SDK's targets pass it on.
     pub(crate) define_constants: Vec<String>,
+    /// [`Self::define_constants`] as evaluated, before the compiler's task adds
+    /// to it: what `dotnet msbuild -getProperty:DefineConstants` reports.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) evaluated_define_constants: Vec<String>,
     /// The declared target frameworks, in document order: `<TargetFrameworks>`
     /// split into entries, else `<TargetFramework>` as a single entry, else
     /// empty. Read it through [`target_frameworks()`](fn@target_frameworks), which is the supported
@@ -909,7 +916,9 @@ pub struct ParsedProject {
     ///
     /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
     /// it as well, and so does a symbol that holds a line break, which fsc
-    /// reads as the end of an argument.
+    /// reads as the end of an argument. So do `OtherFlags` that may define a
+    /// symbol, and a `CoreCompile` that does not run the compiler as the SDK's
+    /// does.
     ///
     /// **Not in the list, and not flagged** (#1250,
     /// `docs/sdk-implicit-defines-plan.md`): the framework's symbols (`NET8_0`,
@@ -1501,6 +1510,19 @@ impl ParsedProject {
             Verdict::Unknown(&self.define_constants_uncertainties)
         } else {
             Verdict::Certain(&self.define_constants)
+        }
+    }
+
+    /// [`Self::define_constants`] before the compiler's task adds to it, under
+    /// the same verdict: what a differential against MSBuild's evaluation
+    /// compares.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn evaluated_define_constants(
+        &self,
+    ) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
+        match self.define_constants() {
+            Verdict::Certain(_) => Verdict::Certain(&self.evaluated_define_constants),
+            Verdict::Unknown(causes) => Verdict::Unknown(causes),
         }
     }
 
