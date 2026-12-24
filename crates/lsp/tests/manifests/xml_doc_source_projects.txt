@@ -12338,7 +12338,7 @@ WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fs
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:17:13-17:18	trace Value { is_function: true } cross-file-use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:17:46-17:50	word Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:21:17-21:27	priorities Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:21:54-21:58	word Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:21:53-21:57	word Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:25:17-25:25	extended Value { is_function: false } def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:25:34-25:38	word Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Hyphenation.fs:26:13-26:18	trace Value { is_function: true } cross-file-use agree-none
@@ -12611,7 +12611,7 @@ WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fs
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:75:9-75:11	sb Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:76:9-76:11	sb Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Pattern.fs:8:6-8:19	ParsedPattern Type def agree-doc
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:102:43-102:49	reader Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:102:42-102:48	reader Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:104:37-104:43	reader Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:105:15-105:16	v PatternLocal def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Serialization.fs:105:70-105:71	v PatternLocal use agree-none
@@ -12920,138 +12920,138 @@ WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fs
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj SuffixCompression.fs:99:30-99:34	node Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:20:16-20:21	trace Value { is_function: true } def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Tracing.fs:20:23-20:29	_msgFn Parameter def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:102:17-102:43	sortedNodesWithTransitions Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:103:17-103:22	nodes Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:104:35-104:36	n Parameter def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:104:40-104:41	n Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:104:43-104:63	enumerateTransitions Value { is_function: true } use agree-doc
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:104:64-104:65	n Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:105:52-105:53	t Parameter def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:105:58-105:59	t Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:108:25-108:33	dataSize Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:108:36-108:46	stateCount Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:108:49-108:61	alphabetSize Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:109:25-109:29	data Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:109:45-109:53	dataSize Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:110:17-110:25	occupied Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:111:17-111:26	usedBases Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:112:17-112:22	bases Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:112:38-112:48	stateCount Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:115:17-115:34	patternPriorities Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:115:50-115:60	stateCount Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:117:17-117:31	ensureCapacity Value { is_function: true } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:117:33-117:39	needed Parameter def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:118:20-118:26	needed Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:118:29-118:33	data Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:119:25-119:32	newSize Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:119:39-119:45	needed Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:119:47-119:51	data Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:120:25-120:32	newData Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:120:48-120:55	newSize Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:121:32-121:36	data Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:121:39-121:46	newData Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:121:49-121:53	data Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:122:21-122:25	data Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:122:29-122:36	newData Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:125:25-125:40	searchStartBase Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:128:17-128:21	node PatternLocal def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:128:23-128:34	transitions PatternLocal def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:128:38-128:64	sortedNodesWithTransitions Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:129:21-129:28	stateId Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:129:31-129:42	nodeToState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:129:44-129:48	node PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:101:17-101:43	sortedNodesWithTransitions Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:102:17-102:22	nodes Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:103:35-103:36	n Parameter def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:103:40-103:41	n Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:103:43-103:63	enumerateTransitions Value { is_function: true } use agree-doc
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:103:64-103:65	n Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:104:52-104:53	t Parameter def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:104:58-104:59	t Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:107:25-107:33	dataSize Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:107:36-107:46	stateCount Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:107:49-107:61	alphabetSize Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:108:25-108:29	data Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:108:45-108:53	dataSize Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:109:17-109:25	occupied Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:110:17-110:26	usedBases Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:111:17-111:22	bases Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:111:38-111:48	stateCount Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:114:17-114:34	patternPriorities Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:114:50-114:60	stateCount Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:116:17-116:31	ensureCapacity Value { is_function: true } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:116:33-116:39	needed Parameter def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:117:20-117:26	needed Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:117:29-117:33	data Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:118:25-118:32	newSize Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:118:39-118:45	needed Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:118:47-118:51	data Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:119:25-119:32	newData Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:119:48-119:55	newSize Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:120:32-120:36	data Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:120:39-120:46	newData Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:120:49-120:53	data Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:121:21-121:25	data Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:121:29-121:36	newData Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:124:25-124:40	searchStartBase Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:127:17-127:21	node PatternLocal def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:127:23-127:34	transitions PatternLocal def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:127:38-127:64	sortedNodesWithTransitions Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:128:21-128:28	stateId Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:128:31-128:42	nodeToState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:128:44-128:48	node PatternLocal use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:12:34-12:38	root Parameter def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:12:9-12:32	collectNodesAndAlphabet Value { is_function: true } def agree-doc
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:132:17-132:34	patternPriorities Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:132:40-132:47	stateId Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:132:52-132:56	node PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:134:20-134:31	transitions PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:136:33-136:40	baseIdx Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:136:43-136:58	searchStartBase Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:138:27-138:36	usedBases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:138:46-138:53	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:139:25-139:32	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:139:36-139:43	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:131:17-131:34	patternPriorities Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:131:40-131:47	stateId Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:131:52-131:56	node PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:133:20-133:31	transitions PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:135:33-135:40	baseIdx Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:135:43-135:58	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:137:27-137:36	usedBases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:137:46-137:53	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:138:25-138:32	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:138:36-138:43	baseIdx Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:13:13-13:18	nodes Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:141:21-141:30	usedBases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:141:35-141:42	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:142:21-142:26	bases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:142:32-142:39	stateId Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:142:80-142:87	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:145:27-145:36	usedBases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:145:46-145:61	searchStartBase Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:146:25-146:40	searchStartBase Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:146:44-146:59	searchStartBase Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:149:33-149:40	baseIdx Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:149:43-149:58	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:140:21-140:30	usedBases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:140:35-140:42	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:141:21-141:26	bases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:141:32-141:39	stateId Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:141:80-141:87	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:144:27-144:36	usedBases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:144:46-144:61	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:145:25-145:40	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:145:44-145:59	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:148:33-148:40	baseIdx Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:148:43-148:58	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:149:33-149:38	found Value { is_function: false } def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:14:13-14:18	chars Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:150:33-150:38	found Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:152:31-152:36	found Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:153:28-153:37	usedBases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:153:47-153:54	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:154:29-154:36	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:154:40-154:47	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:157:41-157:45	fits Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:159:41-159:42	c PatternLocal def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:159:50-159:61	transitions PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:160:37-160:44	charIdx Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:160:51-160:58	charMap Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:160:64-160:65	c PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:161:37-161:41	slot Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:161:44-161:51	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:161:54-161:61	charIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:163:36-163:44	occupied Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:163:54-163:58	slot Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:164:37-164:41	fits Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:166:32-166:36	fits Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:166:42-166:47	found Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:166:61-166:68	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:166:72-166:79	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:169:21-169:30	usedBases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:169:35-169:42	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:151:31-151:36	found Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:152:28-152:37	usedBases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:152:47-152:54	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:153:29-153:36	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:153:40-153:47	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:156:41-156:45	fits Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:158:41-158:42	c PatternLocal def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:158:50-158:61	transitions PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:159:37-159:44	charIdx Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:159:51-159:58	charMap Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:159:64-159:65	c PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:160:37-160:41	slot Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:160:44-160:51	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:160:54-160:61	charIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:162:36-162:44	occupied Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:162:54-162:58	slot Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:163:37-163:41	fits Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:165:32-165:36	fits Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:165:42-165:47	found Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:165:61-165:68	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:165:72-165:79	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:168:21-168:30	usedBases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:168:35-168:42	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:169:21-169:26	bases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:169:32-169:39	stateId Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:169:80-169:87	baseIdx Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:16:17-16:22	visit Value { is_function: true } def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:16:24-16:30	isRoot Parameter def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:16:40-16:44	node Parameter def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:170:21-170:26	bases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:170:32-170:39	stateId Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:170:80-170:87	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:172:33-172:34	c PatternLocal def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:172:36-172:45	childNode PatternLocal def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:172:50-172:61	transitions PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:173:29-173:36	charIdx Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:173:43-173:50	charMap Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:173:56-173:57	c PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:174:29-174:33	slot Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:174:36-174:43	baseIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:174:46-174:53	charIdx Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:175:25-175:39	ensureCapacity Value { is_function: true } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:175:41-175:45	slot Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:176:29-176:39	childState Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:176:42-176:53	nodeToState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:176:55-176:64	childNode PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:171:33-171:34	c PatternLocal def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:171:36-171:45	childNode PatternLocal def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:171:50-171:61	transitions PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:172:29-172:36	charIdx Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:172:43-172:50	charMap Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:172:56-172:57	c PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:173:29-173:33	slot Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:173:36-173:43	baseIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:173:46-173:53	charIdx Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:174:25-174:39	ensureCapacity Value { is_function: true } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:174:41-174:45	slot Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:175:29-175:39	childState Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:175:42-175:53	nodeToState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:175:55-175:64	childNode PatternLocal use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:17:19-17:23	node Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:25-185:29	data Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:31-185:35	slot Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:69-185:70	c PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:71-185:81	childState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:186:25-186:33	occupied Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:186:38-186:42	slot Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:189:27-189:36	usedBases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:189:46-189:61	searchStartBase Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:190:25-190:40	searchStartBase Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:190:44-190:59	searchStartBase Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:193:17-193:24	maxUsed Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:193:30-193:38	occupied Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:193:62-193:70	occupied Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:194:17-194:28	trimmedData Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:194:41-194:45	data Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:194:48-194:55	maxUsed Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:197:24-197:35	trimmedData Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:198:25-198:30	bases Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:199:27-199:34	charMap Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:184:25-184:29	data Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:184:31-184:35	slot Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:184:69-184:70	c PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:184:71-184:81	childState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:25-185:33	occupied Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:185:38-185:42	slot Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:188:27-188:36	usedBases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:188:46-188:61	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:189:25-189:40	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:189:44-189:59	searchStartBase Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:192:17-192:24	maxUsed Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:192:30-192:38	occupied Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:192:62-192:70	occupied Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:193:17-193:28	trimmedData Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:193:41-193:45	data Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:193:48-193:55	maxUsed Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:196:24-196:35	trimmedData Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:197:25-197:30	bases Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:198:27-198:34	charMap Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:199:68-199:80	alphabetSize Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:19:20-19:21	n PatternLocal def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:200:68-200:80	alphabetSize Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:201:37-201:54	patternPriorities Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:200:37-200:54	patternPriorities Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:20:20-20:25	nodes Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:20:30-20:31	n PatternLocal use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:24:28-24:34	isRoot Parameter use agree-none
@@ -13109,22 +13109,22 @@ WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fs
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:79:68-79:80	alphabetSize Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:82:16-82:24	rootNode PatternLocal def agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:85:17-85:28	nodeToState Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:88:13-88:24	nodeToState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:88:26-88:34	rootNode PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:89:25-89:34	nextState Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:91:17-91:21	node PatternLocal def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:91:25-91:30	nodes Parameter use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:92:25-92:36	nodeToState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:92:50-92:54	node PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:93:21-93:32	nodeToState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:93:34-93:38	node PatternLocal use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:93:43-93:52	nextState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:94:21-94:30	nextState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:94:34-94:43	nextState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:96:17-96:27	stateCount Value { is_function: false } def agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:96:34-96:43	nextState Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:98:16-98:26	stateCount Value { is_function: false } use agree-none
-WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:99:95-99:105	stateCount Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:87:13-87:24	nodeToState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:87:26-87:34	rootNode PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:88:25-88:34	nextState Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:90:17-90:21	node PatternLocal def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:90:25-90:30	nodes Parameter use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:91:25-91:36	nodeToState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:91:50-91:54	node PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:92:21-92:32	nodeToState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:92:34-92:38	node PatternLocal use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:92:43-92:52	nextState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:93:21-93:30	nextState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:93:34-93:43	nextState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:95:17-95:27	stateCount Value { is_function: false } def agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:95:34-95:43	nextState Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:97:16-97:26	stateCount Value { is_function: false } use agree-none
+WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj TriePacking.fs:98:95-98:105	stateCount Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:101:20-101:25	entry Value { is_function: false } use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:101:33-101:34	c Parameter use agree-none
 WoofWare.LiangHyphenation/WoofWare.LiangHyphenation/WoofWare.LiangHyphenation.fsproj Types.fs:101:38-101:43	entry Value { is_function: false } use agree-none

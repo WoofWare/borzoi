@@ -715,6 +715,34 @@ mod tests {
         }
     }
 
+    /// The server parses only through the memo and its panic guard (#686):
+    /// the ban is what fails a parse made anywhere else, and clippy only
+    /// warns of a listed path that names nothing.
+    #[test]
+    fn clippy_config_bans_parsing_outside_the_memo() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_config = host_fs::read_to_string(manifest.join("clippy.toml")).unwrap();
+        for method in [
+            "borzoi_cst::parser::parse",
+            "borzoi_cst::parser::parse_sig",
+            "borzoi_cst::parser::parse_with_symbols",
+            "borzoi_cst::parser::parse_sig_with_symbols",
+            "borzoi_cst::parser::parse_with_options",
+            "borzoi_cst::parser::diagnostics_are_version_invariant",
+            "borzoi_cst::parser::diagnostics_are_invariant_over",
+            "borzoi::cst_panic_safe::parse_kind_with_symbols",
+            "borzoi::parses::SourceParse::new",
+        ] {
+            assert!(
+                crate_config
+                    .lines()
+                    .filter(|line| !line.trim_start().starts_with('#'))
+                    .any(|line| line.contains(&format!("path = \"{method}\""))),
+                "crates/lsp/clippy.toml no longer bans {method}"
+            );
+        }
+    }
+
     #[test]
     fn a_host_read_stamps_what_it_read() {
         let tmp = tempfile::TempDir::new().unwrap();

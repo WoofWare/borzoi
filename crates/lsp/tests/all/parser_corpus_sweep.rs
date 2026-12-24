@@ -121,6 +121,10 @@ fn parser_path_survives_fsharp_compiler_corpus() {
 
         // Informational: the raw parser may panic on incomplete constructs.
         // This is *why* the wrapper catches — we count it, we don't fail on it.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "whether the raw parser panics is what it counts"
+        )]
         let raw_panicked =
             catch_unwind(AssertUnwindSafe(|| borzoi_cst::parser::parse(&text))).is_err();
 

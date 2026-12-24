@@ -1189,6 +1189,10 @@ mod tests {
     /// with the doc we would attach to it. (A binder need not carry a
     /// resolution at its own range: a static member does not.)
     fn docs_of(src: &str) -> Vec<(String, SourceDoc)> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's parse of its own fixture"
+        )]
         let parse = parse(src);
         let recovery = SyntaxRecovery::of(&parse);
         let file = ImplFile::cast(parse.root).expect("impl root");
@@ -1771,6 +1775,7 @@ mod tests {
             crlf in any::<bool>(),
         ) {
             let src = format!("module M\n{}\n", lines.join(if crlf { "\r\n" } else { "\n" }));
+            #[expect(clippy::disallowed_methods, reason = "a test's parse of its own fixture")]
             let parse = parse(&src);
             let comments: Vec<(usize, String)> = parse
                 .root

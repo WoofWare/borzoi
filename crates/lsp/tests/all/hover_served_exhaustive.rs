@@ -345,6 +345,10 @@ fn hover_names_the_served_resolution_at_every_cursor() {
                 .semantic
                 .inferred_prefix_for(&project, file, &mut state.workspace, &state.docs)
                 .expect("the fixture project resolves");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a test's parse of its own fixture"
+            )]
             let tree = borzoi_cst::parser::parse(text).root;
             let folds = FileFolds {
                 resolved: fold.prefix().resolved(),

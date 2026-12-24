@@ -183,6 +183,10 @@ fn run(lookups: &[Lookup], exercised: &mut Exercised) -> Result<(), TestCaseErro
         let before = memo.counts;
         let got = memo.parse(path, &text, file_kind, &symbols, lang);
         let after = memo.counts;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the fresh parse the memo's must equal"
+        )]
         let want = SourceParse::new(Arc::clone(&text), file_kind, &symbols, lang);
         prop_assert_eq!(observed(&got), observed(&want), "{:?}", l);
         prop_assert_eq!(
@@ -328,6 +332,10 @@ fn a_panicked_parse_reports_what_the_parse_records() {
                 let mut reports = Vec::new();
                 for lang in LANGS {
                     let inputs = format!("{text:?}, {file_kind:?}, {symbols:?}, {lang:?}");
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "a test's parse of its own fixture"
+                    )]
                     let fresh = SourceParse::new(Arc::from(*text), file_kind, &symbols, lang);
                     let Some(parse) = fresh.parse() else {
                         failures.push(format!("{inputs}: the parser panicked"));
@@ -339,6 +347,7 @@ fn a_panicked_parse_reports_what_the_parse_records() {
                         symbols: symbols.clone(),
                         lang,
                         parse,
+                        outlines: Mutex::default(),
                     };
                     let panicked = with_parse(None);
                     if *panicked.preprocessed() != parse.preprocessor {
