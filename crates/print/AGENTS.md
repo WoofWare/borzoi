@@ -271,6 +271,17 @@ namespace sections (`Sections::new`) to a stack that a byte a segment of a
 namespace's path would overflow: a path is a list, which the printer writes
 in a loop, so the check keeps the namespaces it has seen in a list too.
 
+## The wire form
+
+A source generator hands its tree over as bytes, which `borzoi-print-wire`
+writes and reads (`docs/print-wire.md`, `crates/print-wire/AGENTS.md`). It is a
+crate of its own so that its reader can build a tree only through the
+constructors here. So a change to the tree is a change to the wire: a variant or
+a public field with no place on it does not compile, and
+`print_roundtrip::wire` fails until the document's grammar has the form, the
+crate names the changed grammar's schema, and each reason a constructor refuses
+for has a wire refused for it.
+
 ## Working here
 
 Iterate with `nix develop -c cargo test -p borzoi-print`, which runs only the

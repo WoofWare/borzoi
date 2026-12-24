@@ -99,6 +99,8 @@ borzoi-oracle-harness.workspace = true
 # The printer the `print_roundtrip` oracle grades against FCS, with the
 # unchecked constructors that let it show F# refuses what the tree refuses.
 borzoi-print = { workspace = true, features = ["test-support"] }
+# The wire form of its trees, held to them and to its document beside it.
+borzoi-print-wire.workspace = true
 # The feature table's parser, so `tests/all/language_features.rs` reads
 # `language-features.tsv` exactly as the generator does.
 borzoi-astgen.workspace = true

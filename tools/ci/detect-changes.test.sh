@@ -62,6 +62,8 @@ assert_eq "nuget-oracle-extra"       "$(expect)"               "$(classify 'tool
 # Crates/tools routed after the initial gate set.
 assert_eq "print routes to cst"       "$(expect cst)"           "$(classify 'crates/print/src/print.rs')"
 assert_eq "crates/printfoo is not print" "$(expect)"           "$(classify 'crates/printfoo/x.rs')"
+assert_eq "print-wire routes to cst"  "$(expect cst)"           "$(classify 'crates/print-wire/src/read.rs')"
+assert_eq "its document routes to cst" "$(expect cst)"          "$(classify 'docs/print-wire.md')"
 assert_eq "sema crate"               "$(expect sema)"          "$(classify 'crates/sema/src/infer/mod.rs')"
 assert_eq "spawn is workspace"       "$(expect workspace)"     "$(classify 'crates/spawn/src/lib.rs')"
 assert_eq "oracle-harness is workspace" "$(expect workspace)"  "$(classify 'crates/oracle-harness/src/lib.rs')"
