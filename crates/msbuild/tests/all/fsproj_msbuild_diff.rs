@@ -470,11 +470,11 @@ fn multi_tfm_seeded_target_framework_matches_msbuild() {
         );
     };
     compare_define_constants(
-        "Multi.fsproj (TargetFramework=net8.0)",
-        defines,
+        OurDefines::Certain(defines),
         &msbuild.properties.define_constants,
         &project.diagnostics,
-    );
+    )
+    .unwrap_or_else(|why| panic!("Multi.fsproj (TargetFramework=net8.0): {why}"));
 
     // Belt and braces: the *gated* branch really fired on both sides (the
     // comparisons above would also pass if both sides dropped it).
@@ -544,20 +544,30 @@ fn run_diff(rel_fsproj: &str, extras: &[(&str, &str)]) {
         compare_kind(rel_fsproj, kind, &ours, theirs, &project.diagnostics);
     }
 
-    // Not claimed: that a certain list is held to MSBuild's exactly here.
-    // The walk's own values are graded under `compare_define_constants`'
-    // substitution rule, whatever the verdict (#1230).
+    // A certain list is held to MSBuild's exactly; a declined one only to
+    // the substitution rule, over the walk's own values.
     #[expect(
         clippy::disallowed_methods,
-        reason = "the fixture differential grades the walk's own defines, whatever the verdict (#1230)"
+        reason = "a declined define list is graded by the substitution rule over the walk's own values"
     )]
-    let defines = project.best_guess().define_constants;
+    let best_guess = project.best_guess().define_constants;
+    let ours = match project.define_constants() {
+        borzoi_verdict::Verdict::Certain(defines) => OurDefines::Certain(defines),
+        borzoi_verdict::Verdict::Unknown(_) => OurDefines::Declined { best_guess },
+    };
+    eprintln!(
+        "{rel_fsproj} {extras:?}: DefineConstants {}",
+        match ours {
+            OurDefines::Certain(_) => "certain (graded exactly)",
+            OurDefines::Declined { .. } => "declined (graded by the substitution rule)",
+        }
+    );
     compare_define_constants(
-        rel_fsproj,
-        defines,
+        ours,
         &msbuild.properties.define_constants,
         &project.diagnostics,
-    );
+    )
+    .unwrap_or_else(|why| panic!("{rel_fsproj}: {why}"));
 }
 
 fn item_file_names<'a>(items: impl IntoIterator<Item = &'a ResolvedItem>) -> Vec<String> {
@@ -613,24 +623,34 @@ fn run_msbuild_fsharp_compile_order(fsproj: &Path) -> Vec<String> {
     msbuild_file_names(&output.items.compile)
 }
 
+/// Our side of a define-list comparison: what `define_constants` answers.
+#[derive(Clone, Copy, Debug)]
+enum OurDefines<'a> {
+    /// The walk commits to this list.
+    Certain(&'a [String]),
+    /// The walk declines; this is its own best guess, which makes no claim.
+    Declined { best_guess: &'a [String] },
+}
+
 /// Diff our `define_constants` against MSBuild's evaluated
 /// `$(DefineConstants)`. We split MSBuild's raw string the same way the
 /// parser does (`;`, trim, drop empties) so the comparison is list-shaped
 /// — order and duplicates included.
 ///
-/// If the parser already self-reported a substitution diagnostic (e.g.
-/// `UndefinedProperty`) the value of `DefineConstants` may legitimately
-/// diverge from MSBuild's because the property body referenced something
-/// our evaluator couldn't resolve. In that case we only assert that
-/// *ours* is a (multiset) subset of MSBuild's — we may be missing
-/// segments that depended on the unresolved property, but we shouldn't
-/// be inventing ones.
+/// A certain list must equal MSBuild's exactly, whatever diagnostics the
+/// project raised: that is certain-implies-exact.
+///
+/// A declined list makes no claim, so it is graded only by the substitution
+/// rule: if the parser self-reported a substitution diagnostic (e.g.
+/// `UndefinedProperty`) our best guess need only be a (multiset) subset of
+/// MSBuild's — we may be missing segments that depended on the unresolved
+/// property, but we shouldn't be inventing ones. Without such a diagnostic
+/// it must still be exact.
 fn compare_define_constants(
-    fixture: &str,
-    ours: &[String],
+    ours: OurDefines<'_>,
     theirs_raw: &str,
     diagnostics: &[Diagnostic],
-) {
+) -> Result<(), String> {
     let theirs: Vec<String> = theirs_raw
         .split(';')
         .map(str::trim)
@@ -638,11 +658,15 @@ fn compare_define_constants(
         .map(str::to_owned)
         .collect();
 
+    let (ours, certain) = match ours {
+        OurDefines::Certain(list) => (list, true),
+        OurDefines::Declined { best_guess } => (best_guess, false),
+    };
     if ours == theirs.as_slice() {
-        return;
+        return Ok(());
     }
 
-    if has_substitution_diagnostic(diagnostics) {
+    if !certain && has_substitution_diagnostic(diagnostics) {
         // Multiset subset: every occurrence of `o` in `ours` must be
         // matched by a distinct occurrence in `theirs`. Build a mutable
         // copy of `theirs` and strike out matches.
@@ -657,22 +681,57 @@ fn compare_define_constants(
         }
         if extras.is_empty() {
             eprintln!(
-                "{fixture}: DefineConstants — ours is a multiset subset of MSBuild's \
+                "DefineConstants — ours is a multiset subset of MSBuild's \
                  ({} vs {}); divergence excused by substitution diagnostic",
                 ours.len(),
                 theirs.len(),
             );
-            return;
+            return Ok(());
         }
-        panic!(
-            "{fixture}: DefineConstants — ours contains segments MSBuild didn't \
+        return Err(format!(
+            "DefineConstants — ours contains segments MSBuild didn't \
              ({extras:?}); ours={ours:?}, theirs={theirs:?}"
-        );
+        ));
     }
 
-    panic!(
-        "{fixture}: DefineConstants diverges from MSBuild\n  ours   = {ours:?}\n  theirs = {theirs:?}"
+    Err(format!(
+        "DefineConstants ({}) diverges from MSBuild\n  ours   = {ours:?}\n  theirs = {theirs:?}",
+        if certain { "certain" } else { "declined" }
+    ))
+}
+
+fn undefined_property_diagnostic(name: &str) -> Diagnostic {
+    Diagnostic {
+        kind: DiagnosticKind::UndefinedProperty { name: name.into() },
+        span: 0..0,
+        origin: borzoi_msbuild::DiagnosticOrigin::Buffer,
+    }
+}
+
+#[test]
+fn a_certain_define_list_is_exact_whatever_the_diagnostics() {
+    let ours = ["A".to_string()];
+    let unrelated = [undefined_property_diagnostic("Unrelated")];
+    assert!(
+        compare_define_constants(OurDefines::Certain(&ours), "A;B", &unrelated).is_err(),
+        "a short certain list passed under an unrelated diagnostic"
     );
+    assert!(compare_define_constants(OurDefines::Certain(&ours), "A", &unrelated).is_ok());
+    // Duplicates and order count.
+    let twice = ["A".to_string(), "A".to_string()];
+    assert!(compare_define_constants(OurDefines::Certain(&twice), "A", &[]).is_err());
+    let ab = ["A".to_string(), "B".to_string()];
+    assert!(compare_define_constants(OurDefines::Certain(&ab), "B;A", &[]).is_err());
+}
+
+#[test]
+fn a_declined_define_list_keeps_the_substitution_rule() {
+    let ours = ["A".to_string()];
+    let unrelated = [undefined_property_diagnostic("Unrelated")];
+    let declined = OurDefines::Declined { best_guess: &ours };
+    assert!(compare_define_constants(declined, "A;B", &unrelated).is_ok());
+    assert!(compare_define_constants(declined, "A;B", &[]).is_err());
+    assert!(compare_define_constants(declined, "B", &unrelated).is_err());
 }
 
 fn run_msbuild(fsproj: &Path, extras: &[(&str, &str)]) -> MsbuildOutput {
