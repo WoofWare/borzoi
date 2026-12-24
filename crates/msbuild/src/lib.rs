@@ -43,9 +43,9 @@ pub use diagnostic::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, Diagnostic, DiagnosticKind, DiagnosticOrigin,
-    HiddenContent, HidingConstruct, ImplicitImportKind, ImportFailReason, LoadTimeError,
-    PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind, Rejection,
-    RejectionCause, RejectionCertainty, StructuralCompileItemUncertainty,
+    FrameworkDefinesUnknown, HiddenContent, HidingConstruct, ImplicitImportKind, ImportFailReason,
+    LoadTimeError, PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind,
+    Rejection, RejectionCause, RejectionCertainty, StructuralCompileItemUncertainty,
     StructuralPackageReferenceUncertainty, UnloadableImport,
 };
 pub use evaluator::property_reads::{InexactUnset, PropertyRead, PropertyReads};
@@ -601,7 +601,19 @@ pub struct ParsedProject {
     /// only what the project file itself wrote. Property-name lookup is
     /// case-insensitive (MSBuild semantics); individual segment casings
     /// are preserved (F# preprocessor symbols are case-sensitive).
+    ///
+    /// Then what the SDK's targets add for the framework, where that is known
+    /// ([`Self::framework_defines_unknown`]).
     pub(crate) define_constants: Vec<String>,
+    /// The list as evaluated, before the SDK's targets add to it: what
+    /// `dotnet msbuild -getProperty:DefineConstants` reports, or `None` where
+    /// the evaluation is in doubt. A doubt about the targets alone leaves it
+    /// known.
+    #[cfg(any(test, feature = "test-support"))]
+    pub evaluated_define_constants: Option<Vec<String>>,
+    /// Why what the SDK's targets add to [`Self::define_constants`] is not
+    /// known, where that is all that is not.
+    pub(crate) framework_defines_unknown: Option<FrameworkDefinesUnknown>,
     /// The declared target frameworks, in document order: `<TargetFrameworks>`
     /// split into entries, else `<TargetFramework>` as a single entry, else
     /// empty. Read it through [`target_frameworks()`](fn@target_frameworks), which is the supported
@@ -908,18 +920,18 @@ pub struct ParsedProject {
     /// below. So the
     /// configuration's symbol (`DEBUG`) is in the list, or the list is doubted.
     /// `DisableDiagnosticTracing`, under which a target rewrites the list, raises
-    /// it as well.
+    /// it as well, and so do define targets that are not the SDK's graded ones,
+    /// or that a document outside the SDK may act on.
     ///
     /// **Not in the list, and not flagged** (#1250,
     /// `docs/sdk-implicit-defines-plan.md`): `TRACE`, which the SDK adds in a
-    /// `<Choose>` the walk leaves undecided, and the framework's symbols
-    /// (`NET8_0`, `NET8_0_OR_GREATER`), which its targets add. Flagging them
-    /// would doubt every SDK project. So the list is MSBuild's without the
-    /// SDK's symbols, and a `$(DefineConstants)` append's own read is that view
+    /// `<Choose>` the walk leaves undecided. Flagging it
+    /// would doubt every SDK project. So the evaluated list is MSBuild's without
+    /// `TRACE`, and a `$(DefineConstants)` append's own read is that view
     /// too, unless the walk has hidden content that may have written it. Only a
     /// read of the list as a whole `;`-separated fragment is an append. Text
     /// beside the reference (`$(DefineConstants)MINE`), or a function of the
-    /// list, builds a symbol out of the SDK's, which the view lacks, and doubts
+    /// list, builds a symbol out of `TRACE`, which the view lacks, and doubts
     /// the list.
     pub(crate) define_constants_uncertain: bool,
     /// Concrete events that made [`Self::define_constants_uncertain`] true —
@@ -1474,6 +1486,23 @@ pub enum ProjectReferencesUnknown<'a> {
     },
 }
 
+/// Why the walk does not commit to the define list
+/// ([`ParsedProject::define_constants`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefineConstantsUnknown<'a> {
+    /// No symbol is known to be in the list or out of it, for these causes,
+    /// never none.
+    Uncertain(&'a [DefineConstantsUncertaintyCause]),
+    /// The compiler is handed every symbol in `retained`, but the SDK's
+    /// targets may add more.
+    Incomplete {
+        /// The evaluated list.
+        retained: &'a [String],
+        /// Why what the targets add is not known.
+        cause: &'a FrameworkDefinesUnknown,
+    },
+}
+
 /// The walk's own values for what [`ParsedProject`] publishes as verdicts,
 /// whether or not the build holds them: its best guess, for a consumer that
 /// serves one and says so.
@@ -1489,23 +1518,36 @@ pub struct BestGuess<'a> {
 }
 
 impl ParsedProject {
-    /// The F# preprocessor symbols of the evaluated `$(DefineConstants)`,
-    /// when the walk commits to them; otherwise why it does not (every
-    /// recorded cause, never none).
+    /// The F# preprocessor symbols of `$(DefineConstants)` as the compiler is
+    /// handed it, when the walk commits to them; otherwise why it does not.
     ///
     /// What `Certain` covers: the list the evaluation of the project's
     /// documents gives `$(DefineConstants)`, split on the escaped value's
-    /// semicolons, globals and the environment included. **Not** the symbols
-    /// the SDK's targets add at build time (the `NET6_0` family), which the
-    /// walk does not run, nor `TRACE`, which it leaves undecided; it does not
-    /// doubt the list for either, so a symbol missing from a `Certain` list is
-    /// not proof that the compiler leaves it undefined. `Unknown` covers a
-    /// write (or its gate), the project's or the SDK's, leaning on a value the
-    /// walk cannot pin, content the walk
-    /// did not enter, and a project MSBuild may reject.
-    pub fn define_constants(&self) -> Verdict<&[String], &[DefineConstantsUncertaintyCause]> {
+    /// semicolons, globals and the environment included; then the symbols the
+    /// SDK's targets add for the framework (`NET8_0`, `NET8_0_OR_GREATER`).
+    /// **Not** `TRACE`, which the walk leaves undecided and does not doubt the
+    /// list for, nor what the `Fsc` task adds of its own (`NULLABLE`, a
+    /// `--define:` in `OtherFlags`), so a symbol missing from a `Certain` list
+    /// is not proof that the compiler leaves it undefined (#1250). Nor a write
+    /// from a target of a property whose *name* the build works out
+    /// (`PropertyName="%(X.Identity)"`), which is not looked for.
+    ///
+    /// `Unknown(Uncertain)` covers a write (or its gate), the project's or the
+    /// SDK's, leaning on a value the walk cannot pin, content the walk did not
+    /// enter, a project MSBuild may reject, and targets, the SDK's or not, whose
+    /// effect on the list is not modelled. `Unknown(Incomplete)` is an evaluated
+    /// list the walk commits to, to which the SDK's targets add symbols it does
+    /// not know: for a target platform, say.
+    pub fn define_constants(&self) -> Verdict<&[String], DefineConstantsUnknown<'_>> {
         if self.define_constants_uncertain {
-            Verdict::Unknown(&self.define_constants_uncertainties)
+            Verdict::Unknown(DefineConstantsUnknown::Uncertain(
+                &self.define_constants_uncertainties,
+            ))
+        } else if let Some(cause) = &self.framework_defines_unknown {
+            Verdict::Unknown(DefineConstantsUnknown::Incomplete {
+                retained: &self.define_constants,
+                cause,
+            })
         } else {
             Verdict::Certain(&self.define_constants)
         }
