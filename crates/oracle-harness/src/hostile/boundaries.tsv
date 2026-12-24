@@ -455,6 +455,7 @@ crates/sema/tests/all/type_qualified_prefix_grid.rs	pending	3
 crates/sema/tests/all/types_census.rs	pending	3
 crates/sema/tests/all/union_rqa_attribute_grid.rs	pending	3
 crates/sema/tests/all/unmodelled_contributor_grid.rs	pending	3
+crates/sema/tests/all/unresolved_pattern_heads.rs	not-applicable	closed tables of programs: an applied pattern head FCS cannot resolve, a qualified head over same-named types, and a head that is only a name crossed with what an outer scope gives the name and where the pattern sits; every name is a plain identifier the table or a fixture assembly declares, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/use_rec.rs	pending	3
 crates/sema/tests/all/uses_census.rs	pending	3
 crates/sema/tests/all/value_access_open_grid.rs	pending	3
