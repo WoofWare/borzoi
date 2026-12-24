@@ -1219,7 +1219,7 @@ fn comparison_matches_assembly_oracle_declarations() {
             diagnostics: Vec::new(),
             uses: vec![ProjectUse {
                 name: "Value".to_string(),
-                logical_name: None,
+                logical_name: Some("Value".to_string()),
                 xml_doc_sig: None,
                 value: None,
                 start,
@@ -1467,7 +1467,7 @@ fn bcl_loaded_project(src: &str) -> LoadedProject {
 fn string_length_use(span: (usize, usize)) -> ProjectUse {
     ProjectUse {
         name: "Length".to_string(),
-        logical_name: None,
+        logical_name: Some("Length".to_string()),
         xml_doc_sig: None,
         value: None,
         start: span.0,
@@ -1661,7 +1661,7 @@ fn comparison_reports_wrong_assembly_resolution() {
             diagnostics: Vec::new(),
             uses: vec![ProjectUse {
                 name: "Value".to_string(),
-                logical_name: None,
+                logical_name: Some("Value".to_string()),
                 xml_doc_sig: None,
                 value: None,
                 start,
