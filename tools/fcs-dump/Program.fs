@@ -10880,6 +10880,11 @@ let private run (argv: string[]) : int =
 [<EntryPoint>]
 let main argv =
     refuseSelfContained ()
+    // An answer holds FCS's messages, which FCS writes in the UI culture's
+    // language, and a differential that reads one reads English.
+    let english = System.Globalization.CultureInfo.InvariantCulture
+    System.Globalization.CultureInfo.DefaultThreadCurrentUICulture <- english
+    System.Globalization.CultureInfo.CurrentUICulture <- english
     FSharp.Compiler.IO.FileSystemAutoOpens.FileSystem <- RegularFilesOnly()
     // A batch mode answers each request through `writeAnswer`; every other
     // mode gives one answer, held back by `answerOnce`.

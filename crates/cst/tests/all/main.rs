@@ -15,6 +15,7 @@ mod child_views;
 mod corpus;
 mod corpus_walk;
 mod diagnostic_classes;
+mod directive_run_grid;
 mod facade_consumers;
 mod facade_properties;
 mod fcs_divergence;
