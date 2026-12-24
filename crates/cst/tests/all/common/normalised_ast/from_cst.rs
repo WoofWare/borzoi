@@ -3675,24 +3675,59 @@ fn normalise_app(a: &AppExpr, counter: &mut u32) -> NormalisedExpr {
     // misplaced spread left out.
     let arg = a.arg();
     let (is_atomic, is_infix) = (a.is_atomic(), a.is_infix());
-    if !is_atomic
+    let normalise_arg = |counter: &mut u32| {
+        Box::new(
+            arg.as_ref()
+                .map_or(NormalisedExpr::Error, |arg| normalise_expr(arg, counter)),
+        )
+    };
+    let app = if !is_atomic
         && !is_infix
         && let Some(op) = operator_token(&func)
     {
-        return NormalisedExpr::PrefixApp {
+        NormalisedExpr::PrefixApp {
             op,
-            arg: Box::new(arg.map_or(NormalisedExpr::Error, |arg| normalise_expr(&arg, counter))),
-        };
+            arg: normalise_arg(counter),
+        }
+    } else {
+        // Struct fields evaluate in source order, so `func` consumes the shared
+        // lambda counter before `arg` — matching FCS's left-to-right reduction.
+        NormalisedExpr::App {
+            is_atomic,
+            is_infix,
+            bracket_indexer: a.is_bracket_indexer(),
+            func: Box::new(normalise_expr(&func, counter)),
+            arg: normalise_arg(counter),
+        }
+    };
+    // The shape first: a chain's receivers nest, and few arguments are lists.
+    let adjacent = adjacent_list_shape(&app)
+        && arg.is_some_and(|arg| {
+            let end = last_non_trivia(func.syntax()).map(|t| t.text_range().end());
+            let start = first_non_trivia(arg.syntax()).map(|t| t.text_range().start());
+            end.is_some() && end == start
+        });
+    if adjacent {
+        NormalisedExpr::AdjacentListApp(Box::new(app))
+    } else {
+        app
     }
-    // Struct fields evaluate in source order, so `func` consumes the shared
-    // lambda counter before `arg` — matching FCS's left-to-right reduction.
-    NormalisedExpr::App {
-        is_atomic,
-        is_infix,
-        bracket_indexer: a.is_bracket_indexer(),
-        func: Box::new(normalise_expr(&func, counter)),
-        arg: Box::new(arg.map_or(NormalisedExpr::Error, |arg| normalise_expr(&arg, counter))),
-    }
+}
+
+fn is_trivia_or_empty(t: &SyntaxToken) -> bool {
+    t.kind().is_trivia() || t.text_range().is_empty()
+}
+
+/// The first token of `node` that is not trivia nor empty; `node` holds one.
+fn first_non_trivia(node: &borzoi_cst::syntax::SyntaxNode) -> Option<SyntaxToken> {
+    std::iter::successors(node.first_token(), SyntaxToken::next_token)
+        .find(|t| !is_trivia_or_empty(t))
+}
+
+/// The last token of `node` that is not trivia nor empty; `node` holds one.
+fn last_non_trivia(node: &borzoi_cst::syntax::SyntaxNode) -> Option<SyntaxToken> {
+    std::iter::successors(node.last_token(), SyntaxToken::prev_token)
+        .find(|t| !is_trivia_or_empty(t))
 }
 
 /// The characters of an F# operator: `op_char` in FCS's `lex.fsl`.

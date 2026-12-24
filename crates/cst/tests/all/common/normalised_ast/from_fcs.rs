@@ -2535,27 +2535,39 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
                 .expect("SynExpr.App field 1 (isInfix) must be a JSON bool");
             // `mkSynPrefix`'s application. The function-value application
             // `(-) p` has the same shape around a different identifier.
-            if !is_infix && let Some(op) = fcs_operator_token(&f[2]) {
+            let app = if !is_infix && let Some(op) = fcs_operator_token(&f[2]) {
                 assert!(
                     !is_atomic,
                     "an atomic application of the operator token {op:?}, which mkSynPrefix never builds"
                 );
-                return NormalisedExpr::PrefixApp {
+                NormalisedExpr::PrefixApp {
                     op,
                     arg: Box::new(fcs_expr(&f[3])),
-                };
-            }
-            // The atomic arm of the checker's `isAdjacentListExpr`: an atomic
-            // application to a list (not an array) is an indexer.
-            let bracket_indexer = is_atomic
-                && matches!(case_name(&f[3]), "ArrayOrList" | "ArrayOrListComputed")
-                && fields(&f[3])[0].as_bool().is_some_and(|is_array| !is_array);
-            NormalisedExpr::App {
-                is_atomic,
-                is_infix,
-                bracket_indexer,
-                func: Box::new(fcs_expr(&f[2])),
-                arg: Box::new(fcs_expr(&f[3])),
+                }
+            } else {
+                // The atomic arm of the checker's `isAdjacentListExpr`: an atomic
+                // application to a list (not an array) is an indexer.
+                let bracket_indexer = is_atomic
+                    && matches!(case_name(&f[3]), "ArrayOrList" | "ArrayOrListComputed")
+                    && fields(&f[3])[0].as_bool().is_some_and(|is_array| !is_array);
+                NormalisedExpr::App {
+                    is_atomic,
+                    is_infix,
+                    bracket_indexer,
+                    func: Box::new(fcs_expr(&f[2])),
+                    arg: Box::new(fcs_expr(&f[3])),
+                }
+            };
+            // The checker's other arm: `synLeftExpr.Range.IsAdjacentTo
+            // synArg.Range`.
+            let adjacent = match (fcs_expr_range(&f[2]), fcs_expr_range(&f[3])) {
+                (Some(func), Some(arg)) => func["End"] == arg["Start"],
+                _ => false,
+            };
+            if adjacent && adjacent_list_shape(&app) {
+                NormalisedExpr::AdjacentListApp(Box::new(app))
+            } else {
+                app
             }
         }
         "DotGet" => {
@@ -4193,6 +4205,24 @@ where
 }
 
 // ---- AdjacentTag helpers ---------------------------------------------------
+
+/// A `SynExpr`'s range: its last field that is a range, but for `Ident`,
+/// whose range is its identifier's `idRange`.
+fn fcs_expr_range(v: &Value) -> Option<&Value> {
+    let f = fields(v);
+    if case_name(v) == "Ident" {
+        return f[0].get("idRange");
+    }
+    let is_range = |x: &&Value| {
+        x.as_object().is_some_and(|o| {
+            o.len() == 3
+                && o.contains_key("File")
+                && o.contains_key("Start")
+                && o.contains_key("End")
+        })
+    };
+    f.iter().rev().find(is_range)
+}
 
 fn case_name(v: &Value) -> &str {
     v.get("Case")

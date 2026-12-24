@@ -2,7 +2,10 @@
 //! application, and infix/prefix operators. Split out of the former
 //! monolithic `parser_diff.rs`.
 
-use crate::common::{assert_asts_match, assert_asts_match_allow_errors, assert_sig_asts_match};
+use crate::common::{
+    assert_asts_match, assert_asts_match_allow_errors, assert_asts_match_projecting,
+    assert_sig_asts_match,
+};
 
 /// `( 1 )` — paren expression around an int. FCS produces
 /// `SynExpr.Paren(SynExpr.Const(SynConst.Int32 1), …)`; we emit
@@ -1062,4 +1065,49 @@ fn range_step_name_with_a_comment_inside_is_our_error() {
     let parse = borzoi_cst::parser::parse(source);
     assert!(!parse.errors.is_empty(), "we reject {source:?}");
     assert_eq!(parse.root.text().to_string(), source);
+}
+
+/// An application whose list argument starts exactly where its receiver
+/// ends, which FCS's checker reads as an index (`isAdjacentListExpr`), and
+/// which each side marks by its own reading of the two positions
+/// (`NormalisedExpr::AdjacentListApp`): FCS's by the receiver's range, ours
+/// by its last token. Both must agree on every receiver here; where the row
+/// says, the agreed tree must hold the mark or must not.
+#[test]
+fn diff_ast_application_to_an_adjacent_list() {
+    const TEXTS: &[(&str, Option<bool>)] = &[
+        ("let r = (a : int list)[0]\n", Some(true)),
+        ("let r = (a : int list) [0]\n", Some(false)),
+        ("let r = f2 [1][2]\n", Some(true)),
+        ("let r = f2 (id [1])[2]\n", Some(true)),
+        ("let r = (f x)[for i in 1 .. 2 -> i]\n", Some(true)),
+        ("let r = (f x)[]\n", Some(true)),
+        ("let r = (f x)[|1|]\n", Some(false)),
+        ("let r = x @[1]\n", Some(true)),
+        ("let r = x @ [1]\n", Some(false)),
+        ("let r = x @[|1|]\n", Some(false)),
+        ("let r = x::[1]\n", None),
+        ("let r = !![0]\n", Some(true)),
+        ("let r = !! [0]\n", Some(false)),
+        ("let r = -[0]\n", Some(true)),
+        ("let r = (f x) (* c *)[1]\n", Some(false)),
+        ("let r = begin f x end[1]\n", None),
+        ("let r = \"s\"[0]\n", None),
+        ("let r = f<int>[0]\n", None),
+        ("let r = x.[0][1]\n", None),
+        ("let r = {| a = 1 |}[0]\n", None),
+        ("let r = (struct (1, 2))[0]\n", None),
+        ("let r = 1<m>[0]\n", None),
+        ("let r = <@ 1 @>[0]\n", None),
+    ];
+    for (text, marked) in TEXTS {
+        let root = assert_asts_match_projecting(text);
+        if let Some(marked) = marked {
+            assert_eq!(
+                format!("{root:?}").contains("AdjacentListApp"),
+                *marked,
+                "{text:?}: {root:?}"
+            );
+        }
+    }
 }
