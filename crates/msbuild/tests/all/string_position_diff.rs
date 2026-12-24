@@ -1,11 +1,13 @@
-//! Differential: `String.IndexOf`, `LastIndexOf` and `Substring` against
-//! MSBuild's evaluator, certain-implies-exact.
+//! Differential: `String.IndexOf`, `LastIndexOf`, `StartsWith`, `EndsWith` and
+//! `Substring` against MSBuild's evaluator, certain-implies-exact.
 //!
-//! The two searches compare by the build's culture, which the walk does not
-//! know: Czech reads `ch` as one letter, so there `'chab'.IndexOf('c')` is -1.
-//! The walk commits only on a search for one ASCII punctuation character other
-//! than `'`, found in ASCII text, which every culture but Thai's answers alike.
-//! Thai ignores punctuation, and a build under it is out of domain
+//! All but `Substring` compare by the build's culture, which the walk does not
+//! know: Czech reads `ch` as one letter, so there `'chab'.IndexOf('c')` is -1
+//! and `'chab'.StartsWith('c')` is false. The walk commits only where every
+//! culture agrees: on a search for one ASCII punctuation character other than
+//! `'`, found in ASCII text; and on a prefix or suffix of ASCII text unless it
+//! matches and ends inside what may be one letter ([`one_letter`]). Thai's
+//! searches ignore punctuation, and are out of domain
 //! (`crates/msbuild/AGENTS.md`). So each commit is held to the MSBuild of every
 //! SDK, and to MSBuild under the cultures of [`LOCALES`], which between them
 //! read letters, a `'` and a minus sign otherwise than the invariant culture.
@@ -111,6 +113,31 @@ fn position(text: &str, needle: &str, last: bool) -> Option<usize> {
     } else {
         found.next()
     }
+}
+
+/// Whether some culture may read `left` and `right`, side by side, as (part of)
+/// one letter: both are letters, or one is and the other is a `'`.
+fn one_letter(left: u8, right: u8) -> bool {
+    let joins = |b: u8| b.is_ascii_alphabetic() || b == b'\'';
+    joins(left) && joins(right) && (left, right) != (b'\'', b'\'')
+}
+
+/// Whether `text` starts (or, for `suffix`, ends) with `part`, in the domain of
+/// that question: over [`plain`] text with no control character, unless `part`
+/// matches and its inner end falls inside what may be [`one_letter`].
+fn matches(text: &str, part: &str, suffix: bool) -> Option<bool> {
+    let clean = |text: &str| plain(text) && !text.bytes().any(|b| b.is_ascii_control());
+    if !clean(text) || !clean(part) {
+        return None;
+    }
+    let (matched, end) = if suffix {
+        (text.ends_with(part), text.len().wrapping_sub(part.len()))
+    } else {
+        (text.starts_with(part), part.len())
+    };
+    let bytes = text.as_bytes();
+    let inside = matched && end > 0 && end < text.len() && one_letter(bytes[end - 1], bytes[end]);
+    (!inside).then_some(matched)
 }
 
 /// `length` characters of `text` from `start`, or all from it.
@@ -258,6 +285,37 @@ fn a_search_is_msbuilds_in_every_culture() {
     grader.finish("IndexOf and LastIndexOf");
 }
 
+/// Every [`texts`] asked for each of its prefixes and suffixes, and for a table
+/// of others.
+#[test]
+fn a_prefix_and_a_suffix_are_msbuilds_in_every_culture() {
+    const OTHERS: &[&str] = &["win", "c", "h", "-", "'", "y", "arm64", "\u{e9}", "\u{ad}"];
+    let mut grader = Grader::new();
+    for (raw, text) in texts() {
+        let ends = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+        let parts: BTreeSet<&str> = ends
+            .flat_map(|at| [&text[..at], &text[at..]])
+            .chain(OTHERS.iter().copied())
+            .collect();
+        for part in parts {
+            // An argument is decoded, so a `%` is written as its escape.
+            let argument = quoted(&part.replace('%', "%25"));
+            if part.contains('\0') || part.contains(['\r', '\n']) {
+                continue;
+            }
+            for (member, suffix) in [("StartsWith", false), ("EndsWith", true)] {
+                let expected = matches(&text, part, suffix);
+                grader.grade(
+                    &format!("$(V.{member}({argument}))"),
+                    &raw,
+                    expected.map(|yes| if yes { "True" } else { "False" }.to_owned()),
+                );
+            }
+        }
+    }
+    grader.finish("StartsWith and EndsWith");
+}
+
 /// Every [`texts`] cut at every pair of a table of positions.
 #[test]
 fn a_cut_is_msbuilds() {
@@ -338,6 +396,9 @@ fn a_hostile_text_is_searched_and_cut_as_msbuild_does() {
         "$(V.Substring(0,1))",
         "$(V.Substring(1,$(V.Length)))",
         "$(V.Substring(0,$(V.LastIndexOf('-'))))",
+        "$(V.StartsWith('osx'))",
+        "$(V.EndsWith('arm64'))",
+        "$(V.StartsWith('-'))",
     ];
     let mut oracles = oracles();
     let census = coverage::open(
@@ -408,9 +469,10 @@ fn the_cultures_differ_where_the_domain_ends() {
             .unwrap_or_else(|| panic!("MSBuild rejects {call} under {locale}"))
     };
     // Beside other text: alone, a number is rendered in no culture.
-    let search = |text: &str, needle: &str| {
-        format!("|$([MSBuild]::ValueOrDefault(`{text}`, ``).IndexOf(`{needle}`))")
+    let call = |member: &str, text: &str, part: &str| {
+        format!("|$([MSBuild]::ValueOrDefault(`{text}`, ``).{member}(`{part}`))")
     };
+    let search = |text: &str, needle: &str| call("IndexOf", text, needle);
     assert_eq!(ask("en_US.UTF-8", &search("chab", "c")), "|0");
     assert_eq!(ask("cs_CZ.UTF-8", &search("chab", "c")), "|-1");
     assert_eq!(ask("hu_HU.UTF-8", &search("dzsa", "d")), "|-1");
@@ -418,6 +480,15 @@ fn the_cultures_differ_where_the_domain_ends() {
     assert_eq!(ask("sv_SE.UTF-8", &search("a", "-")), "|\u{2212}1");
     assert_eq!(ask("en_US.UTF-8", &search("osx-arm64", "-")), "|3");
     assert_eq!(ask("th_TH.UTF-8", &search("osx-arm64", "-")), "|0");
+    for (locale, member, text, part) in [
+        ("cs_CZ.UTF-8", "StartsWith", "chab", "c"),
+        ("cs_CZ.UTF-8", "EndsWith", "bach", "h"),
+        ("hu_HU.UTF-8", "StartsWith", "winy", "win"),
+        ("ha_NG.UTF-8", "StartsWith", "'ya", "'"),
+    ] {
+        assert_eq!(ask("en_US.UTF-8", &call(member, text, part)), "|True");
+        assert_eq!(ask(locale, &call(member, text, part)), "|False");
+    }
 }
 
 /// How `Microsoft.DotNet.ILCompiler.SingleEntry.targets` (9.0.13) names the OS
@@ -438,7 +509,8 @@ const TARGET_OS: &str = "\
 
 /// [`TARGET_OS`] for each runtime identifier, on each SDK's own: the walk holds
 /// MSBuild's value of every property wherever MSBuild evaluates the project. It
-/// rejects one whose identifier has no `-`.
+/// rejects one whose identifier has no `-`. `winy` starts with `win` in some
+/// cultures and not in Hungarian, so there the walk holds no OS.
 #[test]
 fn a_native_aot_builds_target_os_is_msbuilds() {
     const NAMES: &[&str] = &[
@@ -461,6 +533,7 @@ fn a_native_aot_builds_target_os_is_msbuilds() {
         "linux-bionic-arm64",
         "ubuntu.24.04-x64",
         "ios-arm64",
+        "winy-x64",
         "any",
     ] {
         for (sdk, portable) in [
@@ -488,7 +561,8 @@ fn a_native_aot_builds_target_os_is_msbuilds() {
                         PropertyRead::Unset => Some(""),
                         PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => None,
                     };
-                    if ours != Some(theirs[*name].as_str()) {
+                    let undecided = target == "winy-x64" && ours.is_none();
+                    if !undecided && ours != Some(theirs[*name].as_str()) {
                         failures.push(format!(
                             "{name} for {target} on {sdk}: we hold {read:?}, MSBuild ({which}) \
                              gives {:?}",

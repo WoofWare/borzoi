@@ -1819,19 +1819,40 @@ impl StringBoolMethod {
         }
     }
 
-    /// `None` (→ `Unsupported`) exactly when we cannot commit faithfully:
-    /// `StartsWith`/`EndsWith` are culture-sensitive in .NET, so an ordinal
-    /// (Rust) match agrees only when no ignorable/combining character can
-    /// participate — an empty needle, or pure-ASCII operands. `Contains` is
-    /// ordinal and always commits.
+    /// `None` (→ `Unsupported`) exactly when we cannot commit faithfully.
+    /// `Contains` is ordinal and always commits. `StartsWith` and `EndsWith`
+    /// compare by the build's culture, which we do not know. On an empty
+    /// `needle`, and on ASCII text (the caller declines control characters),
+    /// every culture of .NET 10 agrees with an ordinal comparison, but where
+    /// the needle matches and its inner end [`may_split_a_letter`]: Czech
+    /// reads `ch` as one letter, so there `'chab'.StartsWith('c')` is false.
+    /// `tests/all/string_position_diff.rs` holds both to MSBuild under several
+    /// cultures.
     fn eval(self, value: &str, needle: &str) -> Option<bool> {
-        let ordinal_matches_culture = needle.is_empty() || (value.is_ascii() && needle.is_ascii());
-        match self {
-            Self::Contains => Some(value.contains(needle)),
-            Self::StartsWith if ordinal_matches_culture => Some(value.starts_with(needle)),
-            Self::EndsWith if ordinal_matches_culture => Some(value.ends_with(needle)),
-            _ => None,
-        }
+        let (matched, end) = match self {
+            Self::Contains => return Some(value.contains(needle)),
+            _ if needle.is_empty() => return Some(true),
+            _ if !value.is_ascii() || !needle.is_ascii() => return None,
+            Self::StartsWith => (value.starts_with(needle), needle.len()),
+            Self::EndsWith => (
+                value.ends_with(needle),
+                value.len().saturating_sub(needle.len()),
+            ),
+        };
+        (!matched || !may_split_a_letter(value.as_bytes(), end)).then_some(matched)
+    }
+}
+
+/// Whether some culture may read the two characters either side of `at` in the
+/// ASCII `text` as one letter, or as part of one: both are letters, or one is
+/// and the other is a `'` (Hausa's `'y`).
+fn may_split_a_letter(text: &[u8], at: usize) -> bool {
+    let (before, after) = text.split_at(at);
+    match (before.last(), after.first()) {
+        (Some(b'\''), Some(b'\'')) | (None, _) | (_, None) => false,
+        (Some(before), Some(after)) => [before, after]
+            .into_iter()
+            .all(|b| b.is_ascii_alphabetic() || *b == b'\''),
     }
 }
 
@@ -2298,7 +2319,7 @@ mod tests {
         assert_eq!(ev("P.StartsWith('a')", &map(&[("P", "%01a")])), None);
         // …but a plain receiver still commits, and `Length` counts the control.
         assert_eq!(
-            ev("P.StartsWith('a')", &map(&[("P", "abc")])),
+            ev("P.StartsWith('a')", &map(&[("P", "a1c")])),
             Some(("True".into(), vec![]))
         );
         assert_eq!(
