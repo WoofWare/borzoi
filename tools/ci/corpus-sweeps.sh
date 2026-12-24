@@ -42,7 +42,7 @@ steps=(
   "cst flat-tree"                    # ~2.5 min
   "cst facade-properties"            # ~4 min
   "cst panic-fresh-seed"             # ~10 s
-  "cst layout-perturbation"          # ~1.5 min
+  "cst layout-perturbation"          # ~2 min
   "cst utf16-width"                  # ~10 s
   "cst ident-class"                  # ~2 min
   "msbuild msbuild-corpus"           # ~2.5 min
