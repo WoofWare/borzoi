@@ -1,4 +1,4 @@
-//! Members of records and unions, static and an instance's: what F# compiles
+//! Members of records, unions and their extensions, static and an instance's: what F# compiles
 //! each to, and which parameters one may take.
 //!
 //! A cell of every table here is an F# text, which FCS and our parser must
@@ -224,6 +224,11 @@ const PARAMS: &[Param] = {
 const RECORD: &str = "type T =\n    { X : int }\n";
 const UNION: &str = "type T =\n    | A\n    | B of int\n";
 const GENERIC: &str = "type T<'t> =\n    { X : 't }\n";
+/// A definition's head, and that of an extension of it after it, whose members
+/// F# makes the type's own.
+const EXTENDED: &str = "type T =\n    { X : int }\ntype T with\n";
+/// The head of an extension whose members F# compiles to functions.
+const FOREIGN: &str = "type System.Int32 with\n";
 
 /// What opens a member of each kind, up to its name. How its parameters are
 /// grouped is read alike in both, and neither's signature says which it is.
@@ -237,7 +242,7 @@ fn param_text(host: &str, kind: &str, param: &Param, returns: &str) -> String {
 
 fn param_texts() -> Vec<(&'static Param, String)> {
     let mut texts = Vec::new();
-    for host in [RECORD, UNION, GENERIC] {
+    for host in [RECORD, UNION, GENERIC, EXTENDED] {
         for param in PARAMS {
             for returns in ["", " : int"] {
                 for kind in KINDS {
@@ -249,18 +254,22 @@ fn param_texts() -> Vec<(&'static Param, String)> {
     texts
 }
 
-/// The groups of the one member of `tree`'s one type.
+/// The groups of the one member in `tree`, of its one type or of an extension
+/// of that.
 fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
     let ImplFile::AnonModule(decls) = tree else {
         panic!("a header: {tree:?}")
     };
-    let [ModuleDecl::Types(defs)] = decls.decls() else {
-        panic!("not one type: {tree:?}")
-    };
-    let [def] = defs.as_slice() else {
-        panic!("not one type: {tree:?}")
-    };
-    let [member] = def.repr().members() else {
+    let members = decls.decls().iter().flat_map(|decl| match decl {
+        ModuleDecl::Types(defs) => defs
+            .as_slice()
+            .iter()
+            .flat_map(|d| d.repr().members())
+            .collect(),
+        ModuleDecl::Extension(e) => e.members().iter().collect(),
+        _ => Vec::new(),
+    });
+    let [member] = members.collect::<Vec<_>>()[..] else {
         panic!("not one member: {tree:?}")
     };
     member
@@ -326,6 +335,7 @@ pub(super) fn compiled(of_text: &Clean, host: &Clean) -> String {
 #[test]
 fn a_members_parameters_compile_as_they_are_grouped() {
     let texts = param_texts();
+    // An extension's is the definition it follows.
     let hosts: BTreeMap<&str, Clean> = [RECORD, UNION, GENERIC].map(|h| (h, clean(h))).into();
     let failures = par_map(texts.len(), |i| {
         let (param, text) = &texts[i];
@@ -490,14 +500,15 @@ fn argument_spellings() -> Vec<String> {
     spellings
 }
 
-/// A type whose members, opened by `kind` as [`KINDS`]' are, take each of
-/// `arguments`, in turn, and give `body`.
+/// The type or extension `host` opens, whose members, opened by `kind` as
+/// [`KINDS`]' are, take each of `arguments`, in turn, and give `body`.
 fn members_taking<'a>(
+    host: &str,
     kind: &str,
     arguments: impl IntoIterator<Item = &'a String>,
     body: &str,
 ) -> String {
-    let mut text = RECORD.to_owned();
+    let mut text = host.to_owned();
     for (i, argument) in arguments.into_iter().enumerate() {
         text += &format!("    {kind}M{i} ({argument}) = {body}\n");
     }
@@ -506,14 +517,25 @@ fn members_taking<'a>(
 
 #[test]
 fn a_static_members_argument_keeps_its_parentheses_or_is_declined() {
-    reads_aliases(&arguments_kept(STATIC, "1"));
+    reads_aliases(&arguments_kept(RECORD, STATIC, "1"));
 }
 
 /// [`a_static_members_argument_keeps_its_parentheses_or_is_declined`], of an
 /// instance member's.
 #[test]
 fn an_instance_members_argument_keeps_its_parentheses_or_is_declined() {
-    reads_aliases(&arguments_kept(INSTANCE, "1"));
+    reads_aliases(&arguments_kept(RECORD, INSTANCE, "1"));
+}
+
+/// The same of an extension's, which F# compiles to functions.
+#[test]
+fn an_extensions_static_members_argument_keeps_its_parentheses_or_is_declined() {
+    reads_aliases(&arguments_kept(FOREIGN, STATIC, "1"));
+}
+
+#[test]
+fn an_extensions_instance_members_argument_keeps_its_parentheses_or_is_declined() {
+    reads_aliases(&arguments_kept(FOREIGN, INSTANCE, "1"));
 }
 
 /// The same of a member whose instance has a name the arguments bind, and whose
@@ -522,7 +544,7 @@ fn an_instance_members_argument_keeps_its_parentheses_or_is_declined() {
 /// the printing as in the text.
 #[test]
 fn an_argument_may_shadow_the_instance() {
-    let kept = arguments_kept("member a.", "a");
+    let kept = arguments_kept(RECORD, "member a.", "a");
     let is_kept = |s: &str| kept.iter().any(|k| k == s);
     for s in ["_", "(a, b)", "Some a", "a as b"] {
         assert!(is_kept(s), "{s} is not kept");
@@ -532,16 +554,16 @@ fn an_argument_may_shadow_the_instance() {
     }
 }
 
-/// The arguments FCS accepts of a member opened by `kind` that gives `body`,
-/// but for the ones the lowering declines for an alias. Fails unless F#
+/// The arguments FCS accepts of a member of `host` opened by `kind` that gives
+/// `body`, but for the ones the lowering declines for an alias. Fails unless F#
 /// compiles each one's printing as it does the text, parameters' names
 /// included.
-fn arguments_kept(kind: &str, body: &str) -> Vec<String> {
+fn arguments_kept(host: &str, kind: &str, body: &str) -> Vec<String> {
     let lang = DefaultVersion::LANGUAGE;
     let spellings = argument_spellings();
     let texts: Vec<String> = spellings
         .iter()
-        .map(|s| members_taking(kind, [s], body))
+        .map(|s| members_taking(host, kind, [s], body))
         .collect();
     let accepted: Vec<usize> = check_text_errors(&texts, lang)
         .iter()
@@ -566,7 +588,7 @@ fn arguments_kept(kind: &str, body: &str) -> Vec<String> {
     let files: Vec<&[&String]> = kept.chunks(40).collect();
     let failures = par_map(files.len(), |i| {
         let checks_as = |arguments: &[&String]| {
-            let text = members_taking(kind, arguments.iter().copied(), body);
+            let text = members_taking(host, kind, arguments.iter().copied(), body);
             printing_checks_as(&text, &clean(&text))
         };
         let Err(of_file) = checks_as(files[i]) else {

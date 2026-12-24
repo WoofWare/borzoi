@@ -1088,7 +1088,10 @@ fn entities<V: Version>(
                 }
             }
             ModuleDecl::Expr(Expr::Const(Const::Unit)) => {}
-            ModuleDecl::Let(_) | ModuleDecl::Expr(_) | ModuleDecl::Open(_) => {
+            ModuleDecl::Let(_)
+            | ModuleDecl::Expr(_)
+            | ModuleDecl::Open(_)
+            | ModuleDecl::Extension(_) => {
                 panic!("no cell declares {d:?}")
             }
         }

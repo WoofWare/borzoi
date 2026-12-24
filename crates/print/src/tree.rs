@@ -205,6 +205,8 @@ pub enum ModuleDecl<V: Version> {
     ModuleAbbrev { name: Ident, target: LongIdent },
     /// `type A = … and B = …`
     Types(Vec1<TypeDefn<V>>),
+    /// `type T with …`
+    Extension(TypeExtension<V>),
     /// `exception E of …`
     Exception(ExceptionDefn),
 }
@@ -956,7 +958,10 @@ impl<V: Version> ModuleDecl<V> {
                         .any(|e| !matches!(e, Expr::Const(_)))
                 }),
             }),
-            ModuleDecl::Expr(_) | ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } => {}
+            ModuleDecl::Expr(_)
+            | ModuleDecl::Open(_)
+            | ModuleDecl::ModuleAbbrev { .. }
+            | ModuleDecl::Extension(_) => {}
         }
         Ok((values, entities))
     }
@@ -1538,6 +1543,56 @@ impl<V: Version> TypeRepr<V> {
             TypeRepr::Slots(_) => {}
         }
         used
+    }
+}
+
+/// `type A.T<'a, 'b> with <members>`: members added to a type defined before.
+///
+/// F# makes them the type's own where it is defined in the same file and the
+/// same namespace or module, and otherwise compiles them to functions of the
+/// module the extension is in. The tree does not say which, as the text does
+/// not, and checks nothing of the type: F# reports one it does not find, one
+/// with another number of parameters (FS0957), one it does not extend, such as
+/// an abbreviation (FS0964), and one defined elsewhere than the namespace the
+/// extension stands directly in (FS0644). A parameter named twice F# refuses
+/// whatever the type is (FS0037), so [`TypeExtension::new`] does. It takes no
+/// attributes (FS3246).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeExtension<V: Version> {
+    name: LongIdent,
+    typars: Vec<TyparName>,
+    members: Vec1<Member<V>>,
+}
+
+impl<V: Version> TypeExtension<V> {
+    /// The extension of the type `name` that calls its parameters `typars`, in
+    /// order, or why F#'s checker refuses it.
+    pub fn new(
+        name: LongIdent,
+        typars: Vec<TyparName>,
+        members: Vec1<Member<V>>,
+    ) -> Result<Self, DeclRefusal> {
+        if let Some(t) = first_duplicate(typars.iter()) {
+            return Err(DeclRefusal::DuplicateTypar(t.clone()));
+        }
+        Ok(TypeExtension {
+            name,
+            typars,
+            members,
+        })
+    }
+
+    pub fn name(&self) -> &LongIdent {
+        &self.name
+    }
+
+    /// The names the members use for the type's parameters, in order.
+    pub fn typars(&self) -> &[TyparName] {
+        &self.typars
+    }
+
+    pub fn members(&self) -> &[Member<V>] {
+        self.members.as_slice()
     }
 }
 

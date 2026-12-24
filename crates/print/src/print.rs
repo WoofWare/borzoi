@@ -154,6 +154,12 @@ impl Printer {
                     self.type_defn(defn, depth);
                 }
             }
+            ModuleDecl::Extension(e) => {
+                self.out.push_str("type ");
+                self.long_ident(e.name());
+                self.typars(e.typars());
+                self.members(e.members(), depth);
+            }
             ModuleDecl::Exception(exn) => {
                 self.out.push_str("exception ");
                 self.case(exn.name().ident(), exn.fields());
@@ -276,25 +282,47 @@ impl Printer {
         }
     }
 
-    /// A definition after its `type`/`and` keyword. Its members, if it has
-    /// any, are on lines of their own between `with` and `end`: without them,
-    /// F# places a member by the column of the definition's first field or
-    /// case (FS0010).
+    /// `<'a, 'b>`, or nothing.
+    fn typars(&mut self, typars: &[TyparName]) {
+        if typars.is_empty() {
+            return;
+        }
+        self.out.push('<');
+        for (i, t) in typars.iter().enumerate() {
+            if i > 0 {
+                self.out.push_str(", ");
+            }
+            self.typar(t);
+        }
+        self.out.push('>');
+    }
+
+    /// The members of a type at `depth`, if it has any, on lines of their own
+    /// between `with` and `end`: without them, F# places a member by the column
+    /// of the definition's first field or case (FS0010).
+    fn members<V: Version>(&mut self, members: &[Member<V>], depth: usize) {
+        if members.is_empty() {
+            return;
+        }
+        self.out.push('\n');
+        self.indent(depth + 1);
+        self.out.push_str("with\n");
+        for member in members {
+            self.indent(depth + 2);
+            self.member(member);
+            self.out.push('\n');
+        }
+        self.indent(depth + 1);
+        self.out.push_str("end");
+    }
+
+    /// A definition after its `type`/`and` keyword.
     fn type_defn<V: Version>(&mut self, d: &TypeDefn<V>, depth: usize) {
         self.attributes(d.attributes());
         self.access(d.access());
         self.out.push(' ');
         self.ident(d.name().ident());
-        if !d.typars().is_empty() {
-            self.out.push('<');
-            for (i, t) in d.typars().iter().enumerate() {
-                if i > 0 {
-                    self.out.push_str(", ");
-                }
-                self.typar(t);
-            }
-            self.out.push('>');
-        }
+        self.typars(d.typars());
         self.out.push_str(" =");
         match d.repr() {
             TypeRepr::Abbrev(ty) => {
@@ -331,18 +359,7 @@ impl Printer {
                 }
             }
         }
-        if !d.repr().members().is_empty() {
-            self.out.push('\n');
-            self.indent(depth + 1);
-            self.out.push_str("with\n");
-            for member in d.repr().members() {
-                self.indent(depth + 2);
-                self.member(member);
-                self.out.push('\n');
-            }
-            self.indent(depth + 1);
-            self.out.push_str("end");
-        }
+        self.members(d.repr().members(), depth);
     }
 
     /// An abstract slot. Each argument of a group, and the type the slot

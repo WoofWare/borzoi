@@ -20,7 +20,8 @@ use borzoi_print::tree::{
     ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings,
     ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule,
     ParamGroup, Params, Pat, Range, RecDecls, RecordField, Sections, SelfId, Stmt, StmtExpr, Type,
-    TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    TypeAppHead, TypeDefn, TypeExtension, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
+    UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -942,13 +943,21 @@ fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
 
 /// A definition's members.
 fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
+    prop_oneof![
+        1 => Just(Vec::new()),
+        1 => prop::collection::vec(member(), 1..=2),
+    ]
+    .boxed()
+}
+
+fn member<V: Version>() -> BoxedStrategy<Member<V>> {
     // The lowering declines `global` there, quoted or not (#1641).
     let self_name = ident().prop_filter("`global`", |name| name.as_str() != "global");
     let mut self_ids = vec![self_name.prop_map(SelfId::Name).boxed()];
     if let Some(gate) = V::SingleUnderscorePattern::WITNESS {
         self_ids.push(Just(SelfId::Underscore(gate)).boxed());
     }
-    let member = (
+    (
         prop::option::of(proptest::strategy::Union::new(self_ids)),
         attributes(expr()),
         ident(),
@@ -968,12 +977,24 @@ fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
                 Some(self_id) => Member::Instance { self_id, member },
                 None => Member::Static(member),
             }
-        });
-    prop_oneof![
-        1 => Just(Vec::new()),
-        1 => prop::collection::vec(member, 1..=2),
-    ]
-    .boxed()
+        })
+        .boxed()
+}
+
+fn type_extension<V: Version>() -> BoxedStrategy<TypeExtension<V>> {
+    // The lowering declines a type of `global`, quoted or not (#1641).
+    let name =
+        long_ident().prop_filter("`global`", |name| name.0.as_slice()[0].as_str() != "global");
+    (
+        name,
+        prop::collection::vec(typar(), 0..=2),
+        prop::collection::vec(member(), 1..=2),
+    )
+        .prop_filter_map("a type parameter twice", |(name, typars, members)| {
+            let members = Vec1::from_vec(members).expect("non-empty");
+            TypeExtension::new(name, typars, members).ok()
+        })
+        .boxed()
 }
 
 fn abstract_slot<V: Version>() -> BoxedStrategy<AbstractSlot<V>> {
@@ -1052,6 +1073,7 @@ fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
             .prop_map(|(name, target)| ModuleDecl::ModuleAbbrev { name, target }),
         2 => prop::collection::vec(type_defn(), 1..=2)
             .prop_map(|ds| ModuleDecl::Types(Vec1::from_vec(ds).expect("non-empty"))),
+        1 => type_extension().prop_map(ModuleDecl::Extension),
         1 => exception().prop_map(ModuleDecl::Exception),
     ];
     let decl = leaf.prop_recursive(2, 8, 3, |inner| {
