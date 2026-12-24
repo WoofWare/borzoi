@@ -678,6 +678,14 @@ impl<'a> Resolver<'a> {
         if case_attributes != CaseAttributes::default() {
             self.index.case_attributes.insert(id, case_attributes);
         }
+        if self
+            .index
+            .type_defs_by_arity
+            .get(&self.lexical.container_path.id())
+            .is_some_and(|m| m.contains_key(&(entry_name.to_string(), 0)))
+        {
+            self.index.exceptions_after_type.insert(id);
+        }
         // An exception constructor is a value-namespace member, like a non-qualified
         // union case: export it and use the resulting `Item` as the one identity for
         // declaration, frame entry, and cross-file open (so find-references spans
