@@ -3716,18 +3716,25 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                 .collect::<Vec<_>>()
         });
     (attributes::<V>(), access(), typars)
-        .prop_flat_map(|(attributes, access, typars)| {
+        .prop_flat_map(|(on_type, access, typars)| {
             let tp = typars.clone();
             let repr = prop_oneof![
                 field_type(tp.clone()).prop_map(TypeRepr::Abbrev),
                 prop::collection::vec(
-                    (any::<bool>(), binder(), field_type(tp.clone())).prop_map(
-                        |(is_mutable, name, ty)| RecordField {
-                            is_mutable,
-                            name,
-                            ty
-                        }
-                    ),
+                    (
+                        attributes::<V>(),
+                        any::<bool>(),
+                        binder(),
+                        field_type(tp.clone())
+                    )
+                        .prop_map(|(attributes, is_mutable, name, ty)| {
+                            RecordField {
+                                attributes,
+                                is_mutable,
+                                name,
+                                ty,
+                            }
+                        }),
                     1..=3,
                 )
                 .prop_map(|fs| TypeRepr::Record {
@@ -3752,7 +3759,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                     members: Vec::new(),
                 }),
             ];
-            (Just(attributes), Just(access), Just(typars), repr)
+            (Just(on_type), Just(access), Just(typars), repr)
         })
         .boxed()
 }

@@ -226,6 +226,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                 TypeRepr::Record {
                     fields: Vec1::new(
                         RecordField {
+                            attributes: Vec::new(),
                             is_mutable: false,
                             name: id.clone(),
                             ty: ty.clone(),
@@ -321,6 +322,7 @@ fn member_positions(id: &Ident) -> ImplFile {
     let record = TypeRepr::Record {
         fields: Vec1::new(
             RecordField {
+                attributes: Vec::new(),
                 is_mutable: false,
                 name: own,
                 ty: Type::Name(single(id)),

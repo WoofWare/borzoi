@@ -304,6 +304,7 @@ impl Printer {
                     if i > 0 {
                         self.out.push_str("; ");
                     }
+                    self.leading_attributes(&f.attributes);
                     if f.is_mutable {
                         self.out.push_str("mutable ");
                     }
@@ -339,10 +340,7 @@ impl Printer {
 
     fn member<V: Version>(&mut self, member: &Member<V>) {
         let Member::Static(m) = member;
-        if !m.attributes.is_empty() {
-            self.attribute_list(&m.attributes);
-            self.out.push(' ');
-        }
+        self.leading_attributes(&m.attributes);
         self.out.push_str("static member ");
         self.ident(&m.name);
         for group in m.params.groups() {
@@ -403,6 +401,15 @@ impl Printer {
         }
         self.out.push(' ');
         self.attribute_list(attrs);
+    }
+
+    /// `[<A; B(arg)>] `, or nothing.
+    fn leading_attributes<V: Version>(&mut self, attrs: &[Attribute<V>]) {
+        if attrs.is_empty() {
+            return;
+        }
+        self.attribute_list(attrs);
+        self.out.push(' ');
     }
 
     /// `[<A; B(arg)>]`.

@@ -1496,7 +1496,7 @@ pub enum TypeRepr<V: Version> {
     Abbrev(Type),
     /// `type T = { A : int }`
     Record {
-        fields: Vec1<RecordField>,
+        fields: Vec1<RecordField<V>>,
         members: Vec<Member<V>>,
     },
     /// `type T = | A of int | B`
@@ -1614,9 +1614,13 @@ impl<V: Version> MemberParams<V> {
     }
 }
 
-/// A record type's field.
+/// A record type's field, `[<A>] mutable X : t`.
+///
+/// The tree does not check its attributes: F# reports each it refuses on a
+/// field, and one names nothing the definition makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordField {
+pub struct RecordField<V: Version> {
+    pub attributes: Vec<Attribute<V>>,
     pub is_mutable: bool,
     pub name: Ident,
     pub ty: Type,
