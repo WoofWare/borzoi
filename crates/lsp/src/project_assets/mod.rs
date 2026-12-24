@@ -357,6 +357,23 @@ pub fn resolve_transitive_project_tfms(
     transitive_project_tfms(&top_assets, consumer_tfm, top_csproj_path, &declared)
 }
 
+/// The framework NuGet selects of the project `producer` for one built for
+/// `consumer_tfm`, whose assets record `recorded_tfm` for it: that framework
+/// with the platform the producer's own assets declare it for
+/// (`pick_producer_tfm`). [`resolve_transitive_project_tfms`] for one
+/// producer, which a fault in another's assets does not lose.
+pub fn producer_tfm(
+    producer: &Path,
+    recorded_tfm: &str,
+    consumer_tfm: &str,
+    observer: &Observer,
+) -> Result<String, ProjectAssetsError> {
+    let assets = read_raw_assets(&assets_path_for(producer), observer)?;
+    let declared: Vec<String> = assets.project.frameworks.keys().cloned().collect();
+    let (base, _) = tfm::split_platform(recorded_tfm);
+    closure::pick_producer_tfm(base, consumer_tfm, &declared, producer)
+}
+
 fn assets_path_for(csproj_path: &Path) -> PathBuf {
     csproj_path
         .parent()
