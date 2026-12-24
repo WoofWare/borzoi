@@ -4019,6 +4019,47 @@ impl AssemblyEnv {
         })
     }
 
+    /// Whether the referenced assemblies may declare an entity named `name` in
+    /// `namespace`, or anywhere in the tree of one they declare there, public or
+    /// not. With `hidden_only`, whether they may declare one that a lookup of
+    /// public entities passes over: one that is not public, or is under one that
+    /// is not, which `InternalsVisibleTo` can put in scope all the same. A type
+    /// that could not be read, or an abbreviation that would not show, may be
+    /// either.
+    ///
+    /// An absence proof reads its `false`, so it over-approximates: a type FCS
+    /// would not find bare, nested in a module nothing opens, counts.
+    pub(crate) fn namespace_may_declare_entity_named(
+        &self,
+        namespace: &[String],
+        name: &str,
+        hidden_only: bool,
+    ) -> bool {
+        self.namespace_has_dropped_type(namespace)
+            || self.unknowable_abbreviations_in_namespace(namespace)
+            || self
+                .types_in_namespace(namespace)
+                .iter()
+                .any(|&h| self.tree_declares_entity_named(h, name, hidden_only))
+    }
+
+    /// The part of [`Self::namespace_may_declare_entity_named`] for `handle` and
+    /// the tree under it.
+    fn tree_declares_entity_named(
+        &self,
+        handle: EntityHandle,
+        name: &str,
+        hidden_only: bool,
+    ) -> bool {
+        // Everything under an entity that is not public is hidden with it.
+        let hidden_only = hidden_only && self.is_public(handle);
+        (!hidden_only && self.entity_source_name(handle) == name)
+            || self
+                .children(handle)
+                .iter()
+                .any(|&child| self.tree_declares_entity_named(child, name, hidden_only))
+    }
+
     /// The entity a handle names. Its `nested_types` is empty (moved out during
     /// interning); use [`Self::children`] / [`Self::nested`] for nesting.
     pub fn entity(&self, handle: EntityHandle) -> &Entity {

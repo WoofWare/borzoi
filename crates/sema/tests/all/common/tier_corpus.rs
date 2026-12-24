@@ -770,7 +770,7 @@ pub fn probe_path_span(src: &str, plant: &Plant) -> (usize, usize) {
 /// Which assembly the probe references first. FCS imports references in this
 /// order and the name environment is last-write-wins, so it is a *dimension*,
 /// not an implementation detail.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Order {
     ContributorFirst,
     DecoyFirst,
