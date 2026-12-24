@@ -1091,7 +1091,7 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 cache: &cache,
                 installed: &installed,
             },
-            &Unobserved::Harness.msbuild_observer(),
+            &Unobserved::Harness.dated_observer(),
         );
         // FCS reads exactly what the env was built from, plus what the chain
         // could not read, in reference order.

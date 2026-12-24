@@ -43,6 +43,7 @@
 //! [`crate::fsproj_diagnostics`]), but evaluation still completes and the
 //! body's own `<DefineConstants>` are still collected.
 
+use crate::dated_reads::{DatedObserver, DatedReads, ReadsBegan};
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::observed::Calls;
 use crate::observed::EvaluationCounts;
@@ -50,7 +51,6 @@ use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
 use crate::vfs::{Nanos, Stamp};
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
-    ReadSet,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -58,9 +58,8 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
-    SdkResolution, SdkResolveError, SdkResolver, SdkVersion, parse_fsproj_with_imports_reusing,
-    target_frameworks,
+    ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem, SdkResolution,
+    SdkResolveError, SdkVersion, target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
@@ -522,8 +521,9 @@ struct CachedEvaluation {
     immutable: ImmutableRoots,
     /// Every read the evaluation depends on, the immutable contents
     /// included: what an env whose graph walk consulted this entry depends
-    /// on through it (`project_graph_impl`).
-    reads: ReadSet,
+    /// on through it (`project_graph_impl`). Dated by when `checks` were
+    /// last confirmed ([`DatedReads::confirm`]), or when it was evaluated.
+    reads: DatedReads,
     /// The generation that last confirmed `checks` (or that evaluated it);
     /// `None` when it was evaluated outside a generation.
     validated_in: Option<u64>,
@@ -644,16 +644,18 @@ struct Evaluation {
     /// read set ([`ParsedProject::read_set`]). A pass that fails
     /// (`ParseError`) fails on the source text and the caller's arguments
     /// alone, so its reads are not needed.
-    reads: ReadSet,
+    reads: DatedReads,
     /// Where the immutable contents its reads may include live.
     immutable: ImmutableRoots,
 }
 
 impl Evaluation {
-    /// The confirming half of [`Self::checks_and_exempt`].
+    /// The confirming half of [`Self::checks_and_exempt`], for a `checker`
+    /// of the test's own: as of now, whichever checker dated the reads.
     #[cfg(test)]
     fn checks(&self, checker: &ReadChecks, committed: impl Fn(&Path) -> bool) -> Vec<Check> {
-        self.checks_and_exempt(checker, checker.epoch(), committed)
+        partition_reads(self.reads.reads().reads(), &self.immutable, committed)
+            .checks(checker, ReadsBegan::now(checker))
             .0
     }
 
@@ -674,16 +676,15 @@ impl Evaluation {
     /// event makes the next confirmation cover too: a whole-file read's
     /// stamp among them is checked on [`Basis::Installed`], since the axiom
     /// trusts the bytes it stands for. Each is `checker`'s check of the read
-    /// ([`ReadChecks::check`]) as of `epoch`, the checker's count of watch
-    /// events before the reads began, so a read some held check shares
-    /// starts with its witness.
+    /// ([`ReadChecks::check`]) as of the reads' date, so a read some held
+    /// check shares starts with its witness.
     fn checks_and_exempt(
         &self,
         checker: &ReadChecks,
-        epoch: Epoch,
         committed: impl Fn(&Path) -> bool,
     ) -> (Vec<Check>, Vec<Check>) {
-        partition_reads(self.reads.reads(), &self.immutable, committed).checks(checker, epoch)
+        partition_reads(self.reads.reads().reads(), &self.immutable, committed)
+            .checks(checker, self.reads.began())
     }
 }
 
@@ -701,9 +702,11 @@ struct Partition<'r> {
 
 impl Partition<'_> {
     /// The confirmed reads with the version directories', and the exempt
-    /// reads, each as `checker`'s check of it as of `epoch` (the confirmed
-    /// ones on [`Basis::Content`], the exempt ones on [`Basis::Installed`]).
-    fn checks(&self, checker: &ReadChecks, epoch: Epoch) -> (Vec<Check>, Vec<Check>) {
+    /// reads, each as `checker`'s check of it as of `began`, the date of the
+    /// set partitioned (the confirmed ones on [`Basis::Content`], the exempt
+    /// ones on [`Basis::Installed`]).
+    fn checks(&self, checker: &ReadChecks, began: ReadsBegan) -> (Vec<Check>, Vec<Check>) {
+        let epoch = began.epoch_in(checker);
         let confirmed = self
             .confirmed
             .iter()
@@ -786,24 +789,6 @@ fn partition_reads<'r>(
 pub struct WatchEvent {
     checker: crate::read_checks::Event,
     listings: crate::read_checks::Event,
-}
-
-/// When a computation's reads began ([`Workspace::reads_begin`]): the open
-/// generation's time, or `None` between generations, by which a package it
-/// read is trusted only if it was complete before then; and how many watch
-/// events had reached the workspace's checker, after which an event puts
-/// each whole-file read's stamp in doubt.
-#[derive(Clone, Copy, Debug)]
-pub struct ReadsBegan {
-    time: Option<Nanos>,
-    epoch: Epoch,
-}
-
-impl ReadsBegan {
-    /// How many watch events had reached the workspace when the reads began.
-    pub fn epoch(&self) -> Epoch {
-        self.epoch
-    }
 }
 
 /// What a cached assembly env confirms before it is served again
@@ -1608,25 +1593,24 @@ impl Workspace {
         self.projects_generation.0 += 1;
     }
 
-    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`,
-    /// since `began`, [`Self::reads_begin`]), evaluated through `discovery`,
-    /// to carry with them to the client: every
+    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`),
+    /// evaluated through `discovery`, to carry with them to the client: every
     /// read but the installed contents the discovery's roots hold, by the
     /// rule a cached evaluation follows (`Evaluation::checks_and_exempt`), is
     /// confirmed in each generation once the client shows them
     /// ([`Self::show_buffer_diagnostics`], [`Self::moved_buffer_diagnostics`]).
     pub fn buffer_reads(
         &self,
-        reads: &ReadSet,
+        reads: &DatedReads,
         discovery: Option<&SdkDiscovery>,
-        began: ReadsBegan,
     ) -> BufferReads {
         let immutable = discovery.map_or_else(ImmutableRoots::default, ImmutableRoots::of);
         let checker = &self.checker;
-        let partition = partition_reads(reads.reads(), &immutable, |version| {
-            nuget_committed_before(checker, version, began.time)
+        let began = reads.began();
+        let partition = partition_reads(reads.reads().reads(), &immutable, |version| {
+            nuget_committed_before(checker, version, began.time())
         });
-        let (checks, exempt) = partition.checks(checker, began.epoch);
+        let (checks, exempt) = partition.checks(checker, began);
         BufferReads {
             checks,
             exempt,
@@ -1809,18 +1793,16 @@ impl Workspace {
         self.checker.generation()
     }
 
-    /// When reads begin, taken before a computation whose reads
-    /// [`Self::env_checks`] or [`Self::buffer_reads`] will turn into checks.
-    pub fn reads_begin(&self) -> ReadsBegan {
-        ReadsBegan {
-            time: self.checker.now(),
-            epoch: self.checker.epoch(),
-        }
+    /// Reads begin: an observer, dated by now, for a computation to read
+    /// through. What it read is what the functions that make checks take
+    /// ([`Self::env_checks`], [`Self::contents_checks`],
+    /// [`Self::cache_checks`], [`Self::buffer_reads`]).
+    pub fn reads_begin(&self) -> DatedObserver {
+        ReadsBegan::now(&self.checker).observer()
     }
 
     /// What an assembly env resolved for `project` must confirm before it is
-    /// served again, given what resolving it read (`reads`) since `began`
-    /// ([`Self::reads_begin`]): every read
+    /// served again, given what resolving it read (`reads`): every read
     /// except the contents of the installed versions it trusts, by the rule
     /// a cached evaluation follows (`Evaluation::checks_and_exempt`). The installed
     /// versions are those under the dotnet root the env was resolved
@@ -1834,28 +1816,26 @@ impl Workspace {
         project: &ProjectId,
         dotnet_root: Option<&Path>,
         package_folders: &[PathBuf],
-        reads: &ReadSet,
-        began: ReadsBegan,
+        reads: &DatedReads,
     ) -> EnvChecks {
         let immutable = self
             .env_roots(project, dotnet_root, package_folders)
             .immutable;
-        let partition = self.partition_env_reads(reads, &immutable, began);
-        self.env_checks_of(reads.reads(), &partition, began)
+        let partition = self.partition_env_reads(reads, &immutable);
+        self.env_checks_of(reads, &partition)
     }
 
     /// What an env's checks trust of `reads` and what they confirm, a package
     /// version being committed if its marker, looked at now, says that it was
-    /// before `began`.
+    /// before the reads began.
     fn partition_env_reads<'r>(
         &self,
-        reads: &'r ReadSet,
+        reads: &'r DatedReads,
         immutable: &ImmutableRoots,
-        began: ReadsBegan,
     ) -> Partition<'r> {
         self.counted_to_envs(|| {
-            partition_reads(reads.reads(), immutable, |version| {
-                nuget_committed_before(&self.checker, version, began.time)
+            partition_reads(reads.reads().reads(), immutable, |version| {
+                nuget_committed_before(&self.checker, version, reads.began().time())
             })
         })
     }
@@ -1879,20 +1859,17 @@ impl Workspace {
     }
 
     /// The checks of `reads`, split as `partition` has them.
-    fn env_checks_of(
-        &self,
-        reads: &[Read],
-        partition: &Partition<'_>,
-        began: ReadsBegan,
-    ) -> EnvChecks {
+    fn env_checks_of(&self, reads: &DatedReads, partition: &Partition<'_>) -> EnvChecks {
         let checker = &self.checker;
-        let (checks, exempt) = partition.checks(checker, began.epoch);
+        let (checks, exempt) = partition.checks(checker, reads.began());
         EnvChecks {
             checker: checker.id(),
             exempt,
             checks,
             directories: Vec::new(),
             stamped: reads
+                .reads()
+                .reads()
                 .iter()
                 .filter(|read| matches!(read.observation, Observation::Stamp(_)))
                 .map(|read| path_key(&read.path))
@@ -1952,7 +1929,7 @@ impl Workspace {
                 dlls,
                 &immutable.versions(std::iter::empty()),
                 |version| immutable.is_package(version),
-                began.time,
+                began.time(),
                 &mut calls,
             );
             self.checker.count(calls.opens, calls.stats);
@@ -1995,8 +1972,7 @@ impl Workspace {
         project: &ProjectId,
         dotnet_root: Option<&Path>,
         package_folders: &[PathBuf],
-        reads: &ReadSet,
-        began: ReadsBegan,
+        reads: &DatedReads,
         installed: &InstalledDlls,
         packages: &PackageDirs,
         through: &ReadThrough,
@@ -2004,14 +1980,14 @@ impl Workspace {
         let immutable = self
             .env_roots(project, dotnet_root, package_folders)
             .immutable;
-        let mut partition = self.partition_env_reads(reads, &immutable, began);
+        let mut partition = self.partition_env_reads(reads, &immutable);
         let standing = self.counted_to_envs(|| {
             let mut calls = Calls::default();
             let standing = packages.standing(&mut calls);
             self.checker.count(calls.opens, calls.stats);
             standing
         });
-        let versions = immutable.versions(reads.reads());
+        let versions = immutable.versions(reads.reads().reads());
         let mut directories: BTreeMap<&Path, Stamp> = BTreeMap::new();
         let (exempt, demoted): (Vec<&Read>, Vec<&Read>) =
             partition.exempt.into_iter().partition(|read| {
@@ -2035,7 +2011,7 @@ impl Workspace {
         partition
             .versions
             .retain(|version| !directories.contains_key(version.path.as_path()));
-        let mut checks = self.env_checks_of(reads.reads(), &partition, began);
+        let mut checks = self.env_checks_of(reads, &partition);
         checks.directories = directories
             .into_iter()
             .map(|(directory, stamp)| (directory.to_path_buf(), stamp))
@@ -2050,7 +2026,7 @@ impl Workspace {
             .iter()
             .map(|check| check.read().path.as_path())
             .collect();
-        for read in reads.reads() {
+        for read in reads.reads().reads() {
             let served = answered(&read.observation) && a_fact(&read.observation);
             assert!(
                 !(installed.dlls.contains(&read.path) && served)
@@ -2111,16 +2087,17 @@ impl Workspace {
         holds
     }
 
-    /// What a value computed from `reads`, read since `began`
-    /// ([`Self::reads_begin`]), confirms before it is served again
+    /// What a value computed from `reads` confirms before it is served again
     /// ([`Self::confirm_cache`]).
-    pub fn cache_checks(&self, reads: &ReadSet, began: ReadsBegan) -> CacheChecks {
+    pub fn cache_checks(&self, reads: &DatedReads) -> CacheChecks {
+        let epoch = reads.began().epoch_in(&self.checker);
         CacheChecks {
             checker: self.checker.id(),
             checks: reads
                 .reads()
+                .reads()
                 .iter()
-                .map(|read| self.checker.check(read, began.epoch, Basis::Content))
+                .map(|read| self.checker.check(read, epoch, Basis::Content))
                 .collect(),
         }
     }
@@ -2162,8 +2139,10 @@ impl Workspace {
             return;
         }
         let checker = &self.checker;
-        let holds = cached.checks.iter().all(|check| checker.holds(check))
-            && (!cached.event_since || cached.exempt.iter().all(|check| checker.holds(check)));
+        let exempt = cached.exempt.iter().filter(|_| cached.event_since);
+        let holds = cached
+            .reads
+            .confirm(checker, cached.checks.iter().chain(exempt));
         if holds {
             cached.validated_in = Some(generation);
             cached.event_since = false;
@@ -2291,23 +2270,24 @@ impl Workspace {
 
     /// [`Self::dotnet_root_for_project`], with what choosing it read beyond
     /// the project's evaluation (whose reads its consumers record already):
-    /// the probe's queries, for a project that records no SDK root. An env
+    /// the probe's queries, for a project that records no SDK root, and
+    /// `None` for one that does. An env
     /// keyed on the root records them (`SemanticState`'s
     /// `cached_assembly_env`), so a cached fold whose fast path never asks
     /// for the root again still notices when it would move.
     pub fn dotnet_root_and_reads_for_project(
         &mut self,
         project_path: &Path,
-    ) -> (Option<PathBuf>, ReadSet) {
+    ) -> (Option<PathBuf>, Option<DatedReads>) {
         if let Some(root) = self
             .evaluated(project_path)
             .and_then(|e| e.sdk_install_root.clone())
         {
-            return (Some(root), ReadSet::default());
+            return (Some(root), None);
         }
-        let observer = Observer::new();
-        let root = self.probe_dotnet_root(project_path, &observer);
-        (root, observer.finish().0)
+        let observer = self.reads_begin();
+        let root = self.probe_dotnet_root(project_path, observer.observer());
+        (root, Some(observer.finish().0))
     }
 
     /// Best-effort install-root guess for a project that recorded no SDK
@@ -2943,10 +2923,6 @@ impl Workspace {
         let evaluated = &self.evaluated;
         let documents = &self.documents;
         let generation = self.checker.generation();
-        // Read before the evaluation starts, as the generation's time and
-        // the count of watch events are.
-        let started = self.checker.now();
-        let epoch = self.checker.epoch();
         let checker = &self.checker;
         let next_evaluation = &self.next_evaluation;
         let retired = &mut self.retired;
@@ -2959,13 +2935,15 @@ impl Workspace {
                     extra_build_properties,
                     evaluated,
                     documents,
+                    ReadsBegan::now(checker),
                 );
                 let id = EvaluationId(next_evaluation.get());
                 next_evaluation.set(id.0 + 1);
                 // The dropped evaluation's checks are held until the new
                 // one's are made, so that the reads the two share keep
                 // their witnesses.
-                let (checks, exempt) = evaluation.checks_and_exempt(checker, epoch, |version| {
+                let started = evaluation.reads.began().time();
+                let (checks, exempt) = evaluation.checks_and_exempt(checker, |version| {
                     nuget_committed_before(checker, version, started)
                 });
                 retired.remove(project);
@@ -3045,7 +3023,7 @@ impl Workspace {
     ///
     /// Every query the walk makes is recorded in `observer`, which the
     /// `.fsproj` buffer's diagnostics confirm while the buffer is open.
-    pub fn project_graph(&self, entry: &Path, observer: &Observer) -> ProjectGraph {
+    pub fn project_graph(&self, entry: &Path, observer: &DatedObserver) -> ProjectGraph {
         self.project_graph_impl(
             entry,
             &BTreeMap::new(),
@@ -3082,7 +3060,7 @@ impl Workspace {
         &self,
         entry: &Path,
         producer_tfms: &BTreeMap<PathBuf, String>,
-        observer: &Observer,
+        observer: &DatedObserver,
     ) -> ProjectGraph {
         self.project_graph_impl(
             entry,
@@ -3097,7 +3075,7 @@ impl Workspace {
         entry: &Path,
         producer_tfms: &BTreeMap<PathBuf, String>,
         purpose: GraphWalkPurpose,
-        observer: &Observer,
+        observer: &DatedObserver,
     ) -> ProjectGraph {
         // The entry is resolved exactly once, with its own path: the builder
         // never re-resolves a visited node, and every non-entry resolve comes
@@ -3123,7 +3101,7 @@ impl Workspace {
             // The map's keys are canonicalised; graph paths are only
             // lexically normalised. A path that fails to canonicalise (not
             // on disk) can't be in the map — fall through to no seed.
-            let seed_tfm = msbuild_observed::canonicalize(observer, path)
+            let seed_tfm = msbuild_observed::canonicalize(observer.observer(), path)
                 .ok()
                 .and_then(|canon| producer_tfms.get(&canon))
                 .map(String::as_str);
@@ -3339,7 +3317,7 @@ fn resolve_node_uncached(
     purpose: GraphWalkPurpose,
     is_entry: bool,
     cached: Option<Option<&EvaluatedProject>>,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> NodeResult {
     let NodeContext {
         env,
@@ -3347,7 +3325,7 @@ fn resolve_node_uncached(
         evaluated,
         documents,
     } = context;
-    if !msbuild_observed::exists(observer, path) {
+    if !msbuild_observed::exists(observer.observer(), path) {
         return NodeResult::NotFound;
     }
     if classify(path) != ProjectKind::FSharp {
@@ -3357,7 +3335,8 @@ fn resolve_node_uncached(
     // set is recorded, whichever branch below it serves (the seeded inner
     // pass, and every remaining TFM of a multi-targeted project, included).
     let evaluate_recorded = |properties: &HashMap<String, String>| {
-        let evaluation = evaluate_project(path, env, properties, evaluated, documents);
+        let began = observer.began();
+        let evaluation = evaluate_project(path, env, properties, evaluated, documents, began);
         observer.absorb((evaluation.reads, ReadCounts::default()));
         evaluation.evaluated
     };
@@ -3906,7 +3885,7 @@ pub(crate) fn asset_list_covers_compile(v: &str) -> bool {
 /// is `None` on any failure (IO, XML, or evaluation) — the caller caches the
 /// `None` so we don't retry on every keystroke. Each MSBuild evaluation pass
 /// it runs is counted in `evaluated`, and reuses the parsed imports in
-/// `documents`, leaving its own there.
+/// `documents`, leaving its own there. What it read is dated by `began`.
 ///
 /// Builds a per-project [`SdkDiscovery`] from `env`; on
 /// [`crate::sdk_discovery::DiscoveryError`] (e.g. missing `$DOTNET_ROOT`,
@@ -3919,21 +3898,22 @@ fn evaluate_project(
     extra_build_properties: &HashMap<String, String>,
     evaluated: &Cell<u64>,
     documents: &RefCell<ImportDocuments>,
+    began: ReadsBegan,
 ) -> Evaluation {
     let _span =
         tracing::info_span!("evaluate_project", project = %project_path.display()).entered();
     // The reads that prepare the evaluation: the project's text, read at the
     // project's full path (MSBuild's), and SDK discovery's `global.json` walk
     // and `dotnet` probes.
-    let preparation = Observer::new();
-    let Ok(project) = ProjectFile::read(project_path, &preparation) else {
+    let preparation = began.observer();
+    let Ok(project) = ProjectFile::read(project_path, preparation.observer()) else {
         return Evaluation {
             evaluated: None,
             reads: preparation.finish().0,
             immutable: ImmutableRoots::default(),
         };
     };
-    let disc = SdkDiscovery::for_project(project.path(), env, &preparation)
+    let disc = SdkDiscovery::for_project(project.path(), env, preparation.observer())
         .inspect_err(|err| {
             crate::log_warn!(
                 "SDK discovery failed; evaluating without resolver",
@@ -3947,13 +3927,14 @@ fn evaluate_project(
         .map_or_else(ImmutableRoots::default, ImmutableRoots::of);
     let reads = preparation.finish().0;
     let extras = build_properties(extra_build_properties);
-    let Some(parsed) = parse_with_optional_sdk(
+    let Some((parsed, pass1_reads)) = parse_with_optional_sdk(
         &project,
         &extras,
         &env.build_environment,
         disc.as_ref(),
         evaluated,
         documents,
+        began,
     ) else {
         return Evaluation {
             evaluated: None,
@@ -3961,7 +3942,7 @@ fn evaluate_project(
             immutable,
         };
     };
-    let reads = reads.union(parsed.read_set.clone());
+    let reads = reads.union(pass1_reads);
     // First-pass views, captured before any first-declared re-evaluation
     // (a `TfmChoice::Reseed` replaces `parsed` with an inner-build pass in
     // which an outer-gated `<TargetFrameworks>` may no longer exist).
@@ -3976,9 +3957,13 @@ fn evaluate_project(
         disc.as_ref(),
         evaluated,
         documents,
+        began,
     );
     // The second pass read on its own account, whether or not it is served.
-    let reads = reads.union(served.pass2_reads.unwrap_or_default());
+    let reads = match served.pass2_reads {
+        Some(pass2_reads) => reads.union(pass2_reads),
+        None => reads,
+    };
     let parsed = served.parsed;
     let ServedFacts {
         not_an_inner_build,
@@ -4082,7 +4067,7 @@ struct ServedEvaluation {
     build: ServedBuild,
     /// The read set of the seeded second pass, when one ran, whether or not
     /// it is the one served: a discarded pass decided `not_an_inner_build`.
-    pass2_reads: Option<ReadSet>,
+    pass2_reads: Option<DatedReads>,
 }
 
 /// Which build an evaluation is served as: the one [`select_target_framework`]
@@ -4137,7 +4122,7 @@ impl ServedEvaluation {
         pass1: ParsedProject,
         not_an_inner_build: bool,
         tfm_unknown: bool,
-        pass2_reads: Option<ReadSet>,
+        pass2_reads: Option<DatedReads>,
     ) -> Self {
         ServedEvaluation {
             parsed: discarded_inner_build(pass1),
@@ -4166,6 +4151,7 @@ fn select_target_framework(
     disc: Option<&SdkDiscovery>,
     evaluated: &Cell<u64>,
     documents: &RefCell<ImportDocuments>,
+    began: ReadsBegan,
 ) -> ServedEvaluation {
     let choice = tfm_policy::tfm_choice(&pass1, extras);
     let Some(seed) = choice.reseed() else {
@@ -4202,10 +4188,19 @@ fn select_target_framework(
     let mut seeded = extras.clone();
     tfm_policy::seed_target_framework_global(&mut seeded, seed);
     let seed = seed.to_string();
-    match parse_with_optional_sdk(project, &seeded, environment, disc, evaluated, documents) {
-        Some(pass2) => match tfm_policy::reseed_outcome(&pass2) {
+    let pass2 = parse_with_optional_sdk(
+        project,
+        &seeded,
+        environment,
+        disc,
+        evaluated,
+        documents,
+        began,
+    );
+    match pass2 {
+        Some((pass2, pass2_reads)) => match tfm_policy::reseed_outcome(&pass2) {
             tfm_policy::ReseedOutcome::AsSeeded => ServedEvaluation {
-                pass2_reads: Some(pass2.read_set.clone()),
+                pass2_reads: Some(pass2_reads),
                 parsed: pass2,
                 build: ServedBuild::Inner {
                     chosen_tfm: Some(seed),
@@ -4225,7 +4220,7 @@ fn select_target_framework(
             // TFM, the output name, the node label, the reference list. A
             // discarded one is unreachable and no such decision exists.
             tfm_policy::ReseedOutcome::Overridable => {
-                ServedEvaluation::discarded(pass1, true, false, Some(pass2.read_set))
+                ServedEvaluation::discarded(pass1, true, false, Some(pass2_reads))
             }
         },
         // Same source, same resolver, and the seed key can't collide (a
@@ -4292,11 +4287,9 @@ fn contains_property_case_insensitive(properties: &HashMap<String, String>, name
     properties.keys().any(|key| key.eq_ignore_ascii_case(name))
 }
 
-/// Call [`parse_fsproj_with_imports_reusing`] with or without an SDK
-/// resolver depending on whether `disc` is `Some`. Split out so the resolver
-/// closure can live on the stack in the same scope as the call — that
-/// keeps the closure's borrow of `disc` bounded by the call itself,
-/// avoiding the need to box a `dyn Fn`.
+/// One evaluation pass of `project` ([`ReadsBegan::evaluate`]), with or
+/// without an SDK resolver depending on whether `disc` is `Some`, counted in
+/// `evaluated`; `None` where it fails.
 fn parse_with_optional_sdk(
     project: &ProjectFile,
     extras: &HashMap<String, String>,
@@ -4304,37 +4297,13 @@ fn parse_with_optional_sdk(
     disc: Option<&SdkDiscovery>,
     evaluated: &Cell<u64>,
     documents: &RefCell<ImportDocuments>,
-) -> Option<ParsedProject> {
+    began: ReadsBegan,
+) -> Option<(ParsedProject, DatedReads)> {
     evaluated.set(evaluated.get() + 1);
-    // Glob resolution is independent of SDK discovery, so both arms get the
-    // filesystem-backed resolver. It borrows nothing, so it lives for the
-    // whole function.
-    let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
     let documents = &mut documents.borrow_mut();
-    match disc {
-        Some(d) => {
-            let resolver: &SdkResolver<'_> = &|name, observer| d.resolve(name, observer);
-            parse_fsproj_with_imports_reusing(
-                project,
-                extras,
-                environment,
-                Some(resolver),
-                Some(glob_resolver),
-                documents,
-            )
-            .ok()
-        }
-        None => parse_fsproj_with_imports_reusing(
-            project,
-            extras,
-            environment,
-            None,
-            Some(glob_resolver),
-            documents,
-        )
-        .ok(),
-    }
-    .inspect(crate::observed::report_evaluation)
+    began
+        .evaluate(project, extras, environment, disc, documents)
+        .ok()
 }
 
 /// Recover the dotnet install root from an `SdkPaths::root`.
@@ -5177,7 +5146,7 @@ mod tests {
             Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), extra);
 
         assert_eq!(ws.parsed_tfm_for_project(&proj), None);
-        let graph = ws.project_graph(&proj, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&proj, &ws.reads_begin());
         let node = graph
             .nodes
             .iter()
@@ -5224,11 +5193,7 @@ mod tests {
         // fold's assemblies. (`project_graph`'s declared-structure walk
         // deliberately keeps reporting the elements the document declares; it
         // feeds cycle diagnostics, not assembly resolution.)
-        let graph = ws.project_graph_with_producer_tfms(
-            &proj,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&proj, &BTreeMap::new(), &ws.reads_begin());
         let node = graph
             .nodes
             .iter()
@@ -5335,11 +5300,7 @@ mod tests {
         let extra = HashMap::from([("TargetFramework".to_string(), "net8.0".to_string())]);
         let ws = Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), extra);
 
-        let graph = ws.project_graph_with_producer_tfms(
-            &proj,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&proj, &BTreeMap::new(), &ws.reads_begin());
         let node = graph
             .nodes
             .iter()
@@ -5393,11 +5354,7 @@ mod tests {
             "net10.0".to_string(),
         )]);
 
-        let graph = ws.project_graph_with_producer_tfms(
-            &proj,
-            &producers,
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&proj, &producers, &ws.reads_begin());
         let node = graph
             .nodes
             .iter()
@@ -5667,11 +5624,8 @@ mod tests {
                     case.ran_under,
                     "{label}"
                 );
-                let graph = ws.project_graph_with_producer_tfms(
-                    &proj,
-                    &BTreeMap::new(),
-                    &Unobserved::Harness.msbuild_observer(),
-                );
+                let graph =
+                    ws.project_graph_with_producer_tfms(&proj, &BTreeMap::new(), &ws.reads_begin());
                 let node = graph
                     .nodes
                     .iter()
@@ -6188,13 +6142,13 @@ mod tests {
         let props = tmp.path().join("Lib.props");
         write_file(&dll, "not an assembly");
         write_file(&props, "<Project />");
-        let observer = Unobserved::Harness.msbuild_observer();
-        msbuild_observed::read_stamped(&observer, &dll).unwrap();
-        msbuild_observed::read_to_string(&observer, &props).unwrap();
-        msbuild_observed::read_dir(&observer, tmp.path()).unwrap();
-        let (reads, _) = observer.finish();
         let ws = Workspace::default();
-        let checks = ws.env_checks(&ProjectId::new(&props), None, &[], &reads, ws.reads_begin());
+        let reads = ws.reads_begin();
+        msbuild_observed::read_stamped(reads.observer(), &dll).unwrap();
+        msbuild_observed::read_to_string(reads.observer(), &props).unwrap();
+        msbuild_observed::read_dir(reads.observer(), tmp.path()).unwrap();
+        let (reads, _) = reads.finish();
+        let checks = ws.env_checks(&ProjectId::new(&props), None, &[], &reads);
         assert!(checks.named_by(&dll), "a DLL whose stamp the env read");
         assert!(!checks.named_by(&props), "a file the env read whole");
         assert!(
@@ -6224,14 +6178,8 @@ mod tests {
 
     /// The env checks of `reads` resolved against the dotnet root `root`.
     fn env_checks_of(ws: &Workspace, project: &Path, root: &Path, reads: &[Read]) -> EnvChecks {
-        let reads: ReadSet = reads.iter().cloned().collect();
-        ws.env_checks(
-            &ProjectId::new(project),
-            Some(root),
-            &[],
-            &reads,
-            ws.reads_begin(),
-        )
+        let reads = DatedReads::stated(reads.iter().cloned().collect(), ws.reads_begin().began());
+        ws.env_checks(&ProjectId::new(project), Some(root), &[], &reads)
     }
 
     /// A watch event between a read and the checks made of it puts the
@@ -6250,16 +6198,15 @@ mod tests {
             msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
         );
         let mut ws = Workspace::default();
-        let began = ws.reads_begin();
-        let observer = Unobserved::Harness.msbuild_observer();
-        msbuild_observed::read_stamped(&observer, &built).unwrap();
-        let (reads, _) = observer.finish();
+        let reads = ws.reads_begin();
+        msbuild_observed::read_stamped(reads.observer(), &built).unwrap();
+        let (reads, _) = reads.finish();
         assert!(
-            !reads.reads()[0].observation.is_racy_stamp(),
+            !reads.reads().reads()[0].observation.is_racy_stamp(),
             "precondition: the read's stamp has settled"
         );
         ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
-        let env = ws.env_checks(&project, Some(&root), &[], &reads, began);
+        let env = ws.env_checks(&project, Some(&root), &[], &reads);
         let now = Nanos(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -6277,16 +6224,15 @@ mod tests {
         // Another workspace: a check of the same read through the same
         // checker would share the stamp the env's confirmation stood.
         let mut ws = Workspace::default();
-        let began = ws.reads_begin();
-        let observer = Unobserved::Harness.msbuild_observer();
-        msbuild_observed::read_stamped(&observer, &built).unwrap();
-        let (reads, _) = observer.finish();
+        let reads = ws.reads_begin();
+        msbuild_observed::read_stamped(reads.observer(), &built).unwrap();
+        let (reads, _) = reads.finish();
         assert!(
-            !reads.reads()[0].observation.is_racy_stamp(),
+            !reads.reads().reads()[0].observation.is_racy_stamp(),
             "precondition: the read's stamp has settled"
         );
         ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
-        let cache = ws.cache_checks(&reads, began);
+        let cache = ws.cache_checks(&reads);
         ws.begin_generation(now);
         let cache_held = ws.confirm_cache(&cache);
         let cache_cost = ws.end_generation().envs;
@@ -6651,7 +6597,7 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         assert_eq!(
@@ -6682,7 +6628,7 @@ mod tests {
         let extra = HashMap::from([("DISABLE_ARCADE".to_string(), "true".to_string())]);
 
         let ws = Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), extra);
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         assert_eq!(
@@ -6722,7 +6668,7 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let unseeded = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let unseeded = ws.project_graph(&a, &ws.reads_begin());
         assert_eq!(
             node_paths(&unseeded),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -6732,8 +6678,7 @@ mod tests {
             crate::observed::host_fs::canonicalize(&b).unwrap(),
             "net8.0".to_string(),
         )]);
-        let seeded =
-            ws.project_graph_with_producer_tfms(&a, &tfms, &Unobserved::Harness.msbuild_observer());
+        let seeded = ws.project_graph_with_producer_tfms(&a, &tfms, &ws.reads_begin());
         assert_eq!(
             node_paths(&seeded),
             vec![
@@ -6780,11 +6725,7 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let seeded = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let seeded = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&seeded),
             vec![
@@ -6794,7 +6735,7 @@ mod tests {
             ],
         );
 
-        let diagnostics_walk = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let diagnostics_walk = ws.project_graph(&a, &ws.reads_begin());
         assert_eq!(
             node_paths(&diagnostics_walk),
             vec![
@@ -6857,11 +6798,8 @@ mod tests {
             write_file(&tmp.path().join("C/C.fsproj"), &fsproj_with_refs(&[]));
             write_file(&tmp.path().join("D/D.fsproj"), &fsproj_with_refs(&[]));
             let ws = Workspace::default();
-            let graph = ws.project_graph_with_producer_tfms(
-                &a,
-                &BTreeMap::new(),
-                &Unobserved::Harness.msbuild_observer(),
-            );
+            let graph =
+                ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
             let node = graph
                 .nodes
                 .iter()
@@ -6871,7 +6809,7 @@ mod tests {
             assert_eq!(node.references_incomplete, incomplete, "{label}");
             // The declared-structure walk keeps the same intersection, but
             // only the compile closure reads completeness.
-            let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+            let declared = ws.project_graph(&a, &ws.reads_begin());
             let node = declared
                 .nodes
                 .iter()
@@ -6903,17 +6841,13 @@ mod tests {
         write_file(&b, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile),
             vec![lexically_normalize(&a)],
             "the suppressed edge must not be walked for the compile closure"
         );
-        let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let declared = ws.project_graph(&a, &ws.reads_begin());
         assert_eq!(
             node_paths(&declared),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -6953,11 +6887,7 @@ mod tests {
 
         let extra = HashMap::from([("TargetFramework".to_string(), String::new())]);
         let ws = Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), extra);
-        let seeded = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let seeded = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&seeded),
             vec![
@@ -7031,11 +6961,7 @@ mod tests {
         );
 
         let ws = Workspace::default();
-        let graph = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         let name_of = |p: &Path| {
             graph
                 .nodes
@@ -7090,11 +7016,7 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         let node = |p: &Path| {
             graph
                 .nodes
@@ -7151,11 +7073,7 @@ mod tests {
         );
 
         let ws = Workspace::default();
-        let graph = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         let b_node = graph
             .nodes
             .iter()
@@ -7201,11 +7119,7 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&graph),
             vec![
@@ -7251,11 +7165,7 @@ mod tests {
         );
 
         let ws = Workspace::default();
-        let graph = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         let b_node = graph
             .nodes
             .iter()
@@ -7291,7 +7201,7 @@ mod tests {
         );
 
         let ws = Workspace::default();
-        let observer = Unobserved::Harness.msbuild_observer();
+        let observer = Unobserved::Harness.dated_observer();
         let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &observer);
         let b_node = graph
             .nodes
@@ -7344,11 +7254,7 @@ mod tests {
 
         // Unseeded: the net8.0 branch of the intersection must evaluate, so
         // the TFM-invariant edge to C survives.
-        let unseeded = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let unseeded = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&unseeded),
             vec![
@@ -7364,8 +7270,7 @@ mod tests {
             crate::observed::host_fs::canonicalize(&b).unwrap(),
             "net8.0".to_string(),
         )]);
-        let seeded =
-            ws.project_graph_with_producer_tfms(&a, &tfms, &Unobserved::Harness.msbuild_observer());
+        let seeded = ws.project_graph_with_producer_tfms(&a, &tfms, &ws.reads_begin());
         assert_eq!(
             node_paths(&seeded),
             vec![
@@ -7408,11 +7313,7 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let seeded = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let seeded = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&seeded),
             vec![
@@ -7458,11 +7359,7 @@ mod tests {
             crate::observed::host_fs::canonicalize(&b).unwrap(),
             "net9.0".to_string(),
         )]);
-        let graph = ws.project_graph_with_producer_tfms(
-            &a,
-            &stale,
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let graph = ws.project_graph_with_producer_tfms(&a, &stale, &ws.reads_begin());
         assert_eq!(
             node_paths(&graph),
             vec![
@@ -7505,11 +7402,8 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&c)],
@@ -7517,7 +7411,7 @@ mod tests {
              ExcludeAssets=compile); B and C's subtree are not"
         );
 
-        let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let declared = ws.project_graph(&a, &ws.reads_begin());
         assert_eq!(
             node_paths(&declared),
             vec![
@@ -7551,11 +7445,8 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -7587,11 +7478,8 @@ mod tests {
         write_file(&e, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![
@@ -7636,11 +7524,8 @@ mod tests {
         write_file(&e, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![
@@ -7673,11 +7558,8 @@ mod tests {
         write_file(&c, "<Project></Project>");
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(node_paths(&compile_closure), vec![lexically_normalize(&a)]);
     }
 
@@ -7707,11 +7589,8 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -7728,11 +7607,8 @@ mod tests {
             </Project>"#,
         );
         write_file(&b, &fsproj_with_refs(&["../C/C.fsproj"]));
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![
@@ -7765,11 +7641,8 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -7786,11 +7659,8 @@ mod tests {
               </ItemGroup>
             </Project>"#,
         );
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -7805,11 +7675,8 @@ mod tests {
               </ItemGroup>
             </Project>"#,
         );
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![
@@ -7844,11 +7711,8 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -7866,17 +7730,14 @@ mod tests {
             </Project>"#,
         );
         write_file(&b, &fsproj_with_refs(&[]));
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(node_paths(&compile_closure), vec![lexically_normalize(&a)]);
 
         // Nor does the declared-structure walk follow it: an edge the build
         // may lack closes no build cycle (#1176). The node says its list was
         // withheld, not that the project references nothing.
-        let declared = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let declared = ws.project_graph(&a, &ws.reads_begin());
         assert_eq!(node_paths(&declared), vec![lexically_normalize(&a)]);
         assert!(
             declared.nodes[0].references_uncertain,
@@ -7914,11 +7775,8 @@ mod tests {
         write_file(&c, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a)],
@@ -7941,11 +7799,8 @@ mod tests {
             </Project>"#,
         );
         write_file(&b, &fsproj_with_refs(&["../C/C.fsproj"]));
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -7967,11 +7822,8 @@ mod tests {
               </ItemGroup>
             </Project>"#,
         );
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&b)],
@@ -8007,11 +7859,8 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let compile_closure = ws.project_graph_with_producer_tfms(
-            &a,
-            &BTreeMap::new(),
-            &Unobserved::Harness.msbuild_observer(),
-        );
+        let compile_closure =
+            ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
         assert_eq!(
             node_paths(&compile_closure),
             vec![lexically_normalize(&a), lexically_normalize(&c)],
@@ -8055,11 +7904,8 @@ mod tests {
             );
             write_file(&tmp.path().join("D/D.fsproj"), &fsproj_with_refs(&[]));
             let ws = Workspace::default();
-            let graph = ws.project_graph_with_producer_tfms(
-                &a,
-                &BTreeMap::new(),
-                &Unobserved::Harness.msbuild_observer(),
-            );
+            let graph =
+                ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &ws.reads_begin());
             let entry = &graph.nodes[0];
             assert_eq!(entry.path, lexically_normalize(&a), "{label}");
             assert!(!entry.references_uncertain, "{label}");
@@ -8329,7 +8175,7 @@ mod tests {
         write_file(&c, "<Project></Project>");
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         let csharp: Vec<_> = graph
@@ -8352,7 +8198,7 @@ mod tests {
         // C.csproj intentionally not created.
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
 
         let gone = lexically_normalize(&tmp.path().join("C/C.csproj"));
         let entry = lexically_normalize(&a);
@@ -8377,7 +8223,7 @@ mod tests {
         // Gone.fsproj intentionally not created.
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
 
         let gone = lexically_normalize(&tmp.path().join("Gone/Gone.fsproj"));
         let entry = lexically_normalize(&a);
@@ -8404,7 +8250,7 @@ mod tests {
         write_file(&b, &fsproj_with_refs(&["../A/A.fsproj"]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
 
         let cycles = graph
             .problems
@@ -8429,7 +8275,7 @@ mod tests {
         write_file(&d, &fsproj_with_refs(&[]));
 
         let ws = Workspace::default();
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
 
         assert!(graph.problems.is_empty(), "{:?}", graph.problems);
         let d_norm = lexically_normalize(&d);
@@ -8455,7 +8301,7 @@ mod tests {
 
         let mut ws = Workspace::default();
         // Walking the graph visits and evaluates B (A's reference).
-        let graph = ws.project_graph(&a, &Unobserved::Harness.msbuild_observer());
+        let graph = ws.project_graph(&a, &ws.reads_begin());
         assert_eq!(graph.nodes.len(), 2, "{:?}", graph.nodes);
 
         // B changes on disk (e.g. the user saves a new define), no watcher event.
@@ -9486,6 +9332,7 @@ mod tests {
     /// against the disk once per generation that reads it.
     mod validation {
         use super::*;
+        use borzoi_msbuild::observed::ReadSet;
         use borzoi_msbuild::observed::soundness::{self, Edit, Perturbation, Why};
 
         /// A stub `Microsoft.NET.Sdk` of `version` under `dotnet`, whose
@@ -9569,6 +9416,7 @@ mod tests {
                 &HashMap::new(),
                 &Cell::new(0),
                 &RefCell::default(),
+                Unobserved::Harness.dated_observer().began(),
             );
             let mut parsed = match evaluation.evaluated {
                 Some(evaluated) => evaluated.parsed,
@@ -9580,7 +9428,7 @@ mod tests {
                 )
                 .unwrap(),
             };
-            parsed.read_set = evaluation.reads;
+            parsed.read_set = evaluation.reads.into_reads();
             parsed
         }
 
@@ -9802,6 +9650,7 @@ mod tests {
                         &HashMap::new(),
                         &Cell::new(0),
                         &RefCell::default(),
+                        Unobserved::Harness.dated_observer().began(),
                     );
                     let read_set: ReadSet = evaluation
                         .checks(&ReadChecks::default(), |_| false)
@@ -9865,9 +9714,10 @@ mod tests {
             let nuget = root.join("nuget");
             let version = nuget.join("pkg/1.0.0");
             write_file(&version.join("Sdk/Sdk.props"), "<Project />");
-            let observer = Unobserved::Harness.msbuild_observer();
-            let _ = msbuild_observed::read_to_string(&observer, &version.join("Sdk/Sdk.props"));
-            let _ = msbuild_observed::kind(&observer, &version.join("Sdk/Sdk.targets"));
+            let observer = Unobserved::Harness.dated_observer();
+            let sdk = version.join("Sdk");
+            let _ = msbuild_observed::read_to_string(observer.observer(), &sdk.join("Sdk.props"));
+            let _ = msbuild_observed::kind(observer.observer(), &sdk.join("Sdk.targets"));
             let evaluation = Evaluation {
                 evaluated: None,
                 reads: observer.finish().0,
@@ -9944,7 +9794,10 @@ mod tests {
             ];
             let evaluation = Evaluation {
                 evaluated: None,
-                reads: reads.iter().cloned().collect(),
+                reads: DatedReads::stated(
+                    reads.iter().cloned().collect(),
+                    Unobserved::Harness.dated_observer().began(),
+                ),
                 immutable: ImmutableRoots {
                     dotnet: vec![PathBuf::from("/d")],
                     nuget: vec![],
@@ -10828,24 +10681,14 @@ mod tests {
             let mut ws = Workspace::default();
             ws.begin_generation(Nanos(i128::MAX / 2));
             assert!(ws.project(&a).is_some());
-            assert_eq!(
-                ws.project_graph(&a, &Unobserved::Harness.msbuild_observer())
-                    .nodes
-                    .len(),
-                1
-            );
+            assert_eq!(ws.project_graph(&a, &ws.reads_begin()).nodes.len(), 1);
             ws.end_generation();
             write_file(
                 &a,
                 r#"<Project><ItemGroup><ProjectReference Include="../B/B.fsproj" /></ItemGroup></Project>"#,
             );
             ws.begin_generation(Nanos(i128::MAX / 2 + 1));
-            assert_eq!(
-                ws.project_graph(&a, &Unobserved::Harness.msbuild_observer())
-                    .nodes
-                    .len(),
-                2
-            );
+            assert_eq!(ws.project_graph(&a, &ws.reads_begin()).nodes.len(), 2);
             ws.end_generation();
         }
 
@@ -10868,7 +10711,7 @@ mod tests {
             ws.begin_generation(Nanos(i128::MAX / 2));
             assert!(ws.project(&a).is_some());
             let evaluated_before = ws.evaluated.get();
-            let observer = Unobserved::Harness.msbuild_observer();
+            let observer = ws.reads_begin();
             let graph = ws.project_graph_with_producer_tfms(&a, &BTreeMap::new(), &observer);
             assert_eq!(graph.nodes.len(), 2);
             assert_eq!(
@@ -10880,11 +10723,45 @@ mod tests {
             let (reads, _) = observer.finish();
             for project in [&a, &b] {
                 assert!(
-                    reads.reads().iter().any(|read| read.path == *project
-                        && matches!(read.observation, Observation::Text(Ok(_)))),
+                    reads
+                        .reads()
+                        .reads()
+                        .iter()
+                        .any(|read| read.path == *project
+                            && matches!(read.observation, Observation::Text(Ok(_)))),
                     "the walk's read set does not name {project:?}: {reads:?}"
                 );
             }
+        }
+
+        /// A walk that reads the entry's cached evaluation was made of reads
+        /// older than itself, so it is dated by when those were last
+        /// confirmed: an event since is one the walk's checks count, and a
+        /// generation that confirms them again makes them as new.
+        #[test]
+        fn a_walk_is_dated_by_when_the_entry_it_reads_was_confirmed() {
+            let tmp = TempDir::new().unwrap();
+            let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            let a = root.join("A/A.fsproj");
+            write_file(&a, "<Project />");
+            let mut ws = Workspace::default();
+            let walked = |ws: &Workspace| {
+                let evaluated = ws.evaluated.get();
+                let reads = ws.reads_begin();
+                ws.project_graph(&a, &reads);
+                assert_eq!(ws.evaluated.get(), evaluated, "precondition: read cached");
+                reads.finish().0.began()
+            };
+            ws.begin_generation(Nanos(i128::MAX / 2));
+            assert!(ws.project(&a).is_some());
+            let evaluated = ws.reads_begin().began();
+            ws.hint(&ws.watch_event(), [root.join("elsewhere").as_path()]);
+            assert_ne!(ws.reads_begin().began(), evaluated, "precondition");
+            assert_eq!(walked(&ws), evaluated, "the event hides the entry's reads");
+            ws.end_generation();
+            ws.begin_generation(Nanos(i128::MAX / 2 + 1));
+            assert!(ws.project(&a).is_some());
+            assert_eq!(walked(&ws), ws.reads_begin().began(), "confirmed again");
         }
 
         /// A rewrite of a file inside an SDK version is not looked for: the

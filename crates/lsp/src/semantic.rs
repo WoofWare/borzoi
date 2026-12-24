@@ -32,6 +32,7 @@ use borzoi_sema::{
 };
 
 use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
+use crate::dated_reads::{DatedObserver, DatedReads};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::tfm::split_platform;
 use crate::project_assets::{
@@ -955,17 +956,16 @@ impl SemanticState {
         {
             return image.clone();
         }
-        let began = workspace.reads_begin();
-        let observer = Observer::new();
-        let Ok(bytes) = msbuild_observed::read_stamped(&observer, dll) else {
+        let reads = workspace.reads_begin();
+        let Ok(bytes) = msbuild_observed::read_stamped(reads.observer(), dll) else {
             self.pdb_images.remove(dll);
             return None;
         };
-        let image = compute(&bytes, &observer);
-        let (reads, _) = observer.finish();
+        let image = compute(&bytes, reads.observer());
+        let (reads, _) = reads.finish();
         self.pdb_images.insert(
             dll.to_path_buf(),
-            (workspace.cache_checks(&reads, began), image.clone()),
+            (workspace.cache_checks(&reads), image.clone()),
         );
         image
     }
@@ -1056,7 +1056,7 @@ impl SemanticState {
         never_superseded(self.cached_assembly_env(
             project,
             dotnet_root,
-            ReadSet::default(),
+            None,
             target_framework,
             workspace,
             self.restore_env(workspace),
@@ -1099,7 +1099,7 @@ impl SemanticState {
             dotnet_root,
             target_framework,
             workspace,
-            &Observer::new(),
+            &workspace.reads_begin(),
         )
         .dlls
     }
@@ -1112,7 +1112,7 @@ impl SemanticState {
         dotnet_root: Option<&Path>,
         target_framework: &ServedTfm,
         workspace: &Workspace,
-        observer: &Observer,
+        observer: &DatedObserver,
     ) -> ReferenceSet {
         // Observability / differential surface: it diffs against MSBuild's
         // `ReferencePath` on *restored* projects, so it reads the assets file
@@ -1145,15 +1145,16 @@ impl SemanticState {
         target_framework: &ServedTfm,
         workspace: &Workspace,
         restore_env: Option<&SdkDiscoveryEnv>,
-        observer: &Observer,
+        observer: &DatedObserver,
     ) -> ReferenceSet {
         let _span =
             tracing::info_span!("resolve_references", project = %project.display()).entered();
         self.env_resolutions += 1;
-        let recovered_ref_tfms = env_ref_tfms(project, target_framework.as_deref(), observer);
+        let recovered_ref_tfms =
+            env_ref_tfms(project, target_framework.as_deref(), observer.observer());
         let graph =
             workspace.project_graph_with_producer_tfms(project, &recovered_ref_tfms, observer);
-        let ref_targets = graph_ref_targets(&graph, project, observer);
+        let ref_targets = graph_ref_targets(&graph, project, observer.observer());
         // Borrow `sidecar` (mut) as a disjoint field — it drives any C#
         // `.csproj` references this project has, lazily spawning on first
         // need, when the host opted into them.
@@ -1169,7 +1170,7 @@ impl SemanticState {
             &ref_targets,
             &recovered_ref_tfms,
             restore_env,
-            observer,
+            observer.observer(),
         )
     }
 
@@ -1184,7 +1185,7 @@ impl SemanticState {
         target_framework: &ServedTfm,
         workspace: &Workspace,
     ) -> (Vec<PathBuf>, EnvReads) {
-        let observer = Observer::new();
+        let observer = workspace.reads_begin();
         let set = self.reference_set_for_project(
             project,
             dotnet_root,
@@ -1193,7 +1194,7 @@ impl SemanticState {
             &observer,
         );
         let reads = EnvReads {
-            reads: observer.finish().0,
+            reads: observer.finish().0.into_reads(),
             unrecorded: set.unrecorded,
         };
         (set.dlls, reads)
@@ -1225,7 +1226,7 @@ impl SemanticState {
         let (cached, retryable) = never_superseded(self.cached_assembly_env(
             project,
             dotnet_root,
-            ReadSet::default(),
+            None,
             target_framework,
             workspace,
             restore_env,
@@ -1249,7 +1250,7 @@ impl SemanticState {
         let (cached, _) = never_superseded(self.cached_assembly_env(
             project,
             dotnet_root,
-            ReadSet::default(),
+            None,
             target_framework,
             workspace,
             restore_env,
@@ -1272,7 +1273,7 @@ impl SemanticState {
         let (cached, retryable) = never_superseded(self.cached_assembly_env(
             project,
             dotnet_root,
-            ReadSet::default(),
+            None,
             target_framework,
             workspace,
             restore_env,
@@ -1297,7 +1298,7 @@ impl SemanticState {
         let (cached, _) = never_superseded(self.cached_assembly_env(
             project,
             dotnet_root,
-            ReadSet::default(),
+            None,
             target_framework,
             workspace,
             restore_env,
@@ -1335,7 +1336,7 @@ impl SemanticState {
         &mut self,
         project: &Path,
         dotnet_root: Option<&Path>,
-        root_reads: ReadSet,
+        root_reads: Option<DatedReads>,
         target_framework: &ServedTfm,
         workspace: &Workspace,
         restore_env: Option<&SdkDiscoveryEnv>,
@@ -1371,12 +1372,13 @@ impl SemanticState {
         // `root_reads`, what choosing the root read (a probe for a project
         // that records no SDK root). A cached fold's fast path never computes
         // the key again, so the resolution's confirmation is what notices it
-        // would move.
-        let resolving = Observer::new();
+        // would move. A package the resolution reads is trusted as installed
+        // only if it was complete before the first of these reads.
+        let resolving = workspace.reads_begin();
         let key = (
             id.clone(),
             dotnet_root.map(|root| {
-                msbuild_observed::canonicalize(&resolving, root)
+                msbuild_observed::canonicalize(resolving.observer(), root)
                     .unwrap_or_else(|_| root.to_path_buf())
             }),
             target_framework.clone(),
@@ -1385,9 +1387,6 @@ impl SemanticState {
         if let EnvLookup::Served(cached) = lookup {
             return Ok((cached, false));
         }
-        // A package the resolution reads is trusted as installed only if it
-        // was complete before the resolution began.
-        let began = workspace.reads_begin();
         let refs = self.resolve_references(
             project,
             dotnet_root,
@@ -1397,7 +1396,7 @@ impl SemanticState {
             &resolving,
         );
         let (resolution_reads, counts) = resolving.finish();
-        let resolution_reads = resolution_reads.union(root_reads);
+        let resolution_reads = with_root_reads(resolution_reads, root_reads);
         if matches!(lookup, EnvLookup::ResolutionMoved)
             && let Some(kept) = self.keep_if_resolved_alike(
                 &key,
@@ -1405,7 +1404,6 @@ impl SemanticState {
                 &refs,
                 resolution_reads.clone(),
                 counts,
-                began,
                 workspace,
             )
         {
@@ -1415,33 +1413,26 @@ impl SemanticState {
         // stops here resolves again; an entry the comparison found moved is
         // already dropped.
         watch.check()?;
-        Ok(self.build_and_cache(
-            key,
-            dotnet_root,
-            &refs,
-            resolution_reads,
-            counts,
-            began,
-            workspace,
-        ))
+        Ok(self.build_and_cache(key, dotnet_root, &refs, resolution_reads, counts, workspace))
     }
 
     /// Build the env `refs` describe (resolved under `key`, reading
-    /// `resolution_reads`, since `began`), and cache it under `key` unless a
-    /// transient C# sidecar failure makes it retryable.
+    /// `resolution_reads`), and cache it under `key` unless a transient C#
+    /// sidecar failure makes it retryable. What building it reads is dated
+    /// with the resolution's reads.
     #[allow(clippy::too_many_arguments)]
     fn build_and_cache(
         &mut self,
         key: (ProjectId, Option<PathBuf>, ServedTfm),
         dotnet_root: Option<&Path>,
         refs: &ReferenceSet,
-        resolution_reads: ReadSet,
+        resolution_reads: DatedReads,
         counts: msbuild_observed::ReadCounts,
-        began: crate::workspace::ReadsBegan,
         workspace: &Workspace,
     ) -> (CachedAssemblyEnv, bool) {
         let id = key.0.clone();
         let project = id.as_path();
+        let began = resolution_reads.began();
         #[cfg(test)]
         build_points::at(build_points::BuildPoint::Resolved);
         let installed = workspace.installed_dlls(
@@ -1457,7 +1448,7 @@ impl SemanticState {
             EnvInputs::of(refs).dlls(),
             began,
         );
-        let contents = Observer::new();
+        let contents = began.observer();
         let cache = DllCache::Installed {
             cache: &self.assembly_cache,
             installed: installed.dlls(),
@@ -1469,7 +1460,10 @@ impl SemanticState {
         build_points::at(build_points::BuildPoint::ContentsRead);
         let (contents_reads, contents_counts) = contents.finish();
         let reads = EnvReads {
-            reads: resolution_reads.clone().union(contents_reads.clone()),
+            reads: resolution_reads
+                .clone()
+                .union(contents_reads.clone())
+                .into_reads(),
             unrecorded: refs.unrecorded.clone(),
         };
         crate::observed::report_env_resolution(counts + contents_counts, &reads);
@@ -1496,19 +1490,13 @@ impl SemanticState {
                 "not caching assembly env after a transient C# sidecar failure; will retry on next request"
             );
         } else {
-            let resolution = workspace.env_checks(
-                &id,
-                dotnet_root,
-                &refs.package_folders,
-                &resolution_reads,
-                began,
-            );
+            let resolution =
+                workspace.env_checks(&id, dotnet_root, &refs.package_folders, &resolution_reads);
             let contents = workspace.contents_checks(
                 &id,
                 dotnet_root,
                 &refs.package_folders,
                 &contents_reads,
-                began,
                 &installed,
                 &packages,
                 &through,
@@ -1520,7 +1508,7 @@ impl SemanticState {
                     inputs: EnvInputs::of(refs),
                     resolution,
                     contents,
-                    contents_reads,
+                    contents_reads: contents_reads.into_reads(),
                     // Read in this generation, so confirmed for it, as of
                     // the events that had arrived when its reads began.
                     confirmed_in: workspace.generation(),
@@ -1545,9 +1533,8 @@ impl SemanticState {
         key: &(ProjectId, Option<PathBuf>, ServedTfm),
         dotnet_root: Option<&Path>,
         refs: &ReferenceSet,
-        reads: ReadSet,
+        reads: DatedReads,
         counts: msbuild_observed::ReadCounts,
-        began: crate::workspace::ReadsBegan,
         workspace: &Workspace,
     ) -> Option<CachedAssemblyEnv> {
         let _span =
@@ -1563,17 +1550,17 @@ impl SemanticState {
             self.drop_env(&env);
             return None;
         }
-        entry.resolution =
-            workspace.env_checks(&key.0, dotnet_root, &refs.package_folders, &reads, began);
+        entry.resolution = workspace.env_checks(&key.0, dotnet_root, &refs.package_folders, &reads);
+        let began = reads.began();
         let reads = EnvReads {
-            reads: reads.union(entry.contents_reads.clone()),
+            reads: reads.into_reads().union(entry.contents_reads.clone()),
             unrecorded: refs.unrecorded.clone(),
         };
         crate::observed::report_env_resolution(counts, &reads);
         entry.cached.reads = Arc::new(reads);
         if workspace.generation().is_some() {
             entry.confirmed_in = workspace.generation();
-            entry.confirmed_at = workspace.epoch();
+            entry.confirmed_at = began.epoch();
         }
         self.envs_resolved_again += 1;
         Some(entry.cached.clone())
@@ -1663,11 +1650,11 @@ impl SemanticState {
                     let (dotnet_root, root_reads) =
                         workspace.dotnet_root_and_reads_for_project(project);
                     let target_framework = workspace.served_tfm_for_project(project);
-                    let resolving = Observer::new();
+                    let resolving = workspace.reads_begin();
                     let chosen = (
                         key.0.clone(),
                         dotnet_root.as_deref().map(|root| {
-                            msbuild_observed::canonicalize(&resolving, root)
+                            msbuild_observed::canonicalize(resolving.observer(), root)
                                 .unwrap_or_else(|_| root.to_path_buf())
                         }),
                         target_framework.clone(),
@@ -1681,7 +1668,6 @@ impl SemanticState {
                         watch.check()?;
                         let workspace: &Workspace = workspace;
                         let restore_env = self.restore_env(workspace);
-                        let began = workspace.reads_begin();
                         let refs = self.resolve_references(
                             key.0.as_path(),
                             dotnet_root.as_deref(),
@@ -1691,7 +1677,7 @@ impl SemanticState {
                             &resolving,
                         );
                         let (reads, counts) = resolving.finish();
-                        let reads = reads.union(root_reads);
+                        let reads = with_root_reads(reads, root_reads);
                         let kept = self
                             .keep_if_resolved_alike(
                                 &key,
@@ -1699,7 +1685,6 @@ impl SemanticState {
                                 &refs,
                                 reads.clone(),
                                 counts,
-                                began,
                                 workspace,
                             )
                             .is_some();
@@ -1723,7 +1708,6 @@ impl SemanticState {
                                 &refs,
                                 reads,
                                 counts,
-                                began,
                                 workspace,
                             );
                             replaced = Some((rebuilt, retryable));
@@ -3368,7 +3352,7 @@ fn build_assembly_env(
     refs: &ReferenceSet,
     cache: DllCache<'_>,
     packages: &PackageDirs,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> (
     AssemblyEnv,
     Option<ReferenceShortfall>,
@@ -3512,7 +3496,7 @@ fn build_env(
     inputs: &EnvInputs,
     cache: DllCache<'_>,
     packages: &PackageDirs,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> (
     AssemblyEnv,
     Option<ReferenceShortfall>,
@@ -4804,6 +4788,15 @@ fn unified_reference_keep_mask(identities: &[Option<AssemblyIdentity>]) -> Vec<b
         .collect()
 }
 
+/// What resolving an env's references read, with what choosing its dotnet
+/// root read, if choosing it read anything.
+fn with_root_reads(resolution: DatedReads, root: Option<DatedReads>) -> DatedReads {
+    match root {
+        Some(root) => resolution.union(root),
+        None => resolution,
+    }
+}
+
 /// Fold the resolved reference DLLs into an [`AssemblyEnv`] **per DLL**: each
 /// is read, parsed, and enumerated independently, and a DLL that fails (or
 /// panics the reader) is skipped while the rest are retained. This is the D5
@@ -4833,7 +4826,7 @@ fn unified_reference_keep_mask(identities: &[Option<AssemblyIdentity>]) -> Vec<b
 pub fn build_env_from_dll_paths<'a>(
     dlls: impl Iterator<Item = &'a Path>,
     cache: DllCache<'_>,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> (AssemblyEnv, Vec<PathBuf>) {
     let (env, kept, _) = build_env_through(dlls, cache, &PackageDirs::default(), observer);
     (env, kept)
@@ -4846,7 +4839,7 @@ fn build_env_through<'a>(
     dlls: impl Iterator<Item = &'a Path>,
     cache: DllCache<'_>,
     packages: &PackageDirs,
-    observer: &Observer,
+    observer: &DatedObserver,
 ) -> (AssemblyEnv, Vec<PathBuf>, ReadThrough) {
     let mut through = ReadThrough::default();
     let paths: Vec<&Path> = dlls.collect();
@@ -4868,7 +4861,10 @@ fn build_env_through<'a>(
                 build_points::at(build_points::BuildPoint::BeforeRead(i, p));
                 let _span =
                     tracing::info_span!("enumerate_dll_type_defs", dll = %p.display()).entered();
-                (i, referenced_type_defs(cache, &mut reader, p, observer))
+                (
+                    i,
+                    referenced_type_defs(cache, &mut reader, p, observer.observer()),
+                )
             })
             .collect();
         through = reader.finish();
@@ -4877,6 +4873,7 @@ fn build_env_through<'a>(
         let next = std::sync::atomic::AtomicUsize::new(0);
         let next = &next;
         let paths = &paths;
+        let began = observer.began();
         // Propagate the parent span into each worker thread so its per-DLL
         // spans nest under `build_env_from_dll_paths` in the trace instead of
         // showing up as unparented roots — `std::thread::scope` doesn't
@@ -4890,7 +4887,7 @@ fn build_env_through<'a>(
                         let _entered = parent.enter();
                         // An observer per worker: one is not shared across
                         // threads, so each joins its reads to the caller's.
-                        let local_observer = Observer::new();
+                        let local_observer = began.observer();
                         let mut reader = packages.reader();
                         let mut local = Vec::new();
                         loop {
@@ -4905,7 +4902,12 @@ fn build_env_through<'a>(
                             .entered();
                             local.push((
                                 i,
-                                referenced_type_defs(cache, &mut reader, path, &local_observer),
+                                referenced_type_defs(
+                                    cache,
+                                    &mut reader,
+                                    path,
+                                    local_observer.observer(),
+                                ),
                             ));
                         }
                         (local, local_observer.finish(), reader.finish())
@@ -5154,6 +5156,10 @@ fn installed_dll_type_defs(
     });
     match served {
         Some(Served::Cached { value, digest }) => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the stamp was taken above, through this observer"
+            )]
             msbuild_observed::record_cached_read(observer, path, stamp, digest);
             Ok(value)
         }
@@ -5710,7 +5716,7 @@ mod tests {
         let (_, kept) = build_env_from_dll_paths(
             [unreadable.as_path(), native.as_path()].into_iter(),
             DllCache::Unused,
-            &Unobserved::Harness.msbuild_observer(),
+            &Unobserved::Harness.dated_observer(),
         );
         assert!(
             kept.is_empty(),
@@ -8507,7 +8513,7 @@ mod tests {
                 &inputs,
                 DllCache::Unused,
                 &PackageDirs::default(),
-                &Unobserved::Harness.msbuild_observer(),
+                &Unobserved::Harness.dated_observer(),
             );
             assert_eq!(got, shortfall, "{inputs:?}");
             assert_eq!(
@@ -8529,6 +8535,57 @@ mod tests {
         }
     }
 
+    /// What choosing an env's dotnet root read is part of what the env
+    /// confirms, and was read before the resolution began: an event between
+    /// the two is one the env has not seen, whether it is built or, its
+    /// references resolving as before, kept.
+    #[test]
+    fn an_env_is_dated_by_the_reads_that_chose_its_root() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let project = tmp.path().join("App/App.fsproj");
+        std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+        let mut ws = Workspace::default();
+        let mut state = SemanticState::new();
+        for (at, text) in ["<Project />", "<Project><!-- rewritten --></Project>"]
+            .into_iter()
+            .enumerate()
+        {
+            std::fs::write(&project, text).unwrap();
+            ws.begin_generation(crate::vfs::Nanos(i128::MAX / 2 + at as i128));
+            let before = ws.epoch();
+            let (root, root_reads) = ws.dotnet_root_and_reads_for_project(&project);
+            assert!(
+                root_reads
+                    .as_ref()
+                    .is_some_and(|reads| !reads.reads().is_empty()),
+                "precondition: a project naming no SDK is probed for a root"
+            );
+            ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+            assert!(ws.epoch() > before, "precondition");
+            never_superseded(state.cached_assembly_env(
+                &project,
+                root.as_deref(),
+                root_reads,
+                &ServedTfm::NoneDeclared,
+                &ws,
+                None,
+                &Watch::unwatched(),
+            ));
+            assert_eq!(
+                (state.envs_built, state.envs_resolved_again),
+                (1, at as u64),
+                "precondition: built, then kept"
+            );
+            let confirmed_at: Vec<_> = state
+                .assembly_envs
+                .values()
+                .map(|entry| entry.confirmed_at)
+                .collect();
+            assert_eq!(confirmed_at, [before], "{text}");
+            ws.end_generation();
+        }
+    }
+
     /// #1190: a declined resolution's env holds none of the references the
     /// build has, any of which may declare anything, so it is incomplete for
     /// every cause, and says which. What the graph already knows is missing
@@ -8537,7 +8594,7 @@ mod tests {
     /// inexact contribution) and a node whose contribution is inexact.
     #[test]
     fn a_declined_resolution_is_incomplete_for_its_cause() {
-        let observer = Unobserved::Harness.msbuild_observer();
+        let observer = Unobserved::Harness.dated_observer();
         let reached_nothing = EnvInputs::of(&ReferenceSet {
             dlls: Vec::new(),
             edges: Vec::new(),
@@ -8688,7 +8745,7 @@ mod tests {
                 &EnvInputs::of(&set),
                 DllCache::Unused,
                 &PackageDirs::default(),
-                &Unobserved::Harness.msbuild_observer(),
+                &Unobserved::Harness.dated_observer(),
             );
             assert!(env.identities_incomplete(), "{why:?}");
             assert_eq!(
@@ -9259,7 +9316,7 @@ mod tests {
             dotnet_root,
             &served,
             &workspace,
-            &Unobserved::Harness.msbuild_observer(),
+            &Unobserved::Harness.dated_observer(),
         );
         assert_eq!(
             refs.edges,
@@ -9303,7 +9360,7 @@ mod tests {
             dotnet_root,
             &served,
             &workspace,
-            &Unobserved::Harness.msbuild_observer(),
+            &Unobserved::Harness.dated_observer(),
         );
         assert_eq!(
             refs.edges,
@@ -9992,7 +10049,7 @@ mod tests {
         let (env, _) = build_env_from_dll_paths(
             [native.as_path()].into_iter(),
             DllCache::Unused,
-            &Unobserved::Harness.msbuild_observer(),
+            &Unobserved::Harness.dated_observer(),
         );
         assert!(
             !env.identities_incomplete(),
@@ -10006,7 +10063,7 @@ mod tests {
         let (env, _) = build_env_from_dll_paths(
             [native.as_path(), unreadable.as_path()].into_iter(),
             DllCache::Unused,
-            &Unobserved::Harness.msbuild_observer(),
+            &Unobserved::Harness.dated_observer(),
         );
         assert!(
             env.identities_incomplete(),
