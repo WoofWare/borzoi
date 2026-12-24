@@ -295,7 +295,7 @@ fn the_crate_names_the_documents_schema_and_depth() {
     assert_eq!(
         borzoi_print_wire::SCHEMA,
         SCHEMA.digest,
-        "the grammar of docs/print-wire.md has changed: set `SCHEMA` in \
+        "the format in docs/print-wire.md has changed: set `SCHEMA` in \
          crates/print-wire/src/lib.rs to {:#018x}",
         SCHEMA.digest
     );
