@@ -23,6 +23,15 @@ module Recognizers =
     // split never fires.
     let (|Even|Odd|) (n: int) = if n % 2 = 0 then Even else Odd
 
+    // Shares its name with a case of `Unopened` below.
+    let (|Twin|) (k: int) (n: int) = k * n
+
+module Unopened =
+    // A case F# rejects any use of. Nothing opens this module.
+    type Old =
+        | [<System.Obsolete("not this one", true)>] Twin
+        | Current
+
 namespace Demo.ApResidue
 
 module Contested =

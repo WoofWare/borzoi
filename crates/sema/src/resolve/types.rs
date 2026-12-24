@@ -3960,27 +3960,19 @@ impl<'a> Resolver<'a> {
                         // the default recursion below.
                         //
                         // An **opened assembly** recognizer's tag shares the pattern
-                        // namespace with any same-named value: a `[<Literal>]` /
-                        // constant value there is a CONSTANT PATTERN FCS's latest-wins
-                        // puts in charge of the name (`case_reference` skips it as an
-                        // ordinary value and still returns the recognizer's shape). So
-                        // when the name has *any* same-named value binding in scope —
-                        // this open, a later open, a local `let`, an auto-open child —
-                        // decline the split (`Foo x` is FCS-illegal when the constant
-                        // pattern wins, so declining is sound; codex rounds 4c/5a).
-                        // Project recognizers (`opened_shape` absent) resolve through
-                        // the constructor namespace, whose **bare**-head scan defers a
-                        // maybe-literal contest itself
-                        // ([`ScopeEntry::maybe_constant_pattern`]); the *applied* head
-                        // resolved here is exempt from that contest — an applied
-                        // literal pattern is FS3191-illegal, so on a clean program the
-                        // case reading is the only legal one — hence this coarser
-                        // any-value guard stays scoped to `opened_shape`.
-                        // `lookup` keys on the *normalized* name (scope entries are
-                        // `id_text`-stripped), so a quoted head `` `Scale` `` must be
-                        // normalized too or the guard silently misses the shadow.
-                        let shadowed =
-                            opened_shape.is_some() && self.lookup(&id_text(single)).is_some();
+                        // namespace with a same-named `[<Literal>]` value: brought in
+                        // after it, the literal is a CONSTANT PATTERN that FCS's
+                        // latest-wins puts in charge of the name. The applied scan
+                        // passes over one ([`ScopeEntry::maybe_constant_pattern`]; an
+                        // applied literal pattern is FS3191-illegal), so ask the
+                        // bare-head scan, which defers there, and decline the split.
+                        // Nothing else of the name matters: a case or exception after
+                        // the tag is what the applied scan finds, and one before it,
+                        // or a plain value on either side, leaves the tag in charge.
+                        // Project recognizers (`opened_shape` absent) need no guard: on
+                        // a clean program the case reading is the only legal one.
+                        let shadowed = opened_shape.is_some()
+                            && self.case_reference(&id_text(single)).is_none();
                         if let Some(shape) =
                             opened_shape.or_else(|| self.resolution_active_pattern_shape(res))
                             && !shadowed
@@ -4010,9 +4002,11 @@ impl<'a> Resolver<'a> {
                     }
                     // A bare applied head the walk committed to nothing may
                     // still be, to FCS, a case or exception whose attributes it
-                    // rejects, abandoning the pattern under the head.
+                    // rejects, abandoning the pattern under the head. Not where the
+                    // head is a recogniser whose arguments were split.
                     if applied
                         && !undecided
+                        && !split_applied
                         && let [single] = segs.as_slice()
                         && self
                             .out
