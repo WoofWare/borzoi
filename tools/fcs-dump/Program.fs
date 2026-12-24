@@ -10263,6 +10263,29 @@ let private extensionMembersOf (checkResults: FSharpCheckFileResults) (target: s
         walk ns e
     rows.ToArray()
 
+/// The names FCS's completion lists at the end of `text`'s last line with an
+/// empty partial name: every name in scope there, as `DisplayName`s, each
+/// once. The list hides an entry a later one shadows, so it supplies names
+/// only; what a name binds is the `uses` op's to answer.
+let private namesInScopeAtEnd
+    (parseResults: FSharpParseFileResults)
+    (checkResults: FSharpCheckFileResults)
+    (text: string)
+    : string[] =
+    let lines = text.Split('\n')
+    let lineText = lines.[lines.Length - 1].TrimEnd('\r')
+
+    checkResults.GetDeclarationListSymbols(
+        Some parseResults,
+        lines.Length,
+        lineText,
+        FSharp.Compiler.EditorServices.PartialLongName.Empty lineText.Length
+    )
+    |> List.collect (List.map (fun u -> u.Symbol.DisplayName))
+    |> List.distinct
+    |> List.sort
+    |> List.toArray
+
 /// Resident, multi-projection single-file oracle: the amortised-startup engine
 /// behind `sema`'s per-case differential loops (`resolve_diff`, `infer_*_diff`,
 /// `attr_resolution_diff`, `overloads_oracle`, …). Each of those otherwise spawns
@@ -10399,6 +10422,9 @@ let private fileBatchCore () =
                 | "overloads" ->
                     let calls = collectOverloads (implFile ())
                     JsonSerializer.Serialize({| File = absolute; Calls = calls; Errors = errorLines () |}, compact)
+                | "names-in-scope" ->
+                    let names = namesInScopeAtEnd parseResults checkResults text
+                    JsonSerializer.Serialize({| Names = names; Errors = errorLines () |}, compact)
                 | "assembly-entities" ->
                     // Every entity each of `refs` declares, at every
                     // accessibility: FCS's view of the loaded assembly and an

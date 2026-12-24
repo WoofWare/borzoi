@@ -425,7 +425,7 @@ struct LinePosition {
 
 /// The errors in the `uses-project` answer `json`, each with the name of the
 /// file it is in and its 1-based line, and `None` for one in no file.
-fn errors(json: &str) -> Vec<(Option<(String, u64)>, String)> {
+pub(crate) fn errors(json: &str) -> Vec<(Option<(String, u64)>, String)> {
     let answer: ProjectErrors = serde_json::from_str(json).expect("uses-project JSON");
     let in_no_file = answer.diagnostics.into_iter().map(|d| (None, d));
     answer

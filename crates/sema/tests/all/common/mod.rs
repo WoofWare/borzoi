@@ -4005,6 +4005,8 @@ pub struct NormalisedProjectUse {
     pub full_name: Option<String>,
     /// FCS's symbol kind (`unioncase`, `member`, `type`, …), or `None`.
     pub kind: Option<String>,
+    /// How many type parameters the symbol has, for a type or a module.
+    pub generic_arity: Option<usize>,
     /// The declaring entity's path, outermost first, as `(compiled name,
     /// generic arity)` — the structural identity a rendered full name cannot
     /// carry (`FSharpOption`1` for `Option<_>.Some`). `None` when FCS reported
@@ -4123,6 +4125,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                         decl,
                         assembly: u.assembly,
                         full_name: u.full_name,
+                        generic_arity: u.generic_arity,
                         kind: u.kind,
                         declaring_path: u.declaring_path.map(|path| {
                             path.into_iter().map(|seg| (seg.name, seg.arity)).collect()
