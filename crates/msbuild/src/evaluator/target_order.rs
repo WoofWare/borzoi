@@ -6,21 +6,29 @@
 //! before then is handed none of them. MSBuild's order is found here by
 //! over-approximation. Down the chain `Build`, `CoreBuild`, `PrepareForBuild`,
 //! what may start before the last has finished is what stands before each link
-//! in its list, what hooks on to a link, and whatever those bring in: the
-//! targets they depend on, and the ones that run before or after them. If
+//! in its list, what hooks on to the last, and whatever those bring in: the
+//! targets they depend on or call, and the ones that run before or after them.
+//! (What runs before `Build` or `CoreBuild` runs after its list does.) If
 //! `CoreCompile` is among them, or something that cannot be read, a compile may
 //! come first. Conditions are not looked at, so a target that would be skipped
 //! counts as run, and every definition of a name counts, though MSBuild keeps
 //! the last. So does a compile that starts before `PrepareForBuild`, though the
 //! SDK's own depends on it and MSBuild refuses the cycle.
 //!
-//! A target outside the SDK may also call others (`CallTarget`, and `MSBuild`,
-//! whichever project it names), and set a property that a list reads. A call
-//! brings in what it names, and such a property counts as holding every value it
-//! may. The SDK's own targets are taken to do neither to any effect here.
+//! A list of targets is read only where it is made of plain names
+//! ([`is_plain`]) and of `$(Property)`s that stand for them: a property that is
+//! not one of MSBuild's own, whose value may turn on the file or on the task
+//! before, and that the walk vouches for. A property that a target writes, the
+//! SDK's targets included, counts as holding every value it may. Any other
+//! spelling is not read, nor is any list at all where a target's name is not
+//! plain.
 //!
-//! The build is of the target `Build`, as `dotnet build` runs it. A task that
-//! runs targets by other means (`Exec` of a `dotnet build`) is not seen.
+//! The `MSBuild` tasks of the SDK's own targets are taken to build other
+//! projects. The build is of the target `Build`, as `dotnet build` runs it. A
+//! task that runs targets by other means (`Exec` of a `dotnet build`, or a task
+//! of a package's that asks the engine) is not seen.
+//!
+//! `target_order_diff` holds the answer to the order MSBuild runs targets in.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -31,9 +39,9 @@ use crate::ForeignDefinitions;
 use crate::document::attribute;
 
 /// The links from `Build` to the target the caller's runs after.
-const CHAIN: [&str; 3] = ["Build", "CoreBuild", "PrepareForBuild"];
+const CHAIN: [&str; 3] = ["build", "corebuild", "prepareforbuild"];
 
-const COMPILE: &str = "CoreCompile";
+const COMPILE: &str = "corecompile";
 
 /// What one `<Target>` says of when it runs, as written.
 #[derive(Clone, Debug)]
@@ -43,12 +51,20 @@ struct Schedule {
     before: Option<String>,
     after: Option<String>,
     depends: Option<String>,
-    /// The targets each task in it that runs targets names, or `None` for one
-    /// that names none, which runs a project's default ones.
-    calls: Vec<Option<String>>,
+    calls: Vec<Call>,
     /// The properties it writes, lowercase, each with the text written, or
     /// `None` where a task gives it or the text cannot be read.
     writes: Vec<(String, Option<String>)>,
+}
+
+/// An element of a target that runs others.
+#[derive(Clone, Debug)]
+struct Call {
+    /// The list it names, or `None` where that is not one this reads: an
+    /// `MSBuild` task that names none builds a project's default targets.
+    targets: Option<String>,
+    /// Whether it is an `MSBuild` task, which names the projects too.
+    of_projects: bool,
 }
 
 /// The targets the walk met, in order.
@@ -62,27 +78,37 @@ pub(super) struct TargetOrder {
 /// A list of targets is not one this reads.
 struct Unread;
 
+/// Whether `name` is a target's name that reads as itself wherever it is
+/// written, and that no other spelling but its case stands for.
+fn is_plain(name: &str) -> bool {
+    name.bytes()
+        .all(|byte| byte == b' ' || (byte.is_ascii_graphic() && !b"%$@;*".contains(&byte)))
+}
+
+/// The names in `list`, lowercase and in order.
+fn split(list: &str) -> Result<Vec<String>, Unread> {
+    list.split(';')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            is_plain(name)
+                .then(|| name.to_ascii_lowercase())
+                .ok_or(Unread)
+        })
+        .collect()
+}
+
 impl TargetOrder {
     pub(super) fn record(&mut self, name: &str, node: Node<'_, '_>) {
         let list = |name: &str| attribute(node, name).map(|list| list.into_owned());
+        let elements = || node.descendants().filter(Node::is_element);
         self.targets.push(Schedule {
             name: name.trim().to_ascii_lowercase(),
             before: list("BeforeTargets"),
             after: list("AfterTargets"),
             depends: list("DependsOnTargets"),
-            calls: node
-                .descendants()
-                .filter(|task| {
-                    let task = task.tag_name().name();
-                    task.eq_ignore_ascii_case("CallTarget") || task.eq_ignore_ascii_case("MSBuild")
-                })
-                .map(|task| attribute(task, "Targets").map(|list| list.into_owned()))
-                .collect(),
-            writes: node
-                .descendants()
-                .filter(Node::is_element)
-                .filter_map(written)
-                .collect(),
+            calls: elements().filter_map(call).collect(),
+            writes: elements().filter_map(written).collect(),
         });
     }
 
@@ -109,78 +135,110 @@ impl TargetOrder {
         outside: [&ForeignDefinitions; 2],
         reads: &PropertyReads,
     ) -> Result<bool, Unread> {
-        let foreign = |name: &str| outside.iter().any(|of| of.defines_target(name));
-        let mut writes: Writes<'_> = HashMap::new();
-        for target in self.targets.iter().filter(|target| foreign(&target.name)) {
-            for (property, text) in &target.writes {
-                writes.entry(property).or_default().push(text.as_deref());
-            }
+        if !self.targets.iter().all(|target| is_plain(&target.name)) {
+            return Err(Unread);
         }
+        let mut writes: Writes<'_> = HashMap::new();
+        for (property, text) in self.targets.iter().flat_map(|target| &target.writes) {
+            writes.entry(property).or_default().push(text.as_deref());
+        }
+        let evaluated = Lists {
+            reads,
+            writes: HashMap::new(),
+        };
         let lists = Lists { reads, writes };
-        let list = |raw: &Option<String>| lists.may_name(raw.as_deref().unwrap_or_default());
-        // What hooks on to each target, and whether it runs before it.
+        // What hooks on to each target, and whether it runs before it. MSBuild
+        // reads these before a target runs.
         let mut hooks: HashMap<String, Vec<(&str, bool)>> = HashMap::new();
         for hook in &self.targets {
             for (to, before) in [(&hook.before, true), (&hook.after, false)] {
-                for to in list(to)? {
+                for to in evaluated.names(to.as_deref().unwrap_or_default())? {
                     hooks.entry(to).or_default().push((&hook.name, before));
                 }
             }
         }
-        let hooked = |to: &str| hooks.get(to).into_iter().flatten().copied();
         let target = target.to_ascii_lowercase();
-        let last = CHAIN[CHAIN.len() - 1].to_ascii_lowercase();
         // The last link starts before `target` does, with all it brings in.
-        // What runs after another link runs after the whole chain.
-        let mut pending: Vec<String> = vec![last];
-        for link in CHAIN {
-            let before = hooked(&link.to_ascii_lowercase())
-                .filter(|(_, before)| *before)
-                .map(|(name, _)| name.to_string())
-                .collect::<Vec<_>>();
-            pending.extend(before);
-        }
+        let mut pending: Vec<String> = vec![CHAIN[CHAIN.len() - 1].to_string()];
         // What each link's list holds before the next link.
         for (link, next) in CHAIN.iter().zip(&CHAIN[1..]) {
             let link = self
                 .targets
                 .iter()
                 .rev()
-                .find(|found| found.name.eq_ignore_ascii_case(link))
+                .find(|found| found.name == *link)
                 .ok_or(Unread)?;
             let depends = lists.names(link.depends.as_deref().unwrap_or_default())?;
-            let at = depends
-                .iter()
-                .position(|name| name.eq_ignore_ascii_case(next))
-                .ok_or(Unread)?;
+            let at = depends.iter().position(|name| name == next).ok_or(Unread)?;
             pending.extend(depends.into_iter().take(at));
         }
+        // MSBuild reads these as it meets each document, with the values
+        // properties have by then.
         for initial in &self.initial {
-            pending.extend(lists.may_name(initial)?);
+            pending.extend(split(initial)?);
         }
 
+        let foreign = |name: &str| outside.iter().any(|of| of.defines_target(name));
         let mut started: BTreeSet<String> = BTreeSet::new();
         while let Some(name) = pending.pop() {
-            if name.eq_ignore_ascii_case(COMPILE) {
+            if name == COMPILE {
                 return Ok(true);
             }
             if !started.insert(name.clone()) {
                 continue;
             }
             for definition in self.targets.iter().filter(|found| found.name == name) {
-                for call in definition.calls.iter().filter(|_| foreign(&name)) {
-                    pending.extend(lists.may_name(call.as_deref().ok_or(Unread)?)?);
+                for call in &definition.calls {
+                    if call.of_projects && !foreign(&name) {
+                        continue;
+                    }
+                    pending.extend(lists.may_name(call.targets.as_deref().ok_or(Unread)?)?);
                 }
-                pending.extend(list(&definition.depends)?);
+                let depends = definition.depends.as_deref().unwrap_or_default();
+                pending.extend(lists.may_name(depends)?);
             }
             // What runs after `target` is after it.
             pending.extend(
-                hooked(&name)
+                hooks
+                    .get(&name)
+                    .into_iter()
+                    .flatten()
                     .filter(|(_, before)| *before || name != target)
                     .map(|(hook, _)| hook.to_string()),
             );
         }
         Ok(false)
+    }
+}
+
+/// What an element inside a target runs: `CallTarget` and `MSBuild`, under any
+/// namespace, as MSBuild finds a task by the end of its name, and `OnError`.
+fn call(node: Node<'_, '_>) -> Option<Call> {
+    let element = node.tag_name().name();
+    let task = element
+        .rsplit(['.', '+'])
+        .next()
+        .expect("a split has a first part");
+    let list = |name: &str| attribute(node, name).map(|list| list.into_owned());
+    if element.eq_ignore_ascii_case("OnError") {
+        Some(Call {
+            targets: list("ExecuteTargets"),
+            of_projects: false,
+        })
+    } else if task.eq_ignore_ascii_case("CallTarget") {
+        Some(Call {
+            targets: list("Targets"),
+            of_projects: false,
+        })
+    } else if task.eq_ignore_ascii_case("MSBuild") {
+        // A separator of its own may split a name.
+        let separated = list("TargetAndPropertyListSeparators").is_some();
+        Some(Call {
+            targets: list("Targets").filter(|_| !separated),
+            of_projects: true,
+        })
+    } else {
+        None
     }
 }
 
@@ -205,12 +263,10 @@ fn written(node: Node<'_, '_>) -> Option<(String, Option<String>)> {
     })
 }
 
-/// The texts targets outside the SDK write to each property.
+/// The texts targets write to each property.
 type Writes<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
 
-/// The reader of lists of targets: names, lowercase, each `$(Property)` in them
-/// standing for its value. Any other expression, and an escape, is not read, nor
-/// is a property the walk does not vouch for.
+/// The reader of lists of targets, as the module's docs state it.
 struct Lists<'a> {
     reads: &'a PropertyReads,
     writes: Writes<'a>,
@@ -233,41 +289,30 @@ impl Lists<'_> {
             rest = &rest[end + 1..];
         }
         list.push_str(rest);
-        if list.contains(['%', '@', '$']) {
-            return Err(Unread);
-        }
-        Ok(list
-            .split(';')
-            .map(|name| name.trim().to_ascii_lowercase())
-            .filter(|name| !name.is_empty())
-            .collect())
+        split(&list)
     }
 
     /// Every name `raw` may hold while a build runs. A property that is a whole
     /// entry of it may hold what the evaluation gave it, or what any target
-    /// outside the SDK writes.
+    /// writes.
     fn may_name(&self, raw: &str) -> Result<Vec<String>, Unread> {
         let mut names = Vec::new();
         let mut seen = HashSet::new();
         let mut pending = vec![raw.to_string()];
         while let Some(raw) = pending.pop() {
             for entry in raw.split(';').map(str::trim) {
-                let property = entry
+                let written = entry
                     .strip_prefix("$(")
                     .and_then(|entry| entry.strip_suffix(')'))
-                    .map(str::to_ascii_lowercase);
-                let Some(writes) = property
-                    .as_deref()
-                    .and_then(|property| self.writes.get(property))
-                else {
+                    .and_then(|name| self.writes.get_key_value(&*name.to_ascii_lowercase()));
+                let Some((property, writes)) = written else {
                     names.extend(self.names(entry)?);
                     continue;
                 };
-                let property = property.expect("a property that is written");
-                if !seen.insert(property.clone()) {
+                if !seen.insert(*property) {
                     continue;
                 }
-                pending.push(self.evaluated(&property)?);
+                pending.push(self.evaluated(property)?);
                 for text in writes {
                     pending.push(text.ok_or(Unread)?.to_string());
                 }
@@ -276,8 +321,9 @@ impl Lists<'_> {
         Ok(names)
     }
 
+    /// The value the evaluation gives `property`, lowercase.
     fn evaluated(&self, property: &str) -> Result<String, Unread> {
-        if !super::is_valid_name(property) {
+        if !super::is_valid_name(property) || property.starts_with("msbuild") {
             return Err(Unread);
         }
         match self.reads.read(property) {
@@ -359,8 +405,10 @@ mod tests {
             r#"<Target Name="T" AfterTargets="Added" DependsOnTargets="Compile" />"#,
             r#"<Target Name="T" AfterTargets="CoreCompile"><CallTarget Targets="Compile" /></Target>"#,
             // What it calls, or adds to a list, does not reach it.
-            r#"<Target Name="T" BeforeTargets="CoreBuild"><CallTarget Targets="U" /></Target>
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild"><CallTarget Targets="U" /></Target>
                <Target Name="U" />"#,
+            // A hook before a link runs after the link's list.
+            r#"<Target Name="T" BeforeTargets="Build;CoreBuild" DependsOnTargets="Compile" />"#,
             r#"<Target Name="T"><PropertyGroup><PrepareForBuildDependsOn>
                U;$(PrepareForBuildDependsOn)</PrepareForBuildDependsOn></PropertyGroup></Target>
                <Target Name="U"><MSBuild Projects="@(X)" Targets="V" /></Target>"#,
@@ -372,12 +420,12 @@ mod tests {
         for extra in [
             r#"<Target Name="T" BeforeTargets="PrepareForBuild" DependsOnTargets="Compile" />"#,
             r#"<Target Name="T" AfterTargets="prepareforbuild" DependsOnTargets="Compile" />"#,
-            r#"<Target Name="T" BeforeTargets="Build" DependsOnTargets="CoreCompile" />"#,
+            r#"<Target Name="T" BeforeTargets="BeforeBuild" DependsOnTargets="CoreCompile" />"#,
             r#"<Target Name="BeforeBuild" DependsOnTargets="U" />
                <Target Name="U" /><Target Name="T" AfterTargets="U" DependsOnTargets="Compile" />"#,
             r#"<Target Name="T" BeforeTargets="Helper" DependsOnTargets="Compile" />"#,
             r#"<Target Name="T" BeforeTargets="Added" DependsOnTargets="Compile" />"#,
-            r#"<Target Name="T" BeforeTargets="CoreBuild"><CallTarget Targets="U" /></Target>
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild"><CallTarget Targets="U" /></Target>
                <Target Name="U" DependsOnTargets="Compile" />"#,
             r#"<Target Name="T"><PropertyGroup><PrepareForBuildDependsOn>U
                </PrepareForBuildDependsOn></PropertyGroup></Target>
@@ -386,11 +434,11 @@ mod tests {
             r#"<Target Name="T"><Task><Output TaskParameter="P"
                PropertyName="PrepareForBuildDependsOn" /></Task></Target>"#,
             // What is not read may be any of these.
-            r#"<Target Name="T" BeforeTargets="CoreBuild"><MSBuild Projects="X" /></Target>"#,
-            r#"<Target Name="T" BeforeTargets="CoreBuild"><CallTarget Targets="@(X)" /></Target>"#,
-            r#"<Target Name="T" BeforeTargets="CoreBuild" DependsOnTargets="@(X)" />"#,
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild"><MSBuild Projects="X" /></Target>"#,
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild"><CallTarget Targets="@(X)" /></Target>"#,
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild" DependsOnTargets="@(X)" />"#,
             r#"<Target Name="T" BeforeTargets="$([System.String]::Copy('X'))" />"#,
-            r#"<Target Name="T" BeforeTargets="CoreBuild" DependsOnTargets="Compi%6ce" />"#,
+            r#"<Target Name="T" BeforeTargets="PrepareForBuild" DependsOnTargets="Compi%6ce" />"#,
             r#"<Target Name="T"><PropertyGroup><CoreBuildDependsOn>X</CoreBuildDependsOn>
                </PropertyGroup></Target>"#,
         ] {
@@ -401,7 +449,7 @@ mod tests {
     #[test]
     fn a_document_s_initial_targets_come_first() {
         let extra = r#"<Target Name="T" /><Target Name="U" DependsOnTargets="Compile" />"#;
-        for (initial, expected) in [("T", false), ("T;U", true), ("@(X)", true)] {
+        for (initial, expected) in [("T", false), ("T;U", true), ("$(X)", true)] {
             assert_eq!(
                 may_compile_after(extra, &[], initial),
                 expected,
