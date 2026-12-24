@@ -1099,6 +1099,10 @@ fn render_define_cause(cause: &DefineConstantsUncertaintyCause) -> String {
         DefineConstantsUncertaintyCauseKind::CompilerInputUndecided { name } => {
             format!("the compiler is handed `$({name})`, whose value I couldn't work out")
         }
+        DefineConstantsUncertaintyCauseKind::LineBreakInItem => {
+            "an item's text holds a line break, which fsc reads as the end of an argument"
+                .to_string()
+        }
         DefineConstantsUncertaintyCauseKind::OtherFlagsMayDefine => {
             "`OtherFlags` may define a symbol of its own, and I don't read compiler flags"
                 .to_string()

@@ -430,6 +430,13 @@ fn switch_cases() -> Vec<Case> {
 /// What the `Fsc` task adds of its own.
 fn fsc_task_cases() -> Vec<Case> {
     vec![
+        Case {
+            globals: &[("Nullable", "@(Flags)")],
+            ..ten(
+                "task: Nullable, an item list from the command line",
+                "<ItemGroup><Flags Include=\"enable\" /></ItemGroup>",
+            )
+        },
         ten("task: Nullable=enable", property!("Nullable", "enable")),
         ten("task: Nullable=Enable", property!("Nullable", "Enable")),
         ten("task: Nullable=disable", property!("Nullable", "disable")),
@@ -457,6 +464,14 @@ fn fsc_task_cases() -> Vec<Case> {
         ten(
             "task: OtherFlags /d:",
             property!("OtherFlags", "$(OtherFlags) /d:FLAGGED"),
+        ),
+        ten(
+            "task: an option after a line break in another argument",
+            property!("WarningLevel", "3%0A--define:FLAGGED"),
+        ),
+        ten(
+            "task: warnings over several lines",
+            property!("NoWarn", "$(NoWarn);\n  1182;\n  3390\n"),
         ),
         ten(
             "task: OtherFlags with no define",
@@ -491,6 +506,11 @@ fn user_target_cases() -> Vec<Case> {
              <Target Name=\"Mine\" BeforeTargets=\"CoreCompile\">\
              <CreateProperty Value=\"$(DefineConstants);TARGET\"><Output TaskParameter=\"Value\" \
              PropertyName=\"%(Named.Identity)\" /></CreateProperty></Target>",
+        ),
+        ten(
+            "target: turns DisableDiagnosticTracing on before PrepareForBuild",
+            "<Target Name=\"Mine\" BeforeTargets=\"PrepareForBuild\"><PropertyGroup>\
+             <DisableDiagnosticTracing>true</DisableDiagnosticTracing></PropertyGroup></Target>",
         ),
         ten(
             "target: sets Nullable before CoreCompile",

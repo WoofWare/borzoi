@@ -684,6 +684,9 @@ pub enum DefineConstantsUncertaintyCauseKind {
     /// A property the compiler's invocation reads, whose value the walk does
     /// not vouch for.
     CompilerInputUndecided { name: String },
+    /// An item of the project's holds a line break, which ends one of the
+    /// compiler's arguments where the item is handed to it.
+    LineBreakInItem,
     /// `OtherFlags`, handed to fsc as it is, may define a symbol.
     OtherFlagsMayDefine,
 }

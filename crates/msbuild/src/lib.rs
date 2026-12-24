@@ -1075,6 +1075,10 @@ pub struct ForeignDefinitions {
     /// (`@sub/../Args*.fs` matches `@sub/../Args.fs`), which the walk's
     /// resolved path does not.
     pub globbing: BTreeSet<PathBuf>,
+    /// The documents holding an item, in an `<ItemGroup>` or
+    /// `<ItemDefinitionGroup>`, with a line break written as an escape (`%0A`,
+    /// `%0D`) in it.
+    pub line_breaks_in_items: BTreeSet<PathBuf>,
 }
 
 /// Whether `text` may hold an expansion: `$(`, `@(` or `%(` once every
@@ -1246,14 +1250,19 @@ const GIT_VERSIONING_NAMES: [&str; 3] = [
 /// Whether `name` is one of [`GIT_VERSIONING_NAMES`], written by that package's
 /// files alone: those in a directory of its id, as NuGet lays a package out.
 fn computed_by_git_versioning(name: &str, files: &BTreeSet<PathBuf>) -> bool {
-    GIT_VERSIONING_NAMES.contains(&name)
-        && files.iter().all(|file| {
-            file.components().any(|component| {
-                component
-                    .as_os_str()
-                    .eq_ignore_ascii_case("nerdbank.gitversioning")
-            })
+    GIT_VERSIONING_NAMES.contains(&name) && in_git_versioning(files)
+}
+
+/// Whether every one of `files` lies in a directory named for
+/// Nerdbank.GitVersioning's package.
+fn in_git_versioning(files: &BTreeSet<PathBuf>) -> bool {
+    files.iter().all(|file| {
+        file.components().any(|component| {
+            component
+                .as_os_str()
+                .eq_ignore_ascii_case("nerdbank.gitversioning")
         })
+    })
 }
 
 /// Whether a recorded name may stand for a name other than its spelling: one
@@ -1296,8 +1305,28 @@ impl ForeignDefinitions {
     pub(crate) fn writes_compiler_input_at_build_time(&self, name: &str) -> bool {
         let name = name.to_ascii_lowercase();
         self.build_time_properties.iter().any(|(key, files)| {
-            *key == name || (computed_name(key) && !computed_by_git_versioning(key, files))
+            *key == name
+                || (computed_name(key)
+                    && !(computed_by_git_versioning(key, files)
+                        && self.only_git_versioning_makes_its_items()))
         })
+    }
+
+    /// Whether every document outside the SDK that may add to the item types
+    /// Nerdbank.GitVersioning takes its computed names from is its own.
+    fn only_git_versioning_makes_its_items(&self) -> bool {
+        self.items.iter().all(|(item, files)| {
+            let its_own = GIT_VERSIONING_NAMES
+                .iter()
+                .any(|name| *name == format!("%({item}.identity)"));
+            !(its_own || computed_name(item)) || in_git_versioning(files)
+        })
+    }
+
+    /// Whether a document outside the SDK writes an escaped line break in an
+    /// item: in its element, its metadata's text or an attribute of either.
+    pub(crate) fn items_hold_line_breaks(&self) -> bool {
+        !self.line_breaks_in_items.is_empty()
     }
 
     /// Whether a document outside the SDK writes property `name` from a target,
@@ -1428,6 +1457,18 @@ impl ForeignDefinitions {
                     || group.eq_ignore_ascii_case("ItemDefinitionGroup")
             })
         });
+        // Looked for by an element's place under its group, one or two levels
+        // up, so the pass stays linear however deep the document nests.
+        let breaks = |text: &str| {
+            let text = text.to_ascii_lowercase();
+            text.contains("%0a") || text.contains("%0d")
+        };
+        if (in_item_group || is_metadata)
+            && (node.attributes().any(|a| breaks(a.value()))
+                || joined_text(node).is_none_or(|text| breaks(&text)))
+        {
+            self.line_breaks_in_items.insert(file.to_path_buf());
+        }
         if is_metadata {
             self.item_metadata
                 .entry(tag.to_ascii_lowercase())

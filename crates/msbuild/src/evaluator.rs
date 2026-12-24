@@ -2693,6 +2693,8 @@ impl<'r> State<'r> {
                 core_compile.as_deref(),
                 &foreign_definitions,
                 &property_reads,
+                |name| lookup.get_unescaped_ignoring_trust(name),
+                &items,
             ) {
                 Ok(added) => {
                     for symbol in added {
