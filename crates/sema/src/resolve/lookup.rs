@@ -3649,6 +3649,24 @@ impl<'a> Resolver<'a> {
         self.case_classification(res)
     }
 
+    /// Why the latest in-scope binding of the dotted head `head` may be a
+    /// value or a constructor case, when an `open` left that undecided: the
+    /// name is an opened case that shares it with another surface of the open
+    /// ([`DeclineCause::OpenFoldCollision`]), or whose open also brings names
+    /// it cannot list ([`DeclineCause::OpenFoldResidue`]). Either may put a
+    /// value over the case. The other declined cases are known to be cases:
+    /// what is open about them is which case, or whether a use may name it.
+    fn head_case_or_value(&self, head: &str) -> Option<DeclineCause> {
+        let entry = self.lookup_entry(head)?;
+        entry.decline.filter(|cause| {
+            entry.opened_case
+                && matches!(
+                    cause,
+                    DeclineCause::OpenFoldCollision | DeclineCause::OpenFoldResidue
+                )
+        })
+    }
+
     /// Whether `res` names a constructor **case** — a union case, exception
     /// constructor, or active-pattern case — by its [`DefKind`]: `Some(true)` for a
     /// case, `Some(false)` for a definite non-case (an ordinary value / opened
@@ -3777,6 +3795,16 @@ impl<'a> Resolver<'a> {
             return;
         };
         let rooted = rooting == Rooting::Rooted;
+
+        // Whether the head is a value, whose member the path then names, or a
+        // case, which leaves it to a type or module of the name, is not known.
+        if !rooted
+            && !rest.is_empty()
+            && let Some(cause) = self.head_case_or_value(&id_text(first))
+        {
+            self.defer_with_cause(first.fcs_range(), segments, DeclineSite::pre_walk(cause));
+            return;
+        }
 
         // A qualified in-file enum case `Color.Red`. The qualifier `Color`
         // resolves **latest-wins across the value and type namespaces** (FCS): the

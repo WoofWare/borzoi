@@ -808,6 +808,15 @@ module EvictB =
 module Abbrev =
     let mhAbbrev () = 207
 
+// The NAMESPACE half of `Demo.NsFold.UnionBeneath`, whose module half lives in
+// the abbrev fixture: the other shapes' halves the other way round, so that
+// the reference order FCS folds them by puts a value over a case.
+namespace Demo.NsFold.UnionBeneath
+
+type BeneathShape =
+    | BeneathA
+    | BeneathB
+
 // The ASSEMBLY module halves of the project-half matrix
 // (`project_half_matrix.rs`): each `Demo.PjFold.<Shape>` FQN is also declared
 // as a namespace by a PROJECT file in the test, so `open Demo.PjFold.<Shape>`

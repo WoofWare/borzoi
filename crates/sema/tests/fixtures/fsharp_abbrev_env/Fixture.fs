@@ -276,6 +276,12 @@ namespace Demo.NsFold.Abbrev
 // A type abbreviation (erased from IL — pickle-only).
 type NsAbbrev = int
 
+namespace Demo.NsFold
+// The MODULE half of `Demo.NsFold.UnionBeneath` (its namespace half is the autoopen
+// fixture's). `BeneathA` collides with the union's case, and has members to dot into.
+module UnionBeneath =
+    let BeneathA = "value"
+
 namespace Demo.PjMix.NsOnly
 // The project-half matrix's REVERSE flavor: an assembly NAMESPACE half (no
 // assembly module half anywhere) whose module half is a PROJECT file's
