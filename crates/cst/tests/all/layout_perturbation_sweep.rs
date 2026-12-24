@@ -45,9 +45,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use borzoi_cst::language_version::LanguageVersion;
-use borzoi_cst::lexer::{Token, lex};
+use borzoi_cst::lexer::{TokenKind, lex};
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_cst::syntax::SyntaxKind;
+use borzoi_cst::tokens::{RawKind, lex_full_trivia_at};
 use borzoi_oracle_harness::panic_silence::take_silenced_panic;
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
@@ -230,20 +231,20 @@ const GAP_FILLS: [&str; 8] = [
     " (* c *) ",
 ];
 
-/// Every setting a damaged snippet is parsed at: both file kinds, at the ends
-/// of the version range and at F# 6, where the offside rules change between
-/// them.
+/// The versions a damaged snippet is parsed at: the ends of the range, and
+/// F# 6, where the offside rules change between them.
+const SNIPPET_VERSIONS: [LanguageVersion; 3] = [
+    LanguageVersion::MIN,
+    LanguageVersion::V6_0,
+    LanguageVersion::MAX,
+];
+
+/// Every setting a damaged snippet is parsed at: both file kinds, at each of
+/// [`SNIPPET_VERSIONS`].
 fn snippet_settings() -> impl Iterator<Item = (FileKind, LanguageVersion)> {
     [FileKind::Impl, FileKind::Sig]
         .into_iter()
-        .flat_map(|kind| {
-            [
-                LanguageVersion::MIN,
-                LanguageVersion::V6_0,
-                LanguageVersion::MAX,
-            ]
-            .map(|lang| (kind, lang))
-        })
+        .flat_map(|kind| SNIPPET_VERSIONS.map(|lang| (kind, lang)))
 }
 
 /// Whether `group` is the `[doc = "…"]` that a doc comment is lexed as.
@@ -301,15 +302,44 @@ fn snippets() -> Vec<String> {
     literals.into_iter().collect()
 }
 
-/// The start of every token of `src` past its first byte. Whitespace is not a
-/// token here: a gap filled before it differs from one filled after it only in
-/// what trails the line or leads the token.
-fn gaps(src: &str) -> Vec<usize> {
-    lex(src)
-        .filter(|(token, _)| !matches!(token, Ok(Token::Whitespace | Token::Newline)))
-        .map(|(_, span)| span.start)
-        .filter(|&start| start > 0)
-        .collect()
+/// The start of every token past the first byte that the parser reads `src` as
+/// at any of [`SNIPPET_VERSIONS`]: the tokens differ between them (F# 8 lexes
+/// `$$"""` anew), and a branch of an `#if` that is not taken holds none.
+/// Whitespace is not a token here: a gap filled before it differs from one
+/// filled after it only in what trails the line or leads the token.
+fn gaps(src: &str) -> BTreeSet<usize> {
+    let mut starts = BTreeSet::new();
+    for lang in SNIPPET_VERSIONS {
+        let tokens = lex_full_trivia_at(src, &HashSet::new(), lang).tokens;
+        starts.extend(
+            (0..tokens.len())
+                .filter(|&i| {
+                    !matches!(
+                        tokens.kind(i),
+                        RawKind::Lexed(TokenKind::Whitespace | TokenKind::Newline)
+                    )
+                })
+                .map(|i| tokens.span(i).start),
+        );
+    }
+    starts.remove(&0);
+    starts
+}
+
+#[test]
+fn the_gaps_are_the_ones_the_parser_sees() {
+    for (snippet, token) in [
+        // A fill below F# 8, and text of the string from it.
+        ("$$\"\"\"a{b}c\"\"\"\n", "b}"),
+        // The comment opens in a branch that is not taken.
+        ("#if A\n(* open\n#else\nlet y = 1\n#endif\n", "y ="),
+        ("let x =\n  1\n", "1"),
+    ] {
+        let start = snippet.find(token).expect("the snippet holds the token");
+        assert!(gaps(snippet).contains(&start), "{token:?} of {snippet:?}");
+    }
+    let no_gap_before = |byte| !gaps("a  b\n").contains(&byte);
+    assert!(no_gap_before(0) && no_gap_before(1) && no_gap_before(4));
 }
 
 #[test]
