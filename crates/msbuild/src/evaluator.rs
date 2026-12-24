@@ -550,6 +550,10 @@ fn item_full_path(path: &Path) -> PathBuf {
 ///     diagnostic matching the [`SdkResolveError`] variant (see
 ///     [`crate::SdkResolver`] for the mapping) and returns `None`.
 ///
+/// A resolver error or a locator-style resolution notes the SDK as unseen
+/// ([`State::unseen_root_sdk`]) for the [`walk_doc_body`] that follows, which
+/// treats an attribute with no resolver as unseen on its own.
+///
 /// Fall-back semantics let an unknown SDK degrade gracefully rather
 /// than producing a project with no imports at all: the real build
 /// would fail outright, but as a parser we'd rather still surface a
@@ -602,10 +606,12 @@ fn resolve_project_sdk(root: Node<'_, '_>, state: &mut State<'_>) -> Option<SdkP
                 },
                 root.range(),
             );
+            state.unseen_root_sdk = Some(sdk.to_string());
             None
         }
         Err(err) => {
             state.push(sdk_error_to_diagnostic(sdk, err), root.range());
+            state.unseen_root_sdk = Some(sdk.to_string());
             None
         }
     }
@@ -784,12 +790,14 @@ fn collect_local_overrides(root: Node<'_, '_>) -> HashSet<String> {
 /// per-file state is `current_file_dir`, which becomes the base for
 /// relative `<Import Project="...">` resolution.
 ///
-/// The `Sdk` attribute on the project root is handled by the callers
+/// The `Sdk` attribute on the project root is resolved by the callers
 /// ([`walk`] and [`walk_with_imports`]), not here — those know
-/// whether IO and an SDK resolver are available. `walk_doc_body` is
-/// also invoked on external files via [`walk_external_file`], and SDK
-/// props/targets stubs aren't expected to carry an `Sdk` attribute of
-/// their own.
+/// whether IO and an SDK resolver are available. Where the SDK went
+/// unseen ([`State::unseen_root_sdk`], or an attribute with no resolver to
+/// ask) this doubts every value bound by the end of the body, where the SDK's
+/// `Sdk.targets` runs, as it does for a top-level `<Sdk>` element.
+/// `walk_doc_body` is also invoked on external files via
+/// [`walk_external_file`].
 fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<'_>) {
     // The executor does not run `InitialTargets` yet; it declines a project
     // any of whose files names some.
@@ -808,9 +816,17 @@ fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     // not modelled, so degrade — as a pre-scan, before walking any child,
     // or a name the un-imported SDK chain defines would be read as
     // exactly-undefined by properties earlier in the document.
+    // An `Sdk` attribute the caller could not resolve, or one no resolver
+    // can (the pure walk has none), imports `Sdk.targets` after this body
+    // too, unseen.
+    let mut unseen_sdk = state.unseen_root_sdk.take().or_else(|| {
+        let sdk = attribute(root, "Sdk")?;
+        state.sdk_resolver.is_none().then(|| sdk.to_string())
+    });
     for child in root.children().filter(Node::is_element) {
         if child.tag_name().name() == "Sdk" {
             let sdk = attribute(child, "Name").unwrap_or_default().to_string();
+            unseen_sdk.get_or_insert_with(|| sdk.clone());
             state.push(
                 DiagnosticKind::UnsupportedConstruct {
                     element: format!("Sdk (Name={sdk:?})"),
@@ -825,6 +841,14 @@ fn walk_doc_body(root: Node<'_, '_>, current_file_dir: &Path, state: &mut State<
     }
     for child in root.children().filter(Node::is_element) {
         walk_top_level(child, current_file_dir, state);
+    }
+    // The unseen `Sdk.targets` runs after everything this document bound,
+    // and may rewrite any of it; the latch before the body marked only what
+    // was bound then.
+    if let Some(sdk) = unseen_sdk {
+        state.doubt_every_bound_value(OpacityCause::Unentered(
+            format!("the unseen Sdk.targets of SDK {sdk:?}").into(),
+        ));
     }
 }
 
@@ -1168,6 +1192,11 @@ struct State<'r> {
     /// same byte offset inside `Directory.Build.props` or `Sdk.props`
     /// is never accidentally matched.
     hoisted_sdk_imports: HashSet<Range<usize>>,
+    /// The root `Sdk` of the document about to be walked, where the walk could
+    /// not enter it: set by [`resolve_project_sdk`], taken by the
+    /// [`walk_doc_body`] that follows it, which doubts what the body bound
+    /// ([`Self::doubt_every_bound_value`]).
+    unseen_root_sdk: Option<String>,
     /// The two `Directory.Build.*` import points: what the walk discovered,
     /// reached and could not decide ([`directory_build`]).
     directory_build: directory_build::Bookkeeping,
@@ -1949,6 +1978,7 @@ impl<'r> State<'r> {
             glob_resolver,
             observer,
             hoisted_sdk_imports: HashSet::new(),
+            unseen_root_sdk: None,
             directory_build: directory_build::Bookkeeping::default(),
             enclosing_condition_stale: None,
             resolved_sdk_root: None,
@@ -2464,6 +2494,7 @@ impl<'r> State<'r> {
             glob_resolver: _,
             observer: _,
             hoisted_sdk_imports: _,
+            unseen_root_sdk: _,
             directory_build: _,
             enclosing_condition_stale: _,
             resolved_sdk_root,
@@ -3257,6 +3288,19 @@ impl<'r> State<'r> {
                 .map(|cause| UndefinedBecause::Opacity(cause.clone())),
         };
         UnpinnedRoot::undefined(name, because)
+    }
+
+    /// Mark each value bound now stale ([`Trust::stale`]), as
+    /// [`Self::latch_walk_opaque`] does, where content the walk already latched
+    /// opacity for runs a second time: an SDK's `Sdk.targets`, after the
+    /// document whose `Sdk.props` it could not enter either.
+    fn doubt_every_bound_value(&mut self, cause: OpacityCause) {
+        debug_assert!(
+            self.walk_opaque.is_some(),
+            "an SDK the walk did not enter latched opacity before the body"
+        );
+        self.lookup
+            .go_stale(&std::sync::Arc::new(cause), &self.reserved);
     }
 
     /// Latch [`Self::walk_opaque`], keeping the first cause.
