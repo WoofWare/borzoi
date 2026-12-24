@@ -1325,20 +1325,35 @@ pub fn record_cached_read(observer: &Observer, path: &Path, stamp: FileStamp, di
 /// stamp moves it, so the stamp never speaks for bytes the read did not
 /// see. A read that fails after the stamp is recorded with its failure.
 pub fn read_stamped(observer: &Observer, path: &Path) -> Result<Vec<u8>, Failure> {
-    read_stamped_digest(observer, path).map(|(bytes, _)| bytes)
+    read_stamped_whole(observer, path).map(|read| read.bytes)
 }
 
-/// [`read_stamped`], with the digest of the bytes it recorded.
-pub fn read_stamped_digest(observer: &Observer, path: &Path) -> Result<(Vec<u8>, u128), Failure> {
+/// A whole file read ([`read_stamped_whole`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WholeRead {
+    pub bytes: Vec<u8>,
+    /// The stamp the open file had before it was read, which the read recorded.
+    pub stamp: FileStamp,
+    /// The digest of `bytes`, which the read recorded.
+    pub digest: u128,
+}
+
+/// [`read_stamped`], with the stamp and the digest it recorded.
+pub fn read_stamped_whole(observer: &Observer, path: &Path) -> Result<WholeRead, Failure> {
     let (stamp, bytes) = stamped_bytes(path);
     let (recorded, digest) = recorded_stamp(path, stamp, bytes.as_deref());
+    let opened = recorded.as_ref().ok().map(|recorded| recorded.stamp);
     observer.record_open(path, Observation::Stamp(recorded));
     let bytes = bytes?;
     let digest = digest.expect("a whole-file read that succeeded records its bytes' digest");
-    Ok((bytes, digest))
+    Ok(WholeRead {
+        bytes,
+        stamp: opened.expect("a whole-file read that succeeded has a stamp"),
+        digest,
+    })
 }
 
-/// [`read_stamped_digest`] of the file at `path` that the caller has open as
+/// [`read_stamped_whole`] of the file at `path` that the caller has open as
 /// `file`, however it opened it, with the metadata `file` had once open, as
 /// [`open_regular`] gives them: what the read records is what a read of `path`
 /// that opened that file would, from its start wherever `file` stands. The
@@ -1557,7 +1572,9 @@ mod tests {
             let read = read_opened_digest(&observer, &path, (file, meta));
             let opened = (read, observer.finish().0);
             let observer = Observer::new();
-            let read = read_stamped_digest(&observer, &path).ok();
+            let read = read_stamped_whole(&observer, &path)
+                .ok()
+                .map(|read| (read.bytes, read.digest));
             assert_eq!(opened, (read, observer.finish().0), "{already} bytes read");
         }
     }
