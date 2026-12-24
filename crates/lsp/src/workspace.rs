@@ -965,6 +965,7 @@ fn answered(observation: &Observation) -> bool {
         Observation::Canonical(answer) => answer.is_ok(),
         Observation::Stamp(answer) => answer.is_ok(),
         Observation::Identity(answer) => answer.is_ok(),
+        Observation::Mode(answer) => answer.is_ok(),
         Observation::Hostfxr { .. } => false,
     }
 }

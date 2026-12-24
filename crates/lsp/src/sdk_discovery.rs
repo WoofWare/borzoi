@@ -67,16 +67,18 @@
 //! The pick may lie in another root than R, one a `global.json`'s `sdk.paths`
 //! lists, and R's launcher runs it all the same (#1664). But the host takes the
 //! runtime from the directory two levels above the SDK it resolves (#1295), not
-//! from R, and the processes a build starts in turn run from the install the SDK
-//! lies in. So such a pick is committed only where that install could run the SDK
-//! by itself (`runs_outside_the_host_install`): it has a `dotnet` of its own, a
-//! hostfxr, and the runtime version the SDK names in its
+//! from R, and the processes a restore starts in turn run from the install the
+//! SDK lies in. So such a pick is committed only where that install could run the
+//! SDK by itself (`runs_outside_the_host_install`): it has a `dotnet` of its own,
+//! a hostfxr, and the runtime version the SDK names in its
 //! `dotnet.runtimeconfig.json`, which is the one it ships with, beside none that
 //! the host might choose instead and not run. What `dotnet-install` lays out is
 //! such an install. Nor may the build environment set a variable that can put a
 //! build on another runtime. Where the install holds only a newer runtime, a
 //! build may run by rolling forward, and discovery declines. R's own runtime is
-//! not asked about: R is the install the user's own `dotnet` runs from.
+//! not asked about: R is the install the user's own `dotnet` runs from. The claim
+//! is about the restore the server starts, not about compiling, which it never
+//! does and for which SDK 8 needs a runtime of R's.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -1104,7 +1106,15 @@ impl SdkDiscovery {
             .host_root
             .as_deref()
             .ok_or("discovery named no install root whose hostfxr to ask")?;
-        let library = hostfxr_of(root, observer)?;
+        let fxr = root.join("host").join("fxr");
+        let entries = observed::read_dir(observer, &fxr)
+            .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
+        let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
+            .map_err(|why| format!("{}: {why}", fxr.display()))?;
+        let library = fxr.join(chosen).join(HOSTFXR_LIBRARY);
         let working_dir =
             observed::canonicalize(observer, &self.project_dir).map_err(|failure| {
                 format!("{} does not resolve: {failure}", self.project_dir.display())
@@ -1406,18 +1416,26 @@ const RUNTIME_VARIABLES: [&str; 5] = [
     "DOTNET_ROLL_FORWARD_TO_PRERELEASE",
 ];
 
-/// `Ok` where a build of the SDK `picked` that the host root's launcher, of
-/// `architecture`, starts runs throughout, none of [`RUNTIME_VARIABLES`] set;
-/// otherwise why that was not seen. `picked_in` is the root it was picked in,
-/// another install than the host's, by its real path.
+/// `Ok` where a restore that the host root's launcher, of `architecture`,
+/// starts runs the SDK `picked`, and every .NET process that restore starts in
+/// turn can start, none of [`RUNTIME_VARIABLES`] set; otherwise why that was not
+/// seen. `picked_in` is the root it was picked in, another install than the
+/// host's, by its real path.
 ///
-/// The host starts the SDK on a runtime of `picked_in`. The processes a build
-/// starts in turn (MSBuild's worker nodes, a static-graph restore) are started
-/// with the `dotnet` two levels above the SDK's own directory, on that install's
-/// runtimes. That install is `picked_in` but where a link leads from it to the
-/// SDK. So it must be able to run the SDK by itself: its `dotnet` runs from it
-/// ([`launcher_runs_from`]), beside a hostfxr; and both installs must hold a
-/// runtime for the SDK ([`holds_a_runtime`]).
+/// The host starts the SDK on a runtime of `picked_in`. The processes a restore
+/// starts in turn (MSBuild's worker nodes, a static-graph evaluation) are
+/// started with the `dotnet` two levels above the SDK's own directory, on that
+/// install's runtimes. That install is `picked_in` but where a link leads from
+/// it to the SDK. So it must be able to run the SDK by itself: its `dotnet` runs
+/// from it ([`launcher_runs_from`]) and may be executed ([`is_executable`]),
+/// beside a hostfxr ([`has_a_hostfxr`]); and both installs must hold a runtime
+/// for the SDK ([`holds_a_runtime`]). What is checked is what lies outside a
+/// version directory; what one holds is trusted (the install-content axiom).
+///
+/// Nothing is said of a compilation, which the server never starts: SDK 8 runs
+/// its compilers with the host root's `dotnet`, so where that root lacks a
+/// runtime for them `dotnet build` fails there, though a build started with the
+/// SDK's own `dotnet` reads the same files and succeeds.
 fn runs_outside_the_host_install(
     picked_in: &Path,
     picked: &Path,
@@ -1432,8 +1450,10 @@ fn runs_outside_the_host_install(
         .nth(2)
         .ok_or("the SDK lies in no .NET install")?;
     let lies_in = launcher_runs_from(lies_in, observer)?;
-    is_built_for(architecture, &lies_in.join(DOTNET_BIN), observer)?;
-    is_built_for(architecture, &hostfxr_of(&lies_in, observer)?, observer)?;
+    let launcher = lies_in.join(DOTNET_BIN);
+    is_built_for(architecture, &launcher, observer)?;
+    is_executable(&launcher, observer)?;
+    has_a_hostfxr(&lies_in, architecture, observer)?;
 
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
@@ -1550,20 +1570,56 @@ fn architecture_of(
         .map(|header| workloads::ProcessArchitecture::of_executable(&header))
 }
 
-/// The hostfxr library the launcher of `install` loads: the highest version's
-/// among `install/host/fxr`'s entries, whether or not it is there; or why none
-/// is chosen.
-fn hostfxr_of(install: &Path, observer: &Observer) -> Result<PathBuf, String> {
+/// `Ok` where whichever hostfxr the launcher of `install` chooses is of
+/// `architecture`; otherwise why that was not seen.
+///
+/// The launcher takes the highest version among the directories of
+/// `install/host/fxr`, by a reading of their names wider than
+/// [`choose_hostfxr`]'s, and fails where that one holds no library. So every
+/// directory there must hold one, and one of them must have a name both read as
+/// a version.
+fn has_a_hostfxr(
+    install: &Path,
+    architecture: workloads::ProcessArchitecture,
+    observer: &Observer,
+) -> Result<(), String> {
     use borzoi_msbuild::observed;
     let fxr = install.join("host").join("fxr");
-    let entries = observed::read_dir(observer, &fxr)
-        .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
-    let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
-        .map_err(|why| format!("{}: {why}", fxr.display()))?;
-    Ok(fxr.join(chosen).join(HOSTFXR_LIBRARY))
+    let listed = observed::read_dir(observer, &fxr)
+        .and_then(|entries| entries.into_iter().collect::<Result<Vec<_>, _>>())
+        .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?;
+    let mut directories = Vec::new();
+    for entry in &listed {
+        let dir = fxr.join(&entry.name);
+        match observed::kind(observer, &dir) {
+            Ok(observed::EntryKind::Dir) => {
+                is_built_for(architecture, &dir.join(HOSTFXR_LIBRARY), observer)?;
+                directories.push(entry.name.as_os_str());
+            }
+            Ok(_) => {}
+            Err(failure) => return Err(format!("{} cannot be read: {failure}", dir.display())),
+        }
+    }
+    choose_hostfxr(directories)
+        .map(|_| ())
+        .map_err(|why| format!("{}: {why}", fxr.display()))
+}
+
+/// `Ok` where this process, which has read the file at `path`, may execute it:
+/// where its owner, and everyone its mode lets read it, may. Otherwise why that
+/// was not seen.
+fn is_executable(path: &Path, observer: &Observer) -> Result<(), String> {
+    let mode = borzoi_msbuild::observed::mode(observer, path)
+        .map_err(|failure| format!("{} cannot be read: {failure}", path.display()))?;
+    let (may_read, may_execute) = (mode >> 2 & 0o111, mode & 0o111);
+    if may_execute & 0o100 != 0 && may_read & !may_execute == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not seen to be executable: its mode is {mode:o}",
+            path.display()
+        ))
+    }
 }
 
 /// The version of [`NETCORE_APP`] that `config`, an SDK's

@@ -1229,6 +1229,35 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     assert_eq!(confirmed, paths);
 }
 
+/// A file is seen to be executable by whoever has read it where everyone its
+/// mode lets read it, and its owner, may execute it.
+#[test]
+#[cfg(unix)]
+fn a_file_is_executable_where_all_its_readers_may_execute_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let file = tmp.path().join("dotnet");
+    fs::write(&file, "").unwrap();
+    for (mode, expected) in [
+        (0o755, true),
+        (0o555, true),
+        (0o700, true),
+        (0o711, true),
+        (0o750, true),
+        (0o644, false),
+        (0o744, false),
+        (0o754, false),
+        (0o655, false),
+        (0o000, false),
+    ] {
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        let seen = is_executable(&file, &Observer::new());
+        assert_eq!(seen.is_ok(), expected, "{mode:o}: {seen:?}");
+    }
+    fs::remove_file(&file).unwrap();
+    assert!(is_executable(&file, &Observer::new()).is_err());
+}
+
 /// The runtime a `dotnet.runtimeconfig.json` names: the one framework, where
 /// it is `Microsoft.NETCore.App` at a version that is one directory's name,
 /// and none for any other shape.

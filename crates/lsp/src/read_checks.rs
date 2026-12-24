@@ -199,6 +199,7 @@ pub fn a_fact(observation: &Observation) -> bool {
                     .is_ok_and(|recorded| recorded.read == StampedRead::Unreadable)
         }
         Observation::Identity(answer) => answered_or_absent(answer),
+        Observation::Mode(answer) => answered_or_absent(answer),
         Observation::Hostfxr { .. } => false,
     }
 }
@@ -1160,12 +1161,13 @@ impl<D: Probe> ReadChecks<D> {
                 self.resolution(path, true, false, generation)
             }
             Observation::LinkKind(_) => self.resolution(path, false, false, generation),
-            // A file's stamp, like its text, moves with no directory's
+            // A file's stamp and mode, like its text, move with no directory's
             // stamp moving; and a hostfxr answer is no file-system query
             // (and no fact, so it never reaches here).
             Observation::Text(_)
             | Observation::Stamp(_)
             | Observation::Identity(_)
+            | Observation::Mode(_)
             | Observation::Prefix { .. }
             | Observation::Hostfxr { .. } => None,
         }
@@ -1358,7 +1360,10 @@ impl<D: Probe> ReadChecks<D> {
         let mut counts = self.counts.get();
         match read.observation {
             Observation::Text(_) | Observation::Prefix { .. } => counts.opens += 1,
-            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Identity(_) => {
+            Observation::Kind(_)
+            | Observation::LinkKind(_)
+            | Observation::Identity(_)
+            | Observation::Mode(_) => {
                 counts.stats += 1;
             }
             Observation::Listing(_) => counts.listings += 1,

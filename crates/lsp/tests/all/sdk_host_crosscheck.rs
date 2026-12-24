@@ -179,7 +179,23 @@ enum Fxr {
     HigherWithout,
     /// No library at all: the devshell's is gone.
     None,
+    /// A higher version without the library, by a name only the muxer reads as a
+    /// version: `alt`'s only, as discovery passes over the host root's (#1436).
+    HigherMisspeltWithout,
+    /// A file of a higher version's name, which the muxer passes over: `alt`'s
+    /// only.
+    HigherFile,
 }
+
+/// What `alt/host/fxr` may hold.
+const ALT_FXRS: [Fxr; 6] = [
+    Fxr::One,
+    Fxr::HigherWithLibrary,
+    Fxr::HigherWithout,
+    Fxr::None,
+    Fxr::HigherMisspeltWithout,
+    Fxr::HigherFile,
+];
 
 const FXRS: [Fxr; 4] = [
     Fxr::One,
@@ -207,6 +223,8 @@ enum Launcher {
     Copy,
     /// A hard link to `other/dotnet`.
     HardLink,
+    /// The install's own, which nobody may execute: `alt`'s only.
+    NotExecutable,
     /// Nothing: no launcher, whose real path cannot be read.
     Absent,
     /// A directory, which runs nothing.
@@ -219,6 +237,20 @@ const LAUNCHERS: [Launcher; 7] = [
     Launcher::LinkRenamed,
     Launcher::Copy,
     Launcher::HardLink,
+    Launcher::Absent,
+    Launcher::Directory,
+];
+
+/// What `alt/dotnet` may be: any of [`LAUNCHERS`], or one nobody may execute.
+/// (Of the host root's, discovery takes the user's word: it is the `dotnet` they
+/// run.)
+const ALT_LAUNCHERS: [Launcher; 8] = [
+    Launcher::Own,
+    Launcher::LinkOut,
+    Launcher::LinkRenamed,
+    Launcher::Copy,
+    Launcher::HardLink,
+    Launcher::NotExecutable,
     Launcher::Absent,
     Launcher::Directory,
 ];
@@ -329,6 +361,8 @@ struct Layout {
     alt_runtime: AltRuntime,
     /// What every `alt/dotnet` is, as [`Self::launcher`] is the install's.
     alt_launcher: Launcher,
+    /// What every `alt/host/fxr` holds, as [`Self::fxr`] is the install's.
+    alt_fxr: Fxr,
 }
 
 /// The slot a perturbation changes, with its new value.
@@ -343,6 +377,7 @@ enum Change {
     Launcher(Launcher),
     AltRuntime(AltRuntime),
     AltLauncher(Launcher),
+    AltFxr(Fxr),
 }
 
 impl Change {
@@ -358,6 +393,7 @@ impl Change {
             Change::Launcher(_) => "launcher",
             Change::AltRuntime(_) => "alt runtime",
             Change::AltLauncher(_) => "alt launcher",
+            Change::AltFxr(_) => "alt host/fxr",
         }
     }
 
@@ -390,6 +426,7 @@ impl Change {
             Change::Launcher(_) => Change::Launcher(layout.launcher),
             Change::AltRuntime(_) => Change::AltRuntime(layout.alt_runtime),
             Change::AltLauncher(_) => Change::AltLauncher(layout.alt_launcher),
+            Change::AltFxr(_) => Change::AltFxr(layout.alt_fxr),
         }
     }
 }
@@ -405,12 +442,18 @@ fn layout() -> impl Strategy<Value = Layout> {
         4 => Just(Fxr::One),
         1 => proptest::sample::select(&FXRS[..]),
     ];
-    let launcher = || {
-        prop_oneof![
-            2 => Just(Launcher::Own),
-            1 => proptest::sample::select(&LAUNCHERS[..]),
-        ]
-    };
+    let launcher = prop_oneof![
+        2 => Just(Launcher::Own),
+        1 => proptest::sample::select(&LAUNCHERS[..]),
+    ];
+    let alt_launcher = prop_oneof![
+        2 => Just(Launcher::Own),
+        1 => proptest::sample::select(&ALT_LAUNCHERS[..]),
+    ];
+    let alt_fxr = prop_oneof![
+        4 => Just(Fxr::One),
+        1 => proptest::sample::select(&ALT_FXRS[..]),
+    ];
     let alt_runtime = prop_oneof![
         2 => Just(AltRuntime::Named),
         1 => proptest::sample::select(&ALT_RUNTIMES[..]),
@@ -421,9 +464,10 @@ fn layout() -> impl Strategy<Value = Layout> {
         proptest::bool::weighted(0.25),
         fxr,
         proptest::bool::weighted(0.25),
-        launcher(),
+        launcher,
         alt_runtime,
-        launcher(),
+        alt_launcher,
+        alt_fxr,
     )
         .prop_map(
             |(
@@ -435,6 +479,7 @@ fn layout() -> impl Strategy<Value = Layout> {
                 launcher,
                 alt_runtime,
                 alt_launcher,
+                alt_fxr,
             )| {
                 Layout {
                     global_json,
@@ -445,13 +490,14 @@ fn layout() -> impl Strategy<Value = Layout> {
                     launcher,
                     alt_runtime,
                     alt_launcher,
+                    alt_fxr,
                 }
             },
         )
 }
 
 /// The kinds of slot a [`Change`] changes, [`Change::Nothing`]'s included.
-const SLOT_KINDS: usize = 9;
+const SLOT_KINDS: usize = 10;
 
 /// A change to one slot of `layout` (any value, its current one included),
 /// of the slot kind `kind` picks (modulo [`SLOT_KINDS`]). Half the changes to a `global.json` are
@@ -498,8 +544,11 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
         7 => proptest::sample::select(&ALT_RUNTIMES[..])
             .prop_map(Change::AltRuntime)
             .boxed(),
-        _ => proptest::sample::select(&LAUNCHERS[..])
+        8 => proptest::sample::select(&ALT_LAUNCHERS[..])
             .prop_map(Change::AltLauncher)
+            .boxed(),
+        _ => proptest::sample::select(&ALT_FXRS[..])
+            .prop_map(Change::AltFxr)
             .boxed(),
     }
 }
@@ -613,6 +662,7 @@ impl Tree {
         tree.place_launcher(layout.launcher);
         tree.place_alt_runtime(layout.alt_runtime);
         tree.place_alt_launcher(layout.alt_launcher);
+        tree.place_alt_fxr(layout.alt_fxr);
         tree
     }
 
@@ -688,16 +738,26 @@ impl Tree {
     }
 
     fn place_fxr(&self, value: Fxr) {
+        self.place_fxr_of(&self.root(), value);
+    }
+
+    fn place_alt_fxr(&self, value: Fxr) {
+        for level in 0..LEVELS {
+            self.place_fxr_of(&self.alt(level), value);
+        }
+    }
+
+    fn place_fxr_of(&self, install: &Path, value: Fxr) {
         let library = real_hostfxr();
-        let own = self
-            .root()
-            .join("host/fxr")
-            .join(library.parent().unwrap().file_name().unwrap());
-        let higher = self.root().join("host/fxr/99.0.0");
+        let fxr = install.join("host/fxr");
+        let own = fxr.join(library.parent().unwrap().file_name().unwrap());
+        let higher = fxr.join("99.0.0");
+        let misspelt = fxr.join("99.0.0+build");
         remove(&higher);
+        remove(&misspelt);
         match value {
             Fxr::None => remove(&own),
-            _ => host_fxr(&self.root()),
+            _ => host_fxr(install),
         }
         match value {
             Fxr::One | Fxr::None => {}
@@ -707,6 +767,8 @@ impl Tree {
                     .unwrap();
             }
             Fxr::HigherWithout => std::fs::create_dir_all(&higher).unwrap(),
+            Fxr::HigherMisspeltWithout => std::fs::create_dir_all(&misspelt).unwrap(),
+            Fxr::HigherFile => std::fs::write(&higher, "").unwrap(),
         }
     }
 
@@ -728,6 +790,12 @@ impl Tree {
         let other = self.other().join("dotnet");
         match value {
             Launcher::Own => own_launcher(&launcher),
+            Launcher::NotExecutable => {
+                use std::os::unix::fs::PermissionsExt;
+                own_launcher(&launcher);
+                std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o644))
+                    .unwrap();
+            }
             Launcher::LinkOut => std::os::unix::fs::symlink(&other, &launcher).unwrap(),
             Launcher::LinkRenamed => {
                 own_launcher(&beside);
@@ -838,6 +906,10 @@ impl Tree {
                 self.place_alt_launcher(value);
                 after.alt_launcher = value;
             }
+            Change::AltFxr(value) => {
+                self.place_alt_fxr(value);
+                after.alt_fxr = value;
+            }
         }
         after
     }
@@ -939,32 +1011,38 @@ fn base() -> Layout {
         launcher: Launcher::Own,
         alt_runtime: AltRuntime::Named,
         alt_launcher: Launcher::Own,
+        alt_fxr: Fxr::One,
     }
 }
 
 /// Whether `alt` could run its SDK by itself, as discovery asks of an install
 /// other than the host's.
 fn alt_runs_by_itself(layout: &Layout) -> bool {
-    layout.alt_runtime.commits() && layout.alt_launcher.runs_from_the_install()
+    layout.alt_runtime.commits()
+        && layout.alt_launcher.runs_from_the_install()
+        && matches!(
+            layout.alt_fxr,
+            Fxr::One | Fxr::HigherWithLibrary | Fxr::HigherFile
+        )
 }
 
-/// [`picks_in_alt`] over every runtime of `alt`'s with its own launcher, and
-/// every launcher of `alt`'s with the runtime the SDK names.
+/// [`picks_in_alt`], and each layout one change from one of them in what `alt`
+/// runs with: every one of [`ALT_RUNTIMES`], [`ALT_LAUNCHERS`] and [`ALT_FXRS`].
 fn every_pick_in_alt() -> Vec<Layout> {
-    let launchers = LAUNCHERS
-        .into_iter()
-        .filter(|launcher| *launcher != Launcher::Own);
-    ALT_RUNTIMES
-        .into_iter()
-        .map(|runtime| (runtime, Launcher::Own))
-        .chain(launchers.map(|launcher| (AltRuntime::Named, launcher)))
-        .flat_map(|(runtime, alt_launcher)| {
-            picks_in_alt(runtime).map(|layout| Layout {
-                alt_launcher,
-                ..layout
-            })
-        })
-        .collect()
+    let runtimes = ALT_RUNTIMES.map(Change::AltRuntime);
+    let launchers = ALT_LAUNCHERS.map(Change::AltLauncher);
+    let fxrs = ALT_FXRS.map(Change::AltFxr);
+    let starts = picks_in_alt(AltRuntime::Named);
+    let mut out = starts.to_vec();
+    for change in runtimes.into_iter().chain(launchers).chain(fxrs) {
+        for start in &starts {
+            let layout = apply_to(start, change);
+            if layout != *start {
+                out.push(layout);
+            }
+        }
+    }
+    out
 }
 
 /// The two layouts whose pick lies in `alt`, every `alt` holding
@@ -1715,6 +1793,7 @@ fn apply_to(layout: &Layout, change: Change) -> Layout {
         Change::Launcher(value) => after.launcher = value,
         Change::AltRuntime(value) => after.alt_runtime = value,
         Change::AltLauncher(value) => after.alt_launcher = value,
+        Change::AltFxr(value) => after.alt_fxr = value,
     }
     after
 }
@@ -1847,10 +1926,10 @@ fn a_launcher_swapped_between_generations_moves_the_served_pick() {
     }
 }
 
-/// Incremental equals fresh across every change of `alt`'s runtime and of its
-/// launcher: from each pick in `alt` ([`picks_in_alt`]), a long-lived workspace
-/// serves the pick, then, with `alt`'s changed to each [`AltRuntime`] and each
-/// [`Launcher`] in turn and back, serves after each step what a fresh workspace
+/// Incremental equals fresh across every change of `alt`'s runtime, launcher and
+/// hostfxr: from each pick in `alt` ([`picks_in_alt`]), a long-lived workspace
+/// serves the pick, then, with `alt`'s changed to each of [`ALT_RUNTIMES`],
+/// [`ALT_LAUNCHERS`] and [`ALT_FXRS`] in turn and back, serves after each step what a fresh workspace
 /// does: the pick where [`alt_runs_by_itself`], and none elsewhere. hostfxr's
 /// answer is the same throughout, so a cached evaluation sees `alt` itself.
 #[test]
@@ -1859,7 +1938,8 @@ fn a_change_of_what_alt_runs_with_between_generations_moves_the_served_pick() {
     let changes = ALT_RUNTIMES
         .map(Change::AltRuntime)
         .into_iter()
-        .chain(LAUNCHERS.map(Change::AltLauncher));
+        .chain(ALT_LAUNCHERS.map(Change::AltLauncher))
+        .chain(ALT_FXRS.map(Change::AltFxr));
     for start in picks_in_alt(AltRuntime::Named) {
         let tree = Tree::build(&start);
         let env = env(&tree.root(), &asker);

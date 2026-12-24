@@ -294,7 +294,10 @@ impl Observer {
         let mut counts = self.counts.get();
         match &observation {
             Observation::Text(_) | Observation::Prefix { .. } => counts.opens += 1,
-            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Identity(_) => {
+            Observation::Kind(_)
+            | Observation::LinkKind(_)
+            | Observation::Identity(_)
+            | Observation::Mode(_) => {
                 counts.stats += 1;
             }
             Observation::Stamp(_) => counts.opens += 1,
@@ -503,6 +506,9 @@ pub enum Observation {
     /// symlinks (`stat`), for a reader that keeps nothing else of the file
     /// ([`identity`]).
     Identity(Result<FileId, Failure>),
+    /// The permission bits of the file the path leads to, following symlinks
+    /// (`stat`), for a reader that asks who may execute it ([`mode`]).
+    Mode(Result<u32, Failure>),
     /// The file's first `limit` bytes, or all of them when it is shorter
     /// ([`read_prefix`]), for a reader of a binary header: what it learns is
     /// those bytes, so the answer is their digest. A file written again with
@@ -558,6 +564,7 @@ pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
         Observation::Canonical(_) => Observation::Canonical(canonical_of(path)),
         Observation::Stamp(_) => read_stamped_now(path),
         Observation::Identity(_) => Observation::Identity(stamp_of(path).map(|stamp| stamp.id())),
+        Observation::Mode(_) => Observation::Mode(mode_of(path)),
         Observation::Prefix { limit, .. } => Observation::Prefix {
             limit: *limit,
             answer: bytes_answer(&prefix_of(path, *limit)),
@@ -1022,6 +1029,22 @@ fn has_dot_or_empty_component(path: &Path) -> bool {
 }
 
 #[allow(clippy::disallowed_methods)]
+fn mode_of(path: &Path) -> Result<u32, Failure> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o7777)
+            .map_err(|e| Failure::of(&e))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(Failure::of(&std::io::Error::from(ErrorKind::Unsupported)))
+    }
+}
+
+#[allow(clippy::disallowed_methods)]
 fn stamp_of(path: &Path) -> Result<FileStamp, Failure> {
     std::fs::metadata(path)
         .map(|meta| FileStamp::of(&meta))
@@ -1279,6 +1302,13 @@ pub fn canonicalize(observer: &Observer, path: &Path) -> Result<PathBuf, Failure
 pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
     let result = stamp_of(path).map(|stamp| stamp.id());
     observer.record(path, Observation::Identity(result.clone()));
+    result
+}
+
+/// The permission bits of the file at `path` ([`std::fs::metadata`]).
+pub fn mode(observer: &Observer, path: &Path) -> Result<u32, Failure> {
+    let result = mode_of(path);
+    observer.record(path, Observation::Mode(result.clone()));
     result
 }
 
