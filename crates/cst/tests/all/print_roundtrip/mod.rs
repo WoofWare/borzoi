@@ -44,6 +44,7 @@ mod gates;
 mod generate;
 mod head;
 mod index;
+mod interfaces;
 mod lower;
 mod members;
 mod names;

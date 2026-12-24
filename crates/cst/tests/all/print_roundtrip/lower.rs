@@ -27,12 +27,13 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
-    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings,
-    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams,
-    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
-    NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension, TypeRepr, UnionCase,
-    UnionField, UseBang, UseBinding, UseName,
+    Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember,
+    InterfaceImpl, InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody,
+    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
+    Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections, SelfId, Stmt, StmtExpr, Type,
+    TypeAppHead, TypeDefn, TypeExtension, TypeMember, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -543,7 +544,7 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
     }
     let members = match (&d.repr, d.members.first()) {
         (NormalisedTypeRepr::Record { .. } | NormalisedTypeRepr::Union { .. }, _) => {
-            d.members.iter().map(member).collect::<L<Vec<_>>>()?
+            d.members.iter().map(type_member).collect::<L<Vec<_>>>()?
         }
         (_, Some(first)) => return Err(member_kind(first)),
         (_, None) => Vec::new(),
@@ -612,7 +613,44 @@ fn record_field<V: Version>(f: &NormalisedRecordDeclItem) -> L<RecordField<V>> {
     })
 }
 
-/// A member of a record or a union.
+/// What a record or a union holds after its fields or cases.
+fn type_member<V: Version>(m: &NormalisedMember) -> L<TypeMember<V>> {
+    let NormalisedMember::Interface {
+        interface_type,
+        members,
+    } = m
+    else {
+        return member(m).map(TypeMember::Member);
+    };
+    // F# checks `interface I with`, of no members, against the slots of `I`, and
+    // reads it beside the type's other implementations; `interface I` it does
+    // neither with.
+    if members.as_ref().is_some_and(Vec::is_empty) {
+        return decline("interface implementation: `with` and no members");
+    }
+    let members = members.iter().flatten();
+    Ok(TypeMember::Interface(InterfaceImpl {
+        interface: match ty(interface_type)? {
+            Type::Name(name) => InterfaceType {
+                name,
+                args: Vec::new(),
+            },
+            Type::App { head, args } => InterfaceType {
+                name: head,
+                args: args.into_vec(),
+            },
+            _ => return decline("interface implementation: of no named type"),
+        },
+        members: members
+            .map(|m| match member(m)? {
+                Member::Instance(member) => Ok(member),
+                Member::Static(_) => decline("interface implementation: static member"),
+            })
+            .collect::<L<_>>()?,
+    }))
+}
+
+/// A member of a type or an extension.
 fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
     use NormalisedLeadingKeyword as K;
     let NormalisedMember::Member(b) = m else {
@@ -626,10 +664,10 @@ fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
     let (path, member) = member_defn(b)?;
     match path {
         [] if is_static => Ok(Member::Static(member)),
-        [name] if !is_static => Ok(Member::Instance {
+        [name] if !is_static => Ok(Member::Instance(InstanceMember {
             self_id: self_id(name)?,
             member,
-        }),
+        })),
         _ => decline("member: dotted name"),
     }
 }
@@ -925,6 +963,8 @@ fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::UnusedTypar(_) => "type: an abbreviation's unused type parameter",
         DeclRefusal::DuplicateField(_) => "type: a field twice",
         DeclRefusal::DuplicateCase(_) => "type: a union case twice",
+        DeclRefusal::DuplicateInterface(_) => "type: an interface twice",
+        DeclRefusal::InterfaceAtTwoTypes(_) => "type: an interface at two types",
         DeclRefusal::CaseNamedTags => "type: a union case named Tags",
         DeclRefusal::FieldNamedAsGenerated(_) => "type: a field named as an unnamed one",
         DeclRefusal::AnonymousType => "type: `_` in a declaration",

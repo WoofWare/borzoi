@@ -16,9 +16,9 @@ use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, AndBang, AsAlias, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr,
-    ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody, ListComp, MatchClause,
-    Member, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, Pat, RecordField, SelfId, Stmt,
-    StmtExpr, TypeRepr, UseBang, UseName,
+    ImplFile, InBuilder, InCollection, InstanceMember, LetBang, LetBindings, ListBody, ListComp,
+    MatchClause, Member, MemberDefn, MemberParams, ModuleBindings, ModuleDecl, Pat, RecordField,
+    SelfId, Stmt, StmtExpr, TypeMember, TypeRepr, UseBang, UseName,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{
@@ -269,7 +269,7 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
                 name: ident("X"),
                 ty: int(),
             };
-            let member = Member::Instance {
+            let member = Member::Instance(InstanceMember {
                 self_id: SelfId::Underscore(Available),
                 member: MemberDefn {
                     attributes: Vec::new(),
@@ -278,10 +278,10 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
                     return_type: None,
                     body: Expr::Const(Const::Int32(1)),
                 },
-            };
+            });
             let record = TypeRepr::Record {
                 fields: Vec1::new(field, Vec::new()),
-                members: vec![member],
+                members: vec![TypeMember::Member(member)],
             };
             let file = ImplFile::AnonModule(super::one_list(vec![types(vec![(
                 "T",

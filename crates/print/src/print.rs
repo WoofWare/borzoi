@@ -33,9 +33,10 @@
 use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
     AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
-    CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings,
-    ListBody, MatchClause, Member, ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range,
-    SelfId, Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
+    CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, InstanceMember,
+    InterfaceImpl, LetBindings, ListBody, MatchClause, Member, MemberDefn, ModuleDecl,
+    NamespaceName, NestedModule, ParamGroup, Pat, Range, SelfId, Stmt, Type, TypeAppHead, TypeDefn,
+    TypeMember, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -158,7 +159,7 @@ impl Printer {
                 self.out.push_str("type ");
                 self.long_ident(e.name());
                 self.typars(e.typars());
-                self.members(e.members(), depth);
+                self.members(e.members(), depth, |p, m, _| p.member(m));
             }
             ModuleDecl::Exception(exn) => {
                 self.out.push_str("exception ");
@@ -299,17 +300,23 @@ impl Printer {
 
     /// The members of a type at `depth`, if it has any, on lines of their own
     /// between `with` and `end`: without them, F# places a member by the column
-    /// of the definition's first field or case (FS0010).
-    fn members<V: Version>(&mut self, members: &[Member<V>], depth: usize) {
+    /// of the definition's first field or case (FS0010). `member` writes one at
+    /// the depth it is given.
+    fn members<M>(
+        &mut self,
+        members: &[M],
+        depth: usize,
+        mut member: impl FnMut(&mut Self, &M, usize),
+    ) {
         if members.is_empty() {
             return;
         }
         self.out.push('\n');
         self.indent(depth + 1);
         self.out.push_str("with\n");
-        for member in members {
+        for m in members {
             self.indent(depth + 2);
-            self.member(member);
+            member(self, m, depth + 2);
             self.out.push('\n');
         }
         self.indent(depth + 1);
@@ -359,7 +366,10 @@ impl Printer {
                 }
             }
         }
-        self.members(d.repr().members(), depth);
+        self.members(d.repr().members(), depth, |p, m, depth| match m {
+            TypeMember::Member(m) => p.member(m),
+            TypeMember::Interface(i) => p.interface_impl(i, depth),
+        });
     }
 
     /// An abstract slot. Each argument of a group, and the type the slot
@@ -378,19 +388,53 @@ impl Printer {
     }
 
     fn member<V: Version>(&mut self, member: &Member<V>) {
-        let m = member.defn();
-        self.leading_attributes(&m.attributes);
         match member {
-            Member::Static(_) => self.out.push_str("static member "),
-            Member::Instance { self_id, .. } => {
-                self.out.push_str("member ");
-                match self_id {
-                    SelfId::Name(name) => self.ident(name),
-                    SelfId::Underscore(_) => self.out.push('_'),
-                }
-                self.out.push('.');
+            Member::Static(m) => {
+                self.leading_attributes(&m.attributes);
+                self.out.push_str("static member ");
+                self.member_defn(m);
             }
+            Member::Instance(m) => self.instance_member(m),
         }
+    }
+
+    fn instance_member<V: Version>(
+        &mut self,
+        InstanceMember { self_id, member }: &InstanceMember<V>,
+    ) {
+        self.leading_attributes(&member.attributes);
+        self.out.push_str("member ");
+        match self_id {
+            SelfId::Name(name) => self.ident(name),
+            SelfId::Underscore(_) => self.out.push('_'),
+        }
+        self.out.push('.');
+        self.member_defn(member);
+    }
+
+    /// An implementation at `depth`, its members between `with` and `end`. One
+    /// of none has neither, as F# takes no `with end`.
+    fn interface_impl<V: Version>(&mut self, i: &InterfaceImpl<V>, depth: usize) {
+        self.out.push_str("interface ");
+        self.long_ident(&i.interface.name);
+        if !i.interface.args.is_empty() {
+            self.type_args(&i.interface.args);
+        }
+        if i.members.is_empty() {
+            return;
+        }
+        self.out.push_str(" with\n");
+        for member in &i.members {
+            self.indent(depth + 1);
+            self.instance_member(member);
+            self.out.push('\n');
+        }
+        self.indent(depth);
+        self.out.push_str("end");
+    }
+
+    /// A member from its name on.
+    fn member_defn<V: Version>(&mut self, m: &MemberDefn<V>) {
         self.ident(&m.name);
         for group in m.params.groups() {
             self.out.push(' ');
@@ -1206,16 +1250,21 @@ impl Printer {
 
     // ---- types: each `(…)` ----
 
+    /// A type's arguments, `<(int), (string)>`. The `<` must touch the name
+    /// before it, or it is a less-than.
+    fn type_args(&mut self, args: &[Type]) {
+        self.out.push('<');
+        self.separated(args, ", ", Self::ty);
+        self.out.push('>');
+    }
+
     fn ty(&mut self, t: &Type) {
         self.out.push('(');
         match t {
             Type::Name(name) => self.long_ident(name),
             Type::App { head, args } => {
-                // The `<` must touch the name, or it is a less-than.
                 self.long_ident(head);
-                self.out.push('<');
-                self.separated(args.as_slice(), ", ", Self::ty);
-                self.out.push('>');
+                self.type_args(args.as_slice());
             }
             Type::Var(name) => self.typar(name),
             Type::Fun { arg, ret } => {

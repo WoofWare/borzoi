@@ -1307,11 +1307,14 @@ pub enum BindingHead<V: Version> {
 /// type parameter declared twice (FS0037), an abbreviation that does not use
 /// every one it declares (FS0035), a record field or union case declared
 /// twice (FS0037), a `_` in a type (FS0715), a type parameter it does not
-/// declare (FS0039), and from F# 9 a union case named as a case's tester
+/// declare (FS0039), an interface implemented twice (FS0888) or before F# 5 at
+/// two types (FS3350), and from F# 9 a union case named as a case's tester
 /// property (FS0023) or two cases with one tester (FS0438), so
-/// [`TypeDefn::new`] refuses them. It does not check a name a member takes: F#
-/// reports one it refuses, and overloads a method by types the tree does not
-/// know.
+/// [`TypeDefn::new`] refuses them. Two interfaces are one to it if they are
+/// written alike: F# reports two that only it can tell are one, `I` and `M.I`,
+/// or may be, `G<int>` and `G<'t>`. It does not check a name a member takes:
+/// F# reports one it refuses, and overloads a method by types the tree does
+/// not know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDefn<V: Version> {
     attributes: Vec<Attribute<V>>,
@@ -1333,6 +1336,11 @@ pub enum DeclRefusal {
     DuplicateField(Ident),
     /// A union case is declared twice.
     DuplicateCase(Ident),
+    /// A type implements an interface twice (FS0888).
+    DuplicateInterface(InterfaceType),
+    /// A type implements this generic interface at two types, which F# takes
+    /// from 5.0 (FS3350).
+    InterfaceAtTwoTypes(LongIdent),
     /// A union case is named `Tags`, the name of the type F# generates for
     /// the cases' tags (FS1219).
     CaseNamedTags,
@@ -1415,6 +1423,21 @@ impl<V: Version> TypeDefn<V> {
         }
         if let Some(t) = repr.typars().into_iter().find(|t| !typars.contains(t)) {
             return Err(DeclRefusal::UndeclaredTypar(t));
+        }
+        if repr.interfaces().flat_map(|i| &i.args).any(Type::has_anon) {
+            return Err(DeclRefusal::AnonymousType);
+        }
+        if let Some(i) = first_duplicate(repr.interfaces()) {
+            return Err(DeclRefusal::DuplicateInterface(i.clone()));
+        }
+        if !V::LANGUAGE.supports(LanguageFeature::InterfacesWithMultipleGenericInstantiation) {
+            // Two of one name and as many arguments differ in the arguments.
+            let mut generic = HashSet::new();
+            for InterfaceType { name, args } in repr.interfaces() {
+                if !generic.insert((name, args.len())) {
+                    return Err(DeclRefusal::InterfaceAtTwoTypes(name.clone()));
+                }
+            }
         }
         match &repr {
             TypeRepr::Abbrev(ty) => {
@@ -1503,12 +1526,12 @@ pub enum TypeRepr<V: Version> {
     /// `type T = { A : int }`
     Record {
         fields: Vec1<RecordField<V>>,
-        members: Vec<Member<V>>,
+        members: Vec<TypeMember<V>>,
     },
     /// `type T = | A of int | B`
     Union {
         cases: Vec1<UnionCase>,
-        members: Vec<Member<V>>,
+        members: Vec<TypeMember<V>>,
     },
     /// A type of abstract slots alone. F# makes it an interface, or a class if
     /// it is marked `AbstractClass`.
@@ -1516,17 +1539,26 @@ pub enum TypeRepr<V: Version> {
 }
 
 impl<V: Version> TypeRepr<V> {
-    /// The definition's members that have a body.
-    pub fn members(&self) -> &[Member<V>] {
+    /// What the definition holds after its fields or cases, in order.
+    pub fn members(&self) -> &[TypeMember<V>] {
         match self {
             TypeRepr::Abbrev(_) | TypeRepr::Slots(_) => &[],
             TypeRepr::Record { members, .. } | TypeRepr::Union { members, .. } => members,
         }
     }
 
+    /// The interfaces the definition implements, in order.
+    fn interfaces(&self) -> impl Iterator<Item = &InterfaceType> {
+        self.members().iter().filter_map(|m| match m {
+            TypeMember::Interface(i) => Some(&i.interface),
+            TypeMember::Member(_) => None,
+        })
+    }
+
     /// The type variables the definition must declare: those the fields',
-    /// cases' or abbreviated types use. F# makes one that only a member or a
-    /// method's slot uses its own, and reports one a property's slot uses.
+    /// cases', abbreviated or implemented types use. F# makes one that only a
+    /// member or a method's slot uses its own, and reports one a property's
+    /// slot uses.
     fn typars(&self) -> Vec<TyparName> {
         let mut used = Vec::new();
         match self {
@@ -1542,8 +1574,46 @@ impl<V: Version> TypeRepr<V> {
                 .for_each(|f| f.ty.typars(&mut used)),
             TypeRepr::Slots(_) => {}
         }
+        self.interfaces()
+            .flat_map(|i| &i.args)
+            .for_each(|arg| arg.typars(&mut used));
         used
     }
+}
+
+/// What a record or a union holds after its fields or cases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeMember<V: Version> {
+    /// A member of the type's own.
+    Member(Member<V>),
+    /// `interface I with …`
+    Interface(InterfaceImpl<V>),
+}
+
+/// `interface I<int> with <members>`: an interface the type implements.
+///
+/// A member of one is reached through the interface alone. The tree knows
+/// nothing of the interface's slots, so it checks no member against them, nor
+/// that every slot has one: F# reports each that does not fit (FS0366, FS0856,
+/// FS0859 and others).
+///
+/// The members are an instance's: F# 7's static slots, which a static one
+/// implements, are not in the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceImpl<V: Version> {
+    pub interface: InterfaceType,
+    /// With none, `interface I`, for an interface that needs nothing
+    /// implemented. The tree does not hold `interface I with` and no members,
+    /// which F# checks against the slots of `I` where it skips `interface I`.
+    pub members: Vec<InstanceMember<V>>,
+}
+
+/// The interface an implementation is of, `I` or `G<int>`: a name, applied to
+/// arguments or not, as F# takes no other type there (FS0887).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InterfaceType {
+    pub name: LongIdent,
+    pub args: Vec<Type>,
 }
 
 /// `type A.T<'a, 'b> with <members>`: members added to a type defined before.
@@ -1622,19 +1692,24 @@ pub enum Member<V: Version> {
     /// `static member M … = e`
     Static(MemberDefn<V>),
     /// `member this.M … = e`
-    Instance {
-        self_id: SelfId<V>,
-        member: MemberDefn<V>,
-    },
+    Instance(InstanceMember<V>),
 }
 
 impl<V: Version> Member<V> {
     /// What it defines, but for its self identifier.
     pub fn defn(&self) -> &MemberDefn<V> {
         match self {
-            Member::Static(member) | Member::Instance { member, .. } => member,
+            Member::Static(member) => member,
+            Member::Instance(of) => &of.member,
         }
     }
+}
+
+/// `member this.M … = e`: a member and what it calls the value it is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceMember<V: Version> {
+    pub self_id: SelfId<V>,
+    pub member: MemberDefn<V>,
 }
 
 /// What an instance member calls the value it is a member of.
@@ -3173,7 +3248,7 @@ impl<V: Version> Params<V> {
 }
 
 /// A type.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     /// A named type, `int` or `System.String`.
     Name(LongIdent),

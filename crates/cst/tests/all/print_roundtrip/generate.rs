@@ -16,12 +16,12 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
-    Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
-    ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings,
-    ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule,
-    ParamGroup, Params, Pat, Range, RecDecls, RecordField, Sections, SelfId, Stmt, StmtExpr, Type,
-    TypeAppHead, TypeDefn, TypeExtension, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
-    UseName,
+    Float32, Float64, ForDirection, ForSource, ImplFile, InstanceMember, InterfaceImpl,
+    InterfaceType, LetBang, LetBindings, LinearPat, ListBody, ListComp, LocalBindings, MatchClause,
+    Member, MemberDefn, MemberParams, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
+    NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup, Params, Pat, Range, RecDecls,
+    RecordField, Sections, SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeExtension,
+    TypeMember, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -941,42 +941,66 @@ fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
         .boxed()
 }
 
-/// A definition's members.
-fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
+/// What a definition holds after its fields or cases.
+fn type_members<V: Version>() -> BoxedStrategy<Vec<TypeMember<V>>> {
+    let one = prop_oneof![
+        2 => member().prop_map(TypeMember::Member),
+        1 => interface_impl().prop_map(TypeMember::Interface),
+    ];
     prop_oneof![
         1 => Just(Vec::new()),
-        1 => prop::collection::vec(member(), 1..=2),
+        1 => prop::collection::vec(one, 1..=3),
     ]
     .boxed()
 }
 
+fn interface_impl<V: Version>() -> BoxedStrategy<InterfaceImpl<V>> {
+    (
+        long_ident(),
+        prop::collection::vec(ty(), 0..=2),
+        prop::collection::vec(instance_member(), 0..=2),
+    )
+        .prop_map(|(name, args, members)| InterfaceImpl {
+            interface: InterfaceType { name, args },
+            members,
+        })
+        .boxed()
+}
+
 fn member<V: Version>() -> BoxedStrategy<Member<V>> {
+    prop_oneof![
+        member_defn().prop_map(Member::Static),
+        instance_member().prop_map(Member::Instance),
+    ]
+    .boxed()
+}
+
+fn instance_member<V: Version>() -> BoxedStrategy<InstanceMember<V>> {
     // The lowering declines `global` there, quoted or not (#1641).
     let self_name = ident().prop_filter("`global`", |name| name.as_str() != "global");
     let mut self_ids = vec![self_name.prop_map(SelfId::Name).boxed()];
     if let Some(gate) = V::SingleUnderscorePattern::WITNESS {
         self_ids.push(Just(SelfId::Underscore(gate)).boxed());
     }
+    (proptest::strategy::Union::new(self_ids), member_defn())
+        .prop_map(|(self_id, member)| InstanceMember { self_id, member })
+        .boxed()
+}
+
+fn member_defn<V: Version>() -> BoxedStrategy<MemberDefn<V>> {
     (
-        prop::option::of(proptest::strategy::Union::new(self_ids)),
         attributes(expr()),
         ident(),
         member_params(),
         prop::option::of(ty()),
         expr(),
     )
-        .prop_map(|(self_id, attributes, name, params, return_type, body)| {
-            let member = MemberDefn {
-                attributes,
-                name,
-                params,
-                return_type,
-                body,
-            };
-            match self_id {
-                Some(self_id) => Member::Instance { self_id, member },
-                None => Member::Static(member),
-            }
+        .prop_map(|(attributes, name, params, return_type, body)| MemberDefn {
+            attributes,
+            name,
+            params,
+            return_type,
+            body,
         })
         .boxed()
 }
@@ -1030,18 +1054,20 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
                 ),
                 1..=3,
             ),
-            members(),
+            type_members(),
         )
             .prop_map(|(fields, members)| TypeRepr::Record {
                 fields: Vec1::from_vec(fields).expect("non-empty"),
                 members,
             }),
-        (prop::collection::vec(union_case(), 1..=3), members()).prop_map(|(cases, members)| {
-            TypeRepr::Union {
-                cases: Vec1::from_vec(cases).expect("non-empty"),
-                members,
+        (prop::collection::vec(union_case(), 1..=3), type_members()).prop_map(
+            |(cases, members)| {
+                TypeRepr::Union {
+                    cases: Vec1::from_vec(cases).expect("non-empty"),
+                    members,
+                }
             }
-        }),
+        ),
         prop::collection::vec(abstract_slot(), 1..=3)
             .prop_map(|slots| TypeRepr::Slots(Vec1::from_vec(slots).expect("non-empty"))),
     ];

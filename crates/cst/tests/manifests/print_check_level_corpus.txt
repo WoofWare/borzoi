@@ -60,6 +60,7 @@ tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level2.fs	sam
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level3.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level4.fs	same
 tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warnon/warnon01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/AccessibilityAnnotations/Basic/InternalizedIFaces02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/AttributeUsage/CLIMutableAttribute01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/EnsureValidCustomAttributeBlob.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/ParamArrayAttrUsage.fs	same
@@ -401,6 +402,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/ImplicitEqual
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/LongIdentifiers01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/Member01.fsx	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/MutableFields_SampleFromSpec02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/NoClashMemberIFaceMember.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning02.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning03.fs	same
