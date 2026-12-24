@@ -73,7 +73,7 @@ fn version(dlls: usize) -> impl Strategy<Value = Version> {
 }
 
 /// The bytes of a real assembly: the reference pack's `System.Runtime.dll`.
-fn system_runtime() -> Vec<u8> {
+pub(super) fn system_runtime() -> Vec<u8> {
     use crate::observed::host_fs::HostPath as _;
     let root = std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset: run under `nix develop`");
     let packs = PathBuf::from(root).join("packs/Microsoft.NETCore.App.Ref");

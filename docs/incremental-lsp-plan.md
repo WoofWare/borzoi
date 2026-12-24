@@ -5200,9 +5200,15 @@ while a `stat` finds that device and inode, across any event. A bytes-stamp
 cannot be recorded without its digest.
 
 **The assembly cache serves only the dotnet root's installed contents.**
-An entry is found by the DLL's size and modification time, so it speaks
-for the bytes only where the stamp does: inside the installed contents,
-under D3's axiom. An env build asks the workspace which of its DLLs it may
+An entry is found by the exact bytes of the DLL's path, and serves only a
+DLL with the whole stamp (device, inode, size, modification and change
+time) that the file it was computed from had when it was opened, once that
+had settled (`assembly_cache::SettledStamp`). So a DLL replaced or rewritten
+with its size and modification time kept is a miss; so, once, is every DLL
+after the entries' format changes, or on a volume whose device number has.
+What an entry keeps across restarts is D1's assumption, that a settled stamp
+stands for a file's bytes, so it speaks for them only where the checks take
+that on trust: inside the installed contents, under D3's axiom. An env build asks the workspace which of its DLLs it may
 serve from the cache (`Workspace::installed_dlls`), which judges each by
 its own path: the version directory the partition of the build's reads
 places it in must be a `packs/<pack>/<version>` of a dotnet root, and it must
@@ -5211,7 +5217,7 @@ any dotnet root or package folder is given as a relative path, no DLL is
 eligible: which DLLs such a folder holds cannot be said from the paths. Reference packs are the only installed
 contents an env reads. It serves only those from the cache, as before: a
 hit opens nothing, and records the read the entry was computed from, its
-digest kept in the entry (schema 4). The checks of what the build read
+digest kept in the entry. The checks of what the build read
 (`Workspace::contents_checks`) assert that every settled read of such a
 DLL is exempt, which needs no verdict: eligibility reads the version the
 partition itself chose, even where dotnet roots overlap, and that version

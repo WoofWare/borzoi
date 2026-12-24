@@ -34,8 +34,8 @@
 //! directory then opens no file through its observer, rewrites no entry, and
 //! keeps the DLLs, builds the entities and implicit opens, and records the
 //! reads that a cacheless build does. "Opens" counts what the build's
-//! observer sees, which is every read of a DLL's bytes; the cache's own
-//! `stat` of each DLL is outside it.
+//! observer sees, which is every read of a DLL's bytes; the reads and writes
+//! of the entries are outside it.
 //! This is not "a warm build reads no DLL": a DLL with a racy stamp, or one
 //! that does not project, is read whatever the cache holds, and the test has
 //! neither. With two or more cores `build_env_from_dll_paths` projects the
@@ -354,7 +354,7 @@ fn assert_no_racy_stamp(dlls: &[PathBuf]) {
 /// One env build over `dlls`, every one installed, through `cache`: the
 /// env, the DLLs it kept, how many files the build opened through its
 /// observer, which every read of a DLL's bytes goes through, and what it
-/// recorded. (The cache's staleness check `stat`s each DLL outside it.)
+/// recorded.
 fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
     let observer = Observer::new();
     let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
