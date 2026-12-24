@@ -90,6 +90,7 @@ mod directory_build;
 pub(crate) mod executor;
 #[cfg(test)]
 pub(crate) use directory_build::DirectoryBuildFile;
+mod framework_defines;
 mod item_pass;
 mod item_spec;
 pub(crate) mod loader;
@@ -99,6 +100,7 @@ pub(crate) mod property_reads;
 pub(crate) mod reads;
 mod rejection;
 mod untaken;
+use framework_defines::FrameworkDefines;
 use item_pass::{
     CapturedPackageReference, CurrentFile, DeferredGroupKind, DeferredItemGroup,
     RetainedImportedFile, item_key, replay_deferred_item_groups,
@@ -1333,6 +1335,9 @@ struct State<'r> {
     /// ([`reads`]); the walk itself runs no target.
     #[cfg(any(test, feature = "test-support"))]
     target_definitions: Vec<(String, reads::TargetDefinition)>,
+    /// The definitions the walk met of the targets that add the framework's
+    /// symbols to the define list ([`framework_defines`]).
+    define_targets: framework_defines::DefineTargets,
     /// Whether a file the walk reached names `InitialTargets`, which MSBuild
     /// runs before any target a build asks for.
     #[cfg(any(test, feature = "test-support"))]
@@ -1848,6 +1853,7 @@ impl<'r> State<'r> {
             entry_project_path: project_path.to_path_buf(),
             #[cfg(any(test, feature = "test-support"))]
             target_definitions: Vec::new(),
+            define_targets: framework_defines::DefineTargets::default(),
             #[cfg(any(test, feature = "test-support"))]
             initial_targets_named: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -2254,6 +2260,7 @@ impl<'r> State<'r> {
         // compute them before the destructure below consumes it.
         let target_name = self.target_name_verdict();
         let property_reads = self.property_reads();
+        let framework_defines = self.framework_defines(&property_reads);
         let hidden_content = self
             .walk_opaque
             .as_ref()
@@ -2365,6 +2372,7 @@ impl<'r> State<'r> {
                 entry_project_path: _,
             #[cfg(any(test, feature = "test-support"))]
                 target_definitions: _,
+            define_targets: _,
             #[cfg(any(test, feature = "test-support"))]
                 initial_targets_named: _,
             #[cfg(any(test, feature = "test-support"))]
@@ -2447,6 +2455,8 @@ impl<'r> State<'r> {
         let mut define_constants_uncertainties = define_constants_uncertainties;
         let mut project_references_uncertain = project_references_uncertain;
         let mut hidden_content = hidden_content;
+        #[cfg(any(test, feature = "test-support"))]
+        let evaluated_list_uncertain = define_constants_uncertain || rejection.is_some();
         // `_DisableDiagnosticTracing` rewrites the list before the compile where
         // this is on, through an item include and a `Remove` of `TRACE` in any
         // case: a wildcard in the list becomes the files it matches. The walk
@@ -2467,6 +2477,25 @@ impl<'r> State<'r> {
                 span: 0..0,
                 origin: DiagnosticOrigin::Buffer,
             });
+        }
+        // What the SDK's targets add for the framework. A list doubted already
+        // stays so for its own causes, and a rejection withdraws every read this
+        // rests on.
+        let mut added_defines = Vec::new();
+        let mut framework_defines_unknown = None;
+        if !define_constants_uncertain && rejection.is_none() {
+            match framework_defines {
+                FrameworkDefines::Added(symbols) => added_defines = symbols,
+                FrameworkDefines::Unknown(why) => framework_defines_unknown = Some(why),
+                FrameworkDefines::Doubted(kind) => {
+                    define_constants_uncertain = true;
+                    define_constants_uncertainties.push(DefineConstantsUncertaintyCause {
+                        kind,
+                        span: 0..0,
+                        origin: DiagnosticOrigin::Imported,
+                    });
+                }
+            }
         }
         if let Some(rejection) = &rejection {
             let kind = rejection.diagnostic_kind();
@@ -2541,10 +2570,14 @@ impl<'r> State<'r> {
         // (oracle-pinned 2026-07-12). Decoding first would split it in two.
         // Its trust is `define_constants_uncertain`, a consequence-side flag
         // raised where a user-authored write could diverge.
-        let define_constants = lookup
+        let mut define_constants = lookup
             .get_ignoring_trust("DefineConstants")
             .map(crate::define_constants_from_escaped)
             .unwrap_or_default();
+        #[cfg(any(test, feature = "test-support"))]
+        let evaluated_define_constants =
+            (!evaluated_list_uncertain).then(|| define_constants.clone());
+        define_constants.extend(added_defines);
         // Same rule, same reason: split the escaped value, decode each fragment.
         // The plural is consumed as a declared list whose TFM-invariant
         // intersection trusts no single branch (the `msbuild-trust-audit`
@@ -2587,6 +2620,9 @@ impl<'r> State<'r> {
             framework_references,
             properties,
             define_constants,
+            #[cfg(any(test, feature = "test-support"))]
+            evaluated_define_constants,
+            framework_defines_unknown,
             lang_version,
             lang_version_untrimmed,
             other_flags,
@@ -4265,10 +4301,13 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             // Neither contributes to the *static* Compile item set —
             // `<Target>` items are build-time, `<UsingTask>` declares a
             // task. They flip `is_partial` only.
-            #[cfg(any(test, feature = "test-support"))]
             if node.tag_name().name() == "Target" {
+                let name = attribute(node, "Name").unwrap_or_default();
+                state.define_targets.record(&name, node);
+                #[cfg(any(test, feature = "test-support"))]
                 state.record_target_definition(node);
             } else {
+                #[cfg(any(test, feature = "test-support"))]
                 state.record_using_task(node);
             }
             state.push(
