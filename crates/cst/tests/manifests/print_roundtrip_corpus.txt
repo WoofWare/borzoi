@@ -216,7 +216,7 @@ src/Compiler/Driver/GraphChecking/Types.fsi	signature file
 src/Compiler/Driver/ILLinkSubstitutions.fs	kept=2 dropped=1
 src/Compiler/Driver/OptimizeInputs.fs	kept=34 dropped=5
 src/Compiler/Driver/OptimizeInputs.fsi	signature file
-src/Compiler/Driver/ParseAndCheckInputs.fs	kept=92 dropped=19
+src/Compiler/Driver/ParseAndCheckInputs.fs	kept=91 dropped=20
 src/Compiler/Driver/ParseAndCheckInputs.fsi	signature file
 src/Compiler/Driver/ScriptClosure.fs	kept=30 dropped=6
 src/Compiler/Driver/ScriptClosure.fsi	signature file
@@ -317,7 +317,7 @@ src/Compiler/Service/ServiceAssemblyContent.fsi	signature file
 src/Compiler/Service/ServiceCompilerDiagnostics.fs	kept=4 dropped=0
 src/Compiler/Service/ServiceCompilerDiagnostics.fsi	signature file
 src/Compiler/Service/ServiceConstants.fs	kept=1 dropped=0
-src/Compiler/Service/ServiceDeclarationLists.fs	kept=45 dropped=13
+src/Compiler/Service/ServiceDeclarationLists.fs	kept=44 dropped=14
 src/Compiler/Service/ServiceDeclarationLists.fsi	signature file
 src/Compiler/Service/ServiceErrorResolutionHints.fs	parse errors
 src/Compiler/Service/ServiceErrorResolutionHints.fsi	signature file
@@ -1144,7 +1144,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/genericNamedParams.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs	kept=8 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/refLibsHaveNamedParams.fs	kept=3 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/E_OptionalNamedArgs.fs	kept=1 dropped=0
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/E_OptionalNamedArgs.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/E_SanityCheck.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/E_SanityCheck02.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/NullOptArgsFromCS.fs	kept=22 dropped=6
@@ -1152,11 +1152,11 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/OptArgsFromCOM.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/OptionalArgOnAbstract01.fs	kept=4 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/OptionalArguments.fs	kept=22 dropped=11
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck.fs	kept=11 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck.fs	kept=9 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck02.fs	kept=11 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck03.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityOptArgsFromCS.fs	kept=3 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/optionalOfOptOptA.fs	kept=3 dropped=2
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/optionalOfOptOptA.fs	kept=2 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalDefaultParamArgs/CallMethods.fs	kept=26 dropped=7
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalDefaultParamArgs/E_OnlyDefault.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalDefaultParamArgs/InterfaceMethod.fs	kept=3 dropped=3
@@ -4529,7 +4529,7 @@ tests/FSharp.Core.UnitTests/StructTuples.fs	kept=0 dropped=0
 tests/FSharp.Core.UnitTests/SurfaceArea.fs	kept=4 dropped=1
 tests/FSharp.Core.UnitTests/TestFrameworkHelpers.fs	kept=12 dropped=7
 tests/FSharp.Test.Utilities/Assert.fs	kept=7 dropped=9
-tests/FSharp.Test.Utilities/Compiler.fs	kept=239 dropped=76
+tests/FSharp.Test.Utilities/Compiler.fs	kept=238 dropped=77
 tests/FSharp.Test.Utilities/CompilerAssert.fs	kept=39 dropped=18
 tests/FSharp.Test.Utilities/DataAttributeBase.fs	kept=7 dropped=1
 tests/FSharp.Test.Utilities/DirectoryAttribute.fs	kept=11 dropped=2
@@ -4720,7 +4720,7 @@ tests/fsharp/core/forwarders/c.fs	kept=5 dropped=8
 tests/fsharp/core/forwarders/test.fs	kept=5 dropped=14
 tests/fsharp/core/fsfromcs/lib.fs	kept=30 dropped=2
 tests/fsharp/core/fsfromfsviacs/lib.fs	kept=46 dropped=1
-tests/fsharp/core/fsfromfsviacs/test.fsx	kept=186 dropped=11
+tests/fsharp/core/fsfromfsviacs/test.fsx	kept=164 dropped=33
 tests/fsharp/core/fsi-load/test.fsx	kept=5 dropped=2
 tests/fsharp/core/fsi-reference/ImplementationAssembly.fs	kept=0 dropped=1
 tests/fsharp/core/fsi-reference/ReferenceAssembly.fs	kept=0 dropped=1
@@ -5524,7 +5524,7 @@ tests/service/data/SyntaxTree/Expression/For 02.fs	kept=2 dropped=0
 tests/service/data/SyntaxTree/Expression/For 03.fs	parse errors
 tests/service/data/SyntaxTree/Expression/For 04.fs	kept=2 dropped=0
 tests/service/data/SyntaxTree/Expression/For 05.fs	kept=2 dropped=0
-tests/service/data/SyntaxTree/Expression/GlobalKeywordAsSynExpr.fs	kept=1 dropped=0
+tests/service/data/SyntaxTree/Expression/GlobalKeywordAsSynExpr.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/Expression/Id 01.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/Expression/Id 02.fs	parse errors
 tests/service/data/SyntaxTree/Expression/Id 03.fs	parse errors
@@ -6066,7 +6066,7 @@ tests/service/data/SyntaxTree/OperatorName/OperatorAsFunction.fs	kept=1 dropped=
 tests/service/data/SyntaxTree/OperatorName/OperatorInMemberDefinition.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/OperatorName/OperatorNameInSynValSig.fsi	signature file
 tests/service/data/SyntaxTree/OperatorName/OperatorNameInValConstraint.fsi	signature file
-tests/service/data/SyntaxTree/OperatorName/OptionalExpression.fs	kept=1 dropped=0
+tests/service/data/SyntaxTree/OperatorName/OptionalExpression.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/OperatorName/PartialActivePatternAsFunction.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/OperatorName/PartialActivePatternDefinition.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/OperatorName/PartialActivePatternDefinitionWithoutParameters.fs	kept=1 dropped=0

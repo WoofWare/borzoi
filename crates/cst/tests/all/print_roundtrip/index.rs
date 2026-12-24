@@ -3,13 +3,17 @@
 //! The printer writes `(e).[(i)]`, and its parentheses decide what F# reads.
 //! Bare, `e.[i, j]` is two indices and `e.[x = i]` names an argument, and
 //! neither is what the text in parentheses is; no diagnostic need tell them
-//! apart. Two things are held.
+//! apart. Three things are held.
 //!
 //! * **How it is spelled** ([`GET`]). Every expression one or two spellings
 //!   away from a plain get, over what may be indexed, what may stand in the
 //!   brackets, and what may stand before and after, is kept whole, and prints
 //!   as a program that checks as it does, or is declined for what it holds
 //!   ([`super::head`]).
+//! * **What names an argument** ([`EQUALITIES`]). Each spelling of `x = e`, in a
+//!   get and in the calls and attributes the lowering reads by the same rule,
+//!   over members that differ by whether it is an argument's name or a
+//!   comparison.
 //! * **What a member is given** ([`USES`]). Indexers that tell a pair from two
 //!   arguments, convert a function, take no argument or change the value they
 //!   are called on: each use and its printing check alike.
@@ -22,7 +26,7 @@ use borzoi_print::version::{
     DefaultVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
 
-use super::check::check_standalone_errors;
+use super::check::{check_standalone_errors, check_text_errors};
 use super::check_level::{SourceKind, check, compare};
 use super::head::Reading::{Declined, Kept};
 use super::head::{Part, Reading, hold};
@@ -138,6 +142,7 @@ const GET: [Part; 5] = {
             ("[key = 0]", NAMED),
             ("[key = (0, 1)]", NAMED),
             ("[name = \"x\"]", NAMED),
+            ("[(=) key 0]", NAMED),
             ("[0 .. 1]", RANGE),
             ("[0 ..]", RANGE),
             ("[.. 1]", RANGE),
@@ -283,6 +288,135 @@ fn a_get_of_a_member_checks_as_its_printing() {
         (verdict != "same").then(|| format!("{verdict}:\n{}--- printed ---\n{printed}", USES[i]))
     });
     report(failures.into_iter().flatten().collect());
+}
+
+/// A type whose calls and indexers are of a number or of a truth value, before
+/// each of [`EQUALITIES`] in place: where an argument is misread, the two
+/// readings are of different members.
+const TELL_APART: &str = "\
+type AtAttribute (x : int) =
+    inherit System.Attribute ()
+    new (x : bool) = AtAttribute 0
+    new (z : int, x : int) = AtAttribute z
+    new (z : int, x : bool) = AtAttribute z
+type T () =
+    member this.M (x : int) = 1
+    member this.M (x : bool) = \"\"
+    member this.M (z : int, x : int) = 1
+    member this.M (z : int, x : bool) = \"\"
+    member this.O (?x : int) = x
+    member this.O (x : bool) = \"\"
+    member this.Item with get (x : int) = 1
+    member this.Item with get (x : bool) = \"\"
+type O () =
+    member this.Item with get (?x : int) = x
+type R = { x : int }
+[<Literal>]
+let x = 1
+let r = { x = 1 }
+";
+
+/// Texts that are, or look like, `x` compared with something, each with how the
+/// lowering reads it as a call's argument and as an index. F# reads some as the
+/// argument named `x`, which the tree holds in a call and not in a get.
+const EQUALITIES: &[(&str, Reading, Reading)] = {
+    const NAMED: Reading = Declined("expr: a named index");
+    const OPTIONAL: Reading = Declined("expr: an optional argument");
+    const HEAD: Reading = Declined("expr: application of a parenthesised application");
+    &[
+        ("x = 1", Kept, NAMED),
+        ("``x`` = 1", Kept, NAMED),
+        ("x = r.x", Kept, NAMED),
+        ("x = (x = 1)", Kept, NAMED),
+        ("(=) x 1", Kept, NAMED),
+        ("( = ) x 1", Kept, NAMED),
+        ("(=) x (x = 1)", Kept, NAMED),
+        ("op_Equality x 1", Kept, NAMED),
+        ("?x = Some 1", OPTIONAL, NAMED),
+        ("?x = None", OPTIONAL, NAMED),
+        ("(x = 1)", Kept, Kept),
+        ("((=) x 1)", Kept, Kept),
+        ("(x) = 1", Kept, Kept),
+        ("(=) (x) 1", Kept, Kept),
+        ("((=) x) 1", HEAD, HEAD),
+        ("1 = x", Kept, Kept),
+        ("(=) 1 x", Kept, Kept),
+        ("r.x = 1", Kept, Kept),
+        ("(=) r.x 1", Kept, Kept),
+        ("x <> 1", Kept, Kept),
+        ("x = 1 && true", Kept, Kept),
+        ("x = 1 |> not", Kept, Kept),
+    ]
+};
+
+/// Each of [`EQUALITIES`] that F# accepts in a call, an attribute or a get is
+/// kept, and its printing checks as it does, or is declined for the reason the
+/// table gives; and F# accepts each in a call and in a get.
+#[test]
+fn an_equality_is_an_argument_where_fsharp_reads_one() {
+    const CALLS: usize = 5;
+    const PLACES: [(&str, &str); 7] = [
+        ("let v (o : T) = o.M(", ")\n"),
+        ("let v (o : T) = o.M (0, ", ")\n"),
+        ("let v (o : T) = o.O (", ")\n"),
+        ("[<At(", ")>]\nlet v = 1\n"),
+        ("[<At (0, ", ")>]\nlet v = 1\n"),
+        ("let v (o : T) = o.[", "]\n"),
+        ("let v (o : O) = o.[", "]\n"),
+    ];
+    let cells: Vec<(usize, usize)> = (0..EQUALITIES.len())
+        .flat_map(|e| (0..PLACES.len()).map(move |p| (e, p)))
+        .collect();
+    let uses: Vec<String> = cells
+        .iter()
+        .map(|&(e, p)| format!("{}{}{}", PLACES[p].0, EQUALITIES[e].0, PLACES[p].1))
+        .collect();
+    let texts: Vec<String> = uses.iter().map(|u| format!("{TELL_APART}{u}")).collect();
+    let errors = check_text_errors(&texts, DefaultVersion::LANGUAGE);
+    let graded = par_map(cells.len(), |i| {
+        let (e, p) = cells[i];
+        if !errors[i].is_empty() {
+            return None;
+        }
+        let expected = if p < CALLS {
+            EQUALITIES[e].1
+        } else {
+            EQUALITIES[e].2
+        };
+        let read = reading(&uses[i], DefaultVersion::LANGUAGE);
+        let of = &uses[i];
+        Some(
+            match (lower_file_strict::<DefaultVersion>(&read), expected) {
+                (Err(why), Declined(expected)) if why.0 == expected => String::new(),
+                (Err(why), _) => format!("declined for {:?}: {of}", why.0),
+                (Ok(_), Declined(expected)) => format!("kept, not declined for {expected:?}: {of}"),
+                (Ok(tree), Kept) => {
+                    let printed = print_impl_file(&tree);
+                    let verdict = compare(
+                        &clean(&texts[i]),
+                        &check(&format!("{TELL_APART}{printed}"), SourceKind::File),
+                    )
+                    .to_string();
+                    if verdict == "same" {
+                        String::new()
+                    } else {
+                        format!("{verdict}:\n{of}--- printed ---\n{printed}")
+                    }
+                }
+            },
+        )
+    });
+    let mut failures: Vec<String> = Vec::new();
+    for (e, (text, ..)) in EQUALITIES.iter().enumerate() {
+        for (place, places) in [("call", 0..CALLS), ("get", CALLS..PLACES.len())] {
+            let taken = |i: usize| cells[i].0 == e && places.contains(&cells[i].1);
+            if !(0..cells.len()).any(|i| taken(i) && graded[i].is_some()) {
+                failures.push(format!("FCS accepts no {place} of {text}"));
+            }
+        }
+    }
+    failures.extend(graded.into_iter().flatten().filter(|f| !f.is_empty()));
+    report(failures);
 }
 
 /// Several indices, a named one and a set are no get of one index, and the tree
