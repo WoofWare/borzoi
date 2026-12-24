@@ -1199,6 +1199,82 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether a bare type name `written`, read under `prefix`, may read on
+    /// past the project shadow at `prefix.written`, because that path is
+    /// exactly a project module and nothing a project file declares could be
+    /// a type there.
+    ///
+    /// A module is not a type: FCS looks a type name up among types, so a
+    /// project `module Map` in the opened namespace `N` does not stop
+    /// `x : Map<int, int>` binding FSharp.Core's `Map`. Three conditions make
+    /// the shadow provably only a module, and a fourth keeps the rest of the
+    /// walk one that finds what FCS does:
+    ///
+    /// - **no project file declares a type, exception or abbreviation of the
+    ///   simple name** ([`Self::project_type_named`], this file anywhere and
+    ///   every earlier file), so no project type can sit at the path;
+    /// - **the path is a real project module**: a top-level module header or
+    ///   a real nested `module X = …` of this file or an earlier one, or the
+    ///   module the walk is in. The shadow sets also hold module
+    ///   abbreviations, `extern` names and the cases an abbreviation may
+    ///   really be, which keep the shadow; and
+    /// - **the reading prefix is under no project declaration** (the
+    ///   expression-side [`Self::project_shadow_cause`], which also counts a
+    ///   top-level module), so the path is not below a project module; and
+    /// - **no referenced assembly puts the name in the enclosing namespace or
+    ///   the root**, itself or through an `[<AutoOpen>]` module there. The walk
+    ///   reads both after the implicit opens, where FCS reads the first before
+    ///   them and the second by reference order (#1778), so reading on could
+    ///   commit an implicit open's type where FCS binds the other.
+    ///
+    /// A path written with more than one segment keeps the plain shadow.
+    fn bare_type_reads_past_a_project_module(
+        &self,
+        prefix: PathKey<'_>,
+        written: &[String],
+    ) -> bool {
+        let [name] = written else {
+            return false;
+        };
+        let module: Vec<String> = prefix.text.iter().chain([name]).cloned().collect();
+        !self.project_type_named(name)
+            && self.is_real_project_module(&module)
+            && self
+                .project_shadow_cause(&self.prefixes(prefix.text))
+                .is_none()
+            && !self
+                .every_contributor()
+                .only(|c| {
+                    matches!(
+                        c.kind(),
+                        ContributorKind::EnclosingNamespace | ContributorKind::Root
+                    )
+                })
+                .any(|namespace| {
+                    !self
+                        .assemblies
+                        .public_entities_named(namespace.path, name)
+                        .is_empty()
+                        || self
+                            .assemblies
+                            .auto_open_modules_in_namespace_shadow_type_named(namespace.path, name)
+                })
+    }
+
+    /// Whether `path` is exactly a real project module: a top-level module
+    /// header or a real nested `module X = …`, of this file or an earlier
+    /// one, or the module the walk is in. Module abbreviations and the other
+    /// names the shadow sets record are not.
+    fn is_real_project_module(&self, path: &[String]) -> bool {
+        let names = self.assemblies.names();
+        let key = self.path_key(path);
+        self.module_path() == Some(path)
+            || self.index.module_paths.contains(names, key)
+            || self.index.real_nested_module_exports.contains(names, key)
+            || self.preceding.is_exact_project_module(names, key)
+            || self.preceding.is_real_nested_module(names, key)
+    }
+
     /// The type-position sibling of [`Self::assembly_path_records`],
     /// **token-free**: resolve a dotted path — the source segment *names*
     /// `segments`, `idText`-normalised, under an opened-namespace `prefix` — to
@@ -1239,7 +1315,10 @@ impl<'a> Resolver<'a> {
         // (`module Demo; let Thing = 1` elsewhere does not stop `x : Demo.Thing`
         // resolving to the assembly type), so it must not pull in the value-space
         // shadowing that the expression sibling's `project_shadow_cause` adds.
-        if let Some(cause) = self.project_type_shadow_cause(&prefixes) {
+        if let Some(cause) = self.project_type_shadow_cause(&prefixes)
+            && !(cause == DeclineCause::ProjectTypePathShadow
+                && self.bare_type_reads_past_a_project_module(prefix, segments))
+        {
             return AssemblyPath::Occupied(cause);
         }
 

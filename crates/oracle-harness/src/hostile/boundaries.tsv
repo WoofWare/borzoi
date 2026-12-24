@@ -422,6 +422,7 @@ crates/sema/tests/all/infer_suffix_irrelevance.rs	pending	3
 crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3
+crates/sema/tests/all/module_beside_type_grid.rs	not-applicable	a closed table of what a project declares under the name of an FSharp.Core type (a module spelled each way, alone and beside each declaration that could be a type), crossed with how a use reaches it and where the type name sits; every name is one of four FSharp.Core type names or the grid's own, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/module_open_matrix.rs	pending	3
 crates/sema/tests/all/namespace_block_type_grid.rs	pending	3
 crates/sema/tests/all/namespace_fold_matrix.rs	pending	3
