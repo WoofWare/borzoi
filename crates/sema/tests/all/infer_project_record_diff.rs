@@ -9,13 +9,15 @@
 //! program on which the two lookups differ is one FCS rejects.
 //!
 //! The grid crosses record declarations (plain, generic, nested, mutable,
-//! struct, a function-typed field, two records sharing a field name, a
+//! struct, a function-typed field, one with a constrained
+//! parameter, two records sharing a field name, a
 //! measured field, an obsolete field, a private representation, members, a
 //! spread, which reads nothing, a class with a property) with where the record is declared (the using
 //! file, the using file with no header, an earlier file reached by an
 //! `open`, by module-qualified paths, behind a signature) and with how the
 //! receiver is typed (an annotated
-//! parameter, an earlier annotated value, a case's payload, nothing at all —
+//! parameter, a parameter annotated with a generic record's type at type
+//! variables, an earlier annotated value, a case's payload, nothing at all —
 //! the label alone, through FCS's record-label table). Every node and
 //! binder inference types in any file must be FCS's; each modelled cell FCS
 //! checks cleanly must commit, and nothing may commit on a line FCS rejects.
@@ -30,6 +32,9 @@ struct Record {
     decl: &'static str,
     /// A ground instance of the record, as written where it is declared.
     ty: &'static str,
+    /// For a generic record, its type with a type variable for each argument
+    /// (`G<'x>`), which annotates the receiver in the `openParam` context.
+    open_ty: Option<&'static str>,
     /// `(access, modelled)`: the field path after the receiver (`.A`).
     accesses: &'static [(&'static str, bool)],
 }
@@ -44,6 +49,24 @@ const fn r(
         id,
         decl,
         ty,
+        open_ty: None,
+        accesses,
+    }
+}
+
+/// A generic record ([`r`]), whose type with variable arguments is `open_ty`.
+const fn g(
+    id: &'static str,
+    decl: &'static str,
+    ty: &'static str,
+    open_ty: &'static str,
+    accesses: &'static [(&'static str, bool)],
+) -> Record {
+    Record {
+        id,
+        decl,
+        ty,
+        open_ty: Some(open_ty),
         accesses,
     }
 }
@@ -55,17 +78,41 @@ const RECORDS: &[Record] = &[
         "R",
         &[(".A", true), (".B", true)],
     ),
-    r(
+    g(
         "generic",
         "type G<'a> = { V: 'a; N: int; L: 'a list }\n",
         "G<string>",
+        "G<'x>",
         &[(".V", true), (".N", true), (".L", true)],
     ),
-    r(
+    g(
         "twoParams",
         "type P2<'a, 'b> = { Fst: 'a; Snd: 'b }\n",
         "P2<int, string>",
+        "P2<'x, 'y>",
         &[(".Fst", true), (".Snd", true)],
+    ),
+    g(
+        "genericNested",
+        "type GIn<'a> = { X: 'a }\ntype GOut<'a, 'b> = { I: GIn<'b>; Y: 'a }\n",
+        "GOut<int, string>",
+        "GOut<'x, 'y>",
+        &[(".I", true), (".I.X", true), (".Y", true)],
+    ),
+    g(
+        "genericFnField",
+        "type GF<'a> = { Fn: 'a -> 'a; Tag: int }\n",
+        "GF<int>",
+        "GF<'x>",
+        &[(".Fn", true), (".Tag", true)],
+    ),
+    g(
+        "constrained",
+        // A constrained parameter is not read, so nothing of the record is.
+        "type Cn<'a when 'a : equality> = { E: 'a }\n",
+        "Cn<int>",
+        "Cn<'x>",
+        &[(".E", false)],
     ),
     r(
         "nested",
@@ -237,12 +284,22 @@ const PLACEMENTS: &[Placement] = &[
 ];
 
 /// `(id, template, needs an annotation)`: how the receiver of `{a}` is
-/// typed. `{L}` qualifies a name the record's file declares; `{T}` is the
-/// record's type there. An annotation is not bridged under an `open` of a
+/// typed. `{L}` qualifies a name the record's file declares; `{LT}` is the
+/// record's type there, and `{LO}` its type with variable arguments (a
+/// context using it is left out for a record that is not generic). An annotation is not bridged under an `open` of a
 /// project module or through a qualified path to a project type
 /// (`docs/sema-phase3-impl-plan.md`, *Earlier files' types*).
 const CONTEXTS: &[(&str, &str, bool)] = &[
     ("param", "let f{i} (r: {LT}) = r{a}\n", true),
+    ("openParam", "let f{i} (r: {LO}) = r{a}\n", true),
+    // FCS generalises the declared variable alone, so a generic record's
+    // arguments are `obj`, whether or not the declaration is read.
+    ("declaredTypar", "let f{i}<'q> r = r{a}\n", false),
+    (
+        "constrainedTypar",
+        "let f{i}<'q when 'q : equality> r = r{a}\n",
+        false,
+    ),
     ("value", "let f{i} () = ({L}r0){a}\n", false),
     ("bareValue", "let f{i} () = {L}r0{a}\n", false),
     (
@@ -298,11 +355,15 @@ impl Placement {
     /// does not split a module value from the members after it in one path
     /// (`Lib.r0.A`).
     fn obligates(self, cid: &str, annotated: bool, record: &Record) -> bool {
-        // The resolver answers a label only from the file's own records,
-        // and a receiver whose type has open arguments publishes nothing.
-        if cid == "label" {
-            return matches!(self, Placement::InFile | Placement::Headerless)
-                && !record.decl.contains('<');
+        // The resolver answers a label only from the file's own records.
+        let own_file = matches!(self, Placement::InFile | Placement::Headerless);
+        match cid {
+            "label" => return own_file,
+            // A generic record's arguments are left open, and not declared.
+            "declaredTypar" | "constrainedTypar" => {
+                return own_file && record.open_ty.is_none();
+            }
+            _ => {}
         }
         match self {
             Placement::InFile | Placement::Headerless => true,
@@ -362,11 +423,17 @@ fn program(record: &Record, placement: Placement) -> (Vec<(String, String)>, Vec
     let q = placement.qualifier();
     for (i, (access, modelled)) in record.accesses.iter().enumerate() {
         for (j, (cid, template, annotated)) in CONTEXTS.iter().enumerate() {
+            let open_ty = match (template.contains("{LO}"), record.open_ty) {
+                (false, _) => "",
+                (true, Some(open_ty)) => open_ty,
+                (true, None) => continue,
+            };
             let n = i * CONTEXTS.len() + j;
             let line = first + body.matches('\n').count() as u32;
             body.push_str(
                 &template
                     .replace("{LT}", &format!("{q}{}", record.ty))
+                    .replace("{LO}", &format!("{q}{open_ty}"))
                     .replace("{L}", q)
                     .replace("{a}", access)
                     .replace("{i}", &n.to_string()),
