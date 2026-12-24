@@ -675,6 +675,32 @@ waive_env=(PATH="$w/fakebin:$PATH")
 assert_eq "and so is a waiver" "0 3" "$(status_of "$(waive "$w" --reason "stuck")") $(records "$w")"
 waive_env=()
 
+# And then the question whether it did can go unanswered as well, once. The
+# record is there, and the command must not say that there is none, nor that
+# somebody else wrote it, nor write another.
+w="$(world noanswer)"
+mkdir -p "$w/fakebin"
+cat >"$w/fakebin/git" <<FAKEGIT
+#!/usr/bin/env bash
+export PATH='$PATH'
+if [[ "\$1" == ls-remote && -e '$w/pushed' ]]; then
+  rm '$w/pushed'
+  exit 128
+fi
+'$(command -v git)' "\$@" || exit
+[[ "\$1" != push ]] || { : >'$w/pushed'; exit 128; }
+FAKEGIT
+chmod +x "$w/fakebin/git"
+out="$(review "$w" FAKE_ERROR=cyber_policy PATH="$w/fakebin:$PATH")"
+assert_eq "a round nobody can say was recorded is an error, and not repeated" "2 1" "$(status_of "$out") $(records "$w")"
+assert_eq "which says that it may be there" yes "$(mentions "$out" "may have been recorded")"
+interrupt "$w"
+waive_env=(PATH="$w/fakebin:$PATH")
+out="$(waive "$w" --reason "stuck")"
+waive_env=()
+assert_eq "so is such a waiver" "2 3 yes" \
+  "$(status_of "$out") $(records "$w") $(mentions "$out" "may have been recorded")"
+
 # A listing cut short hides the rounds after it: here, a review.
 w="$(world cutshort)"
 interrupt "$w"
@@ -1070,8 +1096,8 @@ sweep() { # w round report name
   exit "$fails"
 ) >"$tmp/sweep-review" 2>&1 &
 sweeps=("$!:review")
-for swept in "waiver 3 .waiver.reason" 'interruption 1 "stuck"'; do
-  read -r kind round reason <<<"$swept"
+for swept in 'waiver 3 "cyber_policy" .waiver.reason' 'interruption 1 .interruption.kind "stuck"'; do
+  read -r kind round first reason <<<"$swept"
   # shellcheck disable=SC2030,SC2031
   (
     fails=0
@@ -1079,7 +1105,9 @@ for swept in "waiver 3 .waiver.reason" 'interruption 1 "stuck"'; do
     interrupt "$w"
     interrupt "$w"
     waive "$w" --reason "stuck" >/dev/null
-    sweep "$w" "$round" '("1", "2" | "round \(.): was interrupted while reviewing this change (cyber_policy)"),
+    sweep "$w" "$round" 'def kind: if . == "cyber_policy" then . else error("no kind") end;
+      "round 1: was interrupted while reviewing this change (\('"$first"' | kind))",
+      "round 2: was interrupted while reviewing this change (cyber_policy)",
       "WAIVED, not reviewed: round 3: \('"$reason"' | text)"' "$kind"
     exit "$fails"
   ) >"$tmp/sweep-$kind" 2>&1 &

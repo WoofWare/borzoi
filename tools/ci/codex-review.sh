@@ -94,7 +94,7 @@
 # Exit status: 0 when the round is recorded (`run`, `waive`) or the change is
 # reviewed or waived (`check`); 1 when `check` finds no round for the change; 2
 # when the command cannot do its job, in which case `run` and `waive` have
-# recorded nothing, and `check` found no round for the change but could not check
+# recorded nothing, unless they say that they may have, and `check` found no round for the change but could not check
 # some round; 3 when `run` recorded an interruption.
 
 set -euo pipefail
@@ -263,7 +263,7 @@ JQ
 # only of the history up to that round, it is that round or an error.
 pushed_round=""
 push_record() { # branch head file [only]
-  local attempt round commit ref
+  local attempt round commit ref held
   for ((attempt = 1; attempt <= max_push_attempts; attempt++)); do
     round="$(next_round "$1")" || exit 2
     [[ -z "${4:-}" || "$round" == "$4" ]] || die "another round of $1 was recorded meanwhile: try again"
@@ -281,14 +281,19 @@ push_record() { # branch head file [only]
       pushed_round="$round"
       return 0
     fi
-    # The remote may have taken the push and its answer been lost.
-    if [[ "$(git ls-remote "$remote" "$ref" | cut -f 1)" == "$commit" ]]; then
+    # The remote may have taken the push and its answer been lost, so one
+    # listing says what the ref now is: this record; nothing, and the push
+    # failed; or another writer's, who took this number, so try the next.
+    held="$(git ls-remote "$remote" "$ref")" || {
+      cat "$scratch/push.err" >&2
+      die "cannot tell whether $remote took the push: the round may have been recorded, as $ref"
+    }
+    held="${held%%$'\t'*}"
+    if [[ "$held" == "$commit" ]]; then
       pushed_round="$round"
       return 0
     fi
-    # Refused because another writer took this number: try the next. Anything
-    # else is a failure to report.
-    remote_rounds "$1" | grep -qx "$round" || {
+    [[ -n "$held" ]] || {
       cat "$scratch/push.err" >&2
       die "cannot push $ref to $remote"
     }
