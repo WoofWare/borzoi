@@ -3051,9 +3051,12 @@ pub enum DeferredReason {
     /// to type a primitive-alias annotation soundly (only at the unrecorded
     /// signal); see `docs/sema-phase3-impl-plan.md` (R1).
     ShadowableType,
-    /// A name that **did** resolve into a referenced assembly, demoted because
-    /// the env's projection is incomplete: some DLL is present that it could not
-    /// read at all ([`AssemblyEnv::identities_incomplete`]).
+    /// A name that **did** resolve into a referenced assembly, or to a
+    /// declaration of the use's own file that an `open` in scope follows,
+    /// demoted because the env's projection is incomplete: some DLL is present
+    /// that it could not read at all ([`AssemblyEnv::identities_incomplete`]).
+    /// The missing DLL may declare a namesake that the `open` brings in over
+    /// the file's own declaration.
     ///
     /// Nothing read out of the assemblies is provably unshadowed in that state.
     /// The missing DLL could declare a type that collides with the one we
@@ -3065,7 +3068,8 @@ pub enum DeferredReason {
     ///
     /// The contract in that state, so a consumer can rely on it: **sema commits
     /// to no assembly-rooted resolution**, on any of the three surfaces that
-    /// record one. Inference's *types* are a stated gap, not part of the
+    /// record one, and to no declaration of the use's own file that an `open`
+    /// in scope follows. Inference's *types* are a stated gap, not part of the
     /// guarantee — see `Gen::finish` for what still leaks and what closing it
     /// would take.
     ///
@@ -3125,8 +3129,9 @@ impl Resolution {
     /// This resolution with an **assembly-rooted** reading — the variants
     /// that name something in a referenced assembly — demoted to
     /// [`DeferredReason::IncompleteAssemblies`]. Everything else is returned
-    /// unchanged: an in-file binder cannot be shadowed by anything an assembly
-    /// declares, and a decline is already a decline.
+    /// unchanged: a decline is already a decline, and a project declaration
+    /// an assembly could shadow (one an `open` follows) was declined where it
+    /// was used (`Resolver::withheld`), since that turns on the use's place.
     ///
     /// The single definition of what the seal *does*, so the phases that apply
     /// it (`Resolver::finish` for its two maps, inference's for its one) cannot
@@ -3354,8 +3359,10 @@ pub enum DeclineCause {
     AssemblyCaseHeadContends,
     /// The env's projection is incomplete — some DLL is present that could not
     /// be read at all — so every assembly-rooted reading in the file was
-    /// withdrawn (`Resolution::sealed_under_incomplete_projection`). The one
-    /// cause that *replaces* a resolution the resolver had already made.
+    /// withdrawn (`Resolution::sealed_under_incomplete_projection`), and so was
+    /// every use of a declaration of the file that an `open` in scope follows
+    /// (`Resolver::withheld`): the missing DLL may declare a namesake the
+    /// `open` brings in.
     IncompleteAssemblies,
     /// A **bare** name's latest in-scope entry was staled by a later `open`'s
     /// generation barrier: that open brings names we cannot list, any of which
