@@ -51,10 +51,13 @@ x = fun … -> …`: in parentheses, F# makes up the name of a compiled paramete
 that is a pattern.
 A member's parameters are grouped as a function's are not (`tree::MemberParams`),
 as F# compiles `M (a, b)`, `M ((a, b))` and `M (a) (b)` to three methods with
-no diagnostic. `print_roundtrip::members` holds static members to FCS: a table
+no diagnostic. An instance member (`tree::Member::Instance`) is a static one but
+for its self identifier, any name or, from F# 4.7, `_`; the tree does not hold
+that name apart from the parameters', as F# reports a clash (FS0038).
+`print_roundtrip::members` holds both kinds to FCS: a table
 of parameter lists, each spelled several ways, to the signature F# compiles it
-to, and it and a list of programs whose members read their type, each other
-and themselves, overloads among them, to the check-level comparison below;
+to, and it and a list of programs whose members read their type, their instance,
+each other and themselves, overloads among them, to the check-level comparison below;
 every small argument, with parentheses at any position, to that comparison or
 to being declined; every short operator as a member's name or argument to being declined;
 every head one or two spellings away from a plain one, over a table of what F#'s

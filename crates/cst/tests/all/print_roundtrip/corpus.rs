@@ -290,25 +290,24 @@ fn a_dropped_type_definition_is_counted_under_its_construct() {
         (
             "type member: instance",
             &[
-                "type T =\n    { X : int }\n    member _.A = 1\n",
-                "type T =\n    | X\n    member _.A = 1\n    static member B () = 1\n",
-                "type T =\n    | X\n    static member A () = 1\n    member _.B = 1\n",
+                "type T =\n    member _.A = 1\n",
+                "type T =\n    abstract A : int\n    member _.B = 1\n",
             ],
         ),
         (
-            "static member: inline",
+            "member: inline",
             &["type T =\n    { X : int }\n    static member inline A () = 1\n"],
         ),
         (
-            "static member: access",
+            "member: access",
             &["type T =\n    | X\n    static member private A = 1\n"],
         ),
         (
-            "static member: type parameters",
+            "member: type parameters",
             &["type T =\n    { X : int }\n    static member A<'a> (x : 'a) = x\n"],
         ),
         (
-            "static member: named by an operator",
+            "member: named by an operator",
             &["type T =\n    { X : int }\n    static member (+) (a : T, b : T) = a\n"],
         ),
         (

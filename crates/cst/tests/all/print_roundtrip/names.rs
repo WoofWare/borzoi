@@ -8,8 +8,8 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AbstractSlot, Const, ExceptionDefn, ForDirection, Member, MemberParams, ModuleBody, ParamGroup,
-    RecordField, StaticMember, Type, TypeRepr, UnionCase, UnionField,
+    AbstractSlot, Const, ExceptionDefn, ForDirection, Member, MemberDefn, MemberParams, ModuleBody,
+    ParamGroup, RecordField, SelfId, Type, TypeRepr, UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{DefaultVersion, Version};
@@ -304,18 +304,29 @@ fn name_positions(id: &Ident) -> ImplFile {
     })
 }
 
-/// A file using `id` as a member's name, and as its parameter's and in its
-/// return type and body: a method of a record and a property of a union.
+/// A file using `id` as a member's name, and as its self identifier's and its
+/// parameter's and in its return type and body: methods of a record and
+/// properties of a union, static and an instance's.
 fn member_positions(id: &Ident) -> ImplFile {
     let own = Ident::new("Own of T").expect("an identifier");
-    let members = |params| {
-        vec![Member::Static(StaticMember {
+    let members = |params: MemberParams<_>| {
+        let member = MemberDefn {
             attributes: Vec::new(),
             name: id.clone(),
             params,
             return_type: Some(Type::Name(single(id))),
             body: name(id),
-        })]
+        };
+        // The lowering declines a member of `global`, quoted or not (#1641).
+        let self_id = match id.as_str() {
+            "global" => Ident::new("this").expect("an identifier"),
+            _ => id.clone(),
+        };
+        let of_instance = Member::Instance {
+            self_id: SelfId::Name(self_id),
+            member: member.clone(),
+        };
+        vec![Member::Static(member), of_instance]
     };
     let one = ParamGroup::Args(Vec1::new(Pat::Name(single(id)), Vec::new()));
     let method = MemberParams::new(vec![one]).expect("one parameter");

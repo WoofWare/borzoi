@@ -1565,12 +1565,39 @@ pub struct AbstractSlot<V: Version> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Member<V: Version> {
     /// `static member M … = e`
-    Static(StaticMember<V>),
+    Static(MemberDefn<V>),
+    /// `member this.M … = e`
+    Instance {
+        self_id: SelfId<V>,
+        member: MemberDefn<V>,
+    },
 }
 
-/// `static member M (a, b) (c) : t = e`.
+impl<V: Version> Member<V> {
+    /// What it defines, but for its self identifier.
+    pub fn defn(&self) -> &MemberDefn<V> {
+        match self {
+            Member::Static(member) | Member::Instance { member, .. } => member,
+        }
+    }
+}
+
+/// What an instance member calls the value it is a member of.
+///
+/// The tree does not check it against the member's parameters: F# reports a
+/// name bound by both (FS0038).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaticMember<V: Version> {
+pub enum SelfId<V: Version> {
+    /// `this`, or any other name.
+    Name(Ident),
+    /// `_`, which names nothing (F# 4.7).
+    Underscore(V::SingleUnderscorePattern),
+}
+
+/// `M (a, b) (c) : t = e`: a member but for what makes it static or an
+/// instance's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberDefn<V: Version> {
     pub attributes: Vec<Attribute<V>>,
     pub name: Ident,
     pub params: MemberParams<V>,
