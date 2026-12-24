@@ -55,7 +55,9 @@ use borzoi_oracle_harness::sdk_layout::{
     entry_assembly_placements, fill_sdk_dir, lay_out_placement, picked_in, placements, props,
 };
 
-use crate::workload_locator_diff::{SDK8_1XX_ROOT_VAR, SDK8_ROOT_VAR, SDK11_ROOT_VAR};
+use crate::workload_locator_diff::{
+    SDK8_1XX_ROOT_VAR, SDK8_ROOT_VAR, SDK11_RELEASE_ROOT_VAR, SDK11_ROOT_VAR,
+};
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
 /// that it failed, or that it never finished.
@@ -1792,13 +1794,14 @@ const SERVED: [Reached; 3] = [
 /// The .NET SDKs of the devshell's dotnet roots, each by its version, with the
 /// install it really lies in: Nix links every SDK of a combined root there from
 /// a store path of its own, which is a whole install.
-fn every_sdk() -> Vec<(String, PathBuf)> {
+pub(crate) fn every_sdk() -> Vec<(String, PathBuf)> {
     let mut sdks = BTreeMap::new();
     for var in [
         "DOTNET_ROOT",
         SDK8_ROOT_VAR,
         SDK8_1XX_ROOT_VAR,
         SDK11_ROOT_VAR,
+        SDK11_RELEASE_ROOT_VAR,
     ] {
         let root = PathBuf::from(
             std::env::var_os(var).unwrap_or_else(|| panic!("{var} is set; run under nix develop")),

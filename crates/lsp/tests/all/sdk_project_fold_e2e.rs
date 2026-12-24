@@ -124,16 +124,15 @@ fn plain_project_on_sdk_8_0_1xx_folds() {
 
 /// A plain project on the released SDK 11 (#1926). What MSBuild compiles in is
 /// known per SDK major, and a major that is not known withdraws the whole
-/// evaluation. The root holds a prerelease of SDK 11 too, which is known by its
-/// exact version and so does not stand for the release.
+/// evaluation.
 #[test]
 fn plain_project_on_sdk_11_folds() {
-    plain_project_folds_on("BORZOI_DOTNET_ROOT_SDK11", "11.0.1", "net11.0");
+    plain_project_folds_on("BORZOI_DOTNET_ROOT_SDK11_RELEASE", "11.0.1", "net11.0");
 }
 
-/// A plain project for `target_framework` whose `global.json` pins the release
-/// SDK that `root_variable`'s root holds and whose version starts with `band`: it
-/// folds, and nothing about it is declined.
+/// A plain project for `target_framework` whose `global.json` pins the SDK that
+/// `root_variable`'s root holds and whose version starts with `band`: it folds,
+/// and nothing about it is declined.
 fn plain_project_folds_on(root_variable: &str, band: &str, target_framework: &str) {
     let dotnet_root = std::path::PathBuf::from(
         std::env::var_os(root_variable)
@@ -142,8 +141,8 @@ fn plain_project_folds_on(root_variable: &str, band: &str, target_framework: &st
     let sdk = crate::common::host_fs::read_dir(dotnet_root.join("sdk"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .find(|version| version.starts_with(band) && !version.contains('-'))
-        .unwrap_or_else(|| panic!("{root_variable} holds a release SDK {band}xx"));
+        .find(|version| version.starts_with(band))
+        .unwrap_or_else(|| panic!("{root_variable} holds an SDK {band}xx"));
     let root = scratch_dir(&format!("sdk-{sdk}-fold"));
     std::fs::write(
         root.join("global.json"),

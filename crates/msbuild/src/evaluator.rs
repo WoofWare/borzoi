@@ -5865,11 +5865,12 @@ fn toolset_honours_env_extensions_path(version_dir: &Path) -> Option<bool> {
 /// Probed with `dotnet msbuild -getProperty:` and no `VisualStudioVersion` in
 /// the environment. `VisualStudioVersion` reads `17.0` under 6.0.418, 8.0.425,
 /// 9.0.200 and 9.0.315, and `18.0` under 10.0.109, 10.0.112, 10.0.300, 10.0.400,
-/// 10.0.401, 11.0.100 and 11.0.101. `MSBuildAssemblyVersion` reads `18.0` under
-/// 10.0.112, 10.0.401, 11.0.100 and 11.0.101. A prerelease commits only where its
-/// exact version was probed ([`PROBED_PRERELEASE_PRODUCT_VERSIONS`]): a preview
-/// SDK can ship the previous MSBuild major (the early .NET 10 previews carried
-/// MSBuild 17), and an unprobed major may have moved on.
+/// 10.0.401, 11.0.100 and 11.0.101. `MSBuildAssemblyVersion` reads `17.0` under
+/// 8.0.131 and 8.0.425, and `18.0` under 10.0.112, 10.0.401, 11.0.100 and
+/// 11.0.101. A prerelease commits only where its exact version was probed
+/// ([`PROBED_PRERELEASE_PRODUCT_VERSIONS`]): a preview SDK can ship the
+/// previous MSBuild major (the early .NET 10 previews carried MSBuild 17), and
+/// an unprobed major may have moved on.
 /// `tests/all/toolset_visual_studio_version_diff.rs` holds both properties to the
 /// MSBuild of every SDK the devshell installs.
 fn toolset_product_version(version_dir: &Path) -> Option<&'static str> {

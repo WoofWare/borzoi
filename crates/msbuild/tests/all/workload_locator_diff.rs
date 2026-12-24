@@ -8,7 +8,8 @@
 //! `CachingWorkloadResolver.Resolve` (the call MSBuild makes) on generated
 //! dotnet layouts. It grades every SDK of the devshell's corpus root
 //! (`BORZOI_DOTNET_ROOT_SDK11`), so a prerelease SDK's resolver is graded as
-//! well as the release ones, and SDK 8 twice: 8.0.4xx
+//! well as the release ones, the released SDK 11
+//! (`BORZOI_DOTNET_ROOT_SDK11_RELEASE`), and SDK 8 twice: 8.0.4xx
 //! (`BORZOI_DOTNET_ROOT_SDK8`), whose installation is the one that carries a
 //! workload set, and 8.0.1xx (`BORZOI_DOTNET_ROOT_SDK8_1XX`), the oldest whose
 //! rules we answer by.
@@ -72,8 +73,8 @@ use borzoi_oracle_harness::workload_oracle::Oracle;
 use common::SplitMix64;
 use serde_json::json;
 
-/// The devshell's corpus root (flake.nix, `dotnet-sdk-corpus`): release SDKs,
-/// SDK 11's among them, and a prerelease of SDK 11.
+/// The devshell's corpus root (flake.nix, `dotnet-sdk-corpus`): the release
+/// SDKs and SDK 11's prerelease.
 pub(crate) const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
 
 /// The devshell's SDK 8 root (flake.nix, `dotnet-sdk-sdk8`): SDK 8, beside
@@ -83,6 +84,10 @@ pub(crate) const SDK8_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8";
 /// The devshell's SDK 8.0.1xx root (flake.nix, `dotnet-sdk-sdk8-1xx`), which
 /// holds that SDK alone.
 pub(crate) const SDK8_1XX_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8_1XX";
+
+/// The devshell's root of the released SDK 11 (flake.nix,
+/// `dotnet-sdk-sdk11-release`), which holds that SDK alone.
+pub(crate) const SDK11_RELEASE_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11_RELEASE";
 
 /// More SDK directories to grade, separated as `PATH` is: how one the devshell
 /// does not install (of a band whose hosts we answer) is graded by hand.
@@ -104,8 +109,8 @@ fn sdks_of(var: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Every SDK directory of the corpus root, and both SDKs 8, so every installed
-/// resolver is graded; and those [`MORE_SDKS_VAR`] names.
+/// Every SDK directory of the corpus root, both SDKs 8 and the released SDK 11,
+/// so every installed resolver is graded; and those [`MORE_SDKS_VAR`] names.
 fn graded_sdks() -> Vec<PathBuf> {
     let mut sdks = sdks_of(SDK11_ROOT_VAR);
     let sdk8: Vec<PathBuf> = sdks_of(SDK8_ROOT_VAR)
@@ -120,6 +125,12 @@ fn graded_sdks() -> Vec<PathBuf> {
         "{SDK8_1XX_ROOT_VAR} must hold SDK 8.0.1xx: {oldest:?}"
     );
     sdks.extend(oldest);
+    let released = sdks_of(SDK11_RELEASE_ROOT_VAR);
+    assert!(
+        !released.is_empty(),
+        "{SDK11_RELEASE_ROOT_VAR} must hold an SDK 11"
+    );
+    sdks.extend(released);
     if let Some(more) = std::env::var_os(MORE_SDKS_VAR) {
         sdks.extend(std::env::split_paths(&more).filter(|sdk| !sdk.as_os_str().is_empty()));
     }

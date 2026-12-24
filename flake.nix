@@ -226,38 +226,20 @@
           pkgs.dotnetCorePackages.sdk_10_0_1xx
         ];
 
-        # The released SDK 11. nixpkgs' builder makes one edit to an SDK's own
-        # text, an import at the end of `Microsoft.NET.Sdk.targets` of a file
-        # outside the SDK; it is left out, so that the tests grade the files
-        # Microsoft ships. So are Nix's passes over links, which start several
-        # processes for each of the SDK's 1,830: they are relative already, and
-        # every one leads to a file of the SDK.
-        dotnet-sdk-11 =
-          (pkgs.dotnetCorePackages.buildDotnetSdk ./nix/dotnet-sdk-11.nix)
-          .sdk_11_0_100.unwrapped.overrideAttrs {
-            postPatch = "";
-            dontCheckForBrokenSymlinks = true;
-            dontRewriteSymlinks = true;
-          };
-
         # A second dotnet root, never the default: `dotnet-sdk`'s SDKs plus
         # SDK 11, exported as `BORZOI_DOTNET_ROOT_SDK11` for the tests that
         # evaluate the F# compiler corpus's own projects
-        # (`fsproj_msbuild_corpus_diff`), and for those that grade every SDK
-        # here. The corpus's `global.json` asks for 11.0.100-rc.1 or later
-        # within 11.x (`latestMinor`), which no SDK in `dotnet-sdk` satisfies,
-        # and selects the release. The release candidate, nixpkgs' own, is the
-        # one prerelease SDK the tests grade (`workload_locator_diff` asks for
-        # one). SDK 11 stays out of `dotnet-sdk` itself: with no `global.json`
-        # above them, temporary fixtures and the project corpus cache would
-        # resolve it as the newest SDK, and the offline restores, the
-        # reference-pack choice and the net10 MSBuild oracle (which cannot load
-        # SDK 11's MSBuild) would all move with it.
+        # (`fsproj_msbuild_corpus_diff`). The corpus's `global.json` asks for
+        # 11.0.100-rc.1 or later within 11.x (`latestMinor`), which no SDK in
+        # `dotnet-sdk` satisfies. SDK 11 stays out of `dotnet-sdk` itself:
+        # with no `global.json` above them, temporary fixtures and the project
+        # corpus cache would resolve it as the newest SDK, and the offline
+        # restores, the reference-pack choice and the net10 MSBuild oracle
+        # (which cannot load SDK 11's MSBuild) would all move with it.
         dotnet-sdk-corpus = pkgs.dotnetCorePackages.combinePackages [
           pkgs.dotnet-sdk_10
           pkgs.dotnetCorePackages.sdk_10_0_1xx
           pkgs.dotnetCorePackages.sdk_11_0_1xx
-          dotnet-sdk-11
         ];
 
         # A third dotnet root, never the default: `dotnet-sdk`'s SDKs plus
@@ -286,6 +268,28 @@
         # unwrapped because the wrapper reaches it through a link, which its own
         # host spells another way than later ones do (#1447).
         dotnet-sdk-sdk8-1xx = pkgs.dotnetCorePackages.sdk_8_0_1xx.unwrapped;
+
+        # A fifth dotnet root, never the default: the released SDK 11 alone, as
+        # Microsoft ships it. Exported as `BORZOI_DOTNET_ROOT_SDK11_RELEASE` for
+        # the tests that grade every SDK, and for one that loads a project on it.
+        # It stays out of `dotnet-sdk-corpus`, whose newest SDK is nixpkgs' own
+        # SDK 11, a release candidate at the pinned revision: were that root's
+        # newest SDK a release, a `global.json`'s `allowPrerelease` would decide
+        # nothing there (`global_json_host_field_diff`).
+        #
+        # nixpkgs' builder makes one edit to an SDK's own text, an import at the
+        # end of `Microsoft.NET.Sdk.targets` of a file outside the SDK; it is
+        # left out, so that the tests grade the files Microsoft ships. So are
+        # Nix's passes over links, which start several processes for each of the
+        # SDK's 1,830: they are relative already, and every one leads to a file
+        # of the SDK.
+        dotnet-sdk-sdk11-release =
+          (pkgs.dotnetCorePackages.buildDotnetSdk ./nix/dotnet-sdk-11.nix)
+          .sdk_11_0_100.unwrapped.overrideAttrs {
+            postPatch = "";
+            dontCheckForBrokenSymlinks = true;
+            dontRewriteSymlinks = true;
+          };
 
         # The hostfxr builds the resident server's verified list is graded
         # against, exported as `BORZOI_HOSTFXR_GRADING`: the devshell's own and
@@ -534,6 +538,8 @@
             export BORZOI_DOTNET_ROOT_SDK8=${dotnet-sdk-sdk8}/share/dotnet
             # Likewise (see `dotnet-sdk-sdk8-1xx` above).
             export BORZOI_DOTNET_ROOT_SDK8_1XX=${dotnet-sdk-sdk8-1xx}/share/dotnet
+            # Likewise (see `dotnet-sdk-sdk11-release` above).
+            export BORZOI_DOTNET_ROOT_SDK11_RELEASE=${dotnet-sdk-sdk11-release}/share/dotnet
             ${lib.optionalString (hostfxrGrading != null) ''
               # See `hostfxrGrading` above.
               export BORZOI_HOSTFXR_GRADING=${hostfxrGrading}

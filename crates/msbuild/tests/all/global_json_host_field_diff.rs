@@ -250,7 +250,8 @@ fn we_select(root: &Path, dir: &Path, text: &str) -> Ours {
 
 /// The devshell's corpus root, the SDK its host runs by default, and the pin:
 /// an installed release SDK other than the default, so that honouring a file
-/// and discarding it run different SDKs.
+/// and discarding it run different SDKs. The default must be a prerelease: else
+/// `allowPrerelease` moves no pick, and a resolver that ignored it would pass.
 fn setup() -> (PathBuf, String, String) {
     let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
         .map(PathBuf::from)
@@ -262,6 +263,16 @@ fn setup() -> (PathBuf, String, String) {
     let default = host_runs(&root, tmp.path(), &trace)
         .pick
         .expect("the host runs an SDK by default");
+    std::fs::write(
+        tmp.path().join("global.json"),
+        r#"{"sdk":{"allowPrerelease":false}}"#,
+    )
+    .unwrap();
+    assert_ne!(
+        host_runs(&root, tmp.path(), &trace).pick.as_ref(),
+        Some(&default),
+        "the root's newest SDK must be a prerelease, for `allowPrerelease` to decide anything"
+    );
     let mut installed: Vec<String> = host_fs::read_dir(root.join("sdk"))
         .expect("the corpus root has an sdk directory")
         .map(|entry| {
