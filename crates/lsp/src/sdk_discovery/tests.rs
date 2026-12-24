@@ -1247,54 +1247,51 @@ fn a_plainly_spelt_path_holds_exactly_the_known_characters() {
     assert!(plain(&[b'a'; PLAIN_PATH_BYTES + 1]).is_err());
 }
 
-/// What a library is built for: its header's architecture, and for an ELF one the
-/// C library it names, as each of Microsoft's builds names one (`libc.so.6`, or
-/// `libc.musl-x86_64.so.1`), however far into it. One that names neither, or both,
-/// or is past the size of any, does not say. Its record holds until it changes.
+/// The platform a runtime's `.deps.json` names, by its first words, as each of
+/// Microsoft's names one; and the devshell's own runtimes, of three releases, each
+/// name the platform this process is found to run on.
 #[test]
-fn a_library_says_its_architecture_and_its_c_library() {
-    let tmp = TempDir::new().unwrap();
-    let library = tmp.path().join("libhostpolicy.so");
-    // An ELF64 little-endian shared library for x86-64, as far as its header goes,
-    // with `names` at `at`.
-    let elf = |at: usize, names: &[u8]| {
-        let mut bytes = b"\x7fELF\x02\x01\x01".to_vec();
-        bytes.resize(16, 0);
-        bytes.extend([3, 0, 0x3e, 0, 1, 0, 0, 0]);
-        bytes.resize(at, 0);
-        bytes.extend(names);
-        fs::write(&library, bytes).unwrap();
-        let observer = Observer::new();
-        let read = BuiltFor::read(&library, &observer);
-        (read, observer.finish().0)
+fn a_runtime_says_the_platform_it_is_for() {
+    let named = |target: &str| {
+        let text = format!("{{\n  \"runtimeTarget\": {{\n    \"name\": \"{target}\",\n");
+        platform_named(text.as_bytes()).map(str::to_owned)
     };
-    let x64 = |c_library| {
-        Ok(BuiltFor {
-            architecture: workloads::ProcessArchitecture::X64,
-            c_library: Some(c_library),
-        })
-    };
-    let limit = CLibrary::BYTES as usize;
-    let (glibc, musl) = (b"\0libc.so.6\0", b"\0libc.musl-x86_64.so.1\0");
-    assert_eq!(elf(64, glibc).0, x64(CLibrary::Glibc));
-    assert_eq!(elf(300_000, glibc).0, x64(CLibrary::Glibc));
-    assert_eq!(elf(limit - glibc.len(), glibc).0, x64(CLibrary::Glibc));
-    assert_eq!(elf(64, &[glibc.as_slice(), musl].concat()).0.ok(), None);
-    assert_eq!(elf(64, b"\0libdl.so.2\0").0.ok(), None);
-    let (past, reads) = elf(limit, glibc);
-    assert_eq!(past.ok(), None);
-    assert!(reads.reads().iter().all(|read| read.still_holds()));
-    let (read, reads) = elf(64, musl);
-    assert_eq!(read, x64(CLibrary::Musl));
-    // Rewritten: neither record speaks for the new file.
-    assert_eq!(elf(300_000, glibc).0, x64(CLibrary::Glibc));
-    assert!(!reads.reads().iter().all(|read| read.still_holds()));
+    for platform in ["linux-x64", "linux-musl-arm64", "osx-arm64"] {
+        let target = format!(".NETCoreApp,Version=v10.0/{platform}");
+        assert_eq!(named(&target).as_deref(), Some(platform));
+    }
+    for none in [
+        "",
+        ".NETCoreApp,Version=v10.0",
+        ".NETStandard,Version=v2.0/linux-x64",
+    ] {
+        assert_eq!(named(none), None, "{none}");
+    }
+    // Cut short before the name ends, and in the middle of a character.
+    assert_eq!(platform_named(b"\".NETCoreApp,Version=v10.0/linux-x"), None);
+    assert_eq!(
+        platform_named(b"\".NETCoreApp,Version=v10.0/linux-x64\" \xe2\x82"),
+        Some("linux-x64")
+    );
 
-    fs::write(&library, "#!/bin/sh\n").unwrap();
-    assert!(BuiltFor::read(&library, &Observer::new()).is_err());
-    // The devshell's own hostfxr says what it is.
-    let own = BuiltFor::read(&crate::sdk_host::hosted::real_hostfxr(), &Observer::new()).unwrap();
-    assert_eq!(own.c_library.is_some(), cfg!(target_os = "linux"));
+    for root in [
+        "DOTNET_ROOT",
+        "BORZOI_DOTNET_ROOT_SDK8",
+        "BORZOI_DOTNET_ROOT_SDK11",
+    ] {
+        let root = std::env::var_os(root).expect("run under nix develop");
+        let runtimes = Path::new(&root).join("shared").join(NETCORE_APP);
+        for runtime in crate::observed::host_fs::read_dir(&runtimes).unwrap() {
+            let deps = runtime
+                .unwrap()
+                .path()
+                .join(format!("{NETCORE_APP}.deps.json"));
+            let head =
+                borzoi_msbuild::observed::read_prefix(&Observer::new(), &deps, PLATFORM_BYTES)
+                    .unwrap();
+            assert_eq!(platform_named(&head), this_platform(), "{}", deps.display());
+        }
+    }
 }
 
 /// The runtime a `dotnet.runtimeconfig.json` names: the one framework, where

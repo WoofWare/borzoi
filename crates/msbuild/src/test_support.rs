@@ -408,32 +408,31 @@ pub fn name_sdk_runtime(version_dir: &std::path::Path, runtime: &str) {
 }
 
 /// Make `dotnet_root` hold the .NET runtime `runtime`, as far as the host's
-/// choice of one goes: the version directory, the `.deps.json` without which the
-/// host passes it over, and a library the host would load from it that says what
-/// it is built for, which is what this process is. Nothing runs on it.
+/// choice of one goes: the version directory, and the `.deps.json` without which
+/// the host passes it over, which says the runtime is for this platform. Nothing
+/// runs on it.
 pub fn install_runtime(dotnet_root: &std::path::Path, runtime: &str) {
     let dir = dotnet_root
         .join("shared/Microsoft.NETCore.App")
         .join(runtime);
     std::fs::create_dir_all(&dir).expect("create the runtime's directory");
-    std::fs::write(dir.join("Microsoft.NETCore.App.deps.json"), "{}")
-        .expect("write the runtime's deps.json");
-    // The header names the architecture; an ELF library names the C library too.
-    let mut library = crate::observed::read_prefix(
-        &crate::observed::Observer::new(),
-        &std::env::current_exe().expect("this process names its executable"),
-        crate::workloads::EXECUTABLE_HEADER_BYTES,
+    let os = match (cfg!(target_os = "macos"), cfg!(target_env = "musl")) {
+        (true, _) => "osx",
+        (false, true) => "linux-musl",
+        (false, false) => "linux",
+    };
+    let architecture = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    std::fs::write(
+        dir.join("Microsoft.NETCore.App.deps.json"),
+        format!(
+            r#"{{"runtimeTarget":{{"name":".NETCoreApp,Version=v10.0/{os}-{architecture}"}}}}"#
+        ),
     )
-    .expect("read this process's executable");
-    if cfg!(target_os = "linux") {
-        library.extend(if cfg!(target_env = "musl") {
-            b"\0libc.musl-".as_slice()
-        } else {
-            b"\0libc.so.6\0"
-        });
-    }
-    let name = format!("libhostpolicy.{}", std::env::consts::DLL_EXTENSION);
-    std::fs::write(dir.join(name), library).expect("write the runtime's library");
+    .expect("write the runtime's deps.json");
 }
 
 /// Have the SDK at `version_dir` (`{dotnet_root}/sdk/{version}`) name a

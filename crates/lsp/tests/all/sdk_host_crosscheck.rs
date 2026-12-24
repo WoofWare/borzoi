@@ -260,7 +260,7 @@ enum AltRuntime {
     NamedBesideAMisspeltOne,
     /// That one, beside a file, which the host passes over.
     NamedBesideAFile,
-    /// That one, built for another architecture than the launcher's.
+    /// That one, for another architecture than the launcher's.
     NamedForAnotherMachine,
     /// That one, in a directory that can be searched and not listed.
     NamedUnlisted,
@@ -514,22 +514,18 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
     }
 }
 
-/// Rewrite the header of the library at `path`, of this machine's architecture,
-/// to say arm64 where it says x64, and x64 where it says arm64.
-fn for_another_machine(path: &Path) {
-    let mut bytes = host_fs::read(path).unwrap();
-    // Mach-O's `cputype`, or ELF's `e_machine`, little-endian in both.
-    let (at, x64, arm64) = if cfg!(target_os = "macos") {
-        (4, 0x07, 0x0c)
+/// Have the runtime at `runtime`, one for this machine, say it is for the other
+/// architecture.
+fn for_another_machine(runtime: &Path) {
+    let deps = runtime.join("Microsoft.NETCore.App.deps.json");
+    let text = host_fs::read_to_string(&deps).unwrap();
+    let other = if text.contains("-x64\"") {
+        text.replace("-x64\"", "-arm64\"")
     } else {
-        (18, 0x3e, 0xb7)
+        text.replace("-arm64\"", "-x64\"")
     };
-    bytes[at] = match bytes[at] {
-        byte if byte == x64 => arm64,
-        byte if byte == arm64 => x64,
-        other => panic!("{}: neither x64 nor arm64: {other:#x}", path.display()),
-    };
-    std::fs::write(path, bytes).unwrap();
+    assert_ne!(text, other);
+    std::fs::write(deps, other).unwrap();
 }
 
 /// One layout's scratch tree.
@@ -808,8 +804,7 @@ impl Tree {
                 }
                 AltRuntime::NamedForAnotherMachine => {
                     holds(RUNTIME);
-                    let library = format!("libhostpolicy.{}", std::env::consts::DLL_EXTENSION);
-                    for_another_machine(&runtimes.join(RUNTIME).join(library));
+                    for_another_machine(&runtimes.join(RUNTIME));
                 }
                 AltRuntime::NamedUnlisted => {
                     holds(RUNTIME);

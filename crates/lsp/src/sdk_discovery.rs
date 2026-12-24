@@ -139,8 +139,7 @@ use borzoi_nuget::settings::{
 };
 
 use crate::sdk_host::{
-    HOSTFXR_LIBRARY, HOSTPOLICY_LIBRARY, HostfxrAsker, HostfxrPath, choose_hostfxr,
-    is_canonical_version,
+    HOSTFXR_LIBRARY, HostfxrAsker, HostfxrPath, choose_hostfxr, is_canonical_version,
 };
 
 /// NuGet's settings loading, asking through an [`Observer`]: each query is
@@ -1067,9 +1066,7 @@ impl SdkDiscovery {
                 "the build environment sets {name}={value}, by which the host may choose \
                  another, or none"
             )),
-            None => self
-                .hostfxr_library(observer)
-                .and_then(|library| starts_on_a_runtime_of(install, picked, &library, observer)),
+            None => starts_on_a_runtime_of(install, picked, observer),
         };
         starts.map_err(|why| {
             crate::log_warn!(
@@ -1102,8 +1099,19 @@ impl SdkDiscovery {
         use borzoi_msbuild::observed;
         // A `global.json` whose `sdk.paths` does not list `$host$` leaves the
         // host root unnamed, and its pick declines here (#1509).
-        let root = self.host_root_named()?;
-        let library = self.hostfxr_library(observer)?;
+        let root = self
+            .host_root
+            .as_deref()
+            .ok_or("discovery named no install root whose hostfxr to ask")?;
+        let fxr = root.join("host").join("fxr");
+        let entries = observed::read_dir(observer, &fxr)
+            .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
+        let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
+            .map_err(|why| format!("{}: {why}", fxr.display()))?;
+        let library = fxr.join(chosen).join(HOSTFXR_LIBRARY);
         let working_dir =
             observed::canonicalize(observer, &self.project_dir).map_err(|failure| {
                 format!("{} does not resolve: {failure}", self.project_dir.display())
@@ -1124,29 +1132,6 @@ impl SdkDiscovery {
             &working_dir,
             || asker.ask(&library_path, &exe_dir, &working),
         ))
-    }
-
-    /// The host root, or why no hostfxr is asked: discovery named none.
-    fn host_root_named(&self) -> Result<&Path, String> {
-        self.host_root
-            .as_deref()
-            .ok_or_else(|| "discovery named no install root whose hostfxr to ask".to_owned())
-    }
-
-    /// The host root's hostfxr library, the highest version's among `host/fxr`'s
-    /// entries ([`choose_hostfxr`]), whether or not it is there; or why none is
-    /// chosen.
-    fn hostfxr_library(&self, observer: &Observer) -> Result<PathBuf, String> {
-        use borzoi_msbuild::observed;
-        let fxr = self.host_root_named()?.join("host").join("fxr");
-        let entries = observed::read_dir(observer, &fxr)
-            .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
-        let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
-            .map_err(|why| format!("{}: {why}", fxr.display()))?;
-        Ok(fxr.join(chosen).join(HOSTFXR_LIBRARY))
     }
 
     /// The ordered list of SDK install roots [`Self::resolve`] consults.
@@ -1427,8 +1412,8 @@ const RUNTIME_VARIABLES: [&str; 4] = [
 
 /// `Ok` where the host root's launcher, none of [`RUNTIME_VARIABLES`] set, starts
 /// the SDK `picked`; otherwise why that was not seen. `install` is the root it was
-/// picked in, another install than the host's, by its real path, and
-/// `host_library` the host's own hostfxr, which that launcher loads.
+/// picked in, another install than the host's, by its real path. The host's hostfxr
+/// has resolved `picked`, so it has been loaded here.
 ///
 /// The host reads the version N from the SDK's `dotnet.runtimeconfig.json`, lists
 /// `install/shared/Microsoft.NETCore.App`, chooses N or a newer version from the
@@ -1436,8 +1421,8 @@ const RUNTIME_VARIABLES: [&str; 4] = [
 /// starts where:
 /// - the directory lists whole, and N is in it;
 /// - every name in it is a canonical version, which the host reads as we do, of a
-///   runtime built for what `host_library` is ([`BuiltFor`]): whichever it chooses
-///   then loads;
+///   runtime that says it is for the host's platform ([`this_platform`]): whichever
+///   it chooses then loads;
 /// - the SDK and each runtime are directories of `install` itself, and no links
 ///   lead to them, so each is what its name says and the host finds it by the path
 ///   we do;
@@ -1455,7 +1440,6 @@ const RUNTIME_VARIABLES: [&str; 4] = [
 fn starts_on_a_runtime_of(
     install: &Path,
     picked: &Path,
-    host_library: &Path,
     observer: &Observer,
 ) -> Result<(), String> {
     use borzoi_msbuild::observed;
@@ -1469,7 +1453,7 @@ fn starts_on_a_runtime_of(
             picked.display()
         ));
     }
-    let host = BuiltFor::read(host_library, observer)?;
+    let platform = this_platform().ok_or("no runtime is known to be for this platform")?;
     let config = picked.join("dotnet.runtimeconfig.json");
     let text = observed::read_to_string(observer, &config).map_err(|failure| {
         format!(
@@ -1510,12 +1494,15 @@ fn starts_on_a_runtime_of(
                 runtime.display()
             ));
         }
-        let library = runtime.join(HOSTPOLICY_LIBRARY);
-        let built_for = BuiltFor::read(&library, observer)?;
-        if built_for != host {
+        let deps = runtime.join(format!("{NETCORE_APP}.deps.json"));
+        let head = observed::read_prefix(observer, &deps, PLATFORM_BYTES)
+            .map_err(|failure| format!("{} cannot be read: {failure}", deps.display()))?;
+        let named = platform_named(&head);
+        if named != Some(platform) {
             return Err(format!(
-                "{} is built for {built_for}, and the host's `dotnet` for {host}",
-                library.display()
+                "{} says it is for {}, and the host is for {platform}",
+                deps.display(),
+                named.unwrap_or("no platform")
             ));
         }
     }
@@ -1568,90 +1555,34 @@ fn is_plainly_spelt(path: &Path) -> Result<(), String> {
 /// See [`is_plainly_spelt`].
 const PLAIN_PATH_BYTES: usize = 512;
 
-/// What a library of the .NET host is built for: what decides whether a process
-/// that has loaded one of them can load another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BuiltFor {
-    architecture: workloads::ProcessArchitecture,
-    /// The C library it is linked to, where the platform has more than one: of an
-    /// ELF file.
-    c_library: Option<CLibrary>,
+/// How much of a runtime's `.deps.json` is read for the platform it names, which
+/// is among its first words.
+const PLATFORM_BYTES: u64 = 512;
+
+/// The platform a genuine runtime's `.deps.json`, which starts with `head`, says
+/// it is for: the part after the `/` of the target it names first, as in
+/// `.NETCoreApp,Version=v10.0/linux-musl-x64`.
+fn platform_named(head: &[u8]) -> Option<&str> {
+    // `head` can end within a character.
+    let text = head.utf8_chunks().next()?.valid();
+    let (_, target) = text.split_once("\".NETCoreApp,Version=v")?;
+    let (target, _) = target.split_once('"')?;
+    Some(target.split_once('/')?.1)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CLibrary {
-    Glibc,
-    Musl,
-}
-
-impl BuiltFor {
-    /// What the library at `library` says it is built for: its header names the
-    /// architecture, and an ELF one its C library ([`CLibrary::read`]).
-    fn read(library: &Path, observer: &Observer) -> Result<Self, String> {
-        let header = borzoi_msbuild::observed::read_prefix(
-            observer,
-            library,
-            workloads::EXECUTABLE_HEADER_BYTES,
-        )
-        .map_err(|failure| format!("{} cannot be read: {failure}", library.display()))?;
-        let architecture = workloads::ProcessArchitecture::of_executable(&header)
-            .ok_or_else(|| format!("{} does not say what it is built for", library.display()))?;
-        let c_library = if header.starts_with(b"\x7fELF") {
-            Some(CLibrary::read(library, observer)?)
-        } else {
-            None
-        };
-        Ok(Self {
-            architecture,
-            c_library,
-        })
-    }
-}
-
-impl CLibrary {
-    /// More than any library of the host's holds, each a few hundred kilobytes.
-    const BYTES: u64 = 4 << 20;
-
-    /// The one the ELF library at `library` is linked to. The name can lie
-    /// anywhere in it, so it is read whole, and recorded by its stamp, which holds
-    /// without reading it again. One past [`Self::BYTES`] is no library of the
-    /// host's, and is recorded by as many of its bytes.
-    fn read(library: &Path, observer: &Observer) -> Result<Self, String> {
-        use borzoi_msbuild::observed;
-        let unreadable = |failure| format!("{} cannot be read: {failure}", library.display());
-        if observed::stat(observer, library).map_err(unreadable)?.len > Self::BYTES {
-            observed::read_prefix(observer, library, Self::BYTES).map_err(unreadable)?;
-            return Err(format!(
-                "{} is no library of the .NET host",
-                library.display()
-            ));
-        }
-        let bytes = observed::read_stamped(observer, library).map_err(unreadable)?;
-        Self::named_in(&bytes)
-            .ok_or_else(|| format!("{} does not say its C library", library.display()))
-    }
-
-    /// The one a genuine library's bytes name among the libraries it needs, where
-    /// they name one: `libc.so.6` is glibc's, and `libc.musl-<architecture>.so.1`
-    /// musl's.
-    fn named_in(library: &[u8]) -> Option<Self> {
-        let names = |name: &[u8]| library.windows(name.len()).any(|bytes| bytes == name);
-        match (names(b"libc.so.6"), names(b"libc.musl-")) {
-            (true, false) => Some(CLibrary::Glibc),
-            (false, true) => Some(CLibrary::Musl),
-            (true, true) | (false, false) => None,
-        }
-    }
-}
-
-impl std::fmt::Display for BuiltFor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.architecture.name())?;
-        match self.c_library {
-            None => Ok(()),
-            Some(CLibrary::Glibc) => f.write_str(" with glibc"),
-            Some(CLibrary::Musl) => f.write_str(" with musl"),
-        }
+/// The platform this process runs on, as .NET names it; `None` on one .NET has no
+/// name for here. It is the host's too: the host's hostfxr has been loaded into a
+/// process of this build, which it could not be on another.
+fn this_platform() -> Option<&'static str> {
+    let musl = cfg!(target_env = "musl");
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "x86_64") => Some("osx-x64"),
+        ("macos", "aarch64") => Some("osx-arm64"),
+        ("linux", "x86_64") if musl => Some("linux-musl-x64"),
+        ("linux", "aarch64") if musl => Some("linux-musl-arm64"),
+        ("linux", "x86_64") => Some("linux-x64"),
+        ("linux", "aarch64") => Some("linux-arm64"),
+        _ => None,
     }
 }
 

@@ -42,7 +42,7 @@ project's reference packs are read from (#1622). A pick in another
 where the host is seen to start it: it runs the SDK on a runtime of the root it
 was picked in, never on the host root's (#1295), so that root's
 `shared/Microsoft.NETCore.App` must hold the version the SDK names, every name
-there must be a canonical version of a runtime built for what the host is, no
+there must be a canonical version of a runtime for the host's platform, no
 link may lead to the SDK or to a runtime, and the root's path must be plainly
 spelt (`sdk_discovery::starts_on_a_runtime_of`).
 Anything else there declines, though the host may start the SDK all the same,
