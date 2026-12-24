@@ -187,6 +187,14 @@ arguments of real builds, on SDK 10 and SDK 8, over a closed table of projects,
 and pins each outcome in `tests/manifests/fsc_defines_grid.txt`. A `wrong` line
 there is a defect on record (#1250, `docs/sdk-implicit-defines-plan.md`), which
 no change may add to.
+The framework's symbols in that list (`NET8_0_OR_GREATER`) come from
+`evaluator::framework_defines`, a model of the SDK's define targets keyed by
+their text (`evaluator/define_targets/`). `framework_defines_diff` runs the
+targets of each installed SDK and holds the model to them; SDK 9 is graded by
+hand, by naming its directory in `BORZOI_FRAMEWORK_DEFINES_SDKS`. A text joins
+the graded ones only with its grading. A property whose name the build works out
+is not looked for, an accepted gap (`ParsedProject::define_constants`'s
+documentation), so a review finding of that kind is closed.
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own
 test-only oracle, `tools/workload-oracle`, which loads each installed SDK's
 workload resolver by reflection (on that SDK's runtime, so SDK 11's

@@ -113,11 +113,12 @@ fn dropping_define_exposes_dead_branch_diagnostic() {
 
 /// An ordinary SDK project, which writes no `DefineConstants`, is parsed from
 /// the branch a debug build compiles: the SDK derives `DEBUG` from the
-/// configuration, and the LSP evaluates under `Configuration=Debug`. The broken
+/// configuration, and the LSP evaluates under `Configuration=Debug`; and its
+/// targets add the framework's symbols. The broken
 /// branch is silent when it is the one the compiler skips, and reported when it
 /// is the one it reads.
 #[test]
-fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
+fn an_ordinary_sdk_project_is_read_from_the_branch_its_build_compiles() {
     let tmp = TempDir::new().unwrap();
     write(
         &tmp.path().join("Sample.fsproj"),
@@ -131,6 +132,13 @@ fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
         ("!DEBUG", true),
         ("RELEASE", true),
         ("!RELEASE", false),
+        ("NET10_0", false),
+        ("NET8_0", true),
+        ("NET8_0_OR_GREATER", false),
+        ("!NET8_0_OR_GREATER", true),
+        ("NET11_0_OR_GREATER", true),
+        ("NETCOREAPP3_1_OR_GREATER", false),
+        ("NETSTANDARD || NETFRAMEWORK", true),
     ]
     .map(|(condition, reads_the_broken_branch)| {
         (
@@ -151,6 +159,48 @@ fn an_ordinary_sdk_project_is_read_from_its_debug_branch() {
             *reads_the_broken_branch,
             "under {symbols:?}:\n{source}\n{diags:#?}"
         );
+    }
+}
+
+/// Where the SDK's targets add symbols that are not modelled, for a target
+/// platform here, the project keeps those its build is known to define: a file
+/// that asks about `DEBUG` is folded and one that asks about any symbol not
+/// known to be defined is refused, whether the build defines it (`WINDOWS`) or
+/// not (`MINE`).
+#[test]
+fn a_symbol_the_sdk_may_add_is_the_only_kind_undecided() {
+    for (condition, folds) in [
+        ("DEBUG", true),
+        ("!DEBUG", true),
+        ("COMPILED && DEBUG", true),
+        ("WINDOWS", false),
+        ("NET8_0_OR_GREATER", false),
+        ("MINE", false),
+        ("DEBUG && MINE", false),
+        // `DEBUG` settles it, so `MINE` is never asked about.
+        ("DEBUG || MINE", true),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().join("Sample.fsproj");
+        write(
+            &project,
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+             <PropertyGroup><TargetFramework>net10.0</TargetFramework>\
+             <TargetPlatformIdentifier>Windows</TargetPlatformIdentifier></PropertyGroup>\n\
+             <ItemGroup><Compile Include=\"Lib.fs\" /></ItemGroup>\n</Project>\n",
+        );
+        write(
+            &tmp.path().join("Lib.fs"),
+            &format!("module Lib\n#if {condition}\nlet x = 1\n#endif\n"),
+        );
+        let mut workspace = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
+        let symbols = workspace.file_symbols(&tmp.path().join("Lib.fs"));
+        assert!(symbols.decided.names("DEBUG") && symbols.symbols.contains("DEBUG"));
+        assert!(!symbols.decided.names("WINDOWS") && !symbols.symbols.contains("WINDOWS"));
+        let folded = borzoi::semantic::SemanticState::new()
+            .parses_for_project(&project, &mut workspace, &borzoi::vfs::Vfs::new())
+            .is_some();
+        assert_eq!(folded, folds, "#if {condition}");
     }
 }
 
