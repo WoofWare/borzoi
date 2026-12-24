@@ -1005,10 +1005,12 @@ assert_eq "another event has no pull request" 2 "$(event_check GITHUB_EVENT_NAME
 # Every record one edit away from round ROUND's in the world W: each value, at
 # every path, removed or replaced by one of several others. `check` either finds
 # the record unreadable or reports what it holds; it never fails, and never
-# reports a field that is not there. When the gate passes, its report must match
-# the awk program PASSING, which exits non-zero on a line it does not expect.
-sweep() { # w round passing name
-  local w="$1" round="$2" passing="$3" good reviewed mutant commit out status accepted=0 rejected=0 bad=0
+# reports a field that is not there. When the gate passes, its report must be,
+# whole, what the jq program REPORT makes of the record; a record REPORT fails
+# on, such as one with a field `text` finds is no text, must not pass.
+sweep() { # w round report name
+  local w="$1" round="$2" good reviewed mutant commit out status want accepted=0 rejected=0 bad=0
+  local report='def text: if type == "string" then . else error("not text") end; '"$3"
   git -C "$w/work" push --quiet origin "$BRANCH"
   reviewed="$(git -C "$w/work" rev-parse HEAD)"
   good="$(record "$w" "$round" | jq -c .)"
@@ -1019,7 +1021,7 @@ sweep() { # w round passing name
     git -C "$w/origin.git" update-ref "refs/reviews/$BRANCH/$round" "$commit"
     out="$(cd "$w/work" && env -u GITHUB_EVENT_NAME -u GITHUB_ACTIONS HOME="$w/home" bash "$script" check 2>&1)"
     status=$?
-    if ((status == 0)) && ! grep -q null <<<"$out" && awk "$passing" <<<"$out"; then
+    if ((status == 0)) && want="$(jq -r "$report" <<<"$mutant" 2>/dev/null)" && [[ "$out" == "$want" ]]; then
       accepted=$((accepted + 1))
     elif ((status == 1)) && grep -q "^round $round: " <<<"$out" && ! grep -q null <<<"$out"; then
       rejected=$((rejected + 1))
@@ -1042,15 +1044,14 @@ sweep() { # w round passing name
   fails=0
   w="$(world mutants)"
   review "$w" >/dev/null
-  sweep "$w" 1 'NR == 1 && !/^round 1 reviewed this change at (high|xhigh) reasoning effort:$/ { bad = 1 }
-    NR == 2 && !/^  patch is (in)?correct, [0-9]+ finding\(s\)$/ { bad = 1 }
-    NR > 2 && !/^  - / { bad = 1 }
-    END { exit bad }' review
+  sweep "$w" 1 '"round 1 reviewed this change at \(.effort | text) reasoning effort:",
+    "  \(.verdict.overall_correctness | text), \(.verdict.findings | length) finding(s)",
+    (.verdict.findings[] | "  - \(.title | text)")' review
   exit "$fails"
 ) >"$tmp/sweep-review" 2>&1 &
 sweeps=("$!:review")
-for swept in "waiver 3" "interruption 1"; do
-  read -r kind round <<<"$swept"
+for swept in "waiver 3 .waiver.reason" 'interruption 1 "stuck"'; do
+  read -r kind round reason <<<"$swept"
   # shellcheck disable=SC2030,SC2031
   (
     fails=0
@@ -1058,10 +1059,8 @@ for swept in "waiver 3" "interruption 1"; do
     interrupt "$w"
     interrupt "$w"
     waive "$w" --reason "stuck" >/dev/null
-    sweep "$w" "$round" '/^round [12]: was interrupted while reviewing this change \(cyber_policy\)$/ { next }
-      /^WAIVED, not reviewed: round 3: (stuck|x)$/ { seen = 1; next }
-      { bad = 1 }
-      END { exit bad || !seen }' "$kind"
+    sweep "$w" "$round" '("1", "2" | "round \(.): was interrupted while reviewing this change (cyber_policy)"),
+      "WAIVED, not reviewed: round 3: \('"$reason"' | text)"' "$kind"
     exit "$fails"
   ) >"$tmp/sweep-$kind" 2>&1 &
   sweeps+=("$!:$kind")
@@ -1074,31 +1073,17 @@ done
 
 # --- the branch a round is recorded against --------------------------------------
 
-# A pull request's branch is the one on the remote, which may have another name
-# than the local branch pushed to it.
-w="$(world renamed)"
-git -C "$w/work" push --quiet -u origin "$BRANCH:remote-pr" 2>/dev/null
-out="$(review "$w")"
-assert_eq "a branch pushed under another name is reviewed" 0 "$(status_of "$out")"
-assert_eq "and recorded under its remote name" "1 remote-pr" \
-  "$(git -C "$w/origin.git" cat-file commit refs/reviews/remote-pr/1 2>/dev/null |
-    awk 'body { print; next } /^$/ { body = 1 }' | jq -r '"\(.round) \(.branch)"')"
-git clone --quiet "$w/origin.git" "$w/ci" 2>/dev/null
-assert_eq "so the pull request's check finds it" 0 \
-  "$(cd "$w/ci" && env HOME="$w/home" GITHUB_EVENT_NAME=pull_request GITHUB_HEAD_REF=remote-pr \
-    GITHUB_PR_BASE_SHA="$(git rev-parse origin/main)" GITHUB_PR_HEAD_SHA="$(git rev-parse origin/remote-pr)" \
-    bash "$script" check >/dev/null 2>&1; echo "$?")"
-assert_eq "and so does a check in the local checkout" 0 \
-  "$(cd "$w/work" && env -u GITHUB_EVENT_NAME HOME="$w/home" bash "$script" check >/dev/null 2>&1; echo "$?")"
-
-# A branch made from the remote's main tracks the base it will be merged
-# into, not where it is pushed.
-w="$(world fromorigin)"
+# A round is recorded under the branch's own name, whatever the branch tracks:
+# that says what it is compared with, not where it is pushed.
+w="$(world tracking)"
+git -C "$w/work" push --quiet origin main:other 2>/dev/null
 git -C "$w/work" fetch --quiet origin
-git -C "$w/work" branch --quiet --set-upstream-to=origin/main
-out="$(review "$w")"
-assert_eq "a branch tracking main is recorded under its own name" "0 $BRANCH" \
-  "$(status_of "$out") $(record "$w" 1 | jq -r .branch)"
+for upstream in main other; do
+  git -C "$w/work" branch --quiet --set-upstream-to="origin/$upstream"
+  out="$(review "$w")"
+  assert_eq "a branch tracking $upstream is recorded under its own name" "0 $BRANCH" \
+    "$(status_of "$out") $(record "$w" "$(records "$w")" | jq -r .branch)"
+done
 
 # The arguments of `check` may name revisions as git does anywhere.
 w="$(world revnames)"

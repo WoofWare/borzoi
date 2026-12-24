@@ -67,9 +67,8 @@
 #   codex-review.sh run [--effort high|xhigh] [--log FILE]
 #     Review the current branch's commits since its merge base with the
 #     remote's `main`, at the given reasoning effort (default: high), and
-#     record the round against the branch's name on the remote: its
-#     upstream's, if it tracks a branch there other than `main`, and
-#     otherwise its own. The working tree must be clean before and after: codex
+#     record the round against the branch's own name, which the pull request's
+#     branch must have too. The working tree must be clean before and after: codex
 #     reviews the working tree, and the record names a commit. Only the state
 #     before and after is compared, so a change made during the review and
 #     undone before it ends (a checkout of another commit and back, by codex
@@ -84,8 +83,8 @@
 #     reviewing this change, and when a round did review it, or may have.
 #   codex-review.sh check [BRANCH BASE HEAD]
 #     Without arguments: in CI, the pull request's (GITHUB_HEAD_REF,
-#     GITHUB_PR_BASE_SHA, GITHUB_PR_HEAD_SHA); otherwise the current branch's
-#     name on the remote (as `run` names it), the remote's `main` and HEAD.
+#     GITHUB_PR_BASE_SHA, GITHUB_PR_HEAD_SHA); otherwise the current branch,
+#     the remote's `main` and HEAD.
 #     BASE and HEAD may be any revisions this clone can resolve.
 #
 # Environment:
@@ -179,21 +178,6 @@ remote_main() {
     die "cannot fetch main from $remote"
   git rev-parse --verify --quiet 'FETCH_HEAD^{commit}' ||
     die "the fetch of main from $remote left no commit"
-}
-
-# The name the local branch LOCAL has on the remote, which is the name of a
-# pull request's branch: its upstream's, when it tracks a branch of the remote
-# other than main, and otherwise its own. A branch made from the remote's main
-# tracks the base it will be merged into, not where it is pushed.
-remote_name() { # local
-  local tracked_remote tracked
-  tracked_remote="$(git config --get "branch.$1.remote" || true)"
-  tracked="$(git config --get "branch.$1.merge" || true)"
-  if [[ "$tracked_remote" == "$remote" && "$tracked" == refs/heads/* && "$tracked" != refs/heads/main ]]; then
-    printf '%s\n' "${tracked#refs/heads/}"
-  else
-    printf '%s\n' "$1"
-  fi
 }
 
 # The round numbers BRANCH has on the remote, one a line. A ref under the
@@ -510,11 +494,9 @@ cmd_run() {
   fi
 
   local branch head
-  local current
-  current="$(git branch --show-current)"
-  [[ -n "$current" ]] || die "HEAD is detached: a round is recorded against a branch"
-  [[ "$current" != main ]] || die "on main: review a branch"
-  branch="$(remote_name "$current")"
+  branch="$(git branch --show-current)"
+  [[ -n "$branch" ]] || die "HEAD is detached: a round is recorded against a branch"
+  [[ "$branch" != main ]] || die "on main: review a branch"
   # codex reviews the working tree, and the record names a commit.
   [[ -z "$(git status --porcelain --untracked-files=all)" ]] || die "the working tree is not clean: commit first"
   head="$(git rev-parse HEAD)"
@@ -538,7 +520,7 @@ cmd_run() {
 
   local work="$scratch"
   rollout_files "$sessions" >"$work/before"
-  echo "codex-review: reviewing $current ($head), as $remote's $branch, against $base; transcript in $log" >&2
+  echo "codex-review: reviewing $branch ($head) against $base; transcript in $log" >&2
   echo "codex-review: REMINDER: leave this checkout alone until the review finishes (several minutes)." \
     "Do not edit, stash, commit or switch branches here: codex reads the working tree," \
     "and a round after which it differs is printed but not recorded, while one changed and restored meanwhile" \
@@ -715,7 +697,6 @@ cmd_check() {
       "")
         branch="$(git branch --show-current)"
         [[ -n "$branch" ]] || die "HEAD is detached; pass BRANCH BASE HEAD"
-        branch="$(remote_name "$branch")"
         base="$(remote_main)" || exit 2
         head="$(git rev-parse HEAD)"
         ;;
@@ -786,11 +767,10 @@ cmd_waive() {
   jq -en --arg reason "$reason" "$record_defs"' $reason | is_line' >/dev/null ||
     die "waive needs --reason TEXT, one line saying who agreed to it and why"
 
-  local current branch head main_tip base
-  current="$(git branch --show-current)"
-  [[ -n "$current" ]] || die "HEAD is detached: a waiver is recorded against a branch"
-  [[ "$current" != main ]] || die "on main: waive a branch"
-  branch="$(remote_name "$current")"
+  local branch head main_tip base
+  branch="$(git branch --show-current)"
+  [[ -n "$branch" ]] || die "HEAD is detached: a waiver is recorded against a branch"
+  [[ "$branch" != main ]] || die "on main: waive a branch"
   head="$(git rev-parse HEAD)"
   main_tip="$(remote_main)" || exit 2
   base="$(pure_git merge-base "$head" "$main_tip")" || die "no merge base of HEAD and $remote's main"
