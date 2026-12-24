@@ -1681,9 +1681,6 @@ fn record_labels_type_receivers_as_fcs_does() {
             .filter(|p| p.file == file)
             .map(|p| {
                 let line = src[..usize::from(p.range.start())].matches('\n').count() + 1;
-                // A member access on a receiver whose type has open
-                // arguments publishes nothing yet, whatever typed the
-                // receiver: so a generic record obligates nothing here.
                 // Inference reads a field off a record only where it bridges
                 // the field's type and may read the representation, which a
                 // chain's first field and a `private` representation do not
@@ -1692,7 +1689,7 @@ fn record_labels_type_receivers_as_fcs_does() {
                     && p.chain.is_none()
                     && p.winner
                         .as_ref()
-                        .is_some_and(|w| !w.generic && w.access != Access::PrivateRepr);
+                        .is_some_and(|w| w.access != Access::PrivateRepr);
                 obligated += usize::from(must);
                 (
                     u32::try_from(line).unwrap(),

@@ -1579,3 +1579,22 @@ fn label_types_an_unannotated_receiver() {
         Some("M.S -> System.Int32")
     );
 }
+
+/// A field read decided on a generic record the project declares leaves the
+/// receiver's and the result's variables free to generalise, whether the
+/// receiver is typed by an annotation or by the record-label table: FCS
+/// gives `f` and `g` `R<'a> -> 'a`, and `h` `S<'a> -> int`.
+#[test]
+fn a_field_read_on_a_generic_record_generalises() {
+    let types = def_types(
+        "module M\ntype R<'a> = { B: 'a }\ntype S<'a> = { D: 'a; C: int }\nlet f (p: R<'a>) = p.B\nlet g p = p.B\nlet h p = p.C\nlet k x = (x.Foo, x)\n",
+    );
+    assert_eq!(types.get("f").map(String::as_str), Some("M.R<'a> -> 'a"));
+    assert_eq!(types.get("g").map(String::as_str), Some("M.R<'a> -> 'a"));
+    assert_eq!(
+        types.get("h").map(String::as_str),
+        Some("M.S<'a> -> System.Int32")
+    );
+    // A declined access ends the prefix, so its function publishes nothing.
+    assert_eq!(types.get("k"), None);
+}
