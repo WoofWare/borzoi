@@ -203,7 +203,7 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
         .chain(dlls.iter().filter(|dll| !expected.contains(dll)))
         .filter(|dll| {
             let installed = HashSet::from([(*dll).clone()]);
-            let observer = Unobserved::Harness.msbuild_observer();
+            let observer = Unobserved::Harness.dated_observer();
             build_env_from_dll_paths(
                 std::iter::once(dll.as_path()),
                 DllCache::Installed {
@@ -358,7 +358,7 @@ fn assert_no_racy_stamp(dlls: &[PathBuf]) {
 /// observer, which every read of a DLL's bytes goes through, and what it
 /// recorded.
 fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
-    let observer = Unobserved::Harness.msbuild_observer();
+    let observer = Unobserved::Harness.dated_observer();
     let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
     let (env, kept) = build_env_from_dll_paths(
         dlls.iter().map(PathBuf::as_path),
@@ -369,7 +369,7 @@ fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>,
         &observer,
     );
     let (reads, counts) = observer.finish();
-    (env, kept, counts.opens, reads)
+    (env, kept, counts.opens, reads.into_reads())
 }
 
 /// For the pair of fixture DLLs and for each alone: a build into an empty

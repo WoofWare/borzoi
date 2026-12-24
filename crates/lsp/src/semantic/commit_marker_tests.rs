@@ -18,11 +18,10 @@
 //! - every read of a present DLL of a version whose marker was untouched is
 //!   exempt.
 
-use crate::observed::Unobserved;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use borzoi_msbuild::observed::{ReadCounts, ReadSet};
+use borzoi_msbuild::observed::ReadCounts;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 use tempfile::TempDir;
@@ -200,7 +199,8 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
 
     let mut ws = Workspace::default();
     ws.begin_generation(now());
-    let began = ws.reads_begin();
+    // The build's reads: each DLL's join them, dated by when they all began.
+    let reads = ws.reads_begin();
     let installed = ws.installed_dlls(&project, None, std::slice::from_ref(&fixture.nuget), &dlls);
     assert!(
         installed.dlls().is_empty(),
@@ -212,13 +212,12 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
         None,
         std::slice::from_ref(&fixture.nuget),
         &dlls,
-        began,
+        reads.began(),
     );
     let mut through = ReadThrough::default();
-    let mut reads = ReadSet::default();
     for (i, (dll, _, present)) in fixture.dlls.iter().enumerate() {
         make_ops_at(i);
-        let observer = Unobserved::Harness.msbuild_observer();
+        let observer = reads.began().observer();
         let (.., one) = build_env_through(
             std::iter::once(dll.as_path()),
             DllCache::Installed {
@@ -235,16 +234,16 @@ fn run(case: &[Version; 2], fixture: &Fixture, cache_dir: &Path) -> HashSet<Path
             "{} was served from the cache; {case:?}",
             dll.display()
         );
-        reads = reads.union(read);
+        reads.absorb((read, counts));
     }
     make_ops_at(READS);
+    let (reads, _) = reads.finish();
     let exempt: HashSet<PathBuf> = ws
         .contents_checks(
             &project,
             None,
             std::slice::from_ref(&fixture.nuget),
             &reads,
-            began,
             &installed,
             &packages,
             &through,
@@ -411,9 +410,8 @@ fn a_builds_reads_are_counted_once_whether_or_not_its_env_is_kept() {
             package_folders: vec![nuget.clone()],
             declined: None,
         };
-        let began = ws.reads_begin();
-        let (reads, counts) = (ReadSet::default(), ReadCounts::default());
-        let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, began, &ws);
+        let (reads, counts) = ws.reads_begin().finish();
+        let (env, again) = state.build_and_cache(key, None, &refs, reads, counts, &ws);
         assert_eq!(env.dlls.as_ref(), std::slice::from_ref(&dll));
         assert_eq!(
             (again, state.assembly_envs.is_empty()),

@@ -1068,7 +1068,7 @@ fn only_pack_dlls_touch_the_assembly_cache() {
     // The entities a build of `dll` alone builds through `cache`, and how
     // many files it opened: through no cache, they are the DLL's own.
     let alone = |dll: &PathBuf, cache: &AssemblyCache| {
-        let observer = Unobserved::Harness.msbuild_observer();
+        let observer = Unobserved::Harness.dated_observer();
         let installed = std::collections::HashSet::from([dll.clone()]);
         let (env, _) = borzoi::semantic::build_env_from_dll_paths(
             std::iter::once(dll.as_path()),

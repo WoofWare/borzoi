@@ -2482,20 +2482,20 @@ pub(crate) fn grouped_for_uri_linked(
         }
         Some("fsproj") => {
             let path: PathBuf = uri.to_file_path().ok()?;
-            let began = workspace.reads_begin();
+            // What these diagnostics read, the buffer evaluation's and the
+            // graph walk's, which the workspace confirms in every generation
+            // once the client shows them, while the buffer is open
+            // (`respond_to_moved_fsproj_buffers`).
+            let reads = workspace.reads_begin();
             let build_properties = workspace.build_properties();
             let buffer = fsproj_diagnostics::buffer_diagnostics(
                 text,
                 &path,
                 workspace.env(),
                 &build_properties,
+                reads.began(),
             );
             let mut diagnostics = buffer.diagnostics;
-            // What these diagnostics read, the buffer evaluation's and the
-            // graph walk's, which the workspace confirms in every generation
-            // once the client shows them, while the buffer is open
-            // (`respond_to_moved_fsproj_buffers`).
-            let reads = borzoi_msbuild::observed::Observer::new();
             reads.absorb((buffer.reads, Default::default()));
             // Graph-derived cycle diagnostics (consumer #3 stage 3.2) describe the
             // *on-disk* project graph, so we only emit them when the buffer
@@ -2512,7 +2512,7 @@ pub(crate) fn grouped_for_uri_linked(
             // contents do, and its spans are in the content's coordinates: a
             // buffer that keeps a mark has every line-0 column one further on.
             let content = crate::disk_text::content(text);
-            if borzoi_msbuild::observed::read_to_string(&reads, &path)
+            if borzoi_msbuild::observed::read_to_string(reads.observer(), &path)
                 .map(crate::disk_text::without_bom)
                 .is_ok_and(|disk| disk == content)
             {
@@ -2530,7 +2530,7 @@ pub(crate) fn grouped_for_uri_linked(
                 }
                 diagnostics.extend(graph_diagnostics);
             }
-            let reads = workspace.buffer_reads(&reads.finish().0, buffer.discovery.as_ref(), began);
+            let reads = workspace.buffer_reads(&reads.finish().0, buffer.discovery.as_ref());
             Some(Diagnosed {
                 groups: vec![FileDiagnostics {
                     file: None,

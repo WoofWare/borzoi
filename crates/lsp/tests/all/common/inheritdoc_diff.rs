@@ -102,7 +102,7 @@ pub fn build_env(
             cache,
             installed: &installed,
         },
-        &Unobserved::Harness.msbuild_observer(),
+        &Unobserved::Harness.dated_observer(),
     );
     (Arc::new(env), kept)
 }

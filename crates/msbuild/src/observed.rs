@@ -73,12 +73,6 @@ pub struct Observer {
     documents: RefCell<ImportDocuments>,
 }
 
-impl Default for Observer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// The answers an [`Observer`] has recorded, by query and then by the path's
 /// raw spelling (`p/child/` and `p/child` are different queries).
 #[derive(Debug, Default)]
@@ -209,6 +203,10 @@ impl ImportDocuments {
 impl Observer {
     /// An observer that asks each query once per evaluation, with no
     /// documents to reuse.
+    #[expect(
+        clippy::new_without_default,
+        reason = "a caller that bans making an observer by this path would be passed by through `Default`"
+    )]
     pub fn new() -> Self {
         Self::with_documents(ImportDocuments::default())
     }
