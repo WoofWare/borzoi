@@ -9,7 +9,8 @@
 //!
 //! **Memory.** Reading a wire holds at most [`BYTES_PER_BYTE`] bytes for each of
 //! the wire's, on wires that are nearly all one list: each list of the grammar,
-//! of many of its smallest elements. And a length is not trusted: lists nested
+//! of many of its smallest elements. One long list at a time does not see a
+//! constructor whose cost is the product of two (WoofWare/borzoi#1986). And a length is not trusted: lists nested
 //! in lists that each claim all of the wire that is left take no more.
 //!
 //! Each case runs alone in a child copy of this binary, since an overflow aborts
@@ -26,7 +27,9 @@ use borzoi_print_wire::{
 };
 
 use super::rewritten;
-use super::schema::{SCHEMA, Shape, Step, Ty, Value, around, smallest, steps, way};
+use super::schema::{
+    Field, SCHEMA, Shape, Step, Ty, Value, around, decode_file, smallest, steps, way,
+};
 use crate::common::par_map;
 
 /// The most bytes held at once while reading a wire, for each byte of it: a
@@ -166,29 +169,59 @@ fn walk(nest: &Nest) {
     );
 }
 
-/// A step to a list, and how much reading one of `n` smallest elements held for
-/// each byte.
-fn bytes_held_per_byte(step: Step, n: usize) -> usize {
-    let steps = steps();
-    let root = way(&steps, "File", step.from, |_| true).expect("a way from the file");
-    let Ty::List(inner, _) = &step.fields()[step.field].ty else {
-        unreachable!("a step to a list")
+/// `n` of a list's smallest elements, as the list's bytes; of a list of lists,
+/// that inside the one element of the outer as well.
+fn long_lists(ty: &Ty, n: usize) -> Vec<Vec<u8>> {
+    let Ty::List(inner, _) = ty else {
+        return Vec::new();
     };
-    let (mut before, after) = around(&[root.as_slice(), &[step]].concat());
-    // `around` ends with the list's length, a byte, before its one element.
-    before.pop();
-    Value::Uint(n as u64).encode(&mut before);
-    let element = smallest(inner).encoded();
-    let bytes = [before, element.repeat(n), after].concat();
-    held_per_byte(&bytes)
+    let of =
+        |n: usize, element: &[u8]| [Value::Uint(n as u64).encoded(), element.repeat(n)].concat();
+    let mut out = vec![of(n, &smallest(inner).encoded())];
+    out.extend(long_lists(inner, n).iter().map(|long| of(1, long)));
+    out
 }
 
-fn held_per_byte(bytes: &[u8]) -> usize {
+/// How much reading a file held for each byte, for a file that is nearly all the
+/// list `step` leads to: the most of [`long_lists`].
+fn bytes_held_per_byte(step: Step, n: usize) -> usize {
+    let root = way(&steps(), "File", step.from, |_| true).expect("a way from the file");
+    let (mut before, mut after) = around(&root);
+    if let Some(tag) = step.variant {
+        Value::Uint(tag as u64).encode(&mut before);
+    }
+    let fields = step.fields();
+    let beside = |fields: &[Field]| -> Vec<u8> {
+        fields
+            .iter()
+            .flat_map(|f| smallest(&f.ty).encoded())
+            .collect()
+    };
+    before.extend(beside(&fields[..step.field]));
+    after = [beside(&fields[step.field + 1..]), after].concat();
+    long_lists(&fields[step.field].ty, n)
+        .iter()
+        .map(|list| held_per_byte(&[&before, list.as_slice(), &after].concat(), &step.name()))
+        .max()
+        .expect("a step to a list")
+}
+
+/// The bytes held at once while reading `bytes`, for each of them. They are a
+/// file of the grammar, so that they are read to the end: a list of one name many
+/// times may be refused then, and what reading it took still counts.
+fn held_per_byte(bytes: &[u8], what: &str) -> usize {
+    assert!(
+        decode_file(bytes).is_some(),
+        "{what} is no file of the grammar"
+    );
+    held_for(bytes)
+}
+
+fn held_for(bytes: &[u8]) -> usize {
     alloc_limit::reset_peak();
     let before = alloc_limit::live_bytes();
     let answer = read(bytes);
     let held = alloc_limit::peak_bytes() - before;
-    // A list of one name many times may be refused; what it took still counts.
     drop(answer);
     held / bytes.len()
 }
@@ -236,7 +269,7 @@ fn probe_child() {
             })
         }
         _ => stack_probe::on_stack(STACK_BYTES, || {
-            let mut worst = (held_per_byte(&lying_lengths()), "lying lengths".to_owned());
+            let mut worst = (held_for(&lying_lengths()), "lying lengths".to_owned());
             for step in lists() {
                 worst = worst.max((bytes_held_per_byte(step, 20_000), step.name()));
             }

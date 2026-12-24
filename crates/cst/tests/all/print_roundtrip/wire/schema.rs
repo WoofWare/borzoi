@@ -1,5 +1,8 @@
-//! The schema of `docs/print-wire.md`, read from the document, and an encoder,
-//! a decoder and a generator that know the format from it alone.
+//! The schema of `docs/print-wire.md`: its grammar, read from the document, and an
+//! encoder, a decoder and a generator that know the format from it. How the
+//! document's table of values writes a number or a string is written out again
+//! here ([`encode_uint`], [`integer`], [`fixed`]): the table is prose, so a row
+//! changed there fails no test but the digest's, which covers it.
 //!
 //! Nothing here names a type of `borzoi-print` or `borzoi-print-wire`, so what
 //! this encodes is what a program with the document and no code of ours would.
@@ -88,9 +91,20 @@ impl Schema {
             .map(|line| line.split_whitespace().collect::<Vec<_>>())
             .filter(|words| !words.is_empty())
             .collect();
+        let (_, table) = document
+            .split_once("| --- | --- |\n")
+            .expect("the document has a table of values");
+        let table = table.lines().take_while(|line| line.starts_with('|'));
+        let table: Vec<Vec<&str>> = table.map(|row| row.split_whitespace().collect()).collect();
+        assert!(
+            table.len() > 10,
+            "the table of values has {} rows",
+            table.len()
+        );
         let digest = fnv1a(
-            lines
+            table
                 .iter()
+                .chain(&lines)
                 .flatten()
                 .flat_map(|word| word.bytes().chain(*b" ")),
         );
