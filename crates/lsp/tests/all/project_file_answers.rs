@@ -347,6 +347,7 @@ pub(crate) fn verdicts(
     let folds = FileFolds {
         resolved: fold.prefix().resolved(),
         env: fold.prefix().env(),
+        inference: fold.inference(),
         inferred: fold
             .inference()
             .file(index)
