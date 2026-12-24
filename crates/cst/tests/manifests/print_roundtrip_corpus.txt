@@ -93,7 +93,7 @@ src/Compiler/AbstractIL/ilsign.fs	kept=36 dropped=10
 src/Compiler/AbstractIL/ilsign.fsi	signature file
 src/Compiler/AbstractIL/ilsupp.fs	kept=13 dropped=14
 src/Compiler/AbstractIL/ilsupp.fsi	signature file
-src/Compiler/AbstractIL/ilwrite.fs	kept=239 dropped=42
+src/Compiler/AbstractIL/ilwrite.fs	kept=235 dropped=46
 src/Compiler/AbstractIL/ilwrite.fsi	signature file
 src/Compiler/AbstractIL/ilwritepdb.fs	kept=52 dropped=9
 src/Compiler/AbstractIL/ilwritepdb.fsi	signature file
@@ -163,7 +163,7 @@ src/Compiler/Checking/TypeHierarchy.fs	kept=37 dropped=1
 src/Compiler/Checking/TypeHierarchy.fsi	signature file
 src/Compiler/Checking/TypeRelations.fs	kept=29 dropped=1
 src/Compiler/Checking/TypeRelations.fsi	signature file
-src/Compiler/Checking/import.fs	kept=51 dropped=12
+src/Compiler/Checking/import.fs	kept=50 dropped=13
 src/Compiler/Checking/import.fsi	signature file
 src/Compiler/Checking/infos.fs	kept=52 dropped=21
 src/Compiler/Checking/infos.fsi	signature file
@@ -399,7 +399,7 @@ src/Compiler/TypedTree/TypeProviders.fs	kept=36 dropped=35
 src/Compiler/TypedTree/TypeProviders.fsi	signature file
 src/Compiler/TypedTree/TypedTree.fs	kept=80 dropped=88
 src/Compiler/TypedTree/TypedTree.fsi	signature file
-src/Compiler/TypedTree/TypedTreeBasics.fs	kept=101 dropped=15
+src/Compiler/TypedTree/TypedTreeBasics.fs	kept=100 dropped=16
 src/Compiler/TypedTree/TypedTreeBasics.fsi	signature file
 src/Compiler/TypedTree/TypedTreeOps.Attributes.fs	kept=162 dropped=51
 src/Compiler/TypedTree/TypedTreeOps.Attributes.fsi	signature file
@@ -595,7 +595,7 @@ tests/EndToEndBuildTests/DesignTimeProviderPackaging/RedirectLib/Library.fs	kept
 tests/EndToEndBuildTests/MultithreadedTasks/Program.fs	kept=4 dropped=1
 tests/EndToEndBuildTests/MultithreadedTasks/check.fsx	kept=10 dropped=0
 tests/EndToEndBuildTests/MultithreadedTasks/run.fsx	kept=56 dropped=18
-tests/EndToEndBuildTests/ProvidedTypes/ProvidedTypes.fs	kept=1033 dropped=159
+tests/EndToEndBuildTests/ProvidedTypes/ProvidedTypes.fs	kept=1030 dropped=162
 tests/EndToEndBuildTests/ProvidedTypes/ProvidedTypes.fsi	signature file
 tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs	kept=11 dropped=4
 tests/FSharp.Build.UnitTests/FileTaskEnvironmentTests.fs	kept=11 dropped=1
@@ -1141,7 +1141,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn02.fs	kept=7 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/PropSetAfterConstrn02NamedExt.fs	kept=9 dropped=6
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/SanityCheck.fs	kept=2 dropped=3
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/genericNamedParams.fs	kept=3 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/genericNamedParams.fs	kept=2 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/mixNamedNonNamed.fs	kept=8 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/NamedArguments/refLibsHaveNamedParams.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/E_OptionalNamedArgs.fs	kept=1 dropped=0
@@ -1152,7 +1152,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefi
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/OptArgsFromCOM.fs	kept=3 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/OptionalArgOnAbstract01.fs	kept=4 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/OptionalArguments.fs	kept=22 dropped=11
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck.fs	kept=11 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck.fs	kept=9 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck02.fs	kept=11 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityCheck03.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OptionalArguments/SanityOptArgsFromCS.fs	kept=3 dropped=1
@@ -4607,7 +4607,7 @@ tests/fsharp/Compiler/CodeGen/EmittedIL/DelegateAndFuncOptimizations.fs	kept=9 d
 tests/fsharp/Compiler/CodeGen/EmittedIL/DeterministicTests.fs	kept=34 dropped=3
 tests/fsharp/Compiler/CodeGen/EmittedIL/Mutation.fs	kept=8 dropped=0
 tests/fsharp/Compiler/CodeGen/EmittedIL/ReferenceAssemblyTests.fs	kept=24 dropped=1
-tests/fsharp/Compiler/CodeGen/EmittedIL/StaticLinkTests.fs	kept=9 dropped=2
+tests/fsharp/Compiler/CodeGen/EmittedIL/StaticLinkTests.fs	kept=7 dropped=4
 tests/fsharp/Compiler/CodeGen/EmittedIL/StaticMember.fs	kept=9 dropped=0
 tests/fsharp/Compiler/CodeGen/EmittedIL/TaskGeneratedCode.fs	kept=23 dropped=5
 tests/fsharp/Compiler/Conformance/BasicGrammarElements/BasicConstants.fs	kept=22 dropped=1
@@ -4689,9 +4689,9 @@ tests/fsharp/core/access/test.fsx	kept=27 dropped=29
 tests/fsharp/core/anon/lib.fs	kept=50 dropped=81
 tests/fsharp/core/anon/test.fsx	kept=17 dropped=11
 tests/fsharp/core/apporder/test.fsx	kept=167 dropped=48
-tests/fsharp/core/array-no-dot-warnings/test-langversion-8.0.fsx	kept=9 dropped=4
-tests/fsharp/core/array-no-dot-warnings/test-langversion-default.fsx	kept=9 dropped=4
-tests/fsharp/core/array-no-dot/test.fsx	kept=24 dropped=100
+tests/fsharp/core/array-no-dot-warnings/test-langversion-8.0.fsx	kept=6 dropped=7
+tests/fsharp/core/array-no-dot-warnings/test-langversion-default.fsx	kept=6 dropped=7
+tests/fsharp/core/array-no-dot/test.fsx	kept=21 dropped=103
 tests/fsharp/core/array/test.fsx	kept=226 dropped=70
 tests/fsharp/core/asyncStackTraces/test.fsx	kept=19 dropped=6
 tests/fsharp/core/attributes/test.fsx	kept=124 dropped=153
@@ -4819,8 +4819,8 @@ tests/fsharp/core/queriesCustomQueryOps/negativetest.fsx	kept=8 dropped=1
 tests/fsharp/core/queriesCustomQueryOps/test.fsx	kept=51 dropped=28
 tests/fsharp/core/queriesLeafExpressionConvert/test.fsx	kept=120 dropped=540
 tests/fsharp/core/queriesNullableOperators/test.fsx	kept=33 dropped=175
-tests/fsharp/core/queriesOverIEnumerable/test.fsx	kept=203 dropped=31
-tests/fsharp/core/queriesOverIQueryable/test.fsx	kept=487 dropped=85
+tests/fsharp/core/queriesOverIEnumerable/test.fsx	kept=197 dropped=37
+tests/fsharp/core/queriesOverIQueryable/test.fsx	kept=481 dropped=91
 tests/fsharp/core/quotes/test.fsx	parse errors
 tests/fsharp/core/quotesDebugInfo/test.fsx	kept=16 dropped=22
 tests/fsharp/core/quotesInMultipleModules/module1.fsx	kept=1 dropped=2
@@ -6727,7 +6727,7 @@ vsintegration/tests/FSharp.Editor.Tests/SignatureHelpProviderTests.fs	kept=45 dr
 vsintegration/tests/FSharp.Editor.Tests/SyntacticColorizationServiceTests.fs	kept=7 dropped=1
 vsintegration/tests/FSharp.Editor.Tests/TaskListServiceTests.fs	kept=17 dropped=3
 vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/DummyProviderForLanguageServiceTesting.fs	kept=57 dropped=58
-vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fs	kept=1037 dropped=159
+vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fs	kept=1034 dropped=162
 vsintegration/tests/MockTypeProviders/DummyProviderForLanguageServiceTesting/ProvidedTypes.fsi	signature file
 vsintegration/tests/MockTypeProviders/EmptyAssembly/EmptyAssembly.fs	kept=2 dropped=1
 vsintegration/tests/Salsa/FSharpLanguageServiceTestable.fs	kept=18 dropped=1
