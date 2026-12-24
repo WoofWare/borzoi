@@ -802,30 +802,6 @@ pub(super) fn raw_starts_atomic_type(tok: &Token<'_>) -> bool {
     }
 }
 
-/// `true` iff `tok` unconditionally leads an anon-record type — FCS's
-/// `anonRecdType: [STRUCT] LBRACE_BAR recdFieldDeclList bar_rbrace`
-/// (`pars.fsy:2510-2522`), restricted to the *bare* `{|` head. The
-/// optional `STRUCT` prefix is **not** included here: a bare `struct`
-/// followed by anything other than `{|` is a different construct
-/// (e.g. `struct (int * int)`, struct-typed declarations) and accepting
-/// it at this layer would let the recovery gate dispatch into
-/// [`super::Parser::parse_app_type`] which would then panic inside
-/// [`super::Parser::parse_atomic_type`]'s unreachable arm. The two-token
-/// `struct {|` case is handled by [`super::Parser::peek_starts_type_or_anon_recd`]
-/// on the parser side.
-///
-/// Combined with [`raw_starts_atomic_type`] (plus the struct-lookahead
-/// check on `&self`) this is FCS's `atomTypeOrAnonRecdType`
-/// (`pars.fsy:6520`) — the layer [`super::Parser::parse_app_type`] sits on.
-/// The two predicates are kept separate so the hash branch in
-/// [`super::Parser::parse_atomic_type`] (which is FCS's `atomType`, strictly
-/// *not* `atomTypeOrAnonRecdType`) can recurse with the strict gate
-/// alone and reject `#{| F : int |}` at the recovery point the same
-/// way FCS does.
-pub(super) fn raw_starts_anon_recd_type(tok: &Token<'_>) -> bool {
-    matches!(tok, Token::LBraceBar)
-}
-
 /// `true` if `tok` starts an FCS `appTypeConPower` postfix-app head
 /// (`pars.fsy:6344-6355`), i.e. an `appTypeCon` → `path` or `typar`.
 /// Strict subset of [`raw_starts_atomic_type`]: excludes `LParen`

@@ -158,6 +158,20 @@ impl<'src> Parser<'src> {
                 _ => None,
             };
         }
+        // An access modifier heads only a constructor (`private new(…)`), and
+        // the constructor parser bumps the modifier and the `new` together.
+        if matches!(
+            self.peek(),
+            Some((
+                Ok(FilteredToken::Raw(
+                    Token::Internal | Token::Private | Token::Public
+                )),
+                _,
+            ))
+        ) && !self.next_tokens_unbroken(2)
+        {
+            return None;
+        }
         self.classify_object_model_item_from_raw()
     }
 
@@ -1854,6 +1868,7 @@ impl<'src> Parser<'src> {
             if self
                 .next_non_trivia_raw_at_pos()
                 .is_some_and(|t| matches!(t, Token::Ident(_) | Token::QuotedIdent(_)))
+                && self.next_tokens_unbroken(1)
             {
                 self.bump_into(SyntaxKind::IDENT_TOK);
             } else {
