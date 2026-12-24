@@ -398,7 +398,8 @@ impl Relation {
 enum Placement {
     /// In the calling file, before the calls, in its own module.
     OwnTop,
-    /// In the calling file, after the calls, in a `module rec`.
+    /// In the calling file, after the calls, in a `module rec`, none of whose
+    /// bindings inference types.
     OwnRecAfter,
     /// In a nested module of the calling file that is never opened.
     OwnNestedUnopened,
@@ -884,7 +885,14 @@ fn grade(cell: Cell, unsound: &[String], calls: &[CallOutcome]) -> Outcome {
                 call.text, outcome.gate, want[k]
             ));
         }
-        if want[k].is_some() {
+        if cell.placement == Placement::OwnRecAfter {
+            if outcome.ours.is_some() || !outcome.census.is_empty() {
+                failures.push(format!(
+                    "`{}`: in a recursive module, yet inference walked it: {:?}, census {:?}",
+                    call.text, outcome.ours, outcome.census
+                ));
+            }
+        } else if want[k].is_some() {
             if outcome.ours.is_some() {
                 failures.push(format!(
                     "`{}`: declined by {:?}, yet committed {:?}",

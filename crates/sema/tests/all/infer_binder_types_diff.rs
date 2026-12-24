@@ -892,6 +892,67 @@ fn shadowed_annotations_defer() {
     }
 }
 
+/// In a recursive module or namespace FCS checks every binding as one group, so
+/// a use of a function anywhere in it, an earlier one included, pins the type
+/// the function would otherwise generalise to, or that an ill-typed body would
+/// give it. The walk types bindings in order, so it types none there. Each
+/// source holds a declaration whose type an earlier use decides; the control is
+/// the same source with no `rec`, whose use is an error to FCS.
+#[test]
+fn a_recursive_containers_bindings_are_not_typed() {
+    // `{rec}` is `rec ` or nothing.
+    const BODIES: [(&str, &str); 6] = [
+        ("identity", "let g r = if f r then 1 else 0\nlet f x = x\n"),
+        (
+            "annotated",
+            "let g () = if f true then 1 else 0\nlet f (x: 'a) = x\n",
+        ),
+        ("pair", "let g () = f 1 true\nlet f x y = (y, x)\n"),
+        (
+            "condition",
+            "let g () = f \"s\"\nlet f x = if x then 1 else 2\n",
+        ),
+        ("value", "let g () = if v then 1 else 0\nlet v = \"s\"\n"),
+        ("later", "let f x = x\nlet g r = if f r then 1 else 0\n"),
+    ];
+    const CONTAINERS: [(&str, &str, &str); 5] = [
+        ("module", "module {rec}M\n", ""),
+        ("nested", "module M\nmodule {rec}Inner =\n", "    "),
+        ("namespace", "namespace {rec}N\nmodule Inner =\n", "    "),
+        (
+            "plain in recursive",
+            "module {rec}M\nmodule Inner =\n",
+            "    ",
+        ),
+        (
+            "deep",
+            "namespace {rec}N\nmodule A =\n    module B =\n",
+            "        ",
+        ),
+    ];
+    let mut typed_without_rec = 0;
+    for (container, header, indent) in CONTAINERS {
+        for (body, lines) in BODIES {
+            let source = |rec: &str| -> String {
+                let lines: String = lines.lines().map(|l| format!("{indent}{l}\n")).collect();
+                format!("{}{lines}", header.replace("{rec}", rec))
+            };
+            assert_eq!(
+                assert_binder_sound(&source("rec ")),
+                0,
+                "{container}/{body}: a binder is typed"
+            );
+            let (_, inferred) = resolve_and_infer(&source(""));
+            typed_without_rec += usize::from(inferred.def_types().iter().next().is_some());
+        }
+    }
+    assert_eq!(
+        typed_without_rec,
+        CONTAINERS.len() * BODIES.len(),
+        "each source types a binder where nothing is recursive"
+    );
+}
+
 /// R5/R7: a measure application (`float<m>`) is a non-bare head, deferred *by
 /// shape* — while a bare `float` beside the measure still types
 /// (`System.Double`, not the measured type) — and a generic application of
