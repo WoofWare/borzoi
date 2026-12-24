@@ -291,17 +291,6 @@ fn normalise_sig_decl_with(d: &SigDecl, recurse: bool) -> NormalisedSigDecl {
                 )
                 .to_string()
             };
-            // Explicit value typars (`val f<'T> : …`, phase 10.12) + their
-            // inside-`<>` `when` constraints — the same `TYPAR_DECLS` projection a
-            // type-definition header uses.
-            let typars = vs
-                .typar_decls()
-                .map(|ds| ds.typars().map(|t| normalise_typar(&t)).collect())
-                .unwrap_or_default();
-            let constraints = vs
-                .constraints()
-                .map(|c| normalise_type_constraint(&c))
-                .collect();
             let ty = normalise_type(
                 &vs.ty()
                     .expect("a `val` signature must have a `: <type>` signature"),
@@ -316,8 +305,9 @@ fn normalise_sig_decl_with(d: &SigDecl, recurse: bool) -> NormalisedSigDecl {
                 attributes,
                 name,
                 access: cst_access(vs.syntax()),
-                typars,
-                constraints,
+                is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
+                is_mutable: has_token(vs.syntax(), SyntaxKind::MUTABLE_TOK),
+                typars: val_sig_typars(&vs),
                 ty,
                 literal,
             }
@@ -1516,12 +1506,12 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                 is_static: ap.is_static(),
                 ty: ap.ty().map(|t| normalise_type(&t)),
                 prop_kind,
+                accessors: cst_with_accessors(ap.syntax()),
                 expr,
                 attributes,
                 // The *overall* access (`member val private X`), before the
-                // name — not a trailing `with private get` (which FCS homes on
-                // the per-accessor slot of the `SynValSigAccess`, leaving the
-                // overall access `None`).
+                // name — not a trailing `with private get`, which is the
+                // accessor's.
                 access: cst_access_before_name_ident(ap.syntax()),
             }
         }
@@ -1545,7 +1535,6 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
                     .map_or_else(String::new, |id| strip_backticks(id.text()).to_string())
             };
             let ty = type_slot(vs.ty());
-            let (typars, constraints) = val_sig_typars(&vs);
             let leading_keyword = match (a.is_static(), a.is_abstract_member()) {
                 (true, true) => NormalisedLeadingKeyword::StaticAbstractMember,
                 (true, false) => NormalisedLeadingKeyword::StaticAbstract,
@@ -1559,8 +1548,17 @@ fn normalise_member(m: &MemberDefn) -> NormalisedMember {
             let attributes = normalise_attribute_lists(a.attributes(), &mut counter);
             NormalisedMember::AbstractSlot {
                 name,
-                typars,
-                constraints,
+                typars: val_sig_typars(&vs),
+                is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
+                // FCS refuses a modifier on an accessor here and drops it, as it
+                // does the slot's own (`access` below).
+                accessors: cst_with_accessors(a.syntax())
+                    .into_iter()
+                    .map(|accessor| NormalisedWithAccessor {
+                        access: None,
+                        ..accessor
+                    })
+                    .collect(),
                 ty,
                 leading_keyword,
                 attributes,
@@ -1635,11 +1633,11 @@ fn normalise_member_sig(ms: &MemberSig) -> NormalisedMember {
     let literal = vs
         .literal_value()
         .map(|e| Box::new(normalise_expr(&e, &mut counter)));
-    let (typars, constraints) = val_sig_typars(&vs);
     NormalisedMember::AbstractSlot {
         name,
-        typars,
-        constraints,
+        typars: val_sig_typars(&vs),
+        is_inline: has_token(vs.syntax(), SyntaxKind::INLINE_TOK),
+        accessors: cst_with_accessors(ms.syntax()),
         ty,
         leading_keyword,
         attributes,
@@ -1651,27 +1649,61 @@ fn normalise_member_sig(ms: &MemberSig) -> NormalisedMember {
     }
 }
 
-/// A member slot's explicit type parameters and their inside-`<>` `when`
-/// constraints — FCS's `SynValSig.explicitTypeParams`. The constraints are read
-/// through the type-parameter list's own clause, the accessor the resolver
-/// reads them by.
-fn val_sig_typars(
-    vs: &borzoi_cst::syntax::ValSig,
-) -> (Vec<NormalisedTypar>, Vec<NormalisedTypeConstraint>) {
-    let decls = vs.typar_decls();
-    let typars = decls
-        .as_ref()
-        .map(|ds| ds.typars().map(|t| normalise_typar(&t)).collect())
-        .unwrap_or_default();
-    let constraints = decls
-        .and_then(|ds| ds.constraint_clause())
-        .map(|c| {
-            c.constraints()
-                .map(|c| normalise_type_constraint(&c))
-                .collect()
-        })
-        .unwrap_or_default();
-    (typars, constraints)
+/// The explicit type-parameter list `decls`, whose `when` clause holds
+/// `constraints`.
+fn normalise_val_typars(
+    decls: &borzoi_cst::syntax::TyparDecls,
+    constraints: impl Iterator<Item = borzoi_cst::syntax::TyparConstraint>,
+) -> NormalisedValTypars {
+    NormalisedValTypars {
+        typars: decls.typars().map(|t| normalise_typar(&t)).collect(),
+        constraints: constraints.map(|c| normalise_type_constraint(&c)).collect(),
+        infer: has_token(decls.syntax(), SyntaxKind::DOT_DOT_TOK),
+    }
+}
+
+/// The explicit type-parameter list of a slot, or of a signature file's member
+/// or value.
+fn val_sig_typars(vs: &borzoi_cst::syntax::ValSig) -> Option<NormalisedValTypars> {
+    vs.typar_decls()
+        .map(|decls| normalise_val_typars(&decls, vs.constraints()))
+}
+
+/// Whether `node` holds a token of this kind itself.
+fn has_token(node: &borzoi_cst::syntax::SyntaxNode, kind: SyntaxKind) -> bool {
+    node.children_with_tokens()
+        .any(|child| child.kind() == kind)
+}
+
+/// The accessors that the `with` clause of `member`, a slot or an
+/// auto-property, names, the getter first. The clause's tokens are the
+/// member's own, after everything else in it.
+fn cst_with_accessors(member: &borzoi_cst::syntax::SyntaxNode) -> Vec<NormalisedWithAccessor> {
+    let mut accessors = Vec::new();
+    let mut access = None;
+    let clause = member
+        .children_with_tokens()
+        .skip_while(|child| child.kind() != SyntaxKind::WITH_TOK);
+    for child in clause {
+        let borzoi_cst::syntax::NodeOrToken::Token(token) = child else {
+            continue;
+        };
+        let is_setter = match token.kind() {
+            SyntaxKind::ACCESS_TOK => {
+                access = Some(cst_access_from_token(&token));
+                continue;
+            }
+            SyntaxKind::GET_TOK => false,
+            SyntaxKind::SET_TOK => true,
+            _ => continue,
+        };
+        accessors.push(NormalisedWithAccessor {
+            is_setter,
+            access: access.take(),
+        });
+    }
+    accessors.sort_by_key(|accessor| accessor.is_setter);
+    accessors
 }
 
 /// Flatten an indexer setter's index pattern for the FCS-faithful arg tuple
@@ -2223,20 +2255,9 @@ fn normalise_long_ident_pat(p: &LongIdentPat, counter: &mut u32) -> NormalisedPa
     let head = long_ident_pat_head_segments(p);
     // Explicit value-typar declarations (`let f<'a> …`) — the optional
     // `TYPAR_DECLS` child between the head and the args.
-    let typars = p.typar_decls().map(|ds| NormalisedValTypars {
-        typars: ds.typars().map(|t| normalise_typar(&t)).collect(),
-        constraints: ds
-            .constraint_clause()
-            .map(|c| {
-                c.constraints()
-                    .map(|c| normalise_type_constraint(&c))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        infer: ds
-            .syntax()
-            .children_with_tokens()
-            .any(|child| child.kind() == SyntaxKind::DOT_DOT_TOK),
+    let typars = p.typar_decls().map(|decls| {
+        let clause = decls.constraint_clause();
+        normalise_val_typars(&decls, clause.iter().flat_map(|c| c.constraints()))
     });
     let args = match p.name_pat_pairs() {
         Some(group) => NormalisedArgPats::NamePatPairs(

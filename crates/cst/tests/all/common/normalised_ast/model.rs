@@ -104,25 +104,27 @@ pub enum NormalisedSigDecl {
     /// `SynModuleSigDecl.Val(valSig, range)` (phase 10.12a) — a `val x : int`
     /// specification. `name` is `SynValSig.ident`, `ty` the `synType`,
     /// `attributes` the `SynValSig.attributes` lists (`[<Literal>] val x : int`),
-    /// `typars` the `explicitTypeParams` (`val f<'T> : …`, phase 10.12) with their
-    /// inside-`<>` `constraints`, and `literal` the `= <expr>` value
+    /// `typars` the `explicitTypeParams` (`val f<'T> : …`, phase 10.12), and
+    /// `literal` the `= <expr>` value
     /// (`SynValSig.synExpr`, `[<Literal>] val x : int = 1`, phase 10.12), and
-    /// `access` the modifier (`val internal x : int`, see [`NormalisedAccess`]);
-    /// arity and inline/mutable flags are elided.
+    /// `access` the modifier (`val internal x : int`, see [`NormalisedAccess`]).
+    /// The arity is elided, as FCS reads it off the type.
     Val {
         attributes: Vec<Vec<NormalisedAttribute>>,
         name: String,
         /// `SynValSig.accessibility` (FCS field 8, a `SynValSigAccess` — the
-        /// *overall* access slot; per-getter/setter access on a `val … with
-        /// get, set` remains elided). See [`NormalisedAccess`].
+        /// *overall* access slot, the only one a `val` has). See
+        /// [`NormalisedAccess`].
         access: Option<NormalisedAccess>,
+        /// `SynValSig.isInline` (`val inline f : …`).
+        is_inline: bool,
+        /// `SynValSig.isMutable` (`val mutable x : …`).
+        is_mutable: bool,
         /// Explicit value type parameters — FCS's `SynValSig.explicitTypeParams`
-        /// (`val f<'T> : …`, phase 10.12). Empty for a non-generic value.
-        typars: Vec<NormalisedTypar>,
-        /// The inside-`<>` `when` constraints on those typars
-        /// (`val f<'T when 'T : comparison> : …`). The after-type `when` clause
-        /// lives in `ty` as a [`NormalisedType::WithGlobalConstraints`].
-        constraints: Vec<NormalisedTypeConstraint>,
+        /// (`val f<'T> : …`, phase 10.12). `None` where the source writes no
+        /// list. The after-type `when` clause lives in `ty` as a
+        /// [`NormalisedType::WithGlobalConstraints`].
+        typars: Option<NormalisedValTypars>,
         ty: NormalisedType,
         /// The `= <literal>` value — FCS's `SynValSig.synExpr` (`val x : int = 1`,
         /// phase 10.12), a full expression (usually a `Const`). `None` for a `val`
@@ -642,19 +644,19 @@ pub enum NormalisedMember {
     /// getter/setter shape; `expr` is the initialiser RHS (field 9);
     /// `attributes` is `AutoProperty.attributes` (phase 10.7h, FCS field 0);
     /// `access` is the *overall* modifier (`member val private X`, the
-    /// `SynValSigAccess` field-0 slot — a per-accessor `with private get` is
-    /// elided). Member flags and xmlDoc are elided.
+    /// `SynValSigAccess` field-0 slot). Member flags and xmlDoc are elided.
     AutoProperty {
         name: String,
         is_static: bool,
         ty: Option<NormalisedType>,
         prop_kind: NormalisedPropKind,
+        /// What the `with` clause names, as an [`Self::AbstractSlot`]'s are.
+        accessors: Vec<NormalisedWithAccessor>,
         expr: NormalisedExpr,
         attributes: Vec<Vec<NormalisedAttribute>>,
         /// `SynMemberDefn.AutoProperty.accessibility` (FCS field 8, a
         /// `SynValSigAccess` — the *overall* access slot). `member val private X
-        /// = …`. Per-getter/setter access on a `with get, set` clause remains
-        /// elided. See [`NormalisedAccess`].
+        /// = …`. See [`NormalisedAccess`].
         access: Option<NormalisedAccess>,
     },
     /// `SynMemberDefn.AbstractSlot` (phase 9.10c) — an abstract member slot
@@ -669,17 +671,22 @@ pub enum NormalisedMember {
     /// Only ever `Some` on a **signature-file** member sig (`member a : int = 10`,
     /// `abstract`/`static member` carriers); an *impl*-side `SynMemberDefn.Abstract‑
     /// Slot` is bodyless (FCS rejects `abstract M : int = 1` — FS0010), so its
-    /// projection is always `None`. The `SynValInfo` arity, `SynMemberFlags`,
-    /// and inline/mutable flags are elided.
+    /// projection is always `None`. The `SynValInfo` arity is elided, as FCS
+    /// reads it off `ty`, and so are the `SynMemberFlags`, which it reads off
+    /// the keyword, the arity and `accessors`.
     AbstractSlot {
         name: String,
         /// The slot's explicit type parameters — `SynValSig.explicitTypeParams`
-        /// (`abstract M<'U> : …`). Empty for a non-generic slot.
-        typars: Vec<NormalisedTypar>,
-        /// The inside-`<>` `when` constraints on those typars
-        /// (`abstract M<'U when 'U :> IDisposable> : …`). The after-type `when`
-        /// clause lives in `ty`.
-        constraints: Vec<NormalisedTypeConstraint>,
+        /// (`abstract M<'U> : …`), or `None` where the source writes no list.
+        /// The after-type `when` clause lives in `ty`.
+        typars: Option<NormalisedValTypars>,
+        /// `SynValSig.isInline` (`abstract inline M : …`).
+        is_inline: bool,
+        /// What the slot's `with get, set` names, the getter first whichever
+        /// way they are written, as FCS keeps them. Empty for a slot with no
+        /// such clause, `abstract P : int`, which is a property with a getter
+        /// all the same.
+        accessors: Vec<NormalisedWithAccessor>,
         ty: NormalisedType,
         leading_keyword: NormalisedLeadingKeyword,
         attributes: Vec<Vec<NormalisedAttribute>>,
@@ -691,6 +698,15 @@ pub enum NormalisedMember {
         /// it. See [`NormalisedAccess`].
         access: Option<NormalisedAccess>,
     },
+}
+
+/// One accessor the `with` clause of a slot or an auto-property names (FCS's
+/// `GetSetKeywords`), with its own modifier, `with private set`
+/// (`SynValSigAccess.GetSet`), which an abstract slot's may not have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NormalisedWithAccessor {
+    pub is_setter: bool,
+    pub access: Option<NormalisedAccess>,
 }
 
 /// One accessor of a [`NormalisedMember::GetSetMember`] (phase 9.14) — FCS's
