@@ -5556,9 +5556,10 @@ fn toolset_honours_env_extensions_path(version_dir: &Path) -> Option<bool> {
 ///
 /// Probed with `dotnet msbuild -getProperty:` and no `VisualStudioVersion` in
 /// the environment. `VisualStudioVersion` reads `17.0` under 6.0.418, 8.0.425,
-/// 9.0.200 and 9.0.315, and `18.0` under 10.0.109, 10.0.112, 10.0.300, 10.0.400
-/// and 10.0.401. `MSBuildAssemblyVersion` reads `18.0` under 10.0.112 and
-/// 10.0.401. A prerelease commits only where its exact version was probed
+/// 9.0.200 and 9.0.315, and `18.0` under 10.0.109, 10.0.112, 10.0.300, 10.0.400,
+/// 10.0.401, 11.0.100 and 11.0.101. `MSBuildAssemblyVersion` reads `17.0` under
+/// 8.0.131 and 8.0.425, and `18.0` under 10.0.112, 10.0.401, 11.0.100 and
+/// 11.0.101. A prerelease commits only where its exact version was probed
 /// ([`PROBED_PRERELEASE_PRODUCT_VERSIONS`]): a preview SDK can ship the
 /// previous MSBuild major (the early .NET 10 previews carried MSBuild 17), and
 /// an unprobed major may have moved on.
@@ -5582,7 +5583,7 @@ fn toolset_product_version(version_dir: &Path) -> Option<&'static str> {
     }
     match parts[0].parse::<u32>().ok()? {
         6 | 8 | 9 => Some("17.0"),
-        10 => Some("18.0"),
+        10 | 11 => Some("18.0"),
         _ => None,
     }
 }
@@ -7841,6 +7842,8 @@ mod toolset_tests {
             ("/dotnet/sdk/9.0.315", Some("17.0")),
             ("/dotnet/sdk/10.0.109", Some("18.0")),
             ("/dotnet/sdk/10.0.401", Some("18.0")),
+            ("/dotnet/sdk/11.0.100", Some("18.0")),
+            ("/dotnet/sdk/11.0.101", Some("18.0")),
             // A preview can carry the previous MSBuild major.
             ("/dotnet/sdk/10.0.100-preview.3.25201.16", None),
             // A probed prerelease commits, and only its exact version.
@@ -7849,7 +7852,7 @@ mod toolset_tests {
             ("/dotnet/sdk/11.0.100-rc.2.26501.1", None),
             // Unprobed majors.
             ("/dotnet/sdk/7.0.410", None),
-            ("/dotnet/sdk/11.0.100", None),
+            ("/dotnet/sdk/12.0.100", None),
             // Not a version directory.
             ("/dotnet/sdk/current", None),
             ("/dotnet/sdk/10.0", None),

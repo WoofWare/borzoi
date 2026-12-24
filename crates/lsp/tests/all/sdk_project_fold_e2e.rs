@@ -15,6 +15,7 @@
 //!   files and `NuGet.targets` hold what other SDKs' do not.
 //! - [`plain_project_on_sdk_8_0_1xx_folds`] — and on SDK 8.0.1xx, whose workload
 //!   resolver has rules of its own.
+//! - [`plain_project_on_sdk_11_folds`] — and on the released SDK 11.
 //! - [`sdk_project_with_straddling_file_and_trusted_langversion_folds`] —
 //!   shape-dependence but *trusted* `LangVersion` provenance → folds. With the
 //!   server's `MSBuildUserExtensionsPath` seeding, a plain `net10.0` project
@@ -115,7 +116,7 @@ fn plain_sdk_project_folds() {
 /// `[MSBuild]::ValueOrDefault`.
 #[test]
 fn plain_project_on_sdk_8_folds() {
-    plain_project_folds_on("BORZOI_DOTNET_ROOT_SDK8", "8.0.4");
+    plain_project_folds_on("BORZOI_DOTNET_ROOT_SDK8", "8.0.4", "net8.0");
 }
 
 /// A plain project on a stock SDK 8.0.1xx, as a Linux distribution packages it
@@ -123,13 +124,21 @@ fn plain_project_on_sdk_8_folds() {
 /// workload resolver is older than SDK 8.0.4xx's.
 #[test]
 fn plain_project_on_sdk_8_0_1xx_folds() {
-    plain_project_folds_on("BORZOI_DOTNET_ROOT_SDK8_1XX", "8.0.1");
+    plain_project_folds_on("BORZOI_DOTNET_ROOT_SDK8_1XX", "8.0.1", "net8.0");
 }
 
-/// A plain project whose `global.json` pins the SDK that `root_variable`'s root
-/// holds and whose version starts with `band`: it folds, and nothing about it is
-/// declined.
-fn plain_project_folds_on(root_variable: &str, band: &str) {
+/// A plain project on the released SDK 11 (#1926). What MSBuild compiles in is
+/// known per SDK major, and a major that is not known withdraws the whole
+/// evaluation.
+#[test]
+fn plain_project_on_sdk_11_folds() {
+    plain_project_folds_on("BORZOI_DOTNET_ROOT_SDK11_RELEASE", "11.0.1", "net11.0");
+}
+
+/// A plain project for `target_framework` whose `global.json` pins the SDK that
+/// `root_variable`'s root holds and whose version starts with `band`: it folds,
+/// and nothing about it is declined.
+fn plain_project_folds_on(root_variable: &str, band: &str, target_framework: &str) {
     let dotnet_root = std::path::PathBuf::from(
         std::env::var_os(root_variable)
             .unwrap_or_else(|| panic!("{root_variable} is not set; run under nix develop")),
@@ -148,16 +157,18 @@ fn plain_project_folds_on(root_variable: &str, band: &str) {
     let fsproj = root.join("App.fsproj");
     std::fs::write(
         &fsproj,
-        r#"<Project Sdk="Microsoft.NET.Sdk">
+        format!(
+            r#"<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>{target_framework}</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Lib.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>
 </Project>
-"#,
+"#
+        ),
     )
     .unwrap();
     std::fs::write(root.join("Lib.fs"), "module Lib\n\nlet answer = 42\n").unwrap();
