@@ -33,6 +33,7 @@ mod define_list_generative_diff;
 mod definitions_diff;
 mod element_contents_diff;
 mod escaping_diff;
+mod framework_defines_diff;
 mod fsc_args_oracle_calibration;
 mod fsc_args_slash_lines_diff;
 mod fsc_defines_grid;
