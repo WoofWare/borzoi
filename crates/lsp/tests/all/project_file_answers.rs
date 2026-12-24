@@ -339,6 +339,10 @@ pub(crate) fn verdicts(
         text,
         "the folds read the buffer the handlers answered over"
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test's parse of its own fixture"
+    )]
     let tree = borzoi_cst::parser::parse(text).root;
     let folds = FileFolds {
         resolved: fold.prefix().resolved(),

@@ -32,7 +32,6 @@ use borzoi_sema::{
 };
 
 use crate::assembly_cache::{AssemblyCache, Served};
-use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
     resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
@@ -190,10 +189,10 @@ impl ReferencedAssemblyProjection {
 /// `SemanticState::validate_cached_fold` can ask the `Vfs` for every item
 /// again and compare by pointer, falling back to the bytes.
 ///
-/// The three are private and built together, one [`ParsedItem`] per entry
-/// ([`Self::new`]), so `files()[i]`, `paths()[i]` and `texts()[i]` are always
-/// the same Compile item. [`Self::index_of`] is the one answer to which entry
-/// a path names.
+/// The four are private and built together, one [`ParsedItem`] per entry
+/// ([`Self::new`]), so `files()[i]`, `paths()[i]`, `texts()[i]` and
+/// `sources()[i]` are always the same Compile item. [`Self::index_of`] is the
+/// one answer to which entry a path names.
 ///
 /// One build's entries are shared behind one [`Arc`], so a clone is a handle
 /// onto the same parses, not a copy of them.
@@ -206,6 +205,7 @@ struct ParsedEntries {
     files: Vec<ProjectFile>,
     paths: Vec<PathBuf>,
     texts: Vec<Arc<str>>,
+    sources: Vec<Arc<SourceParse>>,
 }
 
 /// One Compile item's entry in a [`ProjectParses`]: its parse, its absolute
@@ -215,6 +215,9 @@ pub struct ParsedItem {
     pub file: ProjectFile,
     pub path: PathBuf,
     pub text: Arc<str>,
+    /// The parse `file` is a handle onto, which keeps what is computed from
+    /// it ([`SourceParse::outline`]).
+    pub source: Arc<SourceParse>,
 }
 
 /// A project's cached [`ProjectParses`], what they read from the project's
@@ -242,15 +245,24 @@ impl ProjectParses {
         let mut files = Vec::with_capacity(items.len());
         let mut paths = Vec::with_capacity(items.len());
         let mut texts = Vec::with_capacity(items.len());
-        for ParsedItem { file, path, text } in items {
+        let mut sources = Vec::with_capacity(items.len());
+        for ParsedItem {
+            file,
+            path,
+            text,
+            source,
+        } in items
+        {
             files.push(file);
             paths.push(path);
             texts.push(text);
+            sources.push(source);
         }
         ProjectParses(Arc::new(ParsedEntries {
             files,
             paths,
             texts,
+            sources,
         }))
     }
 
@@ -275,6 +287,12 @@ impl ProjectParses {
     /// Each entry's text, in Compile order.
     pub fn texts(&self) -> &[Arc<str>] {
         &self.0.texts
+    }
+
+    /// Each entry's parse, which `files()[i]` is a handle onto, in Compile
+    /// order.
+    pub fn sources(&self) -> &[Arc<SourceParse>] {
+        &self.0.sources
     }
 
     /// Whether `self` and `other` are handles onto one build of the parses
@@ -2729,6 +2747,7 @@ fn build_parses(
     let mut paths = Vec::with_capacity(includes.len());
     let mut texts = Vec::with_capacity(includes.len());
     let mut recoveries = Vec::with_capacity(includes.len());
+    let mut sources = Vec::with_capacity(includes.len());
 
     let _parse_all_span =
         tracing::info_span!("parse_compile_items", count = includes.len()).entered();
@@ -2786,14 +2805,15 @@ fn build_parses(
                 })
                 .map(|c| {
                     c.text = Arc::clone(&text);
-                    (c.file.clone(), c.recovery.clone())
+                    (c.file.clone(), c.recovery.clone(), Arc::clone(&c.parse))
                 })
         }) {
-            let (source_file, recovery) = hit;
+            let (source_file, recovery, source) = hit;
             files.push(source_file);
             paths.push(include);
             texts.push(text);
             recoveries.push(recovery);
+            sources.push(source);
             continue;
         }
         // The memo may already hold this parse: the syntactic diagnostics of
@@ -2858,11 +2878,13 @@ fn build_parses(
                 if other_side == own_band || other_side < lowest_band {
                     continue;
                 }
-                let other = if signature {
-                    parse_sig_with_symbols(&text, symbols, other_side)
-                } else {
-                    parse_with_symbols(&text, symbols, other_side)
-                };
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a parse at another version than the file's own, whose verdict the fold's entry holds"
+                )]
+                let other = crate::cst_panic_safe::parse_kind_with_symbols(
+                    &text, symbols, other_side, file_kind,
+                );
                 let Some(other) = other else {
                     tracing::warn!(
                         file = %include.display(),
@@ -2953,6 +2975,7 @@ fn build_parses(
         paths.push(include);
         texts.push(text);
         recoveries.push(recovery);
+        sources.push(source);
     }
     drop(_parse_all_span);
 
@@ -2966,11 +2989,15 @@ fn build_parses(
         .zip(recoveries)
         .zip(paths)
         .zip(texts)
-        .map(|((((file, qnof), recovery), path), text)| ParsedItem {
-            file: ProjectFile::new(file, qnof, recovery),
-            path,
-            text,
-        })
+        .zip(sources)
+        .map(
+            |(((((file, qnof), recovery), path), text), source)| ParsedItem {
+                file: ProjectFile::new(file, qnof, recovery),
+                path,
+                text,
+                source,
+            },
+        )
         .collect();
 
     Ok(Ok(ProjectParses::new(items)))
@@ -5368,11 +5395,24 @@ mod tests {
             query in few_segments(),
         ) {
             let paths: Vec<PathBuf> = items.iter().map(|s| spelling(s)).collect();
-            let sources: Vec<SourceFile> = paths
+            let parsed: Vec<Arc<SourceParse>> = paths
                 .iter()
                 .map(|_| {
-                    let parse = borzoi_cst::parser::parse("");
-                    SourceFile::Impl(ImplFile::cast(parse.root).expect("an implementation file"))
+                    #[expect(clippy::disallowed_methods, reason = "a test's parse of its own fixture")]
+                    let source = SourceParse::new(
+                        Arc::from(""),
+                        FileKind::Impl,
+                        &HashSet::new(),
+                        LanguageVersion::Preview,
+                    );
+                    Arc::new(source)
+                })
+                .collect();
+            let sources: Vec<SourceFile> = parsed
+                .iter()
+                .map(|source| {
+                    let root = source.parse().expect("parses").root.clone();
+                    SourceFile::Impl(ImplFile::cast(root).expect("an implementation file"))
                 })
                 .collect();
             let qnofs = borzoi_sema::qualified_names(&sources, &paths);
@@ -5381,10 +5421,12 @@ mod tests {
                     .into_iter()
                     .zip(qnofs)
                     .zip(&paths)
-                    .map(|((file, qnof), path)| ParsedItem {
+                    .zip(parsed)
+                    .map(|(((file, qnof), path), source)| ParsedItem {
                         file: ProjectFile::new(file, qnof, SyntaxRecovery::Unretained),
                         path: path.clone(),
                         text: Arc::from(""),
+                        source,
                     })
                     .collect(),
             );
@@ -5958,6 +6000,10 @@ mod tests {
         use borzoi_cst::language_version::LanguageVersion;
         use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test's parse of its own fixture"
+        )]
         let parse = |source, lang| {
             parse_with_options(
                 source,
@@ -6145,7 +6191,7 @@ mod tests {
     #[test]
     fn preprocessor_symbols_from_define_constants_are_applied() {
         // `DefineConstants=DEBUG` should drive `#if DEBUG`'s active branch
-        // through `parse_with_symbols`. We assert the chosen branch by
+        // through the parse memo. We assert the chosen branch by
         // inspecting which top-level binding parses out.
         use borzoi_sema::{AssemblyEnv, ProjectItems, resolve_file};
 

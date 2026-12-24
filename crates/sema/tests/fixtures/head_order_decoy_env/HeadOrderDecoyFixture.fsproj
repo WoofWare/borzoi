@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The *decoy* half of the dotted-head corpus
+       (tests/all/dotted_head_order_grid.rs): the root-namespace providers, in
+       an assembly of their own so the grid can reference the two fixtures in
+       both orders.
+
+       `Generated.fs` is emitted alongside the contributor's; see that
+       project's comment. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaHeadOrderDecoyFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Generated.fs" />
+  </ItemGroup>
+
+</Project>
