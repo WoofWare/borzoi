@@ -4,18 +4,19 @@
 //!
 //! The host cross-check asks the host root R's hostfxr which SDK R's own
 //! launcher runs, and the restore is started with that launcher
-//! (`HostLauncher`), whichever root the evaluation resolved its SDK from.
-//! (Discovery commits only the host root's picks, #1664.)
+//! (`HostLauncher`), whichever root the evaluation resolved its SDK from
+//! (#1664).
 //!
 //! Each install is a runnable copy of the devshell's: its launcher copied
 //! (or linked, or absent), each SDK version's entry assemblies copied, and
 //! everything else linked. The host root holds the lowest installed SDK or
 //! none, and so does `alt`, while a launcher that runs from the devshell's
 //! install (its own, `alt/dotnet` linked to it, or the `PATH` one) runs its
-//! highest under these `global.json`s. Their NuGets differ, and the
-//! restore's log names the NuGet it ran (`restoring_nuget`), so the SDK the
-//! restore ran is read off it, and a restore started with any launcher but
-//! the host root's runs another NuGet than the host's pick.
+//! highest under the `global.json`s that list the host first. Their NuGets
+//! differ, and the restore's log names the NuGet it ran (`restoring_nuget`), so
+//! the SDK the restore ran is read off it, and there a restore started with any
+//! launcher but the host root's runs another NuGet than the committed SDK's.
+//! Where `alt` is listed first, every launcher runs `alt`'s SDK.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -49,54 +50,76 @@ enum Verdict {
 }
 
 /// One layout: the order `sdk.paths` lists the two roots in, whether the
-/// host root holds an SDK, and `alt`'s launcher.
+/// host root holds an SDK, `alt`'s launcher, and whether `alt` holds a .NET
+/// runtime. The host root always holds one.
 #[derive(Clone, Copy, Debug)]
 struct Case {
     host_first: bool,
     host_holds_an_sdk: bool,
     alt_launcher: Launcher,
+    alt_holds_a_runtime: bool,
     verdict: Verdict,
 }
 
 /// Every case, with its verdict. The pick is the host's where the host is
-/// listed first and holds an SDK; otherwise it is `alt`'s, outside the host
-/// root, and declines whatever `alt`'s launcher is, though the host's would
-/// run it (an over-decline, #1664).
-const CASES: [Case; 6] = [
+/// listed first and holds an SDK; otherwise it is `alt`'s, which the host
+/// root's launcher runs whatever `alt`'s launcher is, on `alt`'s own runtime:
+/// it declines where `alt` has none, and the restore does not run.
+const CASES: [Case; 8] = [
     Case {
         host_first: true,
         host_holds_an_sdk: true,
         alt_launcher: Launcher::LinkToDevshell,
+        alt_holds_a_runtime: true,
         verdict: Verdict::Commits,
     },
     Case {
         host_first: true,
         host_holds_an_sdk: false,
         alt_launcher: Launcher::LinkToDevshell,
-        verdict: Verdict::Declines,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Commits,
     },
     Case {
         host_first: true,
         host_holds_an_sdk: false,
         alt_launcher: Launcher::Absent,
-        verdict: Verdict::Declines,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Commits,
     },
     Case {
         host_first: true,
         host_holds_an_sdk: false,
         alt_launcher: Launcher::Own,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Commits,
+    },
+    Case {
+        host_first: true,
+        host_holds_an_sdk: false,
+        alt_launcher: Launcher::Own,
+        alt_holds_a_runtime: false,
         verdict: Verdict::Declines,
     },
     Case {
         host_first: false,
         host_holds_an_sdk: true,
         alt_launcher: Launcher::LinkToDevshell,
-        verdict: Verdict::Declines,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Commits,
     },
     Case {
         host_first: false,
         host_holds_an_sdk: true,
         alt_launcher: Launcher::Absent,
+        alt_holds_a_runtime: true,
+        verdict: Verdict::Commits,
+    },
+    Case {
+        host_first: false,
+        host_holds_an_sdk: true,
+        alt_launcher: Launcher::Absent,
+        alt_holds_a_runtime: false,
         verdict: Verdict::Declines,
     },
 ];
@@ -149,7 +172,8 @@ fn env(root: &Path) -> SdkDiscoveryEnv {
 /// For every [`CASES`] layout, the on-demand restore the LSP would run for
 /// the project runs the NuGet of the SDK discovery committed; and discovery
 /// commits or declines as pinned. A decline leaves no root to read reference
-/// packs from (`Workspace::dotnet_root_for_project`), so no restore runs.
+/// packs from (`Workspace::dotnet_root_for_project`), so the LSP runs no
+/// restore; one run all the same runs no NuGet, as the SDK does not start.
 /// Every case is run before any failure is reported.
 #[test]
 fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
@@ -183,7 +207,11 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
             case.host_holds_an_sdk.then_some(low.as_str()),
             Launcher::Own,
         );
-        install(&real, &dir.join("alt"), Some(low), case.alt_launcher);
+        let alt = dir.join("alt");
+        install(&real, &alt, Some(low), case.alt_launcher);
+        if !case.alt_holds_a_runtime {
+            std::fs::remove_file(alt.join("shared")).unwrap();
+        }
         let project_dir = dir.join("project");
         std::fs::create_dir_all(&project_dir).unwrap();
         let paths = if case.host_first {
@@ -235,11 +263,21 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                 .expect("discovery")
                 .resolve("Microsoft.NET.Sdk", &Observer::new());
             if !matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-                if reason.contains("outside the .NET host's install"))
+                if reason.contains("runs on the runtime"))
             {
                 failures.push(format!(
-                    "{case:?}: declines for another reason than a pick outside the host \
-                     root: {resolved:?}"
+                    "{case:?}: declines for another reason than the runtime the pick runs on: \
+                     {resolved:?}"
+                ));
+            }
+            let served = workspace.served_tfm_for_project(&project);
+            let ran = restore_to_scratch(&project, &alt, &served, Some(&env), &Observer::new())
+                .shadow
+                .and_then(|shadow| shadow.identity);
+            if let Some(ran) = ran {
+                failures.push(format!(
+                    "{case:?}: discovery declines, and a restore runs NuGet {}",
+                    ran.as_str()
                 ));
             }
         }
@@ -257,9 +295,10 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                     committed.display(),
                 ));
             }
-            // The NuGet tells launchers apart: the same restore started with
-            // the devshell's launcher, `alt`'s, runs the devshell's highest
-            // SDK.
+            // Where the host is listed first, the NuGet tells launchers
+            // apart: the same restore started with the devshell's launcher,
+            // `alt`'s, runs the devshell's highest SDK. Where `alt` is, every
+            // launcher runs `alt`'s.
             if matches!(case.alt_launcher, Launcher::LinkToDevshell) {
                 let elsewhere = restore_to_scratch(
                     &project,
@@ -271,12 +310,12 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                 .shadow
                 .and_then(|shadow| shadow.identity)
                 .map(|identity| identity.as_str().to_owned());
-                let highest = nuget_of(&real.join("sdk").join(high));
-                if elsewhere.as_deref() != Some(highest.as_str()) {
+                let theirs = if case.host_first { high } else { low };
+                let theirs = nuget_of(&real.join("sdk").join(theirs));
+                if elsewhere.as_deref() != Some(theirs.as_str()) {
                     failures.push(format!(
                         "{case:?}: a restore started with the devshell's launcher ran NuGet \
-                         {elsewhere:?}, not its highest SDK's ({highest}), so the NuGet does \
-                         not tell the launchers apart"
+                         {elsewhere:?}, not {theirs}"
                     ));
                 }
             }

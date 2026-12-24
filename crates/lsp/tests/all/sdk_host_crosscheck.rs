@@ -42,15 +42,19 @@ fn remove(path: &Path) {
     }
 }
 
+/// The runtime every SDK of the layouts names as its own.
+const RUNTIME: &str = "10.0.5";
+
 /// An SDK directory named `version` under `sdk`: its `dotnet.dll`, which
 /// hostfxr requires, and `MSBuild.dll`, the entry assemblies a build starts
-/// from, and `Microsoft.NET.Sdk`'s `Sdk.props` and `Sdk.targets`,
+/// from, the runtime it names ([`RUNTIME`]), and `Microsoft.NET.Sdk`'s `Sdk.props` and `Sdk.targets`,
 /// the props naming the directory's real path in `SdkDir`.
 fn sdk_dir(sdk: &Path, version: &str) {
     let dir = sdk.join(version);
     let props = dir.join("Sdks/Microsoft.NET.Sdk/Sdk");
     std::fs::create_dir_all(&props).unwrap();
     borzoi_msbuild::test_support::install_host_sdk_dir(&dir);
+    borzoi_msbuild::test_support::name_sdk_runtime(&dir, RUNTIME);
     std::fs::write(props.join("Sdk.props"), "<Project />").unwrap();
     std::fs::write(props.join("Sdk.targets"), "<Project />").unwrap();
 }
@@ -227,6 +231,55 @@ impl Launcher {
     }
 }
 
+/// What the `alt` roots hold in `shared/Microsoft.NETCore.App`. The host runs
+/// an SDK picked in `alt` on a runtime of `alt`'s own, never on one of the
+/// root it was started from (#1295), so this says whether a build starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AltRuntime {
+    /// The one the SDK names, [`RUNTIME`].
+    Named,
+    /// That one, beside a higher patch without its `.deps.json`, which the
+    /// host passes over.
+    NamedBesideAHollowOne,
+    /// No `shared` at all.
+    Absent,
+    /// [`RUNTIME`]'s directory without the `.deps.json`.
+    Hollow,
+    Older,
+    /// A higher patch alone, which the host rolls forward to by default.
+    NewerPatch,
+    /// A higher minor version alone, which the host rolls forward to by
+    /// default.
+    NewerMinor,
+    NewerMajor,
+}
+
+const ALT_RUNTIMES: [AltRuntime; 8] = [
+    AltRuntime::Named,
+    AltRuntime::NamedBesideAHollowOne,
+    AltRuntime::Absent,
+    AltRuntime::Hollow,
+    AltRuntime::Older,
+    AltRuntime::NewerPatch,
+    AltRuntime::NewerMinor,
+    AltRuntime::NewerMajor,
+];
+
+impl AltRuntime {
+    /// Whether discovery commits a pick in `alt`: where `alt` holds the
+    /// runtime the SDK names, which starts it however the user's environment
+    /// has the host roll forward.
+    fn commits(self) -> bool {
+        matches!(self, AltRuntime::Named | AltRuntime::NamedBesideAHollowOne)
+    }
+
+    /// Whether the host starts the pick, no roll-forward setting in its
+    /// environment. Held to its trace.
+    fn starts(self) -> bool {
+        self.commits() || matches!(self, AltRuntime::NewerPatch | AltRuntime::NewerMinor)
+    }
+}
+
 /// The `global.json` levels, from the project's real directory up:
 /// `w/a/b`, `w/a`, `w`, and the scratch directory itself.
 const LEVELS: usize = 4;
@@ -244,6 +297,8 @@ struct Layout {
     /// than `w/a/b`.
     project_elsewhere: bool,
     launcher: Launcher,
+    /// Every `alt` root's.
+    alt_runtime: AltRuntime,
 }
 
 /// The slot a perturbation changes, with its new value.
@@ -256,6 +311,7 @@ enum Change {
     Fxr(Fxr),
     ProjectElsewhere(bool),
     Launcher(Launcher),
+    AltRuntime(AltRuntime),
 }
 
 impl Change {
@@ -269,6 +325,7 @@ impl Change {
             Change::Fxr(_) => "host/fxr",
             Change::ProjectElsewhere(_) => "project link",
             Change::Launcher(_) => "launcher",
+            Change::AltRuntime(_) => "alt runtime",
         }
     }
 
@@ -299,6 +356,7 @@ impl Change {
             Change::Fxr(_) => Change::Fxr(layout.fxr),
             Change::ProjectElsewhere(_) => Change::ProjectElsewhere(layout.project_elsewhere),
             Change::Launcher(_) => Change::Launcher(layout.launcher),
+            Change::AltRuntime(_) => Change::AltRuntime(layout.alt_runtime),
         }
     }
 }
@@ -318,6 +376,10 @@ fn layout() -> impl Strategy<Value = Layout> {
         2 => Just(Launcher::Own),
         1 => proptest::sample::select(&LAUNCHERS[..]),
     ];
+    let alt_runtime = prop_oneof![
+        2 => Just(AltRuntime::Named),
+        1 => proptest::sample::select(&ALT_RUNTIMES[..]),
+    ];
     (
         proptest::array::uniform4(global_json),
         proptest::array::uniform6(proptest::sample::select(&ENTRIES[..])),
@@ -325,21 +387,25 @@ fn layout() -> impl Strategy<Value = Layout> {
         fxr,
         proptest::bool::weighted(0.25),
         launcher,
+        alt_runtime,
     )
         .prop_map(
-            |(global_json, entries, sdk_linked, fxr, project_elsewhere, launcher)| Layout {
-                global_json,
-                entries,
-                sdk_linked,
-                fxr,
-                project_elsewhere,
-                launcher,
+            |(global_json, entries, sdk_linked, fxr, project_elsewhere, launcher, alt_runtime)| {
+                Layout {
+                    global_json,
+                    entries,
+                    sdk_linked,
+                    fxr,
+                    project_elsewhere,
+                    launcher,
+                    alt_runtime,
+                }
             },
         )
 }
 
 /// The kinds of slot a [`Change`] changes, [`Change::Nothing`]'s included.
-const SLOT_KINDS: usize = 7;
+const SLOT_KINDS: usize = 8;
 
 /// A change to one slot of `layout` (any value, its current one included),
 /// of the slot kind `kind` picks (modulo [`SLOT_KINDS`]). Half the changes to a `global.json` are
@@ -380,8 +446,11 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
             .prop_map(Change::Fxr)
             .boxed(),
         5 => any::<bool>().prop_map(Change::ProjectElsewhere).boxed(),
-        _ => proptest::sample::select(&LAUNCHERS[..])
+        6 => proptest::sample::select(&LAUNCHERS[..])
             .prop_map(Change::Launcher)
+            .boxed(),
+        _ => proptest::sample::select(&ALT_RUNTIMES[..])
+            .prop_map(Change::AltRuntime)
             .boxed(),
     }
 }
@@ -409,7 +478,7 @@ impl Tree {
     }
 
     /// The `alt` root beside the `global.json` of `level`, which `sdk.paths`
-    /// lists: it holds `10.0.600`, and its launcher `alt/dotnet` is a link to
+    /// lists: it holds `10.0.600` and [`Layout::alt_runtime`], and its launcher `alt/dotnet` is a link to
     /// `other/dotnet`, so a build started with it would run the other
     /// install's hostfxr (#1622).
     fn alt(&self, level: usize) -> PathBuf {
@@ -477,6 +546,7 @@ impl Tree {
         tree.place_fxr(layout.fxr);
         tree.place_project(layout.project_elsewhere);
         tree.place_launcher(layout.launcher);
+        tree.place_alt_runtime(layout.alt_runtime);
         tree
     }
 
@@ -596,6 +666,32 @@ impl Tree {
         }
     }
 
+    fn place_alt_runtime(&self, value: AltRuntime) {
+        for level in 0..LEVELS {
+            let alt = self.alt(level);
+            let holds =
+                |runtime: &str| borzoi_msbuild::test_support::install_runtime(&alt, runtime);
+            let hollow = |runtime: &str| {
+                std::fs::create_dir_all(alt.join("shared/Microsoft.NETCore.App").join(runtime))
+                    .unwrap()
+            };
+            remove(&alt.join("shared"));
+            match value {
+                AltRuntime::Named => holds(RUNTIME),
+                AltRuntime::NamedBesideAHollowOne => {
+                    holds(RUNTIME);
+                    hollow("10.0.6");
+                }
+                AltRuntime::Absent => {}
+                AltRuntime::Hollow => hollow(RUNTIME),
+                AltRuntime::Older => holds("10.0.4"),
+                AltRuntime::NewerPatch => holds("10.0.6"),
+                AltRuntime::NewerMinor => holds("10.1.0"),
+                AltRuntime::NewerMajor => holds("11.0.0"),
+            }
+        }
+    }
+
     fn place_project(&self, elsewhere: bool) {
         let link = self.project_dir();
         remove(&link);
@@ -634,6 +730,10 @@ impl Tree {
             Change::Launcher(value) => {
                 self.place_launcher(value);
                 after.launcher = value;
+            }
+            Change::AltRuntime(value) => {
+                self.place_alt_runtime(value);
+                after.alt_runtime = value;
             }
         }
         after
@@ -680,9 +780,9 @@ fn verdict(resolved: &Result<PathBuf, SdkResolveError>) -> &'static str {
     match resolved {
         Ok(_) => "committed",
         Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install") =>
+            if reason.contains("which is not there") && reason.contains("runs on the runtime") =>
         {
-            "declined: pick outside the host root"
+            NO_RUNTIME
         }
         Err(SdkResolveError::UnsupportedLayout { reason })
             if reason.contains("launcher") && reason.contains("does not run from") =>
@@ -727,7 +827,29 @@ fn base() -> Layout {
         fxr: Fxr::One,
         project_elsewhere: false,
         launcher: Launcher::Own,
+        alt_runtime: AltRuntime::Named,
     }
+}
+
+/// The two layouts whose pick lies in `alt`, every `alt` holding
+/// `alt_runtime`: `sdk.paths` listing the host first, which holds no SDK, and
+/// listing it last, where it holds one.
+fn picks_in_alt(alt_runtime: AltRuntime) -> [Layout; 2] {
+    let listing = |paths| {
+        let mut layout = Layout {
+            alt_runtime,
+            ..base()
+        };
+        layout.global_json[0] = paths;
+        layout
+    };
+    [
+        Layout {
+            entries: [Entry::Absent; NAMES.len()],
+            ..listing(GlobalJson::Paths)
+        },
+        listing(GlobalJson::PathsHostLast),
+    ]
 }
 
 /// Layouts each of whose picks discovery must commit to: [`must_commit_own`]
@@ -751,9 +873,9 @@ fn must_commit() -> Vec<Layout> {
 /// own launcher: one per way the generated layouts name the SDK hostfxr
 /// resolves (the highest entry, a pin, a roll forward, a linked entry, a
 /// linked project directory, `sdk.paths` listing the host first or, with a
-/// pin that passes `alt` over, last, a higher `host/fxr` version). Each pick
-/// lies in the host root: one in another `sdk.paths` root declines
-/// ([`must_decline`]). Each `global.json` lies where the walk up from the
+/// pin that passes `alt` over, last, a higher `host/fxr` version), and the
+/// picks in `alt` ([`picks_in_alt`]) under each runtime of `alt`'s that
+/// [`AltRuntime::commits`]. Each `global.json` lies where the walk up from the
 /// project's spelling (`p`) and the walk up from its real directory find the
 /// same one: in the project's own directory, or above both. Where the two
 /// walks find different files, discovery declines before it picks.
@@ -763,7 +885,7 @@ fn must_commit_own() -> Vec<Layout> {
         edit(&mut layout);
         layout
     };
-    vec![
+    let mut out = vec![
         base(),
         with(&|l| l.entries[3] = Entry::WithDll),
         with(&|l| {
@@ -782,7 +904,14 @@ fn must_commit_own() -> Vec<Layout> {
         with(&|l| l.global_json[0] = GlobalJson::Paths),
         with(&|l| l.global_json[0] = GlobalJson::PathsHostLastPin100),
         with(&|l| l.fxr = Fxr::HigherWithLibrary),
-    ]
+    ];
+    out.extend(
+        ALT_RUNTIMES
+            .into_iter()
+            .filter(|runtime| runtime.commits())
+            .flat_map(picks_in_alt),
+    );
+    out
 }
 
 /// Layouts discovery must decline, each with its verdict: no `host/fxr`
@@ -797,9 +926,8 @@ fn must_commit_own() -> Vec<Layout> {
 /// install, where the install's own would commit: every [`must_commit_own`]
 /// layout with its launcher a link to the other install's, and the base with
 /// no launcher, a directory in its place, or a link to a launcher of another
-/// name beside it; and a pick in the `sdk.paths` root `alt`, outside the host
-/// root (#1622), listed after the host where the host holds no SDK, and
-/// listed before it where it holds one.
+/// name beside it; and the picks in `alt` ([`picks_in_alt`]) under each
+/// runtime of `alt`'s that does not hold the one the SDK names.
 fn must_decline() -> Vec<(Layout, &'static str)> {
     const ELSEWHERE: &str = "declined: launcher runs elsewhere";
     let with = |fxr| Layout { fxr, ..base() };
@@ -831,32 +959,14 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
         (launcher(Launcher::Absent, base()), ELSEWHERE),
         (launcher(Launcher::Directory, base()), ELSEWHERE),
         (launcher(Launcher::LinkRenamed, base()), ELSEWHERE),
-        (
-            Layout {
-                global_json: [
-                    GlobalJson::Paths,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                ],
-                entries: [Entry::Absent; NAMES.len()],
-                ..base()
-            },
-            OUTSIDE,
-        ),
-        (
-            Layout {
-                global_json: [
-                    GlobalJson::PathsHostLast,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                    GlobalJson::Absent,
-                ],
-                ..base()
-            },
-            OUTSIDE,
-        ),
     ];
+    out.extend(
+        ALT_RUNTIMES
+            .into_iter()
+            .filter(|runtime| !runtime.commits())
+            .flat_map(picks_in_alt)
+            .map(|layout| (layout, NO_RUNTIME)),
+    );
     out.extend(
         must_commit_own()
             .into_iter()
@@ -865,8 +975,9 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
     out
 }
 
-/// The verdict of a pick in another root than the host's.
-const OUTSIDE: &str = "declined: pick outside the host root";
+/// The verdict of a pick in another root than the host's that does not hold
+/// the runtime the SDK names.
+const NO_RUNTIME: &str = "declined: no runtime beside the pick";
 
 /// What the host's trace or standard error says, from the start of a line,
 /// where it resolves no SDK: no SDK installed or admitted at all, or none a
@@ -876,14 +987,29 @@ const NO_SDK: [&str; 2] = [
     "A compatible .NET SDK was not found.",
 ];
 
-/// The SDK directory the install's launcher, `install/dotnet`, resolves
-/// when run in the project's real directory, as a build is started there:
-/// `dotnet --version`, whose SDK the host's trace names before it runs it
-/// (the layouts' SDKs cannot run, so only the trace counts), by its real
-/// path. `Ok(None)` where the host says it resolved none, and `Err` with
-/// what it says where it says neither: a launcher that refuses to run. The
-/// LSP's own builds are started with it too (`HostLauncher`).
+/// What the host's trace says it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Runs {
+    /// The SDK's directory, by its real path.
+    sdk: PathBuf,
+    /// The directory of the runtime it chose to run the SDK on; `None` where
+    /// it found none, so the SDK does not start.
+    runtime: Option<PathBuf>,
+}
+
+/// The SDK directory the install's launcher runs ([`the_launcher_runs`]).
 fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
+    Ok(the_launcher_runs(tree)?.map(|runs| runs.sdk))
+}
+
+/// What the install's launcher, `install/dotnet`, runs when started in the
+/// project's real directory, as a build is: `dotnet --version`, whose SDK the
+/// host's trace names before it runs it, and then the runtime it chose for it
+/// (the layouts' SDKs cannot run, so only the trace counts). `Ok(None)` where
+/// the host says it resolved no SDK, and `Err` with what it says where it says
+/// neither: a launcher that refuses to run. The LSP's own builds are started
+/// with it too (`HostLauncher`).
+fn the_launcher_runs(tree: &Tree) -> Result<Option<Runs>, String> {
     let trace = tree.scratch.join("host-trace.txt");
     let mut cmd = std::process::Command::new(tree.root().join("dotnet"));
     cmd.current_dir(host_fs::canonicalize(tree.project_dir()).unwrap())
@@ -911,18 +1037,32 @@ fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
                 || NO_SDK.iter().any(|marker| line.starts_with(marker))
         })
         .ok_or_else(|| format!("{text}\nstandard error:\n{stderr}"))?;
-    Ok(outcome
-        .strip_prefix("SDK path resolved to [")
-        .and_then(|rest| rest.strip_suffix(']'))
-        .map(|dir| host_fs::canonicalize(dir).unwrap()))
+    let named = |line: &str, says: &str| {
+        line.strip_prefix(says)
+            .and_then(|rest| rest.strip_suffix(']'))
+            .map(|dir| host_fs::canonicalize(dir).unwrap())
+    };
+    Ok(named(outcome, "SDK path resolved to [").map(|sdk| Runs {
+        sdk,
+        runtime: text
+            .lines()
+            .find_map(|line| named(line, "Chose FX version [")),
+    }))
+}
+
+/// The one SDK of the `alt` beside the project's own `global.json`.
+fn alt_s_pick(tree: &Tree) -> PathBuf {
+    host_fs::canonicalize(tree.alt(0).join("sdk/10.0.600")).unwrap()
 }
 
 /// What the other install's launcher resolves for the project of `layout`, by
 /// the layout alone: `other/sdk/11.0.100`, its one SDK, unless the
 /// `global.json` the host finds first from the project's real directory pins
 /// a version that admits no 11.0 SDK (the project in `w2`, pinning 9.0.100,
-/// or a 10.0 pin or roll forward), when it resolves none. An `sdk.paths`
-/// file lists `$host$` first, which is the other install for its launcher.
+/// or a 10.0 pin or roll forward), when it resolves none. `$host$` is the
+/// other install for its launcher, so an `sdk.paths` file that lists it first
+/// resolves that SDK, and one that lists `alt` first resolves `alt`'s, as the
+/// install's own launcher does.
 /// For the closed set the link-out pins hold to it: a `global.json` of any
 /// other kind panics.
 fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
@@ -944,6 +1084,7 @@ fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
         GlobalJson::Absent | GlobalJson::Empty | GlobalJson::Paths => {
             Some(host_fs::canonicalize(tree.other().join("sdk/11.0.100")).unwrap())
         }
+        GlobalJson::PathsHostLast => Some(alt_s_pick(tree)),
         other => panic!("{layout:?}: no expectation for a global.json that is {other:?}"),
     }
 }
@@ -961,8 +1102,16 @@ fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
 /// links to the other install, the launcher's trace is pinned to say exactly
 /// what the other install resolves there ([`other_install_runs`]), and that is
 /// not the directory the install's own launcher commits to, so the decline is
-/// of a pick the launcher would not run; where it links to a
+/// of a pick the launcher would not run, except where `sdk.paths` lists `alt`
+/// first, which every launcher reads alike; where it links to a
 /// launcher of another name, the launcher is pinned to refuse to run.
+///
+/// The host starts a committed pick in `alt` on a runtime of `alt`'s. Where a
+/// pick in `alt` declines, its trace says whether it starts it, as
+/// [`AltRuntime::starts`] has it: the two runtimes it rolls forward to by
+/// default are the ones discovery declines and a build runs. (The install
+/// itself holds no runtime, so of a pick in it only the choice of SDK is
+/// graded.)
 #[test]
 fn a_committed_pick_is_the_directory_hostfxr_resolves() {
     let asker = HostfxrAsker::new(helper().to_path_buf());
@@ -988,10 +1137,11 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
                 let own = resolve(&tree.project(), &env(&tree.root(), &asker)).unwrap_or_else(
                     |failure| panic!("{layout:?} under its own launcher: {failure:?}"),
                 );
-                assert_ne!(
-                    runs,
-                    Ok(Some(host_fs::canonicalize(&own).unwrap())),
-                    "{layout:?}: the linked launcher runs the install's own pick"
+                assert_eq!(
+                    runs == Ok(Some(host_fs::canonicalize(&own).unwrap())),
+                    layout.global_json[0] == GlobalJson::PathsHostLast,
+                    "{layout:?}: whether the linked launcher runs the pick {}",
+                    own.display()
                 );
             }
             Launcher::LinkRenamed => {
@@ -1003,16 +1153,12 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             }
             _ => {}
         }
-        if *expected == OUTSIDE {
-            // The pick is `alt/sdk/10.0.600`, and a build, which is started
-            // with the install's launcher, runs it: the decline is of more
-            // than it must be (#1664).
+        if *expected == NO_RUNTIME {
+            let runs = the_launcher_runs(&tree).unwrap().unwrap();
             assert_eq!(
-                the_launcher_resolves(&tree),
-                Ok(Some(
-                    host_fs::canonicalize(tree.alt(0).join("sdk/10.0.600")).unwrap()
-                )),
-                "{layout:?}: a build of the pick in `alt`"
+                (&runs.sdk, runs.runtime.is_some()),
+                (&alt_s_pick(&tree), layout.alt_runtime.starts()),
+                "{layout:?}: a build of the pick in `alt`: {runs:?}"
             );
         }
     }
@@ -1034,8 +1180,13 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
         let working = host_fs::canonicalize(tree.project_dir()).unwrap();
         let answer = fresh_answer(&tree.root(), &working).unwrap();
         // The entry of the committed directory's name, spelt as hostfxr spells
-        // a pick: through the real path of the host root's `sdk` directory.
-        let expected = host_fs::canonicalize(tree.root().join("sdk"))
+        // a pick: through the real path of the `sdk` directory of the root it
+        // was picked in.
+        let alt = (0..LEVELS)
+            .map(|level| tree.alt(level))
+            .find(|alt| committed.starts_with(alt));
+        let picked_in = alt.clone().unwrap_or_else(|| tree.root());
+        let expected = host_fs::canonicalize(picked_in.join("sdk"))
             .unwrap()
             .join(committed.file_name().unwrap());
         assert_eq!(
@@ -1044,12 +1195,23 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             "{layout:?}: discovery committed to {}",
             committed.display()
         );
+        let runs = the_launcher_runs(&tree).unwrap();
         assert_eq!(
-            the_launcher_resolves(&tree),
-            Ok(Some(committed.clone())),
+            runs.as_ref().map(|runs| &runs.sdk),
+            Some(&committed),
             "{layout:?}: discovery committed to {}, which the install's launcher does not run",
             committed.display()
         );
+        if let Some(alt) = alt {
+            let runtime = runs.and_then(|runs| runs.runtime);
+            assert!(
+                runtime
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.starts_with(alt.join("shared"))),
+                "{layout:?}: the host starts {} on {runtime:?}",
+                committed.display()
+            );
+        }
     }
     eprintln!("drawn and must-commit verdicts: {census:?}");
 }
@@ -1351,6 +1513,7 @@ fn apply_to(layout: &Layout, change: Change) -> Layout {
         Change::Fxr(value) => after.fxr = value,
         Change::ProjectElsewhere(elsewhere) => after.project_elsewhere = elsewhere,
         Change::Launcher(value) => after.launcher = value,
+        Change::AltRuntime(value) => after.alt_runtime = value,
     }
     after
 }
@@ -1361,8 +1524,9 @@ fn apply_to(layout: &Layout, change: Change) -> Layout {
 /// workspace serves after each step, in a generation, the pick a fresh
 /// workspace serves over the same disk. The census counts the steps whose
 /// pick moved, so the sequences are not held vacuously by a pick that never
-/// does (the launcher's moves are held by
-/// [`a_launcher_swapped_between_generations_moves_the_served_pick`]). A
+/// does (the launcher's and the `alt` runtime's moves are held by
+/// [`a_launcher_swapped_between_generations_moves_the_served_pick`] and
+/// [`an_alt_runtime_swapped_between_generations_moves_the_served_pick`]). A
 /// sequence is two passes over the [`SLOT_KINDS`] ([`sequence`]), and each
 /// start asserts that every slot was drawn twice, the second time from the
 /// state the other slots' changes left. A step that rewrites an
@@ -1417,10 +1581,11 @@ fn incremental_equals_fresh_over_generated_perturbations() {
         "steps per slot, and those whose pick moved: {moved:?}; steps followed by a watch \
          event: {events}"
     );
-    // A launcher is drawn after most other slots in a pass, so it seldom
-    // finds a layout that still commits; that a launcher swap moves the pick
-    // is held from every committing layout by
-    // `a_launcher_swapped_between_generations_moves_the_served_pick`.
+    // A launcher and an `alt` runtime are drawn after the other slots in a
+    // pass, so they seldom find a layout that still commits; that swapping one
+    // moves the pick is held from every layout it can move by
+    // `a_launcher_swapped_between_generations_moves_the_served_pick` and
+    // `an_alt_runtime_swapped_between_generations_moves_the_served_pick`.
     for slot in [
         "global.json",
         "sdk entry",
@@ -1474,6 +1639,38 @@ fn a_launcher_swapped_between_generations_moves_the_served_pick() {
                     (&expected, &expected),
                     "{start:?}, the launcher swapped to {step:?} on the way through {launcher:?}: \
                      the long-lived workspace serves {now:?}, a fresh one {fresh:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Incremental equals fresh across every change of `alt`'s runtime: from each
+/// pick in `alt` ([`picks_in_alt`]), a long-lived workspace serves the pick,
+/// then, with `alt`'s runtime changed to each other [`AltRuntime`] in turn and
+/// back, serves after each step what a fresh workspace does: the pick where
+/// the runtime [`AltRuntime::commits`], and none elsewhere. hostfxr's answer is
+/// the same throughout, so a cached evaluation sees the runtime itself.
+#[test]
+fn an_alt_runtime_swapped_between_generations_moves_the_served_pick() {
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    for start in picks_in_alt(AltRuntime::Named) {
+        let tree = Tree::build(&start);
+        let env = env(&tree.root(), &asker);
+        let mut long_lived = crate::common::workspace(env.clone());
+        let pick = Some(alt_s_pick(&tree));
+        assert_eq!(in_a_generation(&mut long_lived, &tree.project()), pick);
+        for through in ALT_RUNTIMES {
+            for runtime in [through, AltRuntime::Named] {
+                tree.place_alt_runtime(runtime);
+                let expected = pick.clone().filter(|_| runtime.commits());
+                let now = in_a_generation(&mut long_lived, &tree.project());
+                let fresh = fresh_pick(&env, &tree.project());
+                assert_eq!(
+                    (&now, &fresh),
+                    (&expected, &expected),
+                    "{start:?}, alt's runtime changed to {runtime:?} on the way through \
+                     {through:?}: the long-lived workspace serves {now:?}, a fresh one {fresh:?}"
                 );
             }
         }

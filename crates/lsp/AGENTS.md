@@ -37,9 +37,12 @@ the root's real directory): the muxer finds its install from its own real
 path, so discovery declines every pick of a root whose launcher links to
 another install's (#1620). Every build the LSP runs is started with that
 launcher or not at all (`sdk_discovery::HostLauncher`), whichever root the
-project's reference packs are read from (#1622). Discovery also declines
-every pick outside the host root, one from another `sdk.paths` root, though
-that launcher would run it (#1664).
+project's reference packs are read from (#1622). A pick in another
+`sdk.paths` root is committed too, as that launcher runs it (#1664), but only
+where that root holds the .NET runtime the SDK names: the host runs the SDK on
+the runtime of the root it was picked in, never on the host root's (#1295). A
+root holding only a newer runtime declines, though the host may roll forward to
+it.
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

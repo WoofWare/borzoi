@@ -64,11 +64,16 @@
 //! read from, nor with one on `PATH`, either of which may run another
 //! install's SDKs (#1622). So hostfxr's answer is those builds' too.
 //!
-//! The cross-check also declines every pick whose root is not R, one from
-//! another root a `global.json`'s `sdk.paths` lists, though R's launcher would
-//! run it (#1664). A root spelt as R is R, with no read; any other is compared
-//! with R by real path, read through the observer. So every pick discovery
-//! commits lies in R, whose launcher runs from R.
+//! The pick may lie in another root than R, one a `global.json`'s `sdk.paths`
+//! lists: R's launcher runs it all the same (#1664), but on that root's own
+//! .NET runtime, as the host takes the runtime from the directory two levels
+//! above the SDK it resolves (#1295). A root without one runs no build. So such
+//! a pick is committed only where its root holds the runtime version the SDK
+//! names in its `dotnet.runtimeconfig.json` (`runs_on_a_runtime_of`), which
+//! is the one it ships with, and which starts it whatever the environment says
+//! of rolling forward. Where the root holds only a newer one, a build may start
+//! by rolling forward, and discovery declines. R's own runtime is not asked
+//! about: R is the install the user's own `dotnet` runs from.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -770,10 +775,11 @@ impl SdkDiscovery {
     /// admits none of, in which case it is `VersionNotSatisfied` with the
     /// dedup-sorted union of their versions.
     ///
-    /// The root's pick is committed only where the root is the host root,
-    /// the host's launcher runs from it, and the host's hostfxr resolves the
-    /// pick (`Self::confirm`, the module's host cross-check); otherwise the
-    /// name declines. Under [`HostfxrHelper::Unset`] a pick panics there.
+    /// The root's pick is committed only where the host's launcher runs from
+    /// the host root, the host's hostfxr resolves the pick, and a pick in
+    /// another root has a runtime there to run on (`Self::confirm`, the
+    /// module's host cross-check); otherwise the name declines. Under
+    /// [`HostfxrHelper::Unset`] a pick panics there.
     ///
     /// Every file-system query goes through `observer`, the evaluation's
     /// (see [`borzoi_msbuild::SdkResolver`]), and so does hostfxr's answer.
@@ -938,14 +944,14 @@ impl SdkDiscovery {
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
     /// discovery picked in `root` ([`running_sdk_dir`]: its real path, which
     /// keeps the name hostfxr selects it by), for the project's directory:
-    /// `Ok` where `root` is the host root ([`is_the_host_root`]), the host
-    /// root's launcher runs from it ([`launcher_runs_from`]) and hostfxr's
-    /// answer is a success naming exactly
-    /// `realpath(root/sdk)/<picked's name>`, once;
-    /// otherwise `UnsupportedLayout`, logged with the reason. The answer is
-    /// asked through `observer`, which records it with the question, as are
-    /// the reads that choose the question, those that compare the roots and
-    /// those of the launcher.
+    /// `Ok` where the host root's launcher runs from it
+    /// ([`launcher_runs_from`]), hostfxr's answer is a success naming exactly
+    /// `realpath(root/sdk)/<picked's name>`, once, and, where `root` is
+    /// another install than the host's, it holds the runtime the SDK runs on
+    /// ([`runs_on_a_runtime_of`]); otherwise `UnsupportedLayout`, logged with
+    /// the reason. The answer is asked through `observer`, which records it
+    /// with the question, as are the reads that choose the question, those of
+    /// the launcher and those of the runtime.
     ///
     /// # Panics
     ///
@@ -967,45 +973,32 @@ impl SdkDiscovery {
                 picked.display()
             );
         };
-        // Only the host root's picks are committed. A build is started with
-        // R's launcher whichever root the pick lies in, and would run one from
-        // another root, so this declines more than it must (#1664). With no
-        // host root, `ask_hostfxr` declines.
-        if let Some(host) = self.host_root.as_deref()
-            && let Err(why) = is_the_host_root(root, host, observer)
-        {
-            crate::log_warn!(
-                "SDK discovery declines its pick: it lies outside the host's install",
-                picked = picked.display(),
-                reason = why
-            );
-            return Err(SdkResolveError::UnsupportedLayout {
-                reason: format!(
-                    "the SDK {} lies outside the .NET host's install, and only that \
-                     install's own SDKs are served: {why}",
-                    picked.display()
-                ),
-            });
-        }
         // A build is started with `R/dotnet`, which asks the hostfxr of its
         // own install: hostfxr's answer about R is the build's only where that
-        // launcher runs from R (#1620).
-        if let Some(root) = self.host_root.as_deref()
-            && let Err(why) = launcher_runs_from(root, observer)
+        // launcher runs from R (#1620). With no host root, `ask_hostfxr`
+        // declines.
+        let host_install = match self
+            .host_root
+            .as_deref()
+            .map(|host| launcher_runs_from(host, observer))
+            .transpose()
         {
-            crate::log_warn!(
-                "SDK discovery declines its pick: a build started with the install's `dotnet` would not run it",
-                picked = picked.display(),
-                reason = why
-            );
-            return Err(SdkResolveError::UnsupportedLayout {
-                reason: format!(
-                    "a build started with the .NET install's `dotnet` would not run the SDK \
-                     {}: {why}",
-                    picked.display()
-                ),
-            });
-        }
+            Ok(install) => install,
+            Err(why) => {
+                crate::log_warn!(
+                    "SDK discovery declines its pick: a build started with the install's `dotnet` would not run it",
+                    picked = picked.display(),
+                    reason = why
+                );
+                return Err(SdkResolveError::UnsupportedLayout {
+                    reason: format!(
+                        "a build started with the .NET install's `dotnet` would not run the SDK \
+                         {}: {why}",
+                        picked.display()
+                    ),
+                });
+            }
+        };
         let decline = |why: String| {
             crate::log_warn!(
                 "SDK discovery declines its pick: the install's hostfxr was not seen to resolve it",
@@ -1025,31 +1018,52 @@ impl SdkDiscovery {
             Ok(None) => return decline("hostfxr gave no answer".to_owned()),
             Err(why) => return decline(why),
         };
-        let expected = match (
-            borzoi_msbuild::observed::canonicalize(observer, &root.join("sdk")),
-            picked.file_name(),
-        ) {
-            (Ok(sdk), Some(name)) => sdk.join(name),
-            _ => return decline(format!("{}/sdk does not resolve", root.display())),
+        let sdks = borzoi_msbuild::observed::canonicalize(observer, &root.join("sdk"));
+        let Some((expected, install)) = sdks
+            .as_ref()
+            .ok()
+            .zip(picked.file_name())
+            .and_then(|(sdks, name)| Some((sdks.join(name), sdks.parent()?)))
+        else {
+            return decline(format!("{}/sdk does not resolve", root.display()));
         };
         // hostfxr 10 spells the directory through `realpath(root/sdk)`; an
         // older one that spells a linked `sdk` unresolved names the same
         // entry, and declines here (#1447).
-        if answer.returned == 0
-            && answer.resolved_sdk_dirs == [expected.as_os_str().as_encoded_bytes()]
+        if answer.returned != 0
+            || answer.resolved_sdk_dirs != [expected.as_os_str().as_encoded_bytes()]
         {
+            return decline(format!(
+                "it resolves {:?} with return code {:#x}, not {}",
+                answer
+                    .resolved_sdk_dirs
+                    .iter()
+                    .map(|value| String::from_utf8_lossy(value))
+                    .collect::<Vec<_>>(),
+                answer.returned,
+                expected.display()
+            ));
+        }
+        // The host runs the SDK on a runtime of the directory two levels above
+        // it, which is another install than R's where `sdk.paths` lists one.
+        if host_install.as_deref() == Some(install) {
             return Ok(());
         }
-        decline(format!(
-            "it resolves {:?} with return code {:#x}, not {}",
-            answer
-                .resolved_sdk_dirs
-                .iter()
-                .map(|value| String::from_utf8_lossy(value))
-                .collect::<Vec<_>>(),
-            answer.returned,
-            expected.display()
-        ))
+        runs_on_a_runtime_of(install, picked, observer).map_err(|why| {
+            crate::log_warn!(
+                "SDK discovery declines its pick: no build of it was seen to start",
+                picked = picked.display(),
+                reason = why
+            );
+            SdkResolveError::UnsupportedLayout {
+                reason: format!(
+                    "a build of the SDK {} runs on the runtime of the .NET install it was picked \
+                     in, {}, and {why}",
+                    picked.display(),
+                    install.display()
+                ),
+            }
+        })
     }
 
     /// What the host root's hostfxr answers for it and the project
@@ -1304,34 +1318,6 @@ impl HostLauncher {
     }
 }
 
-/// `Ok` where `root`, an `sdk.paths` root discovery picked an SDK in, is the
-/// host root `host`: the same spelling, or, read through `observer`, the
-/// same real path. Otherwise why it is not, or why that cannot be said.
-fn is_the_host_root(root: &Path, host: &Path, observer: &Observer) -> Result<(), String> {
-    use borzoi_msbuild::observed;
-    if root == host {
-        return Ok(());
-    }
-    let real = |path: &Path| {
-        observed::canonicalize(observer, path).map_err(|failure| {
-            format!(
-                "the real path of {} cannot be read: {failure}",
-                path.display()
-            )
-        })
-    };
-    let (real_root, real_host) = (real(root)?, real(host)?);
-    if real_root == real_host {
-        Ok(())
-    } else {
-        Err(format!(
-            "it lies in {}, which `sdk.paths` lists, not in the host's install {}",
-            real_root.display(),
-            real_host.display()
-        ))
-    }
-}
-
 /// The real path of the host root `root`, where the launcher it names,
 /// `root/dotnet`, runs from it; otherwise why it does not, or why that cannot
 /// be said.
@@ -1389,6 +1375,71 @@ fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<PathBuf, Strin
         ));
     }
     Ok(real_root)
+}
+
+/// The shared framework an SDK runs on, as its `dotnet.runtimeconfig.json` and
+/// the install's `shared` directory name it.
+const NETCORE_APP: &str = "Microsoft.NETCore.App";
+
+/// `Ok` where `install`, the .NET install the host takes the runtime of the SDK
+/// `picked` from, holds the very version the SDK names; otherwise why it does
+/// not, or why that cannot be said.
+///
+/// The host reads the version V from the SDK's `dotnet.runtimeconfig.json`,
+/// and runs the SDK on the version among `install/shared/Microsoft.NETCore.App`
+/// that its roll-forward policy chooses from V, passing over one without its
+/// `.deps.json`. No policy leaves it none to choose where V is there. Without
+/// V, whether a newer version is chosen depends on the policy, which the
+/// environment sets, so that is not said. What V's directory holds beside the
+/// `.deps.json` is trusted, as an SDK's is (`borzoi_msbuild::running_sdk_dir`).
+fn runs_on_a_runtime_of(install: &Path, picked: &Path, observer: &Observer) -> Result<(), String> {
+    use borzoi_msbuild::observed::{self, EntryKind};
+    let config = picked.join("dotnet.runtimeconfig.json");
+    let text = observed::read_to_string(observer, &config).map_err(|failure| {
+        format!(
+            "which version it needs cannot be said: {} cannot be read: {failure}",
+            config.display()
+        )
+    })?;
+    let version = named_runtime(&text).ok_or_else(|| {
+        format!(
+            "which version it needs cannot be said: {} does not name one of {NETCORE_APP}",
+            config.display()
+        )
+    })?;
+    let deps = install
+        .join("shared")
+        .join(NETCORE_APP)
+        .join(&version)
+        .join(format!("{NETCORE_APP}.deps.json"));
+    match observed::kind(observer, &deps) {
+        Ok(EntryKind::File) => Ok(()),
+        other => Err(format!(
+            "it needs the version {version}, which is not there: {} is no file that can be read \
+             ({other:?})",
+            deps.display()
+        )),
+    }
+}
+
+/// The version of [`NETCORE_APP`] that `config`, an SDK's
+/// `dotnet.runtimeconfig.json`, says it runs on: where it names that framework
+/// alone, by a version that is a directory's name.
+fn named_runtime(config: &str) -> Option<String> {
+    let config: serde_json::Value = serde_json::from_str(config).ok()?;
+    let options = config.get("runtimeOptions")?;
+    if options.get("frameworks").is_some() || options.get("includedFrameworks").is_some() {
+        return None;
+    }
+    let framework = options.get("framework")?;
+    if framework.get("name")?.as_str()? != NETCORE_APP {
+        return None;
+    }
+    let version = framework.get("version")?.as_str()?;
+    let mut components = Path::new(version).components();
+    let is_a_name = components.next() == Some(Component::Normal(version.as_ref()))
+        && components.next().is_none();
+    is_a_name.then(|| version.to_owned())
 }
 
 /// Lexical normalisation: drop `.`, pop on `..`, preserve everything

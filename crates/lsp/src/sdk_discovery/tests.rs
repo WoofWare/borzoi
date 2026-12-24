@@ -1206,14 +1206,58 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
         "first-match-wins: expected 8.0.401 from alt, got {}",
         paths.props.display()
     );
-    // The pick lies in `alt`, outside the host root, so the cross-check
-    // declines it (#1622).
-    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
-    assert!(
-        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
-            if reason.contains("outside the .NET host's install")),
-        "{resolved:?}"
+    // The host runs a pick in `alt` on `alt`'s own runtime (#1295), so the
+    // cross-check declines it until `alt` holds the one the SDK names, and
+    // then commits it (#1664).
+    let sdk = alt.join("sdk").join("8.0.401");
+    let declines = |why: &str| {
+        let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+        assert!(
+            matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+                if reason.contains("runs on the runtime") && reason.contains(why)),
+            "{why}: {resolved:?}"
+        );
+    };
+    declines("dotnet.runtimeconfig.json");
+    borzoi_msbuild::test_support::name_sdk_runtime(&sdk, "8.0.8");
+    declines("8.0.8");
+    borzoi_msbuild::test_support::install_runtime(&alt, "8.0.8");
+    let confirmed = single_root(
+        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+            .expect("the host runs alt's SDK"),
     );
+    assert_eq!(confirmed, paths);
+}
+
+/// The runtime a `dotnet.runtimeconfig.json` names: the one framework, where
+/// it is `Microsoft.NETCore.App` at a version that is one directory's name,
+/// and none for any other shape.
+#[test]
+fn a_runtime_configuration_names_one_runtime_or_none() {
+    let of = |options: &str| named_runtime(&format!(r#"{{ "runtimeOptions": {options} }}"#));
+    let framework = |name: &str, version: &str| {
+        format!(r#""framework": {{ "name": "{name}", "version": "{version}" }}"#)
+    };
+    let named = framework(NETCORE_APP, "11.0.0-rc.1.26425.128");
+    assert_eq!(
+        of(&format!(r#"{{ "tfm": "net11.0", {named} }}"#)).as_deref(),
+        Some("11.0.0-rc.1.26425.128")
+    );
+    let mut none = vec![
+        "{}".to_owned(),
+        r#"{ "framework": { "name": "Microsoft.NETCore.App" } }"#.to_owned(),
+        format!("{{ {} }}", framework("Microsoft.AspNetCore.App", "8.0.8")),
+        format!(r#"{{ {named}, "frameworks": [] }}"#),
+        format!(r#"{{ {named}, "includedFrameworks": [] }}"#),
+    ];
+    // A version that would lead elsewhere than a directory of its own name.
+    for version in ["", ".", "..", "/8.0.8", "8.0.8/", "8.0.8/../8.0.8"] {
+        none.push(format!("{{ {} }}", framework(NETCORE_APP, version)));
+    }
+    for options in none {
+        assert_eq!(of(&options), None, "{options}");
+    }
+    assert_eq!(named_runtime("{"), None);
 }
 
 #[test]

@@ -395,6 +395,43 @@ pub fn install_host_sdk_of(sdk_root: &std::path::Path) {
     install_host_sdk_dir(version_dir);
 }
 
+/// Have the SDK at `version_dir` name `runtime` as the .NET runtime it runs
+/// on, as every SDK does in its `dotnet.runtimeconfig.json`.
+pub fn name_sdk_runtime(version_dir: &std::path::Path, runtime: &str) {
+    std::fs::write(
+        version_dir.join("dotnet.runtimeconfig.json"),
+        format!(
+            r#"{{"runtimeOptions":{{"framework":{{"name":"Microsoft.NETCore.App","version":"{runtime}"}}}}}}"#
+        ),
+    )
+    .expect("write the SDK's runtime configuration");
+}
+
+/// Make `dotnet_root` hold the .NET runtime `runtime`, as far as the host's
+/// choice of one goes: the version directory, and the `.deps.json` without
+/// which the host passes it over. Nothing runs on it.
+pub fn install_runtime(dotnet_root: &std::path::Path, runtime: &str) {
+    let dir = dotnet_root
+        .join("shared/Microsoft.NETCore.App")
+        .join(runtime);
+    std::fs::create_dir_all(&dir).expect("create the runtime's directory");
+    std::fs::write(dir.join("Microsoft.NETCore.App.deps.json"), "{}")
+        .expect("write the runtime's deps.json");
+}
+
+/// Have the SDK at `version_dir` (`{dotnet_root}/sdk/{version}`) name a
+/// runtime ([`name_sdk_runtime`]) that `dotnet_root` holds
+/// ([`install_runtime`]).
+pub fn give_sdk_a_runtime(version_dir: &std::path::Path) {
+    const RUNTIME: &str = "10.0.5";
+    name_sdk_runtime(version_dir, RUNTIME);
+    let dotnet_root = version_dir
+        .ancestors()
+        .nth(2)
+        .expect("an SDK version directory lies in a dotnet root's `sdk`");
+    install_runtime(dotnet_root, RUNTIME);
+}
+
 /// [`crate::fsc::compiled_assembly_name`] with the SDK whose version directory
 /// is `sdk`, and every workload manifest it loads, counted as graded, whether
 /// or not they are on [`crate::fsc::verified_sdks`] and

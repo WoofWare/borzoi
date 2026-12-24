@@ -16,9 +16,9 @@
 //! only an SDK version the pin does not admit, or no SDK at all.
 //!
 //! The first root is the host root, `$DOTNET_ROOT`, with a launcher and
-//! hostfxr of its own, and the real build is started with its launcher:
-//! discovery commits only a pick in the host root (#1622), so a case whose
-//! pick lies in the second root declines.
+//! hostfxr of its own, and the real build is started with its launcher. A
+//! pick in the second root is committed too, as that launcher runs it (#1664),
+//! where the second root holds the runtime the host runs it on.
 #![cfg(unix)]
 
 use std::os::unix::fs::symlink;
@@ -50,6 +50,9 @@ enum Root {
     WithName,
     /// The install, without `Contoso.Sdk`.
     WithoutName,
+    /// [`Self::WithName`] without the install's `shared`, so with no .NET
+    /// runtime.
+    WithNameNoRuntime,
     /// Only an SDK version below the pin (which cannot run).
     BelowThePin,
     /// No `sdk` directory.
@@ -79,11 +82,12 @@ fn write_root(real: &Path, at: &Path, what: Root, label: &str) {
             borzoi_msbuild::test_support::install_host_sdk_dir(&at.join("sdk").join("1.0.100"));
             return;
         }
-        Root::WithName | Root::WithoutName => {}
+        Root::WithName | Root::WithoutName | Root::WithNameNoRuntime => {}
     }
     for entry in host_fs::read_dir(real).unwrap() {
         let entry = entry.unwrap();
-        if entry.file_name() != "sdk" {
+        let left_out = entry.file_name() == "shared" && matches!(what, Root::WithNameNoRuntime);
+        if entry.file_name() != "sdk" && !left_out {
             symlink(entry.path(), at.join(entry.file_name())).unwrap();
         }
     }
@@ -103,7 +107,7 @@ fn write_root(real: &Path, at: &Path, what: Root, label: &str) {
         let sdk = sdk.unwrap();
         symlink(sdk.path(), ours.join("Sdks").join(sdk.file_name())).unwrap();
     }
-    if matches!(what, Root::WithName) {
+    if matches!(what, Root::WithName | Root::WithNameNoRuntime) {
         let dir = ours.join("Sdks").join(SDK).join("Sdk");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -148,18 +152,20 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
     std::fs::create_dir_all(&nuget).unwrap();
     // Each case's roots, and whether discovery commits there. The first root
     // is the host root, so discovery names the host root whose hostfxr
-    // confirms the pick (#1455), and commits where the pick lies in it; a
-    // pick in the second root lies outside it and declines (#1622). Without
-    // `$host$` every case would decline (#1509), and the comparison below
-    // would pass vacuously.
+    // confirms the pick (#1455), in whichever root it lies. Without `$host$`
+    // every case would decline (#1509), and the comparison below would pass
+    // vacuously.
     let cases = [
         // #912: the first root runs an SDK without the name.
         (Root::WithoutName, Root::WithName, Verdict::Commits),
         (Root::WithName, Root::WithoutName, Verdict::Commits),
         (Root::WithName, Root::WithName, Verdict::Commits),
-        (Root::Empty, Root::WithName, Verdict::Declines),
-        (Root::BelowThePin, Root::WithName, Verdict::Declines),
-        (Root::BelowThePin, Root::WithoutName, Verdict::Declines),
+        (Root::Empty, Root::WithName, Verdict::Commits),
+        (Root::BelowThePin, Root::WithName, Verdict::Commits),
+        (Root::BelowThePin, Root::WithoutName, Verdict::Commits),
+        // The host runs the second root's SDK on the second root's runtime,
+        // and it has none.
+        (Root::Empty, Root::WithNameNoRuntime, Verdict::Declines),
     ];
     let mut failures = Vec::new();
     for (index, (first, second, verdict)) in cases.iter().enumerate() {
@@ -176,6 +182,7 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
                 common::hostfxr::own_launcher(&host.join("dotnet"));
             }
             Root::BelowThePin | Root::Empty => common::hostfxr::host(&host),
+            Root::WithNameNoRuntime => unreachable!("no case's host root lacks a runtime"),
         }
         let dotnet = host.join("dotnet");
         let project_dir = case.join("project");
@@ -211,12 +218,12 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
             Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {
                 Some(None)
             }
-            // A decline makes no claim. The cases pinned to decline do so
-            // because the pick lies outside the host root.
+            // A decline makes no claim. The case pinned to decline does so
+            // for want of a runtime.
             other => {
                 println!("{first:?}, {second:?}: we decline: {other:?}");
                 if !matches!(&other, Err(SdkResolveError::UnsupportedLayout { reason })
-                    if reason.contains("outside the .NET host's install"))
+                    if reason.contains("runs on the runtime"))
                 {
                     failures.push(format!(
                         "{first:?}, {second:?}: declines for another reason: {other:?}"
@@ -232,6 +239,11 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
         }
         let theirs = built(&dotnet, &project);
         println!("{first:?}, {second:?}: ours {ours:?}, MSBuild {theirs:?}");
+        if matches!(second, Root::WithNameNoRuntime) && theirs.is_some() {
+            failures.push(format!(
+                "{first:?}, {second:?}: a build runs, and picks {theirs:?}"
+            ));
+        }
         if let Some(ours) = ours
             && ours != theirs
         {
