@@ -1,4 +1,4 @@
-//! End-to-end check of the on-disk projection cache's `get`/`put` against a
+//! End-to-end check of the on-disk projection cache against a
 //! **real, complex assembly**: the projected `Entity` tree must survive a
 //! serialize→deserialize round-trip equal to a fresh projection, and a warm
 //! read must be faster than the cold parse+project.
@@ -17,8 +17,9 @@
 
 use std::time::Instant;
 
-use borzoi::assembly_cache::AssemblyCache;
-use borzoi_assembly::{Ecma335Assembly, EcmaView};
+use borzoi::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
+use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity};
+use borzoi_msbuild::observed::Observer;
 
 #[test]
 #[ignore = "times a cache read against a parse; run with --ignored --nocapture"]
@@ -42,13 +43,27 @@ fn projection_survives_cache_round_trip_and_warm_is_faster() {
     let cache = AssemblyCache::at(tmp.path().to_path_buf());
 
     // Miss, then populate.
-    assert!(cache.get(&dll).is_none(), "fresh cache should miss");
-    cache.put(&dll, &fresh, 0);
+    let stamp = borzoi_msbuild::observed::stat(&Observer::new(), &dll).unwrap();
+    let settled = SettledStamp::of(&stamp).expect("precondition: the DLL has settled");
+    let missed = cache.get_or_populate(&dll, settled, || {
+        Some(ComputedFrom {
+            value: fresh.clone(),
+            stamp,
+            digest: 0,
+        })
+    });
+    assert!(
+        matches!(missed, Some(Served::Computed(_))),
+        "fresh cache should miss"
+    );
 
     // Warm: the hit must equal a fresh projection exactly (serde round-trip), and
     // be faster than the cold recompute.
     let t = Instant::now();
-    let hit = cache.get(&dll).expect("warm cache should hit");
+    let hit = cache
+        .get_or_populate::<Vec<Entity>>(&dll, settled, || None)
+        .expect("warm cache should hit")
+        .value();
     let warm_ms = t.elapsed().as_secs_f64() * 1e3;
 
     assert_eq!(hit, fresh, "cached projection differs from a fresh one");

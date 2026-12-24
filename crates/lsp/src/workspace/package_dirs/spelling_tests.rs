@@ -238,9 +238,9 @@ fn a_read_through_a_handle_is_the_read_of_the_path_as_spelt() {
                 let through = reader.read(&dll, &observer);
                 let through = through.map(|read| (read, observer.finish().0));
                 let observer = Observer::new();
-                let by_path = msbuild_observed::read_stamped_digest(&observer, &dll).ok();
+                let by_path = msbuild_observed::read_stamped_whole(&observer, &dll).ok();
                 let recorded = observer.finish().0;
-                let by_path = by_path.map(|read| (read, recorded.clone()));
+                let by_path = by_path.map(|read| ((read.bytes, read.digest), recorded.clone()));
 
                 // What an env that read it so trusts, and what the marker rule
                 // makes of the same read.

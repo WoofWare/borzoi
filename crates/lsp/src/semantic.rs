@@ -31,7 +31,7 @@ use borzoi_sema::{
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::{AssemblyCache, Served};
+use crate::assembly_cache::{AssemblyCache, ComputedFrom, Served, SettledStamp};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
     resolve_assemblies_for_tfm, resolve_assemblies_root_only, resolve_transitive_project_tfms,
@@ -854,8 +854,8 @@ impl SemanticState {
     /// recorded is not touched: what it read is confirmed before it is
     /// served again, and an event naming a DLL whose stamp it read drops it
     /// already ([`Self::hint_assembly_paths`]). The on-disk [`AssemblyCache`]
-    /// needs no invalidation — its entries are `(size, mtime)`-validated per
-    /// DLL.
+    /// needs no invalidation — each entry serves only a DLL with the whole
+    /// stamp it was read under.
     pub fn invalidate_assembly_state(&mut self) {
         let unrecorded: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
@@ -5090,7 +5090,7 @@ fn enumerate_dll_type_defs_cached(
             installed_dll_type_defs(cache, path, observer)
         }
         DllCache::Installed { .. } | DllCache::Unused => {
-            enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection)
+            enumerate_dll_type_defs(path, observer).map(|computed| computed.value)
         }
     }
 }
@@ -5100,9 +5100,7 @@ fn enumerate_dll_type_defs_cached(
 /// read+parse+project); a miss computes it and (best-effort) stores the
 /// result for the next warm start. A disabled cache always misses and never
 /// writes. The cached value is identical to a fresh computation, so the env
-/// is byte-identical either way. [`AssemblyCache::get_or_populate`]
-/// brackets the read+parse with a `stat` so a DLL overwritten mid-compute is
-/// never persisted with mismatched metadata.
+/// is byte-identical either way.
 ///
 /// Only a *projection* is cached, so a cache hit is always a success and the
 /// [`SkipCause`] is only ever produced by a live computation.
@@ -5117,19 +5115,22 @@ fn installed_dll_type_defs(
     // moves the stamp recorded. It is recorded as that read, with the digest
     // the entry kept. A miss reads the DLL, and records its own stamp and
     // digest; the stamp taken here was a `stat` all the same.
-    let stamp = match msbuild_observed::stat(observer, path) {
-        Ok(stamp) if !stamp.racy => stamp,
-        // A racy stamp speaks for the DLL only when it was taken, so the
-        // cache's check, by size and modification time, cannot rest on it:
-        // read the DLL.
-        _ => return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection),
+    //
+    // A racy stamp speaks for the DLL only when it was taken, so the cache is
+    // not asked under one: the DLL is read.
+    let stamp = msbuild_observed::stat(observer, path).ok();
+    let Some((stamp, settled)) = stamp.and_then(|stamp| Some((stamp, SettledStamp::of(&stamp)?)))
+    else {
+        return enumerate_dll_type_defs(path, observer).map(|computed| computed.value);
     };
     let mut cause = None;
-    let served = cache.get_or_populate(path, || match enumerate_dll_type_defs(path, observer) {
-        Ok(computed) => Some(computed),
-        Err(why) => {
-            cause = Some(why);
-            None
+    let served = cache.get_or_populate(path, settled, || {
+        match enumerate_dll_type_defs(path, observer) {
+            Ok(computed) => Some(computed),
+            Err(why) => {
+                cause = Some(why);
+                None
+            }
         }
     });
     match served {
@@ -5145,20 +5146,23 @@ fn installed_dll_type_defs(
 }
 
 /// Read, parse, and enumerate the type definitions of one referenced DLL
-/// ([`read_dll`], which records the read, and [`project_dll`]), with the
-/// digest of the bytes read.
+/// ([`read_dll`], which records the read, and [`project_dll`]), with the read
+/// they come from.
 fn enumerate_dll_type_defs(
     path: &Path,
     observer: &Observer,
-) -> Result<(ReferencedAssemblyProjection, u128), SkipCause> {
-    let (bytes, digest) = read_dll(path, observer)?;
-    Ok((project_dll(path, &bytes)?, digest))
+) -> Result<ComputedFrom<ReferencedAssemblyProjection>, SkipCause> {
+    let read = read_dll(path, observer)?;
+    Ok(ComputedFrom {
+        value: project_dll(path, &read.bytes)?,
+        stamp: read.stamp,
+        digest: read.digest,
+    })
 }
 
-/// The bytes of the DLL at `path`, and their digest, read through
-/// `observer`, which records the read.
-fn read_dll(path: &Path, observer: &Observer) -> Result<(Vec<u8>, u128), SkipCause> {
-    msbuild_observed::read_stamped_digest(observer, path).map_err(|err| {
+/// The DLL at `path`, read whole through `observer`, which records the read.
+fn read_dll(path: &Path, observer: &Observer) -> Result<msbuild_observed::WholeRead, SkipCause> {
+    msbuild_observed::read_stamped_whole(observer, path).map_err(|err| {
         tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
         SkipCause::UnknownIdentity
     })
@@ -10388,10 +10392,9 @@ mod tests {
     /// The assembly cache serves installed DLLs only. An installed DLL's
     /// warm hit opens nothing. A DLL not installed is read, parsed and
     /// projected with the cache neither asked nor written: rewritten with
-    /// other bytes of the same size, its modification time put back (as an
-    /// extraction that keeps an archive's times does), and read once its
-    /// stamp has settled, it is projected afresh, though the cache holds an
-    /// entry its stamp still matches.
+    /// other bytes and read once its stamp has settled, it is projected
+    /// afresh, though the cache holds an entry of its earlier bytes under the
+    /// stamp it has now (planted, since a rewrite moves the stamp).
     #[test]
     fn the_assembly_cache_serves_installed_dlls_only() {
         let Some(installed) = std::env::var_os("DOTNET_ROOT").map(PathBuf::from) else {
@@ -10452,9 +10455,8 @@ mod tests {
             0,
             "an installed DLL's warm hit opened it"
         );
-        let cached = entries();
         assert_eq!(
-            cached.len(),
+            entries().len(),
             1,
             "precondition: the cold build wrote one entry"
         );
@@ -10467,34 +10469,34 @@ mod tests {
             + 1;
         let mut renamed = bytes.clone();
         renamed[at] = b'J';
-        let mtime = crate::observed::host_fs::metadata(&dll)
-            .unwrap()
-            .modified()
-            .unwrap();
         fs::write(&dll, &renamed).unwrap();
-        crate::observed::host_fs::open_with(fs::File::options().write(true), &dll)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
         settle();
-        let meta = crate::observed::host_fs::metadata(&dll).unwrap();
-        assert_eq!(
-            (meta.len(), meta.modified().unwrap()),
-            (bytes.len() as u64, mtime),
-            "precondition: the rewrite kept the size and modification time"
-        );
-        let (fresh, digest) = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
+        let ComputedFrom {
+            value: fresh,
+            stamp,
+            digest,
+        } = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
         assert_ne!(
             names(&fresh),
             names(&cold),
             "precondition: the rewrite changed the projection"
         );
-        // The entry still matches the DLL's stamp: asked as installed, the
-        // cache serves the projection of the bytes it was written from.
+        // Asked as installed, the cache serves the planted entry.
+        let cold_names = names(&cold);
+        let settled = SettledStamp::of(&stamp).expect("precondition: the DLL has settled");
+        cache.get_or_populate(&dll, settled, || {
+            Some(ComputedFrom {
+                value: cold,
+                stamp,
+                digest: 0,
+            })
+        });
+        let cached = entries();
+        assert_eq!(cached.len(), 1, "precondition: one entry, planted");
         let stale = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
         assert_eq!(
             names(&stale),
-            names(&cold),
+            cold_names,
             "precondition: the cache holds an entry the rewritten DLL's stamp matches"
         );
 
@@ -10524,6 +10526,129 @@ mod tests {
             [borzoi_msbuild::observed::StampedRead::Bytes(digest)],
             "the read records the bytes now there"
         );
+    }
+
+    /// A DLL whose stamp is racy is read, though the cache holds an entry under
+    /// that very stamp (planted: none is stored under a racy one). A rewrite
+    /// could have left the stamp as it is.
+    #[test]
+    fn a_dll_with_a_racy_stamp_is_not_served_from_the_assembly_cache() {
+        let tmp = TempDir::new().unwrap();
+        let cache = AssemblyCache::at(tmp.path().join("cache"));
+        let dll = tmp.path().join("Junk.dll");
+        fs::write(&dll, b"no assembly").unwrap();
+        // Ahead of the clock, so racy for as long as the test runs.
+        crate::observed::host_fs::open_with(fs::File::options().write(true), &dll)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+            .unwrap();
+        let stamp = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
+        assert!(stamp.racy, "precondition");
+        let as_settled = msbuild_observed::FileStamp {
+            racy: false,
+            ..stamp
+        };
+        let planted = || {
+            Some(ComputedFrom {
+                value: project_dll(&dll, &commit_marker_tests::system_runtime()).unwrap(),
+                stamp: as_settled,
+                digest: 0,
+            })
+        };
+        let asked = SettledStamp::of(&as_settled).unwrap();
+        cache.get_or_populate(&dll, asked, planted);
+        assert!(
+            matches!(
+                cache.get_or_populate(&dll, asked, planted),
+                Some(Served::Cached { .. })
+            ),
+            "precondition: the entry is there"
+        );
+        let installed = HashSet::from([dll.clone()]);
+        let through = DllCache::Installed {
+            cache: &cache,
+            installed: &installed,
+        };
+        let observer = Observer::new();
+        assert!(
+            enumerate_dll_type_defs_cached(through, &dll, &observer).is_err(),
+            "the DLL is no assembly, and the entry is of one"
+        );
+        assert_eq!(observer.finish().1.opens, 1);
+    }
+
+    /// An entry serves only the file it was read from: not another put at the
+    /// DLL's path, nor the same one rewritten, though the size and the
+    /// modification time are the entry's (an archive gives its files their
+    /// times, and a rewrite can put one back).
+    #[test]
+    fn an_assembly_cache_entry_does_not_outlive_its_file() {
+        let bytes = commit_marker_tests::system_runtime();
+        let at = bytes
+            .windows(13)
+            .position(|window| window == b"\0IDisposable\0")
+            .expect("System.Runtime names IDisposable")
+            + 1;
+        let named = |letter: u8| {
+            let mut bytes = bytes.clone();
+            bytes[at] = letter;
+            bytes
+        };
+        let tmp = TempDir::new().unwrap();
+        let cache = AssemblyCache::at(tmp.path().join("cache"));
+        let dlls =
+            ["rewritten", "replaced"].map(|name| tmp.path().join(name).with_extension("dll"));
+        let installed = HashSet::from(dlls.clone());
+        let mtime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let write = |path: &Path, letter: u8| {
+            fs::write(path, named(letter)).unwrap();
+            crate::observed::host_fs::open_with(fs::File::options().write(true), path)
+                .unwrap()
+                .set_modified(mtime)
+                .unwrap();
+        };
+        let settle = || {
+            std::thread::sleep(
+                borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+            );
+        };
+        // The letter the DLL's projection names, and how many files were opened.
+        let served = |dll: &Path| {
+            let observer = Observer::new();
+            let through = DllCache::Installed {
+                cache: &cache,
+                installed: &installed,
+            };
+            let projection = enumerate_dll_type_defs_cached(through, dll, &observer).unwrap();
+            let projection = format!("{:?}", projection.entities);
+            let letters =
+                ['I', 'J'].map(|letter| projection.contains(&format!("\"{letter}Disposable\"")));
+            (letters, observer.finish().1.opens)
+        };
+
+        for dll in &dlls {
+            write(dll, b'I');
+        }
+        settle();
+        for dll in &dlls {
+            assert_eq!(served(dll), ([true, false], 1), "a miss");
+            assert_eq!(served(dll), ([true, false], 0), "a hit");
+        }
+        write(&dlls[0], b'J');
+        let other = tmp.path().join("other");
+        write(&other, b'J');
+        fs::rename(&other, &dlls[1]).unwrap();
+        settle();
+        for dll in &dlls {
+            let meta = crate::observed::host_fs::metadata(dll).unwrap();
+            assert_eq!(
+                (meta.len(), meta.modified().unwrap()),
+                (bytes.len() as u64, mtime),
+                "precondition: the size and modification time are the entry's"
+            );
+            assert_eq!(served(dll), ([false, true], 1), "{}", dll.display());
+            assert_eq!(served(dll), ([false, true], 0), "a hit; {}", dll.display());
+        }
     }
 
     /// Go-to-definition reads an assembly handle through the env of the fold
