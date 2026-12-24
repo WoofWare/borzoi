@@ -20,7 +20,6 @@
 //! reads are trusted by one look at the commit marker, after them (#1800). Each
 //! such cell is named in a manifest.
 
-use crate::observed::Unobserved;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -998,10 +997,10 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
         if generation {
             workspace.begin_generation(now());
         }
-        let began = workspace.reads_begin();
+        let observer = workspace.reads_begin();
         let installed = workspace.installed_dlls(&project, Some(&dotnet), folders, &dlls);
-        let packages = workspace.package_dirs(&project, Some(&dotnet), folders, &dlls, began);
-        let observer = Unobserved::Harness.msbuild_observer();
+        let packages =
+            workspace.package_dirs(&project, Some(&dotnet), folders, &dlls, observer.began());
         let (.., through) = super::build_env_through(
             dlls.iter().map(PathBuf::as_path),
             super::DllCache::Unused,
@@ -1009,13 +1008,12 @@ fn a_packs_contents_are_trusted_as_the_resolutions_reads_are() {
             &observer,
         );
         let reads = observer.finish().0;
-        let by_resolution = workspace.env_checks(&project, Some(&dotnet), folders, &reads, began);
+        let by_resolution = workspace.env_checks(&project, Some(&dotnet), folders, &reads);
         let contents = workspace.contents_checks(
             &project,
             Some(&dotnet),
             folders,
             &reads,
-            began,
             &installed,
             &packages,
             &through,

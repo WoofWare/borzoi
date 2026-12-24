@@ -471,11 +471,19 @@ impl Unobserved {
         path.as_ref().is_dir()
     }
 
-    /// An observer for a `borzoi-msbuild` function called outside an
-    /// evaluation, such as SDK discovery's `global.json` walk: the function
-    /// records into it, and nothing reads what it recorded.
+    /// An observer for a `borzoi-msbuild` function whose reads no check will
+    /// confirm: the function records into it, and its read set, being
+    /// undated, can be made into no check ([`crate::dated_reads`]).
     pub fn msbuild_observer(self) -> borzoi_msbuild::observed::Observer {
         borzoi_msbuild::observed::Observer::new()
+    }
+
+    /// [`Self::msbuild_observer`], for a function that joins read sets, which
+    /// it does by their dates: dated by a checker of its own, so a workspace
+    /// makes no check of what it reads.
+    pub fn dated_observer(self) -> crate::dated_reads::DatedObserver {
+        let checker = crate::read_checks::ReadChecks::<HostDisk>::default();
+        crate::dated_reads::ReadsBegan::now(&checker).observer()
     }
 
     /// Run `cmd` to completion under `deadline` ([`borzoi_spawn::BoundedCommand`]):

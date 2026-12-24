@@ -459,7 +459,7 @@ fn same_named_references_agree_with_fcs_given_the_raw_list() {
     let files = project_files(&written);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let cache = AssemblyCache::disabled();
-    let observer = Unobserved::Harness.msbuild_observer();
+    let observer = Unobserved::Harness.dated_observer();
     let build = |refs: &[PathBuf]| {
         let installed: std::collections::HashSet<PathBuf> = refs.iter().cloned().collect();
         build_env_from_dll_paths(
