@@ -144,3 +144,19 @@ fn diff_filtered_done_aligned_then_in() {
 fn diff_filtered_do_bang() {
     assert_filtered_streams_match("let f = async { do! x }\n");
 }
+
+/// `while!` pushes `CtxtWhile` exactly as `while` does (FCS's
+/// `(WHILE | WHILE_BANG)` arm, LexFilter.fs:2534), so a `do` body undented
+/// left of the `while!` gets the FS0058 the `while` limit imposes, and the
+/// `while!` context closes where a `while` one would.
+#[test]
+fn diff_filtered_while_bang_undented_body() {
+    assert_filtered_streams_match("let f () = async {\n    while! c do\n  ()\n    return 1 }\n");
+}
+
+/// The same source with `while ` in place of `while!`, the control the
+/// `while!` case must agree with.
+#[test]
+fn diff_filtered_while_undented_body_in_ce() {
+    assert_filtered_streams_match("let f () = async {\n    while c do\n  ()\n    return 1 }\n");
+}

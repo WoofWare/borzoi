@@ -72,6 +72,29 @@ exists.
   (`LexFilter.fs:1577-1636`) are not modelled — they map to
   `FSharpTokenKind.None` and are filtered from the diffed stream anyway.
   (`7282b20`, `de65b90`)
+- **`>]` does not reset a sequence block to its first item** — FCS's
+  `CtxtSeqBlock(NotFirstInSeqBlock, …)` arm for `GREATER_RBRACK`
+  (`LexFilter.fs:1881`) replaces the head with `FirstInSeqBlock`, so the
+  token after an attribute list's `>]` gets no `OBLOCKSEP`. We have no such
+  arm. It matters only when `>]` starts its own line at the block's column
+  (`[<\n  A\n>]\nlet x = 1\n`): we emit an `OBLOCKSEP` before `>]` and
+  another before `let`, FCS neither. The parser absorbs both, so no tree or
+  verdict changes. After `[<A>]` on one line the head context is the
+  attribute's `Vanilla`, FCS's arm does not fire, and both emit the
+  `OBLOCKSEP`. (#114)
+- **Mid-line `#if`, `#elif`, `#else` and `#endif` in active code** — our
+  directive recogniser fires only at the start of a line. FCS's lexer also
+  matches these after other tokens on the line, reports the directive's
+  "must appear as the first non-whitespace character on a line" error
+  (FS1163 for `#if`; `shouldStartLine`, `lex.fsl`) and still processes the
+  directive, so a mid-line `#else` starts skipping where we lex a `#` token.
+  Such input is malformed on both sides, so only its recovery differs. (#114)
+- **`BAR_JUST_BEFORE_NULL` is not relabelled** — from F# 9
+  (`NullnessChecking`) FCS turns a `|` followed by `null` into
+  `BAR_JUST_BEFORE_NULL` (`LexFilter.fs:2626`) for its grammar's
+  nullness-union types. We pass the `|` through as `BAR` and the parser tests
+  the `| null` adjacency itself. No tree or verdict depends on the token's
+  name. (#114)
 
 ## Parser
 
