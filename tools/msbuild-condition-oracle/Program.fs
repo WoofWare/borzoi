@@ -129,6 +129,14 @@
 ///     and reads back every target that started, in order, and the properties
 ///     and items the build leaves. A₁.3c's executor is held to it.
 ///
+///   {"op":"buildProject","path":s,"targets":[..]}
+///     -> {"succeeded":b}
+///     Builds `targets` of the project file at `path` in-process, as the
+///     command line does: by path, so that an `<MSBuild>` task of the project's
+///     that names it again joins the same build of it. (`runTargets` builds an
+///     evaluation of its own, which such a task does not find.) What the build
+///     does is for the project to write down.
+///
 ///   {"op":"targetItems","path":s,"target":s,"itemType":s,"globals":{..}?}
 ///     -> {"ok":true,"succeeded":b,"errors":[..],"items":[fullPath, ..]}
 ///      | {"ok":false}                           // MSBuild rejects the project
@@ -1567,6 +1575,31 @@ let private runTargets
     with :? InvalidProjectFileException ->
         None
 
+let private respondBuildProject (root: JsonElement) : string =
+    use collection = new ProjectCollection()
+
+    let parameters =
+        BuildParameters(collection, EnableNodeReuse = false, MaxNodeCount = 1)
+
+    let targets =
+        root.GetProperty("targets").EnumerateArray()
+        |> Seq.map (fun e -> e.GetString())
+        |> Array.ofSeq
+
+    let request =
+        BuildRequestData(
+            root.GetProperty("path").GetString(),
+            Collections.Generic.Dictionary<string, string>(),
+            null,
+            targets,
+            null
+        )
+
+    let result = BuildManager.DefaultBuildManager.Build(parameters, request)
+
+    JsonSerializer.Serialize
+        {| succeeded = (result.OverallResult = BuildResultCode.Success) |}
+
 let private respondRunTargets (root: JsonElement) : string =
     let names (field: string) =
         root.GetProperty(field).EnumerateArray() |> Seq.map (fun e -> e.GetString()) |> List.ofSeq
@@ -1934,6 +1967,7 @@ let main argv =
                     | "evaluated" -> respondEvaluated root
                     | "targetItems" -> respondTargetItems root
                     | "runTargets" -> respondRunTargets root
+                    | "buildProject" -> respondBuildProject root
                     | "globalName" -> respondGlobalName root
                     | "reservedNames" -> respondReservedNames ()
                     | "bench" -> respondBench root

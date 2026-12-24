@@ -1015,6 +1015,9 @@ pub struct ForeignDefinitions {
     /// The subset of [`Self::properties`] written inside a `<Target>`, which
     /// the build runs after evaluation.
     pub build_time_properties: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// What [`Self::build_time_list`] answers, by name, blanks at its ends
+    /// aside.
+    build_time_lists: BTreeMap<String, Option<BTreeSet<String>>>,
     /// `<Target Name="…">` definitions.
     pub targets: BTreeMap<String, BTreeSet<PathBuf>>,
     /// `<UsingTask TaskName="…">` registrations, possibly namespace-qualified.
@@ -1211,6 +1214,24 @@ const ITEM_MODIFIERS: &[&str] = &[
     "MatchOnMetadataOptions",
 ];
 
+/// The names a property's element `node`, named `tag`, adds to the list the
+/// property holds: its text, where that is one run of text and a literal list
+/// but for the property itself.
+fn own_list(node: roxmltree::Node<'_, '_>, tag: &str) -> Option<Vec<String>> {
+    let mut children = node.children();
+    let text = match (children.next(), children.next()) {
+        (None, _) => return Some(Vec::new()),
+        (Some(text), None) => document::text(text)?,
+        _ => return None,
+    };
+    let own = format!("$({tag})");
+    let added: Vec<&str> = text
+        .split(';')
+        .filter(|entry| !entry.trim_ascii().eq_ignore_ascii_case(&own))
+        .collect();
+    evaluator::target_order::literal_list(&added.join(";"))
+}
+
 /// What MSBuild reads an element's children as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Within {
@@ -1270,6 +1291,21 @@ impl ForeignDefinitions {
         self.build_time_properties
             .keys()
             .any(|key| key.trim().eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// What targets outside the SDK add to property `name` (lowercase), read as
+    /// a list of targets: `None` where none of them spells the property out, and
+    /// `Some(None)` where one of them gives it anything but a literal list, with
+    /// or without the property itself (`Mine;$(BuildDependsOn)`).
+    pub(crate) fn build_time_list(&self, name: &str) -> Option<Option<&BTreeSet<String>>> {
+        self.build_time_lists.get(name).map(Option::as_ref)
+    }
+
+    /// The name of a property that a document outside the SDK writes from a
+    /// target and that holds an escape (`%50`), which MSBuild decodes.
+    pub(crate) fn escaped_build_time_property(&self) -> Option<String> {
+        let escaped = |name: &&String| name.split('%').skip(1).any(|rest| !rest.starts_with('('));
+        self.build_time_properties.keys().find(escaped).cloned()
     }
 
     /// Whether a document outside the SDK defines an item of type `name`,
@@ -1487,6 +1523,19 @@ impl ForeignDefinitions {
         record(&mut self.properties, property);
         if in_target {
             record(&mut self.build_time_properties, property);
+            if let Some(name) = property {
+                let list = (within == Within::PropertyGroup)
+                    .then(|| own_list(node, tag))
+                    .flatten();
+                let known = self
+                    .build_time_lists
+                    .entry(name.trim().to_ascii_lowercase())
+                    .or_insert_with(|| Some(BTreeSet::new()));
+                match (known.as_mut(), list) {
+                    (Some(known), Some(list)) => known.extend(list),
+                    _ => *known = None,
+                }
+            }
         }
     }
 }

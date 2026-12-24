@@ -99,7 +99,7 @@ pub(crate) mod property_reads;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod reads;
 mod rejection;
-mod target_order;
+pub(crate) mod target_order;
 mod untaken;
 use framework_defines::FrameworkDefines;
 use item_pass::{
@@ -1232,6 +1232,8 @@ struct State<'r> {
     /// imports from outside the install. Writes made here are checked into
     /// [`Self::foreign_write_failures`].
     in_foreign_document: bool,
+    /// Whether the walk is in a file of the entry .NET SDK's version directory.
+    in_entry_sdk: bool,
     /// Surfaced on [`ParsedProject::foreign_write_failures`].
     foreign_write_failures: std::collections::BTreeMap<String, Option<String>>,
     /// Surfaced on [`ParsedProject::workload_manifests_outside_install`].
@@ -1830,6 +1832,7 @@ impl<'r> State<'r> {
             compile_context: false,
             in_sdk_subtree: false,
             in_foreign_document: true,
+            in_entry_sdk: false,
             foreign_write_failures: std::collections::BTreeMap::new(),
             workload_manifests_outside_install: BTreeSet::new(),
             imported_sdk_files: BTreeSet::new(),
@@ -2345,6 +2348,7 @@ impl<'r> State<'r> {
             compile_context: _,
             in_sdk_subtree: _,
             in_foreign_document: _,
+            in_entry_sdk: _,
             foreign_write_failures,
             workload_manifests_outside_install,
             imported_sdk_files,
@@ -4304,7 +4308,7 @@ fn walk_top_level(node: Node<'_, '_>, current_file_dir: &Path, state: &mut State
             if node.tag_name().name() == "Target" {
                 let name = attribute(node, "Name").unwrap_or_default();
                 state.define_targets.record(&name, node);
-                state.target_order.record(&name, node);
+                state.target_order.record(&name, node, !state.in_entry_sdk);
                 #[cfg(any(test, feature = "test-support"))]
                 state.record_target_definition(node);
             } else {
@@ -7680,6 +7684,7 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     }
     let saved_in_foreign_document = state.in_foreign_document;
     state.in_foreign_document = !in_entry_sdk && !workload_manifest;
+    let saved_in_entry_sdk = std::mem::replace(&mut state.in_entry_sdk, in_entry_sdk);
     if workload_manifest && !in_entry_sdk {
         state
             .workload_definitions
@@ -7760,6 +7765,7 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     state.import_site_span = saved_import_site_span;
     state.in_sdk_subtree = saved_in_sdk_subtree;
     state.in_foreign_document = saved_in_foreign_document;
+    state.in_entry_sdk = saved_in_entry_sdk;
     state.depth -= 1;
     state.current_file = saved_current_file;
     state.exit_this_file(frame);

@@ -608,8 +608,9 @@ pub enum FrameworkDefinesUnknown {
     /// The project targets a platform (`net8.0-windows`), whose symbols are not
     /// modelled.
     TargetPlatform,
-    /// A target may start the compile before the SDK's have added them, so
-    /// whether they are in the list the compiler is handed is not known.
+    /// A target may start the compile before the SDK's have added them, or run
+    /// one of the SDK's out of turn, so whether they are in the list the
+    /// compiler is handed is not known.
     CompileOrder,
     /// The value of `name`, a property or an item type, is one the walk does
     /// not vouch for, or not of a shape whose symbols are modelled.

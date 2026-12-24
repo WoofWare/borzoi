@@ -190,10 +190,11 @@ The framework's symbols in that list (`NET8_0_OR_GREATER`) come from
 their text (`evaluator/define_targets/`). `framework_defines_diff` runs the
 targets of each installed SDK and holds the model to them; SDK 9 is graded by
 hand, by naming its directory in `BORZOI_FRAMEWORK_DEFINES_SDKS`. A text joins
-the graded ones only with its grading. Whether a compile may come before those
-targets is `evaluator::target_order`'s, held to MSBuild's own order by
-`target_order_diff`: a spelling or a hook a review finds it to misread is a row
-there first. A property whose name the build works out
+the graded ones only with its grading. Whether a project's targets may
+compile before those, or run one of them out of turn, is
+`evaluator::target_order`'s, held by `target_order_diff` to the symbols real
+builds compile with. It does not interpret what a target outside the SDK says:
+a list there that is not literal names declines, and so must any new reading. A property whose name the build works out
 is not looked for, an accepted gap (`ParsedProject::define_constants`'s
 documentation), so a review finding of that kind is closed.
 The workload locator SDKs (`sdk_resolver/workloads.rs`) have their own

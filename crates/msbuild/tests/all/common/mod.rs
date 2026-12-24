@@ -613,6 +613,18 @@ impl Oracle {
         )
     }
 
+    /// The `buildProject` op: build `targets` of the project at `path` as the
+    /// command line does, for what the project itself writes down. Whether the
+    /// build succeeded: `false` too where MSBuild rejects the project.
+    pub fn build_project(&mut self, path: &Path, targets: &[&str]) -> bool {
+        let answer = self.request(&serde_json::json!({
+            "op": "buildProject",
+            "path": path.to_str().expect("UTF-8 project path"),
+            "targets": targets,
+        }));
+        answer["succeeded"].as_bool().expect("whether it succeeded")
+    }
+
     /// The `runTargets` op: build `targets` on `path`'s evaluation and read
     /// back the targets that started, in order, and `properties` and `items`
     /// as the build leaves them. `None` when MSBuild rejects the project.

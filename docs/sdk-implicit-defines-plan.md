@@ -94,11 +94,14 @@ closed domain:
   writes an input or an output of the define targets or the task, or replaces
   one of those targets. `ParsedProject::foreign_definitions` records what is
   needed.
-- It declines where a build may compile before the targets run. From SDK 9 on
-  they run after `PrepareForBuild`, so a target that compiles sooner hands fsc
-  none of the names. `evaluator::target_order` finds what may run sooner. It
-  reads a list of targets only where that is made of plain names and of
-  properties whose value it knows, and declines any other.
+- It declines where a build may compile before the targets run, or run one of
+  them out of turn. From SDK 9 on they run after `PrepareForBuild`, so a target
+  that compiles sooner hands fsc none of the names. `evaluator::target_order`
+  finds what may run sooner. It does not interpret what a project's or a
+  package's targets say: a list of targets there is literal names, or declines.
+  One exception is read, as six of the pinned libraries need it for
+  `Nerdbank.GitVersioning`: a target that extends a list of the SDK's by literal
+  names and the list itself (`Mine;$(PrepareForBuildDependsOn)`).
 - **Not claimed:** a build started by a task other than MSBuild's own (`Exec` of
   a `dotnet build`, or a package's task that asks the engine for one). What a
   task's code does is not seen.
@@ -130,9 +133,10 @@ they add, each symbol of the evaluated list is still decided.
 
 - `framework_defines_diff` (`crates/msbuild/tests/all/`) runs each installed
   SDK's define targets on generated projects, and holds what we add to it.
-- `target_order_diff` holds `evaluator::target_order` to the order MSBuild runs
-  targets in: every way a project hooks a target on, by every way that target
-  runs another, by every way it spells the other's name.
+- `target_order_diff` holds `evaluator::target_order` to the symbols real builds
+  hand `CoreCompile`, where a project has a target of its own. It generates what
+  runs that target, how it runs another, how it names the other, which target of
+  the SDK's that is, and the XML of it all.
 
 They read what a build does through `msbuild_oracle::fsc_args` or MSBuild
 itself. An in-process imitation of the build (#288) was tried and closed: every
