@@ -17,9 +17,9 @@ use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
     Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
-    ListComp, LocalBindings, MatchClause, Member, MemberParams, ModuleBindings, ModuleBody,
-    ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, ParamGroup,
-    Params, Pat, Range, RecDecls, RecordField, Sections, StaticMember, Stmt, StmtExpr, Type,
+    ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams, ModuleBindings,
+    ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule,
+    ParamGroup, Params, Pat, Range, RecDecls, RecordField, Sections, SelfId, Stmt, StmtExpr, Type,
     TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
@@ -942,21 +942,32 @@ fn member_params<V: Version>() -> BoxedStrategy<MemberParams<V>> {
 
 /// A definition's members.
 fn members<V: Version>() -> BoxedStrategy<Vec<Member<V>>> {
+    // The lowering declines `global` there, quoted or not (#1641).
+    let self_name = ident().prop_filter("`global`", |name| name.as_str() != "global");
+    let mut self_ids = vec![self_name.prop_map(SelfId::Name).boxed()];
+    if let Some(gate) = V::SingleUnderscorePattern::WITNESS {
+        self_ids.push(Just(SelfId::Underscore(gate)).boxed());
+    }
     let member = (
+        prop::option::of(proptest::strategy::Union::new(self_ids)),
         attributes(expr()),
         ident(),
         member_params(),
         prop::option::of(ty()),
         expr(),
     )
-        .prop_map(|(attributes, name, params, return_type, body)| {
-            Member::Static(StaticMember {
+        .prop_map(|(self_id, attributes, name, params, return_type, body)| {
+            let member = MemberDefn {
                 attributes,
                 name,
                 params,
                 return_type,
                 body,
-            })
+            };
+            match self_id {
+                Some(self_id) => Member::Instance { self_id, member },
+                None => Member::Static(member),
+            }
         });
     prop_oneof![
         1 => Just(Vec::new()),

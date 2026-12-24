@@ -28,11 +28,11 @@ use borzoi_print::tree::{
     AbstractSlot, Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs,
     Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn,
     Expr, ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings,
-    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberParams,
+    LinearPat, ListBody, ListComp, LocalBindings, MatchClause, Member, MemberDefn, MemberParams,
     ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace, NamespaceName,
     NestedModule, ParamGroup, Params, Pat, PatRefusal, Range, RecDecls, RecordField, Sections,
-    StaticMember, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    SelfId, Stmt, StmtExpr, Type, TypeAppHead, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -560,17 +560,43 @@ fn record_field<V: Version>(f: &NormalisedRecordDeclItem) -> L<RecordField<V>> {
 
 /// A member of a record or a union.
 fn member<V: Version>(m: &NormalisedMember) -> L<Member<V>> {
-    match m {
-        NormalisedMember::Member(b)
-            if b.leading_keyword == NormalisedLeadingKeyword::StaticMember =>
-        {
-            static_member(b).map(Member::Static)
-        }
-        _ => Err(member_kind(m)),
+    use NormalisedLeadingKeyword as K;
+    let NormalisedMember::Member(b) = m else {
+        return Err(member_kind(m));
+    };
+    let is_static = match b.leading_keyword {
+        K::StaticMember => true,
+        K::Member => false,
+        _ => return Err(member_kind(m)),
+    };
+    let (path, member) = member_defn(b)?;
+    match path {
+        [] if is_static => Ok(Member::Static(member)),
+        [name] if !is_static => Ok(Member::Instance {
+            self_id: self_id(name)?,
+            member,
+        }),
+        _ => decline("member: dotted name"),
     }
 }
 
-fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
+/// `this` in `member this.M`.
+fn self_id<V: Version>(name: &str) -> L<SelfId<V>> {
+    if name == "_" {
+        return V::SingleUnderscorePattern::WITNESS
+            .map(SelfId::Underscore)
+            .ok_or(Decline("member: `_.` before its version"));
+    }
+    if name == "global" {
+        // The keyword and the quoted name are one in the normalised tree
+        // (#1641), and F# keeps them apart.
+        return decline("member: `global` as a self identifier");
+    }
+    ident(name).map(SelfId::Name)
+}
+
+/// A member but for its leading keyword, and what its name has before it.
+fn member_defn<V: Version>(b: &NormalisedBinding) -> L<(&[String], MemberDefn<V>)> {
     // Every field by name, so that one the normalised AST gains is one this
     // must read or decline.
     let NormalisedBinding {
@@ -585,36 +611,35 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         expr: body,
     } = b;
     if *is_inline {
-        return decline("static member: inline");
+        return decline("member: inline");
     }
     if access.is_some() {
-        return decline("static member: access");
+        return decline("member: access");
     }
-    // No text parses to a static member with either of these.
+    // No text parses to a member with either of these: `self_id` is a
+    // constructor's, `new () as this`.
     if *is_mutable || self_id.is_some() {
-        return decline("static member: mutable or self identifier");
+        return decline("member: mutable or a constructor's self identifier");
     }
-    let (name, args) = match head {
-        NormalisedPat::Named(name) => (name, [].as_slice()),
+    let (path, args) = match head {
+        NormalisedPat::Named(name) => (std::slice::from_ref(name), [].as_slice()),
         NormalisedPat::LongIdent {
             head,
             typars,
             args: NormalisedArgPats::Pats(args),
         } => {
             if typars.is_some() {
-                return decline("static member: type parameters");
+                return decline("member: type parameters");
             }
-            let [name] = head.as_slice() else {
-                return decline("static member: dotted name");
-            };
-            (name, args.as_slice())
+            (head.as_slice(), args.as_slice())
         }
-        _ => return decline("static member: named arguments or no name"),
+        _ => return decline("member: named arguments or no name"),
     };
+    let (name, before) = path.split_last().ok_or(Decline("name: empty path"))?;
     // A quoted name an operator is spelled as, ``` ``?`` ```, counts with the
     // operator: the normalised AST holds both alike.
     let name = Ident::new(name).map_err(|why| match why {
-        IdentError::OperatorLike => Decline("static member: named by an operator"),
+        IdentError::OperatorLike => Decline("member: named by an operator"),
         _ => NOT_AN_IDENTIFIER,
     })?;
     let groups = args.iter().map(param_group).collect::<L<Vec<_>>>()?;
@@ -626,19 +651,20 @@ fn static_member<V: Version>(b: &NormalisedBinding) -> L<StaticMember<V>> {
         (Some(_), body) => panic!("an annotated member's body is not annotated: {body:?}"),
         (None, body) => (None, body),
     };
-    Ok(StaticMember {
+    let member = MemberDefn {
         attributes: attributes_of(attributes)?,
         name,
         params: MemberParams::new(groups).map_err(|(why, _)| pat_refused(why))?,
         return_type,
         body: expr(body)?,
-    })
+    };
+    Ok((before, member))
 }
 
 /// What the lowering declines of a member's argument `p as (x)`: F# makes up
 /// the name of that parameter, and names the parameter of `p as x`, which is
 /// how the tree prints a variable after `as`, `x`.
-pub const MEMBER_ALIAS: Decline = Decline("static member: an argument's alias in parentheses");
+pub const MEMBER_ALIAS: Decline = Decline("member: an argument's alias in parentheses");
 
 /// One argument of a member.
 fn argument<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {

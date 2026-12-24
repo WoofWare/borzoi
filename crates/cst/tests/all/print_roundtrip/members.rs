@@ -1,5 +1,5 @@
-//! Static members of records and unions: what F# compiles each to, and which
-//! parameters one may take.
+//! Members of records and unions, static and an instance's: what F# compiles
+//! each to, and which parameters one may take.
 //!
 //! A cell of every table here is an F# text, which FCS and our parser must
 //! read alike, and which the lowering turns into a tree or refuses. Three
@@ -31,10 +31,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{ImplFile, Member, ModuleDecl, ParamGroup};
+use borzoi_print::tree::{ImplFile, ModuleDecl, ParamGroup};
 use borzoi_print::version::{
-    DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
-    V11_0, Version,
+    DefaultVersion, LanguageFeature, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0,
+    V9_0, V10_0, V11_0, Version,
 };
 
 use super::check::check_text_errors;
@@ -137,7 +137,7 @@ enum Group {
 }
 
 /// A parameter list as spelled, the groups the tree reads it as, and what F#
-/// compiles `static member M …` to with it: a property (`P:`) or a method
+/// compiles a member `M …` to with it: a property (`P:`) or a method
 /// (`M:`), and the types of its arguments.
 struct Param {
     text: &'static str,
@@ -225,8 +225,14 @@ const RECORD: &str = "type T =\n    { X : int }\n";
 const UNION: &str = "type T =\n    | A\n    | B of int\n";
 const GENERIC: &str = "type T<'t> =\n    { X : 't }\n";
 
-fn param_text(host: &str, param: &Param, returns: &str) -> String {
-    format!("{host}    static member M {}{returns} = 1\n", param.text)
+/// What opens a member of each kind, up to its name. How its parameters are
+/// grouped is read alike in both, and neither's signature says which it is.
+const KINDS: [&str; 2] = [STATIC, INSTANCE];
+const STATIC: &str = "static member ";
+const INSTANCE: &str = "member this.";
+
+fn param_text(host: &str, kind: &str, param: &Param, returns: &str) -> String {
+    format!("{host}    {kind}M {}{returns} = 1\n", param.text)
 }
 
 fn param_texts() -> Vec<(&'static Param, String)> {
@@ -234,7 +240,9 @@ fn param_texts() -> Vec<(&'static Param, String)> {
     for host in [RECORD, UNION, GENERIC] {
         for param in PARAMS {
             for returns in ["", " : int"] {
-                texts.push((param, param_text(host, param, returns)));
+                for kind in KINDS {
+                    texts.push((param, param_text(host, kind, param, returns)));
+                }
             }
         }
     }
@@ -252,10 +260,11 @@ fn groups_of<V: Version>(tree: &ImplFile<V>) -> Vec<Group> {
     let [def] = defs.as_slice() else {
         panic!("not one type: {tree:?}")
     };
-    let [Member::Static(member)] = def.repr().members() else {
+    let [member] = def.repr().members() else {
         panic!("not one member: {tree:?}")
     };
     member
+        .defn()
         .params
         .groups()
         .iter()
@@ -339,8 +348,9 @@ fn a_members_parameters_compile_as_they_are_grouped() {
 
 /// Whole files whose members read what the tree must not lose: their type,
 /// each other and themselves, before and after F# has checked the one read; a
-/// return type, on the member and on its body; and a function in the body,
-/// with and without parentheses, which F# makes no part of a member's arity.
+/// return type, on the member and on its body; a function in the body, with
+/// and without parentheses, which F# makes no part of a member's arity; and the
+/// instance an instance member is of, by each kind of name it may have.
 const PROGRAMS: &[&str] = &[
     "type T =\n    { X : int; Y : string -> int }\n    static member Empty : T = { X = 0; Y = (fun _ -> 1) }\n",
     "type T =\n    { X : int; Y : string -> int }\n    static member Empty () : T = { X = 0; Y = (fun _ -> failwith \"no\") }\n",
@@ -371,13 +381,39 @@ const PROGRAMS: &[&str] = &[
     "type T =\n    { X : int }\n    static member ``a b`` (``c d`` : int) = ``c d``\n    static member ``type`` = 1\n",
     "[<Struct>]\ntype T =\n    { X : int }\n    static member F (t : T) = t.X\n",
     "type private T =\n    { X : int }\n    static member F (t : T) = t.X\n",
+    "type T =\n    { X : int }\n    member this.Get () = this.X\n    member this.Prop = this.X\n    member t.Add (n : int) = { t with X = t.X + n }\nlet f (t : T) = (t.Add 1).Get () + t.Prop\n",
+    "type T =\n    { X : int }\n    member this.Fact (n : int) : int = if n = 0 then this.X else n * this.Fact (n - 1)\n    member this.Later () = this.After 1\n    member this.After (n : int) = n\n",
+    "type T =\n    { X : int }\n    member this.F () = 0\n    member this.F (a : int) = \"\"\n    member this.F (a : int, b : int) = 1.0\n    member this.F ((a : string, b : int)) = 1L\n    static member F (a : string) = 'a'\nlet f (t : T) = t.F (), t.F 1, t.F (1, 2), t.F ((\"\", 2)), T.F \"\"\n",
+    "type T<'a> =\n    { X : 'a }\n    member this.Pair (y : 'b) : 'a * 'b = this.X, y\n    member this.Map (f : 'a -> 'b) : T<'b> = { X = f this.X }\nlet v = ({ X = 1 }.Pair \"\"), ({ X = 1 }.Map string).X\n",
+    "type T =\n    | A\n    | B of int\n    member this.Value = match this with A -> 0 | B n -> n\n    member this.Is (other : T) = (this = other)\n    static member Zero = A.Value\n",
+    "type T =\n    { X : int }\n    member this.Capture () = fun () -> this.X\n    member this.Many = [ this; { this with X = 1 } ]\n    member this.Self = this\n",
+    "type T =\n    { X : int }\n    member None.F () = None.X\n    member X.G () = X.X\n    member T.H () = T.X\n",
+    "[<Struct>]\ntype T =\n    { X : int }\n    member this.F (n : int) = this.X + n\n    member this.G = this.F 1\n",
+    "type T =\n    { mutable X : int }\n    member this.Set (n : int) = this.X <- n\n    [<System.Obsolete>]\n    member this.Old () = this.Set 1\n",
+    "type T =\n    { X : int }\n    member this.``M N`` (``a b`` : int) = ``a b``\n    member this.op_Addition (o : T) = this.X + o.X\n    member this.Item (i : int) = i\nlet f (t : T) = t.``M N`` 1 + t.Item 1\n",
+    "type T =\n    { X : int }\n    member this.F () = this.G ()\n    member this.G () : U = { Y = this }\nand U =\n    { Y : T }\n    member this.H () = this.Y.F ()\n",
 ];
 
-/// Each of [`PROGRAMS`]' printings checks as the program does.
+/// More of [`PROGRAMS`], whose members leave their instance unnamed, `_.M`,
+/// which F# 4.6 does not have.
+const UNNAMED: &[&str] = &[
+    "type T =\n    { X : int }\n    member _.Get () = 1\n    member __.Other () = 2\n    member This.Upper = This.X\n    member ``a b``.Quoted = ``a b``.X\n",
+    "type T =\n    { X : int }\n    member _.Same (this : int) = this\n    member this.Shadowed () = let this = 1 in this\n    member this.Matched (o : T) = match o with this -> this.X\n",
+];
+
+/// The programs F# at `lang` has.
+fn programs_at(lang: LanguageVersion) -> Vec<&'static str> {
+    let unnamed = lang.supports(LanguageFeature::SingleUnderscorePattern);
+    let unnamed = if unnamed { UNNAMED } else { &[] };
+    PROGRAMS.iter().chain(unnamed).copied().collect()
+}
+
+/// Each program's printing checks as the program does.
 #[test]
 fn a_program_with_members_checks_as_its_printing() {
-    let failures = par_map(PROGRAMS.len(), |i| {
-        let text = PROGRAMS[i];
+    let programs = programs_at(DefaultVersion::LANGUAGE);
+    let failures = par_map(programs.len(), |i| {
+        let text = programs[i];
         printing_checks_as(text, &clean(text)).err()
     });
     report(failures.into_iter().flatten().collect());
@@ -393,8 +429,9 @@ fn members_at<V: Version>() {
         assert_eq!(groups_of(&tree), param.groups, "{text}");
         [text.clone(), print_impl_file(&tree)]
     });
-    let of_programs = par_map(PROGRAMS.len(), |i| {
-        let text = PROGRAMS[i];
+    let programs = programs_at(V::LANGUAGE);
+    let of_programs = par_map(programs.len(), |i| {
+        let text = programs[i];
         [text.to_owned(), print_impl_file(&tree_of::<V>(text))]
     });
     let texts: Vec<String> = of_params.into_iter().chain(of_programs).flatten().collect();
@@ -453,22 +490,59 @@ fn argument_spellings() -> Vec<String> {
     spellings
 }
 
-/// A type whose members take each of `arguments`, in turn.
-fn members_taking<'a>(arguments: impl IntoIterator<Item = &'a String>) -> String {
+/// A type whose members, opened by `kind` as [`KINDS`]' are, take each of
+/// `arguments`, in turn, and give `body`.
+fn members_taking<'a>(
+    kind: &str,
+    arguments: impl IntoIterator<Item = &'a String>,
+    body: &str,
+) -> String {
     let mut text = RECORD.to_owned();
     for (i, argument) in arguments.into_iter().enumerate() {
-        text += &format!("    static member M{i} ({argument}) = 1\n");
+        text += &format!("    {kind}M{i} ({argument}) = {body}\n");
     }
     text
 }
 
-/// Of every argument FCS accepts, the lowering declines it for an alias or
-/// F# compiles its printing as it does the text, parameters' names included.
 #[test]
-fn an_arguments_parentheses_are_kept_or_declined() {
+fn a_static_members_argument_keeps_its_parentheses_or_is_declined() {
+    reads_aliases(&arguments_kept(STATIC, "1"));
+}
+
+/// [`a_static_members_argument_keeps_its_parentheses_or_is_declined`], of an
+/// instance member's.
+#[test]
+fn an_instance_members_argument_keeps_its_parentheses_or_is_declined() {
+    reads_aliases(&arguments_kept(INSTANCE, "1"));
+}
+
+/// The same of a member whose instance has a name the arguments bind, and whose
+/// body reads that name. F# refuses an argument of that name (FS0038) and
+/// accepts a pattern that binds it inside one, which shadows the instance, in
+/// the printing as in the text.
+#[test]
+fn an_argument_may_shadow_the_instance() {
+    let kept = arguments_kept("member a.", "a");
+    let is_kept = |s: &str| kept.iter().any(|k| k == s);
+    for s in ["_", "(a, b)", "Some a", "a as b"] {
+        assert!(is_kept(s), "{s} is not kept");
+    }
+    for s in ["a", "(a)", "a : _", "a, b"] {
+        assert!(!is_kept(s), "{s} is kept");
+    }
+}
+
+/// The arguments FCS accepts of a member opened by `kind` that gives `body`,
+/// but for the ones the lowering declines for an alias. Fails unless F#
+/// compiles each one's printing as it does the text, parameters' names
+/// included.
+fn arguments_kept(kind: &str, body: &str) -> Vec<String> {
     let lang = DefaultVersion::LANGUAGE;
     let spellings = argument_spellings();
-    let texts: Vec<String> = spellings.iter().map(|s| members_taking([s])).collect();
+    let texts: Vec<String> = spellings
+        .iter()
+        .map(|s| members_taking(kind, [s], body))
+        .collect();
     let accepted: Vec<usize> = check_text_errors(&texts, lang)
         .iter()
         .enumerate()
@@ -492,7 +566,7 @@ fn an_arguments_parentheses_are_kept_or_declined() {
     let files: Vec<&[&String]> = kept.chunks(40).collect();
     let failures = par_map(files.len(), |i| {
         let checks_as = |arguments: &[&String]| {
-            let text = members_taking(arguments.iter().copied());
+            let text = members_taking(kind, arguments.iter().copied(), body);
             printing_checks_as(&text, &clean(&text))
         };
         let Err(of_file) = checks_as(files[i]) else {
@@ -508,8 +582,12 @@ fn an_arguments_parentheses_are_kept_or_declined() {
         alone
     });
     report(failures.into_iter().flatten().collect());
-    // The two readings of an alias, and what neither is.
-    let is_kept = |s: &str| kept.iter().any(|k| *k == s);
+    kept.into_iter().cloned().collect()
+}
+
+/// `kept` has the two readings of an alias, and not what neither is.
+fn reads_aliases(kept: &[String]) {
+    let is_kept = |s: &str| kept.iter().any(|k| k == s);
     for s in [
         "a as b",
         "(a as b)",
@@ -534,9 +612,9 @@ fn an_arguments_parentheses_are_kept_or_declined() {
 /// construct.
 const HEAD: [Part; 7] = {
     const NOT_AN_IDENTIFIER: Reading = Declined("name: not an identifier");
-    const OPERATOR: Reading = Declined("static member: named by an operator");
-    const ACCESS: Reading = Declined("static member: access");
-    const TYPARS: Reading = Declined("static member: type parameters");
+    const OPERATOR: Reading = Declined("member: named by an operator");
+    const ACCESS: Reading = Declined("member: access");
+    const TYPARS: Reading = Declined("member: type parameters");
     const TARGET: Reading = Declined("attribute target");
     const MODIFIED: Reading = Declined("pat: access");
     [
@@ -554,10 +632,31 @@ const HEAD: [Part; 7] = {
         ],
         &[
             ("static member ", Kept),
-            ("static member inline ", Declined("static member: inline")),
+            ("static member inline ", Declined("member: inline")),
             ("static member private ", ACCESS),
             ("static member internal ", ACCESS),
             ("static member public ", ACCESS),
+            ("member this.", Kept),
+            ("member x.", Kept),
+            ("member This.", Kept),
+            ("member _.", Kept),
+            ("member ``_``.", Kept),
+            ("member __.", Kept),
+            ("member ``a b``.", Kept),
+            ("member ``type``.", Kept),
+            ("member None.", Kept),
+            ("member X0.", Kept),
+            ("member T0.", Kept),
+            ("member M.", Kept),
+            ("member a.", Kept),
+            ("member this . ", Kept),
+            (
+                "member global.",
+                Declined("member: `global` as a self identifier"),
+            ),
+            ("member inline this.", Declined("member: inline")),
+            ("member private this.", ACCESS),
+            ("member internal this.", ACCESS),
         ],
         &[
             ("M", Kept),
@@ -647,9 +746,9 @@ fn a_members_head_is_kept_whole_or_declined_for_what_it_holds() {
     hold(&HEAD, types_of);
 }
 
-/// A member an operator names, `static member (+) …`, or whose argument is
-/// one, is declined: F# gives it the operator's compiled name, and the tree's
-/// name is an identifier.
+/// A member of either kind an operator names, `static member (+) …`, or whose
+/// argument is one, is declined: F# gives it the operator's compiled name, and
+/// the tree's name is an identifier.
 #[test]
 fn a_member_or_argument_named_by_an_operator_is_declined() {
     let lang = DefaultVersion::LANGUAGE;
@@ -663,26 +762,28 @@ fn a_member_or_argument_named_by_an_operator_is_declined() {
             format!("M {op} = 1"),
             format!("M (a, {op}) = 1"),
         ];
-        sites.map(|member| {
-            let text = format!("{RECORD}    static member {member}\n");
-            let json = fcs_record_at(&text, lang);
-            if fcs_parse_had_errors(&json) {
-                return None;
-            }
-            let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
-            Some(read.is_err())
+        KINDS.map(|kind| {
+            sites.each_ref().map(|member| {
+                let text = format!("{RECORD}    {kind}{member}\n");
+                let json = fcs_record_at(&text, lang);
+                if fcs_parse_had_errors(&json) {
+                    return None;
+                }
+                let read = lower_file_strict::<DefaultVersion>(&normalise_fcs_dump(&json));
+                Some(read.is_err())
+            })
         })
     });
     let admitted = names
         .iter()
         .zip(&read)
-        .filter(|(_, sites)| sites.contains(&Some(false)))
+        .filter(|(_, sites)| sites.as_flattened().contains(&Some(false)))
         .map(|(name, sites)| format!("({name}) is read as an identifier: {sites:?}"))
         .collect();
     report(admitted);
     for op in ["+", "?", "?<-", ".[]"] {
         let i = names.iter().position(|name| name == op).expect("listed");
-        assert_eq!(read[i], [Some(true); 4], "FCS's parser refuses {op}");
+        assert_eq!(read[i], [[Some(true); 4]; 2], "FCS's parser refuses {op}");
     }
 }
 
@@ -744,18 +845,23 @@ fn spells_twice(list: &str) -> bool {
 
 fn params_at<V: Version>() {
     let lists = param_lists();
-    let texts: Vec<String> = lists
+    // No list binds `this`, which F# refuses as an instance member's argument.
+    let of_kinds: Vec<(&str, &String)> = KINDS
         .iter()
-        .map(|list| format!("{RECORD}    static member M {list} = 1\n"))
+        .flat_map(|kind| lists.iter().map(move |list| (*kind, list)))
         .collect();
-    let refused = lists
+    let texts: Vec<String> = of_kinds
+        .iter()
+        .map(|(kind, list)| format!("{RECORD}    {kind}M {list} = 1\n"))
+        .collect();
+    let refused = of_kinds
         .iter()
         .zip(admitted_and_accepted::<V>(&texts))
         // `(x | _)` is refused for its sides (FS0018).
-        .filter(|(list, (admitted, _))| {
+        .filter(|((_, list), (admitted, _))| {
             !admitted && !spells_twice(list) && !list.contains("(x | _)")
         })
-        .map(|(list, _)| format!("the tree refuses {list} at {}", V::LANGUAGE))
+        .map(|((kind, list), _)| format!("the tree refuses {kind}M {list} at {}", V::LANGUAGE))
         .collect();
     report(refused);
 }

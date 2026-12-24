@@ -35,7 +35,7 @@ use crate::tree::{
     AbstractSlot, Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp,
     CompClause, CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings,
     ListBody, MatchClause, Member, ModuleDecl, NamespaceName, NestedModule, ParamGroup, Pat, Range,
-    Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
+    SelfId, Stmt, Type, TypeAppHead, TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -361,9 +361,19 @@ impl Printer {
     }
 
     fn member<V: Version>(&mut self, member: &Member<V>) {
-        let Member::Static(m) = member;
+        let m = member.defn();
         self.leading_attributes(&m.attributes);
-        self.out.push_str("static member ");
+        match member {
+            Member::Static(_) => self.out.push_str("static member "),
+            Member::Instance { self_id, .. } => {
+                self.out.push_str("member ");
+                match self_id {
+                    SelfId::Name(name) => self.ident(name),
+                    SelfId::Underscore(_) => self.out.push('_'),
+                }
+                self.out.push('.');
+            }
+        }
         self.ident(&m.name);
         for group in m.params.groups() {
             self.out.push(' ');
